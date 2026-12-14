@@ -1,3 +1,6 @@
+import http from "node:http";
+import https from "node:https";
+import { Readable } from "node:stream";
 import { LlmClientError, type UpstreamTimeoutPhase } from "./error.js";
 import type { ChunkStream, ResolvedClientOptions } from "./provider.js";
 import { SseParser, SseParserError, type SseEvent } from "./sse.js";
@@ -242,6 +245,166 @@ export interface StreamResponseHandle {
   readonly controller: AbortController;
 }
 
+interface NodeHttpTransportResult {
+  readonly response: Response;
+  readonly controller: AbortController;
+}
+
+function sendNodeHttpRequest(
+  req: OutboundRequest,
+  connectTimeoutMs: number,
+  stepTimeoutMs: number,
+  timeoutPhase: UpstreamTimeoutPhase,
+  signal: AbortSignal | undefined,
+): Promise<NodeHttpTransportResult> {
+  return new Promise<NodeHttpTransportResult>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(LlmClientError.cancelled());
+      return;
+    }
+
+    const parsedUrl = new URL(req.url);
+    const isHttps = parsedUrl.protocol === "https:";
+    const transport = isHttps ? https : http;
+    const bodyBuf = Buffer.from(req.body, "utf8");
+    const headers: Record<string, string> = {
+      ...req.headers,
+      "content-length": String(bodyBuf.byteLength),
+    };
+
+    const controller = new AbortController();
+    let settled = false;
+    let timedOut = false;
+    let connectTimer: ReturnType<typeof setTimeout> | undefined;
+    let stepTimer: ReturnType<typeof setTimeout> | undefined;
+    let activeRes: http.IncomingMessage | undefined;
+
+    const clearTimers = (): void => {
+      if (connectTimer !== undefined) {
+        clearTimeout(connectTimer);
+        connectTimer = undefined;
+      }
+      if (stepTimer !== undefined) {
+        clearTimeout(stepTimer);
+        stepTimer = undefined;
+      }
+    };
+
+    const cleanupPreResponse = (): void => {
+      clearTimers();
+      signal?.removeEventListener("abort", onExternalAbort);
+    };
+
+    const clientReq = transport.request(parsedUrl, {
+      method: req.method,
+      headers,
+    });
+
+    const onExternalAbort = (): void => {
+      controller.abort(CANCEL_SENTINEL);
+      clientReq.destroy(new Error("cancelled"));
+      activeRes?.destroy();
+    };
+    signal?.addEventListener("abort", onExternalAbort, { once: true });
+
+    controller.signal.addEventListener(
+      "abort",
+      () => {
+        clientReq.destroy();
+        activeRes?.destroy();
+      },
+      { once: true },
+    );
+
+    const triggerTimeout = (): void => {
+      timedOut = true;
+      controller.abort(TIMEOUT_SENTINEL);
+      clientReq.destroy(new Error("timeout"));
+    };
+
+    stepTimer = setTimeout(triggerTimeout, stepTimeoutMs);
+
+    clientReq.on("socket", (socket) => {
+      if (settled) {
+        return;
+      }
+      if (socket.connecting) {
+        const clearConnectTimer = (): void => {
+          if (connectTimer !== undefined) {
+            clearTimeout(connectTimer);
+            connectTimer = undefined;
+          }
+        };
+        connectTimer = setTimeout(triggerTimeout, connectTimeoutMs);
+        if (isHttps) {
+          socket.once("secureConnect", clearConnectTimer);
+        } else {
+          socket.once("connect", clearConnectTimer);
+        }
+        socket.once("close", clearConnectTimer);
+        socket.once("error", clearConnectTimer);
+      }
+    });
+
+    clientReq.on("error", (err) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanupPreResponse();
+      if (signal?.aborted) {
+        reject(LlmClientError.cancelled());
+        return;
+      }
+      if (timedOut) {
+        reject(LlmClientError.upstreamTimeout(timeoutPhase));
+        return;
+      }
+      reject(LlmClientError.http(err instanceof Error ? err.message : String(err)));
+    });
+
+    clientReq.on("response", (res) => {
+      if (settled) {
+        res.resume();
+        return;
+      }
+      settled = true;
+      activeRes = res;
+      cleanupPreResponse();
+
+      if (signal?.aborted) {
+        res.destroy();
+        reject(LlmClientError.cancelled());
+        return;
+      }
+
+      const webHeaders = new Headers();
+      for (const [k, v] of Object.entries(res.headers)) {
+        if (v === undefined) {
+          continue;
+        }
+        if (Array.isArray(v)) {
+          for (const item of v) {
+            webHeaders.append(k, item);
+          }
+        } else {
+          webHeaders.set(k, v);
+        }
+      }
+
+      const status = res.statusCode ?? 500;
+      const webBody =
+        status === 204 || status === 304
+          ? null
+          : (Readable.toWeb(res) as ReadableStream<Uint8Array>);
+      const response = new Response(webBody, { status, headers: webHeaders });
+      resolve({ response, controller });
+    });
+
+    clientReq.end(bodyBuf);
+  });
+}
+
 export class HttpEgress {
   readonly #options: ResolvedClientOptions;
 
@@ -456,41 +619,13 @@ export class HttpEgress {
       }
 
       const req = buildRequest();
-      const controller = new AbortController();
-      let timedOut = false;
-
-      const onAbort = (): void => {
-        controller.abort(CANCEL_SENTINEL);
-      };
-      signal?.addEventListener("abort", onAbort, { once: true });
-
-      const timer = setTimeout(() => {
-        timedOut = true;
-        controller.abort(TIMEOUT_SENTINEL);
-      }, stepTimeoutMs);
-
-      let response: Response;
-      try {
-        response = await fetch(req.url, {
-          method: req.method,
-          headers: req.headers,
-          body: req.body,
-          signal: controller.signal,
-        });
-      } catch (err) {
-        clearTimeout(timer);
-        signal?.removeEventListener("abort", onAbort);
-        if (signal?.aborted) {
-          throw LlmClientError.cancelled();
-        }
-        if (timedOut) {
-          throw LlmClientError.upstreamTimeout(timeoutPhase);
-        }
-        throw LlmClientError.http(err instanceof Error ? err.message : String(err));
-      } finally {
-        clearTimeout(timer);
-        signal?.removeEventListener("abort", onAbort);
-      }
+      const { response, controller } = await sendNodeHttpRequest(
+        req,
+        this.#options.connectTimeoutMs,
+        stepTimeoutMs,
+        timeoutPhase,
+        signal,
+      );
 
       if (signal?.aborted) {
         controller.abort(CANCEL_SENTINEL);
@@ -718,9 +853,6 @@ export function classifyGenericStatus(
   message: string,
   maxRetryAfterMs: number,
 ): LlmClientError {
-  // Capture strictly allowlisted diagnostic headers (never secrets).
-  captureSafeHeaders(headers);
-
   if (status === 429) {
     const retryAfterVal = headers.get("retry-after");
     const parsedMs =

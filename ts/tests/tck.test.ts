@@ -114,11 +114,9 @@ class TckServerGuard {
   static async start(repoRoot: string): Promise<TckServerGuard> {
     const manifest = join(repoRoot, "tck/server/Cargo.toml");
     const bin = join(repoRoot, "tck/server/target/debug/llm-client-tck-server");
-    if (!existsSync(bin)) {
-      execFileSync("cargo", ["build", "--quiet", "--manifest-path", manifest], {
-        stdio: "inherit",
-      });
-    }
+    execFileSync("cargo", ["build", "--quiet", "--locked", "--manifest-path", manifest], {
+      stdio: "inherit",
+    });
 
     const wireDir = join(repoRoot, "tck/wire");
     const child = existsSync(bin)
@@ -130,6 +128,7 @@ class TckServerGuard {
           [
             "run",
             "--quiet",
+            "--locked",
             "--manifest-path",
             manifest,
             "--",

@@ -187,11 +187,12 @@ export class GeminiProvider implements LlmProvider {
   #endpointUrl(model: string, stream: boolean): string {
     const action = stream ? "streamGenerateContent?alt=sse" : "generateContent";
     const encodedModel = encodePathSegment(model);
-    const exposed = this.#credential[EXPOSE_CREDENTIAL]();
-    if (exposed.kind === "gcp_adc") {
-      const defaultVertex = `https://${exposed.location}-aiplatform.googleapis.com`;
+    if (this.#credential.kind === "gcp_adc") {
+      const project = this.#credential.gcpProject ?? "";
+      const location = this.#credential.gcpLocation ?? "";
+      const defaultVertex = `https://${location}-aiplatform.googleapis.com`;
       const base = this.#profile.baseUrl ?? defaultVertex;
-      return `${base}/v1/projects/${exposed.project}/locations/${exposed.location}/publishers/google/models/${encodedModel}:${action}`;
+      return `${base}/v1/projects/${project}/locations/${location}/publishers/google/models/${encodedModel}:${action}`;
     }
     const base = this.#profile.baseUrl ?? GEMINI_DEFAULT_BASE_URL;
     return `${base}/v1beta/models/${encodedModel}:${action}`;

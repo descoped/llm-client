@@ -1,5 +1,5 @@
 import { inspect } from "node:util";
-import { LlmClientError } from "./error.js";
+import { LlmClientError, ProfileValidationError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
 
 /** Secret-free projection of outbound credential kind, safe for health/status output and logs. */
@@ -50,7 +50,10 @@ export class CredentialRef {
 
   static create(raw: string): CredentialRef {
     if (!isValidIdentifier(raw)) {
-      throw new Error(`identifier '${raw}' must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`);
+      throw new ProfileValidationError({
+        kind: "invalid_credential_ref",
+        detail: `identifier '${raw}' must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`,
+      });
     }
     return new CredentialRef(raw);
   }
@@ -80,9 +83,10 @@ export type ExposedCredential =
 /**
  * Closed, redacting credential holding outbound provider auth material.
  *
- * Secret bytes are stored in a private `Uint8Array` and wiped to zero on `close()`.
- * `toString()`, `toJSON()`, and `util.inspect` always emit `<redacted:kind>` and never
- * expose secret material.
+ * Secret bytes are stored in a private `Uint8Array` and wiped to zero on `close()` on a
+ * best-effort basis (note that immutable JS strings created while constructing outbound HTTP
+ * headers cannot be overwritten in V8). `toString()`, `toJSON()`, and `util.inspect` always
+ * emit `<redacted:kind>` and never expose secret material.
  */
 export class ProviderCredential {
   readonly #kind: ProviderCredentialKind;
@@ -151,6 +155,16 @@ export class ProviderCredential {
 
   get isClosed(): boolean {
     return this.#closed;
+  }
+
+  /** Non-secret GCP project identifier for `gcp_adc` credentials (`undefined` for other kinds). */
+  get gcpProject(): string | undefined {
+    return this.#project;
+  }
+
+  /** Non-secret GCP location identifier for `gcp_adc` credentials (`undefined` for other kinds). */
+  get gcpLocation(): string | undefined {
+    return this.#location;
   }
 
   authMode(): ProviderAuthMode {

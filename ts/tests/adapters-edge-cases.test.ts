@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import net, { type AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
 import {
   createProvider,
@@ -575,5 +575,72 @@ describe("adapter, egress, schema, and credential edge cases", () => {
       expect(cred.isClosed).toBe(false);
     }
     expect(ref.isClosed).toBe(true);
+  });
+
+  it("enforces connectTimeoutMs on stalled TLS handshake and maps to upstream_timeout", async () => {
+    const sockets = new Set<net.Socket>();
+    const server = net.createServer((socket) => {
+      sockets.add(socket);
+      socket.on("close", () => sockets.delete(socket));
+      // Intentionally never respond to TLS ClientHello so handshake stalls.
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address();
+    if (addr === null || typeof addr === "string") {
+      throw new Error("failed to bind TCP server");
+    }
+
+    try {
+      const profile = ProviderProfile.create({
+        id: "tls-stall",
+        kind: "openai_compatible",
+        base_url: `https://127.0.0.1:${addr.port}`,
+      });
+      const provider = createProvider(profile, null, {
+        connectTimeoutMs: 80,
+        unaryDeadlineMs: 5_000,
+        awaitingResponseMs: 5_000,
+      });
+      const req = parseLlmRequest({
+        model: "m",
+        max_tokens: 32,
+        messages: [{ role: "user", content: [{ kind: "text", text: "hi" }] }],
+      });
+
+      const t0 = Date.now();
+      let unaryErr: LlmClientError | undefined;
+      try {
+        await provider.dispatch(req);
+      } catch (err) {
+        if (err instanceof LlmClientError) {
+          unaryErr = err;
+        }
+      }
+      expect(Date.now() - t0).toBeLessThan(2_000);
+      expect(unaryErr?.error).toEqual({
+        kind: "upstream_timeout",
+        phase: "request_deadline",
+      });
+
+      const t1 = Date.now();
+      let streamErr: LlmClientError | undefined;
+      try {
+        await provider.dispatchStream(req);
+      } catch (err) {
+        if (err instanceof LlmClientError) {
+          streamErr = err;
+        }
+      }
+      expect(Date.now() - t1).toBeLessThan(2_000);
+      expect(streamErr?.error).toEqual({
+        kind: "upstream_timeout",
+        phase: "awaiting_response",
+      });
+    } finally {
+      for (const s of sockets) {
+        s.destroy();
+      }
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });
