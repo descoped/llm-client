@@ -7,7 +7,8 @@
       "file": "vectors/cassette-digest.json",
       "cases": [
         "vectors/cassette/jcs-minimal-request",
-        "vectors/cassette/jcs-tool-and-reasoning-request"
+        "vectors/cassette/jcs-tool-and-reasoning-request",
+        "vectors/cassette/jcs-float-and-utf16-key-order"
       ]
     },
     {
@@ -164,7 +165,11 @@
         "wire/openai-responses/err-transient-503-no-retry",
         "wire/openai-responses/err-stream-idle-timeout",
         "wire/openai-responses/stream-keepalive-resets-idle",
-        "wire/openai-responses/err-cancel-in-flight"
+        "wire/openai-responses/err-cancel-in-flight",
+        "wire/openai-responses/err-awaiting-response-timeout",
+        "wire/openai-responses/err-request-deadline-timeout",
+        "wire/openai-responses/err-retry-429-exhausted-7-attempts",
+        "wire/openai-responses/err-cancel-during-retry-sleep"
       ]
     },
     {
@@ -175,6 +180,23 @@
         "wire/openrouter/unary-preferences-and-settled-cost",
         "wire/openrouter/err-402-insufficient-credits",
         "wire/openrouter/err-502-upstream-transient"
+      ]
+    },
+    {
+      "name": "wire-preflight",
+      "layer": "wire",
+      "file": "wire/preflight.json",
+      "cases": [
+        "wire/preflight/err-already-cancelled",
+        "wire/preflight/err-empty-model",
+        "wire/preflight/err-openai-below-min-output-tokens",
+        "wire/preflight/err-compat-below-min-output-tokens",
+        "wire/preflight/err-duplicate-tool-names",
+        "wire/preflight/err-validate-dialect-failure",
+        "wire/preflight/err-openai-unsupported-top-k",
+        "wire/preflight/err-capability-unsupported-tool-use",
+        "wire/preflight/err-capability-unsupported-streaming",
+        "wire/preflight/err-capability-unsupported-structured-outputs"
       ]
     }
   ]

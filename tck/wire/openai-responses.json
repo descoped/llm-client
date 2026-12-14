@@ -407,6 +407,177 @@
         "outcome": "error",
         "error": { "kind": "cancelled" }
       }
+    },
+    {
+      "id": "wire/openai-responses/err-awaiting-response-timeout",
+      "description": "Slow headers on streaming call exceeding awaiting_response_ms yield upstream_timeout { phase: awaiting_response }",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "credential_ref": "openai-key"
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "client_options": {
+        "awaiting_response_ms": 150,
+        "stream_idle_ms": 2000
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Slow head" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "delay_headers_ms": 600,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              { "data": "event: response.completed\ndata: {\"response\":{\"status\":\"completed\"}}\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "upstream_timeout", "phase": "awaiting_response" }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-request-deadline-timeout",
+      "description": "Unary call exceeding unary_deadline_ms yields upstream_timeout { phase: request_deadline }",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "credential_ref": "openai-key"
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "client_options": {
+        "unary_deadline_ms": 150
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Slow unary" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "delay_headers_ms": 600,
+            "headers": { "content-type": "application/json" },
+            "body_json": { "model": "gpt-6.2-sol", "status": "completed", "output": [] }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "upstream_timeout", "phase": "request_deadline" }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-retry-429-exhausted-7-attempts",
+      "description": "7 consecutive 429s (1 initial + 6 retries) exhaust budget and return rate_limited { retry_after_seconds: 12 } with no sleep after attempt 7",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "credential_ref": "openai-key"
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "client_options": {
+        "unary_deadline_ms": 5000,
+        "retry_backoff_base_ms": 0
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Exhaust 429" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": { "status": 429, "headers": { "content-type": "application/json", "retry-after": "0" }, "body_json": { "error": { "message": "limit 1" } } }
+        },
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": { "status": 429, "headers": { "content-type": "application/json", "retry-after": "0" }, "body_json": { "error": { "message": "limit 2" } } }
+        },
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": { "status": 429, "headers": { "content-type": "application/json", "retry-after": "0" }, "body_json": { "error": { "message": "limit 3" } } }
+        },
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": { "status": 429, "headers": { "content-type": "application/json", "retry-after": "0" }, "body_json": { "error": { "message": "limit 4" } } }
+        },
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": { "status": 429, "headers": { "content-type": "application/json", "retry-after": "0" }, "body_json": { "error": { "message": "limit 5" } } }
+        },
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": { "status": 429, "headers": { "content-type": "application/json", "retry-after": "0" }, "body_json": { "error": { "message": "limit 6" } } }
+        },
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": { "status": 429, "headers": { "content-type": "application/json", "retry-after": "12" }, "body_json": { "error": { "message": "limit 7 final" } } }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "rate_limited", "retry_after_seconds": 12 }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-cancel-during-retry-sleep",
+      "description": "Cancelling while sleeping for 429 Retry-After aborts immediately as cancelled without sending attempt 2",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "credential_ref": "openai-key"
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "client_options": {
+        "unary_deadline_ms": 5000,
+        "cancel_after_ms": 80
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Cancel backoff" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 429,
+            "headers": { "content-type": "application/json", "retry-after": "5" },
+            "body_json": { "error": { "message": "sleep 5s" } }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "cancelled" }
+      }
     }
   ]
 }

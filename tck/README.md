@@ -35,4 +35,4 @@
      "skipped": []
    }
    ```
-   `python3 tck/verify_parity.py --manifest tck/manifest.json --validate-tck` validates all schemas, vectors, wire scenarios, and manifest consistency. Passing `--reports <files...>` additionally enforces **100% scenario ID coverage with zero failures or skips** across every reported language.
+   `python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root .` validates all schemas, vectors, wire scenarios (including `exchanges: []` zero-network pre-flight scenarios), and manifest consistency. Passing `--require-jsonschema` validates `tck/manifest.json` and every `tck/wire/*.json` file with a Draft 2020-12 validator (`jsonschema`). Passing `--reports <files...>` additionally enforces **100% scenario ID coverage with zero failures or skips** across every reported language.

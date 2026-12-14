@@ -35,8 +35,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Validate JSON schemas, TCK vectors, wire scenarios, and manifest
-        run: python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root .
+      - name: Validate JSON schemas (Draft 2020-12), TCK vectors, wire scenarios, and manifest
+        run: |
+          python3 -m venv "$RUNNER_TEMP/tck-venv"
+          "$RUNNER_TEMP/tck-venv/bin/pip" install --quiet jsonschema
+          "$RUNNER_TEMP/tck-venv/bin/python" tck/verify_parity.py --manifest tck/manifest.json --repo-root . --require-jsonschema
 
-      - name: Build and test shared TCK loopback server
-        run: cargo test --manifest-path tck/server/Cargo.toml
+      - name: Check formatting, clippy, and tests on shared TCK loopback server
+        working-directory: tck/server
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test --locked

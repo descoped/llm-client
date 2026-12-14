@@ -229,7 +229,10 @@ impl<'a> Parser<'a> {
             self.pos += lit.len();
             Ok(val)
         } else {
-            Err(ParseError(format!("invalid literal at offset {}", self.pos)))
+            Err(ParseError(format!(
+                "invalid literal at offset {}",
+                self.pos
+            )))
         }
     }
 

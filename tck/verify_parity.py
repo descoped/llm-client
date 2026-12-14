@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Validate descoped/llm-client spec schemas, TCK fixtures, and multi-language parity reports.
 
-Zero third-party dependencies (Python 3.11+ stdlib only).
+Runs with Python 3.11+ stdlib only; when the optional `jsonschema` package is installed (or
+required via `--require-jsonschema`, as in CI), also validates `tck/manifest.json` and every
+`tck/wire/*.json` suite against the Draft 2020-12 schemas under `spec/schemas/`.
 """
 
 from __future__ import annotations
@@ -9,6 +11,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import pathlib
 import sys
 from typing import Any
@@ -32,6 +35,59 @@ def load_json(path: pathlib.Path) -> Any:
         raise ValueError(f"{path}: invalid JSON: {exc}") from exc
 
 
+def _jcs_number(val: int | float) -> str:
+    """Serialize an IEEE 754 number per RFC 8785 §3.2.2.3 (ECMAScript Number::toString)."""
+    if isinstance(val, int) and not isinstance(val, bool):
+        if -9_007_199_254_740_991 <= val <= 9_007_199_254_740_991:
+            return str(val)
+        val = float(val)
+    if not math.isfinite(val):
+        raise ValueError(f"non-finite number not allowed in JCS: {val!r}")
+    if val == 0.0:
+        return "0"
+    sign = "-" if math.copysign(1.0, val) < 0 else ""
+    a = abs(val)
+    if a == math.trunc(a) and a < 1e21:
+        return f"{sign}{int(a)}"
+    # Python's shortest-roundtrip repr matches ECMAScript Ryu for finite floats;
+    # normalize exponent thresholds (1e-6 <= a < 1e21 uses fixed notation in ES/JCS).
+    s = repr(a)
+    if "e" in s or "E" in s:
+        mant, exp_s = s.lower().split("e")
+        exp = int(exp_s)
+        digits = mant.replace(".", "")
+        if -6 <= exp < 21:
+            if exp >= 0:
+                int_len = exp + 1
+                if int_len >= len(digits):
+                    return f"{sign}{digits}{'0' * (int_len - len(digits))}"
+                return f"{sign}{digits[:int_len]}.{digits[int_len:]}"
+            return f"{sign}0.{'0' * (-exp - 1)}{digits}"
+        exp_sign = "+" if exp >= 0 else "-"
+        return f"{sign}{mant}e{exp_sign}{abs(exp)}"
+    return f"{sign}{s}"
+
+
+def jcs_dumps(value: Any) -> str:
+    """RFC 8785 (JCS) canonical JSON serialization (UTF-16 key sort + ES numbers)."""
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return _jcs_number(value)
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, list):
+        return "[" + ",".join(jcs_dumps(item) for item in value) + "]"
+    if isinstance(value, dict):
+        items = sorted(value.items(), key=lambda kv: kv[0].encode("utf-16-be"))
+        return "{" + ",".join(
+            f"{json.dumps(k, ensure_ascii=False)}:{jcs_dumps(v)}" for k, v in items
+        ) + "}"
+    raise TypeError(f"unsupported JCS value type: {type(value).__name__}")
+
+
 def validate_schemas(schemas_dir: pathlib.Path) -> list[str]:
     errors: list[str] = []
     schema_files = sorted(schemas_dir.glob("*.schema.json"))
@@ -53,6 +109,51 @@ def validate_schemas(schemas_dir: pathlib.Path) -> list[str]:
     return errors
 
 
+def validate_with_jsonschema(
+    schemas_dir: pathlib.Path,
+    manifest_path: pathlib.Path,
+    wire_files: list[pathlib.Path],
+    require: bool,
+) -> tuple[bool, list[str]]:
+    try:
+        from jsonschema import Draft202012Validator
+        from referencing import Registry, Resource
+    except ImportError:
+        if require:
+            return False, [
+                "jsonschema package is required (--require-jsonschema) but not installed"
+            ]
+        return False, []
+
+    errors: list[str] = []
+    resources: list[tuple[str, Resource[Any]]] = []
+    schemas_by_name: dict[str, dict[str, Any]] = {}
+    for sf in sorted(schemas_dir.glob("*.schema.json")):
+        doc = load_json(sf)
+        Draft202012Validator.check_schema(doc)
+        schemas_by_name[sf.name] = doc
+        resources.append((doc["$id"], Resource.from_contents(doc)))
+
+    registry: Registry[Any] = Registry().with_resources(resources)
+
+    manifest_validator = Draft202012Validator(
+        schemas_by_name["tck-manifest.schema.json"], registry=registry
+    )
+    manifest_doc = load_json(manifest_path)
+    for err in manifest_validator.iter_errors(manifest_doc):
+        errors.append(f"{manifest_path}: schema error at {'/'.join(map(str, err.path))}: {err.message}")
+
+    wire_validator = Draft202012Validator(
+        schemas_by_name["tck-wire-scenario.schema.json"], registry=registry
+    )
+    for wf in wire_files:
+        wire_doc = load_json(wf)
+        for err in wire_validator.iter_errors(wire_doc):
+            errors.append(f"{wf}: schema error at {'/'.join(map(str, err.path))}: {err.message}")
+
+    return True, errors
+
+
 def validate_wire_suite(path: pathlib.Path, doc: Any) -> list[str]:
     errors: list[str] = []
     if not isinstance(doc, dict):
@@ -70,8 +171,8 @@ def validate_wire_suite(path: pathlib.Path, doc: Any) -> list[str]:
         if not isinstance(prof, dict) or prof.get("kind") not in VALID_PROVIDER_KINDS:
             errors.append(f"{path} ({sid}): invalid profile")
         exchanges = sc.get("exchanges")
-        if not isinstance(exchanges, list) or not exchanges:
-            errors.append(f"{path} ({sid}): exchanges must be non-empty")
+        if not isinstance(exchanges, list):
+            errors.append(f"{path} ({sid}): exchanges must be a list (empty [] allowed for pre-flight)")
         else:
             for idx, ex in enumerate(exchanges):
                 er = ex.get("expect_request")
@@ -90,12 +191,14 @@ def validate_cassette_digests(path: pathlib.Path, doc: dict[str, Any]) -> list[s
     errors: list[str] = []
     for case in doc.get("cases", []):
         cid = case.get("id", "<missing>")
-        canonical = json.dumps(
-            case["request"], sort_keys=True, separators=(",", ":"), ensure_ascii=False
-        )
+        canonical = jcs_dumps(case["request"])
         digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
         if canonical != case.get("expected_canonical_json"):
-            errors.append(f"{path} ({cid}): canonical JSON mismatch")
+            errors.append(
+                f"{path} ({cid}): canonical JSON mismatch:\n"
+                f"  expected: {case.get('expected_canonical_json')}\n"
+                f"  got:      {canonical}"
+            )
         if digest != case.get("expected_sha256_hex"):
             errors.append(
                 f"{path} ({cid}): digest mismatch: expected {case.get('expected_sha256_hex')}, got {digest}"
@@ -103,12 +206,15 @@ def validate_cassette_digests(path: pathlib.Path, doc: dict[str, Any]) -> list[s
     return errors
 
 
-def validate_tck(repo_root: pathlib.Path, manifest_path: pathlib.Path) -> tuple[set[str], list[str]]:
-    errors = validate_schemas(repo_root / "spec" / "schemas")
+def validate_tck(
+    repo_root: pathlib.Path, manifest_path: pathlib.Path, require_jsonschema: bool
+) -> tuple[set[str], bool, list[str]]:
+    schemas_dir = repo_root / "spec" / "schemas"
+    errors = validate_schemas(schemas_dir)
     try:
         manifest = load_json(manifest_path)
     except ValueError as exc:
-        return set(), errors + [str(exc)]
+        return set(), False, errors + [str(exc)]
 
     if manifest.get("spec_version") != "0.1":
         errors.append(f"{manifest_path}: spec_version must be '0.1'")
@@ -116,10 +222,11 @@ def validate_tck(repo_root: pathlib.Path, manifest_path: pathlib.Path) -> tuple[
     tck_root = manifest_path.parent
     suites = manifest.get("suites")
     if not isinstance(suites, list) or not suites:
-        return set(), errors + [f"{manifest_path}: suites must be non-empty"]
+        return set(), False, errors + [f"{manifest_path}: suites must be non-empty"]
 
     all_ids: set[str] = set()
     listed_files: set[pathlib.Path] = set()
+    wire_files: list[pathlib.Path] = []
 
     for suite in suites:
         rel = suite.get("file")
@@ -148,6 +255,7 @@ def validate_tck(repo_root: pathlib.Path, manifest_path: pathlib.Path) -> tuple[
             continue
 
         if layer == "wire":
+            wire_files.append(suite_file)
             errors.extend(validate_wire_suite(suite_file, doc))
         elif suite_file.name == "cassette-digest.json":
             errors.extend(validate_cassette_digests(suite_file, doc))
@@ -165,13 +273,17 @@ def validate_tck(repo_root: pathlib.Path, manifest_path: pathlib.Path) -> tuple[
                 errors.append(f"{manifest_path}: duplicate global case ID '{cid}'")
             all_ids.add(cid)
 
-    # Ensure no orphaned vector or wire files exist outside manifest.json.
     for folder in ("vectors", "wire"):
         for candidate in sorted((tck_root / folder).glob("*.json")):
             if candidate.resolve() not in listed_files:
                 errors.append(f"{candidate}: not registered in {manifest_path.name}")
 
-    return all_ids, errors
+    used_jsonschema, schema_errors = validate_with_jsonschema(
+        schemas_dir, manifest_path, wire_files, require_jsonschema
+    )
+    errors.extend(schema_errors)
+
+    return all_ids, used_jsonschema, errors
 
 
 def validate_reports(manifest_ids: set[str], report_paths: list[pathlib.Path]) -> list[str]:
@@ -208,10 +320,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Validate TCK fixtures and language parity reports.")
     parser.add_argument("--manifest", type=pathlib.Path, default=pathlib.Path("tck/manifest.json"))
     parser.add_argument("--repo-root", type=pathlib.Path, default=pathlib.Path("."))
+    parser.add_argument("--require-jsonschema", action="store_true")
     parser.add_argument("--reports", type=pathlib.Path, nargs="*", default=[])
     args = parser.parse_args()
 
-    manifest_ids, errors = validate_tck(args.repo_root.resolve(), args.manifest.resolve())
+    manifest_ids, used_jsonschema, errors = validate_tck(
+        args.repo_root.resolve(), args.manifest.resolve(), args.require_jsonschema
+    )
     if args.reports:
         errors.extend(validate_reports(manifest_ids, [p.resolve() for p in args.reports]))
 
@@ -220,7 +335,8 @@ def main() -> int:
             print(f"ERROR: {err}", file=sys.stderr)
         return 1
 
-    msg = f"TCK valid: {len(manifest_ids)} required cases verified"
+    schema_note = " (Draft 2020-12 jsonschema validated)" if used_jsonschema else ""
+    msg = f"TCK valid: {len(manifest_ids)} required cases verified{schema_note}"
     if args.reports:
         msg += f"; {len(args.reports)} language report(s) at 100% parity"
     print(msg)

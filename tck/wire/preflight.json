@@ -1,0 +1,282 @@
+{
+  "suite": "wire-preflight",
+  "provider_kind": "openai",
+  "scenarios": [
+    {
+      "id": "wire/preflight/err-already-cancelled",
+      "description": "Pre-cancelled call fails closed as cancelled with zero outbound HTTP requests",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "credential_ref": "openai-key"
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "client_options": { "cancel_after_ms": 0 },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "cancelled" }
+      }
+    },
+    {
+      "id": "wire/preflight/err-empty-model",
+      "description": "Empty/whitespace model name fails closed as configuration before any network call",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "credential_ref": "openai-key"
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "   ",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "configuration" }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openai-below-min-output-tokens",
+      "description": "OpenAI Responses enforces min_output_tokens=16 and rejects max_tokens=15 before egress",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "credential_ref": "openai-key"
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 15,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "configuration" }
+      }
+    },
+    {
+      "id": "wire/preflight/err-compat-below-min-output-tokens",
+      "description": "openai_compatible enforces min_output_tokens=1 and rejects max_tokens=0 before egress",
+      "mode": "unary",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 0,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "configuration" }
+      }
+    },
+    {
+      "id": "wire/preflight/err-duplicate-tool-names",
+      "description": "Duplicate tool names in request.tools fail closed as configuration before egress",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "credential_ref": "openai-key"
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Use tools" }] }],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "lookup",
+            "description": "First",
+            "input_schema": { "type": "object", "additionalProperties": false, "properties": {} }
+          },
+          {
+            "name": "lookup",
+            "description": "Duplicate",
+            "input_schema": { "type": "object", "additionalProperties": false, "properties": {} }
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "configuration" }
+      }
+    },
+    {
+      "id": "wire/preflight/err-validate-dialect-failure",
+      "description": "Invalid ResponseFormat json_schema (missing additionalProperties: false) fails closed before egress",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "credential_ref": "openai-key"
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "JSON please" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "json_schema",
+          "name": "BadSchema",
+          "schema": {
+            "type": "object",
+            "properties": { "a": { "type": "string" } }
+          }
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "configuration" }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openai-unsupported-top-k",
+      "description": "Passing sampling.top_k to OpenAI Responses fails closed as configuration before egress",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "credential_ref": "openai-key"
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": { "top_k": 40 }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "configuration" }
+      }
+    },
+    {
+      "id": "wire/preflight/err-capability-unsupported-tool-use",
+      "description": "Sending tools to a provider/model lacking tool_use capability fails closed before egress",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-basic",
+        "kind": "openai",
+        "credential_ref": "openai-key",
+        "capabilities_override": ["basic_completion"]
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Use tool" }] }],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "ping",
+            "description": "Ping",
+            "input_schema": { "type": "object", "additionalProperties": false, "properties": {} }
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "capability_unsupported", "capability": "tool_use" }
+      }
+    },
+    {
+      "id": "wire/preflight/err-capability-unsupported-streaming",
+      "description": "Calling dispatch_stream on a provider/model lacking streaming capability fails closed before egress",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-basic",
+        "kind": "openai",
+        "credential_ref": "openai-key",
+        "capabilities_override": ["basic_completion"]
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Stream" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "capability_unsupported", "capability": "streaming" }
+      }
+    },
+    {
+      "id": "wire/preflight/err-capability-unsupported-structured-outputs",
+      "description": "Sending ResponseFormat.json_schema to a provider/model lacking structured_outputs fails closed before egress",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-basic",
+        "kind": "openai",
+        "credential_ref": "openai-key",
+        "capabilities_override": ["basic_completion"]
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "JSON" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "json_schema",
+          "name": "OkSchema",
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["ok"],
+            "properties": { "ok": { "type": "boolean" } }
+          }
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "capability_unsupported", "capability": "structured_outputs" }
+      }
+    }
+  ]
+}

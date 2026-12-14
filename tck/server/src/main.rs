@@ -136,10 +136,14 @@ fn parse_scenario(val: &JsonValue) -> Result<Scenario, String> {
         let resp_v = ex
             .get("response")
             .ok_or_else(|| format!("scenario {id} exchange missing response"))?;
-        let status = resp_v
+        let status_raw = resp_v
             .get("status")
             .and_then(JsonValue::as_u64)
-            .ok_or("response missing status")? as u16;
+            .ok_or("response missing status")?;
+        let status = u16::try_from(status_raw)
+            .ok()
+            .filter(|code| (100..=599).contains(code))
+            .ok_or_else(|| format!("response status out of HTTP range: {status_raw}"))?;
         let delay_headers_ms = resp_v
             .get("delay_headers_ms")
             .and_then(JsonValue::as_u64)
@@ -153,21 +157,22 @@ fn parse_scenario(val: &JsonValue) -> Result<Scenario, String> {
                 .and_then(JsonValue::as_str)
                 .map(|s| s.as_bytes().to_vec())
         };
-        let stream_chunks = if let Some(arr) = resp_v.get("stream_chunks").and_then(JsonValue::as_array) {
-            let mut chunks = Vec::with_capacity(arr.len());
-            for c in arr {
-                let delay_ms = c.get("delay_ms").and_then(JsonValue::as_u64).unwrap_or(0);
-                let data = c
-                    .get("data")
-                    .and_then(JsonValue::as_str)
-                    .ok_or("stream_chunk missing data")?
-                    .to_string();
-                chunks.push(StreamChunkSpec { delay_ms, data });
-            }
-            Some(chunks)
-        } else {
-            None
-        };
+        let stream_chunks =
+            if let Some(arr) = resp_v.get("stream_chunks").and_then(JsonValue::as_array) {
+                let mut chunks = Vec::with_capacity(arr.len());
+                for c in arr {
+                    let delay_ms = c.get("delay_ms").and_then(JsonValue::as_u64).unwrap_or(0);
+                    let data = c
+                        .get("data")
+                        .and_then(JsonValue::as_str)
+                        .ok_or("stream_chunk missing data")?
+                        .to_string();
+                    chunks.push(StreamChunkSpec { delay_ms, data });
+                }
+                Some(chunks)
+            } else {
+                None
+            };
 
         exchanges.push(ExchangeSpec {
             expect_request: ExpectRequest {
@@ -191,13 +196,23 @@ fn parse_scenario(val: &JsonValue) -> Result<Scenario, String> {
     Ok(Scenario { id, exchanges })
 }
 
-fn string_map(val: Option<&JsonValue>, lower_keys: bool) -> Result<BTreeMap<String, String>, String> {
+fn string_map(
+    val: Option<&JsonValue>,
+    lower_keys: bool,
+) -> Result<BTreeMap<String, String>, String> {
     let mut map = BTreeMap::new();
     let Some(v) = val else { return Ok(map) };
     let obj = v.as_object().ok_or("expected JSON object for string map")?;
     for (k, val) in obj {
-        let s = val.as_str().ok_or("expected string value in map")?.to_string();
-        let key = if lower_keys { k.to_ascii_lowercase() } else { k.clone() };
+        let s = val
+            .as_str()
+            .ok_or("expected string value in map")?
+            .to_string();
+        let key = if lower_keys {
+            k.to_ascii_lowercase()
+        } else {
+            k.clone()
+        };
         map.insert(key, s);
     }
     Ok(map)
@@ -209,7 +224,11 @@ fn string_list(val: Option<&JsonValue>, lower: bool) -> Result<Vec<String>, Stri
     let arr = v.as_array().ok_or("expected JSON array for string list")?;
     for item in arr {
         let s = item.as_str().ok_or("expected string in list")?;
-        list.push(if lower { s.to_ascii_lowercase() } else { s.to_string() });
+        list.push(if lower {
+            s.to_ascii_lowercase()
+        } else {
+            s.to_string()
+        });
     }
     Ok(list)
 }
@@ -223,7 +242,10 @@ fn read_http_request(stream: &TcpStream) -> Result<Option<ParsedHttpRequest>, St
     if n == 0 {
         return Ok(None);
     }
-    let parts: Vec<&str> = request_line.trim_end_matches(['\r', '\n']).split(' ').collect();
+    let parts: Vec<&str> = request_line
+        .trim_end_matches(['\r', '\n'])
+        .split(' ')
+        .collect();
     if parts.len() < 2 {
         return Err(format!("malformed request line: {request_line:?}"));
     }
@@ -272,12 +294,7 @@ fn read_http_request(stream: &TcpStream) -> Result<Option<ParsedHttpRequest>, St
             reader
                 .read_line(&mut size_line)
                 .map_err(|e| format!("read chunk size: {e}"))?;
-            let hex_len = size_line
-                .trim()
-                .split(';')
-                .next()
-                .unwrap_or("")
-                .trim();
+            let hex_len = size_line.trim().split(';').next().unwrap_or("").trim();
             let chunk_len = usize::from_str_radix(hex_len, 16)
                 .map_err(|_| format!("invalid chunk length: {hex_len:?}"))?;
             if chunk_len == 0 {
@@ -395,6 +412,11 @@ fn verify_request_against_expectation(
             None => errs.push(format!("exchange[{idx}]: missing query param '{k}'")),
         }
     }
+    for k in actual.query.keys() {
+        if !expected.query.contains_key(k) {
+            errs.push(format!("exchange[{idx}]: unexpected query param '{k}'"));
+        }
+    }
     for (h, v) in &expected.required_headers {
         match actual.headers.get(h) {
             Some(av) if av == v || (h == "content-type" && av.starts_with(v.as_str())) => {}
@@ -414,7 +436,12 @@ fn verify_request_against_expectation(
         match json::parse(&body_str) {
             Ok(actual_json) => {
                 if let Some(ref exp_body) = expected.body_contains {
-                    assert_contains(&format!("exchange[{idx}].body"), exp_body, &actual_json, &mut errs);
+                    assert_contains(
+                        &format!("exchange[{idx}].body"),
+                        exp_body,
+                        &actual_json,
+                        &mut errs,
+                    );
                 }
                 if let Some(obj) = actual_json.as_object() {
                     for absent in &expected.body_absent_keys {
@@ -426,7 +453,9 @@ fn verify_request_against_expectation(
                     }
                 }
             }
-            Err(e) => errs.push(format!("exchange[{idx}]: request body is not valid JSON: {e}")),
+            Err(e) => errs.push(format!(
+                "exchange[{idx}]: request body is not valid JSON: {e}"
+            )),
         }
     }
     errs
@@ -462,14 +491,20 @@ fn handle_connection(mut stream: TcpStream, state: Arc<ServerState>) {
             Ok(v) => v,
             Err(e) => {
                 let mut m = BTreeMap::new();
-                m.insert("error".into(), JsonValue::String(format!("invalid JSON: {e}")));
+                m.insert(
+                    "error".into(),
+                    JsonValue::String(format!("invalid JSON: {e}")),
+                );
                 write_json_response(&mut stream, 400, &JsonValue::Object(m));
                 return;
             }
         };
         let Some(scenario_id) = parsed.get("scenario_id").and_then(JsonValue::as_str) else {
             let mut m = BTreeMap::new();
-            m.insert("error".into(), JsonValue::String("missing scenario_id".into()));
+            m.insert(
+                "error".into(),
+                JsonValue::String("missing scenario_id".into()),
+            );
             write_json_response(&mut stream, 400, &JsonValue::Object(m));
             return;
         };
@@ -571,7 +606,8 @@ fn handle_connection(mut stream: TcpStream, state: Arc<ServerState>) {
             }
             let ex = sess.scenario.exchanges[idx].clone();
             sess.next_exchange += 1;
-            let errs = verify_request_against_expectation(idx, &ex.expect_request, &req, vendor_path);
+            let errs =
+                verify_request_against_expectation(idx, &ex.expect_request, &req, vendor_path);
             sess.errors.extend(errs);
             ex.response
         };
@@ -728,7 +764,10 @@ mod tests {
         });
 
         // 1. Health check
-        let health = raw_http(addr, "GET /__tck/health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        let health = raw_http(
+            addr,
+            "GET /__tck/health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+        );
         assert!(health.starts_with("HTTP/1.1 200 OK"));
         assert!(health.contains("\"ok\":true"));
 
@@ -760,7 +799,9 @@ mod tests {
         // 4. Verify session passed with zero errors
         let verify = raw_http(
             addr,
-            &format!("POST /__tck/session/{sid}/verify HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n"),
+            &format!(
+                "POST /__tck/session/{sid}/verify HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n"
+            ),
         );
         let (_, v_body) = verify.split_once("\r\n\r\n").unwrap();
         let v_json = json::parse(v_body).unwrap();
@@ -775,7 +816,13 @@ mod tests {
             ),
         );
         let (_, b2) = begin2.split_once("\r\n\r\n").unwrap();
-        let sid2 = json::parse(b2).unwrap().get("session_id").unwrap().as_str().unwrap().to_string();
+        let sid2 = json::parse(b2)
+            .unwrap()
+            .get("session_id")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_string();
         let _ = raw_http(
             addr,
             &format!(
@@ -785,11 +832,44 @@ mod tests {
         );
         let verify2 = raw_http(
             addr,
-            &format!("POST /__tck/session/{sid2}/verify HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n"),
+            &format!(
+                "POST /__tck/session/{sid2}/verify HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n"
+            ),
         );
         let (_, v2_body) = verify2.split_once("\r\n\r\n").unwrap();
         let v2_json = json::parse(v2_body).unwrap();
         assert_eq!(v2_json.get("ok"), Some(&JsonValue::Bool(false)));
         assert!(v2_body.contains("forbidden header 'authorization'"));
+
+        // 6. Zero-exchange pre-flight scenario passes when no HTTP request is made
+        let pf_begin_body = r#"{"scenario_id":"wire/preflight/err-empty-model"}"#;
+        let pf_begin = raw_http(
+            addr,
+            &format!(
+                "POST /__tck/session HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{pf_begin_body}",
+                pf_begin_body.len()
+            ),
+        );
+        let (_, pf_b) = pf_begin.split_once("\r\n\r\n").unwrap();
+        let pf_sid = json::parse(pf_b)
+            .unwrap()
+            .get("session_id")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_string();
+        let pf_verify = raw_http(
+            addr,
+            &format!(
+                "POST /__tck/session/{pf_sid}/verify HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n"
+            ),
+        );
+        let (_, pf_v_body) = pf_verify.split_once("\r\n\r\n").unwrap();
+        let pf_v_json = json::parse(pf_v_body).unwrap();
+        assert_eq!(pf_v_json.get("ok"), Some(&JsonValue::Bool(true)));
+        assert_eq!(
+            pf_v_json.get("exchanges_completed"),
+            Some(&JsonValue::Number(0.0))
+        );
     }
 }

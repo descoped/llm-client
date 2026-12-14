@@ -69,7 +69,8 @@ disagrees with a TCK case, fix the language, not the fixture, unless `spec/v0.1.
   GitHub Action by full commit SHA with a `# vX.Y.Z` comment.
 - **PR workflow & owner-gated releases:** changes land on `main` through pull requests (never force-push `main`).
   Package publishing (crates.io, npm, PyPI, Maven Central, Go tags) happens only on the owner's explicit word. Java
-  SNAPSHOTs go only from CI on `main` to `https://maven.descoped.io/` (never add `<distributionManagement>`).
+  SNAPSHOTs go only from CI on `main` to `https://maven.descoped.io/` (never add `<distributionManagement>`). Ask the
+  owner before making product or packaging decisions.
 
 ## Commands
 

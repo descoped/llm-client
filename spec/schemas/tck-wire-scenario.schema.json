@@ -39,7 +39,12 @@
             "credential_ref": { "type": "string" },
             "api_version": { "type": "string" },
             "deployment": { "type": "string" },
-            "base_url_suffix": { "type": "string" }
+            "base_url_suffix": { "type": "string" },
+            "capabilities_override": {
+              "type": "array",
+              "items": { "$ref": "provider-profile.schema.json#/$defs/ProviderCapability" },
+              "uniqueItems": true
+            }
           }
         },
         "credential": {
@@ -94,7 +99,8 @@
         "request": { "type": "object" },
         "exchanges": {
           "type": "array",
-          "minItems": 1,
+          "minItems": 0,
+          "description": "Ordered HTTP exchanges expected by tck/server. Empty array [] asserts zero outbound HTTP requests (pre-flight fail-closed checks).",
           "items": { "$ref": "#/$defs/HttpExchange" }
         },
         "expected": {
@@ -137,6 +143,7 @@
             "body_contains": { "type": "object" },
             "body_absent_keys": {
               "type": "array",
+              "description": "Top-level JSON object keys that must be absent from the outbound request body.",
               "items": { "type": "string" }
             }
           }
