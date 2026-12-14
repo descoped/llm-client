@@ -1,7 +1,8 @@
+use descoped_llm_client::CancellationToken;
 use descoped_llm_client::adapters::create_provider;
 use descoped_llm_client::aggregator::StreamAggregator;
 use descoped_llm_client::cassette::{
-    RecordingProvider, ReplayProvider, jcs_canonicalize, request_digest,
+    CassetteEntry, LlmCassette, RecordingProvider, ReplayProvider, jcs_canonicalize, request_digest,
 };
 use descoped_llm_client::credential::{ProviderAuthMode, ProviderCredential};
 use descoped_llm_client::egress::{exponential_backoff, parse_retry_after};
@@ -16,18 +17,17 @@ use descoped_llm_client::schema::{
 };
 use descoped_llm_client::sse::{SseEvent, SseParseError, SseParser};
 use descoped_llm_client::types::{
-    ContentBlock, FinishReason, LlmRequest, LlmResponse, ModelSpec, ProviderCapability,
-    ReasoningEffort, ResponseFormat, SafetyCategory, StreamingChunk, ToolChoice,
+    ContentBlock, FinishReason, LlmRequest, LlmResponse, Message, ModelInfo, ModelRequirements,
+    ModelSpec, ProviderCapability, ReasoningEffort, ResponseFormat, SafetyCategory, StreamingChunk,
+    ToolChoice,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 use tokio_stream::StreamExt;
-use tokio_util::sync::CancellationToken;
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -51,14 +51,14 @@ impl TckServerGuard {
     fn start(root: &Path) -> Self {
         let manifest = root.join("tck/server/Cargo.toml");
         let build = Command::new("cargo")
-            .args(["build", "--quiet", "--manifest-path"])
+            .args(["build", "--locked", "--quiet", "--manifest-path"])
             .arg(&manifest)
             .status()
             .expect("invoke cargo build for tck/server");
         assert!(build.success(), "tck/server build failed");
 
         let bin = root.join("tck/server/target/debug/llm-client-tck-server");
-        // Fall back to `cargo run --quiet` if a shared CARGO_TARGET_DIR moved the binary.
+        // Fall back to `cargo run --locked --quiet` if a shared CARGO_TARGET_DIR moved the binary.
         let mut child = if bin.is_file() {
             Command::new(&bin)
                 .args(["--wire-dir"])
@@ -70,7 +70,7 @@ impl TckServerGuard {
                 .expect("spawn tck-server binary")
         } else {
             Command::new("cargo")
-                .args(["run", "--quiet", "--manifest-path"])
+                .args(["run", "--locked", "--quiet", "--manifest-path"])
                 .arg(&manifest)
                 .args(["--", "--wire-dir"])
                 .arg(root.join("tck/wire"))
@@ -150,7 +150,13 @@ fn run_profile_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<S
                         Some(f) => match &e {
                             ProfileError::UnknownField { field }
                             | ProfileError::FieldNotHonoured { field, .. } => field == f,
-                            _ => false,
+                            ProfileError::InvalidId { .. }
+                            | ProfileError::InvalidCredentialRef { .. }
+                            | ProfileError::MissingCredentialRef { .. }
+                            | ProfileError::MissingBaseUrl { .. }
+                            | ProfileError::InvalidBaseUrl { .. }
+                            | ProfileError::InsecureBaseUrl { .. }
+                            | ProfileError::InvalidAzureConfig { .. } => false,
                         },
                         None => true,
                     };
@@ -762,7 +768,13 @@ async fn execute_wire_scenario(
                         ));
                     }
                 }
-                _ => {}
+                LlmProviderError::Cancelled
+                | LlmProviderError::Configuration { .. }
+                | LlmProviderError::Filtered { .. }
+                | LlmProviderError::Status { .. }
+                | LlmProviderError::Parse { .. }
+                | LlmProviderError::Http { .. }
+                | LlmProviderError::Internal { .. } => {}
             }
         }
         other => return Err(format!("unknown expected outcome {other}")),
@@ -819,6 +831,20 @@ async fn tck_conformance_100_percent() {
         failed.is_empty(),
         "TCK failed {} case(s): {failed:?}",
         failed.len()
+    );
+
+    let manifest = load_json(&root.join("tck/manifest.json"));
+    let expected_total: usize = manifest["suites"]
+        .as_array()
+        .expect("manifest suites array")
+        .iter()
+        .map(|s| s["cases"].as_array().expect("suite cases array").len())
+        .sum();
+    assert_eq!(
+        passed.len(),
+        expected_total,
+        "passed case count ({}) must equal manifest case count ({expected_total})",
+        passed.len()
     );
 
     // Run the canonical parity verifier against tck/manifest.json.
@@ -1011,8 +1037,6 @@ fn closed_vocabulary_exhaustive_canaries() {
             | ContentBlock::RedactedThinking { .. } => {}
         }
     }
-    let _ = SystemTime::now();
-    let _ = Arc::new(());
 }
 
 #[test]
@@ -1097,4 +1121,126 @@ fn review_regressions_fail_closed() {
         matches!(err, ModelRouteError::AmbiguousProvider { .. }),
         "expected AmbiguousProvider, got: {err:?}"
     );
+
+    // 5. Non-ASCII secrets must fail closed as configuration across all credential kinds.
+    for res in [
+        ProviderCredential::api_key("sk-secret-café"),
+        ProviderCredential::oauth_bearer("tok-secret-\u{00A0}"),
+        ProviderCredential::gcp_adc("my-proj", "us-central1", Some("tok-é".into())),
+    ] {
+        let err = res.expect_err("non-ASCII secret must be rejected");
+        assert_eq!(err.kind_str(), "configuration");
+    }
+    let gcp = ProviderCredential::gcp_adc("my-proj", "global", Some("tok-ok".into())).unwrap();
+    assert_eq!(gcp.gcp_project(), Some("my-proj"));
+    assert_eq!(gcp.gcp_location(), Some("global"));
+
+    // 6. ProviderProfile::new deduplicates serves while preserving order.
+    let dedup_profile = ProviderProfile::new(
+        ProviderProfileParams::new("dedup-serves", ProviderKind::Openai)
+            .with_credential_ref("openai-key")
+            .with_serves(["gpt-6.2-sol", "gpt-6-luna", "gpt-6.2-sol", "gpt-6-luna"]),
+    )
+    .unwrap();
+    assert_eq!(dedup_profile.serves(), &["gpt-6.2-sol", "gpt-6-luna"]);
+
+    // 7. Leading/trailing whitespace in base_url is rejected fail-closed.
+    let ws_err = ProviderProfile::new(
+        ProviderProfileParams::new("ws-url", ProviderKind::OpenaiCompatible)
+            .with_base_url(" https://api.example.com ")
+            .with_credential_ref("compat-key"),
+    )
+    .unwrap_err();
+    assert_eq!(ws_err.kind_str(), "invalid_base_url");
+
+    // 8. deny_unknown_fields applies to ModelInfo, ModelRequirements, LlmProviderError,
+    //    CassetteEntry, and LlmCassette.
+    assert!(
+        serde_json::from_value::<ModelInfo>(json!({
+            "id": "m1",
+            "display_name": null,
+            "context_window": null,
+            "max_output": null,
+            "capabilities": [],
+            "extra": true
+        }))
+        .is_err()
+    );
+    assert!(
+        serde_json::from_value::<ModelRequirements>(json!({
+            "capabilities": [],
+            "min_context_window": null,
+            "extra": 1
+        }))
+        .is_err()
+    );
+    assert!(
+        serde_json::from_value::<LlmProviderError>(json!({
+            "kind": "configuration",
+            "message": "bad",
+            "extra": "nope"
+        }))
+        .is_err()
+    );
+    assert!(
+        serde_json::from_value::<CassetteEntry>(json!({
+            "request_digest": "abc",
+            "response": {
+                "content": [],
+                "finish_reason": { "kind": "end_turn" },
+                "usage": { "input_tokens": 0, "output_tokens": 0, "cached_tokens": 0 },
+                "model_id": "m1"
+            },
+            "extra": true
+        }))
+        .is_err()
+    );
+    assert!(
+        serde_json::from_value::<LlmCassette>(json!({
+            "scenario": "s",
+            "capabilities": [],
+            "entries": [],
+            "extra": true
+        }))
+        .is_err()
+    );
+
+    // 9. Ergonomic LlmRequest::new fluent builder produces valid requests.
+    let req = LlmRequest::new("gpt-6.2-sol", vec![Message::user("hi")], 64)
+        .with_reasoning(ReasoningEffort::Low);
+    assert_eq!(req.model, "gpt-6.2-sol");
+    assert_eq!(req.max_tokens, 64);
+    assert_eq!(req.reasoning, Some(ReasoningEffort::Low));
+}
+
+#[tokio::test]
+async fn http_redirect_302_is_refused_without_following() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 4096];
+        let _ = socket.read(&mut buf);
+        let resp = "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/steal\r\nContent-Length: 5\r\nConnection: close\r\n\r\nFound";
+        let _ = socket.write_all(resp.as_bytes());
+    });
+
+    let profile = ProviderProfile::new(
+        ProviderProfileParams::new("redirect-test", ProviderKind::Openai)
+            .with_credential_ref("openai-key")
+            .with_base_url(format!("http://{addr}")),
+    )
+    .unwrap();
+    let cred = ProviderCredential::api_key("sk-secret-redirect").unwrap();
+    let provider = create_provider(profile, Some(cred), ClientOptions::default()).unwrap();
+    let req = LlmRequest::new("gpt-6.2-sol", vec![Message::user("hi")], 32);
+    let err = provider
+        .dispatch(req, &CancellationToken::new())
+        .await
+        .expect_err("302 redirect must fail closed");
+    assert_eq!(err.kind_str(), "status");
+    server.join().unwrap();
 }

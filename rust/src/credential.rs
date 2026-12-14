@@ -1,7 +1,7 @@
 use crate::error::LlmProviderError;
 use serde::{Deserialize, Serialize};
 use std::fmt;
-use zeroize::Zeroize;
+use zeroize::Zeroizing;
 
 /// Secret-free projection of outbound credential kind, safe for health/status output and logs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -83,47 +83,53 @@ fn validate_header_secret(val: &str, label: &str) -> Result<(), LlmProviderError
             "{label} must not be empty or whitespace"
         )));
     }
-    if val
-        .bytes()
-        .any(|b| b == b'\r' || b == b'\n' || b == 0 || b < 0x20 || b == 0x7f)
-    {
+    if val.bytes().any(|b| !(0x20..0x7f).contains(&b)) {
         return Err(LlmProviderError::configuration(format!(
-            "{label} contains forbidden control characters"
+            "{label} must contain only printable ASCII characters"
         )));
     }
     Ok(())
 }
 
-/// Closed, non-`Serialize`, redacting credential holding outbound provider auth material.
-///
-/// Secret bytes are wiped on drop via `zeroize`. `Debug` and `Display` always emit
-/// `<redacted:kind>` and never reveal any secret bytes.
 #[derive(Clone)]
-pub enum ProviderCredential {
+enum ProviderCredentialInner {
     ApiKey {
-        key: String,
+        key: Zeroizing<String>,
     },
     OauthBearer {
-        token: String,
+        token: Zeroizing<String>,
     },
     GcpAdc {
         project: String,
         location: String,
-        access_token: Option<String>,
+        access_token: Option<Zeroizing<String>>,
     },
+}
+
+/// Closed, opaque, non-`Serialize`, redacting credential holding outbound provider auth material.
+///
+/// Secret bytes are wiped on drop via `zeroize::Zeroizing`. `Debug` and `Display` always emit
+/// `<redacted:kind>` and never reveal any secret bytes.
+#[derive(Clone)]
+pub struct ProviderCredential {
+    inner: ProviderCredentialInner,
 }
 
 impl ProviderCredential {
     pub fn api_key(key: impl Into<String>) -> Result<Self, LlmProviderError> {
-        let key = key.into();
+        let key = Zeroizing::new(key.into());
         validate_header_secret(&key, "api_key")?;
-        Ok(Self::ApiKey { key })
+        Ok(Self {
+            inner: ProviderCredentialInner::ApiKey { key },
+        })
     }
 
     pub fn oauth_bearer(token: impl Into<String>) -> Result<Self, LlmProviderError> {
-        let token = token.into();
+        let token = Zeroizing::new(token.into());
         validate_header_secret(&token, "oauth_bearer")?;
-        Ok(Self::OauthBearer { token })
+        Ok(Self {
+            inner: ProviderCredentialInner::OauthBearer { token },
+        })
     }
 
     pub fn gcp_adc(
@@ -133,6 +139,7 @@ impl ProviderCredential {
     ) -> Result<Self, LlmProviderError> {
         let project = project.into();
         let location = location.into();
+        let access_token = access_token.map(Zeroizing::new);
         if !is_valid_gcp_label(&project) {
             return Err(LlmProviderError::configuration(
                 "gcp_adc project must match ^[a-z0-9][a-z0-9-]{0,62}$",
@@ -146,51 +153,75 @@ impl ProviderCredential {
         if let Some(ref tok) = access_token {
             validate_header_secret(tok, "gcp_adc.access_token")?;
         }
-        Ok(Self::GcpAdc {
-            project,
-            location,
-            access_token,
+        Ok(Self {
+            inner: ProviderCredentialInner::GcpAdc {
+                project,
+                location,
+                access_token,
+            },
         })
     }
 
     pub fn auth_mode(&self) -> ProviderAuthMode {
-        match self {
-            Self::ApiKey { .. } => ProviderAuthMode::ApiKey,
-            Self::OauthBearer { .. } => ProviderAuthMode::OauthBearer,
-            Self::GcpAdc { .. } => ProviderAuthMode::GcpAdc,
+        match &self.inner {
+            ProviderCredentialInner::ApiKey { .. } => ProviderAuthMode::ApiKey,
+            ProviderCredentialInner::OauthBearer { .. } => ProviderAuthMode::OauthBearer,
+            ProviderCredentialInner::GcpAdc { .. } => ProviderAuthMode::GcpAdc,
         }
     }
 
     pub fn redacted_string(&self) -> &'static str {
-        match self {
-            Self::ApiKey { .. } => "<redacted:api_key>",
-            Self::OauthBearer { .. } => "<redacted:oauth_bearer>",
-            Self::GcpAdc { .. } => "<redacted:gcp_adc>",
+        match &self.inner {
+            ProviderCredentialInner::ApiKey { .. } => "<redacted:api_key>",
+            ProviderCredentialInner::OauthBearer { .. } => "<redacted:oauth_bearer>",
+            ProviderCredentialInner::GcpAdc { .. } => "<redacted:gcp_adc>",
+        }
+    }
+
+    pub fn gcp_project(&self) -> Option<&str> {
+        match &self.inner {
+            ProviderCredentialInner::GcpAdc { project, .. } => Some(project.as_str()),
+            ProviderCredentialInner::ApiKey { .. }
+            | ProviderCredentialInner::OauthBearer { .. } => None,
+        }
+    }
+
+    pub fn gcp_location(&self) -> Option<&str> {
+        match &self.inner {
+            ProviderCredentialInner::GcpAdc { location, .. } => Some(location.as_str()),
+            ProviderCredentialInner::ApiKey { .. }
+            | ProviderCredentialInner::OauthBearer { .. } => None,
         }
     }
 
     pub(crate) fn expose_api_key(&self) -> Option<&str> {
-        match self {
-            Self::ApiKey { key } => Some(key.as_str()),
-            Self::OauthBearer { .. } | Self::GcpAdc { .. } => None,
+        match &self.inner {
+            ProviderCredentialInner::ApiKey { key } => Some(key.as_str()),
+            ProviderCredentialInner::OauthBearer { .. }
+            | ProviderCredentialInner::GcpAdc { .. } => None,
         }
     }
 
     pub(crate) fn expose_oauth_bearer(&self) -> Option<&str> {
-        match self {
-            Self::OauthBearer { token } => Some(token.as_str()),
-            Self::ApiKey { .. } | Self::GcpAdc { .. } => None,
+        match &self.inner {
+            ProviderCredentialInner::OauthBearer { token } => Some(token.as_str()),
+            ProviderCredentialInner::ApiKey { .. } | ProviderCredentialInner::GcpAdc { .. } => None,
         }
     }
 
     pub(crate) fn expose_gcp_adc(&self) -> Option<(&str, &str, Option<&str>)> {
-        match self {
-            Self::GcpAdc {
+        match &self.inner {
+            ProviderCredentialInner::GcpAdc {
                 project,
                 location,
                 access_token,
-            } => Some((project.as_str(), location.as_str(), access_token.as_deref())),
-            Self::ApiKey { .. } | Self::OauthBearer { .. } => None,
+            } => Some((
+                project.as_str(),
+                location.as_str(),
+                access_token.as_deref().map(String::as_str),
+            )),
+            ProviderCredentialInner::ApiKey { .. }
+            | ProviderCredentialInner::OauthBearer { .. } => None,
         }
     }
 }
@@ -204,19 +235,5 @@ impl fmt::Debug for ProviderCredential {
 impl fmt::Display for ProviderCredential {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.redacted_string())
-    }
-}
-
-impl Drop for ProviderCredential {
-    fn drop(&mut self) {
-        match self {
-            Self::ApiKey { key } => key.zeroize(),
-            Self::OauthBearer { token } => token.zeroize(),
-            Self::GcpAdc { access_token, .. } => {
-                if let Some(tok) = access_token {
-                    tok.zeroize();
-                }
-            }
-        }
     }
 }

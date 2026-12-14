@@ -145,12 +145,14 @@ pub fn request_digest(request: &LlmRequest) -> Result<String, LlmProviderError> 
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CassetteEntry {
     pub request_digest: String,
     pub response: LlmResponse,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LlmCassette {
     pub scenario: String,
     pub capabilities: BTreeSet<ProviderCapability>,

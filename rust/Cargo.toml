@@ -4,8 +4,13 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
 license = "Apache-2.0"
+readme = "README.md"
 repository = "https://github.com/descoped/llm-client"
+homepage = "https://github.com/descoped/llm-client/tree/main/rust"
 description = "Direct, zero-framework, standalone LLM client library (Rust North Star)."
+keywords = ["llm", "openai", "anthropic", "gemini", "ai"]
+categories = ["api-bindings", "asynchronous", "web-programming::http-client"]
+exclude = ["tests/tck.rs", "rust-toolchain.toml"]
 
 [lib]
 name = "descoped_llm_client"
@@ -22,13 +27,13 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 thiserror = "2"
-tokio = { version = "1", features = ["rt", "sync", "macros", "time", "io-util"] }
-tokio-stream = { version = "0.1", features = ["sync"] }
-tokio-util = { version = "0.7", features = ["io", "rt"] }
+tokio = { version = "1", features = ["rt", "sync", "macros", "time"] }
+tokio-stream = "0.1"
+tokio-util = "0.7"
 tracing = "0.1"
 url = "2"
 uuid = { version = "1", features = ["v7"] }
 zeroize = "1"
 
 [dev-dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "io-util"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }

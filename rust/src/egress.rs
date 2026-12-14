@@ -2,15 +2,16 @@ use crate::error::{LlmProviderError, UpstreamTimeoutPhase};
 use crate::provider::ClientOptions;
 use crate::sse::{SseEvent, SseParser};
 use crate::types::StreamingChunk;
-use futures_core::Future;
+use futures_core::{Future, Stream};
 use reqwest::header::{HeaderMap, HeaderValue};
 use reqwest::{Client, Response};
 use std::collections::BTreeMap;
+use std::pin::Pin;
+use std::task::{Context, Poll};
 use std::time::{Duration, SystemTime};
 use tokio::sync::mpsc;
 use tokio_stream::StreamExt;
-use tokio_stream::wrappers::ReceiverStream;
-use tokio_util::sync::CancellationToken;
+use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
 use zeroize::Zeroizing;
 
 pub const MAX_ERROR_BODY_BYTES: usize = 1_048_576;
@@ -91,40 +92,86 @@ pub fn capture_safe_headers(headers: &HeaderMap) -> BTreeMap<String, String> {
     safe
 }
 
+struct CancelBiasedStream {
+    rx: mpsc::Receiver<Result<StreamingChunk, LlmProviderError>>,
+    cancel: CancellationToken,
+    cancelled_fut: Pin<Box<WaitForCancellationFutureOwned>>,
+    done: bool,
+}
+
+impl CancelBiasedStream {
+    fn new(
+        rx: mpsc::Receiver<Result<StreamingChunk, LlmProviderError>>,
+        cancel: CancellationToken,
+    ) -> Self {
+        let cancelled_fut = Box::pin(cancel.clone().cancelled_owned());
+        Self {
+            rx,
+            cancel,
+            cancelled_fut,
+            done: false,
+        }
+    }
+}
+
+impl Stream for CancelBiasedStream {
+    type Item = Result<StreamingChunk, LlmProviderError>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        if self.done {
+            return Poll::Ready(None);
+        }
+        if self.cancel.is_cancelled() || self.cancelled_fut.as_mut().poll(cx).is_ready() {
+            self.done = true;
+            return Poll::Ready(Some(Err(LlmProviderError::Cancelled)));
+        }
+        match self.rx.poll_recv(cx) {
+            Poll::Ready(Some(item)) => {
+                if item.is_err() {
+                    self.done = true;
+                }
+                Poll::Ready(Some(item))
+            }
+            Poll::Ready(None) => {
+                self.done = true;
+                Poll::Ready(None)
+            }
+            Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
+async fn send_chunk(
+    tx: &mpsc::Sender<Result<StreamingChunk, LlmProviderError>>,
+    cancel: &CancellationToken,
+    item: Result<StreamingChunk, LlmProviderError>,
+) -> bool {
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => {
+            let _ = tx.try_send(Err(LlmProviderError::Cancelled));
+            false
+        }
+        res = tx.send(item) => res.is_ok(),
+    }
+}
+
 #[derive(Clone)]
 pub struct HttpEgress {
-    unary: Client,
-    stream: Client,
+    client: Client,
     options: ClientOptions,
 }
 
 impl HttpEgress {
     pub fn new(options: ClientOptions) -> Result<Self, LlmProviderError> {
-        let unary = Client::builder()
+        let client = Client::builder()
             .connect_timeout(options.connect_timeout)
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| {
                 LlmProviderError::configuration(format!("build HTTP client failed: {e}"))
             })?;
-        let stream = Client::builder()
-            .connect_timeout(options.connect_timeout)
-            .build()
-            .map_err(|e| {
-                LlmProviderError::configuration(format!("build streaming HTTP client failed: {e}"))
-            })?;
-        Ok(Self {
-            unary,
-            stream,
-            options,
-        })
-    }
-
-    pub fn unary_client(&self) -> &Client {
-        &self.unary
-    }
-
-    pub fn stream_client(&self) -> &Client {
-        &self.stream
+        Ok(Self { client, options })
     }
 
     pub fn options(&self) -> &ClientOptions {
@@ -133,14 +180,13 @@ impl HttpEgress {
 
     /// Executes a unary request closure with `429`-only `RateLimitRetry`, total `unary_deadline`,
     /// and biased cancellation.
-    pub async fn send_unary_with_retry<F, Fut>(
+    pub async fn send_unary_with_retry<F>(
         &self,
         cancel: &CancellationToken,
-        mut send_once: F,
+        mut build_req: F,
     ) -> Result<(u16, HeaderMap, Vec<u8>), LlmProviderError>
     where
-        F: FnMut(&Client) -> Fut,
-        Fut: Future<Output = Result<Response, reqwest::Error>>,
+        F: FnMut(&Client) -> Result<reqwest::RequestBuilder, LlmProviderError>,
     {
         let deadline = tokio::time::Instant::now() + self.options.unary_deadline;
         let resp = self
@@ -148,12 +194,15 @@ impl HttpEgress {
                 cancel,
                 Some(deadline),
                 UpstreamTimeoutPhase::RequestDeadline,
-                || send_once(&self.unary),
+                || build_req(&self.client),
             )
             .await?;
 
         let status = resp.status().as_u16();
         let headers = resp.headers().clone();
+        if cancel.is_cancelled() {
+            return Err(LlmProviderError::Cancelled);
+        }
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         if remaining.is_zero() {
             return Err(LlmProviderError::UpstreamTimeout {
@@ -183,31 +232,29 @@ impl HttpEgress {
 
     /// Executes a streaming request closure with `429`-only `RateLimitRetry`, `awaiting_response`
     /// header timeout, and biased cancellation.
-    pub async fn send_stream_with_retry<F, Fut>(
+    pub async fn send_stream_with_retry<F>(
         &self,
         cancel: &CancellationToken,
-        mut send_once: F,
+        mut build_req: F,
     ) -> Result<Response, LlmProviderError>
     where
-        F: FnMut(&Client) -> Fut,
-        Fut: Future<Output = Result<Response, reqwest::Error>>,
+        F: FnMut(&Client) -> Result<reqwest::RequestBuilder, LlmProviderError>,
     {
         self.retry_429(cancel, None, UpstreamTimeoutPhase::AwaitingResponse, || {
-            send_once(&self.stream)
+            build_req(&self.client)
         })
         .await
     }
 
-    async fn retry_429<F, Fut>(
+    async fn retry_429<F>(
         &self,
         cancel: &CancellationToken,
         overall_deadline: Option<tokio::time::Instant>,
         timeout_phase: UpstreamTimeoutPhase,
-        mut send_once: F,
+        mut build_req: F,
     ) -> Result<Response, LlmProviderError>
     where
-        F: FnMut() -> Fut,
-        Fut: Future<Output = Result<Response, reqwest::Error>>,
+        F: FnMut() -> Result<reqwest::RequestBuilder, LlmProviderError>,
     {
         let mut attempt = 0usize;
         loop {
@@ -227,8 +274,9 @@ impl HttpEgress {
                 None => self.options.awaiting_response,
             };
 
+            let req = build_req()?;
             let resp = cancel_or(cancel, async {
-                match tokio::time::timeout(step_timeout, send_once()).await {
+                match tokio::time::timeout(step_timeout, req.send()).await {
                     Ok(Ok(r)) => Ok(r),
                     Ok(Err(e)) => {
                         if e.is_timeout() {
@@ -262,11 +310,21 @@ impl HttpEgress {
                         self.options.retry_backoff_ceiling,
                     )
                 });
+            // Release the 429 HTTP response/connection immediately before sleeping.
+            drop(resp);
             attempt += 1;
 
             if !delay.is_zero() {
                 if let Some(dl) = overall_deadline {
+                    if cancel.is_cancelled() {
+                        return Err(LlmProviderError::Cancelled);
+                    }
                     let rem = dl.saturating_duration_since(tokio::time::Instant::now());
+                    if rem.is_zero() {
+                        return Err(LlmProviderError::UpstreamTimeout {
+                            phase: timeout_phase,
+                        });
+                    }
                     if delay >= rem {
                         cancel_or(cancel, async {
                             tokio::time::sleep(rem).await;
@@ -338,109 +396,147 @@ impl HttpEgress {
         response: Response,
         initial_chunks: Vec<StreamingChunk>,
         cancel: CancellationToken,
-        mut translate: T,
+        translate: T,
     ) -> crate::provider::ChunkStream
     where
         T: FnMut(SseEvent) -> Result<Vec<StreamingChunk>, LlmProviderError> + Send + 'static,
     {
-        let idle = self.options.stream_idle;
-        let (tx, rx) = mpsc::channel::<Result<StreamingChunk, LlmProviderError>>(32);
-        tokio::spawn(async move {
-            for chunk in initial_chunks {
-                if tx.send(Ok(chunk)).await.is_err() {
+        let byte_stream = response.bytes_stream().map(|item| {
+            item.map_err(|e| {
+                if e.is_timeout() {
+                    LlmProviderError::UpstreamTimeout {
+                        phase: UpstreamTimeoutPhase::StreamIdle,
+                    }
+                } else {
+                    LlmProviderError::http(e.to_string())
+                }
+            })
+        });
+        spawn_sse_byte_stream(
+            self.options.stream_idle,
+            byte_stream,
+            initial_chunks,
+            cancel,
+            translate,
+        )
+    }
+}
+
+pub(crate) fn spawn_sse_byte_stream<S, B, T>(
+    idle: Duration,
+    byte_stream: S,
+    initial_chunks: Vec<StreamingChunk>,
+    cancel: CancellationToken,
+    mut translate: T,
+) -> crate::provider::ChunkStream
+where
+    S: Stream<Item = Result<B, LlmProviderError>> + Send + 'static,
+    B: AsRef<[u8]> + Send + 'static,
+    T: FnMut(SseEvent) -> Result<Vec<StreamingChunk>, LlmProviderError> + Send + 'static,
+{
+    let (tx, rx) = mpsc::channel::<Result<StreamingChunk, LlmProviderError>>(32);
+    let stream_cancel = cancel.clone();
+    tokio::spawn(async move {
+        if cancel.is_cancelled() {
+            let _ = tx.try_send(Err(LlmProviderError::Cancelled));
+            return;
+        }
+        for chunk in initial_chunks {
+            if !send_chunk(&tx, &cancel, Ok(chunk)).await {
+                return;
+            }
+        }
+        tokio::pin!(byte_stream);
+        let mut parser = SseParser::new();
+        let mut idle_deadline = tokio::time::Instant::now() + idle;
+
+        loop {
+            let next_item = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => {
+                    let _ = tx.try_send(Err(LlmProviderError::Cancelled));
                     return;
                 }
-            }
-            let mut byte_stream = response.bytes_stream();
-            let mut parser = SseParser::new();
+                _ = tx.closed() => {
+                    return;
+                }
+                item = tokio::time::timeout_at(idle_deadline, byte_stream.next()) => item,
+            };
 
-            loop {
-                let next_item = tokio::select! {
-                    biased;
-                    _ = cancel.cancelled() => {
-                        let _ = tx.send(Err(LlmProviderError::Cancelled)).await;
-                        return;
-                    }
-                    _ = tx.closed() => {
-                        return;
-                    }
-                    item = tokio::time::timeout(idle, byte_stream.next()) => item,
-                };
-
-                match next_item {
-                    Err(_) => {
-                        let _ = tx
-                            .send(Err(LlmProviderError::UpstreamTimeout {
-                                phase: UpstreamTimeoutPhase::StreamIdle,
-                            }))
-                            .await;
-                        return;
-                    }
-                    Ok(None) => {
-                        match parser.finish() {
-                            Ok(events) => {
-                                for ev in events {
-                                    match translate(ev) {
-                                        Ok(chunks) => {
-                                            for c in chunks {
-                                                if tx.send(Ok(c)).await.is_err() {
-                                                    return;
-                                                }
+            match next_item {
+                Err(_) => {
+                    let _ = send_chunk(
+                        &tx,
+                        &cancel,
+                        Err(LlmProviderError::UpstreamTimeout {
+                            phase: UpstreamTimeoutPhase::StreamIdle,
+                        }),
+                    )
+                    .await;
+                    return;
+                }
+                Ok(None) => {
+                    match parser.finish() {
+                        Ok(events) => {
+                            for ev in events {
+                                match translate(ev) {
+                                    Ok(chunks) => {
+                                        for c in chunks {
+                                            if !send_chunk(&tx, &cancel, Ok(c)).await {
+                                                return;
                                             }
                                         }
-                                        Err(e) => {
-                                            let _ = tx.send(Err(e)).await;
-                                            return;
-                                        }
+                                    }
+                                    Err(e) => {
+                                        let _ = send_chunk(&tx, &cancel, Err(e)).await;
+                                        return;
                                     }
                                 }
-                            }
-                            Err(e) => {
-                                let _ = tx.send(Err(e.into())).await;
                             }
                         }
-                        return;
+                        Err(e) => {
+                            let _ = send_chunk(&tx, &cancel, Err(e.into())).await;
+                        }
                     }
-                    Ok(Some(Err(e))) => {
-                        let err = if e.is_timeout() {
-                            LlmProviderError::UpstreamTimeout {
-                                phase: UpstreamTimeoutPhase::StreamIdle,
-                            }
-                        } else {
-                            LlmProviderError::http(e.to_string())
-                        };
-                        let _ = tx.send(Err(err)).await;
-                        return;
+                    return;
+                }
+                Ok(Some(Err(err))) => {
+                    let _ = send_chunk(&tx, &cancel, Err(err)).await;
+                    return;
+                }
+                Ok(Some(Ok(chunk_bytes))) => {
+                    let slice = chunk_bytes.as_ref();
+                    if slice.is_empty() {
+                        continue;
                     }
-                    Ok(Some(Ok(bytes))) => {
-                        let events = match parser.push_bytes(&bytes) {
-                            Ok(evs) => evs,
-                            Err(e) => {
-                                let _ = tx.send(Err(e.into())).await;
-                                return;
-                            }
-                        };
-                        for ev in events {
-                            match translate(ev) {
-                                Ok(chunks) => {
-                                    for c in chunks {
-                                        if tx.send(Ok(c)).await.is_err() {
-                                            return;
-                                        }
+                    idle_deadline = tokio::time::Instant::now() + idle;
+                    let events = match parser.push_bytes(slice) {
+                        Ok(evs) => evs,
+                        Err(e) => {
+                            let _ = send_chunk(&tx, &cancel, Err(e.into())).await;
+                            return;
+                        }
+                    };
+                    for ev in events {
+                        match translate(ev) {
+                            Ok(chunks) => {
+                                for c in chunks {
+                                    if !send_chunk(&tx, &cancel, Ok(c)).await {
+                                        return;
                                     }
                                 }
-                                Err(e) => {
-                                    let _ = tx.send(Err(e)).await;
-                                    return;
-                                }
+                            }
+                            Err(e) => {
+                                let _ = send_chunk(&tx, &cancel, Err(e)).await;
+                                return;
                             }
                         }
                     }
                 }
             }
-        });
-        Box::pin(ReceiverStream::new(rx))
-    }
+        }
+    });
+    Box::pin(CancelBiasedStream::new(rx, stream_cancel))
 }
 
 /// Generic non-2xx HTTP status classification after provider-specific checks.
@@ -469,4 +565,79 @@ pub fn classify_generic_status(
         };
     }
     LlmProviderError::Status { status, message }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CancelBiasedStream, spawn_sse_byte_stream};
+    use crate::error::{LlmProviderError, UpstreamTimeoutPhase};
+    use crate::types::StreamingChunk;
+    use futures_core::Stream;
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+    use std::time::Duration;
+    use tokio::sync::mpsc;
+    use tokio_stream::StreamExt;
+    use tokio_util::sync::CancellationToken;
+
+    struct ReceiverByteStream(mpsc::Receiver<Result<Vec<u8>, LlmProviderError>>);
+
+    impl Stream for ReceiverByteStream {
+        type Item = Result<Vec<u8>, LlmProviderError>;
+
+        fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+            self.0.poll_recv(cx)
+        }
+    }
+
+    #[tokio::test]
+    async fn empty_byte_chunks_do_not_reset_stream_idle_timer() {
+        let (tx, rx) = mpsc::channel(8);
+        tokio::spawn(async move {
+            for _ in 0..10 {
+                tokio::time::sleep(Duration::from_millis(15)).await;
+                if tx.send(Ok(Vec::new())).await.is_err() {
+                    break;
+                }
+            }
+        });
+
+        let cancel = CancellationToken::new();
+        let mut stream = spawn_sse_byte_stream(
+            Duration::from_millis(60),
+            ReceiverByteStream(rx),
+            Vec::new(),
+            cancel,
+            |_ev| Ok(Vec::new()),
+        );
+
+        let err = stream
+            .next()
+            .await
+            .expect("stream should yield timeout error")
+            .expect_err("expected idle timeout error");
+        assert_eq!(
+            err,
+            LlmProviderError::UpstreamTimeout {
+                phase: UpstreamTimeoutPhase::StreamIdle,
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn cancel_biased_stream_does_not_drain_stale_buffered_chunks() {
+        let (tx, rx) = mpsc::channel(4);
+        tx.send(Ok(StreamingChunk::TextDelta {
+            text: "stale".into(),
+        }))
+        .await
+        .unwrap();
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+
+        let mut stream = CancelBiasedStream::new(rx, cancel);
+        let first = stream.next().await.expect("expected error item");
+        assert_eq!(first, Err(LlmProviderError::Cancelled));
+        assert!(stream.next().await.is_none());
+    }
 }
