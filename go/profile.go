@@ -230,14 +230,62 @@ func NewProviderProfile(params ProviderProfileParams) (*ProviderProfile, error) 
 }
 
 // ParseProviderProfileJSON strictly decodes a JSON object into a validated ProviderProfile,
-// refusing unknown keys fail-closed with ProfileError(unknown_field).
+// refusing unknown keys and duplicate keys fail-closed.
 func ParseProviderProfileJSON(data []byte) (*ProviderProfile, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
-	var raw map[string]json.RawMessage
-	if err := dec.Decode(&raw); err != nil || raw == nil {
+	tok, err := dec.Token()
+	if err != nil {
 		return nil, &ProfileError{
 			Kind:   ProfileErrInvalidID,
 			Detail: "profile must be a JSON object",
+		}
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return nil, &ProfileError{
+			Kind:   ProfileErrInvalidID,
+			Detail: "profile must be a JSON object",
+		}
+	}
+	raw := make(map[string]json.RawMessage)
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return nil, &ProfileError{
+				Kind:   ProfileErrInvalidID,
+				Detail: "malformed profile JSON object",
+			}
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return nil, &ProfileError{
+				Kind:   ProfileErrInvalidID,
+				Detail: "profile object keys must be strings",
+			}
+		}
+		if _, dup := raw[key]; dup {
+			return nil, &ProfileError{
+				Kind:   ProfileErrInvalidID,
+				Detail: fmt.Sprintf("duplicate field %q in profile JSON", key),
+			}
+		}
+		var val json.RawMessage
+		if err := dec.Decode(&val); err != nil {
+			return nil, &ProfileError{
+				Kind:   ProfileErrInvalidID,
+				Detail: "malformed profile JSON value",
+			}
+		}
+		raw[key] = val
+	}
+	if endTok, err := dec.Token(); err != nil {
+		return nil, &ProfileError{
+			Kind:   ProfileErrInvalidID,
+			Detail: "unterminated profile JSON object",
+		}
+	} else if delim, ok := endTok.(json.Delim); !ok || delim != '}' {
+		return nil, &ProfileError{
+			Kind:   ProfileErrInvalidID,
+			Detail: "malformed profile JSON object",
 		}
 	}
 	var trailing any
@@ -422,7 +470,7 @@ func isLoopbackHost(host string) bool {
 		return addr == netip.AddrFrom4([4]byte{127, 0, 0, 1})
 	}
 	if addr.Is6() {
-		return addr.IsLoopback()
+		return !addr.Is4In6() && addr.IsLoopback()
 	}
 	return false
 }

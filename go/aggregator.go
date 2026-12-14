@@ -48,24 +48,29 @@ func (a *StreamAggregator) Push(chunk StreamingChunk) error {
 		a.flushThinking()
 		a.hasText = true
 		a.textBuf.WriteString(c.Text)
+		return nil
 	case ThinkingDeltaChunk:
 		a.flushText()
 		if a.hasThinkingSig || a.hasThinkingEnc {
 			a.flushThinking()
 		}
 		a.thinkingBuf.WriteString(c.Text)
+		return nil
 	case ThinkingSignatureChunk:
 		a.flushText()
 		a.hasThinkingSig = true
 		a.thinkingSigBuf.WriteString(c.Signature)
+		return nil
 	case ThinkingEncryptedChunk:
 		a.flushText()
 		a.hasThinkingEnc = true
 		a.thinkingEncBuf.WriteString(c.Encrypted)
+		return nil
 	case RedactedThinkingChunk:
 		a.flushText()
 		a.flushThinking()
 		a.content = append(a.content, RedactedThinkingBlock{Data: c.Data})
+		return nil
 	case ToolUseStartChunk:
 		a.flushText()
 		a.flushThinking()
@@ -76,17 +81,20 @@ func (a *StreamAggregator) Push(chunk StreamingChunk) error {
 			id:   c.ID,
 			name: c.Name,
 		}
+		return nil
 	case ToolUseDeltaChunk:
 		if a.toolUseBuf == nil {
 			return &AggregatorError{Kind: AggErrUnstartedToolUseDelta}
 		}
 		a.toolUseBuf.args.WriteString(c.PartialArgs)
+		return nil
 	case ToolUseSignatureChunk:
 		if a.toolUseBuf == nil {
 			return &AggregatorError{Kind: AggErrUnstartedToolUseSignature}
 		}
 		a.toolUseBuf.hasSig = true
 		a.toolUseBuf.signature.WriteString(c.Signature)
+		return nil
 	case ToolUseStopChunk:
 		if a.toolUseBuf == nil {
 			return &AggregatorError{Kind: AggErrUnstartedToolUseStop}
@@ -129,6 +137,7 @@ func (a *StreamAggregator) Push(chunk StreamingChunk) error {
 			Signature: sig,
 		})
 		a.sawToolUse = true
+		return nil
 	case MessageDeltaChunk:
 		if c.FinishReason != nil {
 			a.finishReason = c.FinishReason
@@ -137,16 +146,20 @@ func (a *StreamAggregator) Push(chunk StreamingChunk) error {
 			u := *c.Usage
 			a.usage = &u
 		}
+		return nil
 	case ModelIDChunk:
 		m := c.Model
 		a.modelID = &m
+		return nil
 	case UpstreamRouteChunk:
 		r := c.Route
 		a.upstreamRoute = &r
-	default:
-		return &AggregatorError{Kind: AggErrInvalidToolArgs, Detail: fmt.Sprintf("unknown chunk type %T", chunk)}
+		return nil
 	}
-	return nil
+	if chunk == nil {
+		return &AggregatorError{Kind: AggErrInvalidToolArgs, Detail: "nil streaming chunk"}
+	}
+	panic(fmt.Sprintf("unreachable StreamingChunk %T", chunk))
 }
 
 // Finalize completes aggregation in the exact normative spec §4.2 check order.

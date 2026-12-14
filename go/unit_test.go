@@ -119,9 +119,7 @@ func TestStreamingErrorBodyCapAndTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateProvider: %v", err)
 	}
-	if closer, ok := prov.(interface{ Close() error }); ok {
-		defer closer.Close()
-	}
+	defer prov.Close()
 
 	_, err = prov.DispatchStream(context.Background(), LlmRequest{
 		Model:     "gpt-6.2-sol",
@@ -163,9 +161,7 @@ func TestStreamingErrorBodyCapAndTimeout(t *testing.T) {
 	opts := DefaultClientOptions()
 	opts.AwaitingResponse = 120 * time.Millisecond
 	stallProv, _ := CreateProvider(stallProf, cred, opts)
-	if closer, ok := stallProv.(interface{ Close() error }); ok {
-		defer closer.Close()
-	}
+	defer stallProv.Close()
 
 	_, err = stallProv.DispatchStream(context.Background(), LlmRequest{
 		Model:     "gpt-6.2-sol",

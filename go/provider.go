@@ -3,6 +3,7 @@ package llmclient
 import (
 	"context"
 	"fmt"
+	"io"
 	"iter"
 	"strings"
 	"sync"
@@ -142,6 +143,7 @@ func (s *ChunkStream) Close() error {
 
 // LlmProvider is the uniform provider boundary implemented by all wire adapters and test doubles.
 type LlmProvider interface {
+	io.Closer
 	Name() string
 	Kind() ProviderKind
 	AuthMode() ProviderAuthMode

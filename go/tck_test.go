@@ -46,18 +46,16 @@ func startTCKServer(t *testing.T, root string) string {
 	t.Helper()
 	manifest := filepath.Join(root, "tck", "server", "Cargo.toml")
 	bin := filepath.Join(root, "tck", "server", "target", "debug", "llm-client-tck-server")
-	if _, err := os.Stat(bin); err != nil {
-		build := exec.Command("cargo", "build", "--quiet", "--manifest-path", manifest)
-		if out, err := build.CombinedOutput(); err != nil {
-			t.Fatalf("cargo build tck/server failed: %v\n%s", err, string(out))
-		}
+	build := exec.Command("cargo", "build", "--quiet", "--locked", "--manifest-path", manifest)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("cargo build tck/server failed: %v\n%s", err, string(out))
 	}
 
 	var cmd *exec.Cmd
 	if _, err := os.Stat(bin); err == nil {
 		cmd = exec.Command(bin, "--wire-dir", filepath.Join(root, "tck", "wire"), "--port", "0")
 	} else {
-		cmd = exec.Command("cargo", "run", "--quiet", "--manifest-path", manifest, "--", "--wire-dir", filepath.Join(root, "tck", "wire"), "--port", "0")
+		cmd = exec.Command("cargo", "run", "--quiet", "--locked", "--manifest-path", manifest, "--", "--wire-dir", filepath.Join(root, "tck", "wire"), "--port", "0")
 	}
 	cmd.Stderr = os.Stderr
 	stdout, err := cmd.StdoutPipe()
@@ -1001,31 +999,43 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 	for _, k := range AllProviderKinds() {
 		switch k {
 		case ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindGemini, ProviderKindAnthropic, ProviderKindOpenRouter:
+		default:
+			t.Fatalf("unhandled ProviderKind: %v", k)
 		}
 	}
 	for _, p := range AllUpstreamTimeoutPhases() {
 		switch p {
 		case TimeoutPhaseRequestDeadline, TimeoutPhaseAwaitingResponse, TimeoutPhaseStreamIdle:
+		default:
+			t.Fatalf("unhandled UpstreamTimeoutPhase: %v", p)
 		}
 	}
 	for _, m := range AllProviderAuthModes() {
 		switch m {
 		case AuthModeUnspecified, AuthModeAPIKey, AuthModeOAuthBearer, AuthModeGCPADC:
+		default:
+			t.Fatalf("unhandled ProviderAuthMode: %v", m)
 		}
 	}
 	for _, r := range AllRoles() {
 		switch r {
 		case RoleSystem, RoleUser, RoleAssistant:
+		default:
+			t.Fatalf("unhandled Role: %v", r)
 		}
 	}
 	for _, e := range AllReasoningEfforts() {
 		switch e {
 		case ReasoningNone, ReasoningMinimal, ReasoningLow, ReasoningMedium, ReasoningHigh:
+		default:
+			t.Fatalf("unhandled ReasoningEffort: %v", e)
 		}
 	}
 	for _, c := range AllProviderCapabilities() {
 		switch c {
 		case CapabilityBasicCompletion, CapabilityStreaming, CapabilityToolUse, CapabilityStructuredOutputs, CapabilityMultiTurnReasoning, CapabilityPromptCaching:
+		default:
+			t.Fatalf("unhandled ProviderCapability: %v", c)
 		}
 	}
 	for _, ek := range AllLlmProviderErrorKinds() {
@@ -1033,6 +1043,8 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 		case ErrKindCancelled, ErrKindConfiguration, ErrKindCapabilityUnsupported, ErrKindContextExceeded,
 			ErrKindFiltered, ErrKindRateLimited, ErrKindTransient, ErrKindUpstreamTimeout,
 			ErrKindStatus, ErrKindParse, ErrKindHTTP, ErrKindInternal:
+		default:
+			t.Fatalf("unhandled LlmProviderErrorKind: %v", ek)
 		}
 	}
 	for _, pk := range AllProfileErrorKinds() {
@@ -1040,17 +1052,23 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 		case ProfileErrUnknownField, ProfileErrInvalidID, ProfileErrInvalidCredentialRef,
 			ProfileErrMissingCredentialRef, ProfileErrMissingBaseURL, ProfileErrInvalidBaseURL,
 			ProfileErrInsecureBaseURL, ProfileErrInvalidAzureConfig, ProfileErrFieldNotHonoured:
+		default:
+			t.Fatalf("unhandled ProfileErrorKind: %v", pk)
 		}
 	}
 	for _, rk := range AllModelRouteErrorKinds() {
 		switch rk {
 		case RouteErrNotInCatalog, RouteErrNoConfiguredProvider, RouteErrAmbiguousProvider:
+		default:
+			t.Fatalf("unhandled ModelRouteErrorKind: %v", rk)
 		}
 	}
 	for _, ak := range AllAggregatorErrorKinds() {
 		switch ak {
 		case AggErrOverlappingToolUseStart, AggErrUnstartedToolUseDelta, AggErrUnstartedToolUseSignature,
 			AggErrUnstartedToolUseStop, AggErrInvalidToolArgs, AggErrMissingFinishReason, AggErrUnterminatedToolUse:
+		default:
+			t.Fatalf("unhandled AggregatorErrorKind: %v", ak)
 		}
 	}
 
@@ -1073,6 +1091,8 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 			SafetyCategoryProhibitedContent, SafetyCategorySensitivePII, SafetyCategoryMalformedToolCall,
 			SafetyCategoryCyber, SafetyCategoryBio, SafetyCategoryFrontierLLM,
 			SafetyCategoryGeneralHarms, SafetyCategoryOther:
+		default:
+			t.Fatalf("unhandled SafetyCategory: %T", s)
 		}
 	}
 
@@ -1083,6 +1103,8 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 	for _, r := range rfs {
 		switch r.(type) {
 		case ResponseFormatAuto, ResponseFormatJSONSchema:
+		default:
+			t.Fatalf("unhandled ResponseFormat: %T", r)
 		}
 	}
 
@@ -1095,6 +1117,8 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 	for _, tc := range tcs {
 		switch tc.(type) {
 		case ToolChoiceAuto, ToolChoiceNone, ToolChoiceRequired, ToolChoiceTool:
+		default:
+			t.Fatalf("unhandled ToolChoice: %T", tc)
 		}
 	}
 
@@ -1108,6 +1132,8 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 	for _, b := range blocks {
 		switch b.(type) {
 		case TextBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock:
+		default:
+			t.Fatalf("unhandled ContentBlock: %T", b)
 		}
 	}
 
@@ -1130,6 +1156,8 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 		case TextDeltaChunk, ThinkingDeltaChunk, ThinkingSignatureChunk, ThinkingEncryptedChunk,
 			RedactedThinkingChunk, ToolUseStartChunk, ToolUseDeltaChunk, ToolUseSignatureChunk,
 			ToolUseStopChunk, MessageDeltaChunk, ModelIDChunk, UpstreamRouteChunk:
+		default:
+			t.Fatalf("unhandled StreamingChunk: %T", ch)
 		}
 	}
 }
@@ -1148,6 +1176,17 @@ func TestReviewRegressionsFailClosed(t *testing.T) {
 	}
 
 	// Unknown field on LlmRequest itself.
+	if _, err := ParseProviderProfileJSON([]byte(`{"id":"dup","kind":"openai","kind":"gemini","credential_ref":"k"}`)); err == nil {
+		t.Fatalf("expected duplicate JSON key error in ParseProviderProfileJSON")
+	}
+	if _, err := ParseProviderProfileJSON([]byte(`{"id":"v4mapped","kind":"openai_compatible","base_url":"http://[::ffff:127.0.0.1]:8080"}`)); err == nil {
+		t.Fatalf("expected insecure_base_url for IPv4-mapped loopback [::ffff:127.0.0.1]")
+	} else {
+		var perr *ProfileError
+		if !errors.As(err, &perr) || perr.Kind != ProfileErrInsecureBaseURL {
+			t.Fatalf("expected ProfileErrInsecureBaseURL, got: %v", err)
+		}
+	}
 	err = json.Unmarshal([]byte(`{
 		"model": "gpt-6.2-sol",
 		"messages": [{"role": "user", "content": [{"kind": "text", "text": "hi"}]}],

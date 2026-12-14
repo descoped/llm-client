@@ -31,9 +31,8 @@ func CreateProvider(
 		return NewGeminiProvider(profile, cred, options)
 	case ProviderKindAnthropic:
 		return NewAnthropicProvider(profile, cred, options)
-	default:
-		return nil, NewConfigurationError(fmt.Sprintf("unsupported provider kind %q", profile.Kind()))
 	}
+	return nil, NewConfigurationError(fmt.Sprintf("unsupported provider kind %q", profile.Kind()))
 }
 
 // extractSingleSystemText extracts at most one text-only RoleSystem message (spec §7).
@@ -51,11 +50,11 @@ func extractSingleSystemText(messages []Message) (*string, error) {
 			switch b := block.(type) {
 			case TextBlock:
 				buf.WriteString(b.Text)
+				continue
 			case ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock:
 				return nil, NewInternalError("system message may contain only text content blocks")
-			default:
-				return nil, NewInternalError("system message may contain only text content blocks")
 			}
+			return nil, NewInternalError(fmt.Sprintf("unreachable content block %T", block))
 		}
 		s := buf.String()
 		found = &s

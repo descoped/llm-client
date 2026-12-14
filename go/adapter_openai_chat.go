@@ -376,11 +376,11 @@ func buildChatBody(req LlmRequest, stream bool, dialect chatDialect, opts Client
 				switch b := block.(type) {
 				case TextBlock:
 					text.WriteString(b.Text)
+					continue
 				case ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock:
 					return nil, NewInternalError("system message may contain only text content blocks")
-				default:
-					return nil, NewInternalError("system message may contain only text content blocks")
 				}
+				return nil, NewInternalError(fmt.Sprintf("unreachable content block %T", block))
 			}
 			wireMessages = append(wireMessages, map[string]any{
 				"role":    "system",
@@ -406,10 +406,12 @@ func buildChatBody(req LlmRequest, stream bool, dialect chatDialect, opts Client
 					})
 				case TextBlock:
 					textParts.WriteString(b.Text)
+					continue
 				case ToolUseBlock, ThinkingBlock, RedactedThinkingBlock:
 					return nil, NewInternalError("user message may contain only text or tool_result blocks")
-				default:
-					return nil, NewInternalError("user message may contain only text or tool_result blocks")
+				}
+				if _, ok := block.(ToolResultBlock); !ok {
+					return nil, NewInternalError(fmt.Sprintf("unreachable content block %T", block))
 				}
 			}
 			if textParts.Len() > 0 {
@@ -425,6 +427,7 @@ func buildChatBody(req LlmRequest, stream bool, dialect chatDialect, opts Client
 				switch b := block.(type) {
 				case TextBlock:
 					textParts.WriteString(b.Text)
+					continue
 				case ToolUseBlock:
 					inp := b.Input
 					if inp == nil {
@@ -442,15 +445,16 @@ func buildChatBody(req LlmRequest, stream bool, dialect chatDialect, opts Client
 							"arguments": string(argsBytes),
 						},
 					})
+					continue
 				case ThinkingBlock, RedactedThinkingBlock:
 					// Chat Completions has no standard structured thinking replay field;
 					// deliberately omit private reasoning blocks rather than leaking them
 					// into visible assistant content.
+					continue
 				case ToolResultBlock:
 					return nil, NewInternalError("assistant message cannot contain tool_result blocks")
-				default:
-					return nil, NewInternalError("assistant message contains unsupported content block")
 				}
+				return nil, NewInternalError(fmt.Sprintf("unreachable content block %T", block))
 			}
 			obj := map[string]any{"role": "assistant"}
 			if textParts.Len() > 0 || len(toolCalls) == 0 {

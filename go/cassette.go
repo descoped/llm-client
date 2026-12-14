@@ -358,6 +358,10 @@ func (p *RecordingProvider) ListModels(ctx context.Context) ([]ModelInfo, error)
 	return p.inner.ListModels(ctx)
 }
 
+func (p *RecordingProvider) Close() error {
+	return p.inner.Close()
+}
+
 // ReplayProvider replays recorded LlmCassette entries in per-digest FIFO order.
 type ReplayProvider struct {
 	kind         ProviderKind
@@ -416,4 +420,8 @@ func (p *ReplayProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 		return nil, NewCancelledError()
 	}
 	return []ModelInfo{}, nil
+}
+
+func (p *ReplayProvider) Close() error {
+	return nil
 }
