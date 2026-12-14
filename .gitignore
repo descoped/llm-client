@@ -1,0 +1,30 @@
+# OS & editor
+.DS_Store
+.idea/
+*.iml
+.vscode/
+
+# Local secrets & environment
+.env
+.env.*
+secrets/
+
+# Claude Code local/transient state
+.claude/settings.local.json
+.claude/worktrees/
+
+# TypeScript (ts/)
+node_modules/
+dist/
+coverage/
+
+# Python (python/)
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Java (java/)
+target/
