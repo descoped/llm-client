@@ -10,8 +10,8 @@ North Star), TypeScript (`@descoped/llm-client`), Python (`descoped-llm-client` 
 boundary: **validated parameters & credentials → vendor wire request → typed response or chunk stream**. There are no
 chains, prompt templates, agent loops, memory stores, RAG pipelines, config-file loaders, or proxy/gateway servers.
 
-**Status:** M0 (normative spec + 100-case executable Conformance TCK) and M1 (Rust North Star `rust/` passing 100% of
-`tck/manifest.json`) are implemented. TypeScript, Python, Java, and Go follow in M2.
+**Status:** M0 (normative spec + 100-case executable Conformance TCK), M1 (Rust North Star `rust/`), and M2 TypeScript
+(`ts/`) are implemented at 100% parity against `tck/manifest.json`. Python, Java, and Go follow in M2.
 
 ## Repository layout
 
@@ -80,6 +80,8 @@ just tck-validate    # run python3 tck/verify_parity.py --manifest tck/manifest.
 just tck-server-test # cargo test --manifest-path tck/server/Cargo.toml --locked
 just tck-rust        # cargo fmt/clippy/test on rust/ + 100% parity gate
 cargo test --manifest-path rust/Cargo.toml -- tck_conformance_100_percent # run single Rust test
+just tck-ts          # pnpm typecheck/build/test on ts/ + 100% parity gate
+pnpm --dir ts exec vitest run -t "<name>"                                 # run single TS test
 ```
 
 Update this section with per-language build and single-test commands as `rust/`, `ts/`, `python/`, `java/`, and `go/`

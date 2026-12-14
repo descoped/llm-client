@@ -1,0 +1,634 @@
+import { randomUUID } from "node:crypto";
+import {
+  EXPOSE_CREDENTIAL,
+  type ProviderAuthMode,
+  type ProviderCredential,
+} from "../credential.js";
+import { classifyGenericStatus, HttpEgress } from "../egress.js";
+import { LlmClientError } from "../error.js";
+import { assertNever } from "../exhaustive.js";
+import type { ProviderKind, ProviderProfile } from "../profile.js";
+import {
+  preflightCheck,
+  resolveClientOptions,
+  type ChunkStream,
+  type ClientOptions,
+  type LlmProvider,
+} from "../provider.js";
+import { isStrictConformant } from "../schema.js";
+import type { SseEvent } from "../sse.js";
+import {
+  isPlainObject,
+  type ContentBlock,
+  type FinishReason,
+  type JsonObject,
+  type LlmRequest,
+  type LlmResponse,
+  type ModelInfo,
+  type ProviderCapability,
+  type StreamingChunk,
+  type TokenUsage,
+} from "../types.js";
+import {
+  asNonEmptyString,
+  asNonNegInt,
+  asRecord,
+  asString,
+  decodeUtf8Lossy,
+  extractSingleSystemText,
+  parseOpenAiError,
+} from "./shared.js";
+
+export const OPENAI_DEFAULT_BASE_URL = "https://api.openai.com";
+
+const DEFAULT_OPENAI_CAPABILITIES: readonly ProviderCapability[] = [
+  "basic_completion",
+  "streaming",
+  "tool_use",
+  "structured_outputs",
+  "multi_turn_reasoning",
+  "prompt_caching",
+];
+
+export class OpenAiResponsesProvider implements LlmProvider {
+  readonly #profile: ProviderProfile;
+  readonly #credential: ProviderCredential;
+  readonly #authMode: ProviderAuthMode;
+  readonly #egress: HttpEgress;
+  readonly #capabilities: ReadonlySet<ProviderCapability>;
+
+  constructor(
+    profile: ProviderProfile,
+    credential: ProviderCredential | null | undefined,
+    options: ClientOptions = {},
+  ) {
+    if (profile.kind !== "openai") {
+      throw LlmClientError.configuration("OpenAiResponsesProvider requires ProviderKind 'openai'");
+    }
+    if (credential === null || credential === undefined) {
+      throw LlmClientError.configuration("openai provider requires an api_key credential");
+    }
+    const exposed = credential[EXPOSE_CREDENTIAL]();
+    if (exposed.kind !== "api_key") {
+      throw LlmClientError.configuration(
+        `openai provider requires api_key credential, got ${credential.authMode()}`,
+      );
+    }
+    const resolved = resolveClientOptions(options);
+    this.#profile = profile;
+    this.#credential = credential;
+    this.#authMode = credential.authMode();
+    this.#capabilities =
+      resolved.capabilitiesOverride !== undefined
+        ? new Set(resolved.capabilitiesOverride)
+        : new Set(DEFAULT_OPENAI_CAPABILITIES);
+    this.#egress = new HttpEgress(resolved);
+  }
+
+  name(): string {
+    return this.#profile.id;
+  }
+
+  kind(): ProviderKind {
+    return "openai";
+  }
+
+  authMode(): ProviderAuthMode {
+    return this.#authMode;
+  }
+
+  capabilities(): ReadonlySet<ProviderCapability> {
+    return new Set(this.#capabilities);
+  }
+
+  capabilitiesFor(_model: string): ReadonlySet<ProviderCapability> {
+    return this.capabilities();
+  }
+
+  minOutputTokens(): number {
+    return 16;
+  }
+
+  async dispatch(request: LlmRequest, signal?: AbortSignal): Promise<LlmResponse> {
+    preflightCheck(this, request, false, signal);
+    const body = JSON.stringify(buildResponsesBody(request, false));
+    const url = this.#endpointUrl();
+
+    const resp = await this.#egress.sendUnaryWithRetry(signal, () => ({
+      url,
+      method: "POST",
+      headers: {
+        authorization: this.#buildAuthHeader(),
+        "content-type": "application/json",
+      },
+      body,
+    }));
+
+    if (resp.status < 200 || resp.status >= 300) {
+      const parsed = parseOpenAiError(resp.status, resp.body, request.model);
+      if (parsed.kind === "classified") {
+        throw parsed.error;
+      }
+      throw classifyGenericStatus(
+        resp.status,
+        resp.headers,
+        parsed.message,
+        this.#egress.options.maxRetryAfterMs,
+      );
+    }
+
+    let val: unknown;
+    try {
+      val = JSON.parse(decodeUtf8Lossy(resp.body));
+    } catch (err) {
+      throw LlmClientError.parse(
+        `invalid Responses JSON: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    return parseResponsesBody(val, request.model);
+  }
+
+  async dispatchStream(request: LlmRequest, signal?: AbortSignal): Promise<ChunkStream> {
+    preflightCheck(this, request, true, signal);
+    const body = JSON.stringify(buildResponsesBody(request, true));
+    const url = this.#endpointUrl();
+
+    const handle = await this.#egress.sendStreamWithRetry(signal, () => ({
+      url,
+      method: "POST",
+      headers: {
+        authorization: this.#buildAuthHeader(),
+        "content-type": "application/json",
+        accept: "text/event-stream",
+      },
+      body,
+    }));
+
+    const status = handle.response.status;
+    if (status < 200 || status >= 300) {
+      const rawBody = await this.#egress.readErrorBody(handle, signal);
+      const parsed = parseOpenAiError(status, rawBody, request.model);
+      if (parsed.kind === "classified") {
+        throw parsed.error;
+      }
+      throw classifyGenericStatus(
+        status,
+        handle.response.headers,
+        parsed.message,
+        this.#egress.options.maxRetryAfterMs,
+      );
+    }
+
+    const initial: StreamingChunk[] = [{ kind: "model_id", model: request.model }];
+    const translator = new ResponsesStreamTranslator();
+    return this.#egress.createSseStream(handle, initial, signal, (ev) => translator.translate(ev));
+  }
+
+  async listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]> {
+    if (signal?.aborted) {
+      throw LlmClientError.cancelled();
+    }
+    return [];
+  }
+
+  #endpointUrl(): string {
+    const base = this.#profile.baseUrl ?? OPENAI_DEFAULT_BASE_URL;
+    return `${base}/v1/responses`;
+  }
+
+  #buildAuthHeader(): string {
+    const exposed = this.#credential[EXPOSE_CREDENTIAL]();
+    if (exposed.kind !== "api_key") {
+      throw LlmClientError.configuration("openai provider requires api_key credential");
+    }
+    return `Bearer ${exposed.key}`;
+  }
+}
+
+function buildResponsesBody(request: LlmRequest, stream: boolean): Record<string, unknown> {
+  const instructions = extractSingleSystemText(request.messages);
+  const inputItems: unknown[] = [];
+
+  for (const msg of request.messages) {
+    if (msg.role === "system") {
+      continue;
+    }
+    let roleStr: "user" | "assistant";
+    switch (msg.role) {
+      case "user":
+        roleStr = "user";
+        break;
+      case "assistant":
+        roleStr = "assistant";
+        break;
+      default:
+        assertNever(msg.role, "unhandled non-system Role");
+    }
+    const textPartType = msg.role === "user" ? "input_text" : "output_text";
+    let pendingParts: unknown[] = [];
+    const flushParts = (): void => {
+      if (pendingParts.length > 0) {
+        inputItems.push({ role: roleStr, content: pendingParts });
+        pendingParts = [];
+      }
+    };
+
+    for (const block of msg.content) {
+      switch (block.kind) {
+        case "text":
+          pendingParts.push({ type: textPartType, text: block.text });
+          break;
+        case "tool_use":
+          flushParts();
+          inputItems.push({
+            type: "function_call",
+            call_id: block.id,
+            name: block.name,
+            arguments: JSON.stringify(block.input),
+          });
+          break;
+        case "tool_result": {
+          flushParts();
+          const wireOut = block.is_error ? JSON.stringify({ error: block.output }) : block.output;
+          inputItems.push({
+            type: "function_call_output",
+            call_id: block.tool_use_id,
+            output: wireOut,
+          });
+          break;
+        }
+        case "thinking": {
+          flushParts();
+          const item: Record<string, unknown> = { type: "reasoning" };
+          if (block.text.length > 0) {
+            item["summary"] = [{ type: "summary_text", text: block.text }];
+          }
+          if (block.encrypted !== undefined) {
+            item["encrypted_content"] = block.encrypted;
+          }
+          inputItems.push(item);
+          break;
+        }
+        case "redacted_thinking":
+          break;
+        default:
+          assertNever(block, "unhandled ContentBlock");
+      }
+    }
+    flushParts();
+  }
+
+  const body: Record<string, unknown> = {
+    model: request.model,
+    input: inputItems,
+    max_output_tokens: request.max_tokens,
+    store: false,
+    stream,
+  };
+
+  if (instructions !== undefined) {
+    body["instructions"] = instructions;
+  }
+
+  if (request.tools.length > 0) {
+    body["tools"] = request.tools.map((t) => ({
+      type: "function",
+      name: t.name,
+      description: t.description,
+      parameters: t.input_schema,
+      strict: isStrictConformant(t.input_schema),
+    }));
+  }
+
+  if (request.tool_choice !== undefined) {
+    const tc = request.tool_choice;
+    switch (tc.kind) {
+      case "auto":
+        body["tool_choice"] = "auto";
+        break;
+      case "none":
+        body["tool_choice"] = "none";
+        break;
+      case "required":
+        body["tool_choice"] = "required";
+        break;
+      case "tool":
+        body["tool_choice"] = { type: "function", name: tc.name };
+        break;
+      default:
+        assertNever(tc, "unhandled ToolChoice");
+    }
+  }
+
+  switch (request.response_format.kind) {
+    case "auto":
+      break;
+    case "json_schema":
+      body["text"] = {
+        format: {
+          type: "json_schema",
+          name: request.response_format.name,
+          schema: request.response_format.schema,
+          strict: true,
+        },
+      };
+      break;
+    default:
+      assertNever(request.response_format, "unhandled ResponseFormat");
+  }
+
+  if (request.sampling.temperature !== undefined) {
+    body["temperature"] = request.sampling.temperature;
+  }
+  if (request.sampling.top_p !== undefined) {
+    body["top_p"] = request.sampling.top_p;
+  }
+  if (request.reasoning !== undefined) {
+    body["reasoning"] = { effort: request.reasoning };
+  }
+
+  return body;
+}
+
+function parseResponsesUsage(usageVal: unknown): TokenUsage {
+  const u = asRecord(usageVal);
+  if (u === undefined) {
+    return { input_tokens: 0, output_tokens: 0, cached_tokens: 0 };
+  }
+  // OpenAI output_tokens ALREADY includes reasoning_tokens — never double-count.
+  const input_tokens = asNonNegInt(u["input_tokens"]) ?? 0;
+  const output_tokens = asNonNegInt(u["output_tokens"]) ?? 0;
+  const details = asRecord(u["input_tokens_details"]);
+  const cached_tokens = asNonNegInt(details?.["cached_tokens"]) ?? 0;
+  return { input_tokens, output_tokens, cached_tokens };
+}
+
+function mapIncompleteReason(reason: string | undefined): FinishReason {
+  if (reason === "max_output_tokens") {
+    return { kind: "max_tokens" };
+  }
+  if (reason === "content_filter") {
+    return { kind: "filtered", reason: { kind: "safety" } };
+  }
+  if (reason !== undefined && reason.length > 0) {
+    return { kind: "filtered", reason: { kind: "other", reason } };
+  }
+  return { kind: "end_turn" };
+}
+
+function parseResponsesBody(val: unknown, fallbackModel: string): LlmResponse {
+  const root = asRecord(val);
+  if (root === undefined) {
+    throw LlmClientError.parse("OpenAI Responses body must be a JSON object");
+  }
+
+  const content: ContentBlock[] = [];
+  let sawRefusal = false;
+  let sawToolCall = false;
+
+  const outputs = root["output"];
+  if (Array.isArray(outputs)) {
+    for (const rawItem of outputs) {
+      const item = asRecord(rawItem);
+      if (item === undefined) {
+        continue;
+      }
+      const ty = asString(item["type"]) ?? "";
+      if (ty === "message") {
+        const parts = item["content"];
+        if (Array.isArray(parts)) {
+          for (const rawPart of parts) {
+            const p = asRecord(rawPart);
+            if (p === undefined) {
+              continue;
+            }
+            const pType = asString(p["type"]);
+            if (pType === "output_text") {
+              const t = asNonEmptyString(p["text"]);
+              if (t !== undefined) {
+                content.push({ kind: "text", text: t });
+              }
+            } else if (pType === "refusal") {
+              sawRefusal = true;
+              const t = asNonEmptyString(p["refusal"]);
+              if (t !== undefined) {
+                content.push({ kind: "text", text: t });
+              }
+            }
+          }
+        }
+      } else if (ty === "reasoning") {
+        let summaryText = "";
+        const summary = item["summary"];
+        if (Array.isArray(summary)) {
+          const texts: string[] = [];
+          for (const s of summary) {
+            const t = asString(asRecord(s)?.["text"]);
+            if (t !== undefined) {
+              texts.push(t);
+            }
+          }
+          summaryText = texts.join("\n");
+        }
+        const encrypted = asNonEmptyString(item["encrypted_content"]);
+        if (summaryText.length > 0 || encrypted !== undefined) {
+          content.push({
+            kind: "thinking",
+            text: summaryText,
+            ...(encrypted !== undefined ? { encrypted } : {}),
+          });
+        }
+      } else if (ty === "function_call") {
+        sawToolCall = true;
+        const id = asString(item["call_id"]) ?? asString(item["id"]) ?? "";
+        const name = asString(item["name"]) ?? "";
+        const argsStr = asString(item["arguments"]) ?? "";
+        let input: JsonObject;
+        if (argsStr === "") {
+          input = {};
+        } else {
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(argsStr);
+          } catch (err) {
+            throw LlmClientError.parse(
+              `invalid OpenAI function_call arguments JSON: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          }
+          if (!isPlainObject(parsed)) {
+            throw LlmClientError.parse("OpenAI function_call arguments must be a JSON object");
+          }
+          input = parsed as JsonObject;
+        }
+        content.push({ kind: "tool_use", id, name, input });
+      } else if (ty === "refusal") {
+        sawRefusal = true;
+        const t = asNonEmptyString(item["refusal"]);
+        if (t !== undefined) {
+          content.push({ kind: "text", text: t });
+        }
+      }
+    }
+  }
+
+  let finishReason: FinishReason;
+  if (sawRefusal) {
+    finishReason = { kind: "filtered", reason: { kind: "safety" } };
+  } else if (sawToolCall) {
+    finishReason = { kind: "tool_use" };
+  } else if (asString(root["status"]) === "incomplete") {
+    const details = asRecord(root["incomplete_details"]);
+    finishReason = mapIncompleteReason(asString(details?.["reason"]));
+  } else {
+    finishReason = { kind: "end_turn" };
+  }
+
+  const modelId = asNonEmptyString(root["model"]) ?? fallbackModel;
+
+  return {
+    content,
+    finish_reason: finishReason,
+    usage: parseResponsesUsage(root["usage"]),
+    model_id: modelId,
+  };
+}
+
+class ResponsesStreamTranslator {
+  #openItems = new Map<number, string>();
+  #sawRefusal = false;
+  #sawToolCall = false;
+
+  translate(ev: SseEvent): StreamingChunk[] {
+    const eventName = ev.event;
+    if (eventName === undefined) {
+      return [];
+    }
+    if (ev.data.trim().length === 0) {
+      return [];
+    }
+    let val: unknown;
+    try {
+      val = JSON.parse(ev.data);
+    } catch (err) {
+      throw LlmClientError.parse(
+        `invalid Responses SSE JSON: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    const root = asRecord(val);
+    if (root === undefined) {
+      return [];
+    }
+
+    const chunks: StreamingChunk[] = [];
+    switch (eventName) {
+      case "response.created": {
+        const m = asNonEmptyString(asRecord(root["response"])?.["model"]);
+        if (m !== undefined) {
+          chunks.push({ kind: "model_id", model: m });
+        }
+        break;
+      }
+      case "response.output_item.added": {
+        const idx = asNonNegInt(root["output_index"]) ?? 0;
+        const item = asRecord(root["item"]);
+        if (item !== undefined) {
+          const ty = asString(item["type"]) ?? "";
+          this.#openItems.set(idx, ty);
+          if (ty === "function_call") {
+            this.#sawToolCall = true;
+            const id =
+              asNonEmptyString(item["call_id"]) ??
+              asNonEmptyString(item["id"]) ??
+              `openai-call:${randomUUID()}`;
+            const name = asString(item["name"]) ?? "";
+            chunks.push({ kind: "tool_use_start", id, name });
+          }
+        }
+        break;
+      }
+      case "response.output_item.done": {
+        const idx = asNonNegInt(root["output_index"]) ?? 0;
+        const ty = this.#openItems.get(idx);
+        this.#openItems.delete(idx);
+        if (ty === "function_call") {
+          chunks.push({ kind: "tool_use_stop" });
+        } else if (ty === "reasoning") {
+          const enc = asNonEmptyString(asRecord(root["item"])?.["encrypted_content"]);
+          if (enc !== undefined) {
+            chunks.push({ kind: "thinking_encrypted", encrypted: enc });
+          }
+        }
+        break;
+      }
+      case "response.output_text.delta": {
+        const delta = asNonEmptyString(root["delta"]);
+        if (delta !== undefined) {
+          chunks.push({ kind: "text_delta", text: delta });
+        }
+        break;
+      }
+      case "response.refusal.delta": {
+        this.#sawRefusal = true;
+        const delta = asNonEmptyString(root["delta"]);
+        if (delta !== undefined) {
+          chunks.push({ kind: "text_delta", text: delta });
+        }
+        break;
+      }
+      case "response.function_call_arguments.delta": {
+        const delta = asNonEmptyString(root["delta"]);
+        if (delta !== undefined) {
+          chunks.push({ kind: "tool_use_delta", partial_args: delta });
+        }
+        break;
+      }
+      case "response.reasoning_summary_text.delta": {
+        const delta = asNonEmptyString(root["delta"]);
+        if (delta !== undefined) {
+          chunks.push({ kind: "thinking_delta", text: delta });
+        }
+        break;
+      }
+      case "response.completed":
+      case "response.incomplete":
+      case "response.failed": {
+        const resp = asRecord(root["response"]) ?? root;
+        const m = asNonEmptyString(resp["model"]);
+        if (m !== undefined) {
+          chunks.push({ kind: "model_id", model: m });
+        }
+        const status = asString(resp["status"]) ?? "";
+        let finishReason: FinishReason;
+        if (this.#sawRefusal) {
+          finishReason = { kind: "filtered", reason: { kind: "safety" } };
+        } else if (this.#sawToolCall && status === "completed") {
+          finishReason = { kind: "tool_use" };
+        } else if (status === "incomplete" || eventName === "response.incomplete") {
+          const details = asRecord(resp["incomplete_details"]);
+          finishReason = mapIncompleteReason(asString(details?.["reason"]));
+        } else if (eventName === "response.failed") {
+          finishReason = {
+            kind: "filtered",
+            reason: { kind: "other", reason: "response.failed" },
+          };
+        } else {
+          finishReason = { kind: "end_turn" };
+        }
+        const usage =
+          resp["usage"] !== undefined && resp["usage"] !== null
+            ? parseResponsesUsage(resp["usage"])
+            : undefined;
+        chunks.push({
+          kind: "message_delta",
+          finish_reason: finishReason,
+          ...(usage !== undefined ? { usage } : {}),
+        });
+        break;
+      }
+      default:
+        break;
+    }
+
+    return chunks;
+  }
+}

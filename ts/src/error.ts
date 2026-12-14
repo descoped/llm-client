@@ -1,0 +1,296 @@
+import { assertNever } from "./exhaustive.js";
+import type { ProviderKind } from "./profile.js";
+import type { ProviderCapability, SafetyCategory } from "./types.js";
+
+export type UpstreamTimeoutPhase = "request_deadline" | "awaiting_response" | "stream_idle";
+
+export const ALL_UPSTREAM_TIMEOUT_PHASES: readonly UpstreamTimeoutPhase[] = [
+  "request_deadline",
+  "awaiting_response",
+  "stream_idle",
+] as const;
+
+export type LlmProviderError =
+  | { readonly kind: "cancelled" }
+  | { readonly kind: "configuration"; readonly message: string }
+  | { readonly kind: "capability_unsupported"; readonly capability: ProviderCapability }
+  | {
+      readonly kind: "context_exceeded";
+      readonly model: string;
+      readonly limit_tokens?: number;
+      readonly requested_tokens?: number;
+    }
+  | { readonly kind: "filtered"; readonly reason: SafetyCategory }
+  | { readonly kind: "rate_limited"; readonly retry_after_seconds?: number }
+  | { readonly kind: "transient"; readonly status: number; readonly detail: string }
+  | { readonly kind: "upstream_timeout"; readonly phase: UpstreamTimeoutPhase }
+  | { readonly kind: "status"; readonly status: number; readonly message: string }
+  | { readonly kind: "parse"; readonly detail: string }
+  | { readonly kind: "http"; readonly detail: string }
+  | { readonly kind: "internal"; readonly detail: string };
+
+export function formatLlmProviderError(err: LlmProviderError): string {
+  switch (err.kind) {
+    case "cancelled":
+      return "request cancelled";
+    case "configuration":
+      return `configuration error: ${err.message}`;
+    case "capability_unsupported":
+      return `capability unsupported: ${err.capability}`;
+    case "context_exceeded":
+      return `context window exceeded for model ${err.model}`;
+    case "filtered":
+      return `request filtered: ${err.reason.kind}`;
+    case "rate_limited":
+      return err.retry_after_seconds !== undefined
+        ? `rate limited (retry after ${err.retry_after_seconds}s)`
+        : "rate limited";
+    case "transient":
+      return `transient upstream error (${err.status}): ${err.detail}`;
+    case "upstream_timeout":
+      return `upstream timeout during ${err.phase}`;
+    case "status":
+      return `unexpected HTTP status ${err.status}: ${err.message}`;
+    case "parse":
+      return `parse error: ${err.detail}`;
+    case "http":
+      return `HTTP transport error: ${err.detail}`;
+    case "internal":
+      return `internal invariant error: ${err.detail}`;
+    default:
+      return assertNever(err, "unhandled LlmProviderError");
+  }
+}
+
+export class LlmClientError extends Error {
+  readonly error: LlmProviderError;
+
+  constructor(error: LlmProviderError) {
+    super(formatLlmProviderError(error));
+    this.name = "LlmClientError";
+    this.error = error;
+  }
+
+  get kind(): LlmProviderError["kind"] {
+    return this.error.kind;
+  }
+
+  static cancelled(): LlmClientError {
+    return new LlmClientError({ kind: "cancelled" });
+  }
+
+  static configuration(message: string): LlmClientError {
+    return new LlmClientError({ kind: "configuration", message });
+  }
+
+  static capabilityUnsupported(capability: ProviderCapability): LlmClientError {
+    return new LlmClientError({ kind: "capability_unsupported", capability });
+  }
+
+  static contextExceeded(
+    model: string,
+    limit_tokens?: number,
+    requested_tokens?: number,
+  ): LlmClientError {
+    return new LlmClientError({
+      kind: "context_exceeded",
+      model,
+      ...(limit_tokens !== undefined ? { limit_tokens } : {}),
+      ...(requested_tokens !== undefined ? { requested_tokens } : {}),
+    });
+  }
+
+  static filtered(reason: SafetyCategory): LlmClientError {
+    return new LlmClientError({ kind: "filtered", reason });
+  }
+
+  static rateLimited(retry_after_seconds?: number): LlmClientError {
+    return new LlmClientError({
+      kind: "rate_limited",
+      ...(retry_after_seconds !== undefined ? { retry_after_seconds } : {}),
+    });
+  }
+
+  static transient(status: number, detail: string): LlmClientError {
+    return new LlmClientError({ kind: "transient", status, detail });
+  }
+
+  static upstreamTimeout(phase: UpstreamTimeoutPhase): LlmClientError {
+    return new LlmClientError({ kind: "upstream_timeout", phase });
+  }
+
+  static status(status: number, message: string): LlmClientError {
+    return new LlmClientError({ kind: "status", status, message });
+  }
+
+  static parse(detail: string): LlmClientError {
+    return new LlmClientError({ kind: "parse", detail });
+  }
+
+  static http(detail: string): LlmClientError {
+    return new LlmClientError({ kind: "http", detail });
+  }
+
+  static internal(detail: string): LlmClientError {
+    return new LlmClientError({ kind: "internal", detail });
+  }
+}
+
+export type ProfileError =
+  | { readonly kind: "unknown_field"; readonly field: string }
+  | { readonly kind: "invalid_id"; readonly detail: string }
+  | { readonly kind: "invalid_credential_ref"; readonly detail: string }
+  | { readonly kind: "missing_credential_ref"; readonly profile_id: string }
+  | { readonly kind: "missing_base_url"; readonly profile_id: string }
+  | { readonly kind: "invalid_base_url"; readonly detail: string }
+  | { readonly kind: "insecure_base_url"; readonly url: string }
+  | { readonly kind: "invalid_azure_config"; readonly detail: string }
+  | { readonly kind: "field_not_honoured"; readonly field: string; readonly provider_kind: ProviderKind };
+
+export function formatProfileError(err: ProfileError): string {
+  switch (err.kind) {
+    case "unknown_field":
+      return `unknown profile field '${err.field}'`;
+    case "invalid_id":
+      return `invalid profile id: ${err.detail}`;
+    case "invalid_credential_ref":
+      return `invalid credential_ref: ${err.detail}`;
+    case "missing_credential_ref":
+      return `profile '${err.profile_id}' requires credential_ref`;
+    case "missing_base_url":
+      return `profile '${err.profile_id}' requires base_url`;
+    case "invalid_base_url":
+      return `invalid base_url: ${err.detail}`;
+    case "insecure_base_url":
+      return `insecure non-loopback http base_url: ${err.url}`;
+    case "invalid_azure_config":
+      return `invalid Azure configuration: ${err.detail}`;
+    case "field_not_honoured":
+      return `field '${err.field}' is not honoured for provider kind ${err.provider_kind}`;
+    default:
+      return assertNever(err, "unhandled ProfileError");
+  }
+}
+
+export class ProfileValidationError extends Error {
+  readonly error: ProfileError;
+
+  constructor(error: ProfileError) {
+    super(formatProfileError(error));
+    this.name = "ProfileValidationError";
+    this.error = error;
+  }
+
+  get kind(): ProfileError["kind"] {
+    return this.error.kind;
+  }
+}
+
+export type ModelRouteError =
+  | { readonly kind: "not_in_catalog"; readonly model: string }
+  | { readonly kind: "no_configured_provider"; readonly model: string; readonly providers: readonly string[] }
+  | { readonly kind: "ambiguous_provider"; readonly model: string; readonly profiles: readonly string[] };
+
+export function formatModelRouteError(err: ModelRouteError): string {
+  switch (err.kind) {
+    case "not_in_catalog":
+      return `model '${err.model}' not found in catalog`;
+    case "no_configured_provider":
+      return `no configured provider for model '${err.model}' (providers: ${err.providers.join(", ")})`;
+    case "ambiguous_provider":
+      return `ambiguous provider route for model '${err.model}' (profiles: ${err.profiles.join(", ")})`;
+    default:
+      return assertNever(err, "unhandled ModelRouteError");
+  }
+}
+
+export class ModelRoutingError extends Error {
+  readonly error: ModelRouteError;
+
+  constructor(error: ModelRouteError) {
+    super(formatModelRouteError(error));
+    this.name = "ModelRoutingError";
+    this.error = error;
+  }
+
+  get kind(): ModelRouteError["kind"] {
+    return this.error.kind;
+  }
+}
+
+export type AggregatorError =
+  | { readonly kind: "overlapping_tool_use_start" }
+  | { readonly kind: "unstarted_tool_use_delta" }
+  | { readonly kind: "unstarted_tool_use_signature" }
+  | { readonly kind: "unstarted_tool_use_stop" }
+  | { readonly kind: "invalid_tool_args"; readonly detail: string }
+  | { readonly kind: "missing_finish_reason" }
+  | { readonly kind: "unterminated_tool_use" };
+
+export function formatAggregatorError(err: AggregatorError): string {
+  switch (err.kind) {
+    case "overlapping_tool_use_start":
+      return "overlapping tool_use_start while previous tool_use is still open";
+    case "unstarted_tool_use_delta":
+      return "tool_use_delta arrived without an open tool_use";
+    case "unstarted_tool_use_signature":
+      return "tool_use_signature arrived without an open tool_use";
+    case "unstarted_tool_use_stop":
+      return "tool_use_stop arrived without an open tool_use";
+    case "invalid_tool_args":
+      return `invalid tool arguments JSON: ${err.detail}`;
+    case "missing_finish_reason":
+      return "stream finalized without a finish_reason";
+    case "unterminated_tool_use":
+      return "stream finalized with an unterminated tool_use block";
+    default:
+      return assertNever(err, "unhandled AggregatorError");
+  }
+}
+
+export class StreamAggregatorError extends Error {
+  readonly error: AggregatorError;
+
+  constructor(error: AggregatorError) {
+    super(formatAggregatorError(error));
+    this.name = "StreamAggregatorError";
+    this.error = error;
+  }
+
+  get kind(): AggregatorError["kind"] {
+    return this.error.kind;
+  }
+
+  toLlmClientError(): LlmClientError {
+    return LlmClientError.parse(this.message);
+  }
+}
+
+export type CoercionError =
+  | { readonly kind: "no_tool_use_block" }
+  | { readonly kind: "tool_name_mismatch"; readonly expected: string; readonly found: string };
+
+export function formatCoercionError(err: CoercionError): string {
+  switch (err.kind) {
+    case "no_tool_use_block":
+      return "response contained no tool_use block";
+    case "tool_name_mismatch":
+      return `expected tool '${err.expected}', found '${err.found}'`;
+    default:
+      return assertNever(err, "unhandled CoercionError");
+  }
+}
+
+export class ToolCoercionError extends Error {
+  readonly error: CoercionError;
+
+  constructor(error: CoercionError) {
+    super(formatCoercionError(error));
+    this.name = "ToolCoercionError";
+    this.error = error;
+  }
+
+  get kind(): CoercionError["kind"] {
+    return this.error.kind;
+  }
+}
