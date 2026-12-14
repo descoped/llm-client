@@ -1,5 +1,6 @@
 package io.descoped.llm.client;
 
+import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.json.JsonValue;
 import java.time.Duration;
 import java.util.Collections;
@@ -57,7 +58,7 @@ public record ClientOptions(
     /** Default {@link ClientOptions} instance. */
     public static final ClientOptions DEFAULTS = builder().build();
 
-    /** Compact constructor applying defaults and defensive copying. */
+    /** Compact constructor applying defaults, validation, and defensive copying. */
     public ClientOptions {
         connectTimeout = connectTimeout == null ? DEFAULT_CONNECT_TIMEOUT : connectTimeout;
         unaryDeadline = unaryDeadline == null ? DEFAULT_UNARY_DEADLINE : unaryDeadline;
@@ -67,14 +68,55 @@ public record ClientOptions(
         retryBackoffCeiling =
                 retryBackoffCeiling == null ? DEFAULT_RETRY_BACKOFF_CEILING : retryBackoffCeiling;
         maxRetryAfter = maxRetryAfter == null ? DEFAULT_MAX_RETRY_AFTER : maxRetryAfter;
+        requirePositiveDuration(connectTimeout, "connectTimeout");
+        requirePositiveDuration(unaryDeadline, "unaryDeadline");
+        requirePositiveDuration(awaitingResponse, "awaitingResponse");
+        requirePositiveDuration(streamIdle, "streamIdle");
+        requireNonNegativeDuration(retryBackoffBase, "retryBackoffBase");
+        requireNonNegativeDuration(retryBackoffCeiling, "retryBackoffCeiling");
+        requireNonNegativeDuration(maxRetryAfter, "maxRetryAfter");
         if (maxRateLimitRetries < 0) {
-            throw new IllegalArgumentException("maxRateLimitRetries must be >= 0");
+            throw new LlmProviderError.Configuration("maxRateLimitRetries must be >= 0")
+                    .toException();
+        }
+        if (openrouterReferer != null) {
+            validateHeaderOption(openrouterReferer, "openrouterReferer");
+        }
+        if (openrouterTitle != null) {
+            validateHeaderOption(openrouterTitle, "openrouterTitle");
         }
         if (capabilitiesOverride != null) {
             capabilitiesOverride =
                     capabilitiesOverride.isEmpty()
                             ? Set.of()
                             : Collections.unmodifiableSet(EnumSet.copyOf(capabilitiesOverride));
+        }
+    }
+
+    private static void requirePositiveDuration(Duration d, String name) {
+        if (d.isZero() || d.isNegative()) {
+            throw new LlmProviderError.Configuration(name + " must be positive").toException();
+        }
+    }
+
+    private static void requireNonNegativeDuration(Duration d, String name) {
+        if (d.isNegative()) {
+            throw new LlmProviderError.Configuration(name + " must not be negative").toException();
+        }
+    }
+
+    private static void validateHeaderOption(String val, String name) {
+        if (val.trim().isEmpty()) {
+            throw new LlmProviderError.Configuration(name + " must not be empty or whitespace")
+                    .toException();
+        }
+        for (int i = 0; i < val.length(); i++) {
+            char c = val.charAt(i);
+            if (c < 0x20 || c >= 0x7f) {
+                throw new LlmProviderError.Configuration(
+                                name + " must contain only single-line printable ASCII characters")
+                        .toException();
+            }
         }
     }
 

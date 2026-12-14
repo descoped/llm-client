@@ -16,9 +16,8 @@ import java.util.Optional;
 public final class AdapterSupport {
     private AdapterSupport() {}
 
-    /** Scoped outbound auth header applier backed by guarded off-heap secret memory. */
-    @FunctionalInterface
-    public interface AuthHeaderApplier {
+    /** Scoped outbound auth header applier backed by provider-owned guarded off-heap secret memory. */
+    public interface AuthHeaderApplier extends AutoCloseable {
         /**
          * Applies authentication header(s) to an outbound HTTP request builder.
          *
@@ -26,8 +25,16 @@ public final class AdapterSupport {
          */
         void apply(HttpRequest.Builder builder);
 
+        /** Wipes and releases any provider-owned guarded secret memory held by this applier. */
+        @Override
+        default void close() {}
+
         /** No-op applier for authless loopback profiles. */
-        AuthHeaderApplier NONE = _ -> {};
+        AuthHeaderApplier NONE =
+                new AuthHeaderApplier() {
+                    @Override
+                    public void apply(HttpRequest.Builder builder) {}
+                };
     }
 
     /**
@@ -72,6 +79,12 @@ public final class AdapterSupport {
      * @return encoded segment
      */
     public static String encodePathSegment(String segment) {
+        if (".".equals(segment)) {
+            return "%2E";
+        }
+        if ("..".equals(segment)) {
+            return "%2E%2E";
+        }
         byte[] bytes = segment.getBytes(StandardCharsets.UTF_8);
         StringBuilder out = new StringBuilder(bytes.length);
         for (byte b : bytes) {

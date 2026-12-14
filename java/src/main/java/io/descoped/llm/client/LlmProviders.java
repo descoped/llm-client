@@ -6,13 +6,22 @@ import io.descoped.llm.client.internal.adapters.AnthropicProvider;
 import io.descoped.llm.client.internal.adapters.GeminiProvider;
 import io.descoped.llm.client.internal.adapters.OpenAiChatProvider;
 import io.descoped.llm.client.internal.adapters.OpenAiResponsesProvider;
+import io.descoped.safe.Secret;
+import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Factory creating concrete {@link LlmProvider} adapters from a validated {@link ProviderProfile},
  * optional {@link ProviderCredential}, and {@link ClientOptions}, failing closed on incompatible
- * credential kinds ({@code spec/v0.1.md} §1.5, §7).
+ * or closed credentials ({@code spec/v0.1.md} §1.5, §7).
+ *
+ * <p>Each constructed provider copies secret bytes into its own guarded off-heap
+ * {@link io.descoped.safe.Secret} so the caller may safely close its {@link ProviderCredential}
+ * immediately after construction; calling {@link LlmProvider#close()} wipes the provider-owned
+ * secret memory.
  */
 public final class LlmProviders {
     private LlmProviders() {}
@@ -39,12 +48,16 @@ public final class LlmProviders {
      * @param options client options
      * @return concrete provider adapter
      * @throws io.descoped.llm.client.error.LlmProviderException with
-     *     {@link LlmProviderError.Configuration} if the credential is missing or incompatible
+     *     {@link LlmProviderError.Configuration} if the credential is missing, closed, or
+     *     incompatible
      */
     public static LlmProvider create(
             ProviderProfile profile, ProviderCredential credential, ClientOptions options) {
         Objects.requireNonNull(profile, "profile");
         ClientOptions opts = options == null ? ClientOptions.DEFAULTS : options;
+        if (credential != null && credential.isClosed()) {
+            throw new LlmProviderError.Configuration("credential has been closed").toException();
+        }
 
         return switch (profile.kind()) {
             case OPENAI -> createOpenAi(profile, credential, opts);
@@ -69,15 +82,13 @@ public final class LlmProviders {
                     .toException();
         }
         AdapterSupport.AuthHeaderApplier applier =
-                rb ->
-                        apiKey.withSecretBytes(
-                                bytes -> {
-                                    rb.header(
-                                            "authorization",
-                                            "Bearer " + new String(bytes, StandardCharsets.UTF_8));
-                                    return null;
-                                });
-        return new OpenAiResponsesProvider(profile, apiKey.authMode(), applier, opts);
+                new OwnedSecretHeaderApplier(copyOwnedSecret(apiKey), "authorization", "Bearer ");
+        try {
+            return new OpenAiResponsesProvider(profile, apiKey.authMode(), applier, opts);
+        } catch (RuntimeException ex) {
+            applier.close();
+            throw ex;
+        }
     }
 
     private static LlmProvider createOpenAiCompatible(
@@ -106,28 +117,17 @@ public final class LlmProviders {
         AdapterSupport.AuthHeaderApplier applier =
                 switch (dialect) {
                     case AZURE ->
-                            rb ->
-                                    apiKey.withSecretBytes(
-                                            bytes -> {
-                                                rb.header(
-                                                        "api-key",
-                                                        new String(bytes, StandardCharsets.UTF_8));
-                                                return null;
-                                            });
+                            new OwnedSecretHeaderApplier(copyOwnedSecret(apiKey), "api-key", "");
                     case GENERIC_COMPAT, OPENROUTER ->
-                            rb ->
-                                    apiKey.withSecretBytes(
-                                            bytes -> {
-                                                rb.header(
-                                                        "authorization",
-                                                        "Bearer "
-                                                                + new String(
-                                                                        bytes,
-                                                                        StandardCharsets.UTF_8));
-                                                return null;
-                                            });
+                            new OwnedSecretHeaderApplier(
+                                    copyOwnedSecret(apiKey), "authorization", "Bearer ");
                 };
-        return new OpenAiChatProvider(profile, apiKey.authMode(), applier, dialect, opts);
+        try {
+            return new OpenAiChatProvider(profile, apiKey.authMode(), applier, dialect, opts);
+        } catch (RuntimeException ex) {
+            applier.close();
+            throw ex;
+        }
     }
 
     private static LlmProvider createOpenRouter(
@@ -143,20 +143,18 @@ public final class LlmProviders {
                     .toException();
         }
         AdapterSupport.AuthHeaderApplier applier =
-                rb ->
-                        apiKey.withSecretBytes(
-                                bytes -> {
-                                    rb.header(
-                                            "authorization",
-                                            "Bearer " + new String(bytes, StandardCharsets.UTF_8));
-                                    return null;
-                                });
-        return new OpenAiChatProvider(
-                profile,
-                apiKey.authMode(),
-                applier,
-                OpenAiChatProvider.ChatDialect.OPENROUTER,
-                opts);
+                new OwnedSecretHeaderApplier(copyOwnedSecret(apiKey), "authorization", "Bearer ");
+        try {
+            return new OpenAiChatProvider(
+                    profile,
+                    apiKey.authMode(),
+                    applier,
+                    OpenAiChatProvider.ChatDialect.OPENROUTER,
+                    opts);
+        } catch (RuntimeException ex) {
+            applier.close();
+            throw ex;
+        }
     }
 
     private static LlmProvider createGemini(
@@ -168,29 +166,25 @@ public final class LlmProviders {
         return switch (credential) {
             case ProviderCredential.ApiKey apiKey -> {
                 AdapterSupport.AuthHeaderApplier applier =
-                        rb ->
-                                apiKey.withSecretBytes(
-                                        bytes -> {
-                                            rb.header(
-                                                    "x-goog-api-key",
-                                                    new String(bytes, StandardCharsets.UTF_8));
-                                            return null;
-                                        });
-                yield new GeminiProvider(profile, apiKey.authMode(), applier, null, opts);
+                        new OwnedSecretHeaderApplier(
+                                copyOwnedSecret(apiKey), "x-goog-api-key", "");
+                try {
+                    yield new GeminiProvider(profile, apiKey.authMode(), applier, null, opts);
+                } catch (RuntimeException ex) {
+                    applier.close();
+                    throw ex;
+                }
             }
             case ProviderCredential.OauthBearer oauth -> {
                 AdapterSupport.AuthHeaderApplier applier =
-                        rb ->
-                                oauth.withSecretBytes(
-                                        bytes -> {
-                                            rb.header(
-                                                    "authorization",
-                                                    "Bearer "
-                                                            + new String(
-                                                                    bytes, StandardCharsets.UTF_8));
-                                            return null;
-                                        });
-                yield new GeminiProvider(profile, oauth.authMode(), applier, null, opts);
+                        new OwnedSecretHeaderApplier(
+                                copyOwnedSecret(oauth), "authorization", "Bearer ");
+                try {
+                    yield new GeminiProvider(profile, oauth.authMode(), applier, null, opts);
+                } catch (RuntimeException ex) {
+                    applier.close();
+                    throw ex;
+                }
             }
             case ProviderCredential.GcpAdc adc -> {
                 if (!adc.hasAccessToken()) {
@@ -199,22 +193,19 @@ public final class LlmProviders {
                             .toException();
                 }
                 AdapterSupport.AuthHeaderApplier applier =
-                        rb ->
-                                adc.withAccessTokenBytes(
-                                        bytes -> {
-                                            rb.header(
-                                                    "authorization",
-                                                    "Bearer "
-                                                            + new String(
-                                                                    bytes, StandardCharsets.UTF_8));
-                                            return null;
-                                        });
-                yield new GeminiProvider(
-                        profile,
-                        adc.authMode(),
-                        applier,
-                        new GeminiProvider.VertexTarget(adc.project(), adc.location()),
-                        opts);
+                        new OwnedSecretHeaderApplier(
+                                copyOwnedSecret(adc), "authorization", "Bearer ");
+                try {
+                    yield new GeminiProvider(
+                            profile,
+                            adc.authMode(),
+                            applier,
+                            new GeminiProvider.VertexTarget(adc.project(), adc.location()),
+                            opts);
+                } catch (RuntimeException ex) {
+                    applier.close();
+                    throw ex;
+                }
             }
         };
     }
@@ -228,29 +219,24 @@ public final class LlmProviders {
         return switch (credential) {
             case ProviderCredential.ApiKey apiKey -> {
                 AdapterSupport.AuthHeaderApplier applier =
-                        rb ->
-                                apiKey.withSecretBytes(
-                                        bytes -> {
-                                            rb.header(
-                                                    "x-api-key",
-                                                    new String(bytes, StandardCharsets.UTF_8));
-                                            return null;
-                                        });
-                yield new AnthropicProvider(profile, apiKey.authMode(), applier, false, opts);
+                        new OwnedSecretHeaderApplier(copyOwnedSecret(apiKey), "x-api-key", "");
+                try {
+                    yield new AnthropicProvider(profile, apiKey.authMode(), applier, false, opts);
+                } catch (RuntimeException ex) {
+                    applier.close();
+                    throw ex;
+                }
             }
             case ProviderCredential.OauthBearer oauth -> {
                 AdapterSupport.AuthHeaderApplier applier =
-                        rb ->
-                                oauth.withSecretBytes(
-                                        bytes -> {
-                                            rb.header(
-                                                    "authorization",
-                                                    "Bearer "
-                                                            + new String(
-                                                                    bytes, StandardCharsets.UTF_8));
-                                            return null;
-                                        });
-                yield new AnthropicProvider(profile, oauth.authMode(), applier, true, opts);
+                        new OwnedSecretHeaderApplier(
+                                copyOwnedSecret(oauth), "authorization", "Bearer ");
+                try {
+                    yield new AnthropicProvider(profile, oauth.authMode(), applier, true, opts);
+                } catch (RuntimeException ex) {
+                    applier.close();
+                    throw ex;
+                }
             }
             case ProviderCredential.GcpAdc adc ->
                     throw new LlmProviderError.Configuration(
@@ -259,5 +245,77 @@ public final class LlmProviders {
                                             + "'")
                             .toException();
         };
+    }
+
+    private static Secret copyOwnedSecret(ProviderCredential credential) {
+        if (credential.isClosed()) {
+            throw new LlmProviderError.Configuration("credential has been closed").toException();
+        }
+        try {
+            return switch (credential) {
+                case ProviderCredential.ApiKey apiKey ->
+                        apiKey.withSecretBytes(LlmProviders::cloneToOwnedSecret);
+                case ProviderCredential.OauthBearer oauth ->
+                        oauth.withSecretBytes(LlmProviders::cloneToOwnedSecret);
+                case ProviderCredential.GcpAdc adc ->
+                        adc.withAccessTokenBytes(LlmProviders::cloneToOwnedSecret);
+            };
+        } catch (IllegalStateException ex) {
+            throw new LlmProviderError.Configuration("credential has been closed").toException();
+        }
+    }
+
+    private static Secret cloneToOwnedSecret(byte[] bytes) {
+        byte[] copy = Arrays.copyOf(bytes, bytes.length);
+        try {
+            return SecretHolder.allocate(copy);
+        } finally {
+            Arrays.fill(copy, (byte) 0);
+        }
+    }
+
+    private static final class OwnedSecretHeaderApplier
+            implements AdapterSupport.AuthHeaderApplier {
+        private final Secret ownedSecret;
+        private final String headerName;
+        private final String valuePrefix;
+        private final AtomicBoolean closed = new AtomicBoolean(false);
+
+        OwnedSecretHeaderApplier(Secret ownedSecret, String headerName, String valuePrefix) {
+            this.ownedSecret = Objects.requireNonNull(ownedSecret, "ownedSecret");
+            this.headerName = Objects.requireNonNull(headerName, "headerName");
+            this.valuePrefix = Objects.requireNonNull(valuePrefix, "valuePrefix");
+        }
+
+        @Override
+        public void apply(HttpRequest.Builder builder) {
+            if (closed.get()) {
+                throw new LlmProviderError.Configuration("provider has been closed").toException();
+            }
+            try {
+                ownedSecret.withBytes(
+                        bytes -> {
+                            String raw = new String(bytes, StandardCharsets.UTF_8);
+                            String value = valuePrefix.isEmpty() ? raw : valuePrefix + raw;
+                            try {
+                                builder.header(headerName, value);
+                            } catch (IllegalArgumentException ex) {
+                                throw new LlmProviderError.Configuration(
+                                                "credential contains invalid HTTP header bytes")
+                                        .toException();
+                            }
+                            return null;
+                        });
+            } catch (IllegalStateException ex) {
+                throw new LlmProviderError.Configuration("provider has been closed").toException();
+            }
+        }
+
+        @Override
+        public void close() {
+            if (closed.compareAndSet(false, true)) {
+                ownedSecret.close();
+            }
+        }
     }
 }

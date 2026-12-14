@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import io.descoped.llm.client.cassette.LlmCassette;
 import io.descoped.llm.client.cassette.RecordingProvider;
 import io.descoped.llm.client.cassette.ReplayProvider;
+import io.descoped.llm.client.egress.RetryPolicy;
 import io.descoped.llm.client.egress.SafeHeaders;
 import io.descoped.llm.client.error.AggregatorError;
 import io.descoped.llm.client.error.CoercionError;
@@ -21,9 +22,12 @@ import io.descoped.llm.client.error.ProfileException;
 import io.descoped.llm.client.error.SseParseError;
 import io.descoped.llm.client.error.SseParseException;
 import io.descoped.llm.client.error.UpstreamTimeoutPhase;
+import io.descoped.llm.client.internal.adapters.AdapterSupport;
+import io.descoped.llm.client.internal.egress.HttpEgress;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
 import io.descoped.llm.client.routing.ModelRouter;
+import io.descoped.llm.client.streaming.ChunkStream;
 import io.descoped.llm.client.streaming.SseEvent;
 import io.descoped.llm.client.streaming.SseParser;
 import io.descoped.llm.client.streaming.StreamingChunk;
@@ -33,9 +37,12 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -115,6 +122,198 @@ final class SecurityAndRegressionTest {
                         () -> ProviderCredential.apiKey("sk-secret-canary\r\nX-Evil: 1"));
         assertInstanceOf(LlmProviderError.Configuration.class, crlfErr.error());
         assertFalse(crlfErr.getMessage().contains("sk-secret-canary"));
+
+        // 6. Non-ASCII credential fails closed without echoing secret bytes (String and char[]).
+        String nonAsciiCanary = "sk-nonascii-canary-caf\u00e9";
+        LlmProviderException nonAsciiErr =
+                assertThrows(
+                        LlmProviderException.class,
+                        () -> ProviderCredential.apiKey(nonAsciiCanary));
+        assertInstanceOf(LlmProviderError.Configuration.class, nonAsciiErr.error());
+        assertFalse(nonAsciiErr.getMessage().contains("sk-nonascii-canary"));
+        assertFalse(nonAsciiErr.getMessage().contains("caf\u00e9"));
+
+        LlmProviderException nonAsciiOauth =
+                assertThrows(
+                        LlmProviderException.class,
+                        () -> ProviderCredential.oauthBearer(nonAsciiCanary));
+        assertInstanceOf(LlmProviderError.Configuration.class, nonAsciiOauth.error());
+        assertFalse(nonAsciiOauth.getMessage().contains("sk-nonascii-canary"));
+
+        // 7. char[] overloads wipe caller buffer in-place on both success and validation failure.
+        char[] validChars = "sk-char-wipe-canary-123".toCharArray();
+        try (ProviderCredential.ApiKey charCred = ProviderCredential.apiKey(validChars)) {
+            assertEquals("<redacted:api_key>", charCred.toString());
+            for (char c : validChars) {
+                assertEquals('\0', c);
+            }
+        }
+        char[] badChars = nonAsciiCanary.toCharArray();
+        LlmProviderException badCharErr =
+                assertThrows(
+                        LlmProviderException.class, () -> ProviderCredential.apiKey(badChars));
+        assertInstanceOf(LlmProviderError.Configuration.class, badCharErr.error());
+        assertFalse(badCharErr.getMessage().contains("sk-nonascii-canary"));
+        for (char c : badChars) {
+            assertEquals('\0', c);
+        }
+
+        char[] badOauthChars = "oauth-bad-\u00e9".toCharArray();
+        assertThrows(
+                LlmProviderException.class, () -> ProviderCredential.oauthBearer(badOauthChars));
+        for (char c : badOauthChars) {
+            assertEquals('\0', c);
+        }
+    }
+
+    @Test
+    void providerOwnedSecretLifecycleSurvivesCallerCloseAndWipesOnProviderClose() throws Exception {
+        // 1. Constructing a provider with an already-closed credential fails closed.
+        ProviderProfile openaiProfile =
+                ProviderProfile.of(
+                        ProviderProfileParams.builder("openai-closed", ProviderKind.OPENAI)
+                                .credentialRef("openai-key")
+                                .build());
+        ProviderCredential.ApiKey closedCred = ProviderCredential.apiKey("sk-closed-canary");
+        closedCred.close();
+        LlmProviderException closedErr =
+                assertThrows(
+                        LlmProviderException.class,
+                        () -> LlmProviders.create(openaiProfile, closedCred));
+        assertInstanceOf(LlmProviderError.Configuration.class, closedErr.error());
+        assertFalse(closedErr.getMessage().contains("sk-closed-canary"));
+
+        // 2. Provider owns its own native Secret copy: closing the caller's credential after
+        // construction does not break dispatch, while closing the provider wipes it fail-closed.
+        Path root = TckServerGuard.repoRoot();
+        try (TckServerGuard server = TckServerGuard.start(root);
+                HttpClient http =
+                        HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build()) {
+            HttpRequest beginReq =
+                    HttpRequest.newBuilder(URI.create(server.baseUrl() + "/__tck/session"))
+                            .header("content-type", "application/json")
+                            .POST(
+                                    HttpRequest.BodyPublishers.ofString(
+                                            JsonCodec.stringify(
+                                                    JsonValue.objectBuilder()
+                                                            .put(
+                                                                    "scenario_id",
+                                                                    "wire/anthropic/unary-api-key-and-three-bucket-usage")
+                                                            .build())))
+                            .build();
+            HttpResponse<String> beginResp =
+                    http.send(beginReq, HttpResponse.BodyHandlers.ofString());
+            String baseUrl =
+                    JsonCodec.parse(beginResp.body())
+                            .asObject()
+                            .orElseThrow()
+                            .getString("base_url")
+                            .orElseThrow();
+
+            ProviderProfile profile =
+                    ProviderProfile.of(
+                            ProviderProfileParams.builder("anthropic-tck", ProviderKind.ANTHROPIC)
+                                    .credentialRef("anth-key")
+                                    .baseUrl(baseUrl)
+                                    .build());
+            ProviderCredential.ApiKey callerCred = ProviderCredential.apiKey("sk-ant-tck");
+            LlmProvider provider = LlmProviders.create(profile, callerCred);
+
+            // Caller immediately closes and wipes its own credential.
+            callerCred.close();
+            assertTrue(callerCred.isClosed());
+
+            LlmRequest req =
+                    LlmRequest.builder(
+                                    "claude-sonnet-4-5",
+                                    List.of(
+                                            Message.system("You are terse."),
+                                            Message.user("Hi")),
+                                    64)
+                            .build();
+
+            // Provider still succeeds using its own guarded native Secret copy.
+            LlmResponse resp = provider.dispatch(req, CancellationToken.none());
+            assertEquals("claude-sonnet-4-5-202610", resp.modelId());
+
+            // Closing the provider wipes its owned Secret; subsequent dispatch fails closed.
+            provider.close();
+            LlmProviderException afterProviderClose =
+                    assertThrows(
+                            LlmProviderException.class,
+                            () -> provider.dispatch(req, CancellationToken.none()));
+            assertInstanceOf(LlmProviderError.Configuration.class, afterProviderClose.error());
+            assertFalse(afterProviderClose.getMessage().contains("sk-ant-tck"));
+        }
+    }
+
+    @Test
+    void hardeningEgressRetryOptionsAndPathEncoding() {
+        // 1. RFC 850 2-digit year parses cleanly to Duration.ZERO when in the past.
+        Instant now = Instant.parse("2026-12-14T23:00:00Z");
+        Optional<Duration> rfc850 =
+                RetryPolicy.parseRetryAfter(
+                        "Sunday, 06-Nov-94 08:49:37 GMT", now, Duration.ofSeconds(60));
+        assertEquals(Optional.of(Duration.ZERO), rfc850);
+
+        // 2. SseChunkStream.close() clears pending chunks so subsequent next() returns empty.
+        try (HttpEgress egress = new HttpEgress(ClientOptions.DEFAULTS)) {
+            HttpEgress.RawByteStream raw = new HttpEgress.RawByteStream();
+            ChunkStream stream =
+                    egress.openSseStream(
+                            raw,
+                            List.of(
+                                    new StreamingChunk.ModelId("m1"),
+                                    new StreamingChunk.TextDelta("buffered-after-close")),
+                            CancellationToken.none(),
+                            _ -> List.of());
+            assertEquals(Optional.of(new StreamingChunk.ModelId("m1")), stream.next());
+            stream.close();
+            assertEquals(Optional.empty(), stream.next());
+        }
+
+        // 3. ClientOptions rejects non-positive timeouts, negative retries, and invalid OpenRouter headers.
+        for (Runnable invalid :
+                List.<Runnable>of(
+                        () -> ClientOptions.builder().connectTimeout(Duration.ZERO).build(),
+                        () -> ClientOptions.builder().connectTimeout(Duration.ofSeconds(-1)).build(),
+                        () -> ClientOptions.builder().unaryDeadline(Duration.ZERO).build(),
+                        () -> ClientOptions.builder().awaitingResponse(Duration.ZERO).build(),
+                        () -> ClientOptions.builder().streamIdle(Duration.ofMillis(-5)).build(),
+                        () -> ClientOptions.builder().retryBackoffBase(Duration.ofMillis(-1)).build(),
+                        () ->
+                                ClientOptions.builder()
+                                        .retryBackoffCeiling(Duration.ofMillis(-1))
+                                        .build(),
+                        () -> ClientOptions.builder().maxRetryAfter(Duration.ofSeconds(-1)).build(),
+                        () -> ClientOptions.builder().maxRateLimitRetries(-1).build(),
+                        () ->
+                                ClientOptions.builder()
+                                        .openrouterReferer("https://example.com\r\nX-Evil: 1")
+                                        .build(),
+                        () -> ClientOptions.builder().openrouterReferer("https://caf\u00e9.no").build(),
+                        () -> ClientOptions.builder().openrouterTitle("Bad\nTitle").build(),
+                        () -> ClientOptions.builder().openrouterTitle("   ").build())) {
+            LlmProviderException ex = assertThrows(LlmProviderException.class, invalid::run);
+            assertInstanceOf(LlmProviderError.Configuration.class, ex.error());
+        }
+
+        // Zero retry backoff / zero retries remain valid.
+        ClientOptions zeroRetry =
+                ClientOptions.builder()
+                        .retryBackoffBase(Duration.ZERO)
+                        .retryBackoffCeiling(Duration.ZERO)
+                        .maxRetryAfter(Duration.ZERO)
+                        .maxRateLimitRetries(0)
+                        .openrouterReferer("https://example.com")
+                        .openrouterTitle("My App")
+                        .build();
+        assertEquals(0, zeroRetry.maxRateLimitRetries());
+
+        // 4. Dot-segment path encoding prevents path traversal.
+        assertEquals("%2E", AdapterSupport.encodePathSegment("."));
+        assertEquals("%2E%2E", AdapterSupport.encodePathSegment(".."));
+        assertEquals("gemini-3.8-flash", AdapterSupport.encodePathSegment("gemini-3.8-flash"));
     }
 
     @Test

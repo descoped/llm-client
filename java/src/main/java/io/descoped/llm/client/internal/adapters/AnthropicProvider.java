@@ -20,7 +20,7 @@ import io.descoped.llm.client.SafetyCategory;
 import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.ToolChoice;
 import io.descoped.llm.client.ToolDefinition;
-import io.descoped.llm.client.egress.HttpEgress;
+import io.descoped.llm.client.internal.egress.HttpEgress;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
@@ -186,7 +186,7 @@ public final class AnthropicProvider implements LlmProvider {
         }
 
         List<StreamingChunk> initial = List.of(new StreamingChunk.ModelId(request.model()));
-        AnthropicStreamTranslator translator = new AnthropicStreamTranslator();
+        AnthropicStreamTranslator translator = new AnthropicStreamTranslator(request.model());
         return egress.openSseStream(resp.rawStream(), initial, cancel, translator::translate);
     }
 
@@ -198,7 +198,11 @@ public final class AnthropicProvider implements LlmProvider {
 
     @Override
     public void close() {
-        egress.close();
+        try {
+            egress.close();
+        } finally {
+            authApplier.close();
+        }
     }
 
     private static JsonValue.JsonObject buildBody(LlmRequest request, boolean stream) {
@@ -446,8 +450,13 @@ public final class AnthropicProvider implements LlmProvider {
     }
 
     private static final class AnthropicStreamTranslator {
+        private final String requestedModel;
         private TokenUsage baseUsage = TokenUsage.ZERO;
         private final Map<Long, String> blockKinds = new HashMap<>();
+
+        AnthropicStreamTranslator(String requestedModel) {
+            this.requestedModel = requestedModel;
+        }
 
         List<StreamingChunk> translate(SseEvent ev) {
             String data = ev.data().trim();
@@ -584,10 +593,44 @@ public final class AnthropicProvider implements LlmProvider {
                                     .orElse(null);
                     chunks.add(new StreamingChunk.MessageDelta(fr, usage));
                 }
+                case "error" -> {
+                    JsonValue.JsonObject err = val.getObject("error").orElse(val);
+                    String errType = err.getString("type").orElse("");
+                    String msg = err.getString("message").orElse(data);
+                    String lower = msg.toLowerCase(Locale.ROOT);
+                    switch (errType) {
+                        case "overloaded_error" ->
+                                throw new LlmProviderError.Transient(529, "529: " + msg)
+                                        .toException();
+                        case "api_error" ->
+                                throw new LlmProviderError.Transient(500, "500: " + msg)
+                                        .toException();
+                        case "rate_limit_error" ->
+                                throw new LlmProviderError.RateLimited(null).toException();
+                        case "invalid_request_error" -> {
+                            if (isContextOverflowMessage(lower)) {
+                                throw LlmProviderError.ContextExceeded.of(requestedModel)
+                                        .toException();
+                            }
+                            throw new LlmProviderError.Status(400, errType + ": " + msg)
+                                    .toException();
+                        }
+                        default -> {
+                            String formatted = errType.isEmpty() ? msg : errType + ": " + msg;
+                            throw new LlmProviderError.Status(400, formatted).toException();
+                        }
+                    }
+                }
                 default -> {}
             }
             return chunks;
         }
+    }
+
+    private static boolean isContextOverflowMessage(String lower) {
+        return lower.startsWith("prompt is too long")
+                || lower.startsWith("input is too long")
+                || lower.startsWith("input length and `max_tokens` exceed context limit");
     }
 
     private static LlmProviderError classifyError(
@@ -603,10 +646,7 @@ public final class AnthropicProvider implements LlmProvider {
                 String lower = msg.toLowerCase(Locale.ROOT);
                 if (status == 400
                         && "invalid_request_error".equals(ty)
-                        && (lower.startsWith("prompt is too long")
-                                || lower.startsWith("input is too long")
-                                || lower.startsWith(
-                                        "input length and `max_tokens` exceed context limit"))) {
+                        && isContextOverflowMessage(lower)) {
                     return LlmProviderError.ContextExceeded.of(model);
                 }
                 String formatted = ty.isEmpty() ? msg : ty + ": " + msg;

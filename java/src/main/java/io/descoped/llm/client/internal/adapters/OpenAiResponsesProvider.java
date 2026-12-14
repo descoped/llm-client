@@ -20,7 +20,7 @@ import io.descoped.llm.client.SafetyCategory;
 import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.ToolChoice;
 import io.descoped.llm.client.ToolDefinition;
-import io.descoped.llm.client.egress.HttpEgress;
+import io.descoped.llm.client.internal.egress.HttpEgress;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
@@ -36,6 +36,7 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -193,7 +194,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         }
 
         List<StreamingChunk> initial = List.of(new StreamingChunk.ModelId(request.model()));
-        ResponsesStreamTranslator translator = new ResponsesStreamTranslator();
+        ResponsesStreamTranslator translator = new ResponsesStreamTranslator(request.model());
         return egress.openSseStream(resp.rawStream(), initial, cancel, translator::translate);
     }
 
@@ -205,7 +206,11 @@ public final class OpenAiResponsesProvider implements LlmProvider {
 
     @Override
     public void close() {
-        egress.close();
+        try {
+            egress.close();
+        } finally {
+            authApplier.close();
+        }
     }
 
     private static JsonValue.JsonObject buildBody(LlmRequest request, boolean stream) {
@@ -272,6 +277,8 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                                     .put("type", "summary_text")
                                                     .put("text", text)
                                                     .build()));
+                        } else {
+                            item.put("summary", JsonValue.array());
                         }
                         if (encrypted != null) {
                             item.put("encrypted_content", encrypted);
@@ -363,6 +370,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         if (!parts.isEmpty()) {
             inputItems.add(
                     JsonValue.objectBuilder()
+                            .put("type", "message")
                             .put("role", roleStr)
                             .put("content", JsonValue.array(List.copyOf(parts)))
                             .build());
@@ -397,6 +405,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         List<ContentBlock> content = new ArrayList<>();
         boolean sawRefusal = false;
         boolean sawToolCall = false;
+        boolean isIncomplete = "incomplete".equals(obj.getString("status").orElse(null));
 
         Optional<JsonValue.JsonArray> outputsOpt = obj.getArray("output");
         if (outputsOpt.isPresent()) {
@@ -454,7 +463,9 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                         }
                     }
                     case "function_call" -> {
-                        sawToolCall = true;
+                        if ("incomplete".equals(item.getString("status").orElse(null))) {
+                            break;
+                        }
                         String id =
                                 item.getString("call_id")
                                         .or(() -> item.getString("id"))
@@ -469,18 +480,25 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                             try {
                                 parsed = JsonCodec.parse(argsStr);
                             } catch (IllegalArgumentException ex) {
+                                if (isIncomplete) {
+                                    break;
+                                }
                                 throw new LlmProviderError.Parse(
                                                 "invalid OpenAI function_call arguments JSON: "
                                                         + ex.getMessage())
                                         .toException();
                             }
                             if (!(parsed instanceof JsonValue.JsonObject m)) {
+                                if (isIncomplete) {
+                                    break;
+                                }
                                 throw new LlmProviderError.Parse(
                                                 "OpenAI function_call arguments must be a JSON object")
                                         .toException();
                             }
                             input = m;
                         }
+                        sawToolCall = true;
                         content.add(new ContentBlock.ToolUse(id, name, input, null));
                     }
                     case "refusal" -> {
@@ -498,14 +516,14 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         FinishReason finishReason;
         if (sawRefusal) {
             finishReason = FinishReason.filtered(SafetyCategory.SAFETY);
-        } else if (sawToolCall) {
-            finishReason = FinishReason.TOOL_USE;
-        } else if ("incomplete".equals(obj.getString("status").orElse(null))) {
+        } else if (isIncomplete) {
             finishReason =
                     mapIncompleteReason(
                             obj.getObject("incomplete_details")
                                     .flatMap(d -> d.getString("reason"))
                                     .orElse(null));
+        } else if (sawToolCall) {
+            finishReason = FinishReason.TOOL_USE;
         } else {
             finishReason = FinishReason.END_TURN;
         }
@@ -516,7 +534,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
 
     private static FinishReason mapIncompleteReason(String reason) {
         if (reason == null || reason.isEmpty()) {
-            return FinishReason.END_TURN;
+            return FinishReason.MAX_TOKENS;
         }
         return switch (reason) {
             case "max_output_tokens" -> FinishReason.MAX_TOKENS;
@@ -526,19 +544,24 @@ public final class OpenAiResponsesProvider implements LlmProvider {
     }
 
     private static final class ResponsesStreamTranslator {
+        private final String requestedModel;
         private final Map<Long, String> openItems = new HashMap<>();
         private boolean sawRefusal;
         private boolean sawToolCall;
 
+        ResponsesStreamTranslator(String requestedModel) {
+            this.requestedModel = requestedModel;
+        }
+
         List<StreamingChunk> translate(SseEvent ev) {
-            String eventName = ev.event();
-            if (eventName == null || ev.data().trim().isEmpty()) {
+            String data = ev.data().trim();
+            if (data.isEmpty()) {
                 return List.of();
             }
             JsonValue.JsonObject val;
             try {
                 val =
-                        JsonCodec.parse(ev.data())
+                        JsonCodec.parse(data)
                                 .asObject()
                                 .orElseThrow(
                                         () ->
@@ -548,6 +571,14 @@ public final class OpenAiResponsesProvider implements LlmProvider {
             } catch (IllegalArgumentException ex) {
                 throw new LlmProviderError.Parse("invalid Responses SSE JSON: " + ex.getMessage())
                         .toException();
+            }
+
+            String eventName =
+                    (ev.event() != null && !ev.event().isEmpty())
+                            ? ev.event()
+                            : val.getString("type").orElse("");
+            if (eventName.isEmpty()) {
+                return List.of();
             }
 
             List<StreamingChunk> chunks = new ArrayList<>();
@@ -589,11 +620,15 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                 case "response.output_item.done" -> {
                     long idx = val.getLong("output_index").orElse(0L);
                     String ty = openItems.remove(idx);
+                    Optional<JsonValue.JsonObject> itemOpt = val.getObject("item");
                     if ("function_call".equals(ty)) {
-                        chunks.add(StreamingChunk.TOOL_USE_STOP);
+                        String itemStatus =
+                                itemOpt.flatMap(i -> i.getString("status")).orElse("");
+                        if (!"incomplete".equals(itemStatus)) {
+                            chunks.add(StreamingChunk.TOOL_USE_STOP);
+                        }
                     } else if ("reasoning".equals(ty)) {
-                        val.getObject("item")
-                                .flatMap(i -> i.getString("encrypted_content"))
+                        itemOpt.flatMap(i -> i.getString("encrypted_content"))
                                 .filter(s -> !s.isEmpty())
                                 .ifPresent(
                                         enc ->
@@ -628,8 +663,6 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                     FinishReason finishReason;
                     if (sawRefusal) {
                         finishReason = FinishReason.filtered(SafetyCategory.SAFETY);
-                    } else if (sawToolCall && "completed".equals(status)) {
-                        finishReason = FinishReason.TOOL_USE;
                     } else if ("incomplete".equals(status)
                             || "response.incomplete".equals(eventName)) {
                         finishReason =
@@ -637,6 +670,8 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                         resp.getObject("incomplete_details")
                                                 .flatMap(d -> d.getString("reason"))
                                                 .orElse(null));
+                    } else if (sawToolCall && "completed".equals(status)) {
+                        finishReason = FinishReason.TOOL_USE;
                     } else if ("response.failed".equals(eventName)) {
                         finishReason =
                                 FinishReason.filtered(SafetyCategory.other("response.failed"));
@@ -648,6 +683,31 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                     ? parseUsage(resp.optional("usage"))
                                     : null;
                     chunks.add(new StreamingChunk.MessageDelta(finishReason, usage));
+                }
+                case "error" -> {
+                    JsonValue.JsonObject errObj = val.getObject("error").orElse(val);
+                    String code = errObj.getString("code").orElse("");
+                    String type = errObj.getString("type").orElse("");
+                    String message = errObj.getString("message").orElse(data);
+                    String lower = message.toLowerCase(Locale.ROOT);
+                    if ("context_length_exceeded".equals(code)
+                            || "exceed_context_size_error".equals(type)
+                            || (code.isEmpty()
+                                    && type.isEmpty()
+                                    && (lower.contains("exceeds the available context size")
+                                            || lower.contains("maximum context length")
+                                            || lower.contains("context window")
+                                            || lower.contains("n_ctx")))) {
+                        throw LlmProviderError.ContextExceeded.of(requestedModel).toException();
+                    }
+                    if ("rate_limit_exceeded".equals(code) || "rate_limit_error".equals(type)) {
+                        throw new LlmProviderError.RateLimited(null).toException();
+                    }
+                    if ("server_error".equals(type) || "server_error".equals(code)) {
+                        throw new LlmProviderError.Transient(500, "500: " + message).toException();
+                    }
+                    String formatted = !code.isEmpty() ? code + ": " + message : message;
+                    throw new LlmProviderError.Status(400, formatted).toException();
                 }
                 default -> {}
             }
