@@ -1,55 +1,69 @@
 # Descoped LLM Client
 
-A direct, zero-framework LLM client library across TypeScript, Python, and Java.
+A direct, zero-framework LLM client library across Rust, TypeScript, Python, Java, and Go.
 
-`llm-client` owns one boundary: **configuration and credentials → vendor wire request → typed response or chunk stream**.
-There are no prompt template engines, chains, agent loops, memory stores, RAG pipelines, or proxy/gateway servers.
-Underneath that boundary, every language implementation enforces the same production discipline against one normative
-specification and one shared conformance test kit.
+`llm-client` owns one boundary: **validated parameters & credentials → vendor wire request → typed response or chunk
+stream**. There are no prompt template engines, chains, agent loops, memory stores, RAG pipelines, configuration-file
+loaders, or proxy/gateway servers. Every language implementation is a standalone, first-class library citizen governed
+by one normative specification ([spec/v0.1.md](spec/v0.1.md)) and one shared executable Conformance TCK
+([tck/](tck/README.md)).
 
-> **Status:** repository bootstrap. The normative v0.1 specification, JSON schemas, shared conformance fixtures, and
-> language packages are being introduced in milestones (M0–M4). No packages have been published yet.
+> **Status:** M0 complete (normative v0.1 specification, JSON schemas, and executable two-layer Conformance TCK).
+> Language implementations follow in M1 (Rust North Star) and M2 (TypeScript, Python, Java, Go). No packages have been
+> published yet.
 
 ## Design principles
 
 - **Zero framework layer.** Thin, typed wire adapters directly over native HTTP clients — no orchestration abstractions
   between the caller and the model provider.
+- **Standalone, config-library-free.** Core libraries never read config files or depend on YAML/TOML/dotenv/Spring/Viper
+  libraries. Host applications own configuration loading and secret retrieval and pass plain typed parameters or plain
+  maps directly into `llm-client`.
 - **Three-way separation.** `ProviderKind` (wire protocol adapter), `ProviderProfile` (validated, secret-free config),
-  and `ProviderCredential` (secret-bearing auth material held in a separate `CredentialStore` and referenced only by
-  `CredentialRef`). `ProviderAuthMode` exposes a secret-free projection for health and status output.
+  and `ProviderCredential` (secret-bearing auth material held separately and referenced only by `CredentialRef`).
+  `ProviderAuthMode` exposes a secret-free projection for health and status output.
 - **Closed vocabularies, fail closed.** Every core sum type is matched exhaustively with no wildcard/default branch.
-  Unknown config keys, incompatible credentials, unadvertised capabilities (before any network call), ambiguous model
-  routes, and non-loopback `http://` base URLs are refused.
+  Unknown parameter keys, incompatible credentials, duplicate tool names, unadvertised capabilities (before any network
+  call), ambiguous model routes, and non-loopback `http://` base URLs are refused.
 - **Secret safety.** Secrets never appear in string, debug, repr, JSON, logs, errors, or health output
-  (`<redacted:kind>`). In Java, secret bytes live in guarded native memory via
-  [safe-buffers](https://github.com/descoped/safe-buffers-project) (`io.descoped.safe`) and are wiped on close.
+  (`<redacted:kind>`). Rust wipes secrets with `zeroize`; Java holds secret bytes off-heap in guarded native memory via
+  [safe-buffers](https://github.com/descoped/safe-buffers-project) (`io.descoped.safe`) and wipes on close; Go zeros
+  secret byte slices on close.
 - **Explicit budgets & streaming parity.** Callers always supply `model` and `max_tokens`. Opaque vendor reasoning
-  signatures are round-tripped verbatim. One normative `StreamAggregator` state machine turns `StreamingChunk`s into the
-  exact `LlmResponse` returned by `dispatch()`.
-- **Production egress.** Separate unary request deadlines and streaming header + per-chunk idle timeouts, bounded
-  `429`-only retries honouring `Retry-After` and cancellable while sleeping, safe diagnostic header capture, and native
-  cancellation surfacing exclusively as `cancelled`.
-- **Single behavioural truth.** Every language builds independently and passes 100% of the shared `conformance/` JSON
-  fixtures and recorded wire cassettes.
+  signatures and encrypted reasoning tokens are round-tripped verbatim. One normative `StreamAggregator` state machine
+  turns `StreamingChunk`s into the exact `LlmResponse` returned by `dispatch()`.
+- **Production egress.** Configurable connect (`30 s`), unary deadline (`120 s`), streaming header (`600 s`), and
+  raw-byte stream idle (`600 s`) timeouts, bounded `429`-only retries honouring `Retry-After` and cancellable while
+  sleeping, safe diagnostic header capture, and native cancellation surfacing exclusively as `cancelled`.
+- **Executable TCK parity.** Every language builds independently and MUST pass **100% of `tck/manifest.json`** against
+  both Layer 1 pure vectors and Layer 2 real HTTP/SSE exchanges on the shared loopback `tck/server`.
 
-## Planned packages and layout
+## Repository layout and packages
 
-| Path | Package | Stack |
+| Path | Package / Artifact | Stack |
 |---|---|---|
-| `spec/` | Normative v0.1 specification and JSON schemas | Language-agnostic |
-| `conformance/` | Shared JSON test vectors and wire cassettes | Language-agnostic |
-| `ts/` | `@descoped/llm-client` (npm) | TypeScript (strict, ESM-only), Node 24/26, pnpm, Vitest |
-| `python/` | `descoped-llm-client` (PyPI) | Python 3.11+, Astral `uv`, `httpx`, `asyncio`, `pytest`, `ruff` |
-| `java/` | `io.descoped.llm:llm-client` (JPMS `io.descoped.llm.client`) | Java 25, Maven (`./mvnw`), JDK `HttpClient`, `safe-buffers`, JUnit 6 |
-| `rust/` | Reserved for a later backport | — |
+| [`spec/`](spec/v0.1.md) | Normative v0.1 specification & Draft 2020-12 JSON schemas | Language-agnostic |
+| [`tck/`](tck/README.md) | Executable two-layer Conformance TCK (`vectors/`, `wire/`, `server/`, `verify_parity.py`) | Rust stdlib server + Python 3 parity gate |
+| `rust/` | `descoped-llm-client` (crates.io, lib `descoped_llm_client`) — **North Star** | Rust 2024, `reqwest` + `rustls`, `tokio`, `zeroize` |
+| `ts/` | `@descoped/llm-client` (npm) | TypeScript (strict ESM), Node 24/26, pnpm, Vitest, zero runtime deps |
+| `python/` | `descoped-llm-client` (PyPI, import `descoped_llm_client`) | Python ≥3.11, Astral `uv`, `httpx` only, `asyncio`, `pytest`, `ruff` |
+| `java/` | `io.descoped.llm:llm-client` (Maven Central, JPMS `io.descoped.llm.client`) | Java 25, Maven (`./mvnw`), JDK `HttpClient`, `safe-buffers`, JUnit 6 |
+| `go/` | `github.com/descoped/llm-client/go` (`go/v0.x.y`) | Go 1.26, stdlib-only (zero external runtime deps) |
 
-## Supported wire protocols (v0.1 target)
+## Supported wire protocols (v0.1)
 
-- **`openai`** — OpenAI Responses API (`/v1/responses`)
-- **`openai_compatible`** — Chat Completions (`/v1/chat/completions`), Azure OpenAI deployments, and local loopback endpoints
-- **`gemini`** — Google Gemini Generative Language API (`:generateContent` / `:streamGenerateContent?alt=sse`)
-- **`anthropic`** — Included in the closed `ProviderKind` vocabulary (Messages API)
+- **`openai`** — OpenAI Responses API (`/v1/responses`, `min_output_tokens = 16`)
+- **`openai_compatible`** — Chat Completions (`/v1/chat/completions`), Azure OpenAI deployments, and authless local loopback endpoints
+- **`gemini`** — Google Gemini Generative Language API (`:generateContent` / `:streamGenerateContent?alt=sse`) and optional Vertex AI (`gcp_adc`)
+- **`anthropic`** — Anthropic Messages API (`/v1/messages`, `x-api-key` or `oauth_bearer`)
+- **`openrouter`** — OpenRouter Chat Completions dialect (`/api/v1/chat/completions`, `ProviderPreferences`, `upstream_route`)
+
+## Local verification
+
+```sh
+just check   # validates JSON schemas, TCK vectors/wire scenarios, manifest, and runs tck/server tests
+```
 
 ## License
 
-Apache License 2.0.
+[Apache License 2.0](LICENSE).

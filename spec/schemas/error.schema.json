@@ -1,0 +1,174 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://descoped.io/schemas/llm-client/v0.1/error.schema.json",
+  "title": "LlmClientErrors",
+  "description": "Closed error vocabularies for descoped/llm-client v0.1.",
+  "$ref": "#/$defs/LlmProviderError",
+  "$defs": {
+    "ProviderCapability": {
+      "type": "string",
+      "enum": [
+        "basic_completion",
+        "streaming",
+        "tool_use",
+        "structured_outputs",
+        "multi_turn_reasoning",
+        "prompt_caching"
+      ]
+    },
+    "UpstreamTimeoutPhase": {
+      "type": "string",
+      "enum": ["request_deadline", "awaiting_response", "stream_idle"]
+    },
+    "SafetyCategory": {
+      "$ref": "streaming-chunk.schema.json#/$defs/SafetyCategory"
+    },
+    "LlmProviderError": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": { "kind": { "const": "cancelled" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "message"],
+          "properties": {
+            "kind": { "const": "configuration" },
+            "message": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "capability"],
+          "properties": {
+            "kind": { "const": "capability_unsupported" },
+            "capability": { "$ref": "#/$defs/ProviderCapability" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "model"],
+          "properties": {
+            "kind": { "const": "context_exceeded" },
+            "model": { "type": "string" },
+            "limit_tokens": { "type": ["integer", "null"], "minimum": 0 },
+            "requested_tokens": { "type": ["integer", "null"], "minimum": 0 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "reason"],
+          "properties": {
+            "kind": { "const": "filtered" },
+            "reason": { "$ref": "#/$defs/SafetyCategory" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": {
+            "kind": { "const": "rate_limited" },
+            "retry_after_seconds": { "type": ["integer", "null"], "minimum": 0 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "status", "detail"],
+          "properties": {
+            "kind": { "const": "transient" },
+            "status": { "type": "integer", "minimum": 100, "maximum": 599 },
+            "detail": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "phase"],
+          "properties": {
+            "kind": { "const": "upstream_timeout" },
+            "phase": { "$ref": "#/$defs/UpstreamTimeoutPhase" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "status", "message"],
+          "properties": {
+            "kind": { "const": "status" },
+            "status": { "type": "integer", "minimum": 100, "maximum": 599 },
+            "message": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "detail"],
+          "properties": {
+            "kind": { "const": "parse" },
+            "detail": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "detail"],
+          "properties": {
+            "kind": { "const": "http" },
+            "detail": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "detail"],
+          "properties": {
+            "kind": { "const": "internal" },
+            "detail": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "ProfileErrorKind": {
+      "type": "string",
+      "enum": [
+        "unknown_field",
+        "invalid_id",
+        "invalid_credential_ref",
+        "missing_credential_ref",
+        "missing_base_url",
+        "invalid_base_url",
+        "insecure_base_url",
+        "invalid_azure_config",
+        "field_not_honoured"
+      ]
+    },
+    "ModelRouteErrorKind": {
+      "type": "string",
+      "enum": [
+        "not_in_catalog",
+        "no_configured_provider",
+        "ambiguous_provider"
+      ]
+    },
+    "AggregatorErrorKind": {
+      "type": "string",
+      "enum": [
+        "overlapping_tool_use_start",
+        "unstarted_tool_use_delta",
+        "unstarted_tool_use_signature",
+        "unstarted_tool_use_stop",
+        "invalid_tool_args",
+        "missing_finish_reason",
+        "unterminated_tool_use"
+      ]
+    }
+  }
+}

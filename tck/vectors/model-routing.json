@@ -1,0 +1,119 @@
+{
+  "suite": "model-routing",
+  "catalog": [
+    {
+      "provider": "openai",
+      "id": "gpt-6.2-sol",
+      "aliases": ["sol-latest"],
+      "context_window": 1050000,
+      "max_output": 128000,
+      "capabilities": ["basic_completion", "streaming", "tool_use", "structured_outputs", "multi_turn_reasoning"],
+      "supported_reasoning": ["low", "medium", "high"]
+    },
+    {
+      "provider": "gemini",
+      "id": "gemini-3.8-flash",
+      "aliases": ["flash-latest"],
+      "context_window": 1048576,
+      "max_output": 65536,
+      "capabilities": ["basic_completion", "streaming", "tool_use", "structured_outputs", "multi_turn_reasoning"],
+      "supported_reasoning": ["none", "minimal", "low", "medium", "high"]
+    },
+    {
+      "provider": "anthropic",
+      "id": "claude-sonnet-4-5",
+      "aliases": ["sonnet"],
+      "context_window": 200000,
+      "max_output": 64000,
+      "capabilities": ["basic_completion", "streaming", "tool_use", "structured_outputs", "multi_turn_reasoning", "prompt_caching"],
+      "supported_reasoning": ["low", "medium", "high"]
+    }
+  ],
+  "cases": [
+    {
+      "id": "vectors/routing/canonical-single-match",
+      "description": "Exact canonical model ID routes to single matching wildcard profile",
+      "model": "gpt-6.2-sol",
+      "profiles": [
+        { "id": "openai-main", "kind": "openai", "credential_ref": "k1", "serves": [] },
+        { "id": "gemini-main", "kind": "gemini", "credential_ref": "k2", "serves": [] }
+      ],
+      "expected": {
+        "ok": true,
+        "profile_id": "openai-main",
+        "canonical_model": "gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "vectors/routing/alias-resolves-to-canonical-serves",
+      "description": "Alias matches catalog canonical ID and binds to explicit serves profile",
+      "model": "sol-latest",
+      "profiles": [
+        { "id": "openai-wild", "kind": "openai", "credential_ref": "k1", "serves": [] },
+        { "id": "azure-sol", "kind": "openai_compatible", "credential_ref": "k2", "base_url": "https://example.openai.azure.com", "api_version": "2025-04-01", "deployment": "sol", "serves": ["gpt-6.2-sol"] }
+      ],
+      "expected": {
+        "ok": true,
+        "profile_id": "azure-sol",
+        "canonical_model": "gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "vectors/routing/err-not-in-catalog",
+      "description": "Unknown model ID fails closed with not_in_catalog",
+      "model": "nonexistent-model-99",
+      "profiles": [
+        { "id": "openai-main", "kind": "openai", "credential_ref": "k1", "serves": [] }
+      ],
+      "expected": {
+        "ok": false,
+        "error_kind": "not_in_catalog",
+        "model": "nonexistent-model-99"
+      }
+    },
+    {
+      "id": "vectors/routing/err-no-configured-provider",
+      "description": "Model in catalog with no configured profile returns sorted listing providers",
+      "model": "claude-sonnet-4-5",
+      "profiles": [
+        { "id": "openai-main", "kind": "openai", "credential_ref": "k1", "serves": [] }
+      ],
+      "expected": {
+        "ok": false,
+        "error_kind": "no_configured_provider",
+        "model": "claude-sonnet-4-5",
+        "providers": ["anthropic"]
+      }
+    },
+    {
+      "id": "vectors/routing/err-ambiguous-no-namesake-tiebreak",
+      "description": "Two wildcard profiles (including id == provider namesake) MUST fail closed with sorted profiles",
+      "model": "gpt-6.2-sol",
+      "profiles": [
+        { "id": "openai-eu", "kind": "openai", "credential_ref": "k2", "serves": [] },
+        { "id": "openai", "kind": "openai", "credential_ref": "k1", "serves": [] }
+      ],
+      "expected": {
+        "ok": false,
+        "error_kind": "ambiguous_provider",
+        "model": "gpt-6.2-sol",
+        "profiles": ["openai", "openai-eu"]
+      }
+    },
+    {
+      "id": "vectors/routing/err-ambiguous-two-explicit-serves",
+      "description": "Two profiles explicitly serving the same canonical model fail closed",
+      "model": "gemini-3.8-flash",
+      "profiles": [
+        { "id": "gem-b", "kind": "gemini", "credential_ref": "k2", "serves": ["gemini-3.8-flash"] },
+        { "id": "gem-a", "kind": "gemini", "credential_ref": "k1", "serves": ["gemini-3.8-flash"] }
+      ],
+      "expected": {
+        "ok": false,
+        "error_kind": "ambiguous_provider",
+        "model": "gemini-3.8-flash",
+        "profiles": ["gem-a", "gem-b"]
+      }
+    }
+  ]
+}

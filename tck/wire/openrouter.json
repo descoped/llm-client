@@ -1,0 +1,167 @@
+{
+  "suite": "wire-openrouter",
+  "provider_kind": "openrouter",
+  "scenarios": [
+    {
+      "id": "wire/openrouter/unary-preferences-and-settled-cost",
+      "description": "OpenRouter sends provider preferences + attribution headers and projects usage.cost + routed model into upstream_route",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "credential_ref": "or-key",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": { "kind": "api_key", "key": "sk-or-tck" },
+      "client_options": {
+        "openrouter_referer": "https://example.com",
+        "openrouter_title": "TCK Client",
+        "openrouter_provider_preferences": {
+          "require_parameters": true,
+          "allow_fallbacks": false,
+          "sort": "latency"
+        }
+      },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Route test" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {},
+        "reasoning": "low"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions",
+            "required_headers": {
+              "authorization": "Bearer sk-or-tck",
+              "http-referer": "https://example.com",
+              "x-title": "TCK Client",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": {
+              "model": "openai/gpt-6.2-sol",
+              "max_tokens": 64,
+              "reasoning": { "effort": "low" },
+              "provider": {
+                "require_parameters": true,
+                "allow_fallbacks": false,
+                "sort": "latency"
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "gen-or-123",
+              "model": "openai/gpt-6.2-sol",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": { "role": "assistant", "content": "Routed ok" },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 11,
+                "completion_tokens": 4,
+                "cost": 0.000125
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "Routed ok" }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 11, "output_tokens": 4, "cached_tokens": 0 },
+          "model_id": "openai/gpt-6.2-sol",
+          "upstream_route": {
+            "settled_cost_usd": "0.000125",
+            "provider_receipt": "gen-or-123"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openrouter/err-402-insufficient-credits",
+      "description": "OpenRouter 402 classifies as configuration error",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "credential_ref": "or-key",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": { "kind": "api_key", "key": "sk-or-tck" },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "No funds" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/api/v1/chat/completions" },
+          "response": {
+            "status": 402,
+            "headers": { "content-type": "application/json" },
+            "body_json": { "error": { "message": "Insufficient credits" } }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "configuration" }
+      }
+    },
+    {
+      "id": "wire/openrouter/err-502-upstream-transient",
+      "description": "OpenRouter 502 with upstream provider_name classifies as transient",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "credential_ref": "or-key",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": { "kind": "api_key", "key": "sk-or-tck" },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Upstream down" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/api/v1/chat/completions" },
+          "response": {
+            "status": 502,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "message": "Upstream error",
+                "metadata": { "provider_name": "OpenAI" }
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "transient", "status": 502 }
+      }
+    }
+  ]
+}

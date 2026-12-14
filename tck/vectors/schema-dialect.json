@@ -1,0 +1,133 @@
+{
+  "suite": "schema-dialect",
+  "cases": [
+    {
+      "id": "vectors/schema/dialect-valid-nested-object",
+      "description": "Cross-provider dialect accepts strict nested object with internal $ref and allowed string format",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "created_at", "tags"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "created_at": { "type": "string", "format": "date-time" },
+          "tags": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "$ref": "#/$defs/Tag" }
+          }
+        },
+        "$defs": {
+          "Tag": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "properties": {
+              "name": { "type": "string" }
+            }
+          }
+        }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/schema/dialect-err-missing-additional-properties",
+      "description": "Object missing additionalProperties: false fails with JSON pointer",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "required": ["name"],
+        "properties": { "name": { "type": "string" } }
+      },
+      "expected": { "ok": false, "path": "" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-disallowed-keyword-pattern",
+      "description": "Disallowed keyword pattern in cross-provider dialect fails at exact JSON pointer",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code"],
+        "properties": {
+          "code": { "type": "string", "pattern": "^[A-Z]+$" }
+        }
+      },
+      "expected": { "ok": false, "path": "/properties/code" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-recursive-ref-cycle",
+      "description": "Recursive $ref cycle fails closed",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["node"],
+        "properties": { "node": { "$ref": "#/$defs/Node" } },
+        "$defs": {
+          "Node": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["next"],
+            "properties": { "next": { "$ref": "#/$defs/Node" } }
+          }
+        }
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-true",
+      "description": "Strict OpenAI tool schema with all properties required and additionalProperties: false returns true",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["city", "units"],
+        "properties": {
+          "city": { "type": "string", "description": "City name" },
+          "units": { "type": "string", "enum": ["metric", "imperial"] }
+        }
+      },
+      "expected": { "strict": true }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-false-optional-prop",
+      "description": "Tool schema with an optional property not in required returns strict: false",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["city"],
+        "properties": {
+          "city": { "type": "string" },
+          "units": { "type": "string" }
+        }
+      },
+      "expected": { "strict": false }
+    },
+    {
+      "id": "vectors/schema/coerce-via-tool-use-roundtrip",
+      "description": "coerce_via_tool_use creates forced tool choice and extract_coerced_response extracts input",
+      "operation": "coerce_roundtrip",
+      "tool_name": "emit_result",
+      "schema": {
+        "type": "object",
+        "properties": { "score": { "type": "integer", "minimum": 0, "maximum": 100 } }
+      },
+      "response": {
+        "content": [
+          { "kind": "text", "text": "Here is the score" },
+          { "kind": "tool_use", "id": "call_1", "name": "emit_result", "input": { "score": 95 } }
+        ],
+        "finish_reason": { "kind": "tool_use" },
+        "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 },
+        "model_id": "gpt-6.2-sol"
+      },
+      "expected": {
+        "ok": true,
+        "extracted": { "score": 95 }
+      }
+    }
+  ]
+}

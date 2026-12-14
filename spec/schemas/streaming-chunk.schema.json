@@ -1,0 +1,194 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://descoped.io/schemas/llm-client/v0.1/streaming-chunk.schema.json",
+  "title": "StreamingChunk",
+  "description": "Closed discriminated union of streaming chunks consumed by StreamAggregator in v0.1.",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "text"],
+      "properties": {
+        "kind": { "const": "text_delta" },
+        "text": { "type": "string" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "text"],
+      "properties": {
+        "kind": { "const": "thinking_delta" },
+        "text": { "type": "string" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "signature"],
+      "properties": {
+        "kind": { "const": "thinking_signature" },
+        "signature": { "type": "string" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "encrypted"],
+      "properties": {
+        "kind": { "const": "thinking_encrypted" },
+        "encrypted": { "type": "string" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "data"],
+      "properties": {
+        "kind": { "const": "redacted_thinking" },
+        "data": { "type": "string" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "name"],
+      "properties": {
+        "kind": { "const": "tool_use_start" },
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "partial_args"],
+      "properties": {
+        "kind": { "const": "tool_use_delta" },
+        "partial_args": { "type": "string" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "signature"],
+      "properties": {
+        "kind": { "const": "tool_use_signature" },
+        "signature": { "type": "string" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "const": "tool_use_stop" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "const": "message_delta" },
+        "finish_reason": { "$ref": "#/$defs/FinishReason" },
+        "usage": { "$ref": "#/$defs/TokenUsage" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "model"],
+      "properties": {
+        "kind": { "const": "model_id" },
+        "model": { "type": "string" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "route"],
+      "properties": {
+        "kind": { "const": "upstream_route" },
+        "route": { "$ref": "#/$defs/UpstreamRoute" }
+      }
+    }
+  ],
+  "$defs": {
+    "SafetyCategory": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": {
+            "kind": {
+              "enum": [
+                "safety",
+                "recitation",
+                "blocklist",
+                "prohibited_content",
+                "sensitive_pii",
+                "malformed_tool_call",
+                "cyber",
+                "bio",
+                "frontier_llm",
+                "general_harms"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "reason"],
+          "properties": {
+            "kind": { "const": "other" },
+            "reason": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "FinishReason": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": {
+            "kind": {
+              "enum": ["end_turn", "max_tokens", "stop_sequence", "tool_use"]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "reason"],
+          "properties": {
+            "kind": { "const": "filtered" },
+            "reason": { "$ref": "#/$defs/SafetyCategory" }
+          }
+        }
+      ]
+    },
+    "TokenUsage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["input_tokens", "output_tokens", "cached_tokens"],
+      "properties": {
+        "input_tokens": { "type": "integer", "minimum": 0 },
+        "output_tokens": { "type": "integer", "minimum": 0 },
+        "cached_tokens": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "UpstreamRoute": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "settled_cost_usd": { "type": "string" },
+        "provider_receipt": { "type": "string" }
+      }
+    }
+  }
+}

@@ -4,83 +4,80 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-`descoped/llm-client` is a direct, zero-framework LLM client library in several languages. It owns one boundary:
-**configuration and credentials → vendor wire request → typed response or chunk stream**. There are no chains, prompt
-templates, agent loops, memory stores, RAG pipelines, or proxy/gateway server. It still has full production
-discipline: secret-free profiles kept apart from guarded credentials, strict closed types, streaming aggregation, two
-kinds of timeout, bounded `429` retries, and cassette (record/replay) testing.
+`descoped/llm-client` is a direct, zero-framework LLM client library across five languages: Rust (`descoped-llm-client`,
+North Star), TypeScript (`@descoped/llm-client`), Python (`descoped-llm-client` / `descoped_llm_client`), Java
+(`io.descoped.llm:llm-client`, JPMS `io.descoped.llm.client`), and Go (`github.com/descoped/llm-client/go`). It owns one
+boundary: **validated parameters & credentials → vendor wire request → typed response or chunk stream**. There are no
+chains, prompt templates, agent loops, memory stores, RAG pipelines, config-file loaders, or proxy/gateway servers.
 
-**Status:** repository bootstrap — no language code yet. Start by landing the normative specification (`spec/v0.1.md`),
-JSON schemas, conformance fixtures (`conformance/`), and CI before implementing language packages. Do not write
-implementation code until the owner asks for it.
+**Status:** M0 (normative spec + executable Conformance TCK) is implemented. Language packages follow in M1 (Rust North
+Star) and M2 (TypeScript, Python, Java, Go).
 
-## Planned layout (monorepo)
+## Repository layout
 
 ```text
-spec/v0.1.md, spec/schemas/*.schema.json   # normative contract + JSON schemas
-conformance/{config,stream-aggregator,retry,wire/{openai-responses,openai-chat,gemini}}/
-ts/       @descoped/llm-client        Node 24/26, pnpm, Vitest, ESM only, strict TS
-python/   descoped-llm-client (PyPI)  Python ≥3.11, Astral uv, httpx, pytest + pytest-asyncio, ruff
-java/     io.descoped.llm:llm-client  Java 25, Maven (./mvnw), JPMS io.descoped.llm.client, JUnit 6, safe-buffers
-rust/     reserved for a later backport (not built in v0.1)
-.github/workflows/ci.yml (path-filtered per language + conformance), release.yml (owner-triggered, per ecosystem)
+spec/v0.1.md, spec/schemas/*.schema.json   # normative v0.1 contract + Draft 2020-12 JSON schemas
+tck/manifest.json, tck/verify_parity.py    # 100% parity manifest and CI gate
+tck/vectors/*.json                         # Layer 1 pure conformance vectors
+tck/wire/*.json, tck/server/               # Layer 2 declarative HTTP+SSE scenarios + loopback Rust server
+rust/     descoped-llm-client (crates.io)  # Rust 2024 North Star
+ts/       @descoped/llm-client (npm)       # Node 24/26, pnpm, Vitest, strict ESM TS, zero runtime deps
+python/   descoped-llm-client (PyPI)       # Python >=3.11, uv, httpx only, pytest, ruff (import descoped_llm_client)
+java/     io.descoped.llm:llm-client       # Java 25, ./mvnw, JPMS, JUnit 6, safe-buffers (Maven Central)
+go/       github.com/descoped/llm-client/go # Go 1.26, stdlib-only (zero external runtime deps)
 ```
 
-Every language builds on its own and must pass **100% of `conformance/`**. The shared JSON fixtures and wire
-cassettes are the single source of behavioural truth. When a language disagrees with a fixture, fix the language, not
-the fixture, unless the spec changes too.
+Every language builds on its own and MUST pass **100% of `tck/manifest.json`** (`tck/verify_parity.py`). When a language
+disagrees with a TCK case, fix the language, not the fixture, unless `spec/v0.1.md` changes too.
 
 ## Invariants (never violate)
 
 - **Public-repo neutrality:** this repository is public. Never include private repository names, private paths,
   internal URLs, personal data, or secrets in code, fixtures, docs, commits, or PRs. Write every implementation cleanly
-  from scratch against the spec.
-- **Zero framework layer & greenfield posture:** no chains, prompt templates, agent loops, memory stores, RAG pipelines,
-  or proxy/gateway servers; no backward-compatibility shims or dead code.
-- **Spec & conformance as truth:** every language builds independently and passes **100% of `conformance/`** unchanged.
-  When a language disagrees with a fixture, fix the language, not the fixture, unless the spec changes too.
-- **Three-way separation:** `ProviderKind` (which wire adapter: `openai` → Responses API, `openai_compatible` → Chat
-  Completions/Azure/local loopback, `gemini`, `anthropic`), `ProviderProfile` (validated and **secret-free**, built
-  by one strict factory that refuses unknown keys), and `ProviderCredential` (holds secrets, lives in a separate
-  `CredentialStore`, and is referenced only through `CredentialRef`). `ProviderAuthMode` is the secret-free
-  projection for health and status output.
-- **Closed vocabularies:** every sum type is matched exhaustively, with no default or wildcard branch (TS `never`,
-  Python `assert_never`, Java `sealed` + `switch` without `default`).
-- **Fail closed:** refuse unknown config keys, incompatible credential kinds, unadvertised capabilities (before any
-  network call), ambiguous model routes, and non-loopback `http://` base URLs.
+  from scratch against `spec/v0.1.md`.
+- **Zero framework layer & standalone config-lib independence:** no chains, prompt templates, agent loops, memory
+  stores, RAG pipelines, proxy/gateway servers, or config-file/framework dependencies (no YAML/TOML/dotenv/Spring/Viper/
+  Pydantic/figment in core libraries). Callers pass plain typed parameters or plain maps validated with strict
+  unknown-key refusal. No backward-compatibility shims or dead code.
+- **Spec & 100% TCK parity:** every language builds independently and passes **100% of `tck/manifest.json`** unchanged
+  (both Layer 1 pure vectors and Layer 2 HTTP+SSE scenarios via `tck/server`).
+- **Three-way separation:** `ProviderKind` (`openai` → Responses API, `openai_compatible` → Chat Completions / Azure /
+  local loopback, `gemini`, `anthropic`, `openrouter`), `ProviderProfile` (validated and **secret-free**), and
+  `ProviderCredential` (holds secrets, referenced via `CredentialRef` or passed explicitly). `ProviderAuthMode` is the
+  secret-free projection for health/status output.
+- **Closed vocabularies:** every sum type is matched exhaustively, with no default or wildcard branch (Rust `match`,
+  TS `never`, Python `assert_never`, Java `sealed` + `switch` without `default`, Go exhaustive switch + canaries).
+- **Fail closed:** refuse unknown parameter keys, incompatible credential kinds, duplicate tool names, unadvertised
+  capabilities (before any network call), ambiguous model routes (no hidden namesake tie-breaker), Azure fields on
+  non-`openai_compatible` kinds, and non-loopback `http://` base URLs.
 - **Secrets:** never in string, debug, JSON, or repr output, logs, errors, or health projections (`<redacted:kind>`).
-  In Java, secret bytes sit in guarded native memory (`io.descoped.safe:safe-buffers`) and are exposed only inside
-  scoped callbacks.
-- **Requests:** `model` and `max_tokens` are always given by the caller. An adapter never invents them.
-  `min_output_tokens` is 16 for OpenAI Responses and 1 otherwise. Opaque `signature` values (Gemini
-  `thoughtSignature`, Anthropic thinking signatures) are round-tripped verbatim.
-- **Streaming:** adapters emit `StreamingChunk`s, and one `StreamAggregator` state machine, normative and identical in
-  every language, turns them into the same `LlmResponse` that `dispatch()` returns. Every `AggregatorError` maps to
+  Rust wipes secrets with `zeroize`; Java holds secret bytes in guarded native memory (`io.descoped.safe:safe-buffers`)
+  exposed only inside scoped callbacks and wiped on close; Go zeros secret byte slices on close.
+- **Requests & token accounting:** `model` and `max_tokens` are always caller-supplied (`min_output_tokens`: 16 for
+  OpenAI Responses, 1 otherwise). Opaque `signature`, `encrypted`, and `redacted_thinking` values round-trip verbatim.
+  Per-provider `TokenUsage`: OpenAI `output_tokens` already includes `reasoning_tokens` (never double-count); Gemini
+  adds `candidatesTokenCount + thoughtsTokenCount`; Anthropic sums `input_tokens + cache_creation + cache_read`.
+- **Streaming & SSE:** bounded WHATWG-subset SSE parser (`MAX_SSE_LINE_BYTES = 1 MiB`) + one normative `StreamAggregator`
+  producing the exact same `LlmResponse` (including `FinishReason`) as `dispatch()`. Every `AggregatorError` maps to
   `LlmProviderError.parse`.
-- **Egress:** a unary deadline (default 120 s); for streams, a header wait plus a per-chunk idle timeout (default 60 s
-  each). `RateLimitRetry` retries only `429`, at most 6 times, honours `Retry-After`, otherwise backs off
-  exponentially from 0.5 s up to an 8 s ceiling. It re-invokes a send closure on each attempt and can be cancelled
-  while it sleeps. Only safe diagnostic headers are logged.
-- **Errors:** `LlmProviderError` is a closed union (`cancelled`, `configuration`, `capability_unsupported`,
-  `context_exceeded`, `filtered`, `rate_limited`, `transient`, `upstream_timeout{phase}`, `status`, `parse`, `http`,
-  `internal`). Cancellation surfaces only as `cancelled`.
+- **Egress & errors:** configurable timeouts (`connect = 30 s`, `unary_deadline = 120 s`, `awaiting_response = 600 s`,
+  `stream_idle = 600 s` on raw wire bytes). `RateLimitRetry` retries only `429` (max 6 / 7 attempts, `Retry-After`
+  delta-seconds or RFC 9110 HTTP-date capped at `60 s`, else deterministic `0.5 s`..`8 s` backoff, re-invoking the send
+  closure, cancellable while sleeping). Only the 6-item safe diagnostic header allowlist is logged. Cancellation surfaces
+  exclusively as `LlmProviderError.cancelled`.
 - **Latest stable & pinned CI:** use the latest stable versions of languages, dependencies, and toolchains; pin every
   GitHub Action by full commit SHA with a `# vX.Y.Z` comment.
 - **PR workflow & owner-gated releases:** changes land on `main` through pull requests (never force-push `main`).
-  Package releases (npm, PyPI, Maven) and release tags happen only on the owner's explicit word.
-
-## Milestones
-
-- **M0:** normative spec (`spec/v0.1.md`), JSON schemas, shared `conformance/` fixtures, and CI skeleton.
-- **M1:** TypeScript (`@descoped/llm-client`).
-- **M2:** Python 3.11+ (`descoped-llm-client`).
-- **M3:** Java 25 (`io.descoped.llm:llm-client`).
-- **M4:** publishing (npm, PyPI, Maven).
-
-Ask the owner before making product or packaging decisions (publishing destination, optional v0.1 adapters, import names).
+  Package publishing (crates.io, npm, PyPI, Maven Central, Go tags) happens only on the owner's explicit word. Java
+  SNAPSHOTs go only from CI on `main` to `https://maven.descoped.io/` (never add `<distributionManagement>`).
 
 ## Commands
 
-None yet. When each language lands, its commands follow the plan: `pnpm` + Vitest in `ts/`; `uv run pytest`,
-`uv run ruff check`, and a type checker in `python/`; `./mvnw verify javadoc:javadoc` (`-Xlint:all -Werror`) in
-`java/`. Update this section with real commands, including how to run a single test, once they exist.
+```sh
+just check          # validate JSON schemas, TCK vectors/wire scenarios, manifest, and test tck/server
+just tck-validate   # run python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root .
+just tck-server-test # cargo test --manifest-path tck/server/Cargo.toml
+```
+
+Update this section with per-language build and single-test commands as `rust/`, `ts/`, `python/`, `java/`, and `go/`
+land in M1–M2.

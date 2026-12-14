@@ -1,0 +1,185 @@
+{
+  "suite": "wire-openai-chat",
+  "provider_kind": "openai_compatible",
+  "scenarios": [
+    {
+      "id": "wire/openai-chat/loopback-authless-unary",
+      "description": "Authless loopback openai_compatible sends max_tokens and omits Authorization header completely",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hello local" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": { "temperature": 0.2 }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "required_headers": { "content-type": "application/json" },
+            "forbidden_headers": ["authorization", "api-key", "x-api-key", "x-goog-api-key"],
+            "body_contains": {
+              "model": "qwen3-coder",
+              "max_tokens": 64,
+              "temperature": 0.2,
+              "stream": false
+            },
+            "body_absent_keys": ["stream_options", "max_completion_tokens"]
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "chatcmpl-1",
+              "model": "qwen3-coder",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": { "role": "assistant", "content": "Hi from local!" },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": { "prompt_tokens": 8, "completion_tokens": 4 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "Hi from local!" }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 8, "output_tokens": 4, "cached_tokens": 0 },
+          "model_id": "qwen3-coder"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/azure-deployment-url-and-headers",
+      "description": "Azure deployment profile routes to /openai/deployments/{deployment}/chat/completions with api-key header and max_completion_tokens",
+      "mode": "unary",
+      "profile": {
+        "id": "azure-eu",
+        "kind": "openai_compatible",
+        "credential_ref": "azure-key",
+        "api_version": "2025-04-01-preview",
+        "deployment": "gpt-prod"
+      },
+      "credential": { "kind": "api_key", "key": "az-tck-secret" },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Azure ping" }] }],
+        "max_tokens": 100,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/openai/deployments/gpt-prod/chat/completions",
+            "query": { "api-version": "2025-04-01-preview" },
+            "required_headers": {
+              "api-key": "az-tck-secret",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["authorization", "x-api-key", "x-goog-api-key"],
+            "body_contains": {
+              "max_completion_tokens": 100,
+              "stream": false
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "model": "gpt-6.2-sol",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": { "role": "assistant", "content": "Azure pong" },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": { "prompt_tokens": 6, "completion_tokens": 3 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "Azure pong" }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 6, "output_tokens": 3, "cached_tokens": 0 },
+          "model_id": "gpt-6.2-sol"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/streaming-usage-and-done",
+      "description": "Chat Completions stream sets stream_options.include_usage and merges split finish_reason + usage before [DONE]",
+      "mode": "stream",
+      "profile": {
+        "id": "compat-stream",
+        "kind": "openai_compatible",
+        "credential_ref": "compat-key"
+      },
+      "credential": { "kind": "api_key", "key": "sk-compat" },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Stream" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "required_headers": {
+              "authorization": "Bearer sk-compat",
+              "accept": "text/event-stream"
+            },
+            "body_contains": {
+              "stream": true,
+              "stream_options": { "include_usage": true }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              { "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hel\"},\"finish_reason\":null}]}\n\n" },
+              { "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"lo\"},\"finish_reason\":null}]}\n\n" },
+              { "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" },
+              { "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2}}\n\n" },
+              { "data": "data: [DONE]\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "min_chunks": 4,
+        "response": {
+          "content": [{ "kind": "text", "text": "Hello" }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 10, "output_tokens": 2, "cached_tokens": 0 },
+          "model_id": "gpt-6-luna"
+        }
+      }
+    }
+  ]
+}

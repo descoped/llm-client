@@ -1,0 +1,198 @@
+{
+  "suite": "wire-anthropic",
+  "provider_kind": "anthropic",
+  "scenarios": [
+    {
+      "id": "wire/anthropic/unary-api-key-and-three-bucket-usage",
+      "description": "Anthropic sends x-api-key + anthropic-version, omits empty tools and stream:false, and sums 3 input token buckets",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic",
+        "credential_ref": "anth-key"
+      },
+      "credential": { "kind": "api_key", "key": "sk-ant-tck" },
+      "request": {
+        "model": "claude-sonnet-4-5",
+        "messages": [
+          { "role": "system", "content": [{ "kind": "text", "text": "Be precise." }] },
+          { "role": "user", "content": [{ "kind": "text", "text": "Hi Claude" }] }
+        ],
+        "max_tokens": 256,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-tck",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
+            "body_contains": {
+              "model": "claude-sonnet-4-5",
+              "system": "Be precise.",
+              "max_tokens": 256
+            },
+            "body_absent_keys": ["tools", "stream"]
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "msg_01",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-5-202610",
+              "content": [{ "type": "text", "text": "Hello!" }],
+              "stop_reason": "end_turn",
+              "usage": {
+                "input_tokens": 10,
+                "cache_creation_input_tokens": 20,
+                "cache_read_input_tokens": 30,
+                "output_tokens": 5
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "Hello!" }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 60, "output_tokens": 5, "cached_tokens": 30 },
+          "model_id": "claude-sonnet-4-5-202610"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/oauth-bearer-beta-and-refusal-category",
+      "description": "OAuthBearer sends Authorization Bearer + anthropic-beta oauth header and maps refusal stop_details.category",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-oauth",
+        "kind": "anthropic",
+        "credential_ref": "anth-oauth"
+      },
+      "credential": { "kind": "oauth_bearer", "token": "oauth-tck-token" },
+      "request": {
+        "model": "claude-sonnet-4-5",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Refuse test" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "authorization": "Bearer oauth-tck-token",
+              "anthropic-beta": "oauth-2025-04-20",
+              "anthropic-version": "2023-06-01"
+            },
+            "forbidden_headers": ["x-api-key"]
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "msg_02",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-5",
+              "content": [{ "type": "text", "text": "I cannot assist with that." }],
+              "stop_reason": "refusal",
+              "stop_details": { "category": "cyber" },
+              "usage": { "input_tokens": 8, "output_tokens": 6 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "I cannot assist with that." }],
+          "finish_reason": { "kind": "filtered", "reason": { "kind": "cyber" } },
+          "usage": { "input_tokens": 8, "output_tokens": 6, "cached_tokens": 0 },
+          "model_id": "claude-sonnet-4-5"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/streaming-thinking-and-truncated-tool",
+      "description": "Anthropic SSE stream handles signed thinking + redacted_thinking and drops truncated tool_use on max_tokens",
+      "mode": "stream",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic",
+        "credential_ref": "anth-key"
+      },
+      "credential": { "kind": "api_key", "key": "sk-ant-tck" },
+      "request": {
+        "model": "claude-sonnet-4-5",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Think and call tool" }] }],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "write_note",
+            "description": "Write note",
+            "input_schema": { "type": "object", "additionalProperties": false, "required": ["body"], "properties": { "body": { "type": "string" } } }
+          }
+        ],
+        "tool_choice": { "kind": "auto" },
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-tck",
+              "anthropic-version": "2023-06-01",
+              "accept": "text/event-stream"
+            },
+            "body_contains": { "stream": true }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              { "data": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_s1\",\"model\":\"claude-sonnet-4-5\",\"usage\":{\"input_tokens\":12,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":3,\"output_tokens\":0}}}\n\n" },
+              { "data": "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n" },
+              { "data": "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Planning...\"}}\n\n" },
+              { "data": "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"anth-sig-1\"}}\n\n" },
+              { "data": "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n" },
+              { "data": "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_cut\",\"name\":\"write_note\",\"input\":{}}}\n\n" },
+              { "data": "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"body\\\":\\\"half\"}}\n\n" },
+              { "data": "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"},\"usage\":{\"output_tokens\":64}}\n\n" },
+              { "data": "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "min_chunks": 5,
+        "response": {
+          "content": [
+            { "kind": "thinking", "text": "Planning...", "signature": "anth-sig-1" }
+          ],
+          "finish_reason": { "kind": "max_tokens" },
+          "usage": { "input_tokens": 15, "output_tokens": 64, "cached_tokens": 3 },
+          "model_id": "claude-sonnet-4-5"
+        }
+      }
+    }
+  ]
+}

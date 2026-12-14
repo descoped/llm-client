@@ -1,0 +1,795 @@
+mod json;
+
+use json::{JsonValue, assert_contains};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+#[derive(Debug, Clone)]
+struct ExpectRequest {
+    method: String,
+    path: String,
+    query: BTreeMap<String, String>,
+    required_headers: BTreeMap<String, String>,
+    forbidden_headers: Vec<String>,
+    body_contains: Option<JsonValue>,
+    body_absent_keys: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+struct StreamChunkSpec {
+    delay_ms: u64,
+    data: String,
+}
+
+#[derive(Debug, Clone)]
+struct ResponseSpec {
+    status: u16,
+    delay_headers_ms: u64,
+    headers: BTreeMap<String, String>,
+    body_bytes: Option<Vec<u8>>,
+    stream_chunks: Option<Vec<StreamChunkSpec>>,
+}
+
+#[derive(Debug, Clone)]
+struct ExchangeSpec {
+    expect_request: ExpectRequest,
+    response: ResponseSpec,
+}
+
+#[derive(Debug, Clone)]
+struct Scenario {
+    id: String,
+    exchanges: Vec<ExchangeSpec>,
+}
+
+#[derive(Debug)]
+struct SessionState {
+    scenario: Scenario,
+    next_exchange: usize,
+    errors: Vec<String>,
+}
+
+struct ServerState {
+    scenarios: BTreeMap<String, Scenario>,
+    sessions: Mutex<BTreeMap<String, SessionState>>,
+    next_id: AtomicU64,
+    addr: SocketAddr,
+}
+
+struct ParsedHttpRequest {
+    method: String,
+    path: String,
+    query: BTreeMap<String, String>,
+    headers: BTreeMap<String, String>,
+    body: Vec<u8>,
+}
+
+fn load_scenarios(wire_dir: &Path) -> Result<BTreeMap<String, Scenario>, String> {
+    let mut scenarios = BTreeMap::new();
+    let entries = fs::read_dir(wire_dir)
+        .map_err(|e| format!("failed to read wire dir {}: {e}", wire_dir.display()))?;
+    let mut files: Vec<PathBuf> = Vec::new();
+    for entry in entries {
+        let path = entry.map_err(|e| format!("dir entry error: {e}"))?.path();
+        if path.extension().and_then(|s| s.to_str()) == Some("json") {
+            files.push(path);
+        }
+    }
+    files.sort();
+    for file in files {
+        let raw = fs::read_to_string(&file)
+            .map_err(|e| format!("failed to read {}: {e}", file.display()))?;
+        let doc = json::parse(&raw)
+            .map_err(|e| format!("JSON parse error in {}: {e}", file.display()))?;
+        let list = doc
+            .get("scenarios")
+            .and_then(JsonValue::as_array)
+            .ok_or_else(|| format!("missing scenarios array in {}", file.display()))?;
+        for item in list {
+            let scenario = parse_scenario(item)?;
+            if scenarios.insert(scenario.id.clone(), scenario).is_some() {
+                return Err(format!("duplicate scenario id in {}", file.display()));
+            }
+        }
+    }
+    Ok(scenarios)
+}
+
+fn parse_scenario(val: &JsonValue) -> Result<Scenario, String> {
+    let id = val
+        .get("id")
+        .and_then(JsonValue::as_str)
+        .ok_or("scenario missing id")?
+        .to_string();
+    let ex_arr = val
+        .get("exchanges")
+        .and_then(JsonValue::as_array)
+        .ok_or_else(|| format!("scenario {id} missing exchanges"))?;
+    let mut exchanges = Vec::with_capacity(ex_arr.len());
+    for ex in ex_arr {
+        let req_v = ex
+            .get("expect_request")
+            .ok_or_else(|| format!("scenario {id} exchange missing expect_request"))?;
+        let method = req_v
+            .get("method")
+            .and_then(JsonValue::as_str)
+            .ok_or("expect_request missing method")?
+            .to_ascii_uppercase();
+        let path = req_v
+            .get("path")
+            .and_then(JsonValue::as_str)
+            .ok_or("expect_request missing path")?
+            .to_string();
+        let query = string_map(req_v.get("query"), false)?;
+        let required_headers = string_map(req_v.get("required_headers"), true)?;
+        let forbidden_headers = string_list(req_v.get("forbidden_headers"), true)?;
+        let body_contains = req_v.get("body_contains").cloned();
+        let body_absent_keys = string_list(req_v.get("body_absent_keys"), false)?;
+
+        let resp_v = ex
+            .get("response")
+            .ok_or_else(|| format!("scenario {id} exchange missing response"))?;
+        let status = resp_v
+            .get("status")
+            .and_then(JsonValue::as_u64)
+            .ok_or("response missing status")? as u16;
+        let delay_headers_ms = resp_v
+            .get("delay_headers_ms")
+            .and_then(JsonValue::as_u64)
+            .unwrap_or(0);
+        let headers = string_map(resp_v.get("headers"), true)?;
+        let body_bytes = if let Some(bj) = resp_v.get("body_json") {
+            Some(bj.to_json_string().into_bytes())
+        } else {
+            resp_v
+                .get("body_text")
+                .and_then(JsonValue::as_str)
+                .map(|s| s.as_bytes().to_vec())
+        };
+        let stream_chunks = if let Some(arr) = resp_v.get("stream_chunks").and_then(JsonValue::as_array) {
+            let mut chunks = Vec::with_capacity(arr.len());
+            for c in arr {
+                let delay_ms = c.get("delay_ms").and_then(JsonValue::as_u64).unwrap_or(0);
+                let data = c
+                    .get("data")
+                    .and_then(JsonValue::as_str)
+                    .ok_or("stream_chunk missing data")?
+                    .to_string();
+                chunks.push(StreamChunkSpec { delay_ms, data });
+            }
+            Some(chunks)
+        } else {
+            None
+        };
+
+        exchanges.push(ExchangeSpec {
+            expect_request: ExpectRequest {
+                method,
+                path,
+                query,
+                required_headers,
+                forbidden_headers,
+                body_contains,
+                body_absent_keys,
+            },
+            response: ResponseSpec {
+                status,
+                delay_headers_ms,
+                headers,
+                body_bytes,
+                stream_chunks,
+            },
+        });
+    }
+    Ok(Scenario { id, exchanges })
+}
+
+fn string_map(val: Option<&JsonValue>, lower_keys: bool) -> Result<BTreeMap<String, String>, String> {
+    let mut map = BTreeMap::new();
+    let Some(v) = val else { return Ok(map) };
+    let obj = v.as_object().ok_or("expected JSON object for string map")?;
+    for (k, val) in obj {
+        let s = val.as_str().ok_or("expected string value in map")?.to_string();
+        let key = if lower_keys { k.to_ascii_lowercase() } else { k.clone() };
+        map.insert(key, s);
+    }
+    Ok(map)
+}
+
+fn string_list(val: Option<&JsonValue>, lower: bool) -> Result<Vec<String>, String> {
+    let mut list = Vec::new();
+    let Some(v) = val else { return Ok(list) };
+    let arr = v.as_array().ok_or("expected JSON array for string list")?;
+    for item in arr {
+        let s = item.as_str().ok_or("expected string in list")?;
+        list.push(if lower { s.to_ascii_lowercase() } else { s.to_string() });
+    }
+    Ok(list)
+}
+
+fn read_http_request(stream: &TcpStream) -> Result<Option<ParsedHttpRequest>, String> {
+    let mut reader = BufReader::new(stream);
+    let mut request_line = String::new();
+    let n = reader
+        .read_line(&mut request_line)
+        .map_err(|e| format!("read request line: {e}"))?;
+    if n == 0 {
+        return Ok(None);
+    }
+    let parts: Vec<&str> = request_line.trim_end_matches(['\r', '\n']).split(' ').collect();
+    if parts.len() < 2 {
+        return Err(format!("malformed request line: {request_line:?}"));
+    }
+    let method = parts[0].to_ascii_uppercase();
+    let target = parts[1];
+    let (raw_path, raw_query) = match target.split_once('?') {
+        Some((p, q)) => (p.to_string(), Some(q)),
+        None => (target.to_string(), None),
+    };
+    let mut query = BTreeMap::new();
+    if let Some(qs) = raw_query {
+        for pair in qs.split('&') {
+            if pair.is_empty() {
+                continue;
+            }
+            let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+            query.insert(percent_decode(k), percent_decode(v));
+        }
+    }
+
+    let mut headers = BTreeMap::new();
+    loop {
+        let mut line = String::new();
+        let read = reader
+            .read_line(&mut line)
+            .map_err(|e| format!("read header: {e}"))?;
+        if read == 0 {
+            break;
+        }
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        if trimmed.is_empty() {
+            break;
+        }
+        if let Some((name, value)) = trimmed.split_once(':') {
+            headers.insert(name.trim().to_ascii_lowercase(), value.trim().to_string());
+        }
+    }
+
+    let mut body = Vec::new();
+    if headers
+        .get("transfer-encoding")
+        .is_some_and(|v| v.to_ascii_lowercase().contains("chunked"))
+    {
+        loop {
+            let mut size_line = String::new();
+            reader
+                .read_line(&mut size_line)
+                .map_err(|e| format!("read chunk size: {e}"))?;
+            let hex_len = size_line
+                .trim()
+                .split(';')
+                .next()
+                .unwrap_or("")
+                .trim();
+            let chunk_len = usize::from_str_radix(hex_len, 16)
+                .map_err(|_| format!("invalid chunk length: {hex_len:?}"))?;
+            if chunk_len == 0 {
+                let mut trailer = String::new();
+                let _ = reader.read_line(&mut trailer);
+                break;
+            }
+            let mut chunk = vec![0u8; chunk_len];
+            reader
+                .read_exact(&mut chunk)
+                .map_err(|e| format!("read chunk body: {e}"))?;
+            body.extend_from_slice(&chunk);
+            let mut crlf = [0u8; 2];
+            reader
+                .read_exact(&mut crlf)
+                .map_err(|e| format!("read chunk CRLF: {e}"))?;
+        }
+    } else if let Some(len_str) = headers.get("content-length") {
+        let len: usize = len_str
+            .parse()
+            .map_err(|_| format!("invalid content-length: {len_str}"))?;
+        body.resize(len, 0);
+        reader
+            .read_exact(&mut body)
+            .map_err(|e| format!("read body: {e}"))?;
+    }
+
+    Ok(Some(ParsedHttpRequest {
+        method,
+        path: raw_path,
+        query,
+        headers,
+        body,
+    }))
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3])
+                && let Ok(val) = u8::from_str_radix(hex, 16)
+            {
+                out.push(val);
+                i += 3;
+                continue;
+            }
+        } else if bytes[i] == b'+' {
+            out.push(b' ');
+            i += 1;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn status_reason(code: u16) -> &'static str {
+    match code {
+        200 => "OK",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        402 => "Payment Required",
+        403 => "Forbidden",
+        404 => "Not Found",
+        408 => "Request Timeout",
+        429 => "Too Many Requests",
+        500 => "Internal Server Error",
+        502 => "Bad Gateway",
+        503 => "Service Unavailable",
+        _ => "Status",
+    }
+}
+
+fn write_json_response(stream: &mut TcpStream, status: u16, body: &JsonValue) {
+    let bytes = body.to_json_string().into_bytes();
+    let head = format!(
+        "HTTP/1.1 {status} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        status_reason(status),
+        bytes.len()
+    );
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(&bytes);
+    let _ = stream.flush();
+}
+
+fn verify_request_against_expectation(
+    idx: usize,
+    expected: &ExpectRequest,
+    actual: &ParsedHttpRequest,
+    vendor_path: &str,
+) -> Vec<String> {
+    let mut errs = Vec::new();
+    if actual.method != expected.method {
+        errs.push(format!(
+            "exchange[{idx}]: expected method {}, got {}",
+            expected.method, actual.method
+        ));
+    }
+    if vendor_path != expected.path {
+        errs.push(format!(
+            "exchange[{idx}]: expected path {}, got {vendor_path}",
+            expected.path
+        ));
+    }
+    for (k, v) in &expected.query {
+        match actual.query.get(k) {
+            Some(av) if av == v => {}
+            Some(av) => errs.push(format!(
+                "exchange[{idx}]: query '{k}' expected '{v}', got '{av}'"
+            )),
+            None => errs.push(format!("exchange[{idx}]: missing query param '{k}'")),
+        }
+    }
+    for (h, v) in &expected.required_headers {
+        match actual.headers.get(h) {
+            Some(av) if av == v || (h == "content-type" && av.starts_with(v.as_str())) => {}
+            Some(av) => errs.push(format!(
+                "exchange[{idx}]: header '{h}' expected '{v}', got '{av}'"
+            )),
+            None => errs.push(format!("exchange[{idx}]: missing required header '{h}'")),
+        }
+    }
+    for h in &expected.forbidden_headers {
+        if actual.headers.contains_key(h) {
+            errs.push(format!("exchange[{idx}]: forbidden header '{h}' was sent"));
+        }
+    }
+    if expected.body_contains.is_some() || !expected.body_absent_keys.is_empty() {
+        let body_str = String::from_utf8_lossy(&actual.body);
+        match json::parse(&body_str) {
+            Ok(actual_json) => {
+                if let Some(ref exp_body) = expected.body_contains {
+                    assert_contains(&format!("exchange[{idx}].body"), exp_body, &actual_json, &mut errs);
+                }
+                if let Some(obj) = actual_json.as_object() {
+                    for absent in &expected.body_absent_keys {
+                        if obj.contains_key(absent) {
+                            errs.push(format!(
+                                "exchange[{idx}]: forbidden body key '{absent}' was present"
+                            ));
+                        }
+                    }
+                }
+            }
+            Err(e) => errs.push(format!("exchange[{idx}]: request body is not valid JSON: {e}")),
+        }
+    }
+    errs
+}
+
+fn handle_connection(mut stream: TcpStream, state: Arc<ServerState>) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+    let req = match read_http_request(&stream) {
+        Ok(Some(r)) => r,
+        Ok(None) => return,
+        Err(e) => {
+            let mut m = BTreeMap::new();
+            m.insert("error".into(), JsonValue::String(e));
+            write_json_response(&mut stream, 400, &JsonValue::Object(m));
+            return;
+        }
+    };
+
+    if req.method == "GET" && req.path == "/__tck/health" {
+        let mut m = BTreeMap::new();
+        m.insert("ok".into(), JsonValue::Bool(true));
+        m.insert(
+            "scenarios".into(),
+            JsonValue::Number(state.scenarios.len() as f64),
+        );
+        write_json_response(&mut stream, 200, &JsonValue::Object(m));
+        return;
+    }
+
+    if req.method == "POST" && req.path == "/__tck/session" {
+        let body_str = String::from_utf8_lossy(&req.body);
+        let parsed = match json::parse(&body_str) {
+            Ok(v) => v,
+            Err(e) => {
+                let mut m = BTreeMap::new();
+                m.insert("error".into(), JsonValue::String(format!("invalid JSON: {e}")));
+                write_json_response(&mut stream, 400, &JsonValue::Object(m));
+                return;
+            }
+        };
+        let Some(scenario_id) = parsed.get("scenario_id").and_then(JsonValue::as_str) else {
+            let mut m = BTreeMap::new();
+            m.insert("error".into(), JsonValue::String("missing scenario_id".into()));
+            write_json_response(&mut stream, 400, &JsonValue::Object(m));
+            return;
+        };
+        let Some(scenario) = state.scenarios.get(scenario_id).cloned() else {
+            let mut m = BTreeMap::new();
+            m.insert(
+                "error".into(),
+                JsonValue::String(format!("unknown scenario_id: {scenario_id}")),
+            );
+            write_json_response(&mut stream, 404, &JsonValue::Object(m));
+            return;
+        };
+        let sid = format!("sess-{}", state.next_id.fetch_add(1, Ordering::Relaxed) + 1);
+        state.sessions.lock().unwrap().insert(
+            sid.clone(),
+            SessionState {
+                scenario,
+                next_exchange: 0,
+                errors: Vec::new(),
+            },
+        );
+        let mut m = BTreeMap::new();
+        m.insert("session_id".into(), JsonValue::String(sid.clone()));
+        m.insert(
+            "base_url".into(),
+            JsonValue::String(format!("http://{}/s/{sid}", state.addr)),
+        );
+        write_json_response(&mut stream, 200, &JsonValue::Object(m));
+        return;
+    }
+
+    if req.method == "POST"
+        && let Some(rest) = req.path.strip_prefix("/__tck/session/")
+        && let Some(sid) = rest.strip_suffix("/verify")
+    {
+        let mut sessions = state.sessions.lock().unwrap();
+        let Some(mut sess) = sessions.remove(sid) else {
+            let mut m = BTreeMap::new();
+            m.insert(
+                "error".into(),
+                JsonValue::String(format!("unknown session_id: {sid}")),
+            );
+            write_json_response(&mut stream, 404, &JsonValue::Object(m));
+            return;
+        };
+        let expected_count = sess.scenario.exchanges.len();
+        if sess.next_exchange != expected_count {
+            sess.errors.push(format!(
+                "scenario '{}': expected {} exchange(s), completed {}",
+                sess.scenario.id, expected_count, sess.next_exchange
+            ));
+        }
+        let ok = sess.errors.is_empty();
+        let mut m = BTreeMap::new();
+        m.insert("ok".into(), JsonValue::Bool(ok));
+        m.insert(
+            "exchanges_completed".into(),
+            JsonValue::Number(sess.next_exchange as f64),
+        );
+        m.insert(
+            "errors".into(),
+            JsonValue::Array(sess.errors.into_iter().map(JsonValue::String).collect()),
+        );
+        write_json_response(&mut stream, 200, &JsonValue::Object(m));
+        return;
+    }
+
+    if let Some(rest) = req.path.strip_prefix("/s/") {
+        let (sid, vendor_path) = match rest.find('/') {
+            Some(pos) => (&rest[..pos], &rest[pos..]),
+            None => (rest, "/"),
+        };
+        let response_spec = {
+            let mut sessions = state.sessions.lock().unwrap();
+            let Some(sess) = sessions.get_mut(sid) else {
+                let mut m = BTreeMap::new();
+                m.insert(
+                    "error".into(),
+                    JsonValue::String(format!("unknown session_id: {sid}")),
+                );
+                write_json_response(&mut stream, 404, &JsonValue::Object(m));
+                return;
+            };
+            let idx = sess.next_exchange;
+            if idx >= sess.scenario.exchanges.len() {
+                sess.errors.push(format!(
+                    "unexpected extra request #{}: {} {}",
+                    idx + 1,
+                    req.method,
+                    vendor_path
+                ));
+                let mut m = BTreeMap::new();
+                m.insert(
+                    "error".into(),
+                    JsonValue::String("unexpected extra request".into()),
+                );
+                write_json_response(&mut stream, 500, &JsonValue::Object(m));
+                return;
+            }
+            let ex = sess.scenario.exchanges[idx].clone();
+            sess.next_exchange += 1;
+            let errs = verify_request_against_expectation(idx, &ex.expect_request, &req, vendor_path);
+            sess.errors.extend(errs);
+            ex.response
+        };
+
+        if response_spec.delay_headers_ms > 0 {
+            thread::sleep(Duration::from_millis(response_spec.delay_headers_ms));
+        }
+
+        if let Some(chunks) = response_spec.stream_chunks {
+            let mut head = format!(
+                "HTTP/1.1 {} {}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n",
+                response_spec.status,
+                status_reason(response_spec.status)
+            );
+            let mut has_ct = false;
+            for (k, v) in &response_spec.headers {
+                if k == "content-type" {
+                    has_ct = true;
+                }
+                head.push_str(&format!("{k}: {v}\r\n"));
+            }
+            if !has_ct {
+                head.push_str("content-type: text/event-stream\r\n");
+            }
+            head.push_str("\r\n");
+            if stream.write_all(head.as_bytes()).is_err() || stream.flush().is_err() {
+                return;
+            }
+            for chunk in chunks {
+                if chunk.delay_ms > 0 {
+                    thread::sleep(Duration::from_millis(chunk.delay_ms));
+                }
+                let bytes = chunk.data.as_bytes();
+                let frame = format!("{:x}\r\n", bytes.len());
+                if stream.write_all(frame.as_bytes()).is_err()
+                    || stream.write_all(bytes).is_err()
+                    || stream.write_all(b"\r\n").is_err()
+                    || stream.flush().is_err()
+                {
+                    return;
+                }
+            }
+            let _ = stream.write_all(b"0\r\n\r\n");
+            let _ = stream.flush();
+        } else {
+            let body = response_spec.body_bytes.unwrap_or_default();
+            let mut head = format!(
+                "HTTP/1.1 {} {}\r\nContent-Length: {}\r\nConnection: close\r\n",
+                response_spec.status,
+                status_reason(response_spec.status),
+                body.len()
+            );
+            for (k, v) in &response_spec.headers {
+                head.push_str(&format!("{k}: {v}\r\n"));
+            }
+            head.push_str("\r\n");
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(&body);
+            let _ = stream.flush();
+        }
+        return;
+    }
+
+    let mut m = BTreeMap::new();
+    m.insert("error".into(), JsonValue::String("not found".into()));
+    write_json_response(&mut stream, 404, &JsonValue::Object(m));
+}
+
+fn start_server(wire_dir: &Path, port: u16) -> Result<(TcpListener, Arc<ServerState>), String> {
+    let scenarios = load_scenarios(wire_dir)?;
+    let listener = TcpListener::bind(("127.0.0.1", port))
+        .map_err(|e| format!("failed to bind 127.0.0.1:{port}: {e}"))?;
+    let addr = listener
+        .local_addr()
+        .map_err(|e| format!("local_addr failed: {e}"))?;
+    let state = Arc::new(ServerState {
+        scenarios,
+        sessions: Mutex::new(BTreeMap::new()),
+        next_id: AtomicU64::new(0),
+        addr,
+    });
+    Ok((listener, state))
+}
+
+fn main() {
+    let mut wire_dir = PathBuf::from("tck/wire");
+    let mut port: u16 = 0;
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--wire-dir" => {
+                wire_dir = PathBuf::from(args.next().expect("--wire-dir requires a path"));
+            }
+            "--port" => {
+                port = args
+                    .next()
+                    .expect("--port requires a number")
+                    .parse()
+                    .expect("invalid --port");
+            }
+            other => {
+                eprintln!("unknown argument: {other}");
+                std::process::exit(2);
+            }
+        }
+    }
+
+    let (listener, state) = start_server(&wire_dir, port).unwrap_or_else(|e| {
+        eprintln!("tck-server startup error: {e}");
+        std::process::exit(1);
+    });
+    println!("TCK_SERVER_URL=http://{}", state.addr);
+    let _ = std::io::stdout().flush();
+
+    for incoming in listener.incoming() {
+        match incoming {
+            Ok(stream) => {
+                let st = Arc::clone(&state);
+                thread::spawn(move || handle_connection(stream, st));
+            }
+            Err(e) => {
+                eprintln!("accept error: {e}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn raw_http(addr: SocketAddr, req: &str) -> String {
+        let mut s = TcpStream::connect(addr).expect("connect");
+        s.write_all(req.as_bytes()).expect("write");
+        s.flush().expect("flush");
+        let mut out = String::new();
+        s.read_to_string(&mut out).expect("read");
+        out
+    }
+
+    #[test]
+    fn loads_repo_wire_scenarios_and_verifies_session_lifecycle() {
+        let wire_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../wire");
+        let (listener, state) = start_server(&wire_dir, 0).expect("start server");
+        let addr = state.addr;
+        assert!(state.scenarios.len() >= 15);
+
+        let st = Arc::clone(&state);
+        thread::spawn(move || {
+            for incoming in listener.incoming().flatten() {
+                let s = Arc::clone(&st);
+                thread::spawn(move || handle_connection(incoming, s));
+            }
+        });
+
+        // 1. Health check
+        let health = raw_http(addr, "GET /__tck/health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        assert!(health.starts_with("HTTP/1.1 200 OK"));
+        assert!(health.contains("\"ok\":true"));
+
+        // 2. Begin session for loopback authless chat scenario
+        let begin_body = r#"{"scenario_id":"wire/openai-chat/loopback-authless-unary"}"#;
+        let begin = raw_http(
+            addr,
+            &format!(
+                "POST /__tck/session HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{begin_body}",
+                begin_body.len()
+            ),
+        );
+        let (_, json_body) = begin.split_once("\r\n\r\n").unwrap();
+        let sess_val = json::parse(json_body).unwrap();
+        let sid = sess_val.get("session_id").unwrap().as_str().unwrap();
+
+        // 3. Execute matching vendor request (no Authorization header)
+        let req_body = r#"{"model":"qwen3-coder","max_tokens":64,"temperature":0.2,"stream":false,"messages":[]}"#;
+        let vendor = raw_http(
+            addr,
+            &format!(
+                "POST /s/{sid}/v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{req_body}",
+                req_body.len()
+            ),
+        );
+        assert!(vendor.starts_with("HTTP/1.1 200 OK"));
+        assert!(vendor.contains("Hi from local!"));
+
+        // 4. Verify session passed with zero errors
+        let verify = raw_http(
+            addr,
+            &format!("POST /__tck/session/{sid}/verify HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n"),
+        );
+        let (_, v_body) = verify.split_once("\r\n\r\n").unwrap();
+        let v_json = json::parse(v_body).unwrap();
+        assert_eq!(v_json.get("ok"), Some(&JsonValue::Bool(true)));
+
+        // 5. Negative check: sending forbidden Authorization header fails verify
+        let begin2 = raw_http(
+            addr,
+            &format!(
+                "POST /__tck/session HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{begin_body}",
+                begin_body.len()
+            ),
+        );
+        let (_, b2) = begin2.split_once("\r\n\r\n").unwrap();
+        let sid2 = json::parse(b2).unwrap().get("session_id").unwrap().as_str().unwrap().to_string();
+        let _ = raw_http(
+            addr,
+            &format!(
+                "POST /s/{sid2}/v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer leaked\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{req_body}",
+                req_body.len()
+            ),
+        );
+        let verify2 = raw_http(
+            addr,
+            &format!("POST /__tck/session/{sid2}/verify HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n"),
+        );
+        let (_, v2_body) = verify2.split_once("\r\n\r\n").unwrap();
+        let v2_json = json::parse(v2_body).unwrap();
+        assert_eq!(v2_json.get("ok"), Some(&JsonValue::Bool(false)));
+        assert!(v2_body.contains("forbidden header 'authorization'"));
+    }
+}
