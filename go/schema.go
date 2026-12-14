@@ -126,9 +126,11 @@ func collectRefs(node any, out *[]string) {
 				collectRefs(n[k], out)
 			}
 		}
-	case []any:
-		for _, item := range n {
-			collectRefs(item, out)
+	default:
+		if items, ok := asSchemaSlice(node); ok {
+			for _, item := range items {
+				collectRefs(item, out)
+			}
 		}
 	}
 }
@@ -256,11 +258,9 @@ func walkDialect(
 				}
 			}
 			required := make(map[string]struct{})
-			if reqArr, ok := obj["required"].([]any); ok {
-				for _, item := range reqArr {
-					if s, ok := item.(string); ok {
-						required[s] = struct{}{}
-					}
+			if reqArr, ok := asStringSlice(obj["required"]); ok {
+				for _, s := range reqArr {
+					required[s] = struct{}{}
 				}
 			}
 			if props, ok := obj["properties"].(map[string]any); ok {
@@ -283,7 +283,7 @@ func walkDialect(
 		}
 	}
 
-	if anyOf, ok := obj["anyOf"].([]any); ok {
+	if anyOf, ok := asSchemaSlice(obj["anyOf"]); ok {
 		*anyOfCount += len(anyOf)
 		for idx, branch := range anyOf {
 			bPath := childPointer(childPointer(path, "anyOf"), strconv.Itoa(idx))
@@ -354,15 +354,13 @@ func checkOpenAIStrictNode(node any) bool {
 			return false
 		}
 		if props, ok := obj["properties"].(map[string]any); ok && len(props) > 0 {
-			reqArr, ok := obj["required"].([]any)
+			reqArr, ok := asStringSlice(obj["required"])
 			if !ok {
 				return false
 			}
 			req := make(map[string]struct{}, len(reqArr))
-			for _, item := range reqArr {
-				if s, ok := item.(string); ok {
-					req[s] = struct{}{}
-				}
+			for _, s := range reqArr {
+				req[s] = struct{}{}
 			}
 			for k, v := range props {
 				if _, isReq := req[k]; !isReq || !checkOpenAIStrictNode(v) {
@@ -379,7 +377,7 @@ func checkOpenAIStrictNode(node any) bool {
 	}
 
 	if anyOf, exists := obj["anyOf"]; exists {
-		arr, ok := anyOf.([]any)
+		arr, ok := asSchemaSlice(anyOf)
 		if !ok {
 			return false
 		}
@@ -468,6 +466,38 @@ func sortedMapKeys[V any](m map[string]V) []string {
 	return keys
 }
 
+func asStringSlice(v any) ([]string, bool) {
+	switch s := v.(type) {
+	case []string:
+		return s, true
+	case []any:
+		out := make([]string, 0, len(s))
+		for _, item := range s {
+			if str, ok := item.(string); ok {
+				out = append(out, str)
+			}
+		}
+		return out, true
+	default:
+		return nil, false
+	}
+}
+
+func asSchemaSlice(v any) ([]any, bool) {
+	switch s := v.(type) {
+	case []any:
+		return s, true
+	case []map[string]any:
+		out := make([]any, len(s))
+		for i, m := range s {
+			out[i] = m
+		}
+		return out, true
+	default:
+		return nil, false
+	}
+}
+
 func asNonNegInt(v any) (uint64, bool) {
 	switch n := v.(type) {
 	case json.Number:
@@ -486,10 +516,19 @@ func asNonNegInt(v any) (uint64, bool) {
 			return 0, false
 		}
 		return uint64(n), true
+	case int32:
+		if n < 0 {
+			return 0, false
+		}
+		return uint64(n), true
 	case int64:
 		if n < 0 {
 			return 0, false
 		}
+		return uint64(n), true
+	case uint:
+		return uint64(n), true
+	case uint32:
 		return uint64(n), true
 	case uint64:
 		return n, true

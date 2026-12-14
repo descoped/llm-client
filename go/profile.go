@@ -1,13 +1,11 @@
 package llmclient
 
 import (
-	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"net/netip"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -62,8 +60,8 @@ func (k ProviderKind) CatalogProvider() string {
 }
 
 func (k *ProviderKind) UnmarshalJSON(data []byte) error {
-	var s string
-	if err := json.Unmarshal(data, &s); err != nil {
+	s, err := decodeExactString(data)
+	if err != nil {
 		return err
 	}
 	v := ProviderKind(s)
@@ -232,70 +230,6 @@ func NewProviderProfile(params ProviderProfileParams) (*ProviderProfile, error) 
 // ParseProviderProfileJSON strictly decodes a JSON object into a validated ProviderProfile,
 // refusing unknown keys and duplicate keys fail-closed.
 func ParseProviderProfileJSON(data []byte) (*ProviderProfile, error) {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	tok, err := dec.Token()
-	if err != nil {
-		return nil, &ProfileError{
-			Kind:   ProfileErrInvalidID,
-			Detail: "profile must be a JSON object",
-		}
-	}
-	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
-		return nil, &ProfileError{
-			Kind:   ProfileErrInvalidID,
-			Detail: "profile must be a JSON object",
-		}
-	}
-	raw := make(map[string]json.RawMessage)
-	for dec.More() {
-		keyTok, err := dec.Token()
-		if err != nil {
-			return nil, &ProfileError{
-				Kind:   ProfileErrInvalidID,
-				Detail: "malformed profile JSON object",
-			}
-		}
-		key, ok := keyTok.(string)
-		if !ok {
-			return nil, &ProfileError{
-				Kind:   ProfileErrInvalidID,
-				Detail: "profile object keys must be strings",
-			}
-		}
-		if _, dup := raw[key]; dup {
-			return nil, &ProfileError{
-				Kind:   ProfileErrInvalidID,
-				Detail: fmt.Sprintf("duplicate field %q in profile JSON", key),
-			}
-		}
-		var val json.RawMessage
-		if err := dec.Decode(&val); err != nil {
-			return nil, &ProfileError{
-				Kind:   ProfileErrInvalidID,
-				Detail: "malformed profile JSON value",
-			}
-		}
-		raw[key] = val
-	}
-	if endTok, err := dec.Token(); err != nil {
-		return nil, &ProfileError{
-			Kind:   ProfileErrInvalidID,
-			Detail: "unterminated profile JSON object",
-		}
-	} else if delim, ok := endTok.(json.Delim); !ok || delim != '}' {
-		return nil, &ProfileError{
-			Kind:   ProfileErrInvalidID,
-			Detail: "malformed profile JSON object",
-		}
-	}
-	var trailing any
-	if err := dec.Decode(&trailing); err != io.EOF {
-		return nil, &ProfileError{
-			Kind:   ProfileErrInvalidID,
-			Detail: "unexpected trailing JSON content",
-		}
-	}
-
 	known := allowedKeys(
 		"id",
 		"kind",
@@ -307,18 +241,18 @@ func ParseProviderProfileJSON(data []byte) (*ProviderProfile, error) {
 		"default_model",
 		"default_reasoning",
 	)
-	// Sort keys for deterministic unknown_field reporting.
-	keys := make([]string, 0, len(raw))
-	for k := range raw {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	for _, k := range keys {
-		if _, ok := known[k]; !ok {
+	raw, err := decodeStrictObject(data, known)
+	if err != nil {
+		var ufe *unknownFieldError
+		if errors.As(err, &ufe) {
 			return nil, &ProfileError{
 				Kind:  ProfileErrUnknownField,
-				Field: k,
+				Field: ufe.field,
 			}
+		}
+		return nil, &ProfileError{
+			Kind:   ProfileErrInvalidID,
+			Detail: err.Error(),
 		}
 	}
 
@@ -378,7 +312,7 @@ func ParseProviderProfileJSON(data []byte) (*ProviderProfile, error) {
 	}
 
 	var defReasoning *ReasoningEffort
-	if rRaw, ok := raw["default_reasoning"]; ok && string(bytes.TrimSpace(rRaw)) != "null" {
+	if rRaw, ok := raw["default_reasoning"]; ok && !isJSONNull(rRaw) {
 		var re ReasoningEffort
 		if err := json.Unmarshal(rRaw, &re); err != nil {
 			return nil, &ProfileError{Kind: ProfileErrInvalidID, Detail: fmt.Sprintf("invalid default_reasoning: %v", err)}
@@ -401,7 +335,7 @@ func ParseProviderProfileJSON(data []byte) (*ProviderProfile, error) {
 
 func parseOptProfileString(raw map[string]json.RawMessage, field string) (*string, error) {
 	v, ok := raw[field]
-	if !ok || string(bytes.TrimSpace(v)) == "null" {
+	if !ok || isJSONNull(v) {
 		return nil, nil
 	}
 	s, err := decodeExactString(v)
@@ -458,6 +392,15 @@ func (p ProviderProfile) MarshalJSON() ([]byte, error) {
 	})
 }
 
+func (p *ProviderProfile) UnmarshalJSON(data []byte) error {
+	parsed, err := ParseProviderProfileJSON(data)
+	if err != nil {
+		return err
+	}
+	*p = *parsed
+	return nil
+}
+
 func isLoopbackHost(host string) bool {
 	if strings.EqualFold(host, "localhost") {
 		return true
@@ -480,6 +423,12 @@ func validateAndNormalizeBaseURL(raw string) (string, bool, error) {
 		return "", false, &ProfileError{
 			Kind:   ProfileErrInvalidBaseURL,
 			Detail: "base_url must not be empty",
+		}
+	}
+	if raw != strings.TrimSpace(raw) {
+		return "", false, &ProfileError{
+			Kind:   ProfileErrInvalidBaseURL,
+			Detail: "base_url must not contain leading or trailing whitespace",
 		}
 	}
 	parsed, err := url.Parse(raw)

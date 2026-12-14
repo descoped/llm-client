@@ -113,8 +113,8 @@ func validateHeaderSecret(val, label string) *LlmProviderError {
 	}
 	for i := 0; i < len(val); i++ {
 		b := val[i]
-		if b == '\r' || b == '\n' || b == 0 || b < 0x20 || b == 0x7f {
-			return NewConfigurationError(fmt.Sprintf("%s contains forbidden control characters", label))
+		if b < 0x20 || b >= 0x7f {
+			return NewConfigurationError(fmt.Sprintf("%s must contain only printable ASCII characters (0x20..0x7E)", label))
 		}
 	}
 	return nil

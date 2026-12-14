@@ -290,11 +290,87 @@ type CassetteEntry struct {
 	Response      LlmResponse `json:"response"`
 }
 
+func (e *CassetteEntry) UnmarshalJSON(data []byte) error {
+	raw, err := decodeStrictObject(data, allowedKeys("request_digest", "response"))
+	if err != nil {
+		return err
+	}
+	digestRaw, ok := raw["request_digest"]
+	if !ok {
+		return fmt.Errorf("cassette entry missing required field \"request_digest\"")
+	}
+	digest, err := decodeExactString(digestRaw)
+	if err != nil {
+		return err
+	}
+	respRaw, ok := raw["response"]
+	if !ok || isJSONNull(respRaw) {
+		return fmt.Errorf("cassette entry missing required field \"response\"")
+	}
+	var resp LlmResponse
+	if err := json.Unmarshal(respRaw, &resp); err != nil {
+		return err
+	}
+	*e = CassetteEntry{
+		RequestDigest: digest,
+		Response:      resp,
+	}
+	return nil
+}
+
 // LlmCassette is the cross-language VCR cassette format (spec §6.4).
 type LlmCassette struct {
 	Scenario     string          `json:"scenario"`
 	Capabilities CapabilitySet   `json:"capabilities"`
 	Entries      []CassetteEntry `json:"entries"`
+}
+
+func (c *LlmCassette) UnmarshalJSON(data []byte) error {
+	raw, err := decodeStrictObject(data, allowedKeys("scenario", "capabilities", "entries"))
+	if err != nil {
+		return err
+	}
+	scenarioRaw, ok := raw["scenario"]
+	if !ok {
+		return fmt.Errorf("cassette missing required field \"scenario\"")
+	}
+	scenario, err := decodeExactString(scenarioRaw)
+	if err != nil {
+		return err
+	}
+	capsRaw, ok := raw["capabilities"]
+	if !ok {
+		return fmt.Errorf("cassette missing required field \"capabilities\"")
+	}
+	var caps CapabilitySet
+	if err := json.Unmarshal(capsRaw, &caps); err != nil {
+		return err
+	}
+	entriesRaw, ok := raw["entries"]
+	if !ok || isJSONNull(entriesRaw) {
+		return fmt.Errorf("cassette missing required field \"entries\"")
+	}
+	var rawEntries []json.RawMessage
+	if err := json.Unmarshal(entriesRaw, &rawEntries); err != nil {
+		return err
+	}
+	if rawEntries == nil {
+		return fmt.Errorf("cassette entries must be an array")
+	}
+	entries := make([]CassetteEntry, 0, len(rawEntries))
+	for _, re := range rawEntries {
+		var entry CassetteEntry
+		if err := json.Unmarshal(re, &entry); err != nil {
+			return err
+		}
+		entries = append(entries, entry)
+	}
+	*c = LlmCassette{
+		Scenario:     scenario,
+		Capabilities: caps,
+		Entries:      entries,
+	}
+	return nil
 }
 
 // RecordingProvider wraps an LlmProvider and records successful Dispatch responses.

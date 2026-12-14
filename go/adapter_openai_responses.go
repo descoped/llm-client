@@ -3,7 +3,9 @@ package llmclient
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -87,6 +89,33 @@ func (p *OpenAIResponsesProvider) CapabilitiesFor(_ string) CapabilitySet {
 }
 func (p *OpenAIResponsesProvider) MinOutputTokens() uint32 { return 16 }
 
+func (p *OpenAIResponsesProvider) String() string {
+	if p == nil {
+		return "<provider nil>"
+	}
+	return formatProviderSummary(p.profile, ProviderKindOpenAI, p.authMode)
+}
+
+func (p *OpenAIResponsesProvider) GoString() string {
+	return p.String()
+}
+
+func (p *OpenAIResponsesProvider) Format(f fmt.State, _ rune) {
+	_, _ = f.Write([]byte(p.String()))
+}
+
+func (p *OpenAIResponsesProvider) LogValue() slog.Value {
+	return slog.StringValue(p.String())
+}
+
+func (p *OpenAIResponsesProvider) MarshalJSON() ([]byte, error) {
+	return nil, errors.New("OpenAIResponsesProvider cannot be serialized to JSON")
+}
+
+func (p *OpenAIResponsesProvider) MarshalText() ([]byte, error) {
+	return nil, errors.New("OpenAIResponsesProvider cannot be serialized to text")
+}
+
 func (p *OpenAIResponsesProvider) endpointURL() string {
 	base := OpenAIDefaultBaseURL
 	if p.profile.BaseURL() != nil {
@@ -117,12 +146,12 @@ func (p *OpenAIResponsesProvider) Dispatch(ctx context.Context, req LlmRequest) 
 		return nil, NewInternalError(fmt.Sprintf("marshal Responses request: %v", err))
 	}
 	url := p.endpointURL()
-	authVal, err := p.authHeaderString()
-	if err != nil {
-		return nil, err
-	}
 
 	status, headers, rawBody, err := p.egress.sendUnaryWithRetry(ctx, func(reqCtx context.Context) (*http.Request, error) {
+		authVal, err := p.authHeaderString()
+		if err != nil {
+			return nil, err
+		}
 		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(bodyBytes))
 		if err != nil {
 			return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
@@ -163,12 +192,12 @@ func (p *OpenAIResponsesProvider) DispatchStream(ctx context.Context, req LlmReq
 		return nil, NewInternalError(fmt.Sprintf("marshal Responses stream request: %v", err))
 	}
 	url := p.endpointURL()
-	authVal, err := p.authHeaderString()
-	if err != nil {
-		return nil, err
-	}
 
 	resp, cancelReq, err := p.egress.sendStreamWithRetry(ctx, func(reqCtx context.Context) (*http.Request, error) {
+		authVal, err := p.authHeaderString()
+		if err != nil {
+			return nil, err
+		}
 		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(bodyBytes))
 		if err != nil {
 			return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
@@ -196,7 +225,10 @@ func (p *OpenAIResponsesProvider) DispatchStream(ctx context.Context, req LlmReq
 	}
 
 	initial := []StreamingChunk{ModelIDChunk{Model: req.Model}}
-	translator := &responsesStreamTranslator{openItems: make(map[uint64]string)}
+	translator := &responsesStreamTranslator{
+		model:     req.Model,
+		openItems: make(map[uint64]string),
+	}
 	return p.egress.spawnSSEStream(ctx, resp, cancelReq, initial, translator.translate), nil
 }
 
@@ -228,6 +260,7 @@ func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
 		flushParts := func() {
 			if len(pendingParts) > 0 {
 				inputItems = append(inputItems, map[string]any{
+					"type":    "message",
 					"role":    roleStr,
 					"content": pendingParts,
 				})
@@ -274,9 +307,13 @@ func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
 				})
 			case ThinkingBlock:
 				flushParts()
-				item := map[string]any{"type": "reasoning"}
+				summary := []any{}
 				if b.Text != "" {
-					item["summary"] = []any{map[string]any{"type": "summary_text", "text": b.Text}}
+					summary = []any{map[string]any{"type": "summary_text", "text": b.Text}}
+				}
+				item := map[string]any{
+					"type":    "reasoning",
+					"summary": summary,
 				}
 				if b.Encrypted != nil {
 					item["encrypted_content"] = *b.Encrypted
@@ -369,6 +406,7 @@ func parseResponsesBody(val map[string]any, fallbackModel string) (*LlmResponse,
 	content := []ContentBlock{}
 	sawRefusal := false
 	sawToolCall := false
+	statusStr, _ := jsonString(val, "status")
 
 	if outputs, ok := jsonSlice(val, "output"); ok {
 		for _, rawItem := range outputs {
@@ -423,7 +461,9 @@ func parseResponsesBody(val map[string]any, fallbackModel string) (*LlmResponse,
 					})
 				}
 			case "function_call":
-				sawToolCall = true
+				if itemStatus, _ := jsonString(item, "status"); itemStatus == "incomplete" {
+					continue
+				}
 				id, ok := jsonString(item, "call_id")
 				if !ok || id == "" {
 					id, _ = jsonString(item, "id")
@@ -432,14 +472,21 @@ func parseResponsesBody(val map[string]any, fallbackModel string) (*LlmResponse,
 				argsStr, _ := jsonString(item, "arguments")
 				var input map[string]any
 				if argsStr == "" {
+					if statusStr == "incomplete" {
+						continue
+					}
 					input = map[string]any{}
 				} else {
 					m, err := decodeJSONMap([]byte(argsStr))
 					if err != nil {
+						if statusStr == "incomplete" {
+							continue
+						}
 						return nil, NewParseError(fmt.Sprintf("invalid OpenAI function_call arguments JSON: %v", err))
 					}
 					input = m
 				}
+				sawToolCall = true
 				content = append(content, ToolUseBlock{
 					ID:    id,
 					Name:  name,
@@ -455,18 +502,17 @@ func parseResponsesBody(val map[string]any, fallbackModel string) (*LlmResponse,
 	}
 
 	var finishReason FinishReason
-	statusStr, _ := jsonString(val, "status")
 	switch {
 	case sawRefusal:
 		finishReason = FinishReasonFiltered{Reason: SafetyCategorySafety{}}
-	case sawToolCall:
-		finishReason = FinishReasonToolUse{}
 	case statusStr == "incomplete":
 		var reason string
 		if details, ok := jsonMap(val, "incomplete_details"); ok {
 			reason, _ = jsonString(details, "reason")
 		}
 		finishReason = mapIncompleteReason(reason)
+	case sawToolCall:
+		finishReason = FinishReasonToolUse{}
 	default:
 		finishReason = FinishReasonEndTurn{}
 	}
@@ -487,28 +533,56 @@ func parseResponsesBody(val map[string]any, fallbackModel string) (*LlmResponse,
 
 func mapIncompleteReason(reason string) FinishReason {
 	switch reason {
-	case "max_output_tokens":
+	case "max_output_tokens", "":
 		return FinishReasonMaxTokens{}
 	case "content_filter":
 		return FinishReasonFiltered{Reason: SafetyCategorySafety{}}
-	case "":
-		return FinishReasonEndTurn{}
 	default:
 		return FinishReasonFiltered{Reason: SafetyCategoryOther{Reason: reason}}
 	}
 }
 
+func classifyResponsesStreamError(val map[string]any, model string) *LlmProviderError {
+	errObj := val
+	if nested, ok := jsonMap(val, "error"); ok {
+		errObj = nested
+	}
+	code, _ := jsonString(errObj, "code")
+	ty, _ := jsonString(errObj, "type")
+	msg, _ := jsonString(errObj, "message")
+	if msg == "" {
+		msg = "upstream Responses stream error"
+	}
+	lower := strings.ToLower(msg)
+	if code == "context_length_exceeded" ||
+		ty == "exceed_context_size_error" ||
+		(code == "" && ty == "" &&
+			(strings.Contains(lower, "exceeds the available context size") ||
+				strings.Contains(lower, "maximum context length") ||
+				strings.Contains(lower, "context window") ||
+				strings.Contains(lower, "n_ctx"))) {
+		return NewContextExceededError(model, nil, nil)
+	}
+	if code == "rate_limit_exceeded" || ty == "rate_limit_error" {
+		return NewRateLimitedError(nil)
+	}
+	if ty == "server_error" || code == "server_error" {
+		return NewTransientError(500, fmt.Sprintf("500: %s", msg))
+	}
+	if code != "" {
+		return NewStatusError(400, fmt.Sprintf("%s: %s", code, msg))
+	}
+	return NewStatusError(400, msg)
+}
+
 type responsesStreamTranslator struct {
+	model       string
 	openItems   map[uint64]string
 	sawRefusal  bool
 	sawToolCall bool
 }
 
 func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) {
-	if ev.Event == nil {
-		return nil, nil
-	}
-	eventName := *ev.Event
 	if strings.TrimSpace(ev.Data) == "" {
 		return nil, nil
 	}
@@ -516,9 +590,20 @@ func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 	if err != nil {
 		return nil, NewParseError(fmt.Sprintf("invalid Responses SSE JSON: %v", err))
 	}
+	var eventName string
+	if ev.Event != nil && *ev.Event != "" {
+		eventName = *ev.Event
+	} else {
+		eventName, _ = jsonString(val, "type")
+	}
+	if eventName == "" {
+		return nil, nil
+	}
 
 	var chunks []StreamingChunk
 	switch eventName {
+	case "error":
+		return nil, classifyResponsesStreamError(val, t.model)
 	case "response.created":
 		if resp, ok := jsonMap(val, "response"); ok {
 			if m, ok := jsonString(resp, "model"); ok && m != "" {
@@ -531,7 +616,6 @@ func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 			ty, _ := jsonString(item, "type")
 			t.openItems[idx] = ty
 			if ty == "function_call" {
-				t.sawToolCall = true
 				id, ok := jsonString(item, "call_id")
 				if !ok || id == "" {
 					id, _ = jsonString(item, "id")
@@ -548,7 +632,14 @@ func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 		if ty, exists := t.openItems[idx]; exists {
 			delete(t.openItems, idx)
 			if ty == "function_call" {
-				chunks = append(chunks, ToolUseStopChunk{})
+				itemStatus := ""
+				if item, ok := jsonMap(val, "item"); ok {
+					itemStatus, _ = jsonString(item, "status")
+				}
+				if itemStatus != "incomplete" {
+					t.sawToolCall = true
+					chunks = append(chunks, ToolUseStopChunk{})
+				}
 			} else if ty == "reasoning" {
 				if item, ok := jsonMap(val, "item"); ok {
 					if enc, ok := jsonString(item, "encrypted_content"); ok && enc != "" {

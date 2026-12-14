@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"iter"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -37,6 +38,7 @@ type ClientOptions struct {
 	OpenRouterReferer             *string
 	OpenRouterTitle               *string
 	OpenRouterProviderPreferences any
+	Logger                        *slog.Logger
 }
 
 // DefaultClientOptions returns a ClientOptions populated with normative defaults.
@@ -110,6 +112,7 @@ func (s *ChunkStream) Next() (StreamingChunk, bool, error) {
 		return nil, false, nil
 	}
 	if item.err != nil {
+		_ = s.Close()
 		return nil, false, item.err
 	}
 	return item.chunk, true, nil
