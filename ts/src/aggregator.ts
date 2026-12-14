@@ -1,0 +1,206 @@
+import { StreamAggregatorError } from "./error.js";
+import { assertNever } from "./exhaustive.js";
+import {
+  isPlainObject,
+  type ContentBlock,
+  type FinishReason,
+  type JsonObject,
+  type LlmResponse,
+  type StreamingChunk,
+  type TokenUsage,
+  type UpstreamRoute,
+} from "./types.js";
+
+interface ToolUseInFlight {
+  id: string;
+  name: string;
+  args: string;
+  signature: string | undefined;
+}
+
+/** Normative `StreamAggregator` state machine (`spec/v0.1.md` §4.2). */
+export class StreamAggregator {
+  #content: ContentBlock[] = [];
+  #textBuf: string | undefined;
+  #thinkingBuf: string | undefined;
+  #thinkingSignatureBuf: string | undefined;
+  #thinkingEncryptedBuf: string | undefined;
+  #toolUseBuf: ToolUseInFlight | undefined;
+  #finishReason: FinishReason | undefined;
+  #usage: TokenUsage | undefined;
+  #modelId: string | undefined;
+  #upstreamRoute: UpstreamRoute | undefined;
+  #sawToolUse = false;
+
+  push(chunk: StreamingChunk): void {
+    switch (chunk.kind) {
+      case "text_delta":
+        this.#flushThinking();
+        this.#textBuf = (this.#textBuf ?? "") + chunk.text;
+        break;
+      case "thinking_delta":
+        this.#flushText();
+        if (
+          this.#thinkingSignatureBuf !== undefined ||
+          this.#thinkingEncryptedBuf !== undefined
+        ) {
+          this.#flushThinking();
+        }
+        this.#thinkingBuf = (this.#thinkingBuf ?? "") + chunk.text;
+        break;
+      case "thinking_signature":
+        this.#flushText();
+        this.#thinkingSignatureBuf = (this.#thinkingSignatureBuf ?? "") + chunk.signature;
+        break;
+      case "thinking_encrypted":
+        this.#flushText();
+        this.#thinkingEncryptedBuf = (this.#thinkingEncryptedBuf ?? "") + chunk.encrypted;
+        break;
+      case "redacted_thinking":
+        this.#flushText();
+        this.#flushThinking();
+        this.#content.push({ kind: "redacted_thinking", data: chunk.data });
+        break;
+      case "tool_use_start":
+        this.#flushText();
+        this.#flushThinking();
+        if (this.#toolUseBuf !== undefined) {
+          throw new StreamAggregatorError({ kind: "overlapping_tool_use_start" });
+        }
+        this.#toolUseBuf = {
+          id: chunk.id,
+          name: chunk.name,
+          args: "",
+          signature: undefined,
+        };
+        break;
+      case "tool_use_delta":
+        if (this.#toolUseBuf === undefined) {
+          throw new StreamAggregatorError({ kind: "unstarted_tool_use_delta" });
+        }
+        this.#toolUseBuf.args += chunk.partial_args;
+        break;
+      case "tool_use_signature":
+        if (this.#toolUseBuf === undefined) {
+          throw new StreamAggregatorError({ kind: "unstarted_tool_use_signature" });
+        }
+        this.#toolUseBuf.signature = (this.#toolUseBuf.signature ?? "") + chunk.signature;
+        break;
+      case "tool_use_stop": {
+        const inFlight = this.#toolUseBuf;
+        if (inFlight === undefined) {
+          throw new StreamAggregatorError({ kind: "unstarted_tool_use_stop" });
+        }
+        this.#toolUseBuf = undefined;
+        let input: JsonObject;
+        if (inFlight.args === "") {
+          input = {};
+        } else {
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(inFlight.args);
+          } catch (err) {
+            throw new StreamAggregatorError({
+              kind: "invalid_tool_args",
+              detail: err instanceof Error ? err.message : String(err),
+            });
+          }
+          if (!isPlainObject(parsed)) {
+            throw new StreamAggregatorError({
+              kind: "invalid_tool_args",
+              detail: `tool input must be a JSON object, got ${typeof parsed}`,
+            });
+          }
+          input = parsed as JsonObject;
+        }
+        this.#content.push({
+          kind: "tool_use",
+          id: inFlight.id,
+          name: inFlight.name,
+          input,
+          ...(inFlight.signature !== undefined ? { signature: inFlight.signature } : {}),
+        });
+        this.#sawToolUse = true;
+        break;
+      }
+      case "message_delta":
+        if (chunk.finish_reason !== undefined) {
+          this.#finishReason = chunk.finish_reason;
+        }
+        if (chunk.usage !== undefined) {
+          this.#usage = chunk.usage;
+        }
+        break;
+      case "model_id":
+        this.#modelId = chunk.model;
+        break;
+      case "upstream_route":
+        this.#upstreamRoute = chunk.route;
+        break;
+      default:
+        assertNever(chunk, "unhandled StreamingChunk");
+    }
+  }
+
+  finalize(): LlmResponse {
+    this.#flushText();
+    this.#flushThinking();
+
+    let finishReason = this.#finishReason;
+    if (finishReason === undefined) {
+      throw new StreamAggregatorError({ kind: "missing_finish_reason" });
+    }
+
+    if (this.#toolUseBuf !== undefined) {
+      switch (finishReason.kind) {
+        case "max_tokens":
+        case "stop_sequence":
+          this.#toolUseBuf = undefined;
+          break;
+        case "end_turn":
+        case "tool_use":
+        case "filtered":
+          throw new StreamAggregatorError({ kind: "unterminated_tool_use" });
+        default:
+          assertNever(finishReason, "unhandled FinishReason");
+      }
+    }
+
+    if (this.#sawToolUse && finishReason.kind === "end_turn") {
+      finishReason = { kind: "tool_use" };
+    }
+
+    return {
+      content: [...this.#content],
+      finish_reason: finishReason,
+      usage: this.#usage ?? { input_tokens: 0, output_tokens: 0, cached_tokens: 0 },
+      model_id: this.#modelId ?? "",
+      ...(this.#upstreamRoute !== undefined ? { upstream_route: this.#upstreamRoute } : {}),
+    };
+  }
+
+  #flushText(): void {
+    const text = this.#textBuf;
+    this.#textBuf = undefined;
+    if (text !== undefined && text.length > 0) {
+      this.#content.push({ kind: "text", text });
+    }
+  }
+
+  #flushThinking(): void {
+    const text = this.#thinkingBuf ?? "";
+    const signature = this.#thinkingSignatureBuf;
+    const encrypted = this.#thinkingEncryptedBuf;
+    this.#thinkingBuf = undefined;
+    this.#thinkingSignatureBuf = undefined;
+    this.#thinkingEncryptedBuf = undefined;
+    if (text.length > 0 || signature !== undefined || encrypted !== undefined) {
+      this.#content.push({
+        kind: "thinking",
+        text,
+        ...(signature !== undefined ? { signature } : {}),
+        ...(encrypted !== undefined ? { encrypted } : {}),
+      });
+    }
+  }
+}

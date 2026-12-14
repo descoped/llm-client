@@ -1,0 +1,237 @@
+import { inspect } from "node:util";
+import { LlmClientError } from "./error.js";
+import { assertNever } from "./exhaustive.js";
+
+/** Secret-free projection of outbound credential kind, safe for health/status output and logs. */
+export type ProviderAuthMode = "unspecified" | "api_key" | "oauth_bearer" | "gcp_adc";
+
+export const ALL_PROVIDER_AUTH_MODES: readonly ProviderAuthMode[] = [
+  "unspecified",
+  "api_key",
+  "oauth_bearer",
+  "gcp_adc",
+] as const;
+
+export type ProviderCredentialKind = "api_key" | "oauth_bearer" | "gcp_adc";
+
+const IDENTIFIER_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
+const GCP_LABEL_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder("utf-8", { fatal: true });
+
+export function isValidIdentifier(value: string): boolean {
+  return IDENTIFIER_RE.test(value);
+}
+
+function isValidGcpLabel(value: string): boolean {
+  return GCP_LABEL_RE.test(value);
+}
+
+function validateHeaderSecret(value: string, label: string): void {
+  if (value.trim().length === 0) {
+    throw LlmClientError.configuration(`${label} must not be empty or whitespace`);
+  }
+  const bytes = textEncoder.encode(value);
+  for (const b of bytes) {
+    if (b === 0x0d || b === 0x0a || b === 0x00 || b < 0x20 || b === 0x7f) {
+      throw LlmClientError.configuration(`${label} contains forbidden control characters`);
+    }
+  }
+}
+
+/** Validated ASCII identifier matching `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`. */
+export class CredentialRef {
+  readonly value: string;
+
+  private constructor(value: string) {
+    this.value = value;
+  }
+
+  static create(raw: string): CredentialRef {
+    if (!isValidIdentifier(raw)) {
+      throw new Error(`identifier '${raw}' must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`);
+    }
+    return new CredentialRef(raw);
+  }
+
+  toString(): string {
+    return this.value;
+  }
+
+  toJSON(): string {
+    return this.value;
+  }
+}
+
+/** Internal symbol to access secret bytes strictly within the package. Not exported publicly. */
+export const EXPOSE_CREDENTIAL = Symbol("descoped.llm_client.expose_credential");
+
+export type ExposedCredential =
+  | { readonly kind: "api_key"; readonly key: string }
+  | { readonly kind: "oauth_bearer"; readonly token: string }
+  | {
+      readonly kind: "gcp_adc";
+      readonly project: string;
+      readonly location: string;
+      readonly accessToken?: string;
+    };
+
+/**
+ * Closed, redacting credential holding outbound provider auth material.
+ *
+ * Secret bytes are stored in a private `Uint8Array` and wiped to zero on `close()`.
+ * `toString()`, `toJSON()`, and `util.inspect` always emit `<redacted:kind>` and never
+ * expose secret material.
+ */
+export class ProviderCredential {
+  readonly #kind: ProviderCredentialKind;
+  #secretBytes: Uint8Array | null;
+  readonly #project: string | undefined;
+  readonly #location: string | undefined;
+  #closed = false;
+
+  private constructor(
+    kind: ProviderCredentialKind,
+    secretBytes: Uint8Array | null,
+    project?: string,
+    location?: string,
+  ) {
+    this.#kind = kind;
+    this.#secretBytes = secretBytes;
+    this.#project = project;
+    this.#location = location;
+  }
+
+  static apiKey(key: string): ProviderCredential {
+    if (typeof key !== "string") {
+      throw LlmClientError.configuration("api_key must be a string");
+    }
+    validateHeaderSecret(key, "api_key");
+    return new ProviderCredential("api_key", textEncoder.encode(key));
+  }
+
+  static oauthBearer(token: string): ProviderCredential {
+    if (typeof token !== "string") {
+      throw LlmClientError.configuration("oauth_bearer must be a string");
+    }
+    validateHeaderSecret(token, "oauth_bearer");
+    return new ProviderCredential("oauth_bearer", textEncoder.encode(token));
+  }
+
+  static gcpAdc(
+    project: string,
+    location: string,
+    accessToken?: string,
+  ): ProviderCredential {
+    if (typeof project !== "string" || !isValidGcpLabel(project)) {
+      throw LlmClientError.configuration(
+        "gcp_adc project must match ^[a-z0-9][a-z0-9-]{0,62}$",
+      );
+    }
+    if (typeof location !== "string" || !isValidGcpLabel(location)) {
+      throw LlmClientError.configuration(
+        "gcp_adc location must match ^[a-z0-9][a-z0-9-]{0,62}$",
+      );
+    }
+    let secretBytes: Uint8Array | null = null;
+    if (accessToken !== undefined) {
+      if (typeof accessToken !== "string") {
+        throw LlmClientError.configuration("gcp_adc.access_token must be a string");
+      }
+      validateHeaderSecret(accessToken, "gcp_adc.access_token");
+      secretBytes = textEncoder.encode(accessToken);
+    }
+    return new ProviderCredential("gcp_adc", secretBytes, project, location);
+  }
+
+  get kind(): ProviderCredentialKind {
+    return this.#kind;
+  }
+
+  get isClosed(): boolean {
+    return this.#closed;
+  }
+
+  authMode(): ProviderAuthMode {
+    switch (this.#kind) {
+      case "api_key":
+        return "api_key";
+      case "oauth_bearer":
+        return "oauth_bearer";
+      case "gcp_adc":
+        return "gcp_adc";
+      default:
+        return assertNever(this.#kind, "unhandled ProviderCredentialKind");
+    }
+  }
+
+  redactedString(): string {
+    switch (this.#kind) {
+      case "api_key":
+        return "<redacted:api_key>";
+      case "oauth_bearer":
+        return "<redacted:oauth_bearer>";
+      case "gcp_adc":
+        return "<redacted:gcp_adc>";
+      default:
+        return assertNever(this.#kind, "unhandled ProviderCredentialKind");
+    }
+  }
+
+  /** Zeroizes the backing secret `Uint8Array` and marks the credential closed. */
+  close(): void {
+    if (this.#secretBytes !== null) {
+      this.#secretBytes.fill(0);
+      this.#secretBytes = null;
+    }
+    this.#closed = true;
+  }
+
+  [Symbol.dispose](): void {
+    this.close();
+  }
+
+  toString(): string {
+    return this.redactedString();
+  }
+
+  toJSON(): string {
+    return this.redactedString();
+  }
+
+  [inspect.custom](): string {
+    return this.redactedString();
+  }
+
+  /** @internal Package-only accessor for outbound HTTP adapters. */
+  [EXPOSE_CREDENTIAL](): ExposedCredential {
+    if (this.#closed) {
+      throw LlmClientError.configuration("credential has been closed");
+    }
+    switch (this.#kind) {
+      case "api_key":
+        if (this.#secretBytes === null) {
+          throw LlmClientError.configuration("api_key credential has no secret bytes");
+        }
+        return { kind: "api_key", key: textDecoder.decode(this.#secretBytes) };
+      case "oauth_bearer":
+        if (this.#secretBytes === null) {
+          throw LlmClientError.configuration("oauth_bearer credential has no secret bytes");
+        }
+        return { kind: "oauth_bearer", token: textDecoder.decode(this.#secretBytes) };
+      case "gcp_adc": {
+        const accessToken =
+          this.#secretBytes !== null ? textDecoder.decode(this.#secretBytes) : undefined;
+        return {
+          kind: "gcp_adc",
+          project: this.#project ?? "",
+          location: this.#location ?? "",
+          ...(accessToken !== undefined ? { accessToken } : {}),
+        };
+      }
+      default:
+        return assertNever(this.#kind, "unhandled ProviderCredentialKind");
+    }
+  }
+}

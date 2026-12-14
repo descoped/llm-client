@@ -1,0 +1,128 @@
+import { LlmClientError } from "../error.js";
+import { assertNever } from "../exhaustive.js";
+import { isPlainObject, type Message } from "../types.js";
+
+const lossyDecoder = new TextDecoder("utf-8", { fatal: false });
+
+export function decodeUtf8Lossy(bytes: Uint8Array): string {
+  return lossyDecoder.decode(bytes);
+}
+
+export function asRecord(val: unknown): Record<string, unknown> | undefined {
+  return isPlainObject(val) ? val : undefined;
+}
+
+export function asString(val: unknown): string | undefined {
+  return typeof val === "string" ? val : undefined;
+}
+
+export function asNonEmptyString(val: unknown): string | undefined {
+  return typeof val === "string" && val.length > 0 ? val : undefined;
+}
+
+export function asNonNegInt(val: unknown): number | undefined {
+  if (typeof val === "number" && Number.isFinite(val) && val >= 0) {
+    return Math.trunc(val);
+  }
+  return undefined;
+}
+
+/** Extracts at most one text-only `system` message (`spec/v0.1.md` §7). */
+export function extractSingleSystemText(messages: readonly Message[]): string | undefined {
+  let found: string | undefined;
+  for (const msg of messages) {
+    if (msg.role !== "system") {
+      continue;
+    }
+    if (found !== undefined) {
+      throw LlmClientError.internal("at most one system message is allowed");
+    }
+    let buf = "";
+    for (const block of msg.content) {
+      switch (block.kind) {
+        case "text":
+          buf += block.text;
+          break;
+        case "tool_use":
+        case "tool_result":
+        case "thinking":
+        case "redacted_thinking":
+          throw LlmClientError.internal("system message may contain only text content blocks");
+        default:
+          assertNever(block, "unhandled ContentBlock");
+      }
+    }
+    found = buf;
+  }
+  return found;
+}
+
+const utf8Encoder = new TextEncoder();
+
+/**
+ * Percent-encodes a single URL path segment per RFC 3986 unreserved characters so
+ * caller-controlled model/deployment names cannot inject path traversal or query delimiters.
+ */
+export function encodePathSegment(segment: string): string {
+  const bytes = utf8Encoder.encode(segment);
+  let out = "";
+  for (const byte of bytes) {
+    const isUnreserved =
+      (byte >= 0x41 && byte <= 0x5a) || // A-Z
+      (byte >= 0x61 && byte <= 0x7a) || // a-z
+      (byte >= 0x30 && byte <= 0x39) || // 0-9
+      byte === 0x2d || // -
+      byte === 0x2e || // .
+      byte === 0x5f || // _
+      byte === 0x7e; // ~
+    if (isUnreserved) {
+      out += String.fromCharCode(byte);
+    } else {
+      out += `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;
+    }
+  }
+  return out;
+}
+
+export type OpenAiErrorParseResult =
+  | { readonly kind: "classified"; readonly error: LlmClientError }
+  | { readonly kind: "message"; readonly message: string };
+
+/** Classifies OpenAI-family `{ error: { code, type, message } }` error bodies. */
+export function parseOpenAiError(
+  status: number,
+  body: Uint8Array,
+  model: string,
+): OpenAiErrorParseResult {
+  const raw = decodeUtf8Lossy(body);
+  let val: unknown;
+  try {
+    val = JSON.parse(raw);
+  } catch {
+    return { kind: "message", message: raw };
+  }
+  const root = asRecord(val);
+  const errObj = asRecord(root?.["error"]);
+  const code = asString(errObj?.["code"]);
+  const ty = asString(errObj?.["type"]);
+  const message = asString(errObj?.["message"]) ?? raw;
+
+  if (status === 400) {
+    const lower = message.toLowerCase();
+    const isOverflow =
+      code === "context_length_exceeded" ||
+      ty === "exceed_context_size_error" ||
+      (code === undefined &&
+        ty === undefined &&
+        (lower.includes("exceeds the available context size") ||
+          lower.includes("maximum context length") ||
+          lower.includes("context window") ||
+          lower.includes("n_ctx")));
+    if (isOverflow) {
+      return { kind: "classified", error: LlmClientError.contextExceeded(model) };
+    }
+  }
+
+  const formatted = code !== undefined && code.length > 0 ? `${code}: ${message}` : message;
+  return { kind: "message", message: formatted };
+}

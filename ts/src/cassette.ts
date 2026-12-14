@@ -1,0 +1,302 @@
+import { createHash } from "node:crypto";
+import type { ProviderAuthMode } from "./credential.js";
+import { LlmClientError } from "./error.js";
+import { assertNever } from "./exhaustive.js";
+import type { ProviderKind } from "./profile.js";
+import type { ChunkStream, LlmProvider } from "./provider.js";
+import type {
+  ContentBlock,
+  JsonObject,
+  JsonValue,
+  LlmRequest,
+  LlmResponse,
+  ModelInfo,
+  ProviderCapability,
+  ResponseFormat,
+  Sampling,
+  ToolChoice,
+} from "./types.js";
+
+/**
+ * Serializes any JSON value according to RFC 8785 (JCS): UTF-16 code-unit key order
+ * and ECMAScript `Number::toString` formatting.
+ */
+export function jcsCanonicalize(value: JsonValue): string {
+  if (value === null) {
+    return "null";
+  }
+  if (typeof value === "boolean") {
+    return value ? "true" : "false";
+  }
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) {
+      throw LlmClientError.internal("non-finite floating point number not allowed in JCS");
+    }
+    if (Object.is(value, -0) || value === 0) {
+      return "0";
+    }
+    // ECMAScript Number::toString is normative for RFC 8785 §3.2.2.3.
+    return String(value);
+  }
+  if (typeof value === "string") {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    const parts: string[] = [];
+    for (const item of value) {
+      parts.push(jcsCanonicalize(item));
+    }
+    return `[${parts.join(",")}]`;
+  }
+  // Plain object: sort keys by UTF-16 code unit order (native JS `<` / `>` comparison).
+  const entries = Object.entries(value).filter(([, v]) => v !== undefined);
+  entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const parts: string[] = [];
+  for (const [k, v] of entries) {
+    parts.push(`${JSON.stringify(k)}:${jcsCanonicalize(v)}`);
+  }
+  return `{${parts.join(",")}}`;
+}
+
+function serializeContentBlock(block: ContentBlock): JsonObject {
+  switch (block.kind) {
+    case "text":
+      return { kind: "text", text: block.text };
+    case "tool_use":
+      return {
+        kind: "tool_use",
+        id: block.id,
+        name: block.name,
+        input: block.input,
+        ...(block.signature !== undefined ? { signature: block.signature } : {}),
+      };
+    case "tool_result":
+      return {
+        kind: "tool_result",
+        tool_use_id: block.tool_use_id,
+        output: block.output,
+        is_error: block.is_error,
+      };
+    case "thinking":
+      return {
+        kind: "thinking",
+        text: block.text,
+        ...(block.signature !== undefined ? { signature: block.signature } : {}),
+        ...(block.encrypted !== undefined ? { encrypted: block.encrypted } : {}),
+      };
+    case "redacted_thinking":
+      return { kind: "redacted_thinking", data: block.data };
+    default:
+      return assertNever(block, "unhandled ContentBlock");
+  }
+}
+
+function serializeToolChoice(tc: ToolChoice): JsonObject {
+  switch (tc.kind) {
+    case "auto":
+    case "none":
+    case "required":
+      return { kind: tc.kind };
+    case "tool":
+      return { kind: "tool", name: tc.name };
+    default:
+      return assertNever(tc, "unhandled ToolChoice");
+  }
+}
+
+function serializeResponseFormat(rf: ResponseFormat): JsonObject {
+  switch (rf.kind) {
+    case "auto":
+      return { kind: "auto" };
+    case "json_schema":
+      return { kind: "json_schema", name: rf.name, schema: rf.schema };
+    default:
+      return assertNever(rf, "unhandled ResponseFormat");
+  }
+}
+
+function serializeSampling(sampling: Sampling): JsonObject {
+  return {
+    ...(sampling.temperature !== undefined ? { temperature: sampling.temperature } : {}),
+    ...(sampling.top_p !== undefined ? { top_p: sampling.top_p } : {}),
+    ...(sampling.top_k !== undefined ? { top_k: sampling.top_k } : {}),
+  };
+}
+
+/** Converts an `LlmRequest` into its canonical JSON object representation (absent optionals omitted). */
+export function requestToJson(request: LlmRequest): JsonObject {
+  return {
+    model: request.model,
+    messages: request.messages.map((m) => ({
+      role: m.role,
+      content: m.content.map(serializeContentBlock),
+    })),
+    max_tokens: request.max_tokens,
+    tools: request.tools.map((t) => ({
+      name: t.name,
+      description: t.description,
+      input_schema: t.input_schema,
+    })),
+    ...(request.tool_choice !== undefined
+      ? { tool_choice: serializeToolChoice(request.tool_choice) }
+      : {}),
+    response_format: serializeResponseFormat(request.response_format),
+    sampling: serializeSampling(request.sampling),
+    ...(request.reasoning !== undefined ? { reasoning: request.reasoning } : {}),
+  };
+}
+
+/** Computes the deterministic cross-language RFC 8785 (JCS) SHA-256 request digest. */
+export function requestDigest(request: LlmRequest): string {
+  const canonical = jcsCanonicalize(requestToJson(request));
+  return createHash("sha256").update(canonical, "utf8").digest("hex");
+}
+
+export interface CassetteEntry {
+  readonly request_digest: string;
+  readonly response: LlmResponse;
+}
+
+export interface LlmCassette {
+  readonly scenario: string;
+  readonly capabilities: readonly ProviderCapability[];
+  readonly entries: readonly CassetteEntry[];
+}
+
+export class RecordingProvider implements LlmProvider {
+  readonly #inner: LlmProvider;
+  readonly #entries: CassetteEntry[] = [];
+
+  constructor(inner: LlmProvider) {
+    this.#inner = inner;
+  }
+
+  name(): string {
+    return this.#inner.name();
+  }
+
+  kind(): ProviderKind {
+    return this.#inner.kind();
+  }
+
+  authMode(): ProviderAuthMode {
+    return this.#inner.authMode();
+  }
+
+  capabilities(): ReadonlySet<ProviderCapability> {
+    return this.#inner.capabilities();
+  }
+
+  capabilitiesFor(model: string): ReadonlySet<ProviderCapability> {
+    return this.#inner.capabilitiesFor(model);
+  }
+
+  minOutputTokens(): number {
+    return this.#inner.minOutputTokens();
+  }
+
+  async dispatch(request: LlmRequest, signal?: AbortSignal): Promise<LlmResponse> {
+    const digest = requestDigest(request);
+    const resp = await this.#inner.dispatch(request, signal);
+    this.#entries.push({
+      request_digest: digest,
+      response: structuredClone(resp),
+    });
+    return resp;
+  }
+
+  dispatchStream(request: LlmRequest, signal?: AbortSignal): Promise<ChunkStream> {
+    return this.#inner.dispatchStream(request, signal);
+  }
+
+  listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]> {
+    return this.#inner.listModels(signal);
+  }
+
+  toCassette(scenario: string): LlmCassette {
+    return {
+      scenario,
+      capabilities: [...this.#inner.capabilities()].sort(),
+      entries: this.#entries.map((e) => ({
+        request_digest: e.request_digest,
+        response: structuredClone(e.response),
+      })),
+    };
+  }
+}
+
+export class ReplayProvider implements LlmProvider {
+  readonly #kind: ProviderKind;
+  readonly #capabilities: ReadonlySet<ProviderCapability>;
+  readonly #queues: Map<string, LlmResponse[]>;
+
+  private constructor(
+    kind: ProviderKind,
+    capabilities: ReadonlySet<ProviderCapability>,
+    queues: Map<string, LlmResponse[]>,
+  ) {
+    this.#kind = kind;
+    this.#capabilities = capabilities;
+    this.#queues = queues;
+  }
+
+  static fromCassette(kind: ProviderKind, cassette: LlmCassette): ReplayProvider {
+    const queues = new Map<string, LlmResponse[]>();
+    for (const entry of cassette.entries) {
+      let q = queues.get(entry.request_digest);
+      if (q === undefined) {
+        q = [];
+        queues.set(entry.request_digest, q);
+      }
+      q.push(structuredClone(entry.response));
+    }
+    return new ReplayProvider(kind, new Set(cassette.capabilities), queues);
+  }
+
+  name(): string {
+    return "cassette-replay";
+  }
+
+  kind(): ProviderKind {
+    return this.#kind;
+  }
+
+  authMode(): ProviderAuthMode {
+    return "unspecified";
+  }
+
+  capabilities(): ReadonlySet<ProviderCapability> {
+    return new Set(this.#capabilities);
+  }
+
+  capabilitiesFor(_model: string): ReadonlySet<ProviderCapability> {
+    return this.capabilities();
+  }
+
+  minOutputTokens(): number {
+    return 1;
+  }
+
+  async dispatch(request: LlmRequest, signal?: AbortSignal): Promise<LlmResponse> {
+    if (signal?.aborted) {
+      throw LlmClientError.cancelled();
+    }
+    const digest = requestDigest(request);
+    const queue = this.#queues.get(digest);
+    if (queue !== undefined && queue.length > 0) {
+      return structuredClone(queue.shift()!);
+    }
+    throw LlmClientError.internal(`cassette miss for request digest ${digest}`);
+  }
+
+  async dispatchStream(_request: LlmRequest, _signal?: AbortSignal): Promise<ChunkStream> {
+    throw LlmClientError.capabilityUnsupported("streaming");
+  }
+
+  async listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]> {
+    if (signal?.aborted) {
+      throw LlmClientError.cancelled();
+    }
+    return [];
+  }
+}

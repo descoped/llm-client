@@ -1,0 +1,672 @@
+import { randomUUID } from "node:crypto";
+import {
+  EXPOSE_CREDENTIAL,
+  type ProviderAuthMode,
+  type ProviderCredential,
+} from "../credential.js";
+import { classifyGenericStatus, HttpEgress } from "../egress.js";
+import { LlmClientError } from "../error.js";
+import { assertNever } from "../exhaustive.js";
+import type { ProviderKind, ProviderProfile } from "../profile.js";
+import {
+  preflightCheck,
+  resolveClientOptions,
+  type ChunkStream,
+  type ClientOptions,
+  type LlmProvider,
+} from "../provider.js";
+import type { SseEvent } from "../sse.js";
+import {
+  isPlainObject,
+  type ContentBlock,
+  type FinishReason,
+  type JsonObject,
+  type LlmRequest,
+  type LlmResponse,
+  type ModelInfo,
+  type ProviderCapability,
+  type StreamingChunk,
+  type TokenUsage,
+} from "../types.js";
+import {
+  asNonEmptyString,
+  asNonNegInt,
+  asRecord,
+  asString,
+  decodeUtf8Lossy,
+  encodePathSegment,
+  extractSingleSystemText,
+} from "./shared.js";
+
+export const GEMINI_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com";
+
+const DEFAULT_GEMINI_CAPABILITIES: readonly ProviderCapability[] = [
+  "basic_completion",
+  "streaming",
+  "tool_use",
+  "structured_outputs",
+  "multi_turn_reasoning",
+  "prompt_caching",
+];
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export class GeminiProvider implements LlmProvider {
+  readonly #profile: ProviderProfile;
+  readonly #credential: ProviderCredential;
+  readonly #egress: HttpEgress;
+  readonly #capabilities: ReadonlySet<ProviderCapability>;
+
+  constructor(
+    profile: ProviderProfile,
+    credential: ProviderCredential | null | undefined,
+    options: ClientOptions = {},
+  ) {
+    if (profile.kind !== "gemini") {
+      throw LlmClientError.configuration("GeminiProvider requires ProviderKind 'gemini'");
+    }
+    if (credential === null || credential === undefined) {
+      throw LlmClientError.configuration("gemini provider requires a credential");
+    }
+    const exposed = credential[EXPOSE_CREDENTIAL]();
+    switch (exposed.kind) {
+      case "api_key":
+      case "oauth_bearer":
+        break;
+      case "gcp_adc":
+        if (exposed.accessToken === undefined) {
+          throw LlmClientError.configuration("gcp_adc credential requires an access_token");
+        }
+        break;
+      default:
+        assertNever(exposed, "unhandled ExposedCredential");
+    }
+
+    const resolved = resolveClientOptions(options);
+    this.#profile = profile;
+    this.#credential = credential;
+    this.#capabilities =
+      resolved.capabilitiesOverride !== undefined
+        ? new Set(resolved.capabilitiesOverride)
+        : new Set(DEFAULT_GEMINI_CAPABILITIES);
+    this.#egress = new HttpEgress(resolved);
+  }
+
+  name(): string {
+    return this.#profile.id;
+  }
+
+  kind(): ProviderKind {
+    return "gemini";
+  }
+
+  authMode(): ProviderAuthMode {
+    return this.#credential.authMode();
+  }
+
+  capabilities(): ReadonlySet<ProviderCapability> {
+    return new Set(this.#capabilities);
+  }
+
+  capabilitiesFor(_model: string): ReadonlySet<ProviderCapability> {
+    return this.capabilities();
+  }
+
+  minOutputTokens(): number {
+    return 1;
+  }
+
+  async dispatch(request: LlmRequest, signal?: AbortSignal): Promise<LlmResponse> {
+    preflightCheck(this, request, false, signal);
+    const body = JSON.stringify(buildGeminiBody(request));
+    const url = this.#endpointUrl(request.model, false);
+
+    const resp = await this.#egress.sendUnaryWithRetry(signal, () => ({
+      url,
+      method: "POST",
+      headers: this.#buildHeaders(false),
+      body,
+    }));
+
+    if (resp.status < 200 || resp.status >= 300) {
+      throw classifyGeminiError(
+        resp.status,
+        resp.headers,
+        resp.body,
+        request.model,
+        this.#egress.options.maxRetryAfterMs,
+      );
+    }
+
+    let val: unknown;
+    try {
+      val = JSON.parse(decodeUtf8Lossy(resp.body));
+    } catch (err) {
+      throw LlmClientError.parse(
+        `invalid Gemini JSON: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    return parseGeminiBody(val, request.model);
+  }
+
+  async dispatchStream(request: LlmRequest, signal?: AbortSignal): Promise<ChunkStream> {
+    preflightCheck(this, request, true, signal);
+    const body = JSON.stringify(buildGeminiBody(request));
+    const url = this.#endpointUrl(request.model, true);
+
+    const handle = await this.#egress.sendStreamWithRetry(signal, () => ({
+      url,
+      method: "POST",
+      headers: this.#buildHeaders(true),
+      body,
+    }));
+
+    const status = handle.response.status;
+    if (status < 200 || status >= 300) {
+      const rawBody = await this.#egress.readErrorBody(handle, signal);
+      throw classifyGeminiError(
+        status,
+        handle.response.headers,
+        rawBody,
+        request.model,
+        this.#egress.options.maxRetryAfterMs,
+      );
+    }
+
+    const initial: StreamingChunk[] = [{ kind: "model_id", model: request.model }];
+    return this.#egress.createSseStream(handle, initial, signal, translateGeminiSse);
+  }
+
+  async listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]> {
+    if (signal?.aborted) {
+      throw LlmClientError.cancelled();
+    }
+    return [];
+  }
+
+  #endpointUrl(model: string, stream: boolean): string {
+    const action = stream ? "streamGenerateContent?alt=sse" : "generateContent";
+    const encodedModel = encodePathSegment(model);
+    const exposed = this.#credential[EXPOSE_CREDENTIAL]();
+    if (exposed.kind === "gcp_adc") {
+      const defaultVertex = `https://${exposed.location}-aiplatform.googleapis.com`;
+      const base = this.#profile.baseUrl ?? defaultVertex;
+      return `${base}/v1/projects/${exposed.project}/locations/${exposed.location}/publishers/google/models/${encodedModel}:${action}`;
+    }
+    const base = this.#profile.baseUrl ?? GEMINI_DEFAULT_BASE_URL;
+    return `${base}/v1beta/models/${encodedModel}:${action}`;
+  }
+
+  #buildHeaders(stream: boolean): Record<string, string> {
+    const headers: Record<string, string> = {
+      "content-type": "application/json",
+    };
+    const exposed = this.#credential[EXPOSE_CREDENTIAL]();
+    switch (exposed.kind) {
+      case "api_key":
+        headers["x-goog-api-key"] = exposed.key;
+        break;
+      case "oauth_bearer":
+        headers["authorization"] = `Bearer ${exposed.token}`;
+        break;
+      case "gcp_adc":
+        if (exposed.accessToken === undefined) {
+          throw LlmClientError.configuration("gcp_adc credential requires an access_token");
+        }
+        headers["authorization"] = `Bearer ${exposed.accessToken}`;
+        break;
+      default:
+        assertNever(exposed, "unhandled ExposedCredential");
+    }
+    if (stream) {
+      headers["accept"] = "text/event-stream";
+    }
+    return headers;
+  }
+}
+
+function isMintedGeminiId(id: string): boolean {
+  const firstColon = id.indexOf(":");
+  if (firstColon === -1 || id.slice(0, firstColon) !== "gemini") {
+    return false;
+  }
+  const secondColon = id.indexOf(":", firstColon + 1);
+  if (secondColon === -1) {
+    return false;
+  }
+  const name = id.slice(firstColon + 1, secondColon);
+  const rest = id.slice(secondColon + 1);
+  return name.length > 0 && UUID_RE.test(rest);
+}
+
+function outboundCallId(id: string): string | undefined {
+  if (id.length === 0 || isMintedGeminiId(id)) {
+    return undefined;
+  }
+  return id;
+}
+
+function buildGeminiBody(request: LlmRequest): Record<string, unknown> {
+  const systemText = extractSingleSystemText(request.messages);
+
+  const idToName = new Map<string, string>();
+  for (const msg of request.messages) {
+    for (const block of msg.content) {
+      if (block.kind === "tool_use") {
+        idToName.set(block.id, block.name);
+      }
+    }
+  }
+
+  const contents: unknown[] = [];
+  for (const msg of request.messages) {
+    if (msg.role === "system") {
+      continue;
+    }
+    let role: "user" | "model";
+    switch (msg.role) {
+      case "user":
+        role = "user";
+        break;
+      case "assistant":
+        role = "model";
+        break;
+      default:
+        assertNever(msg.role, "unhandled non-system Role");
+    }
+
+    const parts: unknown[] = [];
+    for (const block of msg.content) {
+      switch (block.kind) {
+        case "text":
+          parts.push({ text: block.text });
+          break;
+        case "thinking": {
+          const p: Record<string, unknown> = { thought: true, text: block.text };
+          if (block.signature !== undefined && block.signature.length > 0) {
+            p["thoughtSignature"] = block.signature;
+          }
+          parts.push(p);
+          break;
+        }
+        case "tool_use": {
+          const fc: Record<string, unknown> = {};
+          const realId = outboundCallId(block.id);
+          if (realId !== undefined) {
+            fc["id"] = realId;
+          }
+          fc["name"] = block.name;
+          fc["args"] = block.input;
+          const p: Record<string, unknown> = { functionCall: fc };
+          if (block.signature !== undefined && block.signature.length > 0) {
+            p["thoughtSignature"] = block.signature;
+          }
+          parts.push(p);
+          break;
+        }
+        case "tool_result": {
+          const name = idToName.get(block.tool_use_id);
+          if (name === undefined) {
+            throw LlmClientError.internal(
+              `unknown tool_use_id '${block.tool_use_id}' in tool_result`,
+            );
+          }
+          const fr: Record<string, unknown> = {};
+          const realId = outboundCallId(block.tool_use_id);
+          if (realId !== undefined) {
+            fr["id"] = realId;
+          }
+          fr["name"] = name;
+          fr["response"] = block.is_error
+            ? { name, error: block.output }
+            : { name, content: block.output };
+          parts.push({ functionResponse: fr });
+          break;
+        }
+        case "redacted_thinking":
+          break;
+        default:
+          assertNever(block, "unhandled ContentBlock");
+      }
+    }
+    contents.push({ role, parts });
+  }
+
+  const genCfg: Record<string, unknown> = {
+    maxOutputTokens: request.max_tokens,
+  };
+  if (request.sampling.temperature !== undefined) {
+    genCfg["temperature"] = request.sampling.temperature;
+  }
+  if (request.sampling.top_p !== undefined) {
+    genCfg["topP"] = request.sampling.top_p;
+  }
+  if (request.sampling.top_k !== undefined) {
+    genCfg["topK"] = request.sampling.top_k;
+  }
+  if (request.reasoning !== undefined) {
+    switch (request.reasoning) {
+      case "none":
+        genCfg["thinkingConfig"] = { includeThoughts: false, thinkingLevel: "NONE" };
+        break;
+      case "minimal":
+        genCfg["thinkingConfig"] = { includeThoughts: true, thinkingLevel: "MINIMAL" };
+        break;
+      case "low":
+        genCfg["thinkingConfig"] = { includeThoughts: true, thinkingLevel: "LOW" };
+        break;
+      case "medium":
+        genCfg["thinkingConfig"] = { includeThoughts: true, thinkingLevel: "MEDIUM" };
+        break;
+      case "high":
+        genCfg["thinkingConfig"] = { includeThoughts: true, thinkingLevel: "HIGH" };
+        break;
+      default:
+        assertNever(request.reasoning, "unhandled ReasoningEffort");
+    }
+  }
+
+  switch (request.response_format.kind) {
+    case "auto":
+      break;
+    case "json_schema":
+      genCfg["responseMimeType"] = "application/json";
+      genCfg["responseJsonSchema"] = request.response_format.schema;
+      break;
+    default:
+      assertNever(request.response_format, "unhandled ResponseFormat");
+  }
+
+  const body: Record<string, unknown> = {
+    contents,
+    generationConfig: genCfg,
+  };
+  if (systemText !== undefined) {
+    body["systemInstruction"] = { parts: [{ text: systemText }] };
+  }
+  if (request.tools.length > 0) {
+    body["tools"] = [
+      {
+        functionDeclarations: request.tools.map((t) => ({
+          name: t.name,
+          description: t.description,
+          parameters: t.input_schema,
+        })),
+      },
+    ];
+  }
+  if (request.tool_choice !== undefined) {
+    const tc = request.tool_choice;
+    let cfg: Record<string, unknown>;
+    switch (tc.kind) {
+      case "auto":
+        cfg = { mode: "AUTO" };
+        break;
+      case "none":
+        cfg = { mode: "NONE" };
+        break;
+      case "required":
+        cfg = { mode: "ANY" };
+        break;
+      case "tool":
+        cfg = { mode: "ANY", allowedFunctionNames: [tc.name] };
+        break;
+      default:
+        assertNever(tc, "unhandled ToolChoice");
+    }
+    body["toolConfig"] = { functionCallingConfig: cfg };
+  }
+
+  return body;
+}
+
+function mapGeminiFinishReason(raw: string | undefined): FinishReason {
+  switch (raw) {
+    case undefined:
+    case "STOP":
+      return { kind: "end_turn" };
+    case "MAX_TOKENS":
+      return { kind: "max_tokens" };
+    case "SAFETY":
+      return { kind: "filtered", reason: { kind: "safety" } };
+    case "RECITATION":
+      return { kind: "filtered", reason: { kind: "recitation" } };
+    case "BLOCKLIST":
+      return { kind: "filtered", reason: { kind: "blocklist" } };
+    case "PROHIBITED_CONTENT":
+      return { kind: "filtered", reason: { kind: "prohibited_content" } };
+    case "SPII":
+      return { kind: "filtered", reason: { kind: "sensitive_pii" } };
+    case "MALFORMED_FUNCTION_CALL":
+      return { kind: "filtered", reason: { kind: "malformed_tool_call" } };
+    default:
+      return { kind: "filtered", reason: { kind: "other", reason: raw } };
+  }
+}
+
+function parseGeminiUsage(usageVal: unknown): TokenUsage {
+  const u = asRecord(usageVal);
+  if (u === undefined) {
+    return { input_tokens: 0, output_tokens: 0, cached_tokens: 0 };
+  }
+  const input_tokens = asNonNegInt(u["promptTokenCount"]) ?? 0;
+  const cand = asNonNegInt(u["candidatesTokenCount"]) ?? 0;
+  const thoughts = asNonNegInt(u["thoughtsTokenCount"]) ?? 0;
+  const cached_tokens = asNonNegInt(u["cachedContentTokenCount"]) ?? 0;
+  return {
+    input_tokens,
+    output_tokens: cand + thoughts,
+    cached_tokens,
+  };
+}
+
+function parseGeminiBody(val: unknown, fallbackModel: string): LlmResponse {
+  const root = asRecord(val);
+  if (root === undefined) {
+    throw LlmClientError.parse("Gemini response body must be a JSON object");
+  }
+
+  const modelId = asNonEmptyString(root["modelVersion"]) ?? fallbackModel;
+  const usage = parseGeminiUsage(root["usageMetadata"]);
+
+  const candidates = root["candidates"];
+  const cand = Array.isArray(candidates) ? asRecord(candidates[0]) : undefined;
+  if (cand === undefined) {
+    const blockReason = asString(asRecord(root["promptFeedback"])?.["blockReason"]);
+    const finishReason: FinishReason =
+      blockReason !== undefined ? mapGeminiFinishReason(blockReason) : { kind: "end_turn" };
+    return {
+      content: [],
+      finish_reason: finishReason,
+      usage,
+      model_id: modelId,
+    };
+  }
+
+  const content: ContentBlock[] = [];
+  let sawToolCall = false;
+
+  const parts = asRecord(cand["content"])?.["parts"];
+  if (Array.isArray(parts)) {
+    for (const rawPart of parts) {
+      const p = asRecord(rawPart);
+      if (p === undefined) {
+        continue;
+      }
+      const sig = asNonEmptyString(p["thoughtSignature"]);
+      if (p["thought"] === true) {
+        const text = asString(p["text"]) ?? "";
+        if (text.length > 0 || sig !== undefined) {
+          content.push({
+            kind: "thinking",
+            text,
+            ...(sig !== undefined ? { signature: sig } : {}),
+          });
+        }
+      } else {
+        const fc = asRecord(p["functionCall"]);
+        if (fc !== undefined) {
+          sawToolCall = true;
+          const name = asString(fc["name"]) ?? "";
+          const id = asNonEmptyString(fc["id"]) ?? `gemini:${name}:${randomUUID()}`;
+          const rawArgs = fc["args"];
+          let input: JsonObject;
+          if (rawArgs === undefined || rawArgs === null) {
+            input = {};
+          } else if (isPlainObject(rawArgs)) {
+            input = rawArgs as JsonObject;
+          } else {
+            throw LlmClientError.parse("Gemini functionCall.args must be a JSON object");
+          }
+          content.push({
+            kind: "tool_use",
+            id,
+            name,
+            input,
+            ...(sig !== undefined ? { signature: sig } : {}),
+          });
+        } else {
+          const text = asNonEmptyString(p["text"]);
+          if (text !== undefined) {
+            content.push({ kind: "text", text });
+          }
+        }
+      }
+    }
+  }
+
+  let finishReason = mapGeminiFinishReason(asString(cand["finishReason"]));
+  if (sawToolCall && finishReason.kind === "end_turn") {
+    finishReason = { kind: "tool_use" };
+  }
+
+  return {
+    content,
+    finish_reason: finishReason,
+    usage,
+    model_id: modelId,
+  };
+}
+
+function translateGeminiSse(ev: SseEvent): StreamingChunk[] {
+  const data = ev.data.trim();
+  if (data.length === 0) {
+    return [];
+  }
+  let val: unknown;
+  try {
+    val = JSON.parse(data);
+  } catch (err) {
+    throw LlmClientError.parse(
+      `invalid Gemini SSE JSON: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  const root = asRecord(val);
+  if (root === undefined) {
+    return [];
+  }
+
+  const chunks: StreamingChunk[] = [];
+  const mv = asNonEmptyString(root["modelVersion"]);
+  if (mv !== undefined) {
+    chunks.push({ kind: "model_id", model: mv });
+  }
+
+  let finishReason: FinishReason | undefined;
+  const candidates = root["candidates"];
+  const cand = Array.isArray(candidates) ? asRecord(candidates[0]) : undefined;
+  if (cand !== undefined) {
+    const parts = asRecord(cand["content"])?.["parts"];
+    if (Array.isArray(parts)) {
+      for (const rawPart of parts) {
+        const p = asRecord(rawPart);
+        if (p === undefined) {
+          continue;
+        }
+        const sig = asNonEmptyString(p["thoughtSignature"]);
+        if (p["thought"] === true) {
+          const text = asNonEmptyString(p["text"]);
+          if (text !== undefined) {
+            chunks.push({ kind: "thinking_delta", text });
+          }
+          if (sig !== undefined) {
+            chunks.push({ kind: "thinking_signature", signature: sig });
+          }
+        } else {
+          const fc = asRecord(p["functionCall"]);
+          if (fc !== undefined) {
+            const name = asString(fc["name"]) ?? "";
+            const id = asNonEmptyString(fc["id"]) ?? `gemini:${name}:${randomUUID()}`;
+            const rawArgs = fc["args"];
+            const argsStr =
+              rawArgs === undefined || rawArgs === null ? "{}" : JSON.stringify(rawArgs);
+            chunks.push({ kind: "tool_use_start", id, name });
+            chunks.push({ kind: "tool_use_delta", partial_args: argsStr });
+            if (sig !== undefined) {
+              chunks.push({ kind: "tool_use_signature", signature: sig });
+            }
+            chunks.push({ kind: "tool_use_stop" });
+          } else {
+            const text = asNonEmptyString(p["text"]);
+            if (text !== undefined) {
+              chunks.push({ kind: "text_delta", text });
+            }
+          }
+        }
+      }
+    }
+    const fr = asString(cand["finishReason"]);
+    if (fr !== undefined) {
+      finishReason = mapGeminiFinishReason(fr);
+    }
+  }
+
+  const usage =
+    root["usageMetadata"] !== undefined && root["usageMetadata"] !== null
+      ? parseGeminiUsage(root["usageMetadata"])
+      : undefined;
+
+  if (finishReason !== undefined || usage !== undefined) {
+    chunks.push({
+      kind: "message_delta",
+      ...(finishReason !== undefined ? { finish_reason: finishReason } : {}),
+      ...(usage !== undefined ? { usage } : {}),
+    });
+  }
+
+  return chunks;
+}
+
+function classifyGeminiError(
+  status: number,
+  headers: Headers,
+  rawBody: Uint8Array,
+  model: string,
+  maxRetryAfterMs: number,
+): LlmClientError {
+  const raw = decodeUtf8Lossy(rawBody);
+  let val: unknown;
+  try {
+    val = JSON.parse(raw);
+  } catch {
+    val = undefined;
+  }
+  const err = asRecord(asRecord(val)?.["error"]);
+  if (err !== undefined) {
+    const errStatus = asString(err["status"]) ?? "";
+    const msg = asString(err["message"]) ?? raw;
+    const lower = msg.toLowerCase();
+    if (
+      status === 400 &&
+      errStatus === "INVALID_ARGUMENT" &&
+      lower.includes("input token count") &&
+      lower.includes("exceeds the maximum number of tokens")
+    ) {
+      return LlmClientError.contextExceeded(model);
+    }
+    const codeNum = asNonNegInt(err["code"]);
+    const codeStr = codeNum !== undefined ? `${codeNum}: ${msg}` : msg;
+    return classifyGenericStatus(status, headers, codeStr, maxRetryAfterMs);
+  }
+  return classifyGenericStatus(status, headers, raw, maxRetryAfterMs);
+}
