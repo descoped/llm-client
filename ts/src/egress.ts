@@ -1,0 +1,867 @@
+import http from "node:http";
+import https from "node:https";
+import { Readable } from "node:stream";
+import { LlmClientError, type UpstreamTimeoutPhase } from "./error.js";
+import type { ChunkStream, ResolvedClientOptions } from "./provider.js";
+import { SseParser, SseParserError, type SseEvent } from "./sse.js";
+import type { StreamingChunk } from "./types.js";
+
+export const MAX_ERROR_BODY_BYTES = 1_048_576;
+
+const CANCEL_SENTINEL = Symbol("cancel");
+const TIMEOUT_SENTINEL = Symbol("timeout");
+
+/** Deterministic exponential backoff curve: `min(base * 2^attempt, ceiling)` (`spec/v0.1.md` §6.2). */
+export function exponentialBackoff(attempt: number, baseMs: number, ceilingMs: number): number {
+  const shift = Math.min(Math.max(0, Math.trunc(attempt)), 50);
+  const factor = 1n << BigInt(shift);
+  const scaled = BigInt(Math.max(0, Math.trunc(baseMs))) * factor;
+  const ceil = BigInt(Math.max(0, Math.trunc(ceilingMs)));
+  return Number(scaled < ceil ? scaled : ceil);
+}
+
+const MONTHS: Readonly<Record<string, number>> = {
+  Jan: 0,
+  Feb: 1,
+  Mar: 2,
+  Apr: 3,
+  May: 4,
+  Jun: 5,
+  Jul: 6,
+  Aug: 7,
+  Sep: 8,
+  Oct: 9,
+  Nov: 10,
+  Dec: 11,
+};
+
+// RFC 9110 §5.6.7 HTTP-date formats: IMF-fixdate, obsolete RFC 850, and ANSI C asctime().
+const IMF_FIXDATE_RE =
+  /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/;
+const RFC850_DATE_RE =
+  /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/;
+const ASCTIME_DATE_RE =
+  /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ([ \d]\d) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/;
+
+function buildValidatedUtcMs(
+  year: number,
+  monthIdx: number,
+  day: number,
+  hour: number,
+  minute: number,
+  second: number,
+): number | null {
+  if (hour > 23 || minute > 59 || second > 60 || day < 1 || day > 31) {
+    return null;
+  }
+  const clampedSecond = second === 60 ? 59 : second;
+  const ms = Date.UTC(year, monthIdx, day, hour, minute, clampedSecond);
+  if (!Number.isFinite(ms)) {
+    return null;
+  }
+  const check = new Date(ms);
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== monthIdx ||
+    check.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return ms;
+}
+
+function parseHttpDateMs(trimmed: string): number | null {
+  let m = IMF_FIXDATE_RE.exec(trimmed);
+  if (m !== null) {
+    const day = Number(m[2]);
+    const monthIdx = MONTHS[m[3]!];
+    const year = Number(m[4]);
+    const hour = Number(m[5]);
+    const minute = Number(m[6]);
+    const second = Number(m[7]);
+    if (monthIdx === undefined) {
+      return null;
+    }
+    return buildValidatedUtcMs(year, monthIdx, day, hour, minute, second);
+  }
+
+  m = RFC850_DATE_RE.exec(trimmed);
+  if (m !== null) {
+    const day = Number(m[2]);
+    const monthIdx = MONTHS[m[3]!];
+    const yy = Number(m[4]);
+    const year = yy >= 70 ? 1900 + yy : 2000 + yy;
+    const hour = Number(m[5]);
+    const minute = Number(m[6]);
+    const second = Number(m[7]);
+    if (monthIdx === undefined) {
+      return null;
+    }
+    return buildValidatedUtcMs(year, monthIdx, day, hour, minute, second);
+  }
+
+  m = ASCTIME_DATE_RE.exec(trimmed);
+  if (m !== null) {
+    const monthIdx = MONTHS[m[2]!];
+    const day = Number(m[3]!.trim());
+    const hour = Number(m[4]);
+    const minute = Number(m[5]);
+    const second = Number(m[6]);
+    const year = Number(m[7]);
+    if (monthIdx === undefined) {
+      return null;
+    }
+    return buildValidatedUtcMs(year, monthIdx, day, hour, minute, second);
+  }
+
+  return null;
+}
+
+/**
+ * Parses `Retry-After` as trimmed unsigned integer delta-seconds or RFC 9110 HTTP-date,
+ * capping at `maxRetryAfterMs`. Past HTTP-dates return `0`.
+ */
+export function parseRetryAfter(
+  headerValue: string,
+  nowEpochMs: number,
+  maxRetryAfterMs: number,
+): number | null {
+  const trimmed = headerValue.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+  if (/^[0-9]+$/.test(trimmed)) {
+    const secs = BigInt(trimmed);
+    const delayMs = secs * 1000n;
+    const cap = BigInt(Math.max(0, Math.trunc(maxRetryAfterMs)));
+    return Number(delayMs < cap ? delayMs : cap);
+  }
+  const targetMs = parseHttpDateMs(trimmed);
+  if (targetMs !== null) {
+    const delta = Math.max(0, targetMs - nowEpochMs);
+    return Math.min(delta, maxRetryAfterMs);
+  }
+  return null;
+}
+
+function isAsciiHeaderValue(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if ((code < 0x20 && code !== 0x09) || code > 0x7e) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Extracts only the 6-item safe diagnostic header allowlist (`spec/v0.1.md` §6.3). */
+export function captureSafeHeaders(
+  headers: Headers | Readonly<Record<string, string>>,
+): Record<string, string> {
+  const pairs: Array<[string, string]> = [];
+  if (headers instanceof Headers) {
+    headers.forEach((value, name) => {
+      pairs.push([name, value]);
+    });
+  } else {
+    for (const [name, value] of Object.entries(headers)) {
+      pairs.push([name, value]);
+    }
+  }
+
+  const safe: Record<string, string> = {};
+  const entries: Array<[string, string]> = [];
+  for (const [name, value] of pairs) {
+    const lower = name.toLowerCase();
+    const allowed =
+      lower === "retry-after" ||
+      lower === "request-id" ||
+      lower === "anthropic-request-id" ||
+      lower === "x-request-id" ||
+      lower.startsWith("x-ratelimit") ||
+      lower.startsWith("anthropic-ratelimit");
+    if (allowed) {
+      entries.push([lower, isAsciiHeaderValue(value) ? value : "<non-ascii>"]);
+    }
+  }
+  entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  for (const [k, v] of entries) {
+    safe[k] = v;
+  }
+  return safe;
+}
+
+function sleepCancellable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(LlmClientError.cancelled());
+  }
+  if (ms <= 0) {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(LlmClientError.cancelled());
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function concatUint8Arrays(chunks: readonly Uint8Array[], totalLength: number): Uint8Array {
+  if (chunks.length === 0) {
+    return new Uint8Array(0);
+  }
+  if (chunks.length === 1) {
+    return chunks[0]!;
+  }
+  const out = new Uint8Array(totalLength);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return out;
+}
+
+export interface OutboundRequest {
+  readonly url: string;
+  readonly method: string;
+  readonly headers: Record<string, string>;
+  readonly body: string;
+}
+
+export interface UnaryResponse {
+  readonly status: number;
+  readonly headers: Headers;
+  readonly body: Uint8Array;
+}
+
+export interface StreamResponseHandle {
+  readonly response: Response;
+  readonly controller: AbortController;
+}
+
+interface NodeHttpTransportResult {
+  readonly response: Response;
+  readonly controller: AbortController;
+}
+
+function sendNodeHttpRequest(
+  req: OutboundRequest,
+  connectTimeoutMs: number,
+  stepTimeoutMs: number,
+  timeoutPhase: UpstreamTimeoutPhase,
+  signal: AbortSignal | undefined,
+): Promise<NodeHttpTransportResult> {
+  return new Promise<NodeHttpTransportResult>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(LlmClientError.cancelled());
+      return;
+    }
+
+    const parsedUrl = new URL(req.url);
+    const isHttps = parsedUrl.protocol === "https:";
+    const transport = isHttps ? https : http;
+    const bodyBuf = Buffer.from(req.body, "utf8");
+    const headers: Record<string, string> = {
+      ...req.headers,
+      "content-length": String(bodyBuf.byteLength),
+    };
+
+    const controller = new AbortController();
+    let settled = false;
+    let timedOut = false;
+    let connectTimer: ReturnType<typeof setTimeout> | undefined;
+    let stepTimer: ReturnType<typeof setTimeout> | undefined;
+    let activeRes: http.IncomingMessage | undefined;
+
+    const clearTimers = (): void => {
+      if (connectTimer !== undefined) {
+        clearTimeout(connectTimer);
+        connectTimer = undefined;
+      }
+      if (stepTimer !== undefined) {
+        clearTimeout(stepTimer);
+        stepTimer = undefined;
+      }
+    };
+
+    const cleanupPreResponse = (): void => {
+      clearTimers();
+      signal?.removeEventListener("abort", onExternalAbort);
+    };
+
+    const clientReq = transport.request(parsedUrl, {
+      method: req.method,
+      headers,
+    });
+
+    const onExternalAbort = (): void => {
+      controller.abort(CANCEL_SENTINEL);
+      clientReq.destroy(new Error("cancelled"));
+      activeRes?.destroy();
+    };
+    signal?.addEventListener("abort", onExternalAbort, { once: true });
+
+    controller.signal.addEventListener(
+      "abort",
+      () => {
+        clientReq.destroy();
+        activeRes?.destroy();
+      },
+      { once: true },
+    );
+
+    const triggerTimeout = (): void => {
+      timedOut = true;
+      controller.abort(TIMEOUT_SENTINEL);
+      clientReq.destroy(new Error("timeout"));
+    };
+
+    stepTimer = setTimeout(triggerTimeout, stepTimeoutMs);
+
+    clientReq.on("socket", (socket) => {
+      if (settled) {
+        return;
+      }
+      if (socket.connecting) {
+        const clearConnectTimer = (): void => {
+          if (connectTimer !== undefined) {
+            clearTimeout(connectTimer);
+            connectTimer = undefined;
+          }
+        };
+        connectTimer = setTimeout(triggerTimeout, connectTimeoutMs);
+        if (isHttps) {
+          socket.once("secureConnect", clearConnectTimer);
+        } else {
+          socket.once("connect", clearConnectTimer);
+        }
+        socket.once("close", clearConnectTimer);
+        socket.once("error", clearConnectTimer);
+      }
+    });
+
+    clientReq.on("error", (err) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanupPreResponse();
+      if (signal?.aborted) {
+        reject(LlmClientError.cancelled());
+        return;
+      }
+      if (timedOut) {
+        reject(LlmClientError.upstreamTimeout(timeoutPhase));
+        return;
+      }
+      reject(LlmClientError.http(err instanceof Error ? err.message : String(err)));
+    });
+
+    clientReq.on("response", (res) => {
+      if (settled) {
+        res.resume();
+        return;
+      }
+      settled = true;
+      activeRes = res;
+      cleanupPreResponse();
+
+      if (signal?.aborted) {
+        res.destroy();
+        reject(LlmClientError.cancelled());
+        return;
+      }
+
+      const webHeaders = new Headers();
+      for (const [k, v] of Object.entries(res.headers)) {
+        if (v === undefined) {
+          continue;
+        }
+        if (Array.isArray(v)) {
+          for (const item of v) {
+            webHeaders.append(k, item);
+          }
+        } else {
+          webHeaders.set(k, v);
+        }
+      }
+
+      const status = res.statusCode ?? 500;
+      const webBody =
+        status === 204 || status === 304
+          ? null
+          : (Readable.toWeb(res) as ReadableStream<Uint8Array>);
+      const response = new Response(webBody, { status, headers: webHeaders });
+      resolve({ response, controller });
+    });
+
+    clientReq.end(bodyBuf);
+  });
+}
+
+export class HttpEgress {
+  readonly #options: ResolvedClientOptions;
+
+  constructor(options: ResolvedClientOptions) {
+    this.#options = options;
+  }
+
+  get options(): ResolvedClientOptions {
+    return this.#options;
+  }
+
+  /**
+   * Executes a unary request with `429`-only `RateLimitRetry`, total `unaryDeadlineMs`,
+   * and biased cancellation.
+   */
+  async sendUnaryWithRetry(
+    signal: AbortSignal | undefined,
+    buildRequest: () => OutboundRequest,
+  ): Promise<UnaryResponse> {
+    const deadlineMs = Date.now() + this.#options.unaryDeadlineMs;
+    const { response, controller } = await this.#retry429(
+      signal,
+      deadlineMs,
+      "request_deadline",
+      buildRequest,
+    );
+
+    if (signal?.aborted) {
+      controller.abort(CANCEL_SENTINEL);
+      await response.body?.cancel().catch(() => {});
+      throw LlmClientError.cancelled();
+    }
+
+    const remaining = deadlineMs - Date.now();
+    if (remaining <= 0) {
+      controller.abort(TIMEOUT_SENTINEL);
+      await response.body?.cancel().catch(() => {});
+      throw LlmClientError.upstreamTimeout("request_deadline");
+    }
+
+    const body = await this.#readBodyBounded(
+      response,
+      controller,
+      signal,
+      remaining,
+      "request_deadline",
+      Number.POSITIVE_INFINITY,
+    );
+
+    return {
+      status: response.status,
+      headers: response.headers,
+      body,
+    };
+  }
+
+  /**
+   * Executes a streaming request with `429`-only `RateLimitRetry`, `awaitingResponseMs`
+   * header timeout, and biased cancellation.
+   */
+  async sendStreamWithRetry(
+    signal: AbortSignal | undefined,
+    buildRequest: () => OutboundRequest,
+  ): Promise<StreamResponseHandle> {
+    return this.#retry429(signal, undefined, "awaiting_response", buildRequest);
+  }
+
+  /**
+   * Reads a non-2xx streaming error body bounded by cancellation, `awaitingResponseMs`,
+   * and `MAX_ERROR_BODY_BYTES`.
+   */
+  async readErrorBody(
+    handle: StreamResponseHandle,
+    signal: AbortSignal | undefined,
+  ): Promise<Uint8Array> {
+    return this.#readBodyBounded(
+      handle.response,
+      handle.controller,
+      signal,
+      this.#options.awaitingResponseMs,
+      "awaiting_response",
+      MAX_ERROR_BODY_BYTES,
+    );
+  }
+
+  /**
+   * Drives an HTTP SSE response stream with raw-byte `streamIdleMs` liveness, biased cancel,
+   * and prompt teardown when the consumer stops iterating.
+   */
+  createSseStream(
+    handle: StreamResponseHandle,
+    initialChunks: readonly StreamingChunk[],
+    signal: AbortSignal | undefined,
+    translate: (event: SseEvent) => readonly StreamingChunk[],
+  ): ChunkStream {
+    const idleMs = this.#options.streamIdleMs;
+    const { response, controller } = handle;
+
+    async function* generate(): AsyncGenerator<StreamingChunk, void, void> {
+      if (signal?.aborted) {
+        controller.abort(CANCEL_SENTINEL);
+        await response.body?.cancel().catch(() => {});
+        throw LlmClientError.cancelled();
+      }
+
+      for (const chunk of initialChunks) {
+        if (signal?.aborted) {
+          controller.abort(CANCEL_SENTINEL);
+          await response.body?.cancel().catch(() => {});
+          throw LlmClientError.cancelled();
+        }
+        yield chunk;
+      }
+
+      const body = response.body;
+      const parser = new SseParser();
+      if (body === null) {
+        const finalEvents = parser.finish();
+        for (const ev of finalEvents) {
+          for (const c of translate(ev)) {
+            yield c;
+          }
+        }
+        return;
+      }
+
+      const reader = body.getReader();
+      let readerDone = false;
+
+      try {
+        while (true) {
+          if (signal?.aborted) {
+            throw LlmClientError.cancelled();
+          }
+
+          const readResult = await readChunkWithIdleAndCancel(reader, controller, idleMs, signal);
+          if (readResult.done) {
+            readerDone = true;
+            break;
+          }
+
+          let events: SseEvent[];
+          try {
+            events = parser.pushBytes(readResult.value);
+          } catch (err) {
+            if (err instanceof SseParserError) {
+              throw err.toLlmClientError();
+            }
+            throw err;
+          }
+
+          for (const ev of events) {
+            for (const c of translate(ev)) {
+              if (signal?.aborted) {
+                throw LlmClientError.cancelled();
+              }
+              yield c;
+            }
+          }
+        }
+
+        let finalEvents: SseEvent[];
+        try {
+          finalEvents = parser.finish();
+        } catch (err) {
+          if (err instanceof SseParserError) {
+            throw err.toLlmClientError();
+          }
+          throw err;
+        }
+
+        for (const ev of finalEvents) {
+          for (const c of translate(ev)) {
+            if (signal?.aborted) {
+              throw LlmClientError.cancelled();
+            }
+            yield c;
+          }
+        }
+      } finally {
+        if (!readerDone) {
+          controller.abort(CANCEL_SENTINEL);
+          await reader.cancel().catch(() => {});
+        }
+        reader.releaseLock();
+      }
+    }
+
+    return generate();
+  }
+
+  async #retry429(
+    signal: AbortSignal | undefined,
+    overallDeadlineMs: number | undefined,
+    timeoutPhase: UpstreamTimeoutPhase,
+    buildRequest: () => OutboundRequest,
+  ): Promise<StreamResponseHandle> {
+    let attempt = 0;
+    while (true) {
+      if (signal?.aborted) {
+        throw LlmClientError.cancelled();
+      }
+
+      let stepTimeoutMs: number;
+      if (overallDeadlineMs !== undefined) {
+        stepTimeoutMs = overallDeadlineMs - Date.now();
+        if (stepTimeoutMs <= 0) {
+          throw LlmClientError.upstreamTimeout(timeoutPhase);
+        }
+      } else {
+        stepTimeoutMs = this.#options.awaitingResponseMs;
+      }
+
+      const req = buildRequest();
+      const { response, controller } = await sendNodeHttpRequest(
+        req,
+        this.#options.connectTimeoutMs,
+        stepTimeoutMs,
+        timeoutPhase,
+        signal,
+      );
+
+      if (signal?.aborted) {
+        controller.abort(CANCEL_SENTINEL);
+        await response.body?.cancel().catch(() => {});
+        throw LlmClientError.cancelled();
+      }
+
+      if (response.status !== 429 || attempt >= this.#options.maxRateLimitRetries) {
+        return { response, controller };
+      }
+
+      const retryAfterHeader = response.headers.get("retry-after");
+      await response.body?.cancel().catch(() => {});
+
+      const parsedDelay =
+        retryAfterHeader !== null
+          ? parseRetryAfter(retryAfterHeader, Date.now(), this.#options.maxRetryAfterMs)
+          : null;
+      const delayMs =
+        parsedDelay !== null
+          ? parsedDelay
+          : exponentialBackoff(
+              attempt,
+              this.#options.retryBackoffBaseMs,
+              this.#options.retryBackoffCeilingMs,
+            );
+      attempt += 1;
+
+      if (delayMs > 0) {
+        if (overallDeadlineMs !== undefined) {
+          const remaining = overallDeadlineMs - Date.now();
+          if (delayMs >= remaining) {
+            await sleepCancellable(Math.max(0, remaining), signal);
+            throw LlmClientError.upstreamTimeout(timeoutPhase);
+          }
+        }
+        await sleepCancellable(delayMs, signal);
+      }
+    }
+  }
+
+  async #readBodyBounded(
+    response: Response,
+    controller: AbortController,
+    signal: AbortSignal | undefined,
+    timeoutMs: number,
+    timeoutPhase: UpstreamTimeoutPhase,
+    maxBytes: number,
+  ): Promise<Uint8Array> {
+    if (signal?.aborted) {
+      controller.abort(CANCEL_SENTINEL);
+      await response.body?.cancel().catch(() => {});
+      throw LlmClientError.cancelled();
+    }
+
+    const body = response.body;
+    if (body === null) {
+      return new Uint8Array(0);
+    }
+
+    const reader = body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    let readerDone = false;
+    let timedOut = false;
+
+    const onAbort = (): void => {
+      controller.abort(CANCEL_SENTINEL);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    const deadlineMs = Date.now() + timeoutMs;
+
+    try {
+      while (true) {
+        if (signal?.aborted) {
+          throw LlmClientError.cancelled();
+        }
+        const remaining = deadlineMs - Date.now();
+        if (remaining <= 0) {
+          timedOut = true;
+          throw LlmClientError.upstreamTimeout(timeoutPhase);
+        }
+
+        const result = await readChunkWithTimeout(
+          reader,
+          controller,
+          remaining,
+          timeoutPhase,
+          signal,
+        );
+        if (result.done) {
+          readerDone = true;
+          break;
+        }
+
+        const remainingBytes = maxBytes - total;
+        if (remainingBytes <= 0) {
+          break;
+        }
+        const slice =
+          result.value.length > remainingBytes
+            ? result.value.subarray(0, remainingBytes)
+            : result.value;
+        chunks.push(slice);
+        total += slice.length;
+        if (total >= maxBytes) {
+          break;
+        }
+      }
+    } catch (err) {
+      if (err instanceof LlmClientError) {
+        throw err;
+      }
+      if (signal?.aborted) {
+        throw LlmClientError.cancelled();
+      }
+      if (timedOut) {
+        throw LlmClientError.upstreamTimeout(timeoutPhase);
+      }
+      throw LlmClientError.http(err instanceof Error ? err.message : String(err));
+    } finally {
+      signal?.removeEventListener("abort", onAbort);
+      if (!readerDone) {
+        controller.abort(CANCEL_SENTINEL);
+        await reader.cancel().catch(() => {});
+      }
+      reader.releaseLock();
+    }
+
+    return concatUint8Arrays(chunks, total);
+  }
+}
+
+type StreamReadResult = Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>["read"]>>;
+
+async function readChunkWithTimeout(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  controller: AbortController,
+  timeoutMs: number,
+  timeoutPhase: UpstreamTimeoutPhase,
+  signal: AbortSignal | undefined,
+): Promise<StreamReadResult> {
+  if (signal?.aborted) {
+    throw LlmClientError.cancelled();
+  }
+
+  let settled = false;
+  let timedOut = false;
+
+  return new Promise<StreamReadResult>((resolve, reject) => {
+    const cleanup = (): void => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    };
+
+    const onAbort = (): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      controller.abort(CANCEL_SENTINEL);
+      reject(LlmClientError.cancelled());
+    };
+
+    const timer = setTimeout(() => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      timedOut = true;
+      cleanup();
+      controller.abort(TIMEOUT_SENTINEL);
+      reject(LlmClientError.upstreamTimeout(timeoutPhase));
+    }, timeoutMs);
+
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    const readPromise = reader.read();
+    readPromise.then(
+      (res) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cleanup();
+        if (signal?.aborted) {
+          reject(LlmClientError.cancelled());
+        } else {
+          resolve(res);
+        }
+      },
+      (err: unknown) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cleanup();
+        if (signal?.aborted) {
+          reject(LlmClientError.cancelled());
+        } else if (timedOut) {
+          reject(LlmClientError.upstreamTimeout(timeoutPhase));
+        } else {
+          reject(LlmClientError.http(err instanceof Error ? err.message : String(err)));
+        }
+      },
+    );
+  });
+}
+
+function readChunkWithIdleAndCancel(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  controller: AbortController,
+  idleMs: number,
+  signal: AbortSignal | undefined,
+): Promise<StreamReadResult> {
+  return readChunkWithTimeout(reader, controller, idleMs, "stream_idle", signal);
+}
+
+/** Generic non-2xx HTTP status classification after provider-specific checks. */
+export function classifyGenericStatus(
+  status: number,
+  headers: Headers,
+  message: string,
+  maxRetryAfterMs: number,
+): LlmClientError {
+  if (status === 429) {
+    const retryAfterVal = headers.get("retry-after");
+    const parsedMs =
+      retryAfterVal !== null ? parseRetryAfter(retryAfterVal, Date.now(), maxRetryAfterMs) : null;
+    const retryAfterSeconds = parsedMs !== null ? Math.floor(parsedMs / 1000) : undefined;
+    return LlmClientError.rateLimited(retryAfterSeconds);
+  }
+  if (status >= 500 && status <= 599) {
+    return LlmClientError.transient(status, `${status}: ${message}`);
+  }
+  return LlmClientError.status(status, message);
+}

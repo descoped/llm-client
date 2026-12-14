@@ -119,7 +119,7 @@ class TckServerGuard:
     def __init__(self, root: pathlib.Path) -> None:
         manifest = root / "tck" / "server" / "Cargo.toml"
         build = subprocess.run(
-            ["cargo", "build", "--quiet", "--manifest-path", str(manifest)],
+            ["cargo", "build", "--quiet", "--locked", "--manifest-path", str(manifest)],
             check=False,
         )
         assert build.returncode == 0, "tck/server build failed"
@@ -133,6 +133,7 @@ class TckServerGuard:
                 "cargo",
                 "run",
                 "--quiet",
+                "--locked",
                 "--manifest-path",
                 str(manifest),
                 "--",

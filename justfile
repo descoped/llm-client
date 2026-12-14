@@ -1,7 +1,7 @@
 set shell := ["sh", "-eu", "-c"]
 
 # Run all conformance, TCK server, and implemented language checks.
-check: tck-validate tck-server-fmt tck-server-clippy tck-server-test tck-rust tck-python
+check: tck-validate tck-server-fmt tck-server-clippy tck-server-test tck-rust tck-ts tck-python
 
 # Validate Draft 2020-12 JSON schemas, TCK vectors, wire scenarios, and manifest parity.
 tck-validate:
@@ -33,6 +33,14 @@ tck-rust:
     cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
     cargo test --manifest-path rust/Cargo.toml --locked
     python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --reports tck-report-rust.json
+
+# Typecheck, build, and run 100% TCK conformance on the TypeScript package.
+tck-ts:
+    pnpm --dir ts install --frozen-lockfile
+    pnpm --dir ts run typecheck
+    pnpm --dir ts run build
+    pnpm --dir ts test
+    python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --reports tck-report-ts.json
 
 # Lint, format-check, typecheck, and run 100% TCK conformance on the Python package.
 tck-python:

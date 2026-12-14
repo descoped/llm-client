@@ -1,0 +1,802 @@
+import { randomUUID } from "node:crypto";
+import {
+  EXPOSE_CREDENTIAL,
+  type ProviderAuthMode,
+  type ProviderCredential,
+} from "../credential.js";
+import { classifyGenericStatus, HttpEgress } from "../egress.js";
+import { LlmClientError } from "../error.js";
+import { assertNever } from "../exhaustive.js";
+import type { ProviderKind, ProviderProfile } from "../profile.js";
+import {
+  preflightCheck,
+  resolveClientOptions,
+  type ChunkStream,
+  type ClientOptions,
+  type LlmProvider,
+  type ResolvedClientOptions,
+} from "../provider.js";
+import { isStrictConformant } from "../schema.js";
+import type { SseEvent } from "../sse.js";
+import {
+  isPlainObject,
+  type ContentBlock,
+  type FinishReason,
+  type JsonObject,
+  type LlmRequest,
+  type LlmResponse,
+  type ModelInfo,
+  type ProviderCapability,
+  type StreamingChunk,
+  type TokenUsage,
+  type UpstreamRoute,
+} from "../types.js";
+import {
+  asNonEmptyString,
+  asNonNegInt,
+  asRecord,
+  asString,
+  decodeUtf8Lossy,
+  encodePathSegment,
+  parseOpenAiError,
+} from "./shared.js";
+
+export const OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
+
+type ChatDialect = "generic_compat" | "azure" | "openrouter";
+
+const DEFAULT_CHAT_CAPABILITIES: readonly ProviderCapability[] = [
+  "basic_completion",
+  "streaming",
+  "tool_use",
+  "structured_outputs",
+  "multi_turn_reasoning",
+];
+
+export class OpenAiChatProvider implements LlmProvider {
+  readonly #profile: ProviderProfile;
+  readonly #credential: ProviderCredential | undefined;
+  readonly #authMode: ProviderAuthMode;
+  readonly #dialect: ChatDialect;
+  readonly #egress: HttpEgress;
+  readonly #capabilities: ReadonlySet<ProviderCapability>;
+
+  private constructor(
+    profile: ProviderProfile,
+    credential: ProviderCredential | undefined,
+    authMode: ProviderAuthMode,
+    dialect: ChatDialect,
+    options: ResolvedClientOptions,
+  ) {
+    this.#profile = profile;
+    this.#credential = credential;
+    this.#authMode = authMode;
+    this.#dialect = dialect;
+    this.#capabilities =
+      options.capabilitiesOverride !== undefined
+        ? new Set(options.capabilitiesOverride)
+        : new Set(DEFAULT_CHAT_CAPABILITIES);
+    this.#egress = new HttpEgress(options);
+  }
+
+  static newCompatible(
+    profile: ProviderProfile,
+    credential: ProviderCredential | null | undefined,
+    options: ClientOptions = {},
+  ): OpenAiChatProvider {
+    if (profile.kind !== "openai_compatible") {
+      throw LlmClientError.configuration(
+        "newCompatible requires ProviderKind 'openai_compatible'",
+      );
+    }
+    const dialect: ChatDialect = profile.isAzure() ? "azure" : "generic_compat";
+    if (profile.credentialRef !== undefined && (credential === null || credential === undefined)) {
+      throw LlmClientError.configuration("profile requires a credential");
+    }
+    let authMode: ProviderAuthMode = "unspecified";
+    let cred: ProviderCredential | undefined;
+    if (credential !== null && credential !== undefined) {
+      const exposed = credential[EXPOSE_CREDENTIAL]();
+      if (exposed.kind !== "api_key") {
+        throw LlmClientError.configuration(
+          `openai_compatible requires api_key credential, got ${credential.authMode()}`,
+        );
+      }
+      authMode = credential.authMode();
+      cred = credential;
+    }
+    return new OpenAiChatProvider(
+      profile,
+      cred,
+      authMode,
+      dialect,
+      resolveClientOptions(options),
+    );
+  }
+
+  static newOpenRouter(
+    profile: ProviderProfile,
+    credential: ProviderCredential | null | undefined,
+    options: ClientOptions = {},
+  ): OpenAiChatProvider {
+    if (profile.kind !== "openrouter") {
+      throw LlmClientError.configuration("newOpenRouter requires ProviderKind 'openrouter'");
+    }
+    if (credential === null || credential === undefined) {
+      throw LlmClientError.configuration("openrouter requires an api_key credential");
+    }
+    const exposed = credential[EXPOSE_CREDENTIAL]();
+    if (exposed.kind !== "api_key") {
+      throw LlmClientError.configuration(
+        `openrouter requires api_key credential, got ${credential.authMode()}`,
+      );
+    }
+    return new OpenAiChatProvider(
+      profile,
+      credential,
+      credential.authMode(),
+      "openrouter",
+      resolveClientOptions(options),
+    );
+  }
+
+  name(): string {
+    return this.#profile.id;
+  }
+
+  kind(): ProviderKind {
+    return this.#profile.kind;
+  }
+
+  authMode(): ProviderAuthMode {
+    return this.#authMode;
+  }
+
+  capabilities(): ReadonlySet<ProviderCapability> {
+    return new Set(this.#capabilities);
+  }
+
+  capabilitiesFor(_model: string): ReadonlySet<ProviderCapability> {
+    return this.capabilities();
+  }
+
+  minOutputTokens(): number {
+    return 1;
+  }
+
+  async dispatch(request: LlmRequest, signal?: AbortSignal): Promise<LlmResponse> {
+    preflightCheck(this, request, false, signal);
+    const body = JSON.stringify(
+      buildChatBody(request, false, this.#dialect, this.#egress.options),
+    );
+    const url = this.#endpointUrl();
+
+    const resp = await this.#egress.sendUnaryWithRetry(signal, () => ({
+      url,
+      method: "POST",
+      headers: this.#buildHeaders(false),
+      body,
+    }));
+
+    if (resp.status < 200 || resp.status >= 300) {
+      throw this.#classifyError(resp.status, resp.headers, resp.body, request.model);
+    }
+
+    let val: unknown;
+    try {
+      val = JSON.parse(decodeUtf8Lossy(resp.body));
+    } catch (err) {
+      throw LlmClientError.parse(
+        `invalid Chat Completions JSON: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    return parseChatBody(val, request.model, this.#dialect === "openrouter");
+  }
+
+  async dispatchStream(request: LlmRequest, signal?: AbortSignal): Promise<ChunkStream> {
+    preflightCheck(this, request, true, signal);
+    const body = JSON.stringify(
+      buildChatBody(request, true, this.#dialect, this.#egress.options),
+    );
+    const url = this.#endpointUrl();
+
+    const handle = await this.#egress.sendStreamWithRetry(signal, () => ({
+      url,
+      method: "POST",
+      headers: this.#buildHeaders(true),
+      body,
+    }));
+
+    const status = handle.response.status;
+    if (status < 200 || status >= 300) {
+      const rawBody = await this.#egress.readErrorBody(handle, signal);
+      throw this.#classifyError(status, handle.response.headers, rawBody, request.model);
+    }
+
+    const initial: StreamingChunk[] = [{ kind: "model_id", model: request.model }];
+    const translator = new ChatStreamTranslator(this.#dialect === "openrouter");
+    return this.#egress.createSseStream(handle, initial, signal, (ev) => translator.translate(ev));
+  }
+
+  async listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]> {
+    if (signal?.aborted) {
+      throw LlmClientError.cancelled();
+    }
+    return [];
+  }
+
+  #endpointUrl(): string {
+    switch (this.#dialect) {
+      case "azure": {
+        const base = this.#profile.baseUrl;
+        const deployment = this.#profile.deployment;
+        const apiVersion = this.#profile.apiVersion;
+        if (base === undefined) {
+          throw LlmClientError.configuration("missing Azure base_url");
+        }
+        if (deployment === undefined) {
+          throw LlmClientError.configuration("missing Azure deployment");
+        }
+        if (apiVersion === undefined) {
+          throw LlmClientError.configuration("missing Azure api_version");
+        }
+        const encodedDeployment = encodePathSegment(deployment);
+        const encodedVersion = encodeURIComponent(apiVersion);
+        return `${base}/openai/deployments/${encodedDeployment}/chat/completions?api-version=${encodedVersion}`;
+      }
+      case "generic_compat": {
+        const base = this.#profile.baseUrl;
+        if (base === undefined) {
+          throw LlmClientError.configuration("missing openai_compatible base_url");
+        }
+        return `${base}/v1/chat/completions`;
+      }
+      case "openrouter": {
+        const base = this.#profile.baseUrl ?? OPENROUTER_DEFAULT_BASE_URL;
+        return `${base}/chat/completions`;
+      }
+      default:
+        return assertNever(this.#dialect, "unhandled ChatDialect");
+    }
+  }
+
+  #buildHeaders(stream: boolean): Record<string, string> {
+    const headers: Record<string, string> = {
+      "content-type": "application/json",
+    };
+    if (stream) {
+      headers["accept"] = "text/event-stream";
+    }
+    if (this.#credential !== undefined) {
+      const exposed = this.#credential[EXPOSE_CREDENTIAL]();
+      if (exposed.kind !== "api_key") {
+        throw LlmClientError.configuration("chat completions provider requires api_key credential");
+      }
+      switch (this.#dialect) {
+        case "azure":
+          headers["api-key"] = exposed.key;
+          break;
+        case "generic_compat":
+        case "openrouter":
+          headers["authorization"] = `Bearer ${exposed.key}`;
+          break;
+        default:
+          assertNever(this.#dialect, "unhandled ChatDialect");
+      }
+    }
+    if (this.#dialect === "openrouter") {
+      if (this.#egress.options.openrouterReferer !== undefined) {
+        headers["http-referer"] = this.#egress.options.openrouterReferer;
+      }
+      if (this.#egress.options.openrouterTitle !== undefined) {
+        headers["x-title"] = this.#egress.options.openrouterTitle;
+      }
+    }
+    return headers;
+  }
+
+  #classifyError(
+    status: number,
+    headers: Headers,
+    rawBody: Uint8Array,
+    model: string,
+  ): LlmClientError {
+    if (this.#dialect === "openrouter") {
+      const orErr = classifyOpenRouterError(status, rawBody);
+      if (orErr !== undefined) {
+        return orErr;
+      }
+    }
+    const parsed = parseOpenAiError(status, rawBody, model);
+    if (parsed.kind === "classified") {
+      return parsed.error;
+    }
+    return classifyGenericStatus(
+      status,
+      headers,
+      parsed.message,
+      this.#egress.options.maxRetryAfterMs,
+    );
+  }
+}
+
+function classifyOpenRouterError(status: number, rawBody: Uint8Array): LlmClientError | undefined {
+  const raw = decodeUtf8Lossy(rawBody);
+  let val: unknown;
+  try {
+    val = JSON.parse(raw);
+  } catch {
+    val = undefined;
+  }
+  const errObj = asRecord(asRecord(val)?.["error"]);
+  const msg = asString(errObj?.["message"]) ?? raw;
+  const meta = asRecord(errObj?.["metadata"]);
+
+  switch (status) {
+    case 402:
+      return LlmClientError.configuration(msg);
+    case 403:
+      if (meta !== undefined && meta["reasons"] !== undefined && meta["reasons"] !== null) {
+        return LlmClientError.filtered({ kind: "safety" });
+      }
+      return undefined;
+    case 408:
+      return LlmClientError.transient(status, `408: ${msg}`);
+    case 502:
+      if (
+        meta !== undefined &&
+        meta["provider_name"] !== undefined &&
+        meta["provider_name"] !== null
+      ) {
+        return LlmClientError.transient(status, `502: ${msg}`);
+      }
+      return LlmClientError.configuration(msg);
+    default:
+      return undefined;
+  }
+}
+
+function buildChatBody(
+  request: LlmRequest,
+  stream: boolean,
+  dialect: ChatDialect,
+  options: ResolvedClientOptions,
+): Record<string, unknown> {
+  const wireMessages: unknown[] = [];
+
+  for (const msg of request.messages) {
+    switch (msg.role) {
+      case "system": {
+        let text = "";
+        for (const block of msg.content) {
+          switch (block.kind) {
+            case "text":
+              text += block.text;
+              break;
+            case "tool_use":
+            case "tool_result":
+            case "thinking":
+            case "redacted_thinking":
+              throw LlmClientError.internal("system message may contain only text content blocks");
+            default:
+              assertNever(block, "unhandled ContentBlock");
+          }
+        }
+        wireMessages.push({ role: "system", content: text });
+        break;
+      }
+      case "user": {
+        let textParts = "";
+        for (const block of msg.content) {
+          switch (block.kind) {
+            case "tool_result": {
+              const content = block.is_error
+                ? JSON.stringify({ error: block.output })
+                : block.output;
+              wireMessages.push({
+                role: "tool",
+                tool_call_id: block.tool_use_id,
+                content,
+              });
+              break;
+            }
+            case "text":
+              textParts += block.text;
+              break;
+            case "tool_use":
+            case "thinking":
+            case "redacted_thinking":
+              throw LlmClientError.internal(
+                "user message may contain only text or tool_result blocks",
+              );
+            default:
+              assertNever(block, "unhandled ContentBlock");
+          }
+        }
+        if (textParts.length > 0) {
+          wireMessages.push({ role: "user", content: textParts });
+        }
+        break;
+      }
+      case "assistant": {
+        let textParts = "";
+        const toolCalls: unknown[] = [];
+        for (const block of msg.content) {
+          switch (block.kind) {
+            case "text":
+              textParts += block.text;
+              break;
+            case "tool_use":
+              toolCalls.push({
+                id: block.id,
+                type: "function",
+                function: { name: block.name, arguments: JSON.stringify(block.input) },
+              });
+              break;
+            // Chat Completions has no standard structured thinking replay field;
+            // deliberately omit private reasoning blocks rather than leaking them
+            // into visible assistant `content`.
+            case "thinking":
+            case "redacted_thinking":
+              break;
+            case "tool_result":
+              throw LlmClientError.internal("assistant message cannot contain tool_result blocks");
+            default:
+              assertNever(block, "unhandled ContentBlock");
+          }
+        }
+        const obj: Record<string, unknown> = { role: "assistant" };
+        if (textParts.length > 0 || toolCalls.length === 0) {
+          obj["content"] = textParts;
+        }
+        if (toolCalls.length > 0) {
+          obj["tool_calls"] = toolCalls;
+        }
+        wireMessages.push(obj);
+        break;
+      }
+      default:
+        assertNever(msg.role, "unhandled Role");
+    }
+  }
+
+  const body: Record<string, unknown> = {
+    model: request.model,
+    messages: wireMessages,
+  };
+
+  switch (dialect) {
+    case "azure":
+      body["max_completion_tokens"] = request.max_tokens;
+      break;
+    case "generic_compat":
+    case "openrouter":
+      body["max_tokens"] = request.max_tokens;
+      break;
+    default:
+      assertNever(dialect, "unhandled ChatDialect");
+  }
+
+  body["stream"] = stream;
+  if (stream) {
+    body["stream_options"] = { include_usage: true };
+  }
+
+  if (request.tools.length > 0) {
+    body["tools"] = request.tools.map((t) => ({
+      type: "function",
+      function: {
+        name: t.name,
+        description: t.description,
+        parameters: t.input_schema,
+        strict: isStrictConformant(t.input_schema),
+      },
+    }));
+  }
+
+  if (request.tool_choice !== undefined) {
+    const tc = request.tool_choice;
+    switch (tc.kind) {
+      case "auto":
+        body["tool_choice"] = "auto";
+        break;
+      case "none":
+        body["tool_choice"] = "none";
+        break;
+      case "required":
+        body["tool_choice"] = "required";
+        break;
+      case "tool":
+        body["tool_choice"] = { type: "function", function: { name: tc.name } };
+        break;
+      default:
+        assertNever(tc, "unhandled ToolChoice");
+    }
+  }
+
+  switch (request.response_format.kind) {
+    case "auto":
+      break;
+    case "json_schema":
+      body["response_format"] = {
+        type: "json_schema",
+        json_schema: {
+          name: request.response_format.name,
+          schema: request.response_format.schema,
+          strict: true,
+        },
+      };
+      break;
+    default:
+      assertNever(request.response_format, "unhandled ResponseFormat");
+  }
+
+  if (request.sampling.temperature !== undefined) {
+    body["temperature"] = request.sampling.temperature;
+  }
+  if (request.sampling.top_p !== undefined) {
+    body["top_p"] = request.sampling.top_p;
+  }
+
+  if (request.reasoning !== undefined) {
+    switch (dialect) {
+      case "openrouter":
+        body["reasoning"] = { effort: request.reasoning };
+        break;
+      case "azure":
+      case "generic_compat":
+        body["reasoning_effort"] = request.reasoning;
+        break;
+      default:
+        assertNever(dialect, "unhandled ChatDialect");
+    }
+  }
+
+  if (dialect === "openrouter" && options.openrouterProviderPreferences !== undefined) {
+    body["provider"] = options.openrouterProviderPreferences;
+  }
+
+  return body;
+}
+
+function parseChatUsage(usageVal: unknown): TokenUsage {
+  const u = asRecord(usageVal);
+  if (u === undefined) {
+    return { input_tokens: 0, output_tokens: 0, cached_tokens: 0 };
+  }
+  const input_tokens = asNonNegInt(u["prompt_tokens"]) ?? 0;
+  const output_tokens = asNonNegInt(u["completion_tokens"]) ?? 0;
+  const details = asRecord(u["prompt_tokens_details"]);
+  const cached_tokens = asNonNegInt(details?.["cached_tokens"]) ?? 0;
+  return { input_tokens, output_tokens, cached_tokens };
+}
+
+function parseOpenRouterRoute(root: Record<string, unknown>): UpstreamRoute | undefined {
+  const usage = asRecord(root["usage"]);
+  const rawCost = usage?.["cost"];
+  let settledCostUsd: string | undefined;
+  if (typeof rawCost === "string") {
+    settledCostUsd = rawCost;
+  } else if (typeof rawCost === "number" && Number.isFinite(rawCost)) {
+    settledCostUsd = String(rawCost);
+  }
+  const providerReceipt = asNonEmptyString(root["id"]);
+  if (settledCostUsd !== undefined || providerReceipt !== undefined) {
+    return {
+      ...(settledCostUsd !== undefined ? { settled_cost_usd: settledCostUsd } : {}),
+      ...(providerReceipt !== undefined ? { provider_receipt: providerReceipt } : {}),
+    };
+  }
+  return undefined;
+}
+
+function mapChatFinishReason(raw: string | undefined): FinishReason {
+  switch (raw) {
+    case undefined:
+    case "stop":
+      return { kind: "end_turn" };
+    case "length":
+      return { kind: "max_tokens" };
+    case "tool_calls":
+    case "function_call":
+      return { kind: "tool_use" };
+    case "content_filter":
+      return { kind: "filtered", reason: { kind: "safety" } };
+    default:
+      return { kind: "filtered", reason: { kind: "other", reason: raw } };
+  }
+}
+
+function parseChatBody(val: unknown, fallbackModel: string, isOpenRouter: boolean): LlmResponse {
+  const root = asRecord(val);
+  if (root === undefined) {
+    throw LlmClientError.parse("Chat Completions body must be a JSON object");
+  }
+
+  const content: ContentBlock[] = [];
+  let sawRefusal = false;
+  let sawToolCall = false;
+
+  const choices = root["choices"];
+  const choice = Array.isArray(choices) ? asRecord(choices[0]) : undefined;
+  const msg = asRecord(choice?.["message"]);
+
+  if (msg !== undefined) {
+    const refusal = asNonEmptyString(msg["refusal"]);
+    if (refusal !== undefined) {
+      sawRefusal = true;
+      content.push({ kind: "text", text: refusal });
+    } else {
+      const text = asNonEmptyString(msg["content"]);
+      if (text !== undefined) {
+        content.push({ kind: "text", text });
+      }
+      const tcs = msg["tool_calls"];
+      if (Array.isArray(tcs)) {
+        for (const rawTc of tcs) {
+          const tc = asRecord(rawTc);
+          if (tc === undefined) {
+            continue;
+          }
+          sawToolCall = true;
+          const id = asString(tc["id"]) ?? "";
+          const func = asRecord(tc["function"]);
+          const name = asString(func?.["name"]) ?? "";
+          const argsStr = asString(func?.["arguments"]) ?? "";
+          let input: JsonObject;
+          if (argsStr === "") {
+            input = {};
+          } else {
+            let parsed: unknown;
+            try {
+              parsed = JSON.parse(argsStr);
+            } catch {
+              throw LlmClientError.parse("Chat Completions tool arguments must be a JSON object");
+            }
+            if (!isPlainObject(parsed)) {
+              throw LlmClientError.parse("Chat Completions tool arguments must be a JSON object");
+            }
+            input = parsed as JsonObject;
+          }
+          content.push({ kind: "tool_use", id, name, input });
+        }
+      }
+    }
+  }
+
+  let finishReason: FinishReason;
+  if (sawRefusal) {
+    finishReason = { kind: "filtered", reason: { kind: "safety" } };
+  } else if (sawToolCall) {
+    finishReason = { kind: "tool_use" };
+  } else {
+    finishReason = mapChatFinishReason(asString(choice?.["finish_reason"]));
+  }
+
+  const modelId = asNonEmptyString(root["model"]) ?? fallbackModel;
+  const upstreamRoute = isOpenRouter ? parseOpenRouterRoute(root) : undefined;
+
+  return {
+    content,
+    finish_reason: finishReason,
+    usage: parseChatUsage(root["usage"]),
+    model_id: modelId,
+    ...(upstreamRoute !== undefined ? { upstream_route: upstreamRoute } : {}),
+  };
+}
+
+class ChatStreamTranslator {
+  readonly #isOpenRouter: boolean;
+  #openToolIndex: number | undefined;
+  #finishEmitted = false;
+
+  constructor(isOpenRouter: boolean) {
+    this.#isOpenRouter = isOpenRouter;
+  }
+
+  translate(ev: SseEvent): StreamingChunk[] {
+    const data = ev.data.trim();
+    if (data.length === 0) {
+      return [];
+    }
+    const chunks: StreamingChunk[] = [];
+    if (data === "[DONE]") {
+      if (this.#openToolIndex !== undefined) {
+        this.#openToolIndex = undefined;
+        chunks.push({ kind: "tool_use_stop" });
+      }
+      if (!this.#finishEmitted) {
+        this.#finishEmitted = true;
+        chunks.push({
+          kind: "message_delta",
+          finish_reason: { kind: "end_turn" },
+        });
+      }
+      return chunks;
+    }
+
+    let val: unknown;
+    try {
+      val = JSON.parse(data);
+    } catch (err) {
+      throw LlmClientError.parse(
+        `invalid Chat SSE JSON: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    const root = asRecord(val);
+    if (root === undefined) {
+      return [];
+    }
+
+    const m = asNonEmptyString(root["model"]);
+    if (m !== undefined) {
+      chunks.push({ kind: "model_id", model: m });
+    }
+    if (this.#isOpenRouter) {
+      const route = parseOpenRouterRoute(root);
+      if (route !== undefined) {
+        chunks.push({ kind: "upstream_route", route });
+      }
+    }
+
+    const choices = root["choices"];
+    const choice = Array.isArray(choices) ? asRecord(choices[0]) : undefined;
+    if (choice !== undefined) {
+      const delta = asRecord(choice["delta"]);
+      if (delta !== undefined) {
+        const text = asNonEmptyString(delta["content"]);
+        if (text !== undefined) {
+          chunks.push({ kind: "text_delta", text });
+        }
+        const tcs = delta["tool_calls"];
+        if (Array.isArray(tcs)) {
+          for (const rawTc of tcs) {
+            const tc = asRecord(rawTc);
+            if (tc === undefined) {
+              continue;
+            }
+            const idx = asNonNegInt(tc["index"]) ?? 0;
+            const func = asRecord(tc["function"]);
+            const name = asNonEmptyString(func?.["name"]);
+            if (name !== undefined) {
+              if (this.#openToolIndex !== undefined && this.#openToolIndex !== idx) {
+                chunks.push({ kind: "tool_use_stop" });
+              }
+              const id = asNonEmptyString(tc["id"]) ?? `chat-call:${randomUUID()}`;
+              this.#openToolIndex = idx;
+              chunks.push({ kind: "tool_use_start", id, name });
+            }
+            if (this.#openToolIndex === idx) {
+              const args = asNonEmptyString(func?.["arguments"]);
+              if (args !== undefined) {
+                chunks.push({ kind: "tool_use_delta", partial_args: args });
+              }
+            }
+          }
+        }
+      }
+
+      const frStr = asString(choice["finish_reason"]);
+      if (frStr !== undefined) {
+        if (this.#openToolIndex !== undefined) {
+          this.#openToolIndex = undefined;
+          chunks.push({ kind: "tool_use_stop" });
+        }
+        this.#finishEmitted = true;
+        chunks.push({
+          kind: "message_delta",
+          finish_reason: mapChatFinishReason(frStr),
+        });
+      }
+    }
+
+    if (root["usage"] !== undefined && root["usage"] !== null) {
+      chunks.push({
+        kind: "message_delta",
+        usage: parseChatUsage(root["usage"]),
+      });
+    }
+
+    return chunks;
+  }
+}
