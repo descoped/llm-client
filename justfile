@@ -1,7 +1,8 @@
 set shell := ["sh", "-eu", "-c"]
 
 # Run all conformance, TCK server, and implemented language checks.
-check: tck-validate tck-server-fmt tck-server-clippy tck-server-test tck-rust tck-ts tck-python tck-go
+check: tck-validate tck-server-fmt tck-server-clippy tck-server-test tck-rust tck-ts tck-python tck-java tck-go
+    python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --reports tck-report-rust.json tck-report-ts.json tck-report-python.json tck-report-java.json tck-report-go.json
 
 # Validate Draft 2020-12 JSON schemas, TCK vectors, wire scenarios, and manifest parity.
 tck-validate:
@@ -50,6 +51,11 @@ tck-python:
     uv --directory python run ty check
     uv --directory python run pytest
     python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --reports tck-report-python.json
+
+# Build, javadoc-check, and run 100% TCK conformance on the Java 25 JPMS library.
+tck-java:
+    ./java/mvnw -B -f java/pom.xml test javadoc:javadoc
+    python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --reports tck-report-java.json
 
 # Format-check, vet, race-test, and run 100% TCK conformance on the Go module.
 tck-go:

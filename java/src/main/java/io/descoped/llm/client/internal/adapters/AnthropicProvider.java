@@ -1,0 +1,620 @@
+package io.descoped.llm.client.internal.adapters;
+
+import io.descoped.llm.client.CancellationToken;
+import io.descoped.llm.client.ClientOptions;
+import io.descoped.llm.client.ContentBlock;
+import io.descoped.llm.client.FinishReason;
+import io.descoped.llm.client.LlmProvider;
+import io.descoped.llm.client.LlmRequest;
+import io.descoped.llm.client.LlmResponse;
+import io.descoped.llm.client.Message;
+import io.descoped.llm.client.ModelInfo;
+import io.descoped.llm.client.Preflight;
+import io.descoped.llm.client.ProviderAuthMode;
+import io.descoped.llm.client.ProviderCapability;
+import io.descoped.llm.client.ProviderKind;
+import io.descoped.llm.client.ProviderProfile;
+import io.descoped.llm.client.ResponseFormat;
+import io.descoped.llm.client.Role;
+import io.descoped.llm.client.SafetyCategory;
+import io.descoped.llm.client.TokenUsage;
+import io.descoped.llm.client.ToolChoice;
+import io.descoped.llm.client.ToolDefinition;
+import io.descoped.llm.client.egress.HttpEgress;
+import io.descoped.llm.client.error.LlmProviderError;
+import io.descoped.llm.client.json.JsonCodec;
+import io.descoped.llm.client.json.JsonValue;
+import io.descoped.llm.client.streaming.ChunkStream;
+import io.descoped.llm.client.streaming.SseEvent;
+import io.descoped.llm.client.streaming.StreamingChunk;
+import java.net.URI;
+import java.net.http.HttpHeaders;
+import java.net.http.HttpRequest;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+
+/** Anthropic Messages API adapter ({@code /v1/messages}, {@code spec/v0.1.md} §7). */
+public final class AnthropicProvider implements LlmProvider {
+    /** Default Anthropic API base URL. */
+    public static final String DEFAULT_BASE_URL = "https://api.anthropic.com";
+    /** Normative {@code anthropic-version} header value. */
+    public static final String ANTHROPIC_VERSION = "2023-06-01";
+    /** Normative {@code anthropic-beta} header value for {@code oauth_bearer}. */
+    public static final String ANTHROPIC_OAUTH_BETA = "oauth-2025-04-20";
+
+    private static final Set<ProviderCapability> DEFAULT_CAPABILITIES =
+            Collections.unmodifiableSet(
+                    EnumSet.of(
+                            ProviderCapability.BASIC_COMPLETION,
+                            ProviderCapability.STREAMING,
+                            ProviderCapability.TOOL_USE,
+                            ProviderCapability.STRUCTURED_OUTPUTS,
+                            ProviderCapability.MULTI_TURN_REASONING,
+                            ProviderCapability.PROMPT_CACHING));
+
+    private final ProviderProfile profile;
+    private final ProviderAuthMode authMode;
+    private final AdapterSupport.AuthHeaderApplier authApplier;
+    private final boolean sendOauthBeta;
+    private final HttpEgress egress;
+    private final Set<ProviderCapability> capabilities;
+
+    /**
+     * Constructs an Anthropic Messages API adapter.
+     *
+     * @param profile validated Anthropic profile
+     * @param authMode projected auth mode
+     * @param authApplier scoped auth header applier
+     * @param sendOauthBeta whether to emit the {@code anthropic-beta} OAuth header
+     * @param options client options
+     */
+    public AnthropicProvider(
+            ProviderProfile profile,
+            ProviderAuthMode authMode,
+            AdapterSupport.AuthHeaderApplier authApplier,
+            boolean sendOauthBeta,
+            ClientOptions options) {
+        this.profile = Objects.requireNonNull(profile, "profile");
+        this.authMode = Objects.requireNonNull(authMode, "authMode");
+        this.authApplier = Objects.requireNonNull(authApplier, "authApplier");
+        this.sendOauthBeta = sendOauthBeta;
+        this.egress = new HttpEgress(Objects.requireNonNull(options, "options"));
+        this.capabilities =
+                options.capabilitiesOverride() != null
+                        ? options.capabilitiesOverride()
+                        : DEFAULT_CAPABILITIES;
+    }
+
+    private URI endpointUri() {
+        String base = profile.baseUrl().orElse(DEFAULT_BASE_URL);
+        return URI.create(base + "/v1/messages");
+    }
+
+    private HttpRequest buildHttpRequest(URI uri, byte[] payload, boolean stream) {
+        HttpRequest.Builder rb =
+                HttpEgress.newRequestBuilder(uri)
+                        .header("content-type", "application/json")
+                        .header("anthropic-version", ANTHROPIC_VERSION)
+                        .POST(HttpRequest.BodyPublishers.ofByteArray(payload));
+        authApplier.apply(rb);
+        if (sendOauthBeta) {
+            rb.header("anthropic-beta", ANTHROPIC_OAUTH_BETA);
+        }
+        if (stream) {
+            rb.header("accept", "text/event-stream");
+        }
+        return rb.build();
+    }
+
+    @Override
+    public String name() {
+        return profile.id();
+    }
+
+    @Override
+    public ProviderKind kind() {
+        return ProviderKind.ANTHROPIC;
+    }
+
+    @Override
+    public ProviderAuthMode authMode() {
+        return authMode;
+    }
+
+    @Override
+    public Set<ProviderCapability> capabilities() {
+        return capabilities;
+    }
+
+    @Override
+    public LlmResponse dispatch(LlmRequest request, CancellationToken cancel) {
+        Preflight.check(this, request, false, cancel);
+        byte[] payload = JsonCodec.stringify(buildBody(request, false)).getBytes(StandardCharsets.UTF_8);
+        URI uri = endpointUri();
+
+        HttpEgress.UnaryResponse resp =
+                egress.sendUnaryWithRetry(cancel, () -> buildHttpRequest(uri, payload, false));
+
+        if (resp.status() < 200 || resp.status() >= 300) {
+            throw classifyError(
+                            resp.status(),
+                            resp.headers(),
+                            resp.body(),
+                            request.model(),
+                            egress.options().maxRetryAfter())
+                    .toException();
+        }
+
+        JsonValue val;
+        try {
+            val = JsonCodec.parse(resp.body());
+        } catch (IllegalArgumentException ex) {
+            throw new LlmProviderError.Parse("invalid Anthropic JSON: " + ex.getMessage())
+                    .toException();
+        }
+        return parseBody(val, request.model());
+    }
+
+    @Override
+    public ChunkStream dispatchStream(LlmRequest request, CancellationToken cancel) {
+        Preflight.check(this, request, true, cancel);
+        byte[] payload = JsonCodec.stringify(buildBody(request, true)).getBytes(StandardCharsets.UTF_8);
+        URI uri = endpointUri();
+
+        HttpEgress.StreamResponse resp =
+                egress.sendStreamWithRetry(cancel, () -> buildHttpRequest(uri, payload, true));
+
+        if (resp.status() < 200 || resp.status() >= 300) {
+            byte[] rawBody = egress.readErrorBody(resp.rawStream(), cancel);
+            throw classifyError(
+                            resp.status(),
+                            resp.headers(),
+                            rawBody,
+                            request.model(),
+                            egress.options().maxRetryAfter())
+                    .toException();
+        }
+
+        List<StreamingChunk> initial = List.of(new StreamingChunk.ModelId(request.model()));
+        AnthropicStreamTranslator translator = new AnthropicStreamTranslator();
+        return egress.openSseStream(resp.rawStream(), initial, cancel, translator::translate);
+    }
+
+    @Override
+    public List<ModelInfo> listModels(CancellationToken cancel) {
+        cancel.throwIfCancelled();
+        return List.of();
+    }
+
+    @Override
+    public void close() {
+        egress.close();
+    }
+
+    private static JsonValue.JsonObject buildBody(LlmRequest request, boolean stream) {
+        Optional<String> systemText = AdapterSupport.extractSingleSystemText(request.messages());
+        List<Message> nonSystem = new ArrayList<>();
+        for (Message m : request.messages()) {
+            if (m.role() != Role.SYSTEM) {
+                nonSystem.add(m);
+            }
+        }
+        if (nonSystem.isEmpty() || nonSystem.getLast().role() != Role.USER) {
+            throw new LlmProviderError.Internal("Anthropic conversation must end on a user turn")
+                    .toException();
+        }
+
+        List<JsonValue> messages = new ArrayList<>(nonSystem.size());
+        for (Message msg : nonSystem) {
+            String role =
+                    switch (msg.role()) {
+                        case USER -> "user";
+                        case ASSISTANT -> "assistant";
+                        case SYSTEM -> throw new AssertionError("unreachable");
+                    };
+            List<JsonValue> blocks = new ArrayList<>();
+            for (ContentBlock block : msg.content()) {
+                switch (block) {
+                    case ContentBlock.Text(var text) ->
+                            blocks.add(
+                                    JsonValue.objectBuilder()
+                                            .put("type", "text")
+                                            .put("text", text)
+                                            .build());
+                    case ContentBlock.ToolUse(var id, var name, var input, _) ->
+                            blocks.add(
+                                    JsonValue.objectBuilder()
+                                            .put("type", "tool_use")
+                                            .put("id", id)
+                                            .put("name", name)
+                                            .put("input", input)
+                                            .build());
+                    case ContentBlock.ToolResult(var toolUseId, var output, var isError) ->
+                            blocks.add(
+                                    JsonValue.objectBuilder()
+                                            .put("type", "tool_result")
+                                            .put("tool_use_id", toolUseId)
+                                            .put("content", output)
+                                            .put("is_error", isError)
+                                            .build());
+                    case ContentBlock.Thinking(var text, var signature, _) -> {
+                        if (signature == null || signature.isEmpty()) {
+                            throw new LlmProviderError.Configuration(
+                                            "replayed Anthropic thinking block requires a non-empty signature")
+                                    .toException();
+                        }
+                        blocks.add(
+                                JsonValue.objectBuilder()
+                                        .put("type", "thinking")
+                                        .put("thinking", text)
+                                        .put("signature", signature)
+                                        .build());
+                    }
+                    case ContentBlock.RedactedThinking(var data) ->
+                            blocks.add(
+                                    JsonValue.objectBuilder()
+                                            .put("type", "redacted_thinking")
+                                            .put("data", data)
+                                            .build());
+                }
+            }
+            messages.add(
+                    JsonValue.objectBuilder()
+                            .put("role", role)
+                            .put("content", JsonValue.array(blocks))
+                            .build());
+        }
+
+        JsonValue.JsonObject.Builder body =
+                JsonValue.objectBuilder()
+                        .put("model", request.model())
+                        .put("max_tokens", request.maxTokens())
+                        .put("messages", JsonValue.array(messages));
+
+        systemText.ifPresent(sys -> body.put("system", sys));
+        if (stream) {
+            body.put("stream", true);
+        }
+        if (!request.tools().isEmpty()) {
+            List<JsonValue> tools = new ArrayList<>(request.tools().size());
+            for (ToolDefinition t : request.tools()) {
+                tools.add(
+                        JsonValue.objectBuilder()
+                                .put("name", t.name())
+                                .put("description", t.description())
+                                .put("input_schema", t.inputSchema())
+                                .build());
+            }
+            body.put("tools", JsonValue.array(tools));
+        }
+        if (request.toolChoice() != null) {
+            JsonValue wireTc =
+                    switch (request.toolChoice()) {
+                        case ToolChoice.Auto _ ->
+                                JsonValue.objectBuilder().put("type", "auto").build();
+                        case ToolChoice.None _ ->
+                                JsonValue.objectBuilder().put("type", "none").build();
+                        case ToolChoice.Required _ ->
+                                JsonValue.objectBuilder().put("type", "any").build();
+                        case ToolChoice.Tool(var name) ->
+                                JsonValue.objectBuilder()
+                                        .put("type", "tool")
+                                        .put("name", name)
+                                        .build();
+                    };
+            body.put("tool_choice", wireTc);
+        }
+        switch (request.responseFormat()) {
+            case ResponseFormat.Auto _ -> {}
+            case ResponseFormat.JsonSchema(_, var schema) ->
+                    body.put(
+                            "output_config",
+                            JsonValue.objectBuilder()
+                                    .put(
+                                            "format",
+                                            JsonValue.objectBuilder()
+                                                    .put("type", "json_schema")
+                                                    .put("schema", schema)
+                                                    .build())
+                                    .build());
+        }
+        if (request.sampling().temperature() != null) {
+            body.put("temperature", request.sampling().temperature());
+        }
+        if (request.sampling().topP() != null) {
+            body.put("top_p", request.sampling().topP());
+        }
+        if (request.sampling().topK() != null) {
+            body.put("top_k", request.sampling().topK().longValue());
+        }
+        return body.build();
+    }
+
+    private static TokenUsage parseUsage(Optional<JsonValue> usageVal) {
+        Optional<JsonValue.JsonObject> uOpt = usageVal.flatMap(JsonValue::asObject);
+        if (uOpt.isEmpty()) {
+            return TokenUsage.ZERO;
+        }
+        JsonValue.JsonObject u = uOpt.get();
+        long baseIn = u.getLong("input_tokens").orElse(0L);
+        long cacheCreate = u.getLong("cache_creation_input_tokens").orElse(0L);
+        long cacheRead = u.getLong("cache_read_input_tokens").orElse(0L);
+        long outputTokens = u.getLong("output_tokens").orElse(0L);
+        long inputTokens = saturatingAdd(saturatingAdd(baseIn, cacheCreate), cacheRead);
+        return new TokenUsage(inputTokens, outputTokens, cacheRead);
+    }
+
+    private static long saturatingAdd(long a, long b) {
+        return a > Long.MAX_VALUE - b ? Long.MAX_VALUE : a + b;
+    }
+
+    private static FinishReason mapStopReason(
+            String stopReason, Optional<JsonValue.JsonObject> stopDetails) {
+        if (stopReason == null || "end_turn".equals(stopReason)) {
+            return FinishReason.END_TURN;
+        }
+        return switch (stopReason) {
+            case "max_tokens" -> FinishReason.MAX_TOKENS;
+            case "stop_sequence" -> FinishReason.STOP_SEQUENCE;
+            case "tool_use" -> FinishReason.TOOL_USE;
+            case "refusal" -> {
+                String cat = stopDetails.flatMap(d -> d.getString("category")).orElse("");
+                SafetyCategory safety =
+                        switch (cat) {
+                            case "cyber" -> SafetyCategory.CYBER;
+                            case "bio" -> SafetyCategory.BIO;
+                            case "frontier_llm" -> SafetyCategory.FRONTIER_LLM;
+                            case "general_harms" -> SafetyCategory.GENERAL_HARMS;
+                            default -> SafetyCategory.SAFETY;
+                        };
+                yield FinishReason.filtered(safety);
+            }
+            default -> FinishReason.filtered(SafetyCategory.other(stopReason));
+        };
+    }
+
+    private static LlmResponse parseBody(JsonValue val, String fallbackModel) {
+        JsonValue.JsonObject obj =
+                val.asObject()
+                        .orElseThrow(
+                                () ->
+                                        new LlmProviderError.Parse(
+                                                        "Anthropic response body must be a JSON object")
+                                                .toException());
+        List<ContentBlock> content = new ArrayList<>();
+        Optional<JsonValue.JsonArray> blocksOpt = obj.getArray("content");
+        if (blocksOpt.isPresent()) {
+            for (JsonValue bVal : blocksOpt.get().elements()) {
+                Optional<JsonValue.JsonObject> bOpt = bVal.asObject();
+                if (bOpt.isEmpty()) {
+                    continue;
+                }
+                JsonValue.JsonObject b = bOpt.get();
+                String ty = b.getString("type").orElse("");
+                switch (ty) {
+                    case "text" -> {
+                        String t = b.getString("text").orElse("");
+                        if (!t.isEmpty()) {
+                            content.add(ContentBlock.text(t));
+                        }
+                    }
+                    case "thinking" -> {
+                        String text = b.getString("thinking").orElse("");
+                        String sig =
+                                b.getString("signature").filter(s -> !s.isEmpty()).orElse(null);
+                        content.add(new ContentBlock.Thinking(text, sig, null));
+                    }
+                    case "redacted_thinking" ->
+                            b.getString("data")
+                                    .ifPresent(d -> content.add(new ContentBlock.RedactedThinking(d)));
+                    case "tool_use" -> {
+                        String id = b.getString("id").orElse("");
+                        String name = b.getString("name").orElse("");
+                        JsonValue inVal = b.get("input");
+                        JsonValue.JsonObject input;
+                        if (inVal == null || inVal.isNull()) {
+                            input = JsonValue.emptyObject();
+                        } else if (inVal instanceof JsonValue.JsonObject m) {
+                            input = m;
+                        } else {
+                            throw new LlmProviderError.Parse(
+                                            "Anthropic tool_use.input must be a JSON object")
+                                    .toException();
+                        }
+                        content.add(new ContentBlock.ToolUse(id, name, input, null));
+                    }
+                    default -> {}
+                }
+            }
+        }
+
+        FinishReason finishReason =
+                mapStopReason(
+                        obj.getString("stop_reason").orElse(null), obj.getObject("stop_details"));
+        String modelId = obj.getString("model").filter(s -> !s.isEmpty()).orElse(fallbackModel);
+        return new LlmResponse(content, finishReason, parseUsage(obj.optional("usage")), modelId, null);
+    }
+
+    private static final class AnthropicStreamTranslator {
+        private TokenUsage baseUsage = TokenUsage.ZERO;
+        private final Map<Long, String> blockKinds = new HashMap<>();
+
+        List<StreamingChunk> translate(SseEvent ev) {
+            String data = ev.data().trim();
+            if (data.isEmpty()) {
+                return List.of();
+            }
+            JsonValue.JsonObject val;
+            try {
+                val =
+                        JsonCodec.parse(data)
+                                .asObject()
+                                .orElseThrow(
+                                        () ->
+                                                new LlmProviderError.Parse(
+                                                                "Anthropic SSE frame must be a JSON object")
+                                                        .toException());
+            } catch (IllegalArgumentException ex) {
+                throw new LlmProviderError.Parse("invalid Anthropic SSE JSON: " + ex.getMessage())
+                        .toException();
+            }
+
+            String ty =
+                    val.getString("type").orElse(ev.event() == null ? "" : ev.event());
+            List<StreamingChunk> chunks = new ArrayList<>();
+            switch (ty) {
+                case "message_start" ->
+                        val.getObject("message")
+                                .ifPresent(
+                                        msg -> {
+                                            msg.getString("model")
+                                                    .filter(m -> !m.isEmpty())
+                                                    .ifPresent(
+                                                            m ->
+                                                                    chunks.add(
+                                                                            new StreamingChunk
+                                                                                    .ModelId(m)));
+                                            baseUsage = parseUsage(msg.optional("usage"));
+                                        });
+                case "content_block_start" -> {
+                    long idx = val.getLong("index").orElse(0L);
+                    val.getObject("content_block")
+                            .ifPresent(
+                                    cb -> {
+                                        String kind = cb.getString("type").orElse("");
+                                        blockKinds.put(idx, kind);
+                                        if ("tool_use".equals(kind)) {
+                                            chunks.add(
+                                                    new StreamingChunk.ToolUseStart(
+                                                            cb.getString("id").orElse(""),
+                                                            cb.getString("name").orElse("")));
+                                        } else if ("redacted_thinking".equals(kind)) {
+                                            cb.getString("data")
+                                                    .ifPresent(
+                                                            d ->
+                                                                    chunks.add(
+                                                                            new StreamingChunk
+                                                                                    .RedactedThinking(
+                                                                                    d)));
+                                        }
+                                    });
+                }
+                case "content_block_delta" ->
+                        val.getObject("delta")
+                                .ifPresent(
+                                        delta -> {
+                                            String dty = delta.getString("type").orElse("");
+                                            switch (dty) {
+                                                case "text_delta" ->
+                                                        delta.getString("text")
+                                                                .filter(t -> !t.isEmpty())
+                                                                .ifPresent(
+                                                                        t ->
+                                                                                chunks.add(
+                                                                                        new StreamingChunk
+                                                                                                .TextDelta(
+                                                                                                t)));
+                                                case "thinking_delta" ->
+                                                        delta.getString("thinking")
+                                                                .filter(t -> !t.isEmpty())
+                                                                .ifPresent(
+                                                                        t ->
+                                                                                chunks.add(
+                                                                                        new StreamingChunk
+                                                                                                .ThinkingDelta(
+                                                                                                t)));
+                                                case "signature_delta" ->
+                                                        delta.getString("signature")
+                                                                .filter(s -> !s.isEmpty())
+                                                                .ifPresent(
+                                                                        s ->
+                                                                                chunks.add(
+                                                                                        new StreamingChunk
+                                                                                                .ThinkingSignature(
+                                                                                                s)));
+                                                case "input_json_delta" ->
+                                                        delta.getString("partial_json")
+                                                                .filter(p -> !p.isEmpty())
+                                                                .ifPresent(
+                                                                        p ->
+                                                                                chunks.add(
+                                                                                        new StreamingChunk
+                                                                                                .ToolUseDelta(
+                                                                                                p)));
+                                                default -> {}
+                                            }
+                                        });
+                case "content_block_stop" -> {
+                    long idx = val.getLong("index").orElse(0L);
+                    if ("tool_use".equals(blockKinds.remove(idx))) {
+                        chunks.add(StreamingChunk.TOOL_USE_STOP);
+                    }
+                }
+                case "message_delta" -> {
+                    Optional<JsonValue.JsonObject> deltaOpt = val.getObject("delta");
+                    Optional<String> stopReason =
+                            deltaOpt.flatMap(d -> d.getString("stop_reason"));
+                    Optional<JsonValue.JsonObject> stopDetails =
+                            deltaOpt.flatMap(d -> d.getObject("stop_details"));
+                    FinishReason fr =
+                            stopReason
+                                    .map(sr -> mapStopReason(sr, stopDetails))
+                                    .orElse(null);
+                    TokenUsage usage =
+                            val.getObject("usage")
+                                    .map(
+                                            u ->
+                                                    new TokenUsage(
+                                                            baseUsage.inputTokens(),
+                                                            u.getLong("output_tokens")
+                                                                    .orElse(
+                                                                            baseUsage
+                                                                                    .outputTokens()),
+                                                            baseUsage.cachedTokens()))
+                                    .orElse(null);
+                    chunks.add(new StreamingChunk.MessageDelta(fr, usage));
+                }
+                default -> {}
+            }
+            return chunks;
+        }
+    }
+
+    private static LlmProviderError classifyError(
+            int status, HttpHeaders headers, byte[] rawBody, String model, Duration maxRetryAfter) {
+        String raw = new String(rawBody, StandardCharsets.UTF_8);
+        try {
+            Optional<JsonValue.JsonObject> errOpt =
+                    JsonCodec.parse(raw).asObject().flatMap(v -> v.getObject("error"));
+            if (errOpt.isPresent()) {
+                JsonValue.JsonObject err = errOpt.get();
+                String ty = err.getString("type").orElse("");
+                String msg = err.getString("message").orElse(raw);
+                String lower = msg.toLowerCase(Locale.ROOT);
+                if (status == 400
+                        && "invalid_request_error".equals(ty)
+                        && (lower.startsWith("prompt is too long")
+                                || lower.startsWith("input is too long")
+                                || lower.startsWith(
+                                        "input length and `max_tokens` exceed context limit"))) {
+                    return LlmProviderError.ContextExceeded.of(model);
+                }
+                String formatted = ty.isEmpty() ? msg : ty + ": " + msg;
+                return HttpEgress.classifyGenericStatus(status, headers, formatted, maxRetryAfter);
+            }
+        } catch (IllegalArgumentException ignored) {
+            // Non-JSON error body.
+        }
+        return HttpEgress.classifyGenericStatus(status, headers, raw, maxRetryAfter);
+    }
+}

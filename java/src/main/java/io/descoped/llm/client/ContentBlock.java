@@ -1,0 +1,292 @@
+package io.descoped.llm.client;
+
+import io.descoped.llm.client.error.LlmProviderError;
+import io.descoped.llm.client.json.JsonValue;
+import java.util.Objects;
+import java.util.Set;
+
+/**
+ * Closed 5-variant conversation content block sum type ({@code spec/v0.1.md} §2.4).
+ */
+public sealed interface ContentBlock
+        permits ContentBlock.Text,
+                ContentBlock.ToolUse,
+                ContentBlock.ToolResult,
+                ContentBlock.Thinking,
+                ContentBlock.RedactedThinking {
+
+    /**
+     * Creates a {@link Text} block.
+     *
+     * @param text text content
+     * @return text block
+     */
+    static Text text(String text) {
+        return new Text(text);
+    }
+
+    /**
+     * Serializes this block to its canonical {@link JsonValue.JsonObject} representation.
+     *
+     * @return JSON object
+     */
+    default JsonValue.JsonObject toJson() {
+        return switch (this) {
+            case Text(var text) ->
+                    JsonValue.objectBuilder().put("kind", "text").put("text", text).build();
+            case ToolUse(var id, var name, var input, var signature) -> {
+                var b =
+                        JsonValue.objectBuilder()
+                                .put("kind", "tool_use")
+                                .put("id", id)
+                                .put("name", name)
+                                .put("input", input);
+                if (signature != null) {
+                    b.put("signature", signature);
+                }
+                yield b.build();
+            }
+            case ToolResult(var toolUseId, var output, var isError) ->
+                    JsonValue.objectBuilder()
+                            .put("kind", "tool_result")
+                            .put("tool_use_id", toolUseId)
+                            .put("output", output)
+                            .put("is_error", isError)
+                            .build();
+            case Thinking(var text, var signature, var encrypted) -> {
+                var b = JsonValue.objectBuilder().put("kind", "thinking").put("text", text);
+                if (signature != null) {
+                    b.put("signature", signature);
+                }
+                if (encrypted != null) {
+                    b.put("encrypted", encrypted);
+                }
+                yield b.build();
+            }
+            case RedactedThinking(var data) ->
+                    JsonValue.objectBuilder()
+                            .put("kind", "redacted_thinking")
+                            .put("data", data)
+                            .build();
+        };
+    }
+
+    /**
+     * Strictly parses a {@link ContentBlock} from JSON, refusing unknown fields.
+     *
+     * @param value JSON object
+     * @return content block
+     */
+    static ContentBlock fromJson(JsonValue value) {
+        JsonValue.JsonObject obj =
+                value.asObject()
+                        .orElseThrow(
+                                () ->
+                                        new LlmProviderError.Configuration(
+                                                        "ContentBlock must be a JSON object")
+                                                .toException());
+        String kind =
+                obj.getString("kind")
+                        .orElseThrow(
+                                () ->
+                                        new LlmProviderError.Configuration(
+                                                        "ContentBlock missing string field 'kind'")
+                                                .toException());
+        return switch (kind) {
+            case "text" -> {
+                rejectUnknownFields(obj, Set.of("kind", "text"), "ContentBlock.text");
+                String text =
+                        obj.getString("text")
+                                .orElseThrow(
+                                        () ->
+                                                new LlmProviderError.Configuration(
+                                                                "ContentBlock.text missing 'text'")
+                                                        .toException());
+                yield new Text(text);
+            }
+            case "tool_use" -> {
+                rejectUnknownFields(
+                        obj,
+                        Set.of("kind", "id", "name", "input", "signature"),
+                        "ContentBlock.tool_use");
+                String id =
+                        obj.getString("id")
+                                .orElseThrow(
+                                        () ->
+                                                new LlmProviderError.Configuration(
+                                                                "ContentBlock.tool_use missing 'id'")
+                                                        .toException());
+                String name =
+                        obj.getString("name")
+                                .orElseThrow(
+                                        () ->
+                                                new LlmProviderError.Configuration(
+                                                                "ContentBlock.tool_use missing 'name'")
+                                                        .toException());
+                JsonValue.JsonObject input =
+                        obj.getObject("input")
+                                .orElseThrow(
+                                        () ->
+                                                new LlmProviderError.Configuration(
+                                                                "ContentBlock.tool_use 'input' must be a JSON object")
+                                                        .toException());
+                String sig = optString(obj.get("signature"), "signature");
+                yield new ToolUse(id, name, input, sig);
+            }
+            case "tool_result" -> {
+                rejectUnknownFields(
+                        obj,
+                        Set.of("kind", "tool_use_id", "output", "is_error"),
+                        "ContentBlock.tool_result");
+                String toolUseId =
+                        obj.getString("tool_use_id")
+                                .orElseThrow(
+                                        () ->
+                                                new LlmProviderError.Configuration(
+                                                                "ContentBlock.tool_result missing 'tool_use_id'")
+                                                        .toException());
+                String output =
+                        obj.getString("output")
+                                .orElseThrow(
+                                        () ->
+                                                new LlmProviderError.Configuration(
+                                                                "ContentBlock.tool_result missing 'output'")
+                                                        .toException());
+                boolean isError =
+                        obj.getBoolean("is_error")
+                                .orElseThrow(
+                                        () ->
+                                                new LlmProviderError.Configuration(
+                                                                "ContentBlock.tool_result missing boolean 'is_error'")
+                                                        .toException());
+                yield new ToolResult(toolUseId, output, isError);
+            }
+            case "thinking" -> {
+                rejectUnknownFields(
+                        obj,
+                        Set.of("kind", "text", "signature", "encrypted"),
+                        "ContentBlock.thinking");
+                String text =
+                        obj.getString("text")
+                                .orElseThrow(
+                                        () ->
+                                                new LlmProviderError.Configuration(
+                                                                "ContentBlock.thinking missing 'text'")
+                                                        .toException());
+                String sig = optString(obj.get("signature"), "signature");
+                String enc = optString(obj.get("encrypted"), "encrypted");
+                yield new Thinking(text, sig, enc);
+            }
+            case "redacted_thinking" -> {
+                rejectUnknownFields(
+                        obj, Set.of("kind", "data"), "ContentBlock.redacted_thinking");
+                String data =
+                        obj.getString("data")
+                                .orElseThrow(
+                                        () ->
+                                                new LlmProviderError.Configuration(
+                                                                "ContentBlock.redacted_thinking missing 'data'")
+                                                        .toException());
+                yield new RedactedThinking(data);
+            }
+            default ->
+                    throw new LlmProviderError.Configuration(
+                                    "unknown ContentBlock kind '" + kind + "'")
+                            .toException();
+        };
+    }
+
+    private static void rejectUnknownFields(
+            JsonValue.JsonObject obj, Set<String> allowed, String ctx) {
+        for (String key : obj.fields().keySet()) {
+            if (!allowed.contains(key)) {
+                throw new LlmProviderError.Configuration(
+                                "unknown field '" + key + "' in " + ctx)
+                        .toException();
+            }
+        }
+    }
+
+    private static String optString(JsonValue v, String field) {
+        if (v == null || v.isNull()) {
+            return null;
+        }
+        return v.asString()
+                .orElseThrow(
+                        () ->
+                                new LlmProviderError.Configuration(
+                                                "field '" + field + "' must be a string")
+                                        .toException());
+    }
+
+    /**
+     * Plain text block.
+     *
+     * @param text text content
+     */
+    record Text(String text) implements ContentBlock {
+        /** Compact constructor checking non-null text. */
+        public Text {
+            Objects.requireNonNull(text, "text");
+        }
+    }
+
+    /**
+     * Tool invocation block.
+     *
+     * @param id tool call identifier
+     * @param name tool name
+     * @param input JSON object arguments
+     * @param signature optional opaque vendor signature (round-tripped verbatim)
+     */
+    record ToolUse(String id, String name, JsonValue.JsonObject input, String signature)
+            implements ContentBlock {
+        /** Compact constructor checking required fields. */
+        public ToolUse {
+            Objects.requireNonNull(id, "id");
+            Objects.requireNonNull(name, "name");
+            Objects.requireNonNull(input, "input");
+        }
+    }
+
+    /**
+     * Tool execution result block.
+     *
+     * @param toolUseId identifier of the matching {@link ToolUse}
+     * @param output textual result or error payload
+     * @param isError whether the tool invocation failed
+     */
+    record ToolResult(String toolUseId, String output, boolean isError) implements ContentBlock {
+        /** Compact constructor checking required fields. */
+        public ToolResult {
+            Objects.requireNonNull(toolUseId, "toolUseId");
+            Objects.requireNonNull(output, "output");
+        }
+    }
+
+    /**
+     * Reasoning / thinking block with optional opaque signature or encrypted payload.
+     *
+     * @param text reasoning text (may be empty when signed or encrypted)
+     * @param signature optional opaque signature (Anthropic / Gemini)
+     * @param encrypted optional opaque encrypted content (OpenAI Responses)
+     */
+    record Thinking(String text, String signature, String encrypted) implements ContentBlock {
+        /** Compact constructor checking non-null text. */
+        public Thinking {
+            Objects.requireNonNull(text, "text");
+        }
+    }
+
+    /**
+     * Anthropic redacted thinking block carrying opaque data verbatim.
+     *
+     * @param data opaque redacted payload
+     */
+    record RedactedThinking(String data) implements ContentBlock {
+        /** Compact constructor checking non-null data. */
+        public RedactedThinking {
+            Objects.requireNonNull(data, "data");
+        }
+    }
+}

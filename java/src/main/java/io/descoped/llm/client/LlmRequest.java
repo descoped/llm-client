@@ -1,0 +1,312 @@
+package io.descoped.llm.client;
+
+import io.descoped.llm.client.error.LlmProviderError;
+import io.descoped.llm.client.json.JsonValue;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+
+/**
+ * Immutable provider-agnostic LLM completion request ({@code spec/v0.1.md} §2.4).
+ *
+ * @param model caller-supplied model ID (non-empty)
+ * @param messages ordered conversation messages
+ * @param maxTokens caller-supplied maximum output token budget
+ * @param tools optional tool definitions (default empty; duplicate names refused pre-flight)
+ * @param toolChoice optional tool choice directive
+ * @param responseFormat response format (default {@link ResponseFormat#AUTO})
+ * @param sampling sampling controls (default {@link Sampling#EMPTY})
+ * @param reasoning optional native reasoning effort
+ */
+public record LlmRequest(
+        String model,
+        List<Message> messages,
+        int maxTokens,
+        List<ToolDefinition> tools,
+        ToolChoice toolChoice,
+        ResponseFormat responseFormat,
+        Sampling sampling,
+        ReasoningEffort reasoning) {
+
+    private static final Set<String> KNOWN_FIELDS =
+            Set.of(
+                    "model",
+                    "messages",
+                    "max_tokens",
+                    "tools",
+                    "tool_choice",
+                    "response_format",
+                    "sampling",
+                    "reasoning");
+
+    /** Compact constructor enforcing defaults and defensive immutable copies. */
+    public LlmRequest {
+        Objects.requireNonNull(model, "model");
+        messages = List.copyOf(Objects.requireNonNull(messages, "messages"));
+        tools = tools == null ? List.of() : List.copyOf(tools);
+        responseFormat = responseFormat == null ? ResponseFormat.AUTO : responseFormat;
+        sampling = sampling == null ? Sampling.EMPTY : sampling;
+    }
+
+    /**
+     * Returns a builder initialized with caller-supplied {@code model}, {@code messages}, and
+     * {@code maxTokens}.
+     *
+     * @param model model ID
+     * @param messages conversation messages
+     * @param maxTokens maximum output tokens
+     * @return builder
+     */
+    public static Builder builder(String model, List<Message> messages, int maxTokens) {
+        return new Builder(model, messages, maxTokens);
+    }
+
+    /**
+     * Serializes this request into canonical JSON (omitting absent optional fields).
+     *
+     * @return JSON object
+     */
+    public JsonValue.JsonObject toJson() {
+        JsonValue.JsonObject.Builder b = JsonValue.objectBuilder();
+        b.put("model", model);
+        List<JsonValue> msgList = new ArrayList<>(messages.size());
+        for (Message m : messages) {
+            msgList.add(m.toJson());
+        }
+        b.put("messages", JsonValue.array(msgList));
+        b.put("max_tokens", maxTokens);
+        List<JsonValue> toolList = new ArrayList<>(tools.size());
+        for (ToolDefinition t : tools) {
+            toolList.add(t.toJson());
+        }
+        b.put("tools", JsonValue.array(toolList));
+        if (toolChoice != null) {
+            b.put("tool_choice", toolChoice.toJson());
+        }
+        b.put("response_format", responseFormat.toJson());
+        b.put("sampling", sampling.toJson());
+        if (reasoning != null) {
+            b.put("reasoning", reasoning.wireValue());
+        }
+        return b.build();
+    }
+
+    /**
+     * Strictly parses an {@link LlmRequest} from a plain {@link Map}, refusing unknown fields.
+     *
+     * @param map plain parameter map
+     * @return parsed request
+     */
+    public static LlmRequest fromMap(Map<String, ?> map) {
+        Objects.requireNonNull(map, "map");
+        return fromJson(JsonValue.fromJava(map));
+    }
+
+    /**
+     * Strictly parses an {@link LlmRequest} from JSON, refusing unknown fields on all nested types.
+     *
+     * @param value JSON object
+     * @return parsed request
+     */
+    public static LlmRequest fromJson(JsonValue value) {
+        JsonValue.JsonObject obj =
+                value.asObject()
+                        .orElseThrow(
+                                () ->
+                                        new LlmProviderError.Configuration(
+                                                        "LlmRequest must be a JSON object")
+                                                .toException());
+        for (String key : obj.fields().keySet()) {
+            if (!KNOWN_FIELDS.contains(key)) {
+                throw new LlmProviderError.Configuration(
+                                "unknown field '" + key + "' in LlmRequest")
+                        .toException();
+            }
+        }
+        String model =
+                obj.getString("model")
+                        .orElseThrow(
+                                () ->
+                                        new LlmProviderError.Configuration(
+                                                        "LlmRequest missing string field 'model'")
+                                                .toException());
+        JsonValue.JsonArray msgArr =
+                obj.getArray("messages")
+                        .orElseThrow(
+                                () ->
+                                        new LlmProviderError.Configuration(
+                                                        "LlmRequest missing array field 'messages'")
+                                                .toException());
+        List<Message> messages = new ArrayList<>(msgArr.size());
+        for (JsonValue m : msgArr.elements()) {
+            messages.add(Message.fromJson(m));
+        }
+        long maxTokensLong =
+                obj.getLong("max_tokens")
+                        .orElseThrow(
+                                () ->
+                                        new LlmProviderError.Configuration(
+                                                        "LlmRequest missing integer field 'max_tokens'")
+                                                .toException());
+        if (maxTokensLong < 0 || maxTokensLong > Integer.MAX_VALUE) {
+            throw new LlmProviderError.Configuration(
+                            "LlmRequest.max_tokens out of range: " + maxTokensLong)
+                    .toException();
+        }
+
+        List<ToolDefinition> tools = List.of();
+        JsonValue toolsVal = obj.get("tools");
+        if (toolsVal != null && !toolsVal.isNull()) {
+            JsonValue.JsonArray arr =
+                    toolsVal
+                            .asArray()
+                            .orElseThrow(
+                                    () ->
+                                            new LlmProviderError.Configuration(
+                                                            "LlmRequest.tools must be an array")
+                                                    .toException());
+            List<ToolDefinition> list = new ArrayList<>(arr.size());
+            for (JsonValue item : arr.elements()) {
+                list.add(ToolDefinition.fromJson(item));
+            }
+            tools = list;
+        }
+
+        ToolChoice toolChoice = null;
+        JsonValue tcVal = obj.get("tool_choice");
+        if (tcVal != null && !tcVal.isNull()) {
+            toolChoice = ToolChoice.fromJson(tcVal);
+        }
+
+        ResponseFormat responseFormat = ResponseFormat.AUTO;
+        JsonValue rfVal = obj.get("response_format");
+        if (rfVal != null && !rfVal.isNull()) {
+            responseFormat = ResponseFormat.fromJson(rfVal);
+        }
+
+        Sampling sampling = Sampling.EMPTY;
+        JsonValue sVal = obj.get("sampling");
+        if (sVal != null && !sVal.isNull()) {
+            sampling = Sampling.fromJson(sVal);
+        }
+
+        ReasoningEffort reasoning = null;
+        JsonValue rVal = obj.get("reasoning");
+        if (rVal != null && !rVal.isNull()) {
+            String rStr =
+                    rVal.asString()
+                            .orElseThrow(
+                                    () ->
+                                            new LlmProviderError.Configuration(
+                                                            "LlmRequest.reasoning must be a string")
+                                                    .toException());
+            try {
+                reasoning = ReasoningEffort.fromWireValue(rStr);
+            } catch (IllegalArgumentException ex) {
+                throw new LlmProviderError.Configuration(ex.getMessage()).toException();
+            }
+        }
+
+        return new LlmRequest(
+                model,
+                messages,
+                (int) maxTokensLong,
+                tools,
+                toolChoice,
+                responseFormat,
+                sampling,
+                reasoning);
+    }
+
+    /** Fluent builder for {@link LlmRequest}. */
+    public static final class Builder {
+        private final String model;
+        private final List<Message> messages;
+        private final int maxTokens;
+        private List<ToolDefinition> tools = List.of();
+        private ToolChoice toolChoice;
+        private ResponseFormat responseFormat = ResponseFormat.AUTO;
+        private Sampling sampling = Sampling.EMPTY;
+        private ReasoningEffort reasoning;
+
+        private Builder(String model, List<Message> messages, int maxTokens) {
+            this.model = Objects.requireNonNull(model, "model");
+            this.messages = List.copyOf(Objects.requireNonNull(messages, "messages"));
+            this.maxTokens = maxTokens;
+        }
+
+        /**
+         * Sets tool definitions.
+         *
+         * @param tools tool definitions
+         * @return this builder
+         */
+        public Builder tools(List<ToolDefinition> tools) {
+            this.tools = tools == null ? List.of() : List.copyOf(tools);
+            return this;
+        }
+
+        /**
+         * Sets tool choice.
+         *
+         * @param toolChoice tool choice
+         * @return this builder
+         */
+        public Builder toolChoice(ToolChoice toolChoice) {
+            this.toolChoice = toolChoice;
+            return this;
+        }
+
+        /**
+         * Sets response format.
+         *
+         * @param responseFormat response format
+         * @return this builder
+         */
+        public Builder responseFormat(ResponseFormat responseFormat) {
+            this.responseFormat = responseFormat == null ? ResponseFormat.AUTO : responseFormat;
+            return this;
+        }
+
+        /**
+         * Sets sampling controls.
+         *
+         * @param sampling sampling controls
+         * @return this builder
+         */
+        public Builder sampling(Sampling sampling) {
+            this.sampling = sampling == null ? Sampling.EMPTY : sampling;
+            return this;
+        }
+
+        /**
+         * Sets reasoning effort.
+         *
+         * @param reasoning reasoning effort
+         * @return this builder
+         */
+        public Builder reasoning(ReasoningEffort reasoning) {
+            this.reasoning = reasoning;
+            return this;
+        }
+
+        /**
+         * Builds the immutable {@link LlmRequest}.
+         *
+         * @return request
+         */
+        public LlmRequest build() {
+            return new LlmRequest(
+                    model,
+                    messages,
+                    maxTokens,
+                    tools,
+                    toolChoice,
+                    responseFormat,
+                    sampling,
+                    reasoning);
+        }
+    }
+}

@@ -153,6 +153,38 @@ jobs:
           "$RUNNER_TEMP/tck-venv/bin/pip" install --quiet jsonschema
           "$RUNNER_TEMP/tck-venv/bin/python" tck/verify_parity.py --manifest tck/manifest.json --repo-root . --require-jsonschema --reports tck-report-python.json
 
+  java:
+    name: Java 25 (100% TCK)
+    needs: tck
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup JDK 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        with:
+          workspaces: tck/server -> target
+
+      - name: Build, javadoc-check, and run 100-case TCK suite
+        working-directory: java
+        run: ./mvnw -B test javadoc:javadoc
+
+      - name: Verify 100% TCK parity report (Draft 2020-12)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/tck-venv"
+          "$RUNNER_TEMP/tck-venv/bin/pip" install --quiet jsonschema
+          "$RUNNER_TEMP/tck-venv/bin/python" tck/verify_parity.py --manifest tck/manifest.json --repo-root . --require-jsonschema --reports tck-report-java.json
+
   go:
     name: Go (100% TCK)
     needs: tck

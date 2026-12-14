@@ -1,0 +1,770 @@
+package io.descoped.llm.client;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.descoped.llm.client.cassette.JcsCanonicalizer;
+import io.descoped.llm.client.egress.RetryPolicy;
+import io.descoped.llm.client.error.AggregatorException;
+import io.descoped.llm.client.error.LlmProviderError;
+import io.descoped.llm.client.error.LlmProviderException;
+import io.descoped.llm.client.error.ModelRouteError;
+import io.descoped.llm.client.error.ModelRouteException;
+import io.descoped.llm.client.error.ProfileError;
+import io.descoped.llm.client.error.ProfileException;
+import io.descoped.llm.client.error.SseParseException;
+import io.descoped.llm.client.json.JsonCodec;
+import io.descoped.llm.client.json.JsonValue;
+import io.descoped.llm.client.routing.ModelRouter;
+import io.descoped.llm.client.routing.ResolvedModelRoute;
+import io.descoped.llm.client.schema.DialectViolation;
+import io.descoped.llm.client.schema.SchemaValidator;
+import io.descoped.llm.client.schema.ToolCoercion;
+import io.descoped.llm.client.streaming.ChunkStream;
+import io.descoped.llm.client.streaming.SseEvent;
+import io.descoped.llm.client.streaming.SseParser;
+import io.descoped.llm.client.streaming.StreamAggregator;
+import io.descoped.llm.client.streaming.StreamingChunk;
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Full 100-case executable TCK conformance runner ({@code tck/manifest.json}) verifying 100% parity
+ * against Layer 1 pure vectors and Layer 2 HTTP+SSE wire scenarios via {@code tck/server}.
+ */
+final class TckConformanceTest {
+
+    private static JsonValue.JsonObject loadJsonObject(Path path) throws IOException {
+        String raw = Files.readString(path, StandardCharsets.UTF_8);
+        return JsonCodec.parse(raw).asObject().orElseThrow();
+    }
+
+    private static ProviderCredential parseCredential(JsonValue.JsonObject obj) {
+        String kind = obj.getString("kind").orElse("");
+        return switch (kind) {
+            case "api_key" -> ProviderCredential.apiKey(obj.getString("key").orElse(""));
+            case "oauth_bearer" -> ProviderCredential.oauthBearer(obj.getString("token").orElse(""));
+            case "gcp_adc" ->
+                    ProviderCredential.gcpAdc(
+                            obj.getString("project").orElse(""),
+                            obj.getString("location").orElse(""),
+                            obj.getString("access_token").orElse(null));
+            default ->
+                    throw new LlmProviderError.Configuration("unknown credential kind: " + kind)
+                            .toException();
+        };
+    }
+
+    @Test
+    void tckConformance100Percent() throws Exception {
+        Path root = TckServerGuard.repoRoot();
+        List<String> passed = new ArrayList<>();
+        List<String> failed = new ArrayList<>();
+
+        try (TckServerGuard server = TckServerGuard.start(root);
+                HttpClient controlHttp =
+                        HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build()) {
+            runProfileVectors(root, passed, failed);
+            runCredentialVectors(root, passed, failed);
+            runRoutingVectors(root, passed, failed);
+            runSseVectors(root, passed, failed);
+            runAggregatorVectors(root, passed, failed);
+            runSchemaVectors(root, passed, failed);
+            runRetryVectors(root, passed, failed);
+            runCassetteVectors(root, passed, failed);
+            runWireSuites(root, controlHttp, server.baseUrl(), passed, failed);
+        }
+
+        List<JsonValue> passedJson = passed.stream().map(s -> (JsonValue) JsonValue.of(s)).toList();
+        List<JsonValue> failedJson = failed.stream().map(s -> (JsonValue) JsonValue.of(s)).toList();
+        JsonValue.JsonObject report =
+                JsonValue.objectBuilder()
+                        .put("spec_version", "0.1")
+                        .put("language", "java")
+                        .put("passed", JsonValue.array(passedJson))
+                        .put("failed", JsonValue.array(failedJson))
+                        .put("skipped", JsonValue.array())
+                        .build();
+        Path reportPath = root.resolve("tck-report-java.json");
+        Files.writeString(
+                reportPath, JsonCodec.stringifyPretty(report) + "\n", StandardCharsets.UTF_8);
+
+        assertTrue(failed.isEmpty(), () -> "TCK failed " + failed.size() + " case(s): " + failed);
+        assertEquals(100, passed.size(), "Expected all 100 TCK cases to pass");
+
+        Process parity =
+                new ProcessBuilder(
+                                "python3",
+                                root.resolve("tck/verify_parity.py").toString(),
+                                "--manifest",
+                                root.resolve("tck/manifest.json").toString(),
+                                "--repo-root",
+                                root.toString(),
+                                "--reports",
+                                reportPath.toString())
+                        .redirectErrorStream(true)
+                        .start();
+        String output = new String(parity.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        int exit = parity.waitFor();
+        assertEquals(0, exit, () -> "verify_parity.py failed:\n" + output);
+        assertTrue(
+                output.contains("100 required cases verified")
+                        && output.contains("1 language report(s) at 100% parity"),
+                () -> "Unexpected verify_parity.py output:\n" + output);
+    }
+
+    private static void runProfileVectors(Path root, List<String> passed, List<String> failed)
+            throws IOException {
+        JsonValue.JsonObject doc = loadJsonObject(root.resolve("tck/vectors/profile-validation.json"));
+        for (JsonValue caseVal : doc.getArray("cases").orElseThrow().elements()) {
+            JsonValue.JsonObject c = caseVal.asObject().orElseThrow();
+            String id = c.getString("id").orElseThrow();
+            JsonValue.JsonObject exp = c.getObject("expected").orElseThrow();
+            boolean expectOk = exp.getBoolean("ok").orElseThrow();
+            boolean ok;
+            try {
+                ProviderProfile profile = ProviderProfile.fromJson(c.get("input"));
+                if (expectOk) {
+                    ok = profile.toJson().equals(exp.get("normalized"));
+                    if (!ok) {
+                        System.err.println(
+                                id + ": normalized mismatch\ngot: " + profile.toJson() + "\nexp: " + exp.get("normalized"));
+                    }
+                } else {
+                    System.err.println(id + ": expected error, got ok " + profile);
+                    ok = false;
+                }
+            } catch (ProfileException ex) {
+                if (expectOk) {
+                    System.err.println(id + ": expected ok, got " + ex.error());
+                    ok = false;
+                } else {
+                    ProfileError err = ex.error();
+                    boolean kindOk = err.kind().equals(exp.getString("error_kind").orElseThrow());
+                    boolean fieldOk = true;
+                    Optional<String> expField = exp.getString("field");
+                    if (expField.isPresent()) {
+                        fieldOk =
+                                switch (err) {
+                                    case ProfileError.UnknownField(var f) -> f.equals(expField.get());
+                                    case ProfileError.FieldNotHonoured(var f, _) ->
+                                            f.equals(expField.get());
+                                    default -> false;
+                                };
+                    }
+                    ok = kindOk && fieldOk;
+                    if (!ok) {
+                        System.err.println(id + ": error mismatch: got " + err + ", exp " + exp);
+                    }
+                }
+            }
+            (ok ? passed : failed).add(id);
+        }
+    }
+
+    private static void runCredentialVectors(Path root, List<String> passed, List<String> failed)
+            throws IOException {
+        JsonValue.JsonObject doc =
+                loadJsonObject(root.resolve("tck/vectors/credential-redaction.json"));
+        for (JsonValue caseVal : doc.getArray("cases").orElseThrow().elements()) {
+            JsonValue.JsonObject c = caseVal.asObject().orElseThrow();
+            String id = c.getString("id").orElseThrow();
+            JsonValue.JsonObject exp = c.getObject("expected").orElseThrow();
+            boolean ok;
+            if (c.containsKey("provider_kind")) {
+                ProviderKind kind =
+                        ProviderKind.fromWireValue(c.getString("provider_kind").orElseThrow());
+                try (ProviderCredential cred =
+                        parseCredential(c.getObject("credential").orElseThrow())) {
+                    ProviderProfile profile =
+                            ProviderProfile.of(
+                                    ProviderProfileParams.builder("tck-cred-check", kind)
+                                            .credentialRef("cred-1")
+                                            .baseUrl(
+                                                    kind == ProviderKind.OPENAI_COMPATIBLE
+                                                            ? "https://example.com"
+                                                            : null)
+                                            .build());
+                    try (LlmProvider _ = LlmProviders.create(profile, cred)) {
+                        ok = false;
+                    } catch (LlmProviderException ex) {
+                        ok = ex.error().kind().equals(exp.getString("error_kind").orElseThrow());
+                    }
+                }
+            } else if (exp.getBoolean("ok").orElseThrow()) {
+                try (ProviderCredential cred =
+                        parseCredential(c.getObject("credential").orElseThrow())) {
+                    String str = cred.toString();
+                    String redacted = cred.redactedString();
+                    String secret = exp.getString("must_not_contain").orElseThrow();
+                    String expectedRedacted = exp.getString("redacted_string").orElseThrow();
+                    ok =
+                            cred.authMode()
+                                            .wireValue()
+                                            .equals(exp.getString("auth_mode").orElseThrow())
+                                    && str.equals(expectedRedacted)
+                                    && redacted.equals(expectedRedacted)
+                                    && !str.contains(secret)
+                                    && !redacted.contains(secret);
+                } catch (LlmProviderException ex) {
+                    ok = false;
+                }
+            } else {
+                try (ProviderCredential _ =
+                        parseCredential(c.getObject("credential").orElseThrow())) {
+                    ok = false;
+                } catch (LlmProviderException ex) {
+                    ok = ex.error().kind().equals(exp.getString("error_kind").orElseThrow());
+                }
+            }
+            if (!ok) {
+                System.err.println("FAIL " + id);
+            }
+            (ok ? passed : failed).add(id);
+        }
+    }
+
+    private static void runRoutingVectors(Path root, List<String> passed, List<String> failed)
+            throws IOException {
+        JsonValue.JsonObject doc = loadJsonObject(root.resolve("tck/vectors/model-routing.json"));
+        List<ModelSpec> catalog = new ArrayList<>();
+        for (JsonValue item : doc.getArray("catalog").orElseThrow().elements()) {
+            catalog.add(ModelSpec.fromJson(item));
+        }
+        for (JsonValue caseVal : doc.getArray("cases").orElseThrow().elements()) {
+            JsonValue.JsonObject c = caseVal.asObject().orElseThrow();
+            String id = c.getString("id").orElseThrow();
+            List<ProviderProfile> profiles = new ArrayList<>();
+            for (JsonValue p : c.getArray("profiles").orElseThrow().elements()) {
+                profiles.add(ProviderProfile.fromJson(p));
+            }
+            JsonValue.JsonObject exp = c.getObject("expected").orElseThrow();
+            boolean expectOk = exp.getBoolean("ok").orElseThrow();
+            boolean ok;
+            try {
+                ResolvedModelRoute route =
+                        ModelRouter.resolveModelRoute(
+                                c.getString("model").orElseThrow(), catalog, profiles);
+                ok =
+                        expectOk
+                                && route.profileId()
+                                        .equals(exp.getString("profile_id").orElseThrow())
+                                && route.canonicalModel()
+                                        .equals(exp.getString("canonical_model").orElseThrow());
+            } catch (ModelRouteException ex) {
+                if (expectOk) {
+                    ok = false;
+                } else {
+                    ModelRouteError err = ex.error();
+                    boolean kindOk = err.kind().equals(exp.getString("error_kind").orElseThrow());
+                    boolean detailOk =
+                            switch (err) {
+                                case ModelRouteError.NotInCatalog(var model) ->
+                                        model.equals(exp.getString("model").orElseThrow());
+                                case ModelRouteError.NoConfiguredProvider(
+                                                var model, var providers) -> {
+                                    List<String> expP =
+                                            exp.getArray("providers").orElseThrow().elements().stream()
+                                                    .map(v -> v.asString().orElseThrow())
+                                                    .toList();
+                                    yield model.equals(exp.getString("model").orElseThrow())
+                                            && providers.equals(expP);
+                                }
+                                case ModelRouteError.AmbiguousProvider(var model, var profs) -> {
+                                    List<String> expP =
+                                            exp.getArray("profiles").orElseThrow().elements().stream()
+                                                    .map(v -> v.asString().orElseThrow())
+                                                    .toList();
+                                    yield model.equals(exp.getString("model").orElseThrow())
+                                            && profs.equals(expP);
+                                }
+                            };
+                    ok = kindOk && detailOk;
+                }
+            }
+            if (!ok) {
+                System.err.println("FAIL " + id);
+            }
+            (ok ? passed : failed).add(id);
+        }
+    }
+
+    private static void runSseVectors(Path root, List<String> passed, List<String> failed)
+            throws IOException {
+        JsonValue.JsonObject doc = loadJsonObject(root.resolve("tck/vectors/sse-parser.json"));
+        for (JsonValue caseVal : doc.getArray("cases").orElseThrow().elements()) {
+            JsonValue.JsonObject c = caseVal.asObject().orElseThrow();
+            String id = c.getString("id").orElseThrow();
+            JsonValue.JsonObject exp = c.getObject("expected").orElseThrow();
+            boolean expectOk = exp.getBoolean("ok").orElseThrow();
+            SseParser parser = new SseParser();
+            boolean ok;
+            try {
+                List<SseEvent> events = new ArrayList<>();
+                Optional<Long> oversized = c.getLong("oversized_line_bytes");
+                if (oversized.isPresent()) {
+                    int n = oversized.get().intValue();
+                    byte[] buf = new byte[n + 1];
+                    byte[] prefix = "data: ".getBytes(StandardCharsets.UTF_8);
+                    System.arraycopy(prefix, 0, buf, 0, prefix.length);
+                    Arrays.fill(buf, prefix.length, n, (byte) 'a');
+                    buf[n] = '\n';
+                    events.addAll(parser.pushBytes(buf));
+                } else {
+                    for (JsonValue ch : c.getArray("chunks").orElseThrow().elements()) {
+                        events.addAll(
+                                parser.pushBytes(
+                                        ch.asString().orElseThrow().getBytes(StandardCharsets.UTF_8)));
+                    }
+                    events.addAll(parser.finish());
+                }
+                if (expectOk) {
+                    List<SseEvent> expectedEvents = new ArrayList<>();
+                    for (JsonValue evVal : exp.getArray("events").orElseThrow().elements()) {
+                        JsonValue.JsonObject e = evVal.asObject().orElseThrow();
+                        expectedEvents.add(
+                                new SseEvent(
+                                        e.getString("event").orElse(null),
+                                        e.getString("data").orElseThrow()));
+                    }
+                    ok = events.equals(expectedEvents);
+                } else {
+                    ok = false;
+                }
+            } catch (SseParseException ex) {
+                ok =
+                        !expectOk
+                                && ex.error()
+                                        .toProviderError()
+                                        .kind()
+                                        .equals(exp.getString("error_kind").orElseThrow());
+            }
+            if (!ok) {
+                System.err.println("FAIL " + id);
+            }
+            (ok ? passed : failed).add(id);
+        }
+    }
+
+    private static void runAggregatorVectors(Path root, List<String> passed, List<String> failed)
+            throws IOException {
+        JsonValue.JsonObject doc =
+                loadJsonObject(root.resolve("tck/vectors/stream-aggregator.json"));
+        for (JsonValue caseVal : doc.getArray("cases").orElseThrow().elements()) {
+            JsonValue.JsonObject c = caseVal.asObject().orElseThrow();
+            String id = c.getString("id").orElseThrow();
+            JsonValue.JsonObject exp = c.getObject("expected").orElseThrow();
+            boolean expectOk = exp.getBoolean("ok").orElseThrow();
+            StreamAggregator agg = new StreamAggregator();
+            boolean ok;
+            try {
+                for (JsonValue chVal : c.getArray("chunks").orElseThrow().elements()) {
+                    agg.push(StreamingChunk.fromJson(chVal));
+                }
+                LlmResponse resp = agg.finalizeResponse();
+                if (expectOk) {
+                    LlmResponse expResp = LlmResponse.fromJson(exp.get("response"));
+                    ok = resp.equals(expResp);
+                    if (!ok) {
+                        System.err.println(id + ": response mismatch\ngot: " + resp + "\nexp: " + expResp);
+                    }
+                } else {
+                    System.err.println(id + ": expected err, got " + resp);
+                    ok = false;
+                }
+            } catch (AggregatorException ex) {
+                ok =
+                        !expectOk
+                                && ex.error()
+                                        .kind()
+                                        .equals(exp.getString("error_kind").orElseThrow());
+                if (!ok) {
+                    System.err.println(id + ": unexpected aggregator error " + ex.error());
+                }
+            }
+            (ok ? passed : failed).add(id);
+        }
+    }
+
+    private static void runSchemaVectors(Path root, List<String> passed, List<String> failed)
+            throws IOException {
+        JsonValue.JsonObject doc = loadJsonObject(root.resolve("tck/vectors/schema-dialect.json"));
+        for (JsonValue caseVal : doc.getArray("cases").orElseThrow().elements()) {
+            JsonValue.JsonObject c = caseVal.asObject().orElseThrow();
+            String id = c.getString("id").orElseThrow();
+            JsonValue.JsonObject exp = c.getObject("expected").orElseThrow();
+            String op = c.getString("operation").orElseThrow();
+            boolean ok =
+                    switch (op) {
+                        case "validate_dialect" -> {
+                            Optional<DialectViolation> violation =
+                                    SchemaValidator.validateDialect(c.get("schema"));
+                            if (exp.getBoolean("ok").orElseThrow()) {
+                                yield violation.isEmpty();
+                            }
+                            if (violation.isEmpty()) {
+                                yield false;
+                            }
+                            Optional<String> expPath = exp.getString("path");
+                            yield expPath.isEmpty() || violation.get().path().equals(expPath.get());
+                        }
+                        case "is_strict_conformant" ->
+                                SchemaValidator.isStrictConformant(c.get("schema"))
+                                        == exp.getBoolean("strict").orElseThrow();
+                        case "coerce_roundtrip" -> {
+                            String toolName = c.getString("tool_name").orElseThrow();
+                            ToolCoercion.CoercedTool coerced =
+                                    ToolCoercion.coerceViaToolUse(toolName, "coerce", c.get("schema"));
+                            LlmResponse resp = LlmResponse.fromJson(c.get("response"));
+                            JsonValue.JsonObject extracted =
+                                    ToolCoercion.extractCoercedResponse(resp, toolName);
+                            yield coerced.tool().name().equals(toolName)
+                                    && coerced.toolChoice().equals(ToolChoice.tool(toolName))
+                                    && extracted.equals(exp.get("extracted"));
+                        }
+                        default -> throw new IllegalStateException("Unknown schema op: " + op);
+                    };
+            if (!ok) {
+                System.err.println("FAIL " + id);
+            }
+            (ok ? passed : failed).add(id);
+        }
+    }
+
+    private static void runRetryVectors(Path root, List<String> passed, List<String> failed)
+            throws IOException {
+        JsonValue.JsonObject doc = loadJsonObject(root.resolve("tck/vectors/retry-policy.json"));
+        for (JsonValue caseVal : doc.getArray("cases").orElseThrow().elements()) {
+            JsonValue.JsonObject c = caseVal.asObject().orElseThrow();
+            String id = c.getString("id").orElseThrow();
+            String op = c.getString("operation").orElseThrow();
+            boolean ok =
+                    switch (op) {
+                        case "backoff_schedule" -> {
+                            Duration base = Duration.ofMillis(c.getLong("base_ms").orElseThrow());
+                            Duration ceiling =
+                                    Duration.ofMillis(c.getLong("ceiling_ms").orElseThrow());
+                            int maxRetries = c.getLong("max_retries").orElseThrow().intValue();
+                            List<Long> got = new ArrayList<>(maxRetries);
+                            for (int i = 0; i < maxRetries; i++) {
+                                got.add(
+                                        RetryPolicy.exponentialBackoff(i, base, ceiling)
+                                                .toMillis());
+                            }
+                            List<Long> exp =
+                                    c.getArray("expected_delays_ms").orElseThrow().elements().stream()
+                                            .map(v -> v.asNumber().orElseThrow().longValue())
+                                            .toList();
+                            yield got.equals(exp);
+                        }
+                        case "parse_retry_after" -> {
+                            String header = c.getString("header").orElseThrow();
+                            Instant now = Instant.ofEpochSecond(c.getLong("now_epoch_s").orElseThrow());
+                            Duration max =
+                                    Duration.ofSeconds(c.getLong("max_retry_after_s").orElseThrow());
+                            Optional<Long> got =
+                                    RetryPolicy.parseRetryAfter(header, now, max)
+                                            .map(Duration::toMillis);
+                            Optional<Long> exp = c.getLong("expected_delay_ms");
+                            yield got.equals(exp);
+                        }
+                        default -> throw new IllegalStateException("Unknown retry op: " + op);
+                    };
+            if (!ok) {
+                System.err.println("FAIL " + id);
+            }
+            (ok ? passed : failed).add(id);
+        }
+    }
+
+    private static void runCassetteVectors(Path root, List<String> passed, List<String> failed)
+            throws IOException {
+        JsonValue.JsonObject doc = loadJsonObject(root.resolve("tck/vectors/cassette-digest.json"));
+        for (JsonValue caseVal : doc.getArray("cases").orElseThrow().elements()) {
+            JsonValue.JsonObject c = caseVal.asObject().orElseThrow();
+            String id = c.getString("id").orElseThrow();
+            LlmRequest req = LlmRequest.fromJson(c.get("request"));
+            String canon = JcsCanonicalizer.canonicalize(req.toJson());
+            String sha = JcsCanonicalizer.requestDigest(req);
+            boolean ok =
+                    canon.equals(c.getString("expected_canonical_json").orElseThrow())
+                            && sha.equals(c.getString("expected_sha256_hex").orElseThrow());
+            if (!ok) {
+                System.err.println(
+                        "FAIL "
+                                + id
+                                + "\ncanon got: "
+                                + canon
+                                + "\ncanon exp: "
+                                + c.getString("expected_canonical_json").orElse("")
+                                + "\nsha got: "
+                                + sha);
+            }
+            (ok ? passed : failed).add(id);
+        }
+    }
+
+    private static void runWireSuites(
+            Path root,
+            HttpClient controlHttp,
+            String serverUrl,
+            List<String> passed,
+            List<String> failed)
+            throws IOException {
+        List<Path> wireFiles;
+        try (Stream<Path> s = Files.list(root.resolve("tck/wire"))) {
+            wireFiles =
+                    s.filter(p -> p.toString().endsWith(".json"))
+                            .sorted(Comparator.comparing(Path::toString))
+                            .toList();
+        }
+        for (Path wf : wireFiles) {
+            JsonValue.JsonObject doc = loadJsonObject(wf);
+            for (JsonValue scVal : doc.getArray("scenarios").orElseThrow().elements()) {
+                JsonValue.JsonObject sc = scVal.asObject().orElseThrow();
+                String id = sc.getString("id").orElseThrow();
+                try {
+                    executeWireScenario(controlHttp, serverUrl, sc);
+                    passed.add(id);
+                } catch (Throwable ex) {
+                    System.err.println("FAIL " + id + ": " + ex.getMessage());
+                    failed.add(id);
+                }
+            }
+        }
+    }
+
+    private static void executeWireScenario(
+            HttpClient controlHttp, String serverUrl, JsonValue.JsonObject sc) throws Exception {
+        String id = sc.getString("id").orElseThrow();
+        HttpRequest beginReq =
+                HttpRequest.newBuilder(URI.create(serverUrl + "/__tck/session"))
+                        .header("content-type", "application/json")
+                        .POST(
+                                HttpRequest.BodyPublishers.ofString(
+                                        JsonCodec.stringify(
+                                                JsonValue.objectBuilder()
+                                                        .put("scenario_id", id)
+                                                        .build())))
+                        .build();
+        HttpResponse<String> beginResp =
+                controlHttp.send(beginReq, HttpResponse.BodyHandlers.ofString());
+        JsonValue.JsonObject begin = JsonCodec.parse(beginResp.body()).asObject().orElseThrow();
+        String sid = begin.getString("session_id").orElseThrow();
+        String baseUrl = begin.getString("base_url").orElseThrow();
+
+        JsonValue.JsonObject profV = sc.getObject("profile").orElseThrow();
+        if (profV.getString("base_url_suffix").isPresent()) {
+            baseUrl = baseUrl + profV.getString("base_url_suffix").get();
+        }
+
+        ProviderKind kind = ProviderKind.fromWireValue(profV.getString("kind").orElseThrow());
+        ProviderProfile profile =
+                ProviderProfile.of(
+                        ProviderProfileParams.builder(profV.getString("id").orElseThrow(), kind)
+                                .credentialRef(profV.getString("credential_ref").orElse(null))
+                                .baseUrl(baseUrl)
+                                .apiVersion(profV.getString("api_version").orElse(null))
+                                .deployment(profV.getString("deployment").orElse(null))
+                                .build());
+
+        ProviderCredential credential =
+                sc.getObject("credential").map(TckConformanceTest::parseCredential).orElse(null);
+
+        ClientOptions.Builder optsBuilder = ClientOptions.builder();
+        if (profV.getArray("capabilities_override").isPresent()) {
+            Set<ProviderCapability> caps = EnumSet.noneOf(ProviderCapability.class);
+            for (JsonValue cv : profV.getArray("capabilities_override").get().elements()) {
+                caps.add(ProviderCapability.fromWireValue(cv.asString().orElseThrow()));
+            }
+            optsBuilder.capabilitiesOverride(caps);
+        }
+
+        Long cancelAfterMs = null;
+        Optional<JsonValue.JsonObject> coOpt = sc.getObject("client_options");
+        if (coOpt.isPresent()) {
+            JsonValue.JsonObject co = coOpt.get();
+            co.getLong("connect_timeout_ms")
+                    .ifPresent(v -> optsBuilder.connectTimeout(Duration.ofMillis(v)));
+            co.getLong("unary_deadline_ms")
+                    .ifPresent(v -> optsBuilder.unaryDeadline(Duration.ofMillis(v)));
+            co.getLong("awaiting_response_ms")
+                    .ifPresent(v -> optsBuilder.awaitingResponse(Duration.ofMillis(v)));
+            co.getLong("stream_idle_ms")
+                    .ifPresent(v -> optsBuilder.streamIdle(Duration.ofMillis(v)));
+            co.getLong("retry_backoff_base_ms")
+                    .ifPresent(v -> optsBuilder.retryBackoffBase(Duration.ofMillis(v)));
+            cancelAfterMs = co.getLong("cancel_after_ms").orElse(null);
+            co.getString("openrouter_referer").ifPresent(optsBuilder::openrouterReferer);
+            co.getString("openrouter_title").ifPresent(optsBuilder::openrouterTitle);
+            if (co.containsKey("openrouter_provider_preferences")) {
+                optsBuilder.openrouterProviderPreferences(
+                        co.get("openrouter_provider_preferences"));
+            }
+        }
+
+        LlmRequest request = LlmRequest.fromJson(sc.get("request"));
+        CancellationToken cancel = CancellationToken.create();
+        Thread cancelThread = null;
+        if (cancelAfterMs != null) {
+            if (cancelAfterMs == 0L) {
+                cancel.cancel();
+            } else {
+                long delayMs = cancelAfterMs;
+                cancelThread =
+                        Thread.ofVirtual()
+                                .start(
+                                        () -> {
+                                            try {
+                                                Thread.sleep(delayMs);
+                                                cancel.cancel();
+                                            } catch (InterruptedException ignored) {
+                                                Thread.currentThread().interrupt();
+                                            }
+                                        });
+            }
+        }
+
+        String mode = sc.getString("mode").orElseThrow();
+        int chunkCount = 0;
+        LlmResponse actualResp = null;
+        LlmProviderError actualErr = null;
+
+        try (ProviderCredential _ = credential;
+                LlmProvider provider =
+                        LlmProviders.create(profile, credential, optsBuilder.build())) {
+            if ("unary".equals(mode)) {
+                actualResp = provider.dispatch(request, cancel);
+            } else if ("stream".equals(mode)) {
+                try (ChunkStream stream = provider.dispatchStream(request, cancel)) {
+                    StreamAggregator agg = new StreamAggregator();
+                    while (true) {
+                        Optional<StreamingChunk> item = stream.next();
+                        if (item.isEmpty()) {
+                            break;
+                        }
+                        chunkCount++;
+                        agg.push(item.get());
+                    }
+                    actualResp = agg.finalizeResponse();
+                } catch (AggregatorException ex) {
+                    actualErr = ex.error().toProviderError();
+                }
+            } else {
+                throw new IllegalStateException("Unknown mode: " + mode);
+            }
+        } catch (LlmProviderException ex) {
+            actualErr = ex.error();
+        } finally {
+            if (cancelThread != null) {
+                cancelThread.interrupt();
+            }
+        }
+
+        JsonValue.JsonObject exp = sc.getObject("expected").orElseThrow();
+        String outcome = exp.getString("outcome").orElseThrow();
+        if ("ok".equals(outcome)) {
+            if (actualErr != null) {
+                throw new AssertionError("expected ok, got error: " + actualErr);
+            }
+            LlmResponse expResp = LlmResponse.fromJson(exp.get("response"));
+            if (!expResp.equals(actualResp)) {
+                throw new AssertionError(
+                        "response mismatch\ngot: "
+                                + JsonCodec.stringifyPretty(actualResp.toJson())
+                                + "\nexp: "
+                                + JsonCodec.stringifyPretty(expResp.toJson()));
+            }
+            Optional<Long> minC = exp.getLong("min_chunks");
+            if (minC.isPresent() && chunkCount < minC.get()) {
+                throw new AssertionError(
+                        "expected at least " + minC.get() + " stream chunks, got " + chunkCount);
+            }
+        } else if ("error".equals(outcome)) {
+            if (actualErr == null) {
+                throw new AssertionError("expected error, got ok response: " + actualResp);
+            }
+            JsonValue.JsonObject expErr = exp.getObject("error").orElseThrow();
+            String expKind = expErr.getString("kind").orElseThrow();
+            if (!actualErr.kind().equals(expKind)) {
+                throw new AssertionError(
+                        "error kind mismatch: expected '" + expKind + "', got " + actualErr);
+            }
+            switch (actualErr) {
+                case LlmProviderError.CapabilityUnsupported(var cap) -> {
+                    ProviderCapability expCap =
+                            ProviderCapability.fromWireValue(
+                                    expErr.getString("capability").orElseThrow());
+                    if (cap != expCap) {
+                        throw new AssertionError(
+                                "capability mismatch: got " + cap + ", exp " + expCap);
+                    }
+                }
+                case LlmProviderError.ContextExceeded(var model, _, _) -> {
+                    Optional<String> m = expErr.getString("model");
+                    if (m.isPresent() && !model.equals(m.get())) {
+                        throw new AssertionError("model mismatch: got " + model + ", exp " + m.get());
+                    }
+                }
+                case LlmProviderError.Transient(var status, _) -> {
+                    Optional<Long> s = expErr.getLong("status");
+                    if (s.isPresent() && status != s.get().intValue()) {
+                        throw new AssertionError("status mismatch: got " + status + ", exp " + s.get());
+                    }
+                }
+                case LlmProviderError.UpstreamTimeout(var phase) -> {
+                    Optional<String> p = expErr.getString("phase");
+                    if (p.isPresent() && !phase.wireValue().equals(p.get())) {
+                        throw new AssertionError(
+                                "phase mismatch: got " + phase.wireValue() + ", exp " + p.get());
+                    }
+                }
+                case LlmProviderError.RateLimited(var secs) -> {
+                    Optional<Long> s = expErr.getLong("retry_after_seconds");
+                    if (s.isPresent() && !s.get().equals(secs)) {
+                        throw new AssertionError(
+                                "retry_after_seconds mismatch: got " + secs + ", exp " + s.get());
+                    }
+                }
+                case LlmProviderError.Cancelled _,
+                        LlmProviderError.Configuration _,
+                        LlmProviderError.Filtered _,
+                        LlmProviderError.Status _,
+                        LlmProviderError.Parse _,
+                        LlmProviderError.Http _,
+                        LlmProviderError.Internal _ -> {}
+            }
+        } else {
+            throw new IllegalStateException("Unknown expected outcome: " + outcome);
+        }
+
+        HttpRequest verifyReq =
+                HttpRequest.newBuilder(
+                                URI.create(serverUrl + "/__tck/session/" + sid + "/verify"))
+                        .POST(HttpRequest.BodyPublishers.noBody())
+                        .build();
+        HttpResponse<String> verifyResp =
+                controlHttp.send(verifyReq, HttpResponse.BodyHandlers.ofString());
+        JsonValue.JsonObject verify = JsonCodec.parse(verifyResp.body()).asObject().orElseThrow();
+        if (!Boolean.TRUE.equals(verify.getBoolean("ok").orElse(null))) {
+            throw new AssertionError("tck/server wire verification failed: " + verifyResp.body());
+        }
+    }
+}
