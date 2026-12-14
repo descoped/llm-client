@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://descoped.io/schemas/llm-client/v0.1/tck-manifest.schema.json",
+  "title": "TckManifest",
+  "description": "Authoritative manifest of all required conformance scenario IDs for descoped/llm-client v0.1.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["spec_version", "suites"],
+  "properties": {
+    "spec_version": {
+      "type": "string",
+      "const": "0.1"
+    },
+    "suites": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "layer", "file", "cases"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "layer": { "enum": ["vectors", "wire"] },
+          "file": { "type": "string", "minLength": 1 },
+          "cases": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._/-]*$"
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "TckReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["spec_version", "language", "passed", "failed", "skipped"],
+      "properties": {
+        "spec_version": { "type": "string", "const": "0.1" },
+        "language": {
+          "type": "string",
+          "enum": ["rust", "ts", "python", "java", "go"]
+        },
+        "passed": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string" }
+        },
+        "failed": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string" }
+        },
+        "skipped": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string" }
+        }
+      }
+    }
+  }
+}

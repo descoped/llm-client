@@ -1,0 +1,68 @@
+{
+  "suite": "retry-policy",
+  "cases": [
+    {
+      "id": "vectors/retry/exponential-backoff-curve",
+      "description": "Deterministic exponential backoff curve with 500ms base and 8000ms ceiling (6 retries)",
+      "operation": "backoff_schedule",
+      "base_ms": 500,
+      "ceiling_ms": 8000,
+      "max_retries": 6,
+      "expected_delays_ms": [500, 1000, 2000, 4000, 8000, 8000]
+    },
+    {
+      "id": "vectors/retry/retry-after-integer-seconds",
+      "description": "Parses trimmed unsigned integer delta-seconds verbatim",
+      "operation": "parse_retry_after",
+      "header": "  7  ",
+      "now_epoch_s": 1765738800,
+      "max_retry_after_s": 60,
+      "expected_delay_ms": 7000
+    },
+    {
+      "id": "vectors/retry/retry-after-zero-honored",
+      "description": "Retry-After: 0 is honored as 0ms rather than falling back to backoff",
+      "operation": "parse_retry_after",
+      "header": "0",
+      "now_epoch_s": 1765738800,
+      "max_retry_after_s": 60,
+      "expected_delay_ms": 0
+    },
+    {
+      "id": "vectors/retry/retry-after-capped-at-max",
+      "description": "Excessively large Retry-After is capped at max_retry_after_s (60s)",
+      "operation": "parse_retry_after",
+      "header": "3600",
+      "now_epoch_s": 1765738800,
+      "max_retry_after_s": 60,
+      "expected_delay_ms": 60000
+    },
+    {
+      "id": "vectors/retry/retry-after-http-date-future",
+      "description": "Parses RFC 9110 IMF-fixdate relative to now",
+      "operation": "parse_retry_after",
+      "header": "Sun, 14 Dec 2025 19:00:15 GMT",
+      "now_epoch_s": 1765738800,
+      "max_retry_after_s": 60,
+      "expected_delay_ms": 15000
+    },
+    {
+      "id": "vectors/retry/retry-after-http-date-past-zero",
+      "description": "Past HTTP-date yields 0ms delay",
+      "operation": "parse_retry_after",
+      "header": "Sun, 14 Dec 2025 18:59:50 GMT",
+      "now_epoch_s": 1765738800,
+      "max_retry_after_s": 60,
+      "expected_delay_ms": 0
+    },
+    {
+      "id": "vectors/retry/retry-after-invalid-returns-null",
+      "description": "Decimal, negative, or garbage Retry-After returns null (triggers backoff)",
+      "operation": "parse_retry_after",
+      "header": "1.5",
+      "now_epoch_s": 1765738800,
+      "max_retry_after_s": 60,
+      "expected_delay_ms": null
+    }
+  ]
+}

@@ -1,0 +1,583 @@
+{
+  "suite": "wire-openai-responses",
+  "provider_kind": "openai",
+  "scenarios": [
+    {
+      "id": "wire/openai-responses/unary-chat-no-reasoning-double-count",
+      "description": "Unary Responses API chat verifies store:false, Bearer auth, and output_tokens without reasoning double-counting",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "credential_ref": "openai-key"
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          { "role": "system", "content": [{ "kind": "text", "text": "Be concise." }] },
+          { "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {},
+        "reasoning": "low"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-tck-openai",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": {
+              "model": "gpt-6.2-sol",
+              "instructions": "Be concise.",
+              "max_output_tokens": 64,
+              "reasoning": { "effort": "low" },
+              "store": false,
+              "stream": false
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_001",
+              "model": "gpt-6.2-sol-2026-11",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "reasoning",
+                  "summary": [{ "type": "summary_text", "text": "Short greeting." }],
+                  "encrypted_content": "ZW5jcnlwdGVkLW9wYXF1ZQ=="
+                },
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [{ "type": "output_text", "text": "Hello!" }]
+                }
+              ],
+              "usage": {
+                "input_tokens": 15,
+                "output_tokens": 42,
+                "input_tokens_details": { "cached_tokens": 5 },
+                "output_tokens_details": { "reasoning_tokens": 30 }
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            { "kind": "thinking", "text": "Short greeting.", "encrypted": "ZW5jcnlwdGVkLW9wYXF1ZQ==" },
+            { "kind": "text", "text": "Hello!" }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 15, "output_tokens": 42, "cached_tokens": 5 },
+          "model_id": "gpt-6.2-sol-2026-11"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/streaming-tool-call-parity",
+      "description": "Streaming Responses SSE tool call produces FinishReason.tool_use matching unary dispatch",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "credential_ref": "openai-key"
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Weather in Oslo?" }] }
+        ],
+        "max_tokens": 128,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Lookup weather",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["city"],
+              "properties": { "city": { "type": "string" } }
+            }
+          }
+        ],
+        "tool_choice": { "kind": "auto" },
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-tck-openai",
+              "accept": "text/event-stream"
+            },
+            "body_contains": {
+              "model": "gpt-6.2-sol",
+              "stream": true,
+              "store": false
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              { "data": "event: response.created\ndata: {\"response\":{\"id\":\"resp_s1\",\"model\":\"gpt-6.2-sol\"}}\n\n" },
+              { "data": "event: response.output_item.added\ndata: {\"output_index\":0,\"item\":{\"type\":\"function_call\",\"call_id\":\"call_w1\",\"name\":\"get_weather\"}}\n\n" },
+              { "data": "event: response.function_call_arguments.delta\ndata: {\"output_index\":0,\"delta\":\"{\\\"city\\\":\"}\n\n" },
+              { "data": "event: response.function_call_arguments.delta\ndata: {\"output_index\":0,\"delta\":\"\\\"Oslo\\\"}\"}\n\n" },
+              { "data": "event: response.output_item.done\ndata: {\"output_index\":0,\"item\":{\"type\":\"function_call\",\"call_id\":\"call_w1\",\"name\":\"get_weather\"}}\n\n" },
+              { "data": "event: response.completed\ndata: {\"response\":{\"status\":\"completed\",\"model\":\"gpt-6.2-sol\",\"usage\":{\"input_tokens\":20,\"output_tokens\":14,\"input_tokens_details\":{\"cached_tokens\":0}}}}\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "min_chunks": 5,
+        "response": {
+          "content": [
+            { "kind": "tool_use", "id": "call_w1", "name": "get_weather", "input": { "city": "Oslo" } }
+          ],
+          "finish_reason": { "kind": "tool_use" },
+          "usage": { "input_tokens": 20, "output_tokens": 14, "cached_tokens": 0 },
+          "model_id": "gpt-6.2-sol"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/retry-429-then-ok",
+      "description": "Retries HTTP 429 honoring Retry-After: 0 and succeeds on attempt 2",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "credential_ref": "openai-key"
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "client_options": { "retry_backoff_base_ms": 0 },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Ping" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 429,
+            "headers": { "content-type": "application/json", "retry-after": "0" },
+            "body_json": { "error": { "message": "Rate limit reached", "type": "rate_limit_error" } }
+          }
+        },
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "model": "gpt-6.2-sol",
+              "status": "completed",
+              "output": [{ "type": "message", "role": "assistant", "content": [{ "type": "output_text", "text": "Pong" }] }],
+              "usage": { "input_tokens": 3, "output_tokens": 2 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "Pong" }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 3, "output_tokens": 2, "cached_tokens": 0 },
+          "model_id": "gpt-6.2-sol"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-context-exceeded-400",
+      "description": "400 context_length_exceeded classifies deterministically as context_exceeded without retrying",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "credential_ref": "openai-key"
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Too long" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 400,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "code": "context_length_exceeded",
+                "type": "invalid_request_error",
+                "message": "Your input exceeds the context window of this model."
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "context_exceeded", "model": "gpt-6.2-sol" }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-transient-503-no-retry",
+      "description": "503 fails immediately as transient (never consumes 429 retry budget)",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "credential_ref": "openai-key"
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 503,
+            "headers": { "content-type": "application/json" },
+            "body_json": { "error": { "message": "Overloaded" } }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "transient", "status": 503 }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-stream-idle-timeout",
+      "description": "Mid-stream stall beyond stream_idle_ms yields upstream_timeout { phase: stream_idle }",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "credential_ref": "openai-key"
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "client_options": {
+        "awaiting_response_ms": 2000,
+        "stream_idle_ms": 150
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Stall" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              { "data": "event: response.output_text.delta\ndata: {\"delta\":\"Hi\"}\n\n" },
+              { "delay_ms": 600, "data": "event: response.completed\ndata: {\"response\":{\"status\":\"completed\"}}\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "upstream_timeout", "phase": "stream_idle" }
+      }
+    },
+    {
+      "id": "wire/openai-responses/stream-keepalive-resets-idle",
+      "description": "SSE comment keep-alives reset raw-byte stream_idle timer so stream completes",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "credential_ref": "openai-key"
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "client_options": {
+        "awaiting_response_ms": 2000,
+        "stream_idle_ms": 200
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Slow" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              { "delay_ms": 80, "data": ": keepalive\n\n" },
+              { "delay_ms": 80, "data": ": keepalive\n\n" },
+              { "delay_ms": 80, "data": "event: response.output_text.delta\ndata: {\"delta\":\"Alive\"}\n\n" },
+              { "delay_ms": 80, "data": "event: response.completed\ndata: {\"response\":{\"status\":\"completed\",\"model\":\"gpt-6.2-sol\",\"usage\":{\"input_tokens\":4,\"output_tokens\":1}}}\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "Alive" }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 4, "output_tokens": 1, "cached_tokens": 0 },
+          "model_id": "gpt-6.2-sol"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-cancel-in-flight",
+      "description": "Cancelling while awaiting slow headers surfaces exclusively as LlmProviderError.cancelled",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "credential_ref": "openai-key"
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "client_options": {
+        "unary_deadline_ms": 5000,
+        "cancel_after_ms": 80
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Cancel me" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "delay_headers_ms": 1500,
+            "headers": { "content-type": "application/json" },
+            "body_json": { "model": "gpt-6.2-sol", "status": "completed", "output": [] }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "cancelled" }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-awaiting-response-timeout",
+      "description": "Slow headers on streaming call exceeding awaiting_response_ms yield upstream_timeout { phase: awaiting_response }",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "credential_ref": "openai-key"
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "client_options": {
+        "awaiting_response_ms": 150,
+        "stream_idle_ms": 2000
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Slow head" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "delay_headers_ms": 600,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              { "data": "event: response.completed\ndata: {\"response\":{\"status\":\"completed\"}}\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "upstream_timeout", "phase": "awaiting_response" }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-request-deadline-timeout",
+      "description": "Unary call exceeding unary_deadline_ms yields upstream_timeout { phase: request_deadline }",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "credential_ref": "openai-key"
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "client_options": {
+        "unary_deadline_ms": 150
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Slow unary" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "delay_headers_ms": 600,
+            "headers": { "content-type": "application/json" },
+            "body_json": { "model": "gpt-6.2-sol", "status": "completed", "output": [] }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "upstream_timeout", "phase": "request_deadline" }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-retry-429-exhausted-7-attempts",
+      "description": "7 consecutive 429s (1 initial + 6 retries) exhaust budget and return rate_limited { retry_after_seconds: 12 } with no sleep after attempt 7",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "credential_ref": "openai-key"
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "client_options": {
+        "unary_deadline_ms": 5000,
+        "retry_backoff_base_ms": 0
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Exhaust 429" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": { "status": 429, "headers": { "content-type": "application/json", "retry-after": "0" }, "body_json": { "error": { "message": "limit 1" } } }
+        },
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": { "status": 429, "headers": { "content-type": "application/json", "retry-after": "0" }, "body_json": { "error": { "message": "limit 2" } } }
+        },
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": { "status": 429, "headers": { "content-type": "application/json", "retry-after": "0" }, "body_json": { "error": { "message": "limit 3" } } }
+        },
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": { "status": 429, "headers": { "content-type": "application/json", "retry-after": "0" }, "body_json": { "error": { "message": "limit 4" } } }
+        },
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": { "status": 429, "headers": { "content-type": "application/json", "retry-after": "0" }, "body_json": { "error": { "message": "limit 5" } } }
+        },
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": { "status": 429, "headers": { "content-type": "application/json", "retry-after": "0" }, "body_json": { "error": { "message": "limit 6" } } }
+        },
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": { "status": 429, "headers": { "content-type": "application/json", "retry-after": "12" }, "body_json": { "error": { "message": "limit 7 final" } } }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "rate_limited", "retry_after_seconds": 12 }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-cancel-during-retry-sleep",
+      "description": "Cancelling while sleeping for 429 Retry-After aborts immediately as cancelled without sending attempt 2",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "credential_ref": "openai-key"
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "client_options": {
+        "unary_deadline_ms": 5000,
+        "cancel_after_ms": 80
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Cancel backoff" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 429,
+            "headers": { "content-type": "application/json", "retry-after": "5" },
+            "body_json": { "error": { "message": "sleep 5s" } }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "cancelled" }
+      }
+    }
+  ]
+}

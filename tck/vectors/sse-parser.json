@@ -1,0 +1,70 @@
+{
+  "suite": "sse-parser",
+  "cases": [
+    {
+      "id": "vectors/sse/basic-lf-and-crlf",
+      "description": "Parses LF and CRLF frames with event and data fields",
+      "chunks": [
+        "event: message_start\ndata: {\"a\":1}\n\n",
+        "event: content_block_delta\r\ndata: {\"b\":2}\r\n\r\n"
+      ],
+      "expected": {
+        "ok": true,
+        "events": [
+          { "event": "message_start", "data": "{\"a\":1}" },
+          { "event": "content_block_delta", "data": "{\"b\":2}" }
+        ]
+      }
+    },
+    {
+      "id": "vectors/sse/split-across-chunks-and-multiline-data",
+      "description": "Reassembles line split mid-token and joins multiple data lines with LF",
+      "chunks": [
+        "data: line",
+        "1\nda",
+        "ta:  line2\n\n"
+      ],
+      "expected": {
+        "ok": true,
+        "events": [
+          { "event": null, "data": "line1\n line2" }
+        ]
+      }
+    },
+    {
+      "id": "vectors/sse/comments-and-unknown-fields-ignored",
+      "description": "Keep-alive comments, id, retry, and blank lines ignored cleanly",
+      "chunks": [
+        ": OPENROUTER PROCESSING\n\nid: 42\nretry: 1000\nfoo: bar\ndata: [DONE]\n\n"
+      ],
+      "expected": {
+        "ok": true,
+        "events": [
+          { "event": null, "data": "[DONE]" }
+        ]
+      }
+    },
+    {
+      "id": "vectors/sse/eof-flushes-unterminated-event",
+      "description": "EOF without trailing blank line still flushes buffered event",
+      "chunks": [
+        "event: response.completed\ndata: {\"status\":\"completed\"}"
+      ],
+      "expected": {
+        "ok": true,
+        "events": [
+          { "event": "response.completed", "data": "{\"status\":\"completed\"}" }
+        ]
+      }
+    },
+    {
+      "id": "vectors/sse/err-line-exceeds-1mib",
+      "description": "Single SSE line exceeding 1,048,576 bytes fails closed with parse error",
+      "oversized_line_bytes": 1048577,
+      "expected": {
+        "ok": false,
+        "error_kind": "parse"
+      }
+    }
+  ]
+}

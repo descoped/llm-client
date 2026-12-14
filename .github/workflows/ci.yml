@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'LICENSE'
+      - '.claude/**'
+      - '.github/workflows/claude.yml'
+      - '.gitignore'
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - 'LICENSE'
+      - '.claude/**'
+      - '.github/workflows/claude.yml'
+      - '.gitignore'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  tck:
+    name: Spec & Conformance TCK
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate JSON schemas (Draft 2020-12), TCK vectors, wire scenarios, and manifest
+        run: |
+          python3 -m venv "$RUNNER_TEMP/tck-venv"
+          "$RUNNER_TEMP/tck-venv/bin/pip" install --quiet jsonschema
+          "$RUNNER_TEMP/tck-venv/bin/python" tck/verify_parity.py --manifest tck/manifest.json --repo-root . --require-jsonschema
+
+      - name: Check formatting, clippy, and tests on shared TCK loopback server
+        working-directory: tck/server
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test --locked

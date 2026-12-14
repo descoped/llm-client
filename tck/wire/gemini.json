@@ -1,0 +1,310 @@
+{
+  "suite": "wire-gemini",
+  "provider_kind": "gemini",
+  "scenarios": [
+    {
+      "id": "wire/gemini/unary-thinking-and-usage-rollout",
+      "description": "Gemini generateContent sends x-goog-api-key, systemInstruction, thinkingConfig.thinkingLevel, and rolls thoughtsTokenCount into output_tokens",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini",
+        "credential_ref": "gemini-key"
+      },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          { "role": "system", "content": [{ "kind": "text", "text": "Answer in one word." }] },
+          { "role": "user", "content": [{ "kind": "text", "text": "Capital of Norway?" }] }
+        ],
+        "max_tokens": 128,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": { "temperature": 0.1, "top_k": 40 },
+        "reasoning": "low"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent",
+            "required_headers": {
+              "x-goog-api-key": "AIza-tck-secret",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+            "body_contains": {
+              "systemInstruction": { "parts": [{ "text": "Answer in one word." }] },
+              "generationConfig": {
+                "maxOutputTokens": 128,
+                "temperature": 0.1,
+                "topK": 40,
+                "thinkingConfig": {
+                  "includeThoughts": true,
+                  "thinkingLevel": "LOW"
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "modelVersion": "gemini-3.8-flash",
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      { "thought": true, "text": "Norway capital is Oslo.", "thoughtSignature": "tsig-1" },
+                      { "text": "Oslo" }
+                    ]
+                  },
+                  "finishReason": "STOP"
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 14,
+                "candidatesTokenCount": 3,
+                "thoughtsTokenCount": 9,
+                "cachedContentTokenCount": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            { "kind": "thinking", "text": "Norway capital is Oslo.", "signature": "tsig-1" },
+            { "kind": "text", "text": "Oslo" }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 14, "output_tokens": 12, "cached_tokens": 4 },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/multiturn-thought-signature-and-tool-name-recovery",
+      "description": "Echoes thoughtSignature verbatim on functionCall and recovers functionResponse.name from prior tool_use_id",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini",
+        "credential_ref": "gemini-key"
+      },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Check weather" }] },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "fc-99",
+                "name": "get_weather",
+                "input": { "city": "Oslo" },
+                "signature": "gem-sig-verbatim-42"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              { "kind": "tool_result", "tool_use_id": "fc-99", "output": "Sunny 18C", "is_error": false }
+            ]
+          }
+        ],
+        "max_tokens": 128,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get weather",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["city"],
+              "properties": { "city": { "type": "string" } }
+            }
+          }
+        ],
+        "tool_choice": { "kind": "auto" },
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent",
+            "required_headers": { "x-goog-api-key": "AIza-tck-secret" },
+            "body_contains": {
+              "contents": [
+                { "role": "user", "parts": [{ "text": "Check weather" }] },
+                {
+                  "role": "model",
+                  "parts": [
+                    {
+                      "functionCall": { "id": "fc-99", "name": "get_weather", "args": { "city": "Oslo" } },
+                      "thoughtSignature": "gem-sig-verbatim-42"
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "functionResponse": {
+                        "id": "fc-99",
+                        "name": "get_weather",
+                        "response": { "name": "get_weather", "content": "Sunny 18C" }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "modelVersion": "gemini-3.8-flash",
+              "candidates": [
+                {
+                  "content": { "role": "model", "parts": [{ "text": "It is sunny and 18C in Oslo." }] },
+                  "finishReason": "STOP"
+                }
+              ],
+              "usageMetadata": { "promptTokenCount": 30, "candidatesTokenCount": 10 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "It is sunny and 18C in Oslo." }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 30, "output_tokens": 10, "cached_tokens": 0 },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/streaming-sse-empty-signed-thought-and-tool",
+      "description": "Gemini ?alt=sse preserves empty-text signed thought and promotes tool call finish_reason to tool_use",
+      "mode": "stream",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini",
+        "credential_ref": "gemini-key"
+      },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Ping tool" }] }],
+        "max_tokens": 128,
+        "tools": [
+          {
+            "name": "ping",
+            "description": "Ping",
+            "input_schema": { "type": "object", "additionalProperties": false, "properties": {} }
+          }
+        ],
+        "tool_choice": { "kind": "auto" },
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:streamGenerateContent",
+            "query": { "alt": "sse" },
+            "required_headers": {
+              "x-goog-api-key": "AIza-tck-secret",
+              "accept": "text/event-stream"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              { "data": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"thought\":true,\"text\":\"\",\"thoughtSignature\":\"empty-sig-1\"}]}}]}\n\n" },
+              { "data": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":\"fc-1\",\"name\":\"ping\",\"args\":{}},\"thoughtSignature\":\"fc-sig-1\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":9,\"candidatesTokenCount\":5,\"thoughtsTokenCount\":2}}\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "min_chunks": 4,
+        "response": {
+          "content": [
+            { "kind": "thinking", "text": "", "signature": "empty-sig-1" },
+            { "kind": "tool_use", "id": "fc-1", "name": "ping", "input": {}, "signature": "fc-sig-1" }
+          ],
+          "finish_reason": { "kind": "tool_use" },
+          "usage": { "input_tokens": 9, "output_tokens": 7, "cached_tokens": 0 },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/safety-finish-and-context-exceeded",
+      "description": "Gemini MALFORMED_FUNCTION_CALL maps to FinishReason.filtered { reason: malformed_tool_call }",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini",
+        "credential_ref": "gemini-key"
+      },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Trigger" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent"
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "modelVersion": "gemini-3.8-flash",
+              "candidates": [
+                {
+                  "content": { "role": "model", "parts": [] },
+                  "finishReason": "MALFORMED_FUNCTION_CALL"
+                }
+              ],
+              "usageMetadata": { "promptTokenCount": 5, "candidatesTokenCount": 0 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [],
+          "finish_reason": { "kind": "filtered", "reason": { "kind": "malformed_tool_call" } },
+          "usage": { "input_tokens": 5, "output_tokens": 0, "cached_tokens": 0 },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,139 @@
+{
+  "suite": "cassette-digest",
+  "cases": [
+    {
+      "id": "vectors/cassette/jcs-minimal-request",
+      "description": "RFC 8785 JCS canonical JSON SHA-256 digest of a minimal LlmRequest",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 256,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "expected_canonical_json": "{\"max_tokens\":256,\"messages\":[{\"content\":[{\"kind\":\"text\",\"text\":\"Hello\"}],\"role\":\"user\"}],\"model\":\"gpt-6.2-sol\",\"response_format\":{\"kind\":\"auto\"},\"sampling\":{},\"tools\":[]}",
+      "expected_sha256_hex": "66b8377cbacf3c04a99cad3fdec2c001828140cae0d7a9ca6b6717b688c8ac50"
+    },
+    {
+      "id": "vectors/cassette/jcs-tool-and-reasoning-request",
+      "description": "RFC 8785 JCS canonical JSON SHA-256 digest with system message, tool schema, sampling, and reasoning",
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "You are concise."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather in Oslo?"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 512,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Lookup weather",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "city"
+              ],
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ],
+        "tool_choice": {
+          "kind": "auto"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {
+          "temperature": 0.25
+        },
+        "reasoning": "low"
+      },
+      "expected_canonical_json": "{\"max_tokens\":512,\"messages\":[{\"content\":[{\"kind\":\"text\",\"text\":\"You are concise.\"}],\"role\":\"system\"},{\"content\":[{\"kind\":\"text\",\"text\":\"Weather in Oslo?\"}],\"role\":\"user\"}],\"model\":\"gemini-3.8-flash\",\"reasoning\":\"low\",\"response_format\":{\"kind\":\"auto\"},\"sampling\":{\"temperature\":0.25},\"tool_choice\":{\"kind\":\"auto\"},\"tools\":[{\"description\":\"Lookup weather\",\"input_schema\":{\"additionalProperties\":false,\"properties\":{\"city\":{\"type\":\"string\"}},\"required\":[\"city\"],\"type\":\"object\"},\"name\":\"get_weather\"}]}",
+      "expected_sha256_hex": "d966416a98d8d05a7e08522c33b45b315eddf49ea92a2e076a409fbb5df31422"
+    },
+    {
+      "id": "vectors/cassette/jcs-float-and-utf16-key-order",
+      "description": "RFC 8785 JCS normalizes 1.0->1, -0.0->0, and orders U+1F600 before U+FF01 by UTF-16 code unit",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "JCS edge"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "unicode_keys",
+            "description": "Tests UTF-16 key ordering and JCS number normalization",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "！",
+                "😀"
+              ],
+              "properties": {
+                "！": {
+                  "type": "string"
+                },
+                "😀": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {
+          "temperature": 1.0,
+          "top_p": -0.0
+        }
+      },
+      "expected_canonical_json": "{\"max_tokens\":64,\"messages\":[{\"content\":[{\"kind\":\"text\",\"text\":\"JCS edge\"}],\"role\":\"user\"}],\"model\":\"gpt-6.2-sol\",\"response_format\":{\"kind\":\"auto\"},\"sampling\":{\"temperature\":1,\"top_p\":0},\"tools\":[{\"description\":\"Tests UTF-16 key ordering and JCS number normalization\",\"input_schema\":{\"additionalProperties\":false,\"properties\":{\"😀\":{\"type\":\"string\"},\"！\":{\"type\":\"string\"}},\"required\":[\"！\",\"😀\"],\"type\":\"object\"},\"name\":\"unicode_keys\"}]}",
+      "expected_sha256_hex": "660846b8203eca07d19bffcf303b1a6b3e8964ef7cca9f8711bce0ffedc58d05"
+    }
+  ]
+}

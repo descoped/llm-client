@@ -1,0 +1,38 @@
+# Executable Conformance TCK (`tck/`)
+
+`tck/` is the single source of behavioural truth shared across every `descoped/llm-client` language implementation
+(Rust, TypeScript, Python, Java, Go). Every language builds independently and MUST pass **100% of `tck/manifest.json`**.
+
+## Architecture
+
+1. **Layer 1 — Pure Conformance Vectors (`tck/vectors/*.json`):**
+   Deterministic JSON vectors executed directly in-process with no network I/O:
+   - `profile-validation.json` — `ProviderProfile` normalization and all `ProfileError` variants
+   - `credential-redaction.json` — `<redacted:kind>`, `auth_mode`, header-injection refusal, incompatible credential refusal
+   - `model-routing.json` — canonical/alias matching, explicit `serves` precedence, strict fail-closed ambiguity
+   - `sse-parser.json` — LF/CRLF framing, split chunks, multi-line `data:`, `:comment` keep-alives, EOF flush, `>1 MiB` refusal
+   - `stream-aggregator.json` — full `StreamAggregator` state machine and all 7 `AggregatorError` variants
+   - `schema-dialect.json` — `validate_dialect`, OpenAI `is_strict_conformant`, `coerce_via_tool_use` / `extract_coerced_response`
+   - `retry-policy.json` — `Retry-After` delta-seconds + RFC 9110 HTTP-date + cap + deterministic exponential backoff
+   - `cassette-digest.json` — RFC 8785 (JCS) canonical JSON SHA-256 request digests
+
+2. **Layer 2 — Shared Loopback Wire Server (`tck/server/` + `tck/wire/*.json`):**
+   One standalone Rust loopback HTTP/1.1 + raw-TCP SSE mock vendor server driven directly by `tck/wire/*.json`:
+   - `GET /__tck/health` → `200 {"ok":true,"scenarios":N}`
+   - `POST /__tck/session` with `{"scenario_id":"..."}` → `200 {"session_id":"...","base_url":"http://127.0.0.1:<port>/s/<session_id>"}`
+   - The client under test configures `ProviderProfile.base_url` to `<base_url>` (plus optional `profile.base_url_suffix`) and executes a real HTTP unary or streaming call.
+   - `tck/server` verifies exact outbound HTTP method, path, query parameters, `required_headers`, `forbidden_headers`, `body_contains`, and `body_absent_keys`, and replays scripted status codes, `delay_headers_ms`, JSON/text bodies, and chunked `stream_chunks` with exact per-chunk `delay_ms`.
+   - `POST /__tck/session/<session_id>/verify` → `200 {"ok":true,"exchanges_completed":N}` or `200 {"ok":false,"errors":[...]}`.
+
+3. **100% Parity Gate (`tck/verify_parity.py`):**
+   Every language runner emits a `tck-report-<lang>.json` conforming to `spec/schemas/tck-manifest.schema.json#/$defs/TckReport`:
+   ```json
+   {
+     "spec_version": "0.1",
+     "language": "rust",
+     "passed": ["..."],
+     "failed": [],
+     "skipped": []
+   }
+   ```
+   `python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root .` validates all schemas, vectors, wire scenarios (including `exchanges: []` zero-network pre-flight scenarios), and manifest consistency. Passing `--require-jsonschema` validates `tck/manifest.json` and every `tck/wire/*.json` file with a Draft 2020-12 validator (`jsonschema`). Passing `--reports <files...>` additionally enforces **100% scenario ID coverage with zero failures or skips** across every reported language.

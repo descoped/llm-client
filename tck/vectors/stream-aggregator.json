@@ -1,0 +1,226 @@
+{
+  "suite": "stream-aggregator",
+  "cases": [
+    {
+      "id": "vectors/aggregator/text-and-split-message-delta",
+      "description": "Merges text deltas and split usage/finish_reason message_deltas",
+      "chunks": [
+        { "kind": "model_id", "model": "gpt-6.2-sol" },
+        { "kind": "text_delta", "text": "Hello, " },
+        { "kind": "text_delta", "text": "world!" },
+        { "kind": "message_delta", "finish_reason": { "kind": "end_turn" } },
+        { "kind": "message_delta", "usage": { "input_tokens": 12, "output_tokens": 4, "cached_tokens": 2 } }
+      ],
+      "expected": {
+        "ok": true,
+        "response": {
+          "content": [{ "kind": "text", "text": "Hello, world!" }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 12, "output_tokens": 4, "cached_tokens": 2 },
+          "model_id": "gpt-6.2-sol"
+        }
+      }
+    },
+    {
+      "id": "vectors/aggregator/empty-text-signed-thinking",
+      "description": "Preserves empty-text thinking block when signature is present (Gemini thought part)",
+      "chunks": [
+        { "kind": "model_id", "model": "gemini-3.8-flash" },
+        { "kind": "thinking_signature", "signature": "sig-opaque-001" },
+        { "kind": "text_delta", "text": "Answer" },
+        { "kind": "message_delta", "finish_reason": { "kind": "end_turn" } }
+      ],
+      "expected": {
+        "ok": true,
+        "response": {
+          "content": [
+            { "kind": "thinking", "text": "", "signature": "sig-opaque-001" },
+            { "kind": "text", "text": "Answer" }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 0, "output_tokens": 0, "cached_tokens": 0 },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "vectors/aggregator/signature-splits-subsequent-thinking",
+      "description": "Thinking delta arriving after thinking_signature opens a fresh thinking block",
+      "chunks": [
+        { "kind": "model_id", "model": "claude-sonnet-4-5" },
+        { "kind": "thinking_delta", "text": "Step 1" },
+        { "kind": "thinking_signature", "signature": "sig-1" },
+        { "kind": "thinking_delta", "text": "Step 2" },
+        { "kind": "thinking_signature", "signature": "sig-2" },
+        { "kind": "redacted_thinking", "data": "cmVkYWN0ZWQ=" },
+        { "kind": "message_delta", "finish_reason": { "kind": "end_turn" } }
+      ],
+      "expected": {
+        "ok": true,
+        "response": {
+          "content": [
+            { "kind": "thinking", "text": "Step 1", "signature": "sig-1" },
+            { "kind": "thinking", "text": "Step 2", "signature": "sig-2" },
+            { "kind": "redacted_thinking", "data": "cmVkYWN0ZWQ=" }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 0, "output_tokens": 0, "cached_tokens": 0 },
+          "model_id": "claude-sonnet-4-5"
+        }
+      }
+    },
+    {
+      "id": "vectors/aggregator/tool-use-with-signature-and-end-turn-parity",
+      "description": "Completed tool_use with signature promotes end_turn to tool_use for unary/streaming parity",
+      "chunks": [
+        { "kind": "model_id", "model": "gemini-3.8-flash" },
+        { "kind": "tool_use_start", "id": "call_1", "name": "lookup_weather" },
+        { "kind": "tool_use_delta", "partial_args": "{\"city\":" },
+        { "kind": "tool_use_delta", "partial_args": "\"Oslo\"}" },
+        { "kind": "tool_use_signature", "signature": "gem-sig-abc" },
+        { "kind": "tool_use_stop" },
+        { "kind": "message_delta", "finish_reason": { "kind": "end_turn" }, "usage": { "input_tokens": 10, "output_tokens": 20, "cached_tokens": 0 } }
+      ],
+      "expected": {
+        "ok": true,
+        "response": {
+          "content": [
+            {
+              "kind": "tool_use",
+              "id": "call_1",
+              "name": "lookup_weather",
+              "input": { "city": "Oslo" },
+              "signature": "gem-sig-abc"
+            }
+          ],
+          "finish_reason": { "kind": "tool_use" },
+          "usage": { "input_tokens": 10, "output_tokens": 20, "cached_tokens": 0 },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "vectors/aggregator/tool-use-empty-args-object",
+      "description": "Zero-arg tool_use (exact empty args string) parses to empty JSON object {}",
+      "chunks": [
+        { "kind": "model_id", "model": "gpt-6.2-sol" },
+        { "kind": "tool_use_start", "id": "call_empty", "name": "ping" },
+        { "kind": "tool_use_stop" },
+        { "kind": "message_delta", "finish_reason": { "kind": "tool_use" } }
+      ],
+      "expected": {
+        "ok": true,
+        "response": {
+          "content": [
+            { "kind": "tool_use", "id": "call_empty", "name": "ping", "input": {} }
+          ],
+          "finish_reason": { "kind": "tool_use" },
+          "usage": { "input_tokens": 0, "output_tokens": 0, "cached_tokens": 0 },
+          "model_id": "gpt-6.2-sol"
+        }
+      }
+    },
+    {
+      "id": "vectors/aggregator/truncated-tool-use-dropped-on-max-tokens",
+      "description": "Open partial tool_use dropped cleanly when finish_reason is max_tokens",
+      "chunks": [
+        { "kind": "model_id", "model": "claude-sonnet-4-5" },
+        { "kind": "text_delta", "text": "Calling tool..." },
+        { "kind": "tool_use_start", "id": "call_cut", "name": "write_file" },
+        { "kind": "tool_use_delta", "partial_args": "{\"path\":\"/tmp/x\",\"content\":\"unterminated" },
+        { "kind": "message_delta", "finish_reason": { "kind": "max_tokens" } }
+      ],
+      "expected": {
+        "ok": true,
+        "response": {
+          "content": [{ "kind": "text", "text": "Calling tool..." }],
+          "finish_reason": { "kind": "max_tokens" },
+          "usage": { "input_tokens": 0, "output_tokens": 0, "cached_tokens": 0 },
+          "model_id": "claude-sonnet-4-5"
+        }
+      }
+    },
+    {
+      "id": "vectors/aggregator/err-overlapping-tool-use-start",
+      "description": "Second tool_use_start before tool_use_stop fails with overlapping_tool_use_start",
+      "chunks": [
+        { "kind": "tool_use_start", "id": "call_1", "name": "a" },
+        { "kind": "tool_use_start", "id": "call_2", "name": "b" }
+      ],
+      "expected": {
+        "ok": false,
+        "error_kind": "overlapping_tool_use_start"
+      }
+    },
+    {
+      "id": "vectors/aggregator/err-unstarted-tool-use-delta",
+      "description": "tool_use_delta without open tool fails with unstarted_tool_use_delta",
+      "chunks": [
+        { "kind": "tool_use_delta", "partial_args": "{\"a\":1}" }
+      ],
+      "expected": {
+        "ok": false,
+        "error_kind": "unstarted_tool_use_delta"
+      }
+    },
+    {
+      "id": "vectors/aggregator/err-unstarted-tool-use-signature",
+      "description": "tool_use_signature without open tool fails with unstarted_tool_use_signature",
+      "chunks": [
+        { "kind": "tool_use_signature", "signature": "sig" }
+      ],
+      "expected": {
+        "ok": false,
+        "error_kind": "unstarted_tool_use_signature"
+      }
+    },
+    {
+      "id": "vectors/aggregator/err-unstarted-tool-use-stop",
+      "description": "tool_use_stop without open tool fails with unstarted_tool_use_stop",
+      "chunks": [
+        { "kind": "tool_use_stop" }
+      ],
+      "expected": {
+        "ok": false,
+        "error_kind": "unstarted_tool_use_stop"
+      }
+    },
+    {
+      "id": "vectors/aggregator/err-invalid-tool-args-non-object",
+      "description": "JSON array tool args rejected with invalid_tool_args (must be JSON object)",
+      "chunks": [
+        { "kind": "tool_use_start", "id": "call_arr", "name": "f" },
+        { "kind": "tool_use_delta", "partial_args": "[1,2,3]" },
+        { "kind": "tool_use_stop" }
+      ],
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_tool_args"
+      }
+    },
+    {
+      "id": "vectors/aggregator/err-unterminated-tool-use-on-end-turn",
+      "description": "Open tool_use at finalize with end_turn fails with unterminated_tool_use",
+      "chunks": [
+        { "kind": "tool_use_start", "id": "call_1", "name": "f" },
+        { "kind": "tool_use_delta", "partial_args": "{}" },
+        { "kind": "message_delta", "finish_reason": { "kind": "end_turn" } }
+      ],
+      "expected": {
+        "ok": false,
+        "error_kind": "unterminated_tool_use"
+      }
+    },
+    {
+      "id": "vectors/aggregator/err-missing-finish-reason",
+      "description": "Finalize without finish_reason fails with missing_finish_reason (checked before unterminated_tool_use)",
+      "chunks": [
+        { "kind": "tool_use_start", "id": "call_1", "name": "f" }
+      ],
+      "expected": {
+        "ok": false,
+        "error_kind": "missing_finish_reason"
+      }
+    }
+  ]
+}

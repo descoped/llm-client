@@ -1,0 +1,203 @@
+{
+  "spec_version": "0.1",
+  "suites": [
+    {
+      "name": "cassette-digest",
+      "layer": "vectors",
+      "file": "vectors/cassette-digest.json",
+      "cases": [
+        "vectors/cassette/jcs-minimal-request",
+        "vectors/cassette/jcs-tool-and-reasoning-request",
+        "vectors/cassette/jcs-float-and-utf16-key-order"
+      ]
+    },
+    {
+      "name": "credential-redaction",
+      "layer": "vectors",
+      "file": "vectors/credential-redaction.json",
+      "cases": [
+        "vectors/credential/api-key-redaction",
+        "vectors/credential/oauth-bearer-redaction",
+        "vectors/credential/gcp-adc-redaction",
+        "vectors/credential/reject-blank-api-key",
+        "vectors/credential/reject-crlf-injection",
+        "vectors/credential/reject-incompatible-openai-oauth",
+        "vectors/credential/reject-incompatible-anthropic-gcp-adc"
+      ]
+    },
+    {
+      "name": "model-routing",
+      "layer": "vectors",
+      "file": "vectors/model-routing.json",
+      "cases": [
+        "vectors/routing/canonical-single-match",
+        "vectors/routing/alias-resolves-to-canonical-serves",
+        "vectors/routing/err-not-in-catalog",
+        "vectors/routing/err-no-configured-provider",
+        "vectors/routing/err-ambiguous-no-namesake-tiebreak",
+        "vectors/routing/err-ambiguous-two-explicit-serves"
+      ]
+    },
+    {
+      "name": "profile-validation",
+      "layer": "vectors",
+      "file": "vectors/profile-validation.json",
+      "cases": [
+        "vectors/profile/valid-openai-minimal",
+        "vectors/profile/valid-trailing-slash-normalized",
+        "vectors/profile/valid-loopback-authless",
+        "vectors/profile/valid-loopback-ipv6",
+        "vectors/profile/valid-azure-pair",
+        "vectors/profile/err-unknown-field",
+        "vectors/profile/err-invalid-id",
+        "vectors/profile/err-invalid-credential-ref",
+        "vectors/profile/err-missing-credential-ref-hosted",
+        "vectors/profile/err-missing-credential-ref-remote-compat",
+        "vectors/profile/err-missing-base-url",
+        "vectors/profile/err-insecure-non-loopback-http",
+        "vectors/profile/err-invalid-base-url-userinfo",
+        "vectors/profile/err-invalid-base-url-query",
+        "vectors/profile/err-partial-azure-config",
+        "vectors/profile/err-azure-on-openai-not-honoured",
+        "vectors/profile/err-azure-on-gemini-not-honoured"
+      ]
+    },
+    {
+      "name": "retry-policy",
+      "layer": "vectors",
+      "file": "vectors/retry-policy.json",
+      "cases": [
+        "vectors/retry/exponential-backoff-curve",
+        "vectors/retry/retry-after-integer-seconds",
+        "vectors/retry/retry-after-zero-honored",
+        "vectors/retry/retry-after-capped-at-max",
+        "vectors/retry/retry-after-http-date-future",
+        "vectors/retry/retry-after-http-date-past-zero",
+        "vectors/retry/retry-after-invalid-returns-null"
+      ]
+    },
+    {
+      "name": "schema-dialect",
+      "layer": "vectors",
+      "file": "vectors/schema-dialect.json",
+      "cases": [
+        "vectors/schema/dialect-valid-nested-object",
+        "vectors/schema/dialect-err-missing-additional-properties",
+        "vectors/schema/dialect-err-disallowed-keyword-pattern",
+        "vectors/schema/dialect-err-recursive-ref-cycle",
+        "vectors/schema/openai-strict-conformant-true",
+        "vectors/schema/openai-strict-conformant-false-optional-prop",
+        "vectors/schema/coerce-via-tool-use-roundtrip"
+      ]
+    },
+    {
+      "name": "sse-parser",
+      "layer": "vectors",
+      "file": "vectors/sse-parser.json",
+      "cases": [
+        "vectors/sse/basic-lf-and-crlf",
+        "vectors/sse/split-across-chunks-and-multiline-data",
+        "vectors/sse/comments-and-unknown-fields-ignored",
+        "vectors/sse/eof-flushes-unterminated-event",
+        "vectors/sse/err-line-exceeds-1mib"
+      ]
+    },
+    {
+      "name": "stream-aggregator",
+      "layer": "vectors",
+      "file": "vectors/stream-aggregator.json",
+      "cases": [
+        "vectors/aggregator/text-and-split-message-delta",
+        "vectors/aggregator/empty-text-signed-thinking",
+        "vectors/aggregator/signature-splits-subsequent-thinking",
+        "vectors/aggregator/tool-use-with-signature-and-end-turn-parity",
+        "vectors/aggregator/tool-use-empty-args-object",
+        "vectors/aggregator/truncated-tool-use-dropped-on-max-tokens",
+        "vectors/aggregator/err-overlapping-tool-use-start",
+        "vectors/aggregator/err-unstarted-tool-use-delta",
+        "vectors/aggregator/err-unstarted-tool-use-signature",
+        "vectors/aggregator/err-unstarted-tool-use-stop",
+        "vectors/aggregator/err-invalid-tool-args-non-object",
+        "vectors/aggregator/err-unterminated-tool-use-on-end-turn",
+        "vectors/aggregator/err-missing-finish-reason"
+      ]
+    },
+    {
+      "name": "wire-anthropic",
+      "layer": "wire",
+      "file": "wire/anthropic.json",
+      "cases": [
+        "wire/anthropic/unary-api-key-and-three-bucket-usage",
+        "wire/anthropic/oauth-bearer-beta-and-refusal-category",
+        "wire/anthropic/streaming-thinking-and-truncated-tool"
+      ]
+    },
+    {
+      "name": "wire-gemini",
+      "layer": "wire",
+      "file": "wire/gemini.json",
+      "cases": [
+        "wire/gemini/unary-thinking-and-usage-rollout",
+        "wire/gemini/multiturn-thought-signature-and-tool-name-recovery",
+        "wire/gemini/streaming-sse-empty-signed-thought-and-tool",
+        "wire/gemini/safety-finish-and-context-exceeded"
+      ]
+    },
+    {
+      "name": "wire-openai-chat",
+      "layer": "wire",
+      "file": "wire/openai-chat.json",
+      "cases": [
+        "wire/openai-chat/loopback-authless-unary",
+        "wire/openai-chat/azure-deployment-url-and-headers",
+        "wire/openai-chat/streaming-usage-and-done"
+      ]
+    },
+    {
+      "name": "wire-openai-responses",
+      "layer": "wire",
+      "file": "wire/openai-responses.json",
+      "cases": [
+        "wire/openai-responses/unary-chat-no-reasoning-double-count",
+        "wire/openai-responses/streaming-tool-call-parity",
+        "wire/openai-responses/retry-429-then-ok",
+        "wire/openai-responses/err-context-exceeded-400",
+        "wire/openai-responses/err-transient-503-no-retry",
+        "wire/openai-responses/err-stream-idle-timeout",
+        "wire/openai-responses/stream-keepalive-resets-idle",
+        "wire/openai-responses/err-cancel-in-flight",
+        "wire/openai-responses/err-awaiting-response-timeout",
+        "wire/openai-responses/err-request-deadline-timeout",
+        "wire/openai-responses/err-retry-429-exhausted-7-attempts",
+        "wire/openai-responses/err-cancel-during-retry-sleep"
+      ]
+    },
+    {
+      "name": "wire-openrouter",
+      "layer": "wire",
+      "file": "wire/openrouter.json",
+      "cases": [
+        "wire/openrouter/unary-preferences-and-settled-cost",
+        "wire/openrouter/err-402-insufficient-credits",
+        "wire/openrouter/err-502-upstream-transient"
+      ]
+    },
+    {
+      "name": "wire-preflight",
+      "layer": "wire",
+      "file": "wire/preflight.json",
+      "cases": [
+        "wire/preflight/err-already-cancelled",
+        "wire/preflight/err-empty-model",
+        "wire/preflight/err-openai-below-min-output-tokens",
+        "wire/preflight/err-compat-below-min-output-tokens",
+        "wire/preflight/err-duplicate-tool-names",
+        "wire/preflight/err-validate-dialect-failure",
+        "wire/preflight/err-openai-unsupported-top-k",
+        "wire/preflight/err-capability-unsupported-tool-use",
+        "wire/preflight/err-capability-unsupported-streaming",
+        "wire/preflight/err-capability-unsupported-structured-outputs"
+      ]
+    }
+  ]
+}

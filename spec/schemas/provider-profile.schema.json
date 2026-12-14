@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://descoped.io/schemas/llm-client/v0.1/provider-profile.schema.json",
+  "title": "ProviderProfile",
+  "description": "Secret-free validated provider profile parameter object for descoped/llm-client v0.1.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "kind"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"
+    },
+    "kind": {
+      "$ref": "#/$defs/ProviderKind"
+    },
+    "credential_ref": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"
+    },
+    "base_url": {
+      "type": "string",
+      "format": "uri",
+      "minLength": 1
+    },
+    "api_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "deployment": {
+      "type": "string",
+      "minLength": 1
+    },
+    "serves": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "default": []
+    },
+    "default_model": {
+      "type": "string",
+      "minLength": 1
+    },
+    "default_reasoning": {
+      "$ref": "#/$defs/ReasoningEffort"
+    }
+  },
+  "$defs": {
+    "ProviderKind": {
+      "type": "string",
+      "enum": [
+        "openai",
+        "openai_compatible",
+        "gemini",
+        "anthropic",
+        "openrouter"
+      ]
+    },
+    "ProviderAuthMode": {
+      "type": "string",
+      "enum": ["unspecified", "api_key", "oauth_bearer", "gcp_adc"]
+    },
+    "ReasoningEffort": {
+      "type": "string",
+      "enum": ["none", "minimal", "low", "medium", "high"]
+    },
+    "ProviderCapability": {
+      "type": "string",
+      "enum": [
+        "basic_completion",
+        "streaming",
+        "tool_use",
+        "structured_outputs",
+        "multi_turn_reasoning",
+        "prompt_caching"
+      ]
+    },
+    "ModelSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "id", "context_window", "max_output", "capabilities"],
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": ["openai", "gemini", "anthropic", "openrouter"]
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "aliases": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "default": []
+        },
+        "display_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "context_window": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_output": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "capabilities": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ProviderCapability" },
+          "uniqueItems": true
+        },
+        "supported_reasoning": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ReasoningEffort" },
+          "uniqueItems": true,
+          "default": []
+        }
+      }
+    }
+  }
+}

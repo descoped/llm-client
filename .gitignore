@@ -26,5 +26,8 @@ __pycache__/
 .ruff_cache/
 .mypy_cache/
 
-# Java (java/)
+# Java (java/) and Rust (rust/, tck/server/)
 target/
+
+# TCK parity run outputs
+tck-report-*.json
