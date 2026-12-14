@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import Mapping
 from typing import Any, assert_never
 
 import httpx
@@ -18,7 +18,7 @@ from descoped_llm_client.credential import (
     OauthBearerCredential,
     ProviderCredential,
 )
-from descoped_llm_client.egress import HttpEgress, classify_generic_status
+from descoped_llm_client.egress import ChunkStream, HttpEgress, classify_generic_status
 from descoped_llm_client.error import LlmProviderError
 from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import (
@@ -184,7 +184,7 @@ class OpenAiResponsesProvider(LlmProvider):
         self,
         request: LlmRequest | Mapping[str, Any],
         cancel: CancellationToken | None = None,
-    ) -> AsyncIterator[StreamingChunk]:
+    ) -> ChunkStream:
         req = coerce_request(request)
         preflight_check(self, req, True, cancel)
         body = _build_responses_body(req, stream=True)
@@ -209,7 +209,7 @@ class OpenAiResponsesProvider(LlmProvider):
             )
 
         initial = [ModelIdChunk(model=req.model)]
-        translator = _ResponsesStreamTranslator()
+        translator = _ResponsesStreamTranslator(model=req.model)
         return self._egress.iter_sse_stream(resp, initial, cancel, translator.translate)
 
     async def list_models(
@@ -250,7 +250,7 @@ def _build_responses_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
             role: str = role_str,
         ) -> None:
             if parts:
-                input_items.append({"role": role, "content": list(parts)})
+                input_items.append({"type": "message", "role": role, "content": list(parts)})
                 parts.clear()
 
         for block in msg.content:
@@ -279,9 +279,10 @@ def _build_responses_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
                     )
                 case ThinkingBlock(text=text, encrypted=encrypted):
                     _flush_parts()
-                    item: dict[str, Any] = {"type": "reasoning"}
-                    if text:
-                        item["summary"] = [{"type": "summary_text", "text": text}]
+                    item: dict[str, Any] = {
+                        "type": "reasoning",
+                        "summary": [{"type": "summary_text", "text": text}] if text else [],
+                    }
                     if encrypted is not None:
                         item["encrypted_content"] = encrypted
                     input_items.append(item)
@@ -364,19 +365,20 @@ def _parse_responses_usage(usage_val: Any) -> TokenUsage:
 
 
 def _map_incomplete_reason(reason: Any) -> FinishReason:
-    if reason == "max_output_tokens":
+    if reason is None or reason == "max_output_tokens":
         return FinishReasonMaxTokens()
     if reason == "content_filter":
         return FinishReasonFiltered(reason=SafetyCategorySafety())
     if isinstance(reason, str) and reason:
         return FinishReasonFiltered(reason=SafetyCategoryOther(reason=reason))
-    return FinishReasonEndTurn()
+    return FinishReasonMaxTokens()
 
 
 def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmResponse:
     content: list[ContentBlock] = []
     saw_refusal = False
     saw_tool_call = False
+    is_incomplete = val.get("status") == "incomplete"
 
     outputs = val.get("output")
     if isinstance(outputs, list):
@@ -417,7 +419,8 @@ def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
                         ThinkingBlock(text=summary_text, signature=None, encrypted=encrypted)
                     )
             elif ty == "function_call":
-                saw_tool_call = True
+                if item.get("status") == "incomplete":
+                    continue
                 raw_call_id = item.get("call_id")
                 raw_id = item.get("id")
                 call_id = (
@@ -430,19 +433,26 @@ def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
                 raw_args = item.get("arguments")
                 args_str = raw_args if isinstance(raw_args, str) else ""
                 if not args_str:
+                    if is_incomplete:
+                        continue
                     inp: dict[str, Any] = {}
                 else:
                     try:
                         parsed = json.loads(args_str)
                     except json.JSONDecodeError as exc:
+                        if is_incomplete:
+                            continue
                         raise LlmProviderError.parse(
                             f"invalid OpenAI function_call arguments JSON: {exc}"
                         ) from exc
                     if not isinstance(parsed, dict):
+                        if is_incomplete:
+                            continue
                         raise LlmProviderError.parse(
                             "OpenAI function_call arguments must be a JSON object"
                         )
                     inp = parsed
+                saw_tool_call = True
                 content.append(ToolUseBlock(id=call_id, name=name, input=inp, signature=None))
             elif ty == "refusal":
                 saw_refusal = True
@@ -453,12 +463,12 @@ def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
     finish_reason: FinishReason
     if saw_refusal:
         finish_reason = FinishReasonFiltered(reason=SafetyCategorySafety())
-    elif saw_tool_call:
-        finish_reason = FinishReasonToolUse()
-    elif val.get("status") == "incomplete":
+    elif is_incomplete:
         inc = val.get("incomplete_details")
         reason = inc.get("reason") if isinstance(inc, dict) else None
         finish_reason = _map_incomplete_reason(reason)
+    elif saw_tool_call:
+        finish_reason = FinishReasonToolUse()
     else:
         finish_reason = FinishReasonEndTurn()
 
@@ -475,23 +485,62 @@ def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
 
 
 class _ResponsesStreamTranslator:
-    def __init__(self) -> None:
+    def __init__(self, *, model: str) -> None:
+        self._model = model
         self._open_items: dict[int, str] = {}
         self._saw_refusal: bool = False
         self._saw_tool_call: bool = False
 
     def translate(self, ev: SseEvent) -> list[StreamingChunk]:
-        event_name = ev.event
-        if event_name is None or not ev.data.strip():
+        data = ev.data.strip()
+        if not data:
             return []
         try:
-            val = json.loads(ev.data)
+            val = json.loads(data)
         except json.JSONDecodeError as exc:
             raise LlmProviderError.parse(f"invalid Responses SSE JSON: {exc}") from exc
         if not isinstance(val, dict):
             return []
 
+        raw_type = val.get("type")
+        event_name = (
+            ev.event if ev.event is not None else (raw_type if isinstance(raw_type, str) else None)
+        )
+        if not event_name:
+            return []
+
         chunks: list[StreamingChunk] = []
+        if event_name == "error":
+            err_obj = val.get("error")
+            err_dict = err_obj if isinstance(err_obj, dict) else val
+            raw_code = err_dict.get("code")
+            code = raw_code if isinstance(raw_code, str) else None
+            raw_ty = err_dict.get("type")
+            err_ty = raw_ty if isinstance(raw_ty, str) and raw_ty != "error" else None
+            raw_msg = err_dict.get("message")
+            message = raw_msg if isinstance(raw_msg, str) else data
+            raw_status = err_dict.get("status")
+            status = (
+                raw_status
+                if isinstance(raw_status, int) and not isinstance(raw_status, bool)
+                else None
+            )
+            if code == "context_length_exceeded" or err_ty == "exceed_context_size_error":
+                raise LlmProviderError.context_exceeded(model=self._model)
+            if code == "rate_limit_exceeded" or err_ty == "rate_limit_error" or status == 429:
+                raise LlmProviderError.rate_limited()
+            if err_ty in ("server_error", "overloaded_error") or (
+                status is not None and 500 <= status <= 599
+            ):
+                raise LlmProviderError.transient(
+                    status=status if status is not None else 500,
+                    detail=message,
+                )
+            formatted = f"{code}: {message}" if code else message
+            raise LlmProviderError.status_error(
+                status=status if status is not None else 400,
+                message=formatted,
+            )
         if event_name == "response.created":
             resp = val.get("response")
             if isinstance(resp, dict):
@@ -519,14 +568,15 @@ class _ResponsesStreamTranslator:
         elif event_name == "response.output_item.done":
             idx = as_nonneg_int(val.get("output_index"))
             ty_str = self._open_items.pop(idx, None)
+            item = val.get("item")
             if ty_str == "function_call":
-                chunks.append(ToolUseStopChunk())
-            elif ty_str == "reasoning":
-                item = val.get("item")
-                if isinstance(item, dict):
-                    enc = item.get("encrypted_content")
-                    if isinstance(enc, str) and enc:
-                        chunks.append(ThinkingEncryptedChunk(encrypted=enc))
+                item_status = item.get("status") if isinstance(item, dict) else None
+                if item_status != "incomplete":
+                    chunks.append(ToolUseStopChunk())
+            elif ty_str == "reasoning" and isinstance(item, dict):
+                enc = item.get("encrypted_content")
+                if isinstance(enc, str) and enc:
+                    chunks.append(ThinkingEncryptedChunk(encrypted=enc))
         elif event_name == "response.output_text.delta":
             delta = val.get("delta")
             if isinstance(delta, str) and delta:
@@ -554,12 +604,12 @@ class _ResponsesStreamTranslator:
             finish_reason: FinishReason
             if self._saw_refusal:
                 finish_reason = FinishReasonFiltered(reason=SafetyCategorySafety())
-            elif self._saw_tool_call and status == "completed":
-                finish_reason = FinishReasonToolUse()
             elif status == "incomplete" or event_name == "response.incomplete":
                 inc = resp.get("incomplete_details")
                 reason = inc.get("reason") if isinstance(inc, dict) else None
                 finish_reason = _map_incomplete_reason(reason)
+            elif self._saw_tool_call and status == "completed":
+                finish_reason = FinishReasonToolUse()
             elif event_name == "response.failed":
                 finish_reason = FinishReasonFiltered(
                     reason=SafetyCategoryOther(reason="response.failed")

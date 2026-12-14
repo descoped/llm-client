@@ -33,6 +33,7 @@ from descoped_llm_client.credential import (
 )
 from descoped_llm_client.egress import (
     MAX_ERROR_BODY_BYTES,
+    ChunkStream,
     capture_safe_headers,
     exponential_backoff,
     parse_retry_after,
@@ -220,6 +221,7 @@ __all__ = [
     "CancelledErrorDetail",
     "CapabilityUnsupportedErrorDetail",
     "CassetteEntry",
+    "ChunkStream",
     "ClientOptions",
     "CoercionError",
     "CoercionErrorDetail",

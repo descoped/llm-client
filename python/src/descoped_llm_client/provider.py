@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import threading
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass
@@ -30,25 +32,43 @@ MAX_RATE_LIMIT_RETRIES: int = 6
 
 
 class CancellationToken:
-    """Cooperative cancellation token backed by asyncio.Event."""
+    """Thread-safe cooperative cancellation token backed by asyncio.Event."""
 
-    __slots__ = ("_cancelled", "_event")
+    __slots__ = ("_cancelled", "_event", "_lock", "_loop")
 
     def __init__(self) -> None:
         self._cancelled: bool = False
         self._event: asyncio.Event | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._lock: threading.Lock = threading.Lock()
 
     def _get_event(self) -> asyncio.Event:
-        if self._event is None:
-            self._event = asyncio.Event()
-            if self._cancelled:
-                self._event.set()
-        return self._event
+        loop = asyncio.get_running_loop()
+        with self._lock:
+            if self._event is None:
+                self._loop = loop
+                self._event = asyncio.Event()
+                if self._cancelled:
+                    self._event.set()
+            return self._event
 
     def cancel(self) -> None:
-        self._cancelled = True
-        if self._event is not None:
-            self._event.set()
+        with self._lock:
+            self._cancelled = True
+            event = self._event
+            loop = self._loop
+        if event is None:
+            return
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if loop is not None and running is not loop:
+            if not loop.is_closed():
+                with contextlib.suppress(RuntimeError):
+                    loop.call_soon_threadsafe(event.set)
+        else:
+            event.set()
 
     @property
     def is_cancelled(self) -> bool:

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import Mapping
 from typing import Any, assert_never
 
 import httpx
@@ -16,7 +16,7 @@ from descoped_llm_client.credential import (
     OauthBearerCredential,
     ProviderCredential,
 )
-from descoped_llm_client.egress import HttpEgress, classify_generic_status
+from descoped_llm_client.egress import ChunkStream, HttpEgress, classify_generic_status
 from descoped_llm_client.error import LlmProviderError
 from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import (
@@ -196,7 +196,7 @@ class AnthropicProvider(LlmProvider):
         self,
         request: LlmRequest | Mapping[str, Any],
         cancel: CancellationToken | None = None,
-    ) -> AsyncIterator[StreamingChunk]:
+    ) -> ChunkStream:
         req = coerce_request(request)
         preflight_check(self, req, True, cancel)
         body = _build_anthropic_body(req, stream=True)
@@ -218,7 +218,7 @@ class AnthropicProvider(LlmProvider):
             )
 
         initial = [ModelIdChunk(model=req.model)]
-        translator = _AnthropicStreamTranslator()
+        translator = _AnthropicStreamTranslator(model=req.model)
         return self._egress.iter_sse_stream(resp, initial, cancel, translator.translate)
 
     async def list_models(
@@ -431,8 +431,17 @@ def _parse_anthropic_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
     )
 
 
+def _is_anthropic_context_overflow(lower: str) -> bool:
+    return (
+        lower.startswith("prompt is too long")
+        or lower.startswith("input is too long")
+        or lower.startswith("input length and `max_tokens` exceed context limit")
+    )
+
+
 class _AnthropicStreamTranslator:
-    def __init__(self) -> None:
+    def __init__(self, *, model: str) -> None:
+        self._model = model
         self._base_usage: TokenUsage = TokenUsage()
         self._block_kinds: dict[int, str] = {}
 
@@ -523,6 +532,23 @@ class _AnthropicStreamTranslator:
                     cached_tokens=self._base_usage.cached_tokens,
                 )
             chunks.append(MessageDeltaChunk(finish_reason=finish_reason, usage=usage))
+        elif ty == "error":
+            err_obj = val.get("error")
+            err = err_obj if isinstance(err_obj, dict) else {}
+            raw_err_ty = err.get("type")
+            err_ty = raw_err_ty if isinstance(raw_err_ty, str) else ""
+            raw_msg = err.get("message")
+            msg = raw_msg if isinstance(raw_msg, str) else data
+            if err_ty == "overloaded_error":
+                raise LlmProviderError.transient(status=529, detail=f"overloaded_error: {msg}")
+            if err_ty == "api_error":
+                raise LlmProviderError.transient(status=500, detail=f"api_error: {msg}")
+            if err_ty == "rate_limit_error":
+                raise LlmProviderError.rate_limited()
+            if err_ty == "invalid_request_error" and _is_anthropic_context_overflow(msg.lower()):
+                raise LlmProviderError.context_exceeded(model=self._model)
+            formatted = f"{err_ty}: {msg}" if err_ty else msg
+            raise LlmProviderError.status_error(status=400, message=formatted)
         return chunks
 
 
@@ -548,11 +574,7 @@ def _classify_anthropic_error(
         if (
             status == 400
             and ty == "invalid_request_error"
-            and (
-                lower.startswith("prompt is too long")
-                or lower.startswith("input is too long")
-                or lower.startswith("input length and `max_tokens` exceed context limit")
-            )
+            and _is_anthropic_context_overflow(lower)
         ):
             return LlmProviderError.context_exceeded(model=model)
         formatted = f"{ty}: {msg}" if ty else msg

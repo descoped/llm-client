@@ -25,8 +25,10 @@ def _validate_header_secret(val: str, label: str) -> bytes:
         raise LlmProviderError.configuration(f"{label} must not be empty or whitespace")
     encoded = val.encode("utf-8")
     for b in encoded:
-        if b in (0x0D, 0x0A, 0x00, 0x7F) or b < 0x20:
-            raise LlmProviderError.configuration(f"{label} contains forbidden control characters")
+        if b < 0x20 or b >= 0x7F:
+            raise LlmProviderError.configuration(
+                f"{label} must contain only printable ASCII characters (0x20..0x7E)"
+            )
     return encoded
 
 
@@ -169,7 +171,7 @@ class OauthBearerCredential:
 class GcpAdcCredential:
     """Redacting GCP ADC / Vertex AI credential backed by a wipeable bytearray."""
 
-    __slots__ = ("_access_token_buf", "_closed", "location", "project")
+    __slots__ = ("_access_token_buf", "_closed", "_location", "_project")
     kind: Literal["gcp_adc"] = "gcp_adc"
 
     def __init__(
@@ -190,10 +192,18 @@ class GcpAdcCredential:
         if access_token is not None:
             encoded = _validate_header_secret(access_token, "gcp_adc.access_token")
             token_buf = bytearray(encoded)
-        self.project: str = project
-        self.location: str = location
+        self._project: str = project
+        self._location: str = location
         self._access_token_buf: bytearray | None = token_buf
         self._closed: bool = False
+
+    @property
+    def project(self) -> str:
+        return self._project
+
+    @property
+    def location(self) -> str:
+        return self._location
 
     def auth_mode(self) -> ProviderAuthMode:
         return ProviderAuthMode.GCP_ADC

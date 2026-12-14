@@ -5,9 +5,17 @@ import contextlib
 import email.utils
 import logging
 import time
-from collections.abc import AsyncIterator, Callable, Coroutine, Mapping, Sequence
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Coroutine,
+    Mapping,
+    Sequence,
+)
 from datetime import UTC
-from typing import Any, TypeVar
+from typing import Any, Self, TypeVar
 
 import httpx
 
@@ -17,6 +25,7 @@ from descoped_llm_client.sse import SseEvent, SseParseError, SseParser
 from descoped_llm_client.types import StreamingChunk
 
 MAX_ERROR_BODY_BYTES: int = 1_048_576
+_MAX_U64: int = (1 << 64) - 1
 
 _SAFE_EXACT_HEADERS: frozenset[str] = frozenset(
     {
@@ -33,20 +42,48 @@ _logger = logging.getLogger("descoped_llm_client.egress")
 T = TypeVar("T")
 
 
+async def _drain_and_discard(
+    work_task: asyncio.Task[T],
+    on_discard: Callable[[T], Awaitable[None]] | None,
+) -> None:
+    if not work_task.done():
+        work_task.cancel()
+    try:
+        result = await work_task
+    except (Exception, asyncio.CancelledError):
+        return
+    if on_discard is not None:
+        with contextlib.suppress(Exception):
+            await on_discard(result)
+
+
+async def _drain_cancel_task(cancel_task: asyncio.Task[None]) -> None:
+    if not cancel_task.done():
+        cancel_task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await cancel_task
+
+
 async def cancel_or(
     cancel: CancellationToken | None,
     coro: Coroutine[Any, Any, T],
+    *,
+    on_discard: Callable[[T], Awaitable[None]] | None = None,
 ) -> T:
-    """Biased cancellation race: cancelled always wins same-poll ties (spec/v0.1.md §1.7)."""
+    """Biased cancellation race: cooperative CancellationToken wins same-poll ties.
+
+    Cooperative cancellation via ``CancellationToken`` raises ``LlmProviderError.cancelled()``.
+    Native ``asyncio.CancelledError`` cancels and drains in-flight work, invokes ``on_discard``
+    if a resource was produced on the same tick, and re-raises ``asyncio.CancelledError``
+    verbatim so ``asyncio.timeout``, ``asyncio.wait_for``, and ``asyncio.TaskGroup`` operate
+    per Python 3.11+ structured concurrency rules (spec/v0.1.md §1.7).
+    """
     if cancel is not None and cancel.is_cancelled:
         coro.close()
         raise LlmProviderError.cancelled()
 
     if cancel is None:
-        try:
-            return await coro
-        except asyncio.CancelledError:
-            raise LlmProviderError.cancelled() from None
+        return await coro
 
     work_task: asyncio.Task[T] = asyncio.create_task(coro)
     cancel_task: asyncio.Task[None] = asyncio.create_task(cancel.wait())
@@ -56,23 +93,16 @@ async def cancel_or(
             return_when=asyncio.FIRST_COMPLETED,
         )
         if cancel.is_cancelled or cancel_task in done:
-            work_task.cancel()
-            with contextlib.suppress(BaseException):
-                await work_task
+            await _drain_and_discard(work_task, on_discard)
+            await _drain_cancel_task(cancel_task)
             raise LlmProviderError.cancelled()
 
-        cancel_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await cancel_task
+        await _drain_cancel_task(cancel_task)
         return work_task.result()
     except asyncio.CancelledError:
-        work_task.cancel()
-        cancel_task.cancel()
-        with contextlib.suppress(BaseException):
-            await work_task
-        with contextlib.suppress(asyncio.CancelledError):
-            await cancel_task
-        raise LlmProviderError.cancelled() from None
+        await _drain_and_discard(work_task, on_discard)
+        await _drain_cancel_task(cancel_task)
+        raise
 
 
 def exponential_backoff(attempt: int, base: float, ceiling: float) -> float:
@@ -98,17 +128,24 @@ def parse_retry_after(
     if not trimmed or not trimmed.isascii():
         return None
     if all("0" <= ch <= "9" for ch in trimmed):
+        if len(trimmed) > 20:
+            return None
         secs = int(trimmed)
+        if secs > _MAX_U64:
+            return None
         return min(float(secs), max_retry_after)
     try:
         dt = email.utils.parsedate_to_datetime(trimmed)
-    except (TypeError, ValueError, IndexError):
+    except (TypeError, ValueError, IndexError, OverflowError):
         return None
     if dt is None:
         return None
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=UTC)
-    delta = dt.timestamp() - now_epoch_s
+    try:
+        delta = dt.timestamp() - now_epoch_s
+    except (OverflowError, ValueError):
+        return None
     if delta <= 0.0:
         return 0.0
     return min(delta, max_retry_after)
@@ -150,6 +187,53 @@ def classify_generic_status(
     return LlmProviderError.status_error(status=status, message=message)
 
 
+class ChunkStream(AsyncIterator[StreamingChunk]):
+    """Async iterator over streaming chunks that owns the underlying HTTP response.
+
+    Calling ``aclose()`` or exiting ``async with`` always closes the underlying
+    HTTP response, even if iteration never started.
+    """
+
+    def __init__(
+        self,
+        resp: httpx.Response,
+        gen: AsyncGenerator[StreamingChunk, None],
+    ) -> None:
+        self._resp = resp
+        self._gen = gen
+        self._closed = False
+
+    def __aiter__(self) -> Self:
+        return self
+
+    async def __anext__(self) -> StreamingChunk:
+        if self._closed:
+            raise StopAsyncIteration
+        try:
+            return await self._gen.__anext__()
+        except StopAsyncIteration:
+            await self.aclose()
+            raise
+        except BaseException:
+            await self.aclose()
+            raise
+
+    async def aclose(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            await self._gen.aclose()
+        finally:
+            await self._resp.aclose()
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:
+        await self.aclose()
+
+
 class HttpEgress:
     """Shared async HTTP transport with configured timeouts, 429 retry, and SSE streaming."""
 
@@ -161,16 +245,14 @@ class HttpEgress:
             write=options.connect_timeout,
             pool=options.connect_timeout,
         )
-        self._unary = httpx.AsyncClient(timeout=timeout)
-        self._stream = httpx.AsyncClient(timeout=timeout)
+        self._client = httpx.AsyncClient(timeout=timeout, follow_redirects=False)
 
     @property
     def options(self) -> ClientOptions:
         return self._options
 
     async def aclose(self) -> None:
-        await self._unary.aclose()
-        await self._stream.aclose()
+        await self._client.aclose()
 
     async def send_unary_with_retry(
         self,
@@ -184,7 +266,7 @@ class HttpEgress:
             cancel=cancel,
             overall_deadline=deadline,
             timeout_phase=UpstreamTimeoutPhase.REQUEST_DEADLINE,
-            client=self._unary,
+            client=self._client,
             build_request=build_request,
         )
         try:
@@ -220,7 +302,7 @@ class HttpEgress:
             cancel=cancel,
             overall_deadline=None,
             timeout_phase=UpstreamTimeoutPhase.AWAITING_RESPONSE,
-            client=self._stream,
+            client=self._client,
             build_request=build_request,
         )
 
@@ -249,12 +331,17 @@ class HttpEgress:
             resp = await cancel_or(
                 cancel,
                 self._send_once(client, req, step_timeout, timeout_phase),
+                on_discard=lambda r: r.aclose(),
             )
 
             if resp.status_code != 429 or attempt >= self._options.max_rate_limit_retries:
                 return resp
 
-            raw_ra = resp.headers.get("retry-after")
+            try:
+                raw_ra = resp.headers.get("retry-after")
+            finally:
+                await resp.aclose()
+
             parsed_delay = (
                 parse_retry_after(raw_ra, time.time(), self._options.max_retry_after)
                 if raw_ra is not None
@@ -269,7 +356,6 @@ class HttpEgress:
                     self._options.retry_backoff_ceiling,
                 )
             )
-            await resp.aclose()
             attempt += 1
 
             if delay > 0.0:
@@ -328,14 +414,26 @@ class HttpEgress:
         except httpx.HTTPError as exc:
             raise LlmProviderError.http(str(exc)) from exc
 
-    async def iter_sse_stream(
+    def iter_sse_stream(
         self,
         resp: httpx.Response,
         initial_chunks: Sequence[StreamingChunk],
         cancel: CancellationToken | None,
         translate: Callable[[SseEvent], list[StreamingChunk]],
-    ) -> AsyncIterator[StreamingChunk]:
+    ) -> ChunkStream:
         """Drive an HTTP SSE stream with raw-byte stream_idle liveness and biased cancellation."""
+        return ChunkStream(
+            resp,
+            self._sse_chunk_generator(resp, initial_chunks, cancel, translate),
+        )
+
+    async def _sse_chunk_generator(
+        self,
+        resp: httpx.Response,
+        initial_chunks: Sequence[StreamingChunk],
+        cancel: CancellationToken | None,
+        translate: Callable[[SseEvent], list[StreamingChunk]],
+    ) -> AsyncGenerator[StreamingChunk, None]:
         idle = self._options.stream_idle
         parser = SseParser()
         try:
@@ -354,6 +452,8 @@ class HttpEgress:
                         raise exc.to_provider_error() from exc
                     for ev in events:
                         for c in translate(ev):
+                            if cancel is not None and cancel.is_cancelled:
+                                raise LlmProviderError.cancelled()
                             yield c
                     return
 
@@ -363,6 +463,8 @@ class HttpEgress:
                     raise exc.to_provider_error() from exc
                 for ev in events:
                     for c in translate(ev):
+                        if cancel is not None and cancel.is_cancelled:
+                            raise LlmProviderError.cancelled()
                         yield c
         finally:
             await resp.aclose()

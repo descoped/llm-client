@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import Mapping
 from decimal import Decimal
 from enum import StrEnum
 from typing import Any, assert_never
@@ -21,7 +21,7 @@ from descoped_llm_client.credential import (
     OauthBearerCredential,
     ProviderCredential,
 )
-from descoped_llm_client.egress import HttpEgress, classify_generic_status
+from descoped_llm_client.egress import ChunkStream, HttpEgress, classify_generic_status
 from descoped_llm_client.error import LlmProviderError
 from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import (
@@ -97,22 +97,58 @@ class OpenAiChatProvider(LlmProvider):
     def __init__(
         self,
         profile: ProviderProfile,
-        credential: ApiKeyCredential | None,
-        dialect: _ChatDialect,
-        options: ClientOptions,
+        credential: ProviderCredential | None = None,
+        options: ClientOptions | None = None,
     ) -> None:
+        api_key_cred: ApiKeyCredential | None = None
+        if profile.kind is ProviderKind.OPENAI_COMPATIBLE:
+            dialect = _ChatDialect.AZURE if profile.is_azure else _ChatDialect.GENERIC_COMPAT
+            if profile.credential_ref is not None and credential is None:
+                raise LlmProviderError.configuration("profile requires a credential")
+            if credential is not None:
+                match credential:
+                    case ApiKeyCredential():
+                        api_key_cred = credential
+                    case OauthBearerCredential() | GcpAdcCredential():
+                        raise LlmProviderError.configuration(
+                            f"openai_compatible requires api_key credential, got "
+                            f"{credential.auth_mode().value}"
+                        )
+                    case _:
+                        assert_never(credential)
+        elif profile.kind is ProviderKind.OPENROUTER:
+            dialect = _ChatDialect.OPENROUTER
+            if credential is None:
+                raise LlmProviderError.configuration("openrouter requires an api_key credential")
+            match credential:
+                case ApiKeyCredential():
+                    api_key_cred = credential
+                case OauthBearerCredential() | GcpAdcCredential():
+                    raise LlmProviderError.configuration(
+                        f"openrouter requires api_key credential, got "
+                        f"{credential.auth_mode().value}"
+                    )
+                case _:
+                    assert_never(credential)
+        else:
+            raise LlmProviderError.configuration(
+                "OpenAiChatProvider requires ProviderKind.OPENAI_COMPATIBLE "
+                "or ProviderKind.OPENROUTER"
+            )
+
+        opts = options if options is not None else ClientOptions()
         self._profile = profile
-        self._credential = credential
+        self._credential: ApiKeyCredential | None = api_key_cred
         self._auth_mode = (
-            credential.auth_mode() if credential is not None else ProviderAuthMode.UNSPECIFIED
+            api_key_cred.auth_mode() if api_key_cred is not None else ProviderAuthMode.UNSPECIFIED
         )
         self._dialect = dialect
         self._capabilities = (
-            options.capabilities_override
-            if options.capabilities_override is not None
+            opts.capabilities_override
+            if opts.capabilities_override is not None
             else _DEFAULT_CAPABILITIES
         )
-        self._egress = HttpEgress(options)
+        self._egress = HttpEgress(opts)
 
     @classmethod
     def new_compatible(
@@ -125,23 +161,7 @@ class OpenAiChatProvider(LlmProvider):
             raise LlmProviderError.configuration(
                 "new_compatible requires ProviderKind.OPENAI_COMPATIBLE"
             )
-        dialect = _ChatDialect.AZURE if profile.is_azure else _ChatDialect.GENERIC_COMPAT
-        if profile.credential_ref is not None and credential is None:
-            raise LlmProviderError.configuration("profile requires a credential")
-        api_key_cred: ApiKeyCredential | None = None
-        if credential is not None:
-            match credential:
-                case ApiKeyCredential():
-                    api_key_cred = credential
-                case OauthBearerCredential() | GcpAdcCredential():
-                    raise LlmProviderError.configuration(
-                        f"openai_compatible requires api_key credential, got "
-                        f"{credential.auth_mode().value}"
-                    )
-                case _:
-                    assert_never(credential)
-        opts = options if options is not None else ClientOptions()
-        return cls(profile=profile, credential=api_key_cred, dialect=dialect, options=opts)
+        return cls(profile=profile, credential=credential, options=options)
 
     @classmethod
     def new_openrouter(
@@ -152,24 +172,7 @@ class OpenAiChatProvider(LlmProvider):
     ) -> OpenAiChatProvider:
         if profile.kind is not ProviderKind.OPENROUTER:
             raise LlmProviderError.configuration("new_openrouter requires ProviderKind.OPENROUTER")
-        if credential is None:
-            raise LlmProviderError.configuration("openrouter requires an api_key credential")
-        match credential:
-            case ApiKeyCredential():
-                api_key_cred = credential
-            case OauthBearerCredential() | GcpAdcCredential():
-                raise LlmProviderError.configuration(
-                    f"openrouter requires api_key credential, got {credential.auth_mode().value}"
-                )
-            case _:
-                assert_never(credential)
-        opts = options if options is not None else ClientOptions()
-        return cls(
-            profile=profile,
-            credential=api_key_cred,
-            dialect=_ChatDialect.OPENROUTER,
-            options=opts,
-        )
+        return cls(profile=profile, credential=credential, options=options)
 
     def _endpoint_url(self) -> str:
         match self._dialect:
@@ -285,7 +288,7 @@ class OpenAiChatProvider(LlmProvider):
         self,
         request: LlmRequest | Mapping[str, Any],
         cancel: CancellationToken | None = None,
-    ) -> AsyncIterator[StreamingChunk]:
+    ) -> ChunkStream:
         req = coerce_request(request)
         preflight_check(self, req, True, cancel)
         body = _build_chat_body(
@@ -307,7 +310,10 @@ class OpenAiChatProvider(LlmProvider):
             raise self._classify_error(status, headers, raw_body, req.model)
 
         initial = [ModelIdChunk(model=req.model)]
-        translator = _ChatStreamTranslator(is_openrouter=self._dialect is _ChatDialect.OPENROUTER)
+        translator = _ChatStreamTranslator(
+            is_openrouter=self._dialect is _ChatDialect.OPENROUTER,
+            model=req.model,
+        )
         return self._egress.iter_sse_stream(resp, initial, cancel, translator.translate)
 
     async def list_models(
@@ -578,6 +584,8 @@ def _parse_chat_body(
         if isinstance(choices, list) and choices and isinstance(choices[0], dict)
         else None
     )
+    raw_fr = choice.get("finish_reason") if choice is not None else None
+    is_length = raw_fr == "length"
 
     if choice is not None:
         msg = choice.get("message")
@@ -595,7 +603,6 @@ def _parse_chat_body(
                     for tc in tcs:
                         if not isinstance(tc, dict):
                             continue
-                        saw_tool_call = True
                         raw_id = tc.get("id")
                         tc_id = raw_id if isinstance(raw_id, str) else ""
                         func = tc.get("function")
@@ -605,28 +612,36 @@ def _parse_chat_body(
                         raw_args = func_dict.get("arguments")
                         args_str = raw_args if isinstance(raw_args, str) else ""
                         if not args_str:
+                            if is_length:
+                                continue
                             inp: dict[str, Any] = {}
                         else:
                             try:
                                 parsed = json.loads(args_str)
                             except json.JSONDecodeError as exc:
+                                if is_length:
+                                    continue
                                 raise LlmProviderError.parse(
                                     "Chat Completions tool arguments must be a JSON object"
                                 ) from exc
                             if not isinstance(parsed, dict):
+                                if is_length:
+                                    continue
                                 raise LlmProviderError.parse(
                                     "Chat Completions tool arguments must be a JSON object"
                                 )
                             inp = parsed
+                        saw_tool_call = True
                         content.append(ToolUseBlock(id=tc_id, name=name, input=inp, signature=None))
 
     finish_reason: FinishReason
     if saw_refusal:
         finish_reason = FinishReasonFiltered(reason=SafetyCategorySafety())
+    elif is_length:
+        finish_reason = FinishReasonMaxTokens()
     elif saw_tool_call:
         finish_reason = FinishReasonToolUse()
     else:
-        raw_fr = choice.get("finish_reason") if choice is not None else None
         finish_reason = _map_chat_finish_reason(raw_fr)
 
     raw_model = val.get("model")
@@ -642,9 +657,11 @@ def _parse_chat_body(
 
 
 class _ChatStreamTranslator:
-    def __init__(self, *, is_openrouter: bool) -> None:
+    def __init__(self, *, is_openrouter: bool, model: str) -> None:
         self._is_openrouter = is_openrouter
-        self._open_tool_index: int | None = None
+        self._model = model
+        self._open_tool: tuple[int, str] | None = None
+        self._saw_refusal: bool = False
         self._finish_emitted: bool = False
 
     def translate(self, ev: SseEvent) -> list[StreamingChunk]:
@@ -653,12 +670,17 @@ class _ChatStreamTranslator:
             return []
         chunks: list[StreamingChunk] = []
         if data == "[DONE]":
-            if self._open_tool_index is not None:
-                self._open_tool_index = None
+            if self._open_tool is not None:
+                self._open_tool = None
                 chunks.append(ToolUseStopChunk())
             if not self._finish_emitted:
                 self._finish_emitted = True
-                chunks.append(MessageDeltaChunk(finish_reason=FinishReasonEndTurn(), usage=None))
+                fr: FinishReason = (
+                    FinishReasonFiltered(reason=SafetyCategorySafety())
+                    if self._saw_refusal
+                    else FinishReasonEndTurn()
+                )
+                chunks.append(MessageDeltaChunk(finish_reason=fr, usage=None))
             return chunks
 
         try:
@@ -667,6 +689,39 @@ class _ChatStreamTranslator:
             raise LlmProviderError.parse(f"invalid Chat SSE JSON: {exc}") from exc
         if not isinstance(val, dict):
             return []
+
+        err_obj = val.get("error")
+        if isinstance(err_obj, dict):
+            raw_code = err_obj.get("code")
+            code = raw_code if isinstance(raw_code, str) else None
+            status = (
+                raw_code if isinstance(raw_code, int) and not isinstance(raw_code, bool) else None
+            )
+            raw_ty = err_obj.get("type")
+            err_ty = raw_ty if isinstance(raw_ty, str) else None
+            raw_msg = err_obj.get("message")
+            msg = raw_msg if isinstance(raw_msg, str) else data
+            if self._is_openrouter and status is not None:
+                or_err = _classify_openrouter_error(status, data.encode("utf-8"))
+                if or_err is not None:
+                    raise or_err
+            if code == "context_length_exceeded" or err_ty == "exceed_context_size_error":
+                raise LlmProviderError.context_exceeded(model=self._model)
+            if status == 429 or err_ty == "rate_limit_error" or code == "rate_limit_exceeded":
+                raise LlmProviderError.rate_limited()
+            if (status is not None and 500 <= status <= 599) or err_ty in (
+                "server_error",
+                "overloaded_error",
+            ):
+                raise LlmProviderError.transient(
+                    status=status if status is not None else 500,
+                    detail=msg,
+                )
+            formatted = f"{code}: {msg}" if code else msg
+            raise LlmProviderError.status_error(
+                status=status if status is not None else 400,
+                message=formatted,
+            )
 
         m = val.get("model")
         if isinstance(m, str) and m:
@@ -685,6 +740,10 @@ class _ChatStreamTranslator:
         if choice is not None:
             delta = choice.get("delta")
             if isinstance(delta, dict):
+                refusal = delta.get("refusal")
+                if isinstance(refusal, str) and refusal:
+                    self._saw_refusal = True
+                    chunks.append(TextDeltaChunk(text=refusal))
                 text = delta.get("content")
                 if isinstance(text, str) and text:
                     chunks.append(TextDeltaChunk(text=text))
@@ -696,32 +755,46 @@ class _ChatStreamTranslator:
                         idx = as_nonneg_int(tc.get("index"))
                         func = tc.get("function")
                         func_dict = func if isinstance(func, dict) else {}
-                        name = func_dict.get("name")
-                        if isinstance(name, str) and name:
-                            if self._open_tool_index is not None and self._open_tool_index != idx:
-                                chunks.append(ToolUseStopChunk())
-                            raw_id = tc.get("id")
-                            tc_id = (
-                                raw_id
-                                if isinstance(raw_id, str) and raw_id
-                                else f"chat-call:{uuid.uuid4()}"
+                        raw_id = tc.get("id")
+                        explicit_id = raw_id if isinstance(raw_id, str) and raw_id else None
+                        raw_name = func_dict.get("name")
+                        name = raw_name if isinstance(raw_name, str) and raw_name else None
+                        if name is not None:
+                            is_same_open = (
+                                self._open_tool is not None
+                                and self._open_tool[0] == idx
+                                and (explicit_id is None or self._open_tool[1] == explicit_id)
                             )
-                            self._open_tool_index = idx
-                            chunks.append(ToolUseStartChunk(id=tc_id, name=name))
-                        if self._open_tool_index == idx:
+                            if not is_same_open:
+                                if self._open_tool is not None:
+                                    chunks.append(ToolUseStopChunk())
+                                tc_id = (
+                                    explicit_id
+                                    if explicit_id is not None
+                                    else f"chat-call:{uuid.uuid4()}"
+                                )
+                                self._open_tool = (idx, tc_id)
+                                chunks.append(ToolUseStartChunk(id=tc_id, name=name))
+                        if self._open_tool is not None and self._open_tool[0] == idx:
                             args = func_dict.get("arguments")
                             if isinstance(args, str) and args:
                                 chunks.append(ToolUseDeltaChunk(partial_args=args))
 
             raw_fr = choice.get("finish_reason")
             if isinstance(raw_fr, str):
-                if self._open_tool_index is not None:
-                    self._open_tool_index = None
-                    chunks.append(ToolUseStopChunk())
+                if self._open_tool is not None:
+                    self._open_tool = None
+                    if raw_fr != "length":
+                        chunks.append(ToolUseStopChunk())
                 self._finish_emitted = True
+                fr = (
+                    FinishReasonFiltered(reason=SafetyCategorySafety())
+                    if self._saw_refusal
+                    else _map_chat_finish_reason(raw_fr)
+                )
                 chunks.append(
                     MessageDeltaChunk(
-                        finish_reason=_map_chat_finish_reason(raw_fr),
+                        finish_reason=fr,
                         usage=None,
                     )
                 )

@@ -5,6 +5,7 @@ import json
 import pathlib
 import subprocess
 import sys
+import threading
 from typing import Any, assert_never
 
 import httpx
@@ -17,6 +18,7 @@ from descoped_llm_client import (
     ApiKeyCredential,
     CancellationToken,
     CapabilityUnsupportedErrorDetail,
+    ChunkStream,
     ClientOptions,
     ContentBlock,
     ContextExceededErrorDetail,
@@ -39,6 +41,7 @@ from descoped_llm_client import (
     NoConfiguredProviderErrorDetail,
     NotInCatalogErrorDetail,
     OauthBearerCredential,
+    OpenAiChatProvider,
     ProfileError,
     ProviderAuthMode,
     ProviderCapability,
@@ -103,8 +106,16 @@ from descoped_llm_client import (
     tool_choice_from_dict,
     validate_dialect,
 )
+from descoped_llm_client.adapters._common import encode_path_segment
 from descoped_llm_client.adapters.gemini import GeminiProvider
-from descoped_llm_client.adapters.openai_chat import _build_chat_body, _ChatDialect
+from descoped_llm_client.adapters.openai_chat import (
+    _build_chat_body,
+    _ChatDialect,
+    _ChatStreamTranslator,
+    _parse_chat_body,
+)
+from descoped_llm_client.adapters.openai_responses import _ResponsesStreamTranslator
+from descoped_llm_client.egress import HttpEgress, cancel_or
 
 
 def _repo_root() -> pathlib.Path:
@@ -632,7 +643,12 @@ async def test_tck_conformance_100_percent() -> None:
     report_path = root / "tck-report-python.json"
     report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
+    manifest = _load_json(root / "tck" / "manifest.json")
+    expected_cases = sum(len(s["cases"]) for s in manifest["suites"])
     assert not failed, f"TCK failed {len(failed)} case(s): {failed}"
+    assert len(passed) == expected_cases, (
+        f"expected {expected_cases} passed TCK cases per manifest.json, got {len(passed)}"
+    )
 
     parity = subprocess.run(
         [
@@ -1021,7 +1037,7 @@ def test_review_regressions_fail_closed() -> None:
         )
     assert bad_asst_err.value.kind == "internal"
 
-    # 7. Gemini Vertex endpoint URL encoding.
+    # 7. Gemini Vertex endpoint URL encoding (regional + global) and dot-segment escaping.
     gem_profile = ProviderProfile.create(
         ProviderProfileParams(id="vertex-main", kind=ProviderKind.GEMINI, credential_ref="gcp-cred")
     )
@@ -1031,42 +1047,331 @@ def test_review_regressions_fail_closed() -> None:
         == "https://europe-west4-aiplatform.googleapis.com/v1/projects/proj-1"
         "/locations/europe-west4/publishers/google/models/gemini-3.8%2Fflash:generateContent"
     )
+    gem_global = GeminiProvider(gem_profile, GcpAdcCredential("proj-1", "global", "ya29.tok"))
+    assert (
+        gem_global._endpoint_url("gemini-3.8-flash", stream=False)
+        == "https://aiplatform.googleapis.com/v1/projects/proj-1"
+        "/locations/global/publishers/google/models/gemini-3.8-flash:generateContent"
+    )
+    assert encode_path_segment(".") == "%2E"
+    assert encode_path_segment("..") == "%2E%2E"
+    assert encode_path_segment("gpt-6.2/sol") == "gpt-6.2%2Fsol"
 
+    # 8. Huge Retry-After (>20 digits or >u64) returns None instead of crashing.
+    assert parse_retry_after("9" * 5000, 1_700_000_000.0, 60.0) is None
+    assert parse_retry_after("18446744073709551616", 1_700_000_000.0, 60.0) is None
+    assert parse_retry_after("18446744073709551615", 1_700_000_000.0, 60.0) == 60.0
 
-async def test_native_asyncio_task_cancellation_maps_to_cancelled() -> None:
-    root = _repo_root()
-    with TckServerGuard(root) as server:
-        async with httpx.AsyncClient() as http:
-            begin = (
-                await http.post(
-                    f"{server.base_url}/__tck/session",
-                    json={"scenario_id": "wire/openai-responses/err-cancel-in-flight"},
-                )
-            ).json()
-            base_url: str = begin["base_url"]
+    # 9. Non-ASCII secret refusal across all credential variants & read-only GCP attrs.
+    for bad_cred_fn in [
+        lambda: ApiKeyCredential("sk-secret-café"),
+        lambda: OauthBearerCredential("tok-λ-secret"),
+        lambda: GcpAdcCredential("proj-1", "us-central1", "ya29.café"),
+    ]:
+        with pytest.raises(LlmProviderError) as non_ascii_err:
+            bad_cred_fn()
+        assert non_ascii_err.value.kind == "configuration"
+        assert "café" not in str(non_ascii_err.value)
+        assert "λ" not in str(non_ascii_err.value)
 
-        profile = ProviderProfile.create(
-            ProviderProfileParams(
-                id="openai-tck",
-                kind=ProviderKind.OPENAI,
-                credential_ref="openai-key",
-                base_url=base_url,
+    assert ok_gcp.project == "my-proj-1"
+    assert ok_gcp.location == "us-central1"
+    gcp_any: Any = ok_gcp
+    with pytest.raises(AttributeError):
+        gcp_any.project = "other-proj"
+    with pytest.raises(AttributeError):
+        gcp_any.location = "other-loc"
+
+    # 10. List-literal ergonomics on LlmRequest, Message, and ProviderProfileParams.
+    list_msg = Message(role=Role.USER, content=[TextBlock(text="hello")])
+    assert isinstance(list_msg.content, tuple)
+    assert list_msg == Message.user("hello")
+    assert hash(list_msg) == hash(Message.user("hello"))
+
+    tool_def = ToolDefinition(
+        name="lookup",
+        description="Lookup",
+        input_schema={"type": "object", "additionalProperties": False, "properties": {}},
+    )
+    list_req = LlmRequest(
+        model="gpt-6.2-sol",
+        messages=[Message.system("sys"), list_msg],
+        max_tokens=64,
+        tools=[tool_def],
+    )
+    assert isinstance(list_req.messages, tuple)
+    assert isinstance(list_req.tools, tuple)
+    assert list_req == LlmRequest(
+        model="gpt-6.2-sol",
+        messages=(Message.system("sys"), Message.user("hello")),
+        max_tokens=64,
+        tools=(tool_def,),
+    )
+
+    list_params = ProviderProfileParams(
+        id="ergo-prof",
+        kind=ProviderKind.OPENAI,
+        credential_ref="openai-key",
+        serves=["gpt-6.2-sol", "gpt-6-luna"],
+    )
+    assert isinstance(list_params.serves, tuple)
+    assert list_params.serves == ("gpt-6.2-sol", "gpt-6-luna")
+
+    # 11. Direct OpenAiChatProvider construction without private _ChatDialect.
+    compat_prof = ProviderProfile.create(
+        ProviderProfileParams(
+            id="local-compat",
+            kind=ProviderKind.OPENAI_COMPATIBLE,
+            base_url="http://127.0.0.1:11434",
+        )
+    )
+    direct_chat = OpenAiChatProvider(compat_prof)
+    assert direct_chat.kind() is ProviderKind.OPENAI_COMPATIBLE
+    assert direct_chat.auth_mode() is ProviderAuthMode.UNSPECIFIED
+
+    # 12. Chat Completions truncated tool calls on length (unary + streaming) & midstream error.
+    trunc_unary = _parse_chat_body(
+        {
+            "model": "gpt-6-luna",
+            "choices": [
+                {
+                    "index": 0,
+                    "finish_reason": "length",
+                    "message": {
+                        "role": "assistant",
+                        "content": "Partial",
+                        "tool_calls": [
+                            {
+                                "id": "call_cut",
+                                "type": "function",
+                                "function": {"name": "write_doc", "arguments": '{"body":"trun'},
+                            }
+                        ],
+                    },
+                }
+            ],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 16},
+        },
+        "gpt-6-luna",
+        is_openrouter=False,
+    )
+    assert trunc_unary.content == (TextBlock(text="Partial"),)
+    assert isinstance(trunc_unary.finish_reason, FinishReasonMaxTokens)
+
+    chat_tr = _ChatStreamTranslator(is_openrouter=False, model="gpt-6-luna")
+    agg_trunc = StreamAggregator()
+    for ev in [
+        SseEvent(
+            event=None,
+            data=json.dumps(
+                {
+                    "model": "gpt-6-luna",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "delta": {
+                                "content": "Partial",
+                                "tool_calls": [
+                                    {
+                                        "index": 0,
+                                        "id": "call_cut",
+                                        "function": {
+                                            "name": "write_doc",
+                                            "arguments": '{"body":"trun',
+                                        },
+                                    }
+                                ],
+                            },
+                            "finish_reason": None,
+                        }
+                    ],
+                }
+            ),
+        ),
+        SseEvent(
+            event=None,
+            data=json.dumps(
+                {
+                    "model": "gpt-6-luna",
+                    "choices": [{"index": 0, "delta": {}, "finish_reason": "length"}],
+                    "usage": {"prompt_tokens": 5, "completion_tokens": 16},
+                }
+            ),
+        ),
+    ]:
+        for ch in chat_tr.translate(ev):
+            agg_trunc.push(ch)
+    trunc_stream_resp = agg_trunc.finalize()
+    assert trunc_stream_resp.content == (TextBlock(text="Partial"),)
+    assert isinstance(trunc_stream_resp.finish_reason, FinishReasonMaxTokens)
+
+    # Midstream error events in OpenAI Chat and OpenAI Responses translators.
+    with pytest.raises(LlmProviderError) as chat_err:
+        _ChatStreamTranslator(is_openrouter=False, model="gpt-6-luna").translate(
+            SseEvent(
+                event=None,
+                data='{"error":{"type":"server_error","message":"upstream boom"}}',
             )
         )
-        provider = create_provider(
-            profile,
-            ApiKeyCredential("sk-tck-openai"),
-            ClientOptions(unary_deadline=5.0),
+    assert chat_err.value.kind == "transient"
+
+    resp_tr = _ResponsesStreamTranslator(model="gpt-6.2-sol")
+    with pytest.raises(LlmProviderError) as resp_err:
+        resp_tr.translate(
+            SseEvent(
+                event=None,
+                data='{"type":"error","code":"rate_limit_exceeded","message":"slow down"}',
+            )
         )
-        req = LlmRequest(
-            model="gpt-6.2-sol",
-            messages=(Message.user("Cancel me"),),
-            max_tokens=32,
-        )
-        async with provider:
-            task = asyncio.create_task(provider.dispatch(req))
-            await asyncio.sleep(0.08)
-            task.cancel()
-            with pytest.raises(LlmProviderError) as exc_info:
-                await task
-            assert exc_info.value.kind == "cancelled"
+    assert resp_err.value.kind == "rate_limited"
+
+
+async def test_uniterated_chunk_stream_aclose_closes_response() -> None:
+    closed = False
+
+    class _TrackingStream(httpx.AsyncByteStream):
+        async def __aiter__(self):  # type: ignore[override]
+            yield b'data: {"ok":true}\n\n'
+
+        async def aclose(self) -> None:
+            nonlocal closed
+            closed = True
+
+    resp = httpx.Response(status_code=200, stream=_TrackingStream())
+    egress = HttpEgress(ClientOptions())
+    try:
+        stream: ChunkStream = egress.iter_sse_stream(resp, [], None, lambda _ev: [])
+        assert not closed
+        await stream.aclose()
+        assert closed
+        assert resp.is_closed
+        # Idempotent second close and immediate StopAsyncIteration.
+        await stream.aclose()
+        chunks = [c async for c in stream]
+        assert chunks == []
+    finally:
+        await egress.aclose()
+
+
+async def test_cancel_or_on_discard_closes_same_tick_resource() -> None:
+    discarded: list[str] = []
+    token = CancellationToken()
+
+    async def _fast_resource() -> str:
+        token.cancel()
+        return "leaked-response"
+
+    async def _discard(val: str) -> None:
+        discarded.append(val)
+
+    with pytest.raises(LlmProviderError) as exc_info:
+        await cancel_or(token, _fast_resource(), on_discard=_discard)
+    assert exc_info.value.kind == "cancelled"
+    assert discarded == ["leaked-response"]
+
+
+async def test_cancellation_token_thread_safe_cancel() -> None:
+    token = CancellationToken()
+
+    def _cancel_from_thread() -> None:
+        import time
+
+        time.sleep(0.03)
+        token.cancel()
+
+    thread = threading.Thread(target=_cancel_from_thread)
+    thread.start()
+    try:
+        with pytest.raises(LlmProviderError) as exc_info:
+            await cancel_or(token, asyncio.sleep(5.0))
+        assert exc_info.value.kind == "cancelled"
+    finally:
+        thread.join()
+
+
+async def test_python_311_structured_concurrency_cancellation() -> None:
+    root = _repo_root()
+    with TckServerGuard(root) as server:
+
+        async def _make_provider() -> tuple[Any, LlmRequest]:
+            async with httpx.AsyncClient() as http:
+                begin = (
+                    await http.post(
+                        f"{server.base_url}/__tck/session",
+                        json={"scenario_id": "wire/openai-responses/err-cancel-in-flight"},
+                    )
+                ).json()
+                base_url: str = begin["base_url"]
+            profile = ProviderProfile.create(
+                ProviderProfileParams(
+                    id="openai-tck",
+                    kind=ProviderKind.OPENAI,
+                    credential_ref="openai-key",
+                    base_url=base_url,
+                )
+            )
+            provider = create_provider(
+                profile,
+                ApiKeyCredential("sk-tck-openai"),
+                ClientOptions(unary_deadline=5.0),
+            )
+            req = LlmRequest(
+                model="gpt-6.2-sol",
+                messages=[Message.user("Cancel me")],
+                max_tokens=32,
+            )
+            return provider, req
+
+        # (a) Cooperative CancellationToken raises LlmProviderError.cancelled.
+        provider_a, req_a = await _make_provider()
+        token_a = CancellationToken()
+        async with provider_a:
+
+            async def _fire_token() -> None:
+                await asyncio.sleep(0.06)
+                token_a.cancel()
+
+            trigger = asyncio.create_task(_fire_token())
+            try:
+                with pytest.raises(LlmProviderError) as exc_info:
+                    await provider_a.dispatch(req_a, cancel=token_a)
+                assert exc_info.value.kind == "cancelled"
+            finally:
+                await trigger
+
+        # (b1) asyncio.timeout raises TimeoutError (both with and without CancellationToken).
+        for use_token in (False, True):
+            provider_b, req_b = await _make_provider()
+            tok = CancellationToken() if use_token else None
+            async with provider_b:
+                with pytest.raises(TimeoutError):
+                    async with asyncio.timeout(0.06):
+                        await provider_b.dispatch(req_b, cancel=tok)
+
+        # (b2) asyncio.wait_for raises TimeoutError.
+        provider_w, req_w = await _make_provider()
+        async with provider_w:
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(
+                    provider_w.dispatch(req_w, cancel=CancellationToken()),
+                    timeout=0.06,
+                )
+
+        # (c) asyncio.TaskGroup sibling failure cancels dispatch cleanly without
+        # leaking LlmProviderError('request cancelled') into the ExceptionGroup.
+        provider_tg, req_tg = await _make_provider()
+        async with provider_tg:
+
+            async def _boom() -> None:
+                await asyncio.sleep(0.06)
+                raise ValueError("sibling failure")
+
+            with pytest.raises(ExceptionGroup) as eg_info:
+                async with asyncio.TaskGroup() as tg:
+                    tg.create_task(provider_tg.dispatch(req_tg, cancel=CancellationToken()))
+                    tg.create_task(_boom())
+
+            sub_excs = eg_info.value.exceptions
+            assert len(sub_excs) == 1
+            assert isinstance(sub_excs[0], ValueError)
+            assert str(sub_excs[0]) == "sibling failure"

@@ -34,7 +34,7 @@ def _is_loopback_host(hostname: str) -> bool:
         return False
     if isinstance(ip, ipaddress.IPv4Address):
         return ip == ipaddress.IPv4Address("127.0.0.1")
-    return ip.is_loopback
+    return ip == ipaddress.IPv6Address("::1")
 
 
 def validate_and_normalize_base_url(raw: str) -> tuple[str, bool]:
@@ -80,9 +80,15 @@ class ProviderProfileParams:
     base_url: str | None = None
     api_version: str | None = None
     deployment: str | None = None
-    serves: tuple[str, ...] = ()
+    serves: Sequence[str] = ()
     default_model: str | None = None
     default_reasoning: ReasoningEffort | None = None
+
+    def __post_init__(self) -> None:
+        if isinstance(self.serves, (str, bytes)):
+            raise TypeError("ProviderProfileParams.serves must be a sequence of strings")
+        if not isinstance(self.serves, tuple):
+            object.__setattr__(self, "serves", tuple(self.serves))
 
 
 @dataclass(frozen=True, slots=True)
