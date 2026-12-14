@@ -851,7 +851,12 @@ async function runWireSuites(
 }
 
 describe("@descoped/llm-client TCK conformance and hardening", () => {
-  it("passes 100% of tck/manifest.json (100/100 cases) and verify_parity.py", async () => {
+  it("passes 100% of tck/manifest.json and verify_parity.py", async () => {
+    const manifest = loadJson(join(REPO_ROOT, "tck/manifest.json")) as {
+      suites: Array<{ cases: string[] }>;
+    };
+    const expectedTotal = manifest.suites.reduce((sum, s) => sum + s.cases.length, 0);
+
     const server = await TckServerGuard.start(REPO_ROOT);
     const passed: string[] = [];
     const failed: string[] = [];
@@ -881,7 +886,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
     writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
 
     expect(failed).toEqual([]);
-    expect(passed.length).toBe(100);
+    expect(passed.length).toBe(expectedTotal);
 
     const out = execFileSync(
       "python3",
@@ -896,7 +901,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
       ],
       { encoding: "utf8" },
     );
-    expect(out.trim()).toContain("100 required cases verified");
+    expect(out.trim()).toContain(`${expectedTotal} required cases verified`);
     expect(out.trim()).toContain("1 language report(s) at 100% parity");
   });
 

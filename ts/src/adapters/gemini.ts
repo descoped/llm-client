@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
-  EXPOSE_CREDENTIAL,
+  exposeCredential,
+  hasGcpAccessToken,
   type ProviderAuthMode,
   type ProviderCredential,
 } from "../credential.js";
@@ -68,18 +69,21 @@ export class GeminiProvider implements LlmProvider {
     if (credential === null || credential === undefined) {
       throw LlmClientError.configuration("gemini provider requires a credential");
     }
-    const exposed = credential[EXPOSE_CREDENTIAL]();
-    switch (exposed.kind) {
+    if (credential.isClosed) {
+      throw LlmClientError.configuration("credential has been closed");
+    }
+    const credKind = credential.kind;
+    switch (credKind) {
       case "api_key":
       case "oauth_bearer":
         break;
       case "gcp_adc":
-        if (exposed.accessToken === undefined) {
+        if (!hasGcpAccessToken(credential)) {
           throw LlmClientError.configuration("gcp_adc credential requires an access_token");
         }
         break;
       default:
-        assertNever(exposed, "unhandled ExposedCredential");
+        assertNever(credKind, "unhandled ProviderCredentialKind");
     }
 
     const resolved = resolveClientOptions(options);
@@ -190,7 +194,10 @@ export class GeminiProvider implements LlmProvider {
     if (this.#credential.kind === "gcp_adc") {
       const project = this.#credential.gcpProject ?? "";
       const location = this.#credential.gcpLocation ?? "";
-      const defaultVertex = `https://${location}-aiplatform.googleapis.com`;
+      const defaultVertex =
+        location === "global"
+          ? "https://aiplatform.googleapis.com"
+          : `https://${location}-aiplatform.googleapis.com`;
       const base = this.#profile.baseUrl ?? defaultVertex;
       return `${base}/v1/projects/${project}/locations/${location}/publishers/google/models/${encodedModel}:${action}`;
     }
@@ -202,7 +209,7 @@ export class GeminiProvider implements LlmProvider {
     const headers: Record<string, string> = {
       "content-type": "application/json",
     };
-    const exposed = this.#credential[EXPOSE_CREDENTIAL]();
+    const exposed = exposeCredential(this.#credential);
     switch (exposed.kind) {
       case "api_key":
         headers["x-goog-api-key"] = exposed.key;
@@ -619,6 +626,11 @@ function translateGeminiSse(ev: SseEvent): StreamingChunk[] {
     const fr = asString(cand["finishReason"]);
     if (fr !== undefined) {
       finishReason = mapGeminiFinishReason(fr);
+    }
+  } else {
+    const blockReason = asString(asRecord(root["promptFeedback"])?.["blockReason"]);
+    if (blockReason !== undefined) {
+      finishReason = mapGeminiFinishReason(blockReason);
     }
   }
 

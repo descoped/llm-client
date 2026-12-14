@@ -1,5 +1,5 @@
 import {
-  EXPOSE_CREDENTIAL,
+  exposeCredential,
   type ProviderAuthMode,
   type ProviderCredential,
 } from "../credential.js";
@@ -68,9 +68,12 @@ export class AnthropicProvider implements LlmProvider {
     if (credential === null || credential === undefined) {
       throw LlmClientError.configuration("anthropic provider requires a credential");
     }
+    if (credential.isClosed) {
+      throw LlmClientError.configuration("credential has been closed");
+    }
     const authMode = credential.authMode();
-    const exposed = credential[EXPOSE_CREDENTIAL]();
-    switch (exposed.kind) {
+    const credKind = credential.kind;
+    switch (credKind) {
       case "api_key":
       case "oauth_bearer":
         break;
@@ -79,7 +82,7 @@ export class AnthropicProvider implements LlmProvider {
           `anthropic provider rejects credential auth mode '${authMode}'`,
         );
       default:
-        assertNever(exposed, "unhandled ExposedCredential");
+        assertNever(credKind, "unhandled ProviderCredentialKind");
     }
 
     const resolved = resolveClientOptions(options);
@@ -175,7 +178,7 @@ export class AnthropicProvider implements LlmProvider {
     }
 
     const initial: StreamingChunk[] = [{ kind: "model_id", model: request.model }];
-    const translator = new AnthropicStreamTranslator();
+    const translator = new AnthropicStreamTranslator(request.model);
     return this.#egress.createSseStream(handle, initial, signal, (ev) => translator.translate(ev));
   }
 
@@ -196,7 +199,7 @@ export class AnthropicProvider implements LlmProvider {
       "content-type": "application/json",
       "anthropic-version": ANTHROPIC_VERSION,
     };
-    const exposed = this.#credential[EXPOSE_CREDENTIAL]();
+    const exposed = exposeCredential(this.#credential);
     switch (exposed.kind) {
       case "api_key":
         headers["x-api-key"] = exposed.key;
@@ -472,8 +475,13 @@ function parseAnthropicBody(val: unknown, fallbackModel: string): LlmResponse {
 }
 
 class AnthropicStreamTranslator {
+  readonly #model: string;
   #baseUsage: TokenUsage = { input_tokens: 0, output_tokens: 0, cached_tokens: 0 };
   #blockKinds = new Map<number, string>();
+
+  constructor(model: string) {
+    this.#model = model;
+  }
 
   translate(ev: SseEvent): StreamingChunk[] {
     const data = ev.data.trim();
@@ -586,6 +594,31 @@ class AnthropicStreamTranslator {
           ...(usage !== undefined ? { usage } : {}),
         });
         break;
+      }
+      case "error": {
+        const errObj = asRecord(root["error"]) ?? root;
+        const errType = asString(errObj["type"]) ?? "";
+        const msg = asString(errObj["message"]) ?? "upstream stream error";
+        const formatted = errType.length === 0 ? msg : `${errType}: ${msg}`;
+        if (errType === "overloaded_error") {
+          throw LlmClientError.transient(529, `529: ${formatted}`);
+        }
+        if (errType === "api_error") {
+          throw LlmClientError.transient(500, `500: ${formatted}`);
+        }
+        if (errType === "rate_limit_error") {
+          throw LlmClientError.rateLimited();
+        }
+        const lower = msg.toLowerCase();
+        if (
+          errType === "invalid_request_error" &&
+          (lower.startsWith("prompt is too long") ||
+            lower.startsWith("input is too long") ||
+            lower.startsWith("input length and `max_tokens` exceed context limit"))
+        ) {
+          throw LlmClientError.contextExceeded(this.#model);
+        }
+        throw LlmClientError.status(400, formatted);
       }
       default:
         break;
