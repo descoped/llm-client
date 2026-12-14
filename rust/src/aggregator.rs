@@ -1,0 +1,197 @@
+use crate::error::AggregatorError;
+use crate::types::{
+    ContentBlock, FinishReason, LlmResponse, StreamingChunk, TokenUsage, UpstreamRoute,
+};
+use serde_json::Value;
+
+#[derive(Debug)]
+struct ToolUseInFlight {
+    id: String,
+    name: String,
+    args: String,
+    signature: Option<String>,
+}
+
+/// Normative `StreamAggregator` state machine (`spec/v0.1.md` §4.2).
+#[derive(Debug, Default)]
+pub struct StreamAggregator {
+    content: Vec<ContentBlock>,
+    text_buf: Option<String>,
+    thinking_buf: Option<String>,
+    thinking_signature_buf: Option<String>,
+    thinking_encrypted_buf: Option<String>,
+    tool_use_buf: Option<ToolUseInFlight>,
+    finish_reason: Option<FinishReason>,
+    usage: Option<TokenUsage>,
+    model_id: Option<String>,
+    upstream_route: Option<UpstreamRoute>,
+    saw_tool_use: bool,
+}
+
+impl StreamAggregator {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn push(&mut self, chunk: StreamingChunk) -> Result<(), AggregatorError> {
+        match chunk {
+            StreamingChunk::TextDelta { text } => {
+                self.flush_thinking();
+                self.text_buf
+                    .get_or_insert_with(String::new)
+                    .push_str(&text);
+            }
+            StreamingChunk::ThinkingDelta { text } => {
+                self.flush_text();
+                if self.thinking_signature_buf.is_some() || self.thinking_encrypted_buf.is_some() {
+                    self.flush_thinking();
+                }
+                self.thinking_buf
+                    .get_or_insert_with(String::new)
+                    .push_str(&text);
+            }
+            StreamingChunk::ThinkingSignature { signature } => {
+                self.flush_text();
+                self.thinking_signature_buf
+                    .get_or_insert_with(String::new)
+                    .push_str(&signature);
+            }
+            StreamingChunk::ThinkingEncrypted { encrypted } => {
+                self.flush_text();
+                self.thinking_encrypted_buf
+                    .get_or_insert_with(String::new)
+                    .push_str(&encrypted);
+            }
+            StreamingChunk::RedactedThinking { data } => {
+                self.flush_text();
+                self.flush_thinking();
+                self.content.push(ContentBlock::RedactedThinking { data });
+            }
+            StreamingChunk::ToolUseStart { id, name } => {
+                self.flush_text();
+                self.flush_thinking();
+                if self.tool_use_buf.is_some() {
+                    return Err(AggregatorError::OverlappingToolUseStart);
+                }
+                self.tool_use_buf = Some(ToolUseInFlight {
+                    id,
+                    name,
+                    args: String::new(),
+                    signature: None,
+                });
+            }
+            StreamingChunk::ToolUseDelta { partial_args } => {
+                let Some(in_flight) = self.tool_use_buf.as_mut() else {
+                    return Err(AggregatorError::UnstartedToolUseDelta);
+                };
+                in_flight.args.push_str(&partial_args);
+            }
+            StreamingChunk::ToolUseSignature { signature } => {
+                let Some(in_flight) = self.tool_use_buf.as_mut() else {
+                    return Err(AggregatorError::UnstartedToolUseSignature);
+                };
+                in_flight
+                    .signature
+                    .get_or_insert_with(String::new)
+                    .push_str(&signature);
+            }
+            StreamingChunk::ToolUseStop => {
+                let Some(in_flight) = self.tool_use_buf.take() else {
+                    return Err(AggregatorError::UnstartedToolUseStop);
+                };
+                let input = if in_flight.args.is_empty() {
+                    serde_json::Map::new()
+                } else {
+                    let parsed: Value = serde_json::from_str(&in_flight.args)
+                        .map_err(|e| AggregatorError::InvalidToolArgs(e.to_string()))?;
+                    match parsed {
+                        Value::Object(map) => map,
+                        other => {
+                            return Err(AggregatorError::InvalidToolArgs(format!(
+                                "tool input must be a JSON object, got {other}"
+                            )));
+                        }
+                    }
+                };
+                self.content.push(ContentBlock::ToolUse {
+                    id: in_flight.id,
+                    name: in_flight.name,
+                    input,
+                    signature: in_flight.signature,
+                });
+                self.saw_tool_use = true;
+            }
+            StreamingChunk::MessageDelta {
+                finish_reason,
+                usage,
+            } => {
+                if let Some(fr) = finish_reason {
+                    self.finish_reason = Some(fr);
+                }
+                if let Some(u) = usage {
+                    self.usage = Some(u);
+                }
+            }
+            StreamingChunk::ModelId { model } => {
+                self.model_id = Some(model);
+            }
+            StreamingChunk::UpstreamRoute { route } => {
+                self.upstream_route = Some(route);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn finalize(mut self) -> Result<LlmResponse, AggregatorError> {
+        self.flush_text();
+        self.flush_thinking();
+
+        let mut finish_reason = self
+            .finish_reason
+            .ok_or(AggregatorError::MissingFinishReason)?;
+
+        if self.tool_use_buf.is_some() {
+            match finish_reason {
+                FinishReason::MaxTokens | FinishReason::StopSequence => {
+                    self.tool_use_buf = None;
+                }
+                FinishReason::EndTurn | FinishReason::ToolUse | FinishReason::Filtered { .. } => {
+                    return Err(AggregatorError::UnterminatedToolUse);
+                }
+            }
+        }
+
+        if self.saw_tool_use && matches!(finish_reason, FinishReason::EndTurn) {
+            finish_reason = FinishReason::ToolUse;
+        }
+
+        Ok(LlmResponse {
+            content: self.content,
+            finish_reason,
+            usage: self.usage.unwrap_or_default(),
+            model_id: self.model_id.unwrap_or_default(),
+            upstream_route: self.upstream_route,
+        })
+    }
+
+    fn flush_text(&mut self) {
+        if let Some(text) = self.text_buf.take()
+            && !text.is_empty()
+        {
+            self.content.push(ContentBlock::Text { text });
+        }
+    }
+
+    fn flush_thinking(&mut self) {
+        let text = self.thinking_buf.take().unwrap_or_default();
+        let signature = self.thinking_signature_buf.take();
+        let encrypted = self.thinking_encrypted_buf.take();
+        if !text.is_empty() || signature.is_some() || encrypted.is_some() {
+            self.content.push(ContentBlock::Thinking {
+                text,
+                signature,
+                encrypted,
+            });
+        }
+    }
+}

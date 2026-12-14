@@ -1,0 +1,38 @@
+pub mod adapters;
+pub mod aggregator;
+pub mod cassette;
+pub mod credential;
+pub mod egress;
+pub mod error;
+pub mod profile;
+pub mod provider;
+pub mod routing;
+pub mod schema;
+pub mod sse;
+pub mod types;
+
+pub use adapters::create_provider;
+pub use aggregator::StreamAggregator;
+pub use cassette::{
+    CassetteEntry, LlmCassette, RecordingProvider, ReplayProvider, jcs_canonicalize, request_digest,
+};
+pub use credential::{CredentialRef, ProviderAuthMode, ProviderCredential};
+pub use egress::{capture_safe_headers, exponential_backoff, parse_retry_after};
+pub use error::{
+    AggregatorError, CoercionError, LlmProviderError, ModelRouteError, ProfileError,
+    UpstreamTimeoutPhase,
+};
+pub use profile::{ProviderKind, ProviderProfile, ProviderProfileParams};
+pub use provider::{ChunkStream, ClientOptions, LlmProvider, preflight_check};
+pub use routing::{ResolvedModelRoute, refuse_ambiguous_routes, resolve_model_route};
+pub use schema::{
+    DialectViolation, coerce_via_tool_use, extract_coerced_response, is_strict_conformant,
+    validate_dialect,
+};
+pub use sse::{MAX_SSE_LINE_BYTES, SseEvent, SseParseError, SseParser};
+pub use types::{
+    ContentBlock, FinishReason, LlmRequest, LlmResponse, Message, MissingCapabilities, ModelInfo,
+    ModelRequirements, ModelSpec, ProviderCapability, ReasoningEffort, ResponseFormat, Role,
+    SafetyCategory, Sampling, StreamingChunk, TokenUsage, ToolChoice, ToolDefinition,
+    UpstreamRoute,
+};

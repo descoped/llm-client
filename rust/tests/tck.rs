@@ -1,0 +1,1100 @@
+use descoped_llm_client::adapters::create_provider;
+use descoped_llm_client::aggregator::StreamAggregator;
+use descoped_llm_client::cassette::{
+    RecordingProvider, ReplayProvider, jcs_canonicalize, request_digest,
+};
+use descoped_llm_client::credential::{ProviderAuthMode, ProviderCredential};
+use descoped_llm_client::egress::{exponential_backoff, parse_retry_after};
+use descoped_llm_client::error::{
+    AggregatorError, LlmProviderError, ModelRouteError, ProfileError, UpstreamTimeoutPhase,
+};
+use descoped_llm_client::profile::{ProviderKind, ProviderProfile, ProviderProfileParams};
+use descoped_llm_client::provider::{ClientOptions, LlmProvider};
+use descoped_llm_client::routing::resolve_model_route;
+use descoped_llm_client::schema::{
+    coerce_via_tool_use, extract_coerced_response, is_strict_conformant, validate_dialect,
+};
+use descoped_llm_client::sse::{SseEvent, SseParseError, SseParser};
+use descoped_llm_client::types::{
+    ContentBlock, FinishReason, LlmRequest, LlmResponse, ModelSpec, ProviderCapability,
+    ReasoningEffort, ResponseFormat, SafetyCategory, StreamingChunk, ToolChoice,
+};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio_stream::StreamExt;
+use tokio_util::sync::CancellationToken;
+
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("rust/ parent is repo root")
+        .to_path_buf()
+}
+
+fn load_json(path: &Path) -> Value {
+    let raw =
+        std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    serde_json::from_str(&raw).unwrap_or_else(|e| panic!("parse {}: {e}", path.display()))
+}
+
+struct TckServerGuard {
+    child: Child,
+    base_url: String,
+}
+
+impl TckServerGuard {
+    fn start(root: &Path) -> Self {
+        let manifest = root.join("tck/server/Cargo.toml");
+        let build = Command::new("cargo")
+            .args(["build", "--quiet", "--manifest-path"])
+            .arg(&manifest)
+            .status()
+            .expect("invoke cargo build for tck/server");
+        assert!(build.success(), "tck/server build failed");
+
+        let bin = root.join("tck/server/target/debug/llm-client-tck-server");
+        // Fall back to `cargo run --quiet` if a shared CARGO_TARGET_DIR moved the binary.
+        let mut child = if bin.is_file() {
+            Command::new(&bin)
+                .args(["--wire-dir"])
+                .arg(root.join("tck/wire"))
+                .args(["--port", "0"])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::inherit())
+                .spawn()
+                .expect("spawn tck-server binary")
+        } else {
+            Command::new("cargo")
+                .args(["run", "--quiet", "--manifest-path"])
+                .arg(&manifest)
+                .args(["--", "--wire-dir"])
+                .arg(root.join("tck/wire"))
+                .args(["--port", "0"])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::inherit())
+                .spawn()
+                .expect("spawn tck-server via cargo run")
+        };
+
+        let stdout = child.stdout.take().expect("tck-server stdout");
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        reader.read_line(&mut line).expect("read TCK_SERVER_URL");
+        let url = line
+            .trim()
+            .strip_prefix("TCK_SERVER_URL=")
+            .unwrap_or_else(|| panic!("unexpected tck-server startup line: {line:?}"))
+            .to_string();
+
+        Self {
+            child,
+            base_url: url,
+        }
+    }
+}
+
+impl Drop for TckServerGuard {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn parse_credential(val: &Value) -> Result<ProviderCredential, LlmProviderError> {
+    match val.get("kind").and_then(Value::as_str) {
+        Some("api_key") => ProviderCredential::api_key(val["key"].as_str().unwrap_or("")),
+        Some("oauth_bearer") => {
+            ProviderCredential::oauth_bearer(val["token"].as_str().unwrap_or(""))
+        }
+        Some("gcp_adc") => ProviderCredential::gcp_adc(
+            val["project"].as_str().unwrap_or(""),
+            val["location"].as_str().unwrap_or(""),
+            val.get("access_token")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned),
+        ),
+        other => Err(LlmProviderError::configuration(format!(
+            "unknown credential kind: {other:?}"
+        ))),
+    }
+}
+
+fn run_profile_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<String>) {
+    let doc = load_json(&root.join("tck/vectors/profile-validation.json"));
+    for case in doc["cases"].as_array().unwrap() {
+        let id = case["id"].as_str().unwrap().to_string();
+        let res = ProviderProfile::from_json_value(&case["input"]);
+        let exp = &case["expected"];
+        let ok = if exp["ok"].as_bool().unwrap() {
+            match res {
+                Ok(p) => serde_json::to_value(&p).unwrap() == exp["normalized"],
+                Err(e) => {
+                    eprintln!("{id}: expected ok, got {e:?}");
+                    false
+                }
+            }
+        } else {
+            match res {
+                Ok(p) => {
+                    eprintln!("{id}: expected error, got ok {p:?}");
+                    false
+                }
+                Err(e) => {
+                    let kind_ok = e.kind_str() == exp["error_kind"].as_str().unwrap();
+                    let field_ok = match exp.get("field").and_then(Value::as_str) {
+                        Some(f) => match &e {
+                            ProfileError::UnknownField { field }
+                            | ProfileError::FieldNotHonoured { field, .. } => field == f,
+                            _ => false,
+                        },
+                        None => true,
+                    };
+                    if !kind_ok || !field_ok {
+                        eprintln!("{id}: error mismatch: got {e:?}, expected {exp}");
+                    }
+                    kind_ok && field_ok
+                }
+            }
+        };
+        if ok {
+            passed.push(id);
+        } else {
+            failed.push(id);
+        }
+    }
+}
+
+fn run_credential_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<String>) {
+    let doc = load_json(&root.join("tck/vectors/credential-redaction.json"));
+    for case in doc["cases"].as_array().unwrap() {
+        let id = case["id"].as_str().unwrap().to_string();
+        let exp = &case["expected"];
+        let ok = if let Some(pk_val) = case.get("provider_kind") {
+            let kind: ProviderKind = serde_json::from_value(pk_val.clone()).unwrap();
+            let cred = parse_credential(&case["credential"]).unwrap();
+            let profile = ProviderProfile::new(ProviderProfileParams {
+                id: "tck-cred-check".into(),
+                kind,
+                credential_ref: Some("cred-1".into()),
+                base_url: if kind == ProviderKind::OpenaiCompatible {
+                    Some("https://example.com".into())
+                } else {
+                    None
+                },
+                api_version: None,
+                deployment: None,
+                serves: vec![],
+                default_model: None,
+                default_reasoning: None,
+            })
+            .unwrap();
+            match create_provider(profile, Some(cred), ClientOptions::default()) {
+                Err(e) => e.kind_str() == exp["error_kind"].as_str().unwrap(),
+                Ok(_) => false,
+            }
+        } else if exp["ok"].as_bool().unwrap() {
+            match parse_credential(&case["credential"]) {
+                Ok(cred) => {
+                    let dbg = format!("{cred:?}");
+                    let disp = format!("{cred}");
+                    let secret = exp["must_not_contain"].as_str().unwrap();
+                    let expected_redacted = exp["redacted_string"].as_str().unwrap();
+                    cred.auth_mode().as_str() == exp["auth_mode"].as_str().unwrap()
+                        && dbg == expected_redacted
+                        && disp == expected_redacted
+                        && !dbg.contains(secret)
+                        && !disp.contains(secret)
+                }
+                Err(_) => false,
+            }
+        } else {
+            match parse_credential(&case["credential"]) {
+                Err(e) => e.kind_str() == exp["error_kind"].as_str().unwrap(),
+                Ok(_) => false,
+            }
+        };
+        if ok {
+            passed.push(id);
+        } else {
+            eprintln!("FAIL {id}");
+            failed.push(id);
+        }
+    }
+}
+
+fn run_routing_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<String>) {
+    let doc = load_json(&root.join("tck/vectors/model-routing.json"));
+    let catalog: Vec<ModelSpec> = serde_json::from_value(doc["catalog"].clone()).unwrap();
+    for case in doc["cases"].as_array().unwrap() {
+        let id = case["id"].as_str().unwrap().to_string();
+        let profiles: Vec<ProviderProfile> = case["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| ProviderProfile::from_json_value(p).unwrap())
+            .collect();
+        let res = resolve_model_route(case["model"].as_str().unwrap(), &catalog, &profiles);
+        let exp = &case["expected"];
+        let ok = if exp["ok"].as_bool().unwrap() {
+            match res {
+                Ok(r) => {
+                    r.profile_id == exp["profile_id"].as_str().unwrap()
+                        && r.canonical_model == exp["canonical_model"].as_str().unwrap()
+                }
+                Err(_) => false,
+            }
+        } else {
+            match res {
+                Err(e) => {
+                    let kind_ok = e.kind_str() == exp["error_kind"].as_str().unwrap();
+                    let detail_ok = match &e {
+                        ModelRouteError::NotInCatalog { model } => {
+                            model == exp["model"].as_str().unwrap()
+                        }
+                        ModelRouteError::NoConfiguredProvider { model, providers } => {
+                            let exp_p: Vec<String> =
+                                serde_json::from_value(exp["providers"].clone()).unwrap();
+                            model == exp["model"].as_str().unwrap() && providers == &exp_p
+                        }
+                        ModelRouteError::AmbiguousProvider { model, profiles } => {
+                            let exp_p: Vec<String> =
+                                serde_json::from_value(exp["profiles"].clone()).unwrap();
+                            model == exp["model"].as_str().unwrap() && profiles == &exp_p
+                        }
+                    };
+                    kind_ok && detail_ok
+                }
+                Ok(_) => false,
+            }
+        };
+        if ok {
+            passed.push(id);
+        } else {
+            eprintln!("FAIL {id}");
+            failed.push(id);
+        }
+    }
+}
+
+fn run_sse_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<String>) {
+    let doc = load_json(&root.join("tck/vectors/sse-parser.json"));
+    for case in doc["cases"].as_array().unwrap() {
+        let id = case["id"].as_str().unwrap().to_string();
+        let exp = &case["expected"];
+        let mut parser = SseParser::new();
+        let outcome: Result<Vec<SseEvent>, SseParseError> =
+            if let Some(n) = case.get("oversized_line_bytes").and_then(Value::as_u64) {
+                let mut buf = b"data: ".to_vec();
+                buf.resize(n as usize, b'a');
+                buf.push(b'\n');
+                parser.push_bytes(&buf)
+            } else {
+                let mut all = Vec::new();
+                let mut err = None;
+                for ch in case["chunks"].as_array().unwrap() {
+                    match parser.push_bytes(ch.as_str().unwrap().as_bytes()) {
+                        Ok(mut evs) => all.append(&mut evs),
+                        Err(e) => {
+                            err = Some(e);
+                            break;
+                        }
+                    }
+                }
+                match err {
+                    Some(e) => Err(e),
+                    None => parser.finish().map(|mut rem| {
+                        all.append(&mut rem);
+                        all
+                    }),
+                }
+            };
+
+        let ok = if exp["ok"].as_bool().unwrap() {
+            match outcome {
+                Ok(evs) => {
+                    let expected_evs: Vec<SseEvent> = exp["events"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|e| SseEvent {
+                            event: e["event"].as_str().map(ToOwned::to_owned),
+                            data: e["data"].as_str().unwrap().to_string(),
+                        })
+                        .collect();
+                    evs == expected_evs
+                }
+                Err(_) => false,
+            }
+        } else {
+            match outcome {
+                Err(e) => {
+                    let pe: LlmProviderError = e.into();
+                    pe.kind_str() == exp["error_kind"].as_str().unwrap()
+                }
+                Ok(_) => false,
+            }
+        };
+        if ok {
+            passed.push(id);
+        } else {
+            eprintln!("FAIL {id}");
+            failed.push(id);
+        }
+    }
+}
+
+fn run_aggregator_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<String>) {
+    let doc = load_json(&root.join("tck/vectors/stream-aggregator.json"));
+    for case in doc["cases"].as_array().unwrap() {
+        let id = case["id"].as_str().unwrap().to_string();
+        let exp = &case["expected"];
+        let chunks: Vec<StreamingChunk> = serde_json::from_value(case["chunks"].clone()).unwrap();
+        let mut agg = StreamAggregator::new();
+        let mut res: Result<LlmResponse, AggregatorError> = Ok(LlmResponse {
+            content: vec![],
+            finish_reason: FinishReason::EndTurn,
+            usage: Default::default(),
+            model_id: String::new(),
+            upstream_route: None,
+        });
+        let mut failed_push = false;
+        for c in chunks {
+            if let Err(e) = agg.push(c) {
+                res = Err(e);
+                failed_push = true;
+                break;
+            }
+        }
+        if !failed_push {
+            res = agg.finalize();
+        }
+
+        let ok = if exp["ok"].as_bool().unwrap() {
+            match res {
+                Ok(resp) => {
+                    let exp_resp: LlmResponse =
+                        serde_json::from_value(exp["response"].clone()).unwrap();
+                    if resp != exp_resp {
+                        eprintln!("{id}: response mismatch\ngot: {resp:?}\nexp: {exp_resp:?}");
+                    }
+                    resp == exp_resp
+                }
+                Err(e) => {
+                    eprintln!("{id}: expected ok, got {e:?}");
+                    false
+                }
+            }
+        } else {
+            match res {
+                Err(e) => e.kind_str() == exp["error_kind"].as_str().unwrap(),
+                Ok(r) => {
+                    eprintln!("{id}: expected err, got {r:?}");
+                    false
+                }
+            }
+        };
+        if ok {
+            passed.push(id);
+        } else {
+            failed.push(id);
+        }
+    }
+}
+
+fn run_schema_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<String>) {
+    let doc = load_json(&root.join("tck/vectors/schema-dialect.json"));
+    for case in doc["cases"].as_array().unwrap() {
+        let id = case["id"].as_str().unwrap().to_string();
+        let exp = &case["expected"];
+        let ok = match case["operation"].as_str().unwrap() {
+            "validate_dialect" => {
+                let res = validate_dialect(&case["schema"]);
+                if exp["ok"].as_bool().unwrap() {
+                    res.is_ok()
+                } else {
+                    match res {
+                        Err(v) => match exp.get("path").and_then(Value::as_str) {
+                            Some(p) => v.path == p,
+                            None => true,
+                        },
+                        Ok(()) => false,
+                    }
+                }
+            }
+            "is_strict_conformant" => {
+                is_strict_conformant(&case["schema"]) == exp["strict"].as_bool().unwrap()
+            }
+            "coerce_roundtrip" => {
+                let tool_name = case["tool_name"].as_str().unwrap();
+                let (def, choice) =
+                    coerce_via_tool_use(tool_name, "coerce", case["schema"].clone());
+                let resp: LlmResponse = serde_json::from_value(case["response"].clone()).unwrap();
+                let extracted = extract_coerced_response(&resp, tool_name);
+                def.name == tool_name
+                    && choice
+                        == ToolChoice::Tool {
+                            name: tool_name.into(),
+                        }
+                    && match extracted {
+                        Ok(map) => Value::Object(map.clone()) == exp["extracted"],
+                        Err(_) => false,
+                    }
+            }
+            other => panic!("unknown schema op {other}"),
+        };
+        if ok {
+            passed.push(id);
+        } else {
+            eprintln!("FAIL {id}");
+            failed.push(id);
+        }
+    }
+}
+
+fn run_retry_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<String>) {
+    let doc = load_json(&root.join("tck/vectors/retry-policy.json"));
+    for case in doc["cases"].as_array().unwrap() {
+        let id = case["id"].as_str().unwrap().to_string();
+        let ok = match case["operation"].as_str().unwrap() {
+            "backoff_schedule" => {
+                let base = Duration::from_millis(case["base_ms"].as_u64().unwrap());
+                let ceiling = Duration::from_millis(case["ceiling_ms"].as_u64().unwrap());
+                let max_retries = case["max_retries"].as_u64().unwrap() as usize;
+                let got: Vec<u64> = (0..max_retries)
+                    .map(|i| exponential_backoff(i, base, ceiling).as_millis() as u64)
+                    .collect();
+                let exp: Vec<u64> =
+                    serde_json::from_value(case["expected_delays_ms"].clone()).unwrap();
+                got == exp
+            }
+            "parse_retry_after" => {
+                let header = case["header"].as_str().unwrap();
+                let now = UNIX_EPOCH + Duration::from_secs(case["now_epoch_s"].as_u64().unwrap());
+                let max = Duration::from_secs(case["max_retry_after_s"].as_u64().unwrap());
+                let got = parse_retry_after(header, now, max).map(|d| d.as_millis() as u64);
+                let exp = case["expected_delay_ms"].as_u64();
+                got == exp
+            }
+            other => panic!("unknown retry op {other}"),
+        };
+        if ok {
+            passed.push(id);
+        } else {
+            eprintln!("FAIL {id}");
+            failed.push(id);
+        }
+    }
+}
+
+fn run_cassette_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<String>) {
+    let doc = load_json(&root.join("tck/vectors/cassette-digest.json"));
+    for case in doc["cases"].as_array().unwrap() {
+        let id = case["id"].as_str().unwrap().to_string();
+        let req: LlmRequest = serde_json::from_value(case["request"].clone()).unwrap();
+        let raw_val = serde_json::to_value(&req).unwrap();
+        let canon = jcs_canonicalize(&raw_val).unwrap();
+        let sha = request_digest(&req).unwrap();
+        let ok = canon == case["expected_canonical_json"].as_str().unwrap()
+            && sha == case["expected_sha256_hex"].as_str().unwrap();
+        if !ok {
+            eprintln!(
+                "FAIL {id}\ncanon got: {canon}\ncanon exp: {}\nsha got: {sha}",
+                case["expected_canonical_json"]
+            );
+            failed.push(id);
+        } else {
+            passed.push(id);
+        }
+    }
+}
+
+async fn run_wire_suites(
+    root: &Path,
+    server_url: &str,
+    passed: &mut Vec<String>,
+    failed: &mut Vec<String>,
+) {
+    let http = reqwest::Client::new();
+    let mut wire_files: Vec<PathBuf> = std::fs::read_dir(root.join("tck/wire"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("json"))
+        .collect();
+    wire_files.sort();
+
+    for wf in wire_files {
+        let doc = load_json(&wf);
+        for sc in doc["scenarios"].as_array().unwrap() {
+            let id = sc["id"].as_str().unwrap().to_string();
+            let result = execute_wire_scenario(&http, server_url, sc).await;
+            match result {
+                Ok(()) => passed.push(id),
+                Err(msg) => {
+                    eprintln!("FAIL {id}: {msg}");
+                    failed.push(id);
+                }
+            }
+        }
+    }
+}
+
+async fn execute_wire_scenario(
+    http: &reqwest::Client,
+    server_url: &str,
+    sc: &Value,
+) -> Result<(), String> {
+    let id = sc["id"].as_str().unwrap();
+    let begin: Value = http
+        .post(format!("{server_url}/__tck/session"))
+        .json(&json!({ "scenario_id": id }))
+        .send()
+        .await
+        .map_err(|e| format!("begin session HTTP error: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("begin session JSON error: {e}"))?;
+    let sid = begin["session_id"]
+        .as_str()
+        .ok_or_else(|| format!("missing session_id in {begin}"))?;
+    let mut base_url = begin["base_url"]
+        .as_str()
+        .ok_or_else(|| format!("missing base_url in {begin}"))?
+        .to_string();
+
+    let prof_v = &sc["profile"];
+    if let Some(suffix) = prof_v.get("base_url_suffix").and_then(Value::as_str) {
+        base_url.push_str(suffix);
+    }
+
+    let kind: ProviderKind = serde_json::from_value(prof_v["kind"].clone())
+        .map_err(|e| format!("invalid profile.kind: {e}"))?;
+    let profile = ProviderProfile::new(ProviderProfileParams {
+        id: prof_v["id"].as_str().unwrap().to_string(),
+        kind,
+        credential_ref: prof_v
+            .get("credential_ref")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned),
+        base_url: Some(base_url),
+        api_version: prof_v
+            .get("api_version")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned),
+        deployment: prof_v
+            .get("deployment")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned),
+        serves: vec![],
+        default_model: None,
+        default_reasoning: None,
+    })
+    .map_err(|e| format!("ProviderProfile::new failed: {e}"))?;
+
+    let credential = match sc.get("credential") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(parse_credential(v).map_err(|e| format!("parse_credential: {e}"))?),
+    };
+
+    let mut opts = ClientOptions::default();
+    if let Some(caps) = prof_v.get("capabilities_override") {
+        let set: BTreeSet<ProviderCapability> =
+            serde_json::from_value(caps.clone()).map_err(|e| format!("caps: {e}"))?;
+        opts.capabilities_override = Some(set);
+    }
+    let mut cancel_after_ms: Option<u64> = None;
+    if let Some(co) = sc.get("client_options").and_then(Value::as_object) {
+        if let Some(v) = co.get("connect_timeout_ms").and_then(Value::as_u64) {
+            opts.connect_timeout = Duration::from_millis(v);
+        }
+        if let Some(v) = co.get("unary_deadline_ms").and_then(Value::as_u64) {
+            opts.unary_deadline = Duration::from_millis(v);
+        }
+        if let Some(v) = co.get("awaiting_response_ms").and_then(Value::as_u64) {
+            opts.awaiting_response = Duration::from_millis(v);
+        }
+        if let Some(v) = co.get("stream_idle_ms").and_then(Value::as_u64) {
+            opts.stream_idle = Duration::from_millis(v);
+        }
+        if let Some(v) = co.get("retry_backoff_base_ms").and_then(Value::as_u64) {
+            opts.retry_backoff_base = Duration::from_millis(v);
+        }
+        if let Some(v) = co.get("cancel_after_ms").and_then(Value::as_u64) {
+            cancel_after_ms = Some(v);
+        }
+        if let Some(v) = co.get("openrouter_referer").and_then(Value::as_str) {
+            opts.openrouter_referer = Some(v.to_string());
+        }
+        if let Some(v) = co.get("openrouter_title").and_then(Value::as_str) {
+            opts.openrouter_title = Some(v.to_string());
+        }
+        if let Some(v) = co.get("openrouter_provider_preferences") {
+            opts.openrouter_provider_preferences = Some(v.clone());
+        }
+    }
+
+    let provider = create_provider(profile, credential, opts)
+        .map_err(|e| format!("create_provider failed: {e}"))?;
+    let request: LlmRequest = serde_json::from_value(sc["request"].clone())
+        .map_err(|e| format!("parse LlmRequest: {e}"))?;
+
+    let cancel = CancellationToken::new();
+    if let Some(ms) = cancel_after_ms {
+        if ms == 0 {
+            cancel.cancel();
+        } else {
+            let tok = cancel.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(ms)).await;
+                tok.cancel();
+            });
+        }
+    }
+
+    let mode = sc["mode"].as_str().unwrap();
+    let mut chunk_count = 0usize;
+    let call_outcome: Result<LlmResponse, LlmProviderError> = match mode {
+        "unary" => provider.dispatch(request, &cancel).await,
+        "stream" => match provider.dispatch_stream(request, &cancel).await {
+            Err(e) => Err(e),
+            Ok(mut stream) => {
+                let mut agg = StreamAggregator::new();
+                let mut stream_err = None;
+                while let Some(item) = stream.next().await {
+                    match item {
+                        Ok(chunk) => {
+                            chunk_count += 1;
+                            if let Err(ae) = agg.push(chunk) {
+                                stream_err = Some(LlmProviderError::from(ae));
+                                break;
+                            }
+                        }
+                        Err(e) => {
+                            stream_err = Some(e);
+                            break;
+                        }
+                    }
+                }
+                match stream_err {
+                    Some(e) => Err(e),
+                    None => agg.finalize().map_err(LlmProviderError::from),
+                }
+            }
+        },
+        other => return Err(format!("unknown mode {other}")),
+    };
+
+    let exp = &sc["expected"];
+    match exp["outcome"].as_str().unwrap() {
+        "ok" => {
+            let resp = call_outcome.map_err(|e| format!("expected ok, got error: {e:?}"))?;
+            let exp_resp: LlmResponse = serde_json::from_value(exp["response"].clone())
+                .map_err(|e| format!("parse expected response: {e}"))?;
+            if resp != exp_resp {
+                return Err(format!(
+                    "response mismatch\ngot: {}\nexp: {}",
+                    serde_json::to_string_pretty(&resp).unwrap(),
+                    serde_json::to_string_pretty(&exp_resp).unwrap()
+                ));
+            }
+            if let Some(min_c) = exp.get("min_chunks").and_then(Value::as_u64)
+                && (chunk_count as u64) < min_c
+            {
+                return Err(format!(
+                    "expected at least {min_c} stream chunks, got {chunk_count}"
+                ));
+            }
+        }
+        "error" => {
+            let err = call_outcome
+                .err()
+                .ok_or_else(|| "expected error, got ok response".to_string())?;
+            let exp_err = &exp["error"];
+            let exp_kind = exp_err["kind"].as_str().unwrap();
+            if err.kind_str() != exp_kind {
+                return Err(format!(
+                    "error kind mismatch: expected '{exp_kind}', got '{err:?}'"
+                ));
+            }
+            match &err {
+                LlmProviderError::CapabilityUnsupported { capability } => {
+                    let exp_cap: ProviderCapability =
+                        serde_json::from_value(exp_err["capability"].clone()).unwrap();
+                    if capability != &exp_cap {
+                        return Err(format!(
+                            "capability mismatch: got {capability:?}, exp {exp_cap:?}"
+                        ));
+                    }
+                }
+                LlmProviderError::ContextExceeded { model, .. } => {
+                    if let Some(m) = exp_err.get("model").and_then(Value::as_str)
+                        && model != m
+                    {
+                        return Err(format!("model mismatch: got {model}, exp {m}"));
+                    }
+                }
+                LlmProviderError::Transient { status, .. } => {
+                    if let Some(s) = exp_err.get("status").and_then(Value::as_u64)
+                        && (*status as u64) != s
+                    {
+                        return Err(format!("status mismatch: got {status}, exp {s}"));
+                    }
+                }
+                LlmProviderError::UpstreamTimeout { phase } => {
+                    if let Some(p) = exp_err.get("phase").and_then(Value::as_str)
+                        && phase.as_str() != p
+                    {
+                        return Err(format!("phase mismatch: got {}, exp {p}", phase.as_str()));
+                    }
+                }
+                LlmProviderError::RateLimited {
+                    retry_after_seconds,
+                } => {
+                    if let Some(s) = exp_err.get("retry_after_seconds").and_then(Value::as_u64)
+                        && *retry_after_seconds != Some(s)
+                    {
+                        return Err(format!(
+                            "retry_after_seconds mismatch: got {retry_after_seconds:?}, exp Some({s})"
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
+        other => return Err(format!("unknown expected outcome {other}")),
+    }
+
+    // Verify server-side outbound wire expectations (headers, query, body, exchange count).
+    let verify: Value = http
+        .post(format!("{server_url}/__tck/session/{sid}/verify"))
+        .send()
+        .await
+        .map_err(|e| format!("verify HTTP error: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("verify JSON error: {e}"))?;
+    if verify["ok"].as_bool() != Some(true) {
+        return Err(format!("tck/server wire verification failed: {verify}"));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn tck_conformance_100_percent() {
+    let root = repo_root();
+    let server = TckServerGuard::start(&root);
+
+    let mut passed = Vec::new();
+    let mut failed = Vec::new();
+
+    run_profile_vectors(&root, &mut passed, &mut failed);
+    run_credential_vectors(&root, &mut passed, &mut failed);
+    run_routing_vectors(&root, &mut passed, &mut failed);
+    run_sse_vectors(&root, &mut passed, &mut failed);
+    run_aggregator_vectors(&root, &mut passed, &mut failed);
+    run_schema_vectors(&root, &mut passed, &mut failed);
+    run_retry_vectors(&root, &mut passed, &mut failed);
+    run_cassette_vectors(&root, &mut passed, &mut failed);
+    run_wire_suites(&root, &server.base_url, &mut passed, &mut failed).await;
+
+    let report = json!({
+        "spec_version": "0.1",
+        "language": "rust",
+        "passed": passed,
+        "failed": failed,
+        "skipped": [],
+    });
+    let report_path = root.join("tck-report-rust.json");
+    std::fs::write(
+        &report_path,
+        serde_json::to_string_pretty(&report).unwrap() + "\n",
+    )
+    .expect("write tck-report-rust.json");
+
+    assert!(
+        failed.is_empty(),
+        "TCK failed {} case(s): {failed:?}",
+        failed.len()
+    );
+
+    // Run the canonical parity verifier against tck/manifest.json.
+    let parity = Command::new("python3")
+        .arg(root.join("tck/verify_parity.py"))
+        .args(["--manifest"])
+        .arg(root.join("tck/manifest.json"))
+        .args(["--repo-root"])
+        .arg(&root)
+        .args(["--reports"])
+        .arg(&report_path)
+        .output()
+        .expect("run tck/verify_parity.py");
+    assert!(
+        parity.status.success(),
+        "parity gate failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&parity.stdout),
+        String::from_utf8_lossy(&parity.stderr),
+    );
+}
+
+#[tokio::test]
+async fn cassette_recording_and_replay_roundtrip() {
+    let root = repo_root();
+    let server = TckServerGuard::start(&root);
+    let http = reqwest::Client::new();
+
+    let begin: Value = http
+        .post(format!("{}/__tck/session", server.base_url))
+        .json(&json!({ "scenario_id": "wire/openai-chat/loopback-authless-unary" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let base_url = begin["base_url"].as_str().unwrap().to_string();
+
+    let profile = ProviderProfile::new(ProviderProfileParams {
+        id: "ollama-local".into(),
+        kind: ProviderKind::OpenaiCompatible,
+        credential_ref: None,
+        base_url: Some(base_url),
+        api_version: None,
+        deployment: None,
+        serves: vec![],
+        default_model: None,
+        default_reasoning: None,
+    })
+    .unwrap();
+    let inner = create_provider(profile, None, ClientOptions::default()).unwrap();
+    let recorder = RecordingProvider::new(inner);
+
+    let req: LlmRequest = serde_json::from_value(json!({
+        "model": "qwen3-coder",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hello local" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": { "temperature": 0.2 }
+    }))
+    .unwrap();
+    let cancel = CancellationToken::new();
+    let live_resp = recorder.dispatch(req.clone(), &cancel).await.unwrap();
+
+    let cassette = recorder.into_cassette("local-echo");
+    let replayer = ReplayProvider::from_cassette(ProviderKind::OpenaiCompatible, &cassette);
+    let replay_resp = replayer.dispatch(req.clone(), &cancel).await.unwrap();
+    assert_eq!(live_resp, replay_resp);
+
+    // Exhausted FIFO queue fails closed with internal error.
+    let miss = replayer.dispatch(req, &cancel).await.unwrap_err();
+    assert_eq!(miss.kind_str(), "internal");
+}
+
+#[test]
+fn closed_vocabulary_exhaustive_canaries() {
+    for k in ProviderKind::ALL {
+        match k {
+            ProviderKind::Openai
+            | ProviderKind::OpenaiCompatible
+            | ProviderKind::Gemini
+            | ProviderKind::Anthropic
+            | ProviderKind::Openrouter => {}
+        }
+    }
+    for p in UpstreamTimeoutPhase::ALL {
+        match p {
+            UpstreamTimeoutPhase::RequestDeadline
+            | UpstreamTimeoutPhase::AwaitingResponse
+            | UpstreamTimeoutPhase::StreamIdle => {}
+        }
+    }
+    let _auth = [
+        ProviderAuthMode::Unspecified,
+        ProviderAuthMode::ApiKey,
+        ProviderAuthMode::OauthBearer,
+        ProviderAuthMode::GcpAdc,
+    ];
+    for a in _auth {
+        match a {
+            ProviderAuthMode::Unspecified
+            | ProviderAuthMode::ApiKey
+            | ProviderAuthMode::OauthBearer
+            | ProviderAuthMode::GcpAdc => {}
+        }
+    }
+    let _effort = [
+        ReasoningEffort::None,
+        ReasoningEffort::Minimal,
+        ReasoningEffort::Low,
+        ReasoningEffort::Medium,
+        ReasoningEffort::High,
+    ];
+    for e in _effort {
+        match e {
+            ReasoningEffort::None
+            | ReasoningEffort::Minimal
+            | ReasoningEffort::Low
+            | ReasoningEffort::Medium
+            | ReasoningEffort::High => {}
+        }
+    }
+    let _safety = [
+        SafetyCategory::Safety,
+        SafetyCategory::Recitation,
+        SafetyCategory::Blocklist,
+        SafetyCategory::ProhibitedContent,
+        SafetyCategory::SensitivePii,
+        SafetyCategory::MalformedToolCall,
+        SafetyCategory::Cyber,
+        SafetyCategory::Bio,
+        SafetyCategory::FrontierLlm,
+        SafetyCategory::GeneralHarms,
+        SafetyCategory::Other { reason: "x".into() },
+    ];
+    for s in _safety {
+        match s {
+            SafetyCategory::Safety
+            | SafetyCategory::Recitation
+            | SafetyCategory::Blocklist
+            | SafetyCategory::ProhibitedContent
+            | SafetyCategory::SensitivePii
+            | SafetyCategory::MalformedToolCall
+            | SafetyCategory::Cyber
+            | SafetyCategory::Bio
+            | SafetyCategory::FrontierLlm
+            | SafetyCategory::GeneralHarms
+            | SafetyCategory::Other { .. } => {}
+        }
+    }
+    let _rf = [
+        ResponseFormat::Auto,
+        ResponseFormat::JsonSchema {
+            name: "n".into(),
+            schema: json!({}),
+        },
+    ];
+    for r in _rf {
+        match r {
+            ResponseFormat::Auto | ResponseFormat::JsonSchema { .. } => {}
+        }
+    }
+    let _cb = [
+        ContentBlock::text("a"),
+        ContentBlock::ToolUse {
+            id: "1".into(),
+            name: "n".into(),
+            input: Default::default(),
+            signature: None,
+        },
+        ContentBlock::ToolResult {
+            tool_use_id: "1".into(),
+            output: "ok".into(),
+            is_error: false,
+        },
+        ContentBlock::Thinking {
+            text: "t".into(),
+            signature: None,
+            encrypted: None,
+        },
+        ContentBlock::RedactedThinking { data: "d".into() },
+    ];
+    for c in _cb {
+        match c {
+            ContentBlock::Text { .. }
+            | ContentBlock::ToolUse { .. }
+            | ContentBlock::ToolResult { .. }
+            | ContentBlock::Thinking { .. }
+            | ContentBlock::RedactedThinking { .. } => {}
+        }
+    }
+    let _ = SystemTime::now();
+    let _ = Arc::new(());
+}
+
+#[test]
+fn review_regressions_fail_closed() {
+    // 1. Unknown fields on core request/sampling structs must fail closed.
+    let err = serde_json::from_value::<LlmRequest>(json!({
+        "model": "gpt-6.2-sol",
+        "messages": [{"role": "user", "content": [{"kind": "text", "text": "hi"}]}],
+        "max_tokens": 64,
+        "sampling": {"temprature": 0.2}
+    }))
+    .unwrap_err();
+    assert!(
+        err.to_string().contains("unknown field"),
+        "expected unknown field error, got: {err}"
+    );
+
+    // 2. Hostile Vertex project/location values must be rejected in ProviderCredential::gcp_adc.
+    assert!(
+        ProviderCredential::gcp_adc("my-proj", "attacker.example/x", Some("tok".into())).is_err()
+    );
+    assert!(ProviderCredential::gcp_adc("../evil", "us-central1", Some("tok".into())).is_err());
+    assert!(ProviderCredential::gcp_adc("my-proj-1", "us-central1", Some("tok".into())).is_ok());
+
+    // 3. Exact 1 MiB SSE line ending with CRLF must succeed; 1 MiB + 1 byte must fail.
+    let mut parser = SseParser::new();
+    let mut exact_line = b"data: ".to_vec();
+    exact_line.resize(descoped_llm_client::MAX_SSE_LINE_BYTES, b'a');
+    exact_line.extend_from_slice(b"\r\n\r\n");
+    let events = parser
+        .push_bytes(&exact_line)
+        .expect("exact 1 MiB CRLF line must succeed");
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        events[0].data.len(),
+        descoped_llm_client::MAX_SSE_LINE_BYTES - 6
+    );
+
+    let mut parser2 = SseParser::new();
+    let mut over_line = b"data: ".to_vec();
+    over_line.resize(descoped_llm_client::MAX_SSE_LINE_BYTES + 1, b'a');
+    over_line.extend_from_slice(b"\r\n");
+    let err = parser2.push_bytes(&over_line).unwrap_err();
+    assert!(matches!(err, SseParseError::LineTooLong));
+
+    // 4. Conflicting canonical_model aliases on the same profile must fail closed as AmbiguousProvider.
+    let profile = ProviderProfile::new(ProviderProfileParams {
+        id: "dup".into(),
+        kind: ProviderKind::Openai,
+        base_url: None,
+        credential_ref: Some("ref".into()),
+        deployment: None,
+        api_version: None,
+        serves: vec![],
+        default_model: None,
+        default_reasoning: None,
+    })
+    .unwrap();
+    let catalog: Vec<ModelSpec> = serde_json::from_value(json!([
+        {
+            "id": "m-one",
+            "aliases": ["shared"],
+            "provider": "openai",
+            "display_name": "One",
+            "context_window": 128000,
+            "max_output": 4096,
+            "capabilities": ["basic_completion"]
+        },
+        {
+            "id": "m-two",
+            "aliases": ["shared"],
+            "provider": "openai",
+            "display_name": "Two",
+            "context_window": 128000,
+            "max_output": 4096,
+            "capabilities": ["basic_completion"]
+        }
+    ]))
+    .unwrap();
+    let err = resolve_model_route("shared", &catalog, &[profile]).unwrap_err();
+    assert!(
+        matches!(err, ModelRouteError::AmbiguousProvider { .. }),
+        "expected AmbiguousProvider, got: {err:?}"
+    );
+}

@@ -10,8 +10,8 @@ North Star), TypeScript (`@descoped/llm-client`), Python (`descoped-llm-client` 
 boundary: **validated parameters & credentials → vendor wire request → typed response or chunk stream**. There are no
 chains, prompt templates, agent loops, memory stores, RAG pipelines, config-file loaders, or proxy/gateway servers.
 
-**Status:** M0 (normative spec + executable Conformance TCK) is implemented. Language packages follow in M1 (Rust North
-Star) and M2 (TypeScript, Python, Java, Go).
+**Status:** M0 (normative spec + 100-case executable Conformance TCK) and M1 (Rust North Star `rust/` passing 100% of
+`tck/manifest.json`) are implemented. TypeScript, Python, Java, and Go follow in M2.
 
 ## Repository layout
 
@@ -22,7 +22,7 @@ tck/vectors/*.json                         # Layer 1 pure conformance vectors
 tck/wire/*.json, tck/server/               # Layer 2 declarative HTTP+SSE scenarios + loopback Rust server
 rust/     descoped-llm-client (crates.io)  # Rust 2024 North Star
 ts/       @descoped/llm-client (npm)       # Node 24/26, pnpm, Vitest, strict ESM TS, zero runtime deps
-python/   descoped-llm-client (PyPI)       # Python >=3.11, uv, httpx only, pytest, ruff (import descoped_llm_client)
+python/   descoped-llm-client (PyPI)       # Python >=3.11, uv, httpx only, pytest, ruff + ty (import descoped_llm_client)
 java/     io.descoped.llm:llm-client       # Java 25, ./mvnw, JPMS, JUnit 6, safe-buffers (Maven Central)
 go/       github.com/descoped/llm-client/go # Go 1.26, stdlib-only (zero external runtime deps)
 ```
@@ -75,9 +75,11 @@ disagrees with a TCK case, fix the language, not the fixture, unless `spec/v0.1.
 ## Commands
 
 ```sh
-just check          # validate JSON schemas, TCK vectors/wire scenarios, manifest, and test tck/server
-just tck-validate   # run python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root .
-just tck-server-test # cargo test --manifest-path tck/server/Cargo.toml
+just check           # validate JSON schemas, TCK vectors/wire scenarios, tck/server tests, and Rust 100% TCK
+just tck-validate    # run python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root .
+just tck-server-test # cargo test --manifest-path tck/server/Cargo.toml --locked
+just tck-rust        # cargo fmt/clippy/test on rust/ + 100% parity gate
+cargo test --manifest-path rust/Cargo.toml -- tck_conformance_100_percent # run single Rust test
 ```
 
 Update this section with per-language build and single-test commands as `rust/`, `ts/`, `python/`, `java/`, and `go/`

@@ -7,5 +7,6 @@ All notable changes to `descoped/llm-client` are documented here.
 ### Added
 - Normative v0.1 specification (`spec/v0.1.md`) covering the standalone config-lib-free library boundary across Rust, TypeScript, Python, Java, and Go, and 5 HTTP/SSE providers (`openai`, `openai_compatible`, `gemini`, `anthropic`, `openrouter`).
 - Draft 2020-12 JSON Schemas (`spec/schemas/`).
-- Two-layer executable Conformance TCK (`tck/`): 8 Layer 1 pure vector suites, 5 Layer 2 declarative HTTP+SSE wire suites, `tck/manifest.json`, zero-dependency loopback `tck/server`, and `tck/verify_parity.py`.
-- CI workflow (`.github/workflows/ci.yml`) and `justfile` targets for TCK verification.
+- Two-layer executable Conformance TCK (`tck/`): 8 Layer 1 pure vector suites, 6 Layer 2 declarative HTTP+SSE wire suites (100 total cases), `tck/manifest.json`, zero-dependency loopback `tck/server`, and `tck/verify_parity.py`.
+- Rust North Star crate (`rust/` → `descoped-llm-client`, lib `descoped_llm_client`): standalone, config-library-free implementation covering all 5 v0.1 HTTP/SSE providers, `zeroize` secret wiping, RFC 8785 JCS cassette recording/replay, and 100% parity against `tck/manifest.json`.
+- CI workflow (`.github/workflows/ci.yml`) and `justfile` targets for TCK and Rust North Star verification.

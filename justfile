@@ -1,7 +1,7 @@
 set shell := ["sh", "-eu", "-c"]
 
-# Run all M0 conformance & TCK server checks.
-check: tck-validate tck-server-fmt tck-server-clippy tck-server-test
+# Run all conformance, TCK server, and implemented language checks.
+check: tck-validate tck-server-fmt tck-server-clippy tck-server-test tck-rust
 
 # Validate Draft 2020-12 JSON schemas, TCK vectors, wire scenarios, and manifest parity.
 tck-validate:
@@ -17,7 +17,7 @@ tck-server-clippy:
 
 # Build and test the shared loopback TCK mock vendor server.
 tck-server-test:
-    cargo test --manifest-path tck/server/Cargo.toml
+    cargo test --manifest-path tck/server/Cargo.toml --locked
 
 # Build the release binary of the shared loopback TCK mock vendor server.
 tck-server-build:
@@ -26,3 +26,10 @@ tck-server-build:
 # Run the shared TCK mock vendor server on an ephemeral loopback port.
 tck-server-run port="0":
     cargo run --manifest-path tck/server/Cargo.toml -- --wire-dir tck/wire --port {{port}}
+
+# Format, lint, and run 100% TCK conformance on the Rust North Star crate.
+tck-rust:
+    cargo fmt --manifest-path rust/Cargo.toml --check
+    cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+    cargo test --manifest-path rust/Cargo.toml --locked
+    python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --reports tck-report-rust.json
