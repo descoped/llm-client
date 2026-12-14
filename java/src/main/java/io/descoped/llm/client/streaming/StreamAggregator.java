@@ -1,0 +1,221 @@
+package io.descoped.llm.client.streaming;
+
+import io.descoped.llm.client.ContentBlock;
+import io.descoped.llm.client.FinishReason;
+import io.descoped.llm.client.LlmResponse;
+import io.descoped.llm.client.TokenUsage;
+import io.descoped.llm.client.UpstreamRoute;
+import io.descoped.llm.client.error.AggregatorError;
+import io.descoped.llm.client.json.JsonCodec;
+import io.descoped.llm.client.json.JsonValue;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * Normative {@code StreamAggregator} state machine ({@code spec/v0.1.md} §4.2).
+ *
+ * <p>Reassembles {@link StreamingChunk} frames into the exact same {@link LlmResponse} (including
+ * {@link FinishReason} parity) as unary {@code dispatch()}.
+ */
+public final class StreamAggregator {
+    private final List<ContentBlock> content = new ArrayList<>();
+    private StringBuilder textBuf;
+    private StringBuilder thinkingBuf;
+    private StringBuilder thinkingSignatureBuf;
+    private StringBuilder thinkingEncryptedBuf;
+    private ToolUseInFlight toolUseBuf;
+    private FinishReason finishReason;
+    private TokenUsage usage;
+    private String modelId;
+    private UpstreamRoute upstreamRoute;
+    private boolean sawToolUse;
+
+    /** Creates an empty stream aggregator. */
+    public StreamAggregator() {}
+
+    /**
+     * Pushes a single {@link StreamingChunk} into the state machine.
+     *
+     * @param chunk streaming chunk
+     * @throws io.descoped.llm.client.error.AggregatorException on structural stream violation
+     */
+    public void push(StreamingChunk chunk) {
+        Objects.requireNonNull(chunk, "chunk");
+        switch (chunk) {
+            case StreamingChunk.TextDelta(var text) -> {
+                flushThinking();
+                if (textBuf == null) {
+                    textBuf = new StringBuilder();
+                }
+                textBuf.append(text);
+            }
+            case StreamingChunk.ThinkingDelta(var text) -> {
+                flushText();
+                if (thinkingSignatureBuf != null || thinkingEncryptedBuf != null) {
+                    flushThinking();
+                }
+                if (thinkingBuf == null) {
+                    thinkingBuf = new StringBuilder();
+                }
+                thinkingBuf.append(text);
+            }
+            case StreamingChunk.ThinkingSignature(var signature) -> {
+                flushText();
+                if (thinkingSignatureBuf == null) {
+                    thinkingSignatureBuf = new StringBuilder();
+                }
+                thinkingSignatureBuf.append(signature);
+            }
+            case StreamingChunk.ThinkingEncrypted(var encrypted) -> {
+                flushText();
+                if (thinkingEncryptedBuf == null) {
+                    thinkingEncryptedBuf = new StringBuilder();
+                }
+                thinkingEncryptedBuf.append(encrypted);
+            }
+            case StreamingChunk.RedactedThinking(var data) -> {
+                flushText();
+                flushThinking();
+                content.add(new ContentBlock.RedactedThinking(data));
+            }
+            case StreamingChunk.ToolUseStart(var id, var name) -> {
+                flushText();
+                flushThinking();
+                if (toolUseBuf != null) {
+                    throw new AggregatorError.OverlappingToolUseStart().toException();
+                }
+                toolUseBuf = new ToolUseInFlight(id, name);
+            }
+            case StreamingChunk.ToolUseDelta(var partialArgs) -> {
+                if (toolUseBuf == null) {
+                    throw new AggregatorError.UnstartedToolUseDelta().toException();
+                }
+                toolUseBuf.args.append(partialArgs);
+            }
+            case StreamingChunk.ToolUseSignature(var signature) -> {
+                if (toolUseBuf == null) {
+                    throw new AggregatorError.UnstartedToolUseSignature().toException();
+                }
+                if (toolUseBuf.signature == null) {
+                    toolUseBuf.signature = new StringBuilder();
+                }
+                toolUseBuf.signature.append(signature);
+            }
+            case StreamingChunk.ToolUseStop _ -> {
+                if (toolUseBuf == null) {
+                    throw new AggregatorError.UnstartedToolUseStop().toException();
+                }
+                ToolUseInFlight inFlight = toolUseBuf;
+                toolUseBuf = null;
+                String rawArgs = inFlight.args.toString();
+                JsonValue.JsonObject input;
+                if (rawArgs.isEmpty()) {
+                    input = JsonValue.emptyObject();
+                } else {
+                    JsonValue parsed;
+                    try {
+                        parsed = JsonCodec.parse(rawArgs);
+                    } catch (IllegalArgumentException ex) {
+                        throw new AggregatorError.InvalidToolArgs(ex.getMessage()).toException();
+                    }
+                    if (!(parsed instanceof JsonValue.JsonObject obj)) {
+                        throw new AggregatorError.InvalidToolArgs(
+                                        "tool input must be a JSON object, got " + parsed)
+                                .toException();
+                    }
+                    input = obj;
+                }
+                content.add(
+                        new ContentBlock.ToolUse(
+                                inFlight.id,
+                                inFlight.name,
+                                input,
+                                inFlight.signature == null ? null : inFlight.signature.toString()));
+                sawToolUse = true;
+            }
+            case StreamingChunk.MessageDelta(var fr, var u) -> {
+                if (fr != null) {
+                    finishReason = fr;
+                }
+                if (u != null) {
+                    usage = u;
+                }
+            }
+            case StreamingChunk.ModelId(var model) -> modelId = model;
+            case StreamingChunk.UpstreamRouteChunk(var route) -> upstreamRoute = route;
+        }
+    }
+
+    /**
+     * Finalizes the stream in exact §4.2 check order and returns the assembled {@link LlmResponse}.
+     *
+     * @return assembled response
+     * @throws io.descoped.llm.client.error.AggregatorException on missing finish reason or
+     *     unterminated tool call
+     */
+    public LlmResponse finalizeResponse() {
+        flushText();
+        flushThinking();
+
+        FinishReason fr = finishReason;
+        if (fr == null) {
+            throw new AggregatorError.MissingFinishReason().toException();
+        }
+
+        if (toolUseBuf != null) {
+            switch (fr) {
+                case FinishReason.MaxTokens _, FinishReason.StopSequence _ -> toolUseBuf = null;
+                case FinishReason.EndTurn _,
+                        FinishReason.ToolUse _,
+                        FinishReason.Filtered _ ->
+                        throw new AggregatorError.UnterminatedToolUse().toException();
+            }
+        }
+
+        if (sawToolUse && fr instanceof FinishReason.EndTurn) {
+            fr = FinishReason.TOOL_USE;
+        }
+
+        return new LlmResponse(
+                List.copyOf(content),
+                fr,
+                usage == null ? TokenUsage.ZERO : usage,
+                modelId == null ? "" : modelId,
+                upstreamRoute);
+    }
+
+    private void flushText() {
+        if (textBuf != null) {
+            String text = textBuf.toString();
+            textBuf = null;
+            if (!text.isEmpty()) {
+                content.add(new ContentBlock.Text(text));
+            }
+        }
+    }
+
+    private void flushThinking() {
+        String text = thinkingBuf == null ? "" : thinkingBuf.toString();
+        thinkingBuf = null;
+        String sig = thinkingSignatureBuf == null ? null : thinkingSignatureBuf.toString();
+        thinkingSignatureBuf = null;
+        String enc = thinkingEncryptedBuf == null ? null : thinkingEncryptedBuf.toString();
+        thinkingEncryptedBuf = null;
+        if (!text.isEmpty() || sig != null || enc != null) {
+            content.add(new ContentBlock.Thinking(text, sig, enc));
+        }
+    }
+
+    private static final class ToolUseInFlight {
+        final String id;
+        final String name;
+        final StringBuilder args = new StringBuilder();
+        StringBuilder signature;
+
+        ToolUseInFlight(String id, String name) {
+            this.id = id;
+            this.name = name;
+        }
+    }
+}

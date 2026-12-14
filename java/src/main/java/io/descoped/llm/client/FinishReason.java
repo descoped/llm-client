@@ -1,0 +1,143 @@
+package io.descoped.llm.client;
+
+import io.descoped.llm.client.error.LlmProviderError;
+import io.descoped.llm.client.json.JsonValue;
+import java.util.Objects;
+import java.util.Set;
+
+/**
+ * Closed 5-variant completion termination reason ({@code spec/v0.1.md} §2.4).
+ */
+public sealed interface FinishReason
+        permits FinishReason.EndTurn,
+                FinishReason.MaxTokens,
+                FinishReason.StopSequence,
+                FinishReason.ToolUse,
+                FinishReason.Filtered {
+
+    /** Natural end of turn. */
+    EndTurn END_TURN = new EndTurn();
+    /** Output truncated by max_tokens limit. */
+    MaxTokens MAX_TOKENS = new MaxTokens();
+    /** Output stopped by a stop sequence. */
+    StopSequence STOP_SEQUENCE = new StopSequence();
+    /** Model emitted one or more tool calls. */
+    ToolUse TOOL_USE = new ToolUse();
+
+    /**
+     * Creates a {@link Filtered} finish reason.
+     *
+     * @param reason safety category
+     * @return filtered finish reason
+     */
+    static Filtered filtered(SafetyCategory reason) {
+        return new Filtered(reason);
+    }
+
+    /**
+     * Serializes this finish reason to JSON.
+     *
+     * @return JSON object
+     */
+    default JsonValue.JsonObject toJson() {
+        return switch (this) {
+            case EndTurn _ -> JsonValue.objectBuilder().put("kind", "end_turn").build();
+            case MaxTokens _ -> JsonValue.objectBuilder().put("kind", "max_tokens").build();
+            case StopSequence _ -> JsonValue.objectBuilder().put("kind", "stop_sequence").build();
+            case ToolUse _ -> JsonValue.objectBuilder().put("kind", "tool_use").build();
+            case Filtered(var reason) ->
+                    JsonValue.objectBuilder()
+                            .put("kind", "filtered")
+                            .put("reason", reason.toJson())
+                            .build();
+        };
+    }
+
+    /**
+     * Strictly parses a {@link FinishReason} from JSON, refusing unknown fields.
+     *
+     * @param value JSON object
+     * @return finish reason
+     */
+    static FinishReason fromJson(JsonValue value) {
+        JsonValue.JsonObject obj =
+                value.asObject()
+                        .orElseThrow(
+                                () ->
+                                        new LlmProviderError.Configuration(
+                                                        "FinishReason must be a JSON object")
+                                                .toException());
+        String kind =
+                obj.getString("kind")
+                        .orElseThrow(
+                                () ->
+                                        new LlmProviderError.Configuration(
+                                                        "FinishReason missing string field 'kind'")
+                                                .toException());
+        return switch (kind) {
+            case "end_turn" -> {
+                rejectUnknown(obj, Set.of("kind"));
+                yield END_TURN;
+            }
+            case "max_tokens" -> {
+                rejectUnknown(obj, Set.of("kind"));
+                yield MAX_TOKENS;
+            }
+            case "stop_sequence" -> {
+                rejectUnknown(obj, Set.of("kind"));
+                yield STOP_SEQUENCE;
+            }
+            case "tool_use" -> {
+                rejectUnknown(obj, Set.of("kind"));
+                yield TOOL_USE;
+            }
+            case "filtered" -> {
+                rejectUnknown(obj, Set.of("kind", "reason"));
+                JsonValue r = obj.get("reason");
+                if (r == null || r.isNull()) {
+                    throw new LlmProviderError.Configuration("FinishReason.filtered missing 'reason'")
+                            .toException();
+                }
+                yield new Filtered(SafetyCategory.fromJson(r));
+            }
+            default ->
+                    throw new LlmProviderError.Configuration(
+                                    "unknown FinishReason kind '" + kind + "'")
+                            .toException();
+        };
+    }
+
+    private static void rejectUnknown(JsonValue.JsonObject obj, Set<String> allowed) {
+        for (String key : obj.fields().keySet()) {
+            if (!allowed.contains(key)) {
+                throw new LlmProviderError.Configuration(
+                                "unknown field '" + key + "' in FinishReason")
+                        .toException();
+            }
+        }
+    }
+
+    /** Natural end of turn. */
+    record EndTurn() implements FinishReason {}
+
+    /** Output truncated by max_tokens limit. */
+    record MaxTokens() implements FinishReason {}
+
+    /** Output stopped by a stop sequence. */
+    record StopSequence() implements FinishReason {}
+
+    /** Model emitted one or more tool calls. */
+    record ToolUse() implements FinishReason {}
+
+    /**
+     * Output filtered or refused on safety/policy grounds.
+     *
+     * @param reason safety category
+     */
+    record Filtered(SafetyCategory reason) implements FinishReason {
+        /** Compact constructor checking non-null reason. */
+        public Filtered {
+            Objects.requireNonNull(reason, "reason");
+        }
+    }
+}

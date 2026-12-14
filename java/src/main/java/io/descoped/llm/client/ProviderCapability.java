@@ -1,0 +1,58 @@
+package io.descoped.llm.client;
+
+import java.util.Objects;
+
+/**
+ * Closed provider capability vocabulary ({@code spec/v0.1.md} §2.5).
+ */
+public enum ProviderCapability {
+    /** Basic unary text completion. */
+    BASIC_COMPLETION("basic_completion"),
+    /** Streaming chunk delivery. */
+    STREAMING("streaming"),
+    /** Function/tool calling. */
+    TOOL_USE("tool_use"),
+    /** Schema-constrained structured JSON outputs. */
+    STRUCTURED_OUTPUTS("structured_outputs"),
+    /** Multi-turn reasoning / thinking blocks. */
+    MULTI_TURN_REASONING("multi_turn_reasoning"),
+    /** Prompt caching support. */
+    PROMPT_CACHING("prompt_caching");
+
+    private final String wireValue;
+
+    ProviderCapability(String wireValue) {
+        this.wireValue = wireValue;
+    }
+
+    /**
+     * Returns the normative snake_case wire string.
+     *
+     * @return wire string
+     */
+    public String wireValue() {
+        return wireValue;
+    }
+
+    /**
+     * Parses a normative snake_case string into a {@link ProviderCapability}.
+     *
+     * @param raw wire string
+     * @return capability
+     * @throws IllegalArgumentException if unknown
+     */
+    public static ProviderCapability fromWireValue(String raw) {
+        Objects.requireNonNull(raw, "raw");
+        return switch (raw) {
+            case "basic_completion" -> BASIC_COMPLETION;
+            case "streaming" -> STREAMING;
+            case "tool_use" -> TOOL_USE;
+            case "structured_outputs" -> STRUCTURED_OUTPUTS;
+            case "multi_turn_reasoning" -> MULTI_TURN_REASONING;
+            case "prompt_caching" -> PROMPT_CACHING;
+            default ->
+                    throw new IllegalArgumentException(
+                            "Unknown ProviderCapability: '" + raw + "'");
+        };
+    }
+}

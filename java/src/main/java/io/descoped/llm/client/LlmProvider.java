@@ -1,0 +1,98 @@
+package io.descoped.llm.client;
+
+import io.descoped.llm.client.error.LlmProviderError;
+import io.descoped.llm.client.streaming.ChunkStream;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Unified provider-agnostic LLM client boundary ({@code spec/v0.1.md} §2.5).
+ */
+public interface LlmProvider extends AutoCloseable {
+
+    /**
+     * Returns the profile/provider identifier for tracing.
+     *
+     * @return provider name
+     */
+    String name();
+
+    /**
+     * Returns the wire adapter {@link ProviderKind}.
+     *
+     * @return provider kind
+     */
+    ProviderKind kind();
+
+    /**
+     * Returns the secret-free {@link ProviderAuthMode} projection.
+     *
+     * @return auth mode
+     */
+    ProviderAuthMode authMode();
+
+    /**
+     * Returns the immutable set of capabilities advertised by this provider.
+     *
+     * @return advertised capabilities
+     */
+    Set<ProviderCapability> capabilities();
+
+    /**
+     * Returns the capabilities advertised for a specific {@code model} (defaults to
+     * {@link #capabilities()}).
+     *
+     * @param model model identifier
+     * @return capabilities for model
+     */
+    default Set<ProviderCapability> capabilitiesFor(String model) {
+        return capabilities();
+    }
+
+    /**
+     * Returns the minimum allowed {@code max_tokens} for this provider (16 for OpenAI Responses,
+     * 1 for all other adapters).
+     *
+     * @return minimum output tokens
+     */
+    default int minOutputTokens() {
+        return 1;
+    }
+
+    /**
+     * Executes a unary completion request.
+     *
+     * @param request completion request
+     * @param cancel cooperative cancellation token
+     * @return typed completion response
+     * @throws io.descoped.llm.client.error.LlmProviderException on provider, transport, or
+     *     cancellation errors
+     */
+    LlmResponse dispatch(LlmRequest request, CancellationToken cancel);
+
+    /**
+     * Executes a streaming completion request returning a closeable {@link ChunkStream}.
+     *
+     * @param request completion request
+     * @param cancel cooperative cancellation token
+     * @return chunk stream
+     * @throws io.descoped.llm.client.error.LlmProviderException on provider, transport, or
+     *     cancellation errors
+     */
+    default ChunkStream dispatchStream(LlmRequest request, CancellationToken cancel) {
+        throw new LlmProviderError.CapabilityUnsupported(ProviderCapability.STREAMING)
+                .toException();
+    }
+
+    /**
+     * Lists models available from this provider.
+     *
+     * @param cancel cooperative cancellation token
+     * @return list of discovered models
+     */
+    List<ModelInfo> listModels(CancellationToken cancel);
+
+    /** Releases underlying transport resources if any. */
+    @Override
+    default void close() {}
+}

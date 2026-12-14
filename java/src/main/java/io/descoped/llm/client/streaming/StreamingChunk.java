@@ -1,0 +1,280 @@
+package io.descoped.llm.client.streaming;
+
+import io.descoped.llm.client.FinishReason;
+import io.descoped.llm.client.TokenUsage;
+import io.descoped.llm.client.UpstreamRoute;
+import io.descoped.llm.client.error.LlmProviderError;
+import io.descoped.llm.client.json.JsonValue;
+import java.util.Objects;
+import java.util.Set;
+
+/**
+ * Closed 12-variant streaming chunk sum type ({@code spec/v0.1.md} §4.1).
+ */
+public sealed interface StreamingChunk
+        permits StreamingChunk.TextDelta,
+                StreamingChunk.ThinkingDelta,
+                StreamingChunk.ThinkingSignature,
+                StreamingChunk.ThinkingEncrypted,
+                StreamingChunk.RedactedThinking,
+                StreamingChunk.ToolUseStart,
+                StreamingChunk.ToolUseDelta,
+                StreamingChunk.ToolUseSignature,
+                StreamingChunk.ToolUseStop,
+                StreamingChunk.MessageDelta,
+                StreamingChunk.ModelId,
+                StreamingChunk.UpstreamRouteChunk {
+
+    /** Singleton tool-use stop marker. */
+    ToolUseStop TOOL_USE_STOP = new ToolUseStop();
+
+    /**
+     * Strictly parses a {@link StreamingChunk} from JSON, refusing unknown fields.
+     *
+     * @param value JSON object
+     * @return streaming chunk
+     */
+    static StreamingChunk fromJson(JsonValue value) {
+        JsonValue.JsonObject obj =
+                value.asObject()
+                        .orElseThrow(
+                                () ->
+                                        new LlmProviderError.Configuration(
+                                                        "StreamingChunk must be a JSON object")
+                                                .toException());
+        String kind =
+                obj.getString("kind")
+                        .orElseThrow(
+                                () ->
+                                        new LlmProviderError.Configuration(
+                                                        "StreamingChunk missing string 'kind'")
+                                                .toException());
+        return switch (kind) {
+            case "text_delta" -> {
+                rejectUnknown(obj, Set.of("kind", "text"), kind);
+                yield new TextDelta(reqString(obj, "text", kind));
+            }
+            case "thinking_delta" -> {
+                rejectUnknown(obj, Set.of("kind", "text"), kind);
+                yield new ThinkingDelta(reqString(obj, "text", kind));
+            }
+            case "thinking_signature" -> {
+                rejectUnknown(obj, Set.of("kind", "signature"), kind);
+                yield new ThinkingSignature(reqString(obj, "signature", kind));
+            }
+            case "thinking_encrypted" -> {
+                rejectUnknown(obj, Set.of("kind", "encrypted"), kind);
+                yield new ThinkingEncrypted(reqString(obj, "encrypted", kind));
+            }
+            case "redacted_thinking" -> {
+                rejectUnknown(obj, Set.of("kind", "data"), kind);
+                yield new RedactedThinking(reqString(obj, "data", kind));
+            }
+            case "tool_use_start" -> {
+                rejectUnknown(obj, Set.of("kind", "id", "name"), kind);
+                yield new ToolUseStart(
+                        reqString(obj, "id", kind), reqString(obj, "name", kind));
+            }
+            case "tool_use_delta" -> {
+                rejectUnknown(obj, Set.of("kind", "partial_args"), kind);
+                yield new ToolUseDelta(reqString(obj, "partial_args", kind));
+            }
+            case "tool_use_signature" -> {
+                rejectUnknown(obj, Set.of("kind", "signature"), kind);
+                yield new ToolUseSignature(reqString(obj, "signature", kind));
+            }
+            case "tool_use_stop" -> {
+                rejectUnknown(obj, Set.of("kind"), kind);
+                yield TOOL_USE_STOP;
+            }
+            case "message_delta" -> {
+                rejectUnknown(obj, Set.of("kind", "finish_reason", "usage"), kind);
+                FinishReason fr = null;
+                JsonValue frVal = obj.get("finish_reason");
+                if (frVal != null && !frVal.isNull()) {
+                    fr = FinishReason.fromJson(frVal);
+                }
+                TokenUsage usage = null;
+                JsonValue uVal = obj.get("usage");
+                if (uVal != null && !uVal.isNull()) {
+                    usage = TokenUsage.fromJson(uVal);
+                }
+                yield new MessageDelta(fr, usage);
+            }
+            case "model_id" -> {
+                rejectUnknown(obj, Set.of("kind", "model"), kind);
+                yield new ModelId(reqString(obj, "model", kind));
+            }
+            case "upstream_route" -> {
+                rejectUnknown(obj, Set.of("kind", "route"), kind);
+                JsonValue rVal = obj.get("route");
+                if (rVal == null || rVal.isNull()) {
+                    throw new LlmProviderError.Configuration(
+                                    "StreamingChunk.upstream_route missing 'route'")
+                            .toException();
+                }
+                yield new UpstreamRouteChunk(UpstreamRoute.fromJson(rVal));
+            }
+            default ->
+                    throw new LlmProviderError.Configuration(
+                                    "unknown StreamingChunk kind '" + kind + "'")
+                            .toException();
+        };
+    }
+
+    private static void rejectUnknown(JsonValue.JsonObject obj, Set<String> allowed, String ctx) {
+        for (String key : obj.fields().keySet()) {
+            if (!allowed.contains(key)) {
+                throw new LlmProviderError.Configuration(
+                                "unknown field '" + key + "' in StreamingChunk." + ctx)
+                        .toException();
+            }
+        }
+    }
+
+    private static String reqString(JsonValue.JsonObject obj, String field, String ctx) {
+        return obj.getString(field)
+                .orElseThrow(
+                        () ->
+                                new LlmProviderError.Configuration(
+                                                "StreamingChunk."
+                                                        + ctx
+                                                        + " missing string '"
+                                                        + field
+                                                        + "'")
+                                        .toException());
+    }
+
+    /**
+     * Incremental assistant text delta.
+     *
+     * @param text text fragment
+     */
+    record TextDelta(String text) implements StreamingChunk {
+        /** Compact constructor checking non-null text. */
+        public TextDelta {
+            Objects.requireNonNull(text, "text");
+        }
+    }
+
+    /**
+     * Incremental thinking/reasoning text delta.
+     *
+     * @param text thinking fragment
+     */
+    record ThinkingDelta(String text) implements StreamingChunk {
+        /** Compact constructor checking non-null text. */
+        public ThinkingDelta {
+            Objects.requireNonNull(text, "text");
+        }
+    }
+
+    /**
+     * Opaque signature delta for the active thinking block.
+     *
+     * @param signature opaque signature fragment
+     */
+    record ThinkingSignature(String signature) implements StreamingChunk {
+        /** Compact constructor checking non-null signature. */
+        public ThinkingSignature {
+            Objects.requireNonNull(signature, "signature");
+        }
+    }
+
+    /**
+     * Opaque encrypted reasoning payload (OpenAI Responses).
+     *
+     * @param encrypted opaque base64 payload
+     */
+    record ThinkingEncrypted(String encrypted) implements StreamingChunk {
+        /** Compact constructor checking non-null encrypted payload. */
+        public ThinkingEncrypted {
+            Objects.requireNonNull(encrypted, "encrypted");
+        }
+    }
+
+    /**
+     * Anthropic redacted thinking block.
+     *
+     * @param data opaque redacted payload
+     */
+    record RedactedThinking(String data) implements StreamingChunk {
+        /** Compact constructor checking non-null data. */
+        public RedactedThinking {
+            Objects.requireNonNull(data, "data");
+        }
+    }
+
+    /**
+     * Start of a streamed tool invocation.
+     *
+     * @param id tool call ID
+     * @param name tool name
+     */
+    record ToolUseStart(String id, String name) implements StreamingChunk {
+        /** Compact constructor checking non-null fields. */
+        public ToolUseStart {
+            Objects.requireNonNull(id, "id");
+            Objects.requireNonNull(name, "name");
+        }
+    }
+
+    /**
+     * Partial JSON arguments fragment for the open tool invocation.
+     *
+     * @param partialArgs JSON string fragment
+     */
+    record ToolUseDelta(String partialArgs) implements StreamingChunk {
+        /** Compact constructor checking non-null partialArgs. */
+        public ToolUseDelta {
+            Objects.requireNonNull(partialArgs, "partialArgs");
+        }
+    }
+
+    /**
+     * Opaque signature fragment for the open tool invocation.
+     *
+     * @param signature opaque signature fragment
+     */
+    record ToolUseSignature(String signature) implements StreamingChunk {
+        /** Compact constructor checking non-null signature. */
+        public ToolUseSignature {
+            Objects.requireNonNull(signature, "signature");
+        }
+    }
+
+    /** End of the currently open tool invocation. */
+    record ToolUseStop() implements StreamingChunk {}
+
+    /**
+     * Incremental finish reason and/or token usage update (independent latest-non-null wins).
+     *
+     * @param finishReason optional finish reason
+     * @param usage optional token usage
+     */
+    record MessageDelta(FinishReason finishReason, TokenUsage usage) implements StreamingChunk {}
+
+    /**
+     * Wire-reported model ID update (latest wins).
+     *
+     * @param model model identifier
+     */
+    record ModelId(String model) implements StreamingChunk {
+        /** Compact constructor checking non-null model. */
+        public ModelId {
+            Objects.requireNonNull(model, "model");
+        }
+    }
+
+    /**
+     * Upstream routing metadata update (latest wins).
+     *
+     * @param route upstream route metadata
+     */
+    record UpstreamRouteChunk(UpstreamRoute route) implements StreamingChunk {
+        /** Compact constructor checking non-null route. */
+        public UpstreamRouteChunk {
+            Objects.requireNonNull(route, "route");
+        }
+    }
+}

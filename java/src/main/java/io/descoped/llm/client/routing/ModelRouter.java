@@ -1,0 +1,122 @@
+package io.descoped.llm.client.routing;
+
+import io.descoped.llm.client.ModelSpec;
+import io.descoped.llm.client.ProviderProfile;
+import io.descoped.llm.client.error.ModelRouteError;
+import io.descoped.llm.client.error.ModelRouteException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.TreeMap;
+import java.util.TreeSet;
+
+/**
+ * Deterministic, fail-closed model route resolver ({@code spec/v0.1.md} §5.1).
+ */
+public final class ModelRouter {
+    private ModelRouter() {}
+
+    /**
+     * Resolves a canonical model ID or alias to a single configured {@link ProviderProfile}.
+     *
+     * <p>Profiles explicitly listing the canonical model ID in {@code serves} take precedence over
+     * wildcard ({@code serves.isEmpty()}) profiles. Multiple surviving profiles or conflicting
+     * canonical models on the same profile always fail closed with
+     * {@link ModelRouteError.AmbiguousProvider} (no namesake tie-breaker).
+     *
+     * @param model requested canonical model ID or alias
+     * @param catalog available catalog model specifications
+     * @param profiles configured provider profiles
+     * @return resolved route
+     * @throws ModelRouteException on unknown model, unserved model, or ambiguous route
+     */
+    public static ResolvedModelRoute resolveModelRoute(
+            String model, List<ModelSpec> catalog, List<ProviderProfile> profiles) {
+        Objects.requireNonNull(model, "model");
+        Objects.requireNonNull(catalog, "catalog");
+        Objects.requireNonNull(profiles, "profiles");
+
+        List<ModelSpec> matchingSpecs = new ArrayList<>();
+        for (ModelSpec spec : catalog) {
+            if (spec.id().equals(model) || spec.aliases().contains(model)) {
+                matchingSpecs.add(spec);
+            }
+        }
+        if (matchingSpecs.isEmpty()) {
+            throw new ModelRouteError.NotInCatalog(model).toException();
+        }
+
+        TreeSet<String> listingProviders = new TreeSet<>();
+        TreeMap<String, TreeSet<String>> explicitMatches = new TreeMap<>();
+        TreeMap<String, TreeSet<String>> wildcardMatches = new TreeMap<>();
+
+        for (ModelSpec spec : matchingSpecs) {
+            listingProviders.add(spec.provider());
+            for (ProviderProfile profile : profiles) {
+                if (!profile.kind().catalogProvider().equals(spec.provider())) {
+                    continue;
+                }
+                if (profile.serves().isEmpty()) {
+                    wildcardMatches
+                            .computeIfAbsent(profile.id(), _ -> new TreeSet<>())
+                            .add(spec.id());
+                } else if (profile.serves().contains(spec.id())) {
+                    explicitMatches
+                            .computeIfAbsent(profile.id(), _ -> new TreeSet<>())
+                            .add(spec.id());
+                }
+            }
+        }
+
+        TreeMap<String, TreeSet<String>> winners =
+                !explicitMatches.isEmpty() ? explicitMatches : wildcardMatches;
+
+        if (winners.isEmpty()) {
+            throw new ModelRouteError.NoConfiguredProvider(model, List.copyOf(listingProviders))
+                    .toException();
+        }
+        if (winners.size() == 1) {
+            Map.Entry<String, TreeSet<String>> entry = winners.firstEntry();
+            String profileId = entry.getKey();
+            TreeSet<String> canonicalModels = entry.getValue();
+            if (canonicalModels.size() > 1) {
+                throw new ModelRouteError.AmbiguousProvider(model, List.of(profileId))
+                        .toException();
+            }
+            return new ResolvedModelRoute(profileId, canonicalModels.first());
+        }
+        throw new ModelRouteError.AmbiguousProvider(model, List.copyOf(winners.keySet()))
+                .toException();
+    }
+
+    /**
+     * Checks every unique canonical model ID in sorted lexicographic order and fails on the first
+     * ambiguous route. Unserved models ({@link ModelRouteError.NoConfiguredProvider}) are allowed.
+     *
+     * @param catalog catalog model specifications
+     * @param profiles configured provider profiles
+     * @throws ModelRouteException on the first ambiguous route
+     */
+    public static void refuseAmbiguousRoutes(
+            List<ModelSpec> catalog, List<ProviderProfile> profiles) {
+        Objects.requireNonNull(catalog, "catalog");
+        Objects.requireNonNull(profiles, "profiles");
+
+        TreeSet<String> canonicalIds = new TreeSet<>();
+        for (ModelSpec spec : catalog) {
+            canonicalIds.add(spec.id());
+        }
+        for (String id : canonicalIds) {
+            try {
+                resolveModelRoute(id, catalog, profiles);
+            } catch (ModelRouteException ex) {
+                switch (ex.error()) {
+                    case ModelRouteError.NoConfiguredProvider _ -> {}
+                    case ModelRouteError.AmbiguousProvider _, ModelRouteError.NotInCatalog _ ->
+                            throw ex;
+                }
+            }
+        }
+    }
+}
