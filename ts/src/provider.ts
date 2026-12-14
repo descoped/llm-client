@@ -1,0 +1,153 @@
+import type { ProviderAuthMode } from "./credential.js";
+import { LlmClientError } from "./error.js";
+import { assertNever } from "./exhaustive.js";
+import type { ProviderKind } from "./profile.js";
+import { SchemaDialectError, validateDialect } from "./schema.js";
+import type {
+  JsonValue,
+  LlmRequest,
+  LlmResponse,
+  ModelInfo,
+  ProviderCapability,
+  StreamingChunk,
+} from "./types.js";
+
+export type ChunkStream = AsyncIterable<StreamingChunk>;
+
+export const DEFAULT_CONNECT_TIMEOUT_MS = 30_000;
+export const DEFAULT_UNARY_DEADLINE_MS = 120_000;
+export const DEFAULT_AWAITING_RESPONSE_MS = 600_000;
+export const DEFAULT_STREAM_IDLE_MS = 600_000;
+export const DEFAULT_RETRY_BACKOFF_BASE_MS = 500;
+export const DEFAULT_RETRY_BACKOFF_CEILING_MS = 8_000;
+export const DEFAULT_MAX_RETRY_AFTER_MS = 60_000;
+export const MAX_RATE_LIMIT_RETRIES = 6;
+
+export interface ClientOptions {
+  readonly connectTimeoutMs?: number;
+  readonly unaryDeadlineMs?: number;
+  readonly awaitingResponseMs?: number;
+  readonly streamIdleMs?: number;
+  readonly retryBackoffBaseMs?: number;
+  readonly retryBackoffCeilingMs?: number;
+  readonly maxRetryAfterMs?: number;
+  readonly maxRateLimitRetries?: number;
+  readonly capabilitiesOverride?: ReadonlySet<ProviderCapability>;
+  readonly openrouterReferer?: string;
+  readonly openrouterTitle?: string;
+  readonly openrouterProviderPreferences?: JsonValue;
+}
+
+export interface ResolvedClientOptions {
+  readonly connectTimeoutMs: number;
+  readonly unaryDeadlineMs: number;
+  readonly awaitingResponseMs: number;
+  readonly streamIdleMs: number;
+  readonly retryBackoffBaseMs: number;
+  readonly retryBackoffCeilingMs: number;
+  readonly maxRetryAfterMs: number;
+  readonly maxRateLimitRetries: number;
+  readonly capabilitiesOverride: ReadonlySet<ProviderCapability> | undefined;
+  readonly openrouterReferer: string | undefined;
+  readonly openrouterTitle: string | undefined;
+  readonly openrouterProviderPreferences: JsonValue | undefined;
+}
+
+export function resolveClientOptions(options: ClientOptions = {}): ResolvedClientOptions {
+  return {
+    connectTimeoutMs: options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS,
+    unaryDeadlineMs: options.unaryDeadlineMs ?? DEFAULT_UNARY_DEADLINE_MS,
+    awaitingResponseMs: options.awaitingResponseMs ?? DEFAULT_AWAITING_RESPONSE_MS,
+    streamIdleMs: options.streamIdleMs ?? DEFAULT_STREAM_IDLE_MS,
+    retryBackoffBaseMs: options.retryBackoffBaseMs ?? DEFAULT_RETRY_BACKOFF_BASE_MS,
+    retryBackoffCeilingMs: options.retryBackoffCeilingMs ?? DEFAULT_RETRY_BACKOFF_CEILING_MS,
+    maxRetryAfterMs: options.maxRetryAfterMs ?? DEFAULT_MAX_RETRY_AFTER_MS,
+    maxRateLimitRetries: options.maxRateLimitRetries ?? MAX_RATE_LIMIT_RETRIES,
+    capabilitiesOverride: options.capabilitiesOverride,
+    openrouterReferer: options.openrouterReferer,
+    openrouterTitle: options.openrouterTitle,
+    openrouterProviderPreferences: options.openrouterProviderPreferences,
+  };
+}
+
+export interface LlmProvider {
+  name(): string;
+  kind(): ProviderKind;
+  authMode(): ProviderAuthMode;
+  capabilities(): ReadonlySet<ProviderCapability>;
+  capabilitiesFor(model: string): ReadonlySet<ProviderCapability>;
+  minOutputTokens(): number;
+  dispatch(request: LlmRequest, signal?: AbortSignal): Promise<LlmResponse>;
+  dispatchStream(request: LlmRequest, signal?: AbortSignal): Promise<ChunkStream>;
+  listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]>;
+}
+
+/**
+ * Normative pre-flight guards executed before any outbound HTTP call (`spec/v0.1.md` §2.5).
+ */
+export function preflightCheck(
+  provider: LlmProvider,
+  request: LlmRequest,
+  streaming: boolean,
+  signal?: AbortSignal,
+): void {
+  if (signal?.aborted) {
+    throw LlmClientError.cancelled();
+  }
+  if (request.model.trim().length === 0) {
+    throw LlmClientError.configuration("request.model must not be empty");
+  }
+  const minOut = provider.minOutputTokens();
+  if (!Number.isInteger(request.max_tokens) || request.max_tokens < minOut) {
+    throw LlmClientError.configuration(
+      `request.max_tokens (${request.max_tokens}) is below min_output_tokens (${minOut}) for provider '${provider.name()}'`,
+    );
+  }
+  const seenTools = new Set<string>();
+  for (const tool of request.tools) {
+    if (tool.name.trim().length === 0) {
+      throw LlmClientError.configuration("tool name must not be empty");
+    }
+    if (seenTools.has(tool.name)) {
+      throw LlmClientError.configuration(`duplicate tool name '${tool.name}'`);
+    }
+    seenTools.add(tool.name);
+  }
+  const caps = provider.capabilitiesFor(request.model);
+  if (request.tools.length > 0 && !caps.has("tool_use")) {
+    throw LlmClientError.capabilityUnsupported("tool_use");
+  }
+  if (request.response_format.kind === "json_schema" && !caps.has("structured_outputs")) {
+    throw LlmClientError.capabilityUnsupported("structured_outputs");
+  }
+  if (streaming && !caps.has("streaming")) {
+    throw LlmClientError.capabilityUnsupported("streaming");
+  }
+  if (request.response_format.kind === "json_schema") {
+    try {
+      validateDialect(request.response_format.schema);
+    } catch (err) {
+      if (err instanceof SchemaDialectError) {
+        throw LlmClientError.configuration(err.message);
+      }
+      throw err;
+    }
+  }
+  const kind = provider.kind();
+  switch (kind) {
+    case "openai":
+    case "openai_compatible":
+    case "openrouter":
+      if (request.sampling.top_k !== undefined) {
+        throw LlmClientError.configuration(
+          "sampling.top_k is not supported by OpenAI-family providers",
+        );
+      }
+      break;
+    case "gemini":
+    case "anthropic":
+      break;
+    default:
+      assertNever(kind, "unhandled ProviderKind");
+  }
+}

@@ -1,7 +1,8 @@
 set shell := ["sh", "-eu", "-c"]
 
 # Run all conformance, TCK server, and implemented language checks.
-check: tck-validate tck-server-fmt tck-server-clippy tck-server-test tck-rust tck-java
+check: tck-validate tck-server-fmt tck-server-clippy tck-server-test tck-rust tck-ts tck-python tck-java tck-go
+    python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --reports tck-report-rust.json tck-report-ts.json tck-report-python.json tck-report-java.json tck-report-go.json
 
 # Validate Draft 2020-12 JSON schemas, TCK vectors, wire scenarios, and manifest parity.
 tck-validate:
@@ -34,7 +35,31 @@ tck-rust:
     cargo test --manifest-path rust/Cargo.toml --locked
     python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --reports tck-report-rust.json
 
+# Typecheck, build, and run 100% TCK conformance on the TypeScript package.
+tck-ts:
+    pnpm --dir ts install --frozen-lockfile
+    pnpm --dir ts run typecheck
+    pnpm --dir ts run build
+    pnpm --dir ts test
+    python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --reports tck-report-ts.json
+
+# Lint, format-check, typecheck, and run 100% TCK conformance on the Python package.
+tck-python:
+    uv --directory python sync --frozen
+    uv --directory python run ruff check .
+    uv --directory python run ruff format --check .
+    uv --directory python run ty check
+    uv --directory python run pytest
+    python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --reports tck-report-python.json
+
 # Build, javadoc-check, and run 100% TCK conformance on the Java 25 JPMS library.
 tck-java:
     ./java/mvnw -B -f java/pom.xml test javadoc:javadoc
     python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --reports tck-report-java.json
+
+# Format-check, vet, race-test, and run 100% TCK conformance on the Go module.
+tck-go:
+    test -z "$(gofmt -l go)"
+    go -C go vet ./...
+    go -C go test -race -count=1 ./...
+    python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --reports tck-report-go.json

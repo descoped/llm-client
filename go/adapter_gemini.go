@@ -1,0 +1,646 @@
+package llmclient
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+)
+
+const GeminiDefaultBaseURL = "https://generativelanguage.googleapis.com"
+
+// GeminiProvider implements Google Gemini Developer API and Vertex AI (gcp_adc).
+type GeminiProvider struct {
+	profile        *ProviderProfile
+	authMode       ProviderAuthMode
+	authHeaderName string
+	mu             sync.RWMutex
+	authHeaderVal  []byte
+	isVertex       bool
+	vertexProject  string
+	vertexLocation string
+	egress         *httpEgress
+	capabilities   CapabilitySet
+}
+
+func NewGeminiProvider(
+	profile *ProviderProfile,
+	cred *ProviderCredential,
+	options ClientOptions,
+) (*GeminiProvider, error) {
+	if profile == nil || profile.Kind() != ProviderKindGemini {
+		return nil, NewConfigurationError("GeminiProvider requires ProviderKindGemini")
+	}
+	if cred == nil {
+		return nil, NewConfigurationError("gemini provider requires a credential")
+	}
+
+	var authHeaderName string
+	var authHeaderVal []byte
+	isVertex := false
+	var vertexProject, vertexLocation string
+
+	if keyBytes, ok := cred.exposeAPIKey(); ok {
+		defer clear(keyBytes)
+		authHeaderName = "x-goog-api-key"
+		authHeaderVal = make([]byte, len(keyBytes))
+		copy(authHeaderVal, keyBytes)
+	} else if tokBytes, ok := cred.exposeOAuthBearer(); ok {
+		defer clear(tokBytes)
+		authHeaderName = "Authorization"
+		authHeaderVal = make([]byte, 0, len("Bearer ")+len(tokBytes))
+		authHeaderVal = append(authHeaderVal, "Bearer "...)
+		authHeaderVal = append(authHeaderVal, tokBytes...)
+	} else if proj, loc, tokBytes, hasTok, ok := cred.exposeGCPADC(); ok {
+		if !hasTok {
+			return nil, NewConfigurationError("gcp_adc credential requires an access_token")
+		}
+		defer clear(tokBytes)
+		isVertex = true
+		vertexProject = proj
+		vertexLocation = loc
+		authHeaderName = "Authorization"
+		authHeaderVal = make([]byte, 0, len("Bearer ")+len(tokBytes))
+		authHeaderVal = append(authHeaderVal, "Bearer "...)
+		authHeaderVal = append(authHeaderVal, tokBytes...)
+	} else {
+		return nil, NewConfigurationError("gemini provider requires a valid credential")
+	}
+
+	caps := options.CapabilitiesOverride.Clone()
+	if caps == nil {
+		caps = NewCapabilitySet(
+			CapabilityBasicCompletion,
+			CapabilityStreaming,
+			CapabilityToolUse,
+			CapabilityStructuredOutputs,
+			CapabilityMultiTurnReasoning,
+			CapabilityPromptCaching,
+		)
+	}
+
+	return &GeminiProvider{
+		profile:        profile,
+		authMode:       cred.AuthMode(),
+		authHeaderName: authHeaderName,
+		authHeaderVal:  authHeaderVal,
+		isVertex:       isVertex,
+		vertexProject:  vertexProject,
+		vertexLocation: vertexLocation,
+		egress:         newHTTPEgress(options),
+		capabilities:   caps,
+	}, nil
+}
+
+// Close zeroes secret header bytes held by this provider and closes idle connections.
+func (p *GeminiProvider) Close() error {
+	p.mu.Lock()
+	if p.authHeaderVal != nil {
+		clear(p.authHeaderVal)
+		p.authHeaderVal = nil
+	}
+	p.mu.Unlock()
+	p.egress.Close()
+	return nil
+}
+
+func (p *GeminiProvider) Name() string                           { return p.profile.ID() }
+func (p *GeminiProvider) Kind() ProviderKind                     { return ProviderKindGemini }
+func (p *GeminiProvider) AuthMode() ProviderAuthMode             { return p.authMode }
+func (p *GeminiProvider) Capabilities() CapabilitySet            { return p.capabilities.Clone() }
+func (p *GeminiProvider) CapabilitiesFor(_ string) CapabilitySet { return p.capabilities.Clone() }
+func (p *GeminiProvider) MinOutputTokens() uint32                { return 1 }
+
+func (p *GeminiProvider) endpointURL(model string, stream bool) string {
+	action := "generateContent"
+	if stream {
+		action = "streamGenerateContent?alt=sse"
+	}
+	encodedModel := encodePathSegment(model)
+	if p.isVertex {
+		base := fmt.Sprintf("https://%s-aiplatform.googleapis.com", p.vertexLocation)
+		if p.profile.BaseURL() != nil {
+			base = *p.profile.BaseURL()
+		}
+		return fmt.Sprintf(
+			"%s/v1/projects/%s/locations/%s/publishers/google/models/%s:%s",
+			base, p.vertexProject, p.vertexLocation, encodedModel, action,
+		)
+	}
+	base := GeminiDefaultBaseURL
+	if p.profile.BaseURL() != nil {
+		base = *p.profile.BaseURL()
+	}
+	return fmt.Sprintf("%s/v1beta/models/%s:%s", base, encodedModel, action)
+}
+
+func (p *GeminiProvider) applyHeaders(req *http.Request, stream bool) error {
+	p.mu.RLock()
+	if p.authHeaderVal == nil {
+		p.mu.RUnlock()
+		return NewConfigurationError("provider credential has been closed")
+	}
+	val := string(p.authHeaderVal)
+	p.mu.RUnlock()
+
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(p.authHeaderName, val)
+	if stream {
+		req.Header.Set("Accept", "text/event-stream")
+	}
+	return nil
+}
+
+func (p *GeminiProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
+	if err := PreflightCheck(ctx, p, req, false); err != nil {
+		return nil, err
+	}
+	bodyMap, err := buildGeminiBody(req)
+	if err != nil {
+		return nil, err
+	}
+	bodyBytes, err := marshalJSONNoEscape(bodyMap)
+	if err != nil {
+		return nil, NewInternalError(fmt.Sprintf("marshal Gemini request: %v", err))
+	}
+	endpoint := p.endpointURL(req.Model, false)
+
+	status, headers, rawBody, err := p.egress.sendUnaryWithRetry(ctx, func(reqCtx context.Context) (*http.Request, error) {
+		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
+		if err != nil {
+			return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
+		}
+		if err := p.applyHeaders(httpReq, false); err != nil {
+			return nil, err
+		}
+		return httpReq, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	if status < 200 || status >= 300 {
+		return nil, classifyGeminiError(status, headers, rawBody, req.Model, p.egress.Options().MaxRetryAfter)
+	}
+
+	val, err := decodeJSONMap(rawBody)
+	if err != nil {
+		return nil, NewParseError(fmt.Sprintf("invalid Gemini JSON: %v", err))
+	}
+	return parseGeminiBody(val, req.Model)
+}
+
+func (p *GeminiProvider) DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error) {
+	if err := PreflightCheck(ctx, p, req, true); err != nil {
+		return nil, err
+	}
+	bodyMap, err := buildGeminiBody(req)
+	if err != nil {
+		return nil, err
+	}
+	bodyBytes, err := marshalJSONNoEscape(bodyMap)
+	if err != nil {
+		return nil, NewInternalError(fmt.Sprintf("marshal Gemini stream request: %v", err))
+	}
+	endpoint := p.endpointURL(req.Model, true)
+
+	resp, cancelReq, err := p.egress.sendStreamWithRetry(ctx, func(reqCtx context.Context) (*http.Request, error) {
+		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
+		if err != nil {
+			return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
+		}
+		if err := p.applyHeaders(httpReq, true); err != nil {
+			return nil, err
+		}
+		return httpReq, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		headers := resp.Header.Clone()
+		rawBody, readErr := p.egress.readErrorBody(ctx, resp, cancelReq)
+		if readErr != nil {
+			return nil, readErr
+		}
+		return nil, classifyGeminiError(resp.StatusCode, headers, rawBody, req.Model, p.egress.Options().MaxRetryAfter)
+	}
+
+	initial := []StreamingChunk{ModelIDChunk{Model: req.Model}}
+	return p.egress.spawnSSEStream(ctx, resp, cancelReq, initial, translateGeminiSSE), nil
+}
+
+func (p *GeminiProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, NewCancelledError()
+	}
+	return []ModelInfo{}, nil
+}
+
+func isMintedGeminiID(id string) bool {
+	parts := strings.SplitN(id, ":", 3)
+	return len(parts) == 3 && parts[0] == "gemini" && parts[1] != "" && isValidUUID(parts[2])
+}
+
+func outboundCallID(id string) (string, bool) {
+	if id == "" || isMintedGeminiID(id) {
+		return "", false
+	}
+	return id, true
+}
+
+func buildGeminiBody(req LlmRequest) (map[string]any, error) {
+	systemText, err := extractSingleSystemText(req.Messages)
+	if err != nil {
+		return nil, err
+	}
+
+	idToName := make(map[string]string)
+	for _, msg := range req.Messages {
+		for _, block := range msg.Content {
+			if tu, ok := block.(ToolUseBlock); ok {
+				idToName[tu.ID] = tu.Name
+			}
+		}
+	}
+
+	contents := make([]any, 0, len(req.Messages))
+	for _, msg := range req.Messages {
+		if msg.Role == RoleSystem {
+			continue
+		}
+		role := "user"
+		if msg.Role == RoleAssistant {
+			role = "model"
+		}
+		parts := make([]any, 0, len(msg.Content))
+		for _, block := range msg.Content {
+			switch b := block.(type) {
+			case TextBlock:
+				parts = append(parts, map[string]any{"text": b.Text})
+			case ThinkingBlock:
+				p := map[string]any{
+					"thought": true,
+					"text":    b.Text,
+				}
+				if b.Signature != nil && *b.Signature != "" {
+					p["thoughtSignature"] = *b.Signature
+				}
+				parts = append(parts, p)
+			case ToolUseBlock:
+				fc := map[string]any{
+					"name": b.Name,
+					"args": b.Input,
+				}
+				if b.Input == nil {
+					fc["args"] = map[string]any{}
+				}
+				if realID, ok := outboundCallID(b.ID); ok {
+					fc["id"] = realID
+				}
+				p := map[string]any{"functionCall": fc}
+				if b.Signature != nil && *b.Signature != "" {
+					p["thoughtSignature"] = *b.Signature
+				}
+				parts = append(parts, p)
+			case ToolResultBlock:
+				name, ok := idToName[b.ToolUseID]
+				if !ok {
+					return nil, NewInternalError(fmt.Sprintf("unknown tool_use_id %q in tool_result", b.ToolUseID))
+				}
+				fr := map[string]any{"name": name}
+				if realID, ok := outboundCallID(b.ToolUseID); ok {
+					fr["id"] = realID
+				}
+				if b.IsError {
+					fr["response"] = map[string]any{"name": name, "error": b.Output}
+				} else {
+					fr["response"] = map[string]any{"name": name, "content": b.Output}
+				}
+				parts = append(parts, map[string]any{"functionResponse": fr})
+			case RedactedThinkingBlock:
+			}
+		}
+		contents = append(contents, map[string]any{"role": role, "parts": parts})
+	}
+
+	genCfg := map[string]any{
+		"maxOutputTokens": req.MaxTokens,
+	}
+	if req.Sampling.Temperature != nil {
+		genCfg["temperature"] = *req.Sampling.Temperature
+	}
+	if req.Sampling.TopP != nil {
+		genCfg["topP"] = *req.Sampling.TopP
+	}
+	if req.Sampling.TopK != nil {
+		genCfg["topK"] = *req.Sampling.TopK
+	}
+	if req.Reasoning != nil {
+		switch *req.Reasoning {
+		case ReasoningNone:
+			genCfg["thinkingConfig"] = map[string]any{"includeThoughts": false, "thinkingLevel": "NONE"}
+		case ReasoningMinimal:
+			genCfg["thinkingConfig"] = map[string]any{"includeThoughts": true, "thinkingLevel": "MINIMAL"}
+		case ReasoningLow:
+			genCfg["thinkingConfig"] = map[string]any{"includeThoughts": true, "thinkingLevel": "LOW"}
+		case ReasoningMedium:
+			genCfg["thinkingConfig"] = map[string]any{"includeThoughts": true, "thinkingLevel": "MEDIUM"}
+		case ReasoningHigh:
+			genCfg["thinkingConfig"] = map[string]any{"includeThoughts": true, "thinkingLevel": "HIGH"}
+		}
+	}
+	switch rf := req.ResponseFormat.(type) {
+	case nil, ResponseFormatAuto:
+	case ResponseFormatJSONSchema:
+		genCfg["responseMimeType"] = "application/json"
+		genCfg["responseJsonSchema"] = rf.Schema
+	}
+
+	body := map[string]any{
+		"contents":         contents,
+		"generationConfig": genCfg,
+	}
+	if systemText != nil {
+		body["systemInstruction"] = map[string]any{
+			"parts": []any{map[string]any{"text": *systemText}},
+		}
+	}
+	if len(req.Tools) > 0 {
+		decls := make([]any, 0, len(req.Tools))
+		for _, t := range req.Tools {
+			decls = append(decls, map[string]any{
+				"name":        t.Name,
+				"description": t.Description,
+				"parameters":  t.InputSchema,
+			})
+		}
+		body["tools"] = []any{map[string]any{"functionDeclarations": decls}}
+	}
+	if req.ToolChoice != nil {
+		var cfg map[string]any
+		switch tc := req.ToolChoice.(type) {
+		case ToolChoiceAuto:
+			cfg = map[string]any{"mode": "AUTO"}
+		case ToolChoiceNone:
+			cfg = map[string]any{"mode": "NONE"}
+		case ToolChoiceRequired:
+			cfg = map[string]any{"mode": "ANY"}
+		case ToolChoiceTool:
+			cfg = map[string]any{"mode": "ANY", "allowedFunctionNames": []string{tc.Name}}
+		}
+		body["toolConfig"] = map[string]any{"functionCallingConfig": cfg}
+	}
+	return body, nil
+}
+
+func mapGeminiFinishReason(raw string, hasRaw bool) FinishReason {
+	if !hasRaw || raw == "STOP" {
+		return FinishReasonEndTurn{}
+	}
+	switch raw {
+	case "MAX_TOKENS":
+		return FinishReasonMaxTokens{}
+	case "SAFETY":
+		return FinishReasonFiltered{Reason: SafetyCategorySafety{}}
+	case "RECITATION":
+		return FinishReasonFiltered{Reason: SafetyCategoryRecitation{}}
+	case "BLOCKLIST":
+		return FinishReasonFiltered{Reason: SafetyCategoryBlocklist{}}
+	case "PROHIBITED_CONTENT":
+		return FinishReasonFiltered{Reason: SafetyCategoryProhibitedContent{}}
+	case "SPII":
+		return FinishReasonFiltered{Reason: SafetyCategorySensitivePII{}}
+	case "MALFORMED_FUNCTION_CALL":
+		return FinishReasonFiltered{Reason: SafetyCategoryMalformedToolCall{}}
+	default:
+		return FinishReasonFiltered{Reason: SafetyCategoryOther{Reason: raw}}
+	}
+}
+
+func parseGeminiUsage(usageVal map[string]any) TokenUsage {
+	if usageVal == nil {
+		return TokenUsage{}
+	}
+	inputTokens, _ := jsonUint64(usageVal, "promptTokenCount")
+	cand, _ := jsonUint64(usageVal, "candidatesTokenCount")
+	thoughts, _ := jsonUint64(usageVal, "thoughtsTokenCount")
+	cachedTokens, _ := jsonUint64(usageVal, "cachedContentTokenCount")
+	return TokenUsage{
+		InputTokens:  inputTokens,
+		OutputTokens: saturatingAddUint64(cand, thoughts),
+		CachedTokens: cachedTokens,
+	}
+}
+
+func parseGeminiBody(val map[string]any, fallbackModel string) (*LlmResponse, error) {
+	modelID, ok := jsonString(val, "modelVersion")
+	if !ok || modelID == "" {
+		modelID = fallbackModel
+	}
+	usageMap, _ := jsonMap(val, "usageMetadata")
+	usage := parseGeminiUsage(usageMap)
+
+	var cand map[string]any
+	if cands, ok := jsonSlice(val, "candidates"); ok && len(cands) > 0 {
+		cand, _ = cands[0].(map[string]any)
+	}
+	if cand == nil {
+		var fr FinishReason = FinishReasonEndTurn{}
+		if pf, ok := jsonMap(val, "promptFeedback"); ok {
+			if reason, ok := jsonString(pf, "blockReason"); ok && reason != "" {
+				fr = mapGeminiFinishReason(reason, true)
+			}
+		}
+		return &LlmResponse{
+			Content:      []ContentBlock{},
+			FinishReason: fr,
+			Usage:        usage,
+			ModelID:      modelID,
+		}, nil
+	}
+
+	content := []ContentBlock{}
+	sawToolCall := false
+
+	if contentObj, ok := jsonMap(cand, "content"); ok {
+		if parts, ok := jsonSlice(contentObj, "parts"); ok {
+			for _, rawPart := range parts {
+				p, ok := rawPart.(map[string]any)
+				if !ok {
+					continue
+				}
+				var sig *string
+				if s, ok := jsonString(p, "thoughtSignature"); ok && s != "" {
+					cp := s
+					sig = &cp
+				}
+				if isThought, ok := jsonBool(p, "thought"); ok && isThought {
+					text, _ := jsonString(p, "text")
+					if text != "" || sig != nil {
+						content = append(content, ThinkingBlock{
+							Text:      text,
+							Signature: sig,
+						})
+					}
+				} else if fc, ok := jsonMap(p, "functionCall"); ok {
+					sawToolCall = true
+					name, _ := jsonString(fc, "name")
+					id, _ := jsonString(fc, "id")
+					if id == "" {
+						id = fmt.Sprintf("gemini:%s:%s", name, mintUUIDv7())
+					}
+					var input map[string]any
+					if argsVal, exists := fc["args"]; !exists || argsVal == nil {
+						input = map[string]any{}
+					} else if m, ok := argsVal.(map[string]any); ok {
+						input = m
+					} else {
+						return nil, NewParseError("Gemini functionCall.args must be a JSON object")
+					}
+					content = append(content, ToolUseBlock{
+						ID:        id,
+						Name:      name,
+						Input:     input,
+						Signature: sig,
+					})
+				} else if text, ok := jsonString(p, "text"); ok && text != "" {
+					content = append(content, TextBlock{Text: text})
+				}
+			}
+		}
+	}
+
+	frRaw, hasFR := jsonString(cand, "finishReason")
+	finishReason := mapGeminiFinishReason(frRaw, hasFR)
+	if sawToolCall {
+		if _, isEndTurn := finishReason.(FinishReasonEndTurn); isEndTurn {
+			finishReason = FinishReasonToolUse{}
+		}
+	}
+
+	return &LlmResponse{
+		Content:      content,
+		FinishReason: finishReason,
+		Usage:        usage,
+		ModelID:      modelID,
+	}, nil
+}
+
+func translateGeminiSSE(ev SSEEvent) ([]StreamingChunk, error) {
+	data := strings.TrimSpace(ev.Data)
+	if data == "" {
+		return nil, nil
+	}
+	val, err := decodeJSONMap([]byte(data))
+	if err != nil {
+		return nil, NewParseError(fmt.Sprintf("invalid Gemini SSE JSON: %v", err))
+	}
+
+	var chunks []StreamingChunk
+	if mv, ok := jsonString(val, "modelVersion"); ok && mv != "" {
+		chunks = append(chunks, ModelIDChunk{Model: mv})
+	}
+
+	var finishReason FinishReason
+	if cands, ok := jsonSlice(val, "candidates"); ok && len(cands) > 0 {
+		if cand, ok := cands[0].(map[string]any); ok {
+			if contentObj, ok := jsonMap(cand, "content"); ok {
+				if parts, ok := jsonSlice(contentObj, "parts"); ok {
+					for _, rawPart := range parts {
+						p, ok := rawPart.(map[string]any)
+						if !ok {
+							continue
+						}
+						sig, hasSig := jsonString(p, "thoughtSignature")
+						if sig == "" {
+							hasSig = false
+						}
+						if isThought, ok := jsonBool(p, "thought"); ok && isThought {
+							if t, ok := jsonString(p, "text"); ok && t != "" {
+								chunks = append(chunks, ThinkingDeltaChunk{Text: t})
+							}
+							if hasSig {
+								chunks = append(chunks, ThinkingSignatureChunk{Signature: sig})
+							}
+						} else if fc, ok := jsonMap(p, "functionCall"); ok {
+							name, _ := jsonString(fc, "name")
+							id, _ := jsonString(fc, "id")
+							if id == "" {
+								id = fmt.Sprintf("gemini:%s:%s", name, mintUUIDv7())
+							}
+							argsStr := "{}"
+							if argsVal, exists := fc["args"]; exists && argsVal != nil {
+								b, err := marshalJSONNoEscape(argsVal)
+								if err != nil {
+									return nil, NewParseError(fmt.Sprintf("serialize Gemini args: %v", err))
+								}
+								argsStr = string(b)
+							}
+							chunks = append(chunks, ToolUseStartChunk{ID: id, Name: name})
+							chunks = append(chunks, ToolUseDeltaChunk{PartialArgs: argsStr})
+							if hasSig {
+								chunks = append(chunks, ToolUseSignatureChunk{Signature: sig})
+							}
+							chunks = append(chunks, ToolUseStopChunk{})
+						} else if text, ok := jsonString(p, "text"); ok && text != "" {
+							chunks = append(chunks, TextDeltaChunk{Text: text})
+						}
+					}
+				}
+			}
+			if frStr, ok := jsonString(cand, "finishReason"); ok && frStr != "" {
+				finishReason = mapGeminiFinishReason(frStr, true)
+			}
+		}
+	}
+
+	var usage *TokenUsage
+	if uMap, ok := jsonMap(val, "usageMetadata"); ok {
+		u := parseGeminiUsage(uMap)
+		usage = &u
+	}
+
+	if finishReason != nil || usage != nil {
+		chunks = append(chunks, MessageDeltaChunk{
+			FinishReason: finishReason,
+			Usage:        usage,
+		})
+	}
+	return chunks, nil
+}
+
+func classifyGeminiError(
+	status int,
+	headers http.Header,
+	rawBody []byte,
+	model string,
+	maxRetryAfter time.Duration,
+) *LlmProviderError {
+	raw := string(rawBody)
+	if val, err := decodeJSONMap(rawBody); err == nil {
+		if errObj, ok := jsonMap(val, "error"); ok {
+			errStatus, _ := jsonString(errObj, "status")
+			msg, hasMsg := jsonString(errObj, "message")
+			if !hasMsg {
+				msg = raw
+			}
+			lower := strings.ToLower(msg)
+			if status == 400 &&
+				errStatus == "INVALID_ARGUMENT" &&
+				strings.Contains(lower, "input token count") &&
+				strings.Contains(lower, "exceeds the maximum number of tokens") {
+				return NewContextExceededError(model, nil, nil)
+			}
+			if code, ok := jsonUint64(errObj, "code"); ok {
+				return classifyGenericStatus(status, headers, fmt.Sprintf("%d: %s", code, msg), maxRetryAfter)
+			}
+			return classifyGenericStatus(status, headers, msg, maxRetryAfter)
+		}
+	}
+	return classifyGenericStatus(status, headers, raw, maxRetryAfter)
+}

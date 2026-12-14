@@ -1,0 +1,427 @@
+package llmclient
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"unicode/utf16"
+)
+
+const maxSafeJCSInt = 9_007_199_254_740_991
+
+// JcsCanonicalize serializes any JSON-compatible value according to RFC 8785 (JCS):
+// UTF-16 code-unit key order, ECMAScript Number::toString formatting, and unescaped non-HTML UTF-8.
+func JcsCanonicalize(value any) (string, error) {
+	var buf strings.Builder
+	if err := writeJCS(value, &buf); err != nil {
+		return "", err
+	}
+	return buf.String(), nil
+}
+
+func writeJCS(value any, out *strings.Builder) error {
+	switch v := value.(type) {
+	case nil:
+		out.WriteString("null")
+		return nil
+	case bool:
+		if v {
+			out.WriteString("true")
+		} else {
+			out.WriteString("false")
+		}
+		return nil
+	case int:
+		return writeJCSInt64(int64(v), out)
+	case int8:
+		return writeJCSInt64(int64(v), out)
+	case int16:
+		return writeJCSInt64(int64(v), out)
+	case int32:
+		return writeJCSInt64(int64(v), out)
+	case int64:
+		return writeJCSInt64(v, out)
+	case uint:
+		return writeJCSUint64(uint64(v), out)
+	case uint8:
+		return writeJCSUint64(uint64(v), out)
+	case uint16:
+		return writeJCSUint64(uint64(v), out)
+	case uint32:
+		return writeJCSUint64(uint64(v), out)
+	case uint64:
+		return writeJCSUint64(v, out)
+	case float32:
+		return writeJCSFloat64(float64(v), out)
+	case float64:
+		return writeJCSFloat64(v, out)
+	case json.Number:
+		s := v.String()
+		if !strings.ContainsAny(s, ".eE") {
+			if i, err := strconv.ParseInt(s, 10, 64); err == nil && i >= -maxSafeJCSInt && i <= maxSafeJCSInt {
+				out.WriteString(strconv.FormatInt(i, 10))
+				return nil
+			}
+			if u, err := strconv.ParseUint(s, 10, 64); err == nil && u <= maxSafeJCSInt {
+				out.WriteString(strconv.FormatUint(u, 10))
+				return nil
+			}
+		}
+		f, err := v.Float64()
+		if err != nil {
+			return NewInternalError(fmt.Sprintf("invalid JSON number %q: %v", s, err))
+		}
+		return writeJCSFloat64(f, out)
+	case string:
+		writeJCSString(v, out)
+		return nil
+	case []any:
+		out.WriteByte('[')
+		for i, item := range v {
+			if i > 0 {
+				out.WriteByte(',')
+			}
+			if err := writeJCS(item, out); err != nil {
+				return err
+			}
+		}
+		out.WriteByte(']')
+		return nil
+	case map[string]any:
+		keys := make([]string, 0, len(v))
+		for k := range v {
+			keys = append(keys, k)
+		}
+		slices.SortFunc(keys, compareUTF16)
+		out.WriteByte('{')
+		for i, k := range keys {
+			if i > 0 {
+				out.WriteByte(',')
+			}
+			writeJCSString(k, out)
+			out.WriteByte(':')
+			if err := writeJCS(v[k], out); err != nil {
+				return err
+			}
+		}
+		out.WriteByte('}')
+		return nil
+	default:
+		// Marshal arbitrary structs/slices via encoding/json then canonicalize decoded value.
+		raw, err := json.Marshal(v)
+		if err != nil {
+			return NewInternalError(fmt.Sprintf("JCS marshal failed: %v", err))
+		}
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		var generic any
+		if err := dec.Decode(&generic); err != nil {
+			return NewInternalError(fmt.Sprintf("JCS decode failed: %v", err))
+		}
+		return writeJCS(generic, out)
+	}
+}
+
+func writeJCSInt64(i int64, out *strings.Builder) error {
+	if i >= -maxSafeJCSInt && i <= maxSafeJCSInt {
+		out.WriteString(strconv.FormatInt(i, 10))
+		return nil
+	}
+	return writeJCSFloat64(float64(i), out)
+}
+
+func writeJCSUint64(u uint64, out *strings.Builder) error {
+	if u <= maxSafeJCSInt {
+		out.WriteString(strconv.FormatUint(u, 10))
+		return nil
+	}
+	return writeJCSFloat64(float64(u), out)
+}
+
+// writeJCSFloat64 implements RFC 8785 §3.2.2.3 (ECMAScript Number::toString).
+func writeJCSFloat64(val float64, out *strings.Builder) error {
+	if math.IsNaN(val) || math.IsInf(val, 0) {
+		return NewInternalError("non-finite floating point number not allowed in JCS")
+	}
+	if val == 0 {
+		out.WriteByte('0')
+		return nil
+	}
+	if val < 0 {
+		out.WriteByte('-')
+		val = -val
+	}
+	// Shortest round-trip scientific representation via Ryū/Grisu in Go stdlib.
+	s := strconv.FormatFloat(val, 'e', -1, 64)
+	mant, expStr, ok := strings.Cut(s, "e")
+	if !ok {
+		out.WriteString(s)
+		return nil
+	}
+	exp, err := strconv.Atoi(expStr)
+	if err != nil {
+		return NewInternalError(fmt.Sprintf("parse exponent %q: %v", expStr, err))
+	}
+	digits := strings.ReplaceAll(mant, ".", "")
+
+	if exp >= -6 && exp < 21 {
+		if exp >= 0 {
+			intLen := exp + 1
+			if intLen >= len(digits) {
+				out.WriteString(digits)
+				for i := 0; i < intLen-len(digits); i++ {
+					out.WriteByte('0')
+				}
+			} else {
+				out.WriteString(digits[:intLen])
+				out.WriteByte('.')
+				out.WriteString(digits[intLen:])
+			}
+		} else {
+			out.WriteString("0.")
+			for i := 0; i < -exp-1; i++ {
+				out.WriteByte('0')
+			}
+			out.WriteString(digits)
+		}
+		return nil
+	}
+
+	if len(digits) == 1 {
+		out.WriteString(digits)
+	} else {
+		out.WriteByte(digits[0])
+		out.WriteByte('.')
+		out.WriteString(digits[1:])
+	}
+	if exp >= 0 {
+		out.WriteString("e+")
+		out.WriteString(strconv.Itoa(exp))
+	} else {
+		out.WriteByte('e')
+		out.WriteString(strconv.Itoa(exp))
+	}
+	return nil
+}
+
+// writeJCSString serializes a JSON string per RFC 8785 §3.2.2.2 without HTML escaping.
+func writeJCSString(s string, out *strings.Builder) {
+	out.WriteByte('"')
+	for _, r := range s {
+		switch r {
+		case '"':
+			out.WriteString(`\"`)
+		case '\\':
+			out.WriteString(`\\`)
+		case '\b':
+			out.WriteString(`\b`)
+		case '\f':
+			out.WriteString(`\f`)
+		case '\n':
+			out.WriteString(`\n`)
+		case '\r':
+			out.WriteString(`\r`)
+		case '\t':
+			out.WriteString(`\t`)
+		default:
+			if r >= 0 && r < 0x20 {
+				fmt.Fprintf(out, `\u%04x`, r)
+			} else {
+				out.WriteRune(r)
+			}
+		}
+	}
+	out.WriteByte('"')
+}
+
+// compareUTF16 compares two strings lexicographically by UTF-16 code units (RFC 8785 §3.2.3).
+func compareUTF16(a, b string) int {
+	ua := utf16.Encode([]rune(a))
+	ub := utf16.Encode([]rune(b))
+	n := min(len(ua), len(ub))
+	for i := 0; i < n; i++ {
+		if ua[i] < ub[i] {
+			return -1
+		}
+		if ua[i] > ub[i] {
+			return 1
+		}
+	}
+	if len(ua) < len(ub) {
+		return -1
+	}
+	if len(ua) > len(ub) {
+		return 1
+	}
+	return 0
+}
+
+// RequestDigest computes the deterministic cross-language RFC 8785 (JCS) SHA-256 request digest.
+func RequestDigest(req LlmRequest) (string, error) {
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return "", NewInternalError(fmt.Sprintf("serialize request failed: %v", err))
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var val any
+	if err := dec.Decode(&val); err != nil {
+		return "", NewInternalError(fmt.Sprintf("decode request failed: %v", err))
+	}
+	canonical, err := JcsCanonicalize(val)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(canonical))
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// CassetteEntry records one request digest and its corresponding LlmResponse.
+type CassetteEntry struct {
+	RequestDigest string      `json:"request_digest"`
+	Response      LlmResponse `json:"response"`
+}
+
+// LlmCassette is the cross-language VCR cassette format (spec §6.4).
+type LlmCassette struct {
+	Scenario     string          `json:"scenario"`
+	Capabilities CapabilitySet   `json:"capabilities"`
+	Entries      []CassetteEntry `json:"entries"`
+}
+
+// RecordingProvider wraps an LlmProvider and records successful Dispatch responses.
+type RecordingProvider struct {
+	inner   LlmProvider
+	mu      sync.Mutex
+	entries []CassetteEntry
+}
+
+func NewRecordingProvider(inner LlmProvider) *RecordingProvider {
+	return &RecordingProvider{
+		inner:   inner,
+		entries: []CassetteEntry{},
+	}
+}
+
+func (p *RecordingProvider) IntoCassette(scenario string) LlmCassette {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	copied := make([]CassetteEntry, len(p.entries))
+	copy(copied, p.entries)
+	return LlmCassette{
+		Scenario:     scenario,
+		Capabilities: p.inner.Capabilities(),
+		Entries:      copied,
+	}
+}
+
+func (p *RecordingProvider) Name() string                { return p.inner.Name() }
+func (p *RecordingProvider) Kind() ProviderKind          { return p.inner.Kind() }
+func (p *RecordingProvider) AuthMode() ProviderAuthMode  { return p.inner.AuthMode() }
+func (p *RecordingProvider) Capabilities() CapabilitySet { return p.inner.Capabilities() }
+func (p *RecordingProvider) CapabilitiesFor(model string) CapabilitySet {
+	return p.inner.CapabilitiesFor(model)
+}
+func (p *RecordingProvider) MinOutputTokens() uint32 { return p.inner.MinOutputTokens() }
+
+func (p *RecordingProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
+	digest, err := RequestDigest(req)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := p.inner.Dispatch(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	p.mu.Lock()
+	p.entries = append(p.entries, CassetteEntry{
+		RequestDigest: digest,
+		Response:      *resp,
+	})
+	p.mu.Unlock()
+	return resp, nil
+}
+
+func (p *RecordingProvider) DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error) {
+	return p.inner.DispatchStream(ctx, req)
+}
+
+func (p *RecordingProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
+	return p.inner.ListModels(ctx)
+}
+
+func (p *RecordingProvider) Close() error {
+	return p.inner.Close()
+}
+
+// ReplayProvider replays recorded LlmCassette entries in per-digest FIFO order.
+type ReplayProvider struct {
+	kind         ProviderKind
+	capabilities CapabilitySet
+	mu           sync.Mutex
+	queues       map[string][]LlmResponse
+}
+
+func NewReplayProvider(kind ProviderKind, cassette LlmCassette) *ReplayProvider {
+	queues := make(map[string][]LlmResponse)
+	for _, entry := range cassette.Entries {
+		queues[entry.RequestDigest] = append(queues[entry.RequestDigest], entry.Response)
+	}
+	return &ReplayProvider{
+		kind:         kind,
+		capabilities: cassette.Capabilities.Clone(),
+		queues:       queues,
+	}
+}
+
+func (p *ReplayProvider) Name() string                           { return "cassette-replay" }
+func (p *ReplayProvider) Kind() ProviderKind                     { return p.kind }
+func (p *ReplayProvider) AuthMode() ProviderAuthMode             { return AuthModeUnspecified }
+func (p *ReplayProvider) Capabilities() CapabilitySet            { return p.capabilities.Clone() }
+func (p *ReplayProvider) CapabilitiesFor(_ string) CapabilitySet { return p.capabilities.Clone() }
+func (p *ReplayProvider) MinOutputTokens() uint32                { return 1 }
+
+func (p *ReplayProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, NewCancelledError()
+	}
+	digest, err := RequestDigest(req)
+	if err != nil {
+		return nil, err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	q := p.queues[digest]
+	if len(q) > 0 {
+		resp := q[0]
+		p.queues[digest] = q[1:]
+		return &resp, nil
+	}
+	return nil, NewInternalError(fmt.Sprintf("cassette miss for request digest %s", digest))
+}
+
+func (p *ReplayProvider) DispatchStream(ctx context.Context, _ LlmRequest) (*ChunkStream, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, NewCancelledError()
+	}
+	return nil, NewCapabilityUnsupportedError(CapabilityStreaming)
+}
+
+func (p *ReplayProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, NewCancelledError()
+	}
+	return []ModelInfo{}, nil
+}
+
+func (p *ReplayProvider) Close() error {
+	return nil
+}

@@ -1,0 +1,630 @@
+import {
+  EXPOSE_CREDENTIAL,
+  type ProviderAuthMode,
+  type ProviderCredential,
+} from "../credential.js";
+import { classifyGenericStatus, HttpEgress } from "../egress.js";
+import { LlmClientError } from "../error.js";
+import { assertNever } from "../exhaustive.js";
+import type { ProviderKind, ProviderProfile } from "../profile.js";
+import {
+  preflightCheck,
+  resolveClientOptions,
+  type ChunkStream,
+  type ClientOptions,
+  type LlmProvider,
+} from "../provider.js";
+import type { SseEvent } from "../sse.js";
+import {
+  isPlainObject,
+  type ContentBlock,
+  type FinishReason,
+  type JsonObject,
+  type LlmRequest,
+  type LlmResponse,
+  type ModelInfo,
+  type ProviderCapability,
+  type SafetyCategory,
+  type StreamingChunk,
+  type TokenUsage,
+} from "../types.js";
+import {
+  asNonEmptyString,
+  asNonNegInt,
+  asRecord,
+  asString,
+  decodeUtf8Lossy,
+  extractSingleSystemText,
+} from "./shared.js";
+
+export const ANTHROPIC_DEFAULT_BASE_URL = "https://api.anthropic.com";
+export const ANTHROPIC_VERSION = "2023-06-01";
+export const ANTHROPIC_OAUTH_BETA = "oauth-2025-04-20";
+
+const DEFAULT_ANTHROPIC_CAPABILITIES: readonly ProviderCapability[] = [
+  "basic_completion",
+  "streaming",
+  "tool_use",
+  "structured_outputs",
+  "multi_turn_reasoning",
+  "prompt_caching",
+];
+
+export class AnthropicProvider implements LlmProvider {
+  readonly #profile: ProviderProfile;
+  readonly #credential: ProviderCredential;
+  readonly #authMode: ProviderAuthMode;
+  readonly #egress: HttpEgress;
+  readonly #capabilities: ReadonlySet<ProviderCapability>;
+
+  constructor(
+    profile: ProviderProfile,
+    credential: ProviderCredential | null | undefined,
+    options: ClientOptions = {},
+  ) {
+    if (profile.kind !== "anthropic") {
+      throw LlmClientError.configuration("AnthropicProvider requires ProviderKind 'anthropic'");
+    }
+    if (credential === null || credential === undefined) {
+      throw LlmClientError.configuration("anthropic provider requires a credential");
+    }
+    const authMode = credential.authMode();
+    const exposed = credential[EXPOSE_CREDENTIAL]();
+    switch (exposed.kind) {
+      case "api_key":
+      case "oauth_bearer":
+        break;
+      case "gcp_adc":
+        throw LlmClientError.configuration(
+          `anthropic provider rejects credential auth mode '${authMode}'`,
+        );
+      default:
+        assertNever(exposed, "unhandled ExposedCredential");
+    }
+
+    const resolved = resolveClientOptions(options);
+    this.#profile = profile;
+    this.#credential = credential;
+    this.#authMode = authMode;
+    this.#capabilities =
+      resolved.capabilitiesOverride !== undefined
+        ? new Set(resolved.capabilitiesOverride)
+        : new Set(DEFAULT_ANTHROPIC_CAPABILITIES);
+    this.#egress = new HttpEgress(resolved);
+  }
+
+  name(): string {
+    return this.#profile.id;
+  }
+
+  kind(): ProviderKind {
+    return "anthropic";
+  }
+
+  authMode(): ProviderAuthMode {
+    return this.#authMode;
+  }
+
+  capabilities(): ReadonlySet<ProviderCapability> {
+    return new Set(this.#capabilities);
+  }
+
+  capabilitiesFor(_model: string): ReadonlySet<ProviderCapability> {
+    return this.capabilities();
+  }
+
+  minOutputTokens(): number {
+    return 1;
+  }
+
+  async dispatch(request: LlmRequest, signal?: AbortSignal): Promise<LlmResponse> {
+    preflightCheck(this, request, false, signal);
+    const body = JSON.stringify(buildAnthropicBody(request, false));
+    const url = this.#endpointUrl();
+
+    const resp = await this.#egress.sendUnaryWithRetry(signal, () => ({
+      url,
+      method: "POST",
+      headers: this.#buildHeaders(false),
+      body,
+    }));
+
+    if (resp.status < 200 || resp.status >= 300) {
+      throw classifyAnthropicError(
+        resp.status,
+        resp.headers,
+        resp.body,
+        request.model,
+        this.#egress.options.maxRetryAfterMs,
+      );
+    }
+
+    let val: unknown;
+    try {
+      val = JSON.parse(decodeUtf8Lossy(resp.body));
+    } catch (err) {
+      throw LlmClientError.parse(
+        `invalid Anthropic JSON: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    return parseAnthropicBody(val, request.model);
+  }
+
+  async dispatchStream(request: LlmRequest, signal?: AbortSignal): Promise<ChunkStream> {
+    preflightCheck(this, request, true, signal);
+    const body = JSON.stringify(buildAnthropicBody(request, true));
+    const url = this.#endpointUrl();
+
+    const handle = await this.#egress.sendStreamWithRetry(signal, () => ({
+      url,
+      method: "POST",
+      headers: this.#buildHeaders(true),
+      body,
+    }));
+
+    const status = handle.response.status;
+    if (status < 200 || status >= 300) {
+      const rawBody = await this.#egress.readErrorBody(handle, signal);
+      throw classifyAnthropicError(
+        status,
+        handle.response.headers,
+        rawBody,
+        request.model,
+        this.#egress.options.maxRetryAfterMs,
+      );
+    }
+
+    const initial: StreamingChunk[] = [{ kind: "model_id", model: request.model }];
+    const translator = new AnthropicStreamTranslator();
+    return this.#egress.createSseStream(handle, initial, signal, (ev) => translator.translate(ev));
+  }
+
+  async listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]> {
+    if (signal?.aborted) {
+      throw LlmClientError.cancelled();
+    }
+    return [];
+  }
+
+  #endpointUrl(): string {
+    const base = this.#profile.baseUrl ?? ANTHROPIC_DEFAULT_BASE_URL;
+    return `${base}/v1/messages`;
+  }
+
+  #buildHeaders(stream: boolean): Record<string, string> {
+    const headers: Record<string, string> = {
+      "content-type": "application/json",
+      "anthropic-version": ANTHROPIC_VERSION,
+    };
+    const exposed = this.#credential[EXPOSE_CREDENTIAL]();
+    switch (exposed.kind) {
+      case "api_key":
+        headers["x-api-key"] = exposed.key;
+        break;
+      case "oauth_bearer":
+        headers["authorization"] = `Bearer ${exposed.token}`;
+        headers["anthropic-beta"] = ANTHROPIC_OAUTH_BETA;
+        break;
+      case "gcp_adc":
+        throw LlmClientError.configuration("anthropic provider rejects gcp_adc credential");
+      default:
+        assertNever(exposed, "unhandled ExposedCredential");
+    }
+    if (stream) {
+      headers["accept"] = "text/event-stream";
+    }
+    return headers;
+  }
+}
+
+function buildAnthropicBody(request: LlmRequest, stream: boolean): Record<string, unknown> {
+  const systemText = extractSingleSystemText(request.messages);
+  const nonSystem = request.messages.filter((m) => m.role !== "system");
+  const lastMsg = nonSystem[nonSystem.length - 1];
+  if (lastMsg === undefined || lastMsg.role !== "user") {
+    throw LlmClientError.internal("Anthropic conversation must end on a user turn");
+  }
+
+  const messages: unknown[] = [];
+  for (const msg of nonSystem) {
+    let role: "user" | "assistant";
+    switch (msg.role) {
+      case "user":
+        role = "user";
+        break;
+      case "assistant":
+        role = "assistant";
+        break;
+      case "system":
+        throw LlmClientError.internal("unexpected system message in non-system slice");
+      default:
+        assertNever(msg.role, "unhandled Role");
+    }
+
+    const blocks: unknown[] = [];
+    for (const block of msg.content) {
+      switch (block.kind) {
+        case "text":
+          blocks.push({ type: "text", text: block.text });
+          break;
+        case "tool_use":
+          blocks.push({
+            type: "tool_use",
+            id: block.id,
+            name: block.name,
+            input: block.input,
+          });
+          break;
+        case "tool_result":
+          blocks.push({
+            type: "tool_result",
+            tool_use_id: block.tool_use_id,
+            content: block.output,
+            is_error: block.is_error,
+          });
+          break;
+        case "thinking": {
+          if (block.signature === undefined || block.signature.length === 0) {
+            throw LlmClientError.configuration(
+              "replayed Anthropic thinking block requires a non-empty signature",
+            );
+          }
+          blocks.push({
+            type: "thinking",
+            thinking: block.text,
+            signature: block.signature,
+          });
+          break;
+        }
+        case "redacted_thinking":
+          blocks.push({
+            type: "redacted_thinking",
+            data: block.data,
+          });
+          break;
+        default:
+          assertNever(block, "unhandled ContentBlock");
+      }
+    }
+    messages.push({ role, content: blocks });
+  }
+
+  const body: Record<string, unknown> = {
+    model: request.model,
+    max_tokens: request.max_tokens,
+    messages,
+  };
+  if (systemText !== undefined) {
+    body["system"] = systemText;
+  }
+  if (stream) {
+    body["stream"] = true;
+  }
+  if (request.tools.length > 0) {
+    body["tools"] = request.tools.map((t) => ({
+      name: t.name,
+      description: t.description,
+      input_schema: t.input_schema,
+    }));
+  }
+  if (request.tool_choice !== undefined) {
+    const tc = request.tool_choice;
+    switch (tc.kind) {
+      case "auto":
+        body["tool_choice"] = { type: "auto" };
+        break;
+      case "none":
+        body["tool_choice"] = { type: "none" };
+        break;
+      case "required":
+        body["tool_choice"] = { type: "any" };
+        break;
+      case "tool":
+        body["tool_choice"] = { type: "tool", name: tc.name };
+        break;
+      default:
+        assertNever(tc, "unhandled ToolChoice");
+    }
+  }
+  switch (request.response_format.kind) {
+    case "auto":
+      break;
+    case "json_schema":
+      body["output_config"] = {
+        format: { type: "json_schema", schema: request.response_format.schema },
+      };
+      break;
+    default:
+      assertNever(request.response_format, "unhandled ResponseFormat");
+  }
+  if (request.sampling.temperature !== undefined) {
+    body["temperature"] = request.sampling.temperature;
+  }
+  if (request.sampling.top_p !== undefined) {
+    body["top_p"] = request.sampling.top_p;
+  }
+  if (request.sampling.top_k !== undefined) {
+    body["top_k"] = request.sampling.top_k;
+  }
+
+  return body;
+}
+
+function parseAnthropicUsage(usageVal: unknown): TokenUsage {
+  const u = asRecord(usageVal);
+  if (u === undefined) {
+    return { input_tokens: 0, output_tokens: 0, cached_tokens: 0 };
+  }
+  const baseIn = asNonNegInt(u["input_tokens"]) ?? 0;
+  const cacheCreate = asNonNegInt(u["cache_creation_input_tokens"]) ?? 0;
+  const cacheRead = asNonNegInt(u["cache_read_input_tokens"]) ?? 0;
+  const outputTokens = asNonNegInt(u["output_tokens"]) ?? 0;
+  return {
+    input_tokens: baseIn + cacheCreate + cacheRead,
+    output_tokens: outputTokens,
+    cached_tokens: cacheRead,
+  };
+}
+
+function mapAnthropicStopReason(
+  stopReason: string | undefined,
+  stopDetails: unknown,
+): FinishReason {
+  switch (stopReason) {
+    case undefined:
+    case "end_turn":
+      return { kind: "end_turn" };
+    case "max_tokens":
+      return { kind: "max_tokens" };
+    case "stop_sequence":
+      return { kind: "stop_sequence" };
+    case "tool_use":
+      return { kind: "tool_use" };
+    case "refusal": {
+      const rawCat = asString(asRecord(stopDetails)?.["category"]);
+      let category: SafetyCategory;
+      switch (rawCat) {
+        case "cyber":
+          category = { kind: "cyber" };
+          break;
+        case "bio":
+          category = { kind: "bio" };
+          break;
+        case "frontier_llm":
+          category = { kind: "frontier_llm" };
+          break;
+        case "general_harms":
+          category = { kind: "general_harms" };
+          break;
+        default:
+          category = { kind: "safety" };
+          break;
+      }
+      return { kind: "filtered", reason: category };
+    }
+    default:
+      return { kind: "filtered", reason: { kind: "other", reason: stopReason } };
+  }
+}
+
+function parseAnthropicBody(val: unknown, fallbackModel: string): LlmResponse {
+  const root = asRecord(val);
+  if (root === undefined) {
+    throw LlmClientError.parse("Anthropic response body must be a JSON object");
+  }
+
+  const content: ContentBlock[] = [];
+  const blocks = root["content"];
+  if (Array.isArray(blocks)) {
+    for (const rawBlock of blocks) {
+      const b = asRecord(rawBlock);
+      if (b === undefined) {
+        continue;
+      }
+      const bType = asString(b["type"]);
+      if (bType === "text") {
+        const t = asNonEmptyString(b["text"]);
+        if (t !== undefined) {
+          content.push({ kind: "text", text: t });
+        }
+      } else if (bType === "thinking") {
+        const text = asString(b["thinking"]) ?? "";
+        const signature = asNonEmptyString(b["signature"]);
+        content.push({
+          kind: "thinking",
+          text,
+          ...(signature !== undefined ? { signature } : {}),
+        });
+      } else if (bType === "redacted_thinking") {
+        const data = asString(b["data"]);
+        if (data !== undefined) {
+          content.push({ kind: "redacted_thinking", data });
+        }
+      } else if (bType === "tool_use") {
+        const id = asString(b["id"]) ?? "";
+        const name = asString(b["name"]) ?? "";
+        const rawInput = b["input"];
+        let input: JsonObject;
+        if (rawInput === undefined || rawInput === null) {
+          input = {};
+        } else if (isPlainObject(rawInput)) {
+          input = rawInput as JsonObject;
+        } else {
+          throw LlmClientError.parse("Anthropic tool_use.input must be a JSON object");
+        }
+        content.push({ kind: "tool_use", id, name, input });
+      }
+    }
+  }
+
+  const finishReason = mapAnthropicStopReason(
+    asString(root["stop_reason"]),
+    root["stop_details"],
+  );
+  const modelId = asNonEmptyString(root["model"]) ?? fallbackModel;
+
+  return {
+    content,
+    finish_reason: finishReason,
+    usage: parseAnthropicUsage(root["usage"]),
+    model_id: modelId,
+  };
+}
+
+class AnthropicStreamTranslator {
+  #baseUsage: TokenUsage = { input_tokens: 0, output_tokens: 0, cached_tokens: 0 };
+  #blockKinds = new Map<number, string>();
+
+  translate(ev: SseEvent): StreamingChunk[] {
+    const data = ev.data.trim();
+    if (data.length === 0) {
+      return [];
+    }
+    let val: unknown;
+    try {
+      val = JSON.parse(data);
+    } catch (err) {
+      throw LlmClientError.parse(
+        `invalid Anthropic SSE JSON: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    const root = asRecord(val);
+    if (root === undefined) {
+      return [];
+    }
+
+    const ty = asString(root["type"]) ?? ev.event ?? "";
+    const chunks: StreamingChunk[] = [];
+
+    switch (ty) {
+      case "message_start": {
+        const msg = asRecord(root["message"]);
+        if (msg !== undefined) {
+          const m = asNonEmptyString(msg["model"]);
+          if (m !== undefined) {
+            chunks.push({ kind: "model_id", model: m });
+          }
+          this.#baseUsage = parseAnthropicUsage(msg["usage"]);
+        }
+        break;
+      }
+      case "content_block_start": {
+        const idx = asNonNegInt(root["index"]) ?? 0;
+        const cb = asRecord(root["content_block"]);
+        if (cb !== undefined) {
+          const kind = asString(cb["type"]) ?? "";
+          this.#blockKinds.set(idx, kind);
+          if (kind === "tool_use") {
+            const id = asString(cb["id"]) ?? "";
+            const name = asString(cb["name"]) ?? "";
+            chunks.push({ kind: "tool_use_start", id, name });
+          } else if (kind === "redacted_thinking") {
+            const d = asString(cb["data"]);
+            if (d !== undefined) {
+              chunks.push({ kind: "redacted_thinking", data: d });
+            }
+          }
+        }
+        break;
+      }
+      case "content_block_delta": {
+        const delta = asRecord(root["delta"]);
+        if (delta !== undefined) {
+          const dType = asString(delta["type"]);
+          if (dType === "text_delta") {
+            const t = asNonEmptyString(delta["text"]);
+            if (t !== undefined) {
+              chunks.push({ kind: "text_delta", text: t });
+            }
+          } else if (dType === "thinking_delta") {
+            const t = asNonEmptyString(delta["thinking"]);
+            if (t !== undefined) {
+              chunks.push({ kind: "thinking_delta", text: t });
+            }
+          } else if (dType === "signature_delta") {
+            const s = asNonEmptyString(delta["signature"]);
+            if (s !== undefined) {
+              chunks.push({ kind: "thinking_signature", signature: s });
+            }
+          } else if (dType === "input_json_delta") {
+            const p = asNonEmptyString(delta["partial_json"]);
+            if (p !== undefined) {
+              chunks.push({ kind: "tool_use_delta", partial_args: p });
+            }
+          }
+        }
+        break;
+      }
+      case "content_block_stop": {
+        const idx = asNonNegInt(root["index"]) ?? 0;
+        const kind = this.#blockKinds.get(idx);
+        this.#blockKinds.delete(idx);
+        if (kind === "tool_use") {
+          chunks.push({ kind: "tool_use_stop" });
+        }
+        break;
+      }
+      case "message_delta": {
+        const delta = asRecord(root["delta"]);
+        const stopReason = asString(delta?.["stop_reason"]);
+        const stopDetails = delta?.["stop_details"];
+        const finishReason =
+          stopReason !== undefined ? mapAnthropicStopReason(stopReason, stopDetails) : undefined;
+        let usage: TokenUsage | undefined;
+        const rawUsage = asRecord(root["usage"]);
+        if (rawUsage !== undefined) {
+          const out = asNonNegInt(rawUsage["output_tokens"]);
+          usage = {
+            input_tokens: this.#baseUsage.input_tokens,
+            output_tokens: out !== undefined ? out : this.#baseUsage.output_tokens,
+            cached_tokens: this.#baseUsage.cached_tokens,
+          };
+        }
+        chunks.push({
+          kind: "message_delta",
+          ...(finishReason !== undefined ? { finish_reason: finishReason } : {}),
+          ...(usage !== undefined ? { usage } : {}),
+        });
+        break;
+      }
+      default:
+        break;
+    }
+
+    return chunks;
+  }
+}
+
+function classifyAnthropicError(
+  status: number,
+  headers: Headers,
+  rawBody: Uint8Array,
+  model: string,
+  maxRetryAfterMs: number,
+): LlmClientError {
+  const raw = decodeUtf8Lossy(rawBody);
+  let val: unknown;
+  try {
+    val = JSON.parse(raw);
+  } catch {
+    val = undefined;
+  }
+  const err = asRecord(asRecord(val)?.["error"]);
+  if (err !== undefined) {
+    const ty = asString(err["type"]) ?? "";
+    const msg = asString(err["message"]) ?? raw;
+    const lower = msg.toLowerCase();
+    if (
+      status === 400 &&
+      ty === "invalid_request_error" &&
+      (lower.startsWith("prompt is too long") ||
+        lower.startsWith("input is too long") ||
+        lower.startsWith("input length and `max_tokens` exceed context limit"))
+    ) {
+      return LlmClientError.contextExceeded(model);
+    }
+    const formatted = ty.length === 0 ? msg : `${ty}: ${msg}`;
+    return classifyGenericStatus(status, headers, formatted, maxRetryAfterMs);
+  }
+  return classifyGenericStatus(status, headers, raw, maxRetryAfterMs);
+}

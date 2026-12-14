@@ -1,0 +1,204 @@
+from __future__ import annotations
+
+import asyncio
+from abc import ABC, abstractmethod
+from collections.abc import AsyncIterator, Mapping
+from dataclasses import dataclass
+from typing import Any, Self, assert_never
+
+from descoped_llm_client.error import LlmProviderError
+from descoped_llm_client.schema import DialectViolationError, validate_dialect
+from descoped_llm_client.types import (
+    LlmRequest,
+    LlmResponse,
+    ModelInfo,
+    ProviderAuthMode,
+    ProviderCapability,
+    ProviderKind,
+    ResponseFormatJsonSchema,
+    StreamingChunk,
+)
+
+DEFAULT_CONNECT_TIMEOUT: float = 30.0
+DEFAULT_UNARY_DEADLINE: float = 120.0
+DEFAULT_AWAITING_RESPONSE: float = 600.0
+DEFAULT_STREAM_IDLE: float = 600.0
+DEFAULT_RETRY_BACKOFF_BASE: float = 0.5
+DEFAULT_RETRY_BACKOFF_CEILING: float = 8.0
+DEFAULT_MAX_RETRY_AFTER: float = 60.0
+MAX_RATE_LIMIT_RETRIES: int = 6
+
+
+class CancellationToken:
+    """Cooperative cancellation token backed by asyncio.Event."""
+
+    __slots__ = ("_cancelled", "_event")
+
+    def __init__(self) -> None:
+        self._cancelled: bool = False
+        self._event: asyncio.Event | None = None
+
+    def _get_event(self) -> asyncio.Event:
+        if self._event is None:
+            self._event = asyncio.Event()
+            if self._cancelled:
+                self._event.set()
+        return self._event
+
+    def cancel(self) -> None:
+        self._cancelled = True
+        if self._event is not None:
+            self._event.set()
+
+    @property
+    def is_cancelled(self) -> bool:
+        return self._cancelled
+
+    async def wait(self) -> None:
+        if self._cancelled:
+            return
+        await self._get_event().wait()
+
+
+@dataclass(frozen=True, slots=True)
+class ClientOptions:
+    connect_timeout: float = DEFAULT_CONNECT_TIMEOUT
+    unary_deadline: float = DEFAULT_UNARY_DEADLINE
+    awaiting_response: float = DEFAULT_AWAITING_RESPONSE
+    stream_idle: float = DEFAULT_STREAM_IDLE
+    retry_backoff_base: float = DEFAULT_RETRY_BACKOFF_BASE
+    retry_backoff_ceiling: float = DEFAULT_RETRY_BACKOFF_CEILING
+    max_retry_after: float = DEFAULT_MAX_RETRY_AFTER
+    max_rate_limit_retries: int = MAX_RATE_LIMIT_RETRIES
+    capabilities_override: frozenset[ProviderCapability] | None = None
+    openrouter_referer: str | None = None
+    openrouter_title: str | None = None
+    openrouter_provider_preferences: dict[str, Any] | None = None
+
+
+def coerce_request(request: LlmRequest | Mapping[str, Any]) -> LlmRequest:
+    if isinstance(request, LlmRequest):
+        return request
+    return LlmRequest.from_dict(request)
+
+
+class LlmProvider(ABC):
+    """Abstract base class for all LLM wire adapters and cassette wrappers."""
+
+    @abstractmethod
+    def name(self) -> str:
+        """Profile/provider identifier for tracing."""
+
+    @abstractmethod
+    def kind(self) -> ProviderKind:
+        """Wire protocol adapter kind."""
+
+    @abstractmethod
+    def auth_mode(self) -> ProviderAuthMode:
+        """Secret-free auth mode projection safe for health/status output."""
+
+    @abstractmethod
+    def capabilities(self) -> frozenset[ProviderCapability]:
+        """Advertised provider capabilities."""
+
+    def capabilities_for(self, model: str) -> frozenset[ProviderCapability]:
+        del model
+        return self.capabilities()
+
+    def min_output_tokens(self) -> int:
+        return 1
+
+    @abstractmethod
+    async def dispatch(
+        self,
+        request: LlmRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> LlmResponse:
+        """Execute a unary completion request."""
+
+    async def dispatch_stream(
+        self,
+        request: LlmRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> AsyncIterator[StreamingChunk]:
+        del request, cancel
+        raise LlmProviderError.capability_unsupported(ProviderCapability.STREAMING)
+
+    @abstractmethod
+    async def list_models(
+        self,
+        cancel: CancellationToken | None = None,
+    ) -> list[ModelInfo]:
+        """List models advertised by the provider."""
+
+    async def aclose(self) -> None:  # noqa: B027
+        """Release underlying HTTP resources."""
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:
+        await self.aclose()
+
+
+def preflight_check(
+    provider: LlmProvider,
+    request: LlmRequest,
+    streaming: bool,
+    cancel: CancellationToken | None = None,
+) -> None:
+    """Normative pre-flight guards executed before any outbound HTTP call (spec/v0.1.md §2.5)."""
+    if cancel is not None and cancel.is_cancelled:
+        raise LlmProviderError.cancelled()
+
+    if not request.model.strip():
+        raise LlmProviderError.configuration("request.model must not be empty")
+
+    min_out = provider.min_output_tokens()
+    if request.max_tokens < min_out:
+        raise LlmProviderError.configuration(
+            f"request.max_tokens ({request.max_tokens}) is below min_output_tokens "
+            f"({min_out}) for provider '{provider.name()}'"
+        )
+
+    seen_tools: set[str] = set()
+    for tool in request.tools:
+        if not tool.name.strip():
+            raise LlmProviderError.configuration("tool name must not be empty")
+        if tool.name in seen_tools:
+            raise LlmProviderError.configuration(f"duplicate tool name '{tool.name}'")
+        seen_tools.add(tool.name)
+
+    caps = provider.capabilities_for(request.model)
+    if request.tools and ProviderCapability.TOOL_USE not in caps:
+        raise LlmProviderError.capability_unsupported(ProviderCapability.TOOL_USE)
+
+    if (
+        isinstance(request.response_format, ResponseFormatJsonSchema)
+        and ProviderCapability.STRUCTURED_OUTPUTS not in caps
+    ):
+        raise LlmProviderError.capability_unsupported(ProviderCapability.STRUCTURED_OUTPUTS)
+
+    if streaming and ProviderCapability.STREAMING not in caps:
+        raise LlmProviderError.capability_unsupported(ProviderCapability.STREAMING)
+
+    if isinstance(request.response_format, ResponseFormatJsonSchema):
+        try:
+            validate_dialect(request.response_format.schema)
+        except DialectViolationError as exc:
+            v = exc.violation
+            raise LlmProviderError.configuration(
+                f"response_format schema violation at '{v.path}': {v.reason}"
+            ) from exc
+
+    kind = provider.kind()
+    match kind:
+        case ProviderKind.OPENAI | ProviderKind.OPENAI_COMPATIBLE | ProviderKind.OPENROUTER:
+            if request.sampling.top_k is not None:
+                raise LlmProviderError.configuration(
+                    "sampling.top_k is not supported by OpenAI-family providers"
+                )
+        case ProviderKind.GEMINI | ProviderKind.ANTHROPIC:
+            pass
+        case _:
+            assert_never(kind)
