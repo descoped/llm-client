@@ -8,9 +8,9 @@ loaders, or proxy/gateway servers. Every language implementation is a standalone
 by one normative specification ([spec/v0.1.md](spec/v0.1.md)) and one shared executable Conformance TCK
 ([tck/](tck/README.md)).
 
-> **Status:** M0 complete (normative v0.1 specification, JSON schemas, and executable two-layer Conformance TCK).
-> Language implementations follow in M1 (Rust North Star) and M2 (TypeScript, Python, Java, Go). No packages have been
-> published yet.
+> **Status:** M0 (normative v0.1 spec + executable 100-case Conformance TCK) and M1 (Rust North Star
+> `descoped-llm-client` passing 100% of `tck/manifest.json`) are implemented. TypeScript, Python, Java, and Go follow
+> in M2. No packages have been published yet.
 
 ## Design principles
 
@@ -46,7 +46,7 @@ by one normative specification ([spec/v0.1.md](spec/v0.1.md)) and one shared exe
 | [`tck/`](tck/README.md) | Executable two-layer Conformance TCK (`vectors/`, `wire/`, `server/`, `verify_parity.py`) | Rust stdlib server + Python 3 parity gate |
 | `rust/` | `descoped-llm-client` (crates.io, lib `descoped_llm_client`) — **North Star** | Rust 2024, `reqwest` + `rustls`, `tokio`, `zeroize` |
 | `ts/` | `@descoped/llm-client` (npm) | TypeScript (strict ESM), Node 24/26, pnpm, Vitest, zero runtime deps |
-| `python/` | `descoped-llm-client` (PyPI, import `descoped_llm_client`) | Python ≥3.11, Astral `uv`, `httpx` only, `asyncio`, `pytest`, `ruff` |
+| `python/` | `descoped-llm-client` (PyPI, import `descoped_llm_client`) | Python ≥3.11, Astral `uv`, `httpx` only, `asyncio`, `pytest`, `ruff`, `ty` |
 | `java/` | `io.descoped.llm:llm-client` (Maven Central, JPMS `io.descoped.llm.client`) | Java 25, Maven (`./mvnw`), JDK `HttpClient`, `safe-buffers`, JUnit 6 |
 | `go/` | `github.com/descoped/llm-client/go` (`go/v0.x.y`) | Go 1.26, stdlib-only (zero external runtime deps) |
 
@@ -61,7 +61,8 @@ by one normative specification ([spec/v0.1.md](spec/v0.1.md)) and one shared exe
 ## Local verification
 
 ```sh
-just check   # validates JSON schemas, TCK vectors/wire scenarios, manifest, and runs tck/server tests
+just check     # validates JSON schemas, TCK vectors/wire scenarios, tck/server tests, and Rust North Star 100% TCK
+just tck-rust  # runs fmt, clippy, 100-case TCK suite, and parity verification for rust/
 ```
 
 ## License

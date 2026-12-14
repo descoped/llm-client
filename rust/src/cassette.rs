@@ -1,0 +1,308 @@
+use crate::credential::ProviderAuthMode;
+use crate::error::LlmProviderError;
+use crate::profile::ProviderKind;
+use crate::provider::{ChunkStream, LlmProvider};
+use crate::types::{LlmRequest, LlmResponse, ModelInfo, ProviderCapability};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::sync::{Arc, Mutex};
+use tokio_util::sync::CancellationToken;
+
+/// Serializes any JSON value according to RFC 8785 (JCS): UTF-16 code-unit key order and
+/// ECMAScript `Number::toString` formatting.
+pub fn jcs_canonicalize(value: &Value) -> Result<String, LlmProviderError> {
+    let mut out = String::new();
+    write_jcs(value, &mut out)?;
+    Ok(out)
+}
+
+fn write_jcs(value: &Value, out: &mut String) -> Result<(), LlmProviderError> {
+    match value {
+        Value::Null => out.push_str("null"),
+        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Value::Number(num) => {
+            if let Some(i) = num.as_i64()
+                && (-9_007_199_254_740_991..=9_007_199_254_740_991).contains(&i)
+            {
+                out.push_str(&i.to_string());
+                return Ok(());
+            } else if let Some(u) = num.as_u64()
+                && u <= 9_007_199_254_740_991
+            {
+                out.push_str(&u.to_string());
+                return Ok(());
+            }
+            let f = num
+                .as_f64()
+                .ok_or_else(|| LlmProviderError::internal("non-f64 JSON number"))?;
+            write_jcs_f64(f, out)?;
+        }
+        Value::String(s) => {
+            let escaped = serde_json::to_string(s)
+                .map_err(|e| LlmProviderError::internal(format!("string escape failed: {e}")))?;
+            out.push_str(&escaped);
+        }
+        Value::Array(arr) => {
+            out.push('[');
+            for (i, item) in arr.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_jcs(item, out)?;
+            }
+            out.push(']');
+        }
+        Value::Object(map) => {
+            let mut entries: Vec<(&String, &Value)> = map.iter().collect();
+            entries.sort_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
+            out.push('{');
+            for (i, (k, v)) in entries.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                let escaped_k = serde_json::to_string(k)
+                    .map_err(|e| LlmProviderError::internal(format!("key escape failed: {e}")))?;
+                out.push_str(&escaped_k);
+                out.push(':');
+                write_jcs(v, out)?;
+            }
+            out.push('}');
+        }
+    }
+    Ok(())
+}
+
+fn write_jcs_f64(val: f64, out: &mut String) -> Result<(), LlmProviderError> {
+    if !val.is_finite() {
+        return Err(LlmProviderError::internal(
+            "non-finite floating point number not allowed in JCS",
+        ));
+    }
+    if val == 0.0 {
+        out.push('0');
+        return Ok(());
+    }
+    let sign = if val.is_sign_negative() { "-" } else { "" };
+    let a = val.abs();
+    if a.fract() == 0.0 && a < 1e21 {
+        out.push_str(sign);
+        out.push_str(&format!("{a:.0}"));
+        return Ok(());
+    }
+    let mut buf = ryu::Buffer::new();
+    let s = buf.format_finite(a);
+    // Normalize ryu output to ES/JCS rules (strip `.0` for integers; fixed notation in [1e-6, 1e21)).
+    if let Some((mant, exp_str)) = s.split_once('e') {
+        let exp: i32 = exp_str.parse().unwrap_or(0);
+        let digits: String = mant.chars().filter(|&c| c != '.').collect();
+        if (-6..21).contains(&exp) {
+            out.push_str(sign);
+            if exp >= 0 {
+                let int_len = (exp + 1) as usize;
+                if int_len >= digits.len() {
+                    out.push_str(&digits);
+                    for _ in 0..(int_len - digits.len()) {
+                        out.push('0');
+                    }
+                } else {
+                    out.push_str(&digits[..int_len]);
+                    out.push('.');
+                    out.push_str(&digits[int_len..]);
+                }
+            } else {
+                out.push_str("0.");
+                for _ in 0..((-exp - 1) as usize) {
+                    out.push('0');
+                }
+                out.push_str(&digits);
+            }
+        } else {
+            let trimmed_mant = mant.strip_suffix(".0").unwrap_or(mant);
+            out.push_str(sign);
+            out.push_str(trimmed_mant);
+            if exp >= 0 {
+                out.push_str(&format!("e+{exp}"));
+            } else {
+                out.push_str(&format!("e{exp}"));
+            }
+        }
+    } else {
+        out.push_str(sign);
+        out.push_str(s.strip_suffix(".0").unwrap_or(s));
+    }
+    Ok(())
+}
+
+/// Computes the deterministic cross-language RFC 8785 (JCS) SHA-256 request digest.
+pub fn request_digest(request: &LlmRequest) -> Result<String, LlmProviderError> {
+    let val = serde_json::to_value(request)
+        .map_err(|e| LlmProviderError::internal(format!("serialize request failed: {e}")))?;
+    let canonical = jcs_canonicalize(&val)?;
+    let digest = Sha256::digest(canonical.as_bytes());
+    Ok(hex::encode(digest))
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CassetteEntry {
+    pub request_digest: String,
+    pub response: LlmResponse,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LlmCassette {
+    pub scenario: String,
+    pub capabilities: BTreeSet<ProviderCapability>,
+    pub entries: Vec<CassetteEntry>,
+}
+
+pub struct RecordingProvider {
+    inner: Arc<dyn LlmProvider>,
+    entries: Mutex<Vec<CassetteEntry>>,
+}
+
+impl RecordingProvider {
+    pub fn new(inner: Arc<dyn LlmProvider>) -> Self {
+        Self {
+            inner,
+            entries: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub fn into_cassette(&self, scenario: impl Into<String>) -> LlmCassette {
+        LlmCassette {
+            scenario: scenario.into(),
+            capabilities: self.inner.capabilities(),
+            entries: self.entries.lock().unwrap().clone(),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl LlmProvider for RecordingProvider {
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+
+    fn kind(&self) -> ProviderKind {
+        self.inner.kind()
+    }
+
+    fn auth_mode(&self) -> ProviderAuthMode {
+        self.inner.auth_mode()
+    }
+
+    fn capabilities(&self) -> BTreeSet<ProviderCapability> {
+        self.inner.capabilities()
+    }
+
+    fn capabilities_for(&self, model: &str) -> BTreeSet<ProviderCapability> {
+        self.inner.capabilities_for(model)
+    }
+
+    fn min_output_tokens(&self) -> u32 {
+        self.inner.min_output_tokens()
+    }
+
+    async fn dispatch(
+        &self,
+        request: LlmRequest,
+        cancel: &CancellationToken,
+    ) -> Result<LlmResponse, LlmProviderError> {
+        let digest = request_digest(&request)?;
+        let resp = self.inner.dispatch(request, cancel).await?;
+        self.entries.lock().unwrap().push(CassetteEntry {
+            request_digest: digest,
+            response: resp.clone(),
+        });
+        Ok(resp)
+    }
+
+    async fn dispatch_stream(
+        &self,
+        request: LlmRequest,
+        cancel: &CancellationToken,
+    ) -> Result<ChunkStream, LlmProviderError> {
+        self.inner.dispatch_stream(request, cancel).await
+    }
+
+    async fn list_models(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<ModelInfo>, LlmProviderError> {
+        self.inner.list_models(cancel).await
+    }
+}
+
+pub struct ReplayProvider {
+    kind: ProviderKind,
+    capabilities: BTreeSet<ProviderCapability>,
+    queues: Mutex<HashMap<String, VecDeque<LlmResponse>>>,
+}
+
+impl ReplayProvider {
+    pub fn from_cassette(kind: ProviderKind, cassette: &LlmCassette) -> Self {
+        let mut queues: HashMap<String, VecDeque<LlmResponse>> = HashMap::new();
+        for entry in &cassette.entries {
+            queues
+                .entry(entry.request_digest.clone())
+                .or_default()
+                .push_back(entry.response.clone());
+        }
+        Self {
+            kind,
+            capabilities: cassette.capabilities.clone(),
+            queues: Mutex::new(queues),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl LlmProvider for ReplayProvider {
+    fn name(&self) -> &str {
+        "cassette-replay"
+    }
+
+    fn kind(&self) -> ProviderKind {
+        self.kind
+    }
+
+    fn auth_mode(&self) -> ProviderAuthMode {
+        ProviderAuthMode::Unspecified
+    }
+
+    fn capabilities(&self) -> BTreeSet<ProviderCapability> {
+        self.capabilities.clone()
+    }
+
+    async fn dispatch(
+        &self,
+        request: LlmRequest,
+        cancel: &CancellationToken,
+    ) -> Result<LlmResponse, LlmProviderError> {
+        if cancel.is_cancelled() {
+            return Err(LlmProviderError::Cancelled);
+        }
+        let digest = request_digest(&request)?;
+        let mut queues = self.queues.lock().unwrap();
+        if let Some(queue) = queues.get_mut(&digest)
+            && let Some(resp) = queue.pop_front()
+        {
+            return Ok(resp);
+        }
+        Err(LlmProviderError::internal(format!(
+            "cassette miss for request digest {digest}"
+        )))
+    }
+
+    async fn list_models(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<ModelInfo>, LlmProviderError> {
+        if cancel.is_cancelled() {
+            return Err(LlmProviderError::Cancelled);
+        }
+        Ok(Vec::new())
+    }
+}
