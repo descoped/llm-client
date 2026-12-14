@@ -86,11 +86,12 @@ jobs:
             Review this PR. Read .claude/CLAUDE.md first; its Invariants section holds the never-violate rules. Review against them as written there, and when you flag a violation name the rule.
 
             Check:
-            - Spec and conformance parity: changes in ts/, python/, or java/ must obey spec/v0.1.md and pass 100% of conformance/ without weakening fixtures to match buggy code.
-            - Closed vocabularies and fail-closed checks: exhaustive matching with no default/wildcard fallback; unknown config keys, incompatible credentials, unadvertised capabilities (before any network call), ambiguous routes, and non-loopback http:// URLs are refused.
-            - Secret safety: secrets never appear in string, debug, repr, JSON, logs, errors, or health projections (<redacted:kind>); in Java, secret bytes live in guarded native memory via io.descoped.safe:safe-buffers and are wiped on close.
-            - Requests, streaming, egress, and errors: caller-supplied model and max_tokens, verbatim opaque signature round-trip, normative StreamAggregator state machine, dual unary/stream-idle timeouts, bounded 429-only retries honouring Retry-After and cancellable while sleeping, cancellation surfacing exclusively as cancelled.
-            - Language discipline: strict TypeScript (no any, ESM-only); Python 3.11+ asyncio.timeout/TaskGroup/assert_never with uv; Java 25 sealed/record, JPMS module-info without transitive Jackson leakage, Javadoc on public API, -Xlint:all -Werror.
+            - Spec and TCK parity: changes in rust/, ts/, python/, java/, or go/ must obey spec/v0.1.md and pass 100% of tck/manifest.json (vectors + wire scenarios via tck/server) without weakening fixtures to match buggy code.
+            - Standalone config-lib independence: no config-file parsers or config frameworks (YAML/TOML/dotenv/Spring/Viper/Pydantic/figment) in core libraries; callers pass plain typed params/maps and credentials directly.
+            - Closed vocabularies and fail-closed checks: exhaustive matching with no default/wildcard fallback; unknown parameter keys, incompatible credentials, duplicate tool names, unadvertised capabilities (before any network call), ambiguous routes (no hidden namesake tie-breaker), Azure fields on non-openai_compatible, and non-loopback http:// URLs are refused.
+            - Secret safety: secrets never appear in string, debug, repr, JSON, logs, errors, or health projections (<redacted:kind>); Rust wipes with zeroize, Java holds secret bytes in guarded native memory via io.descoped.safe:safe-buffers and wipes on close, Go zeros secret byte slices on close.
+            - Requests, token accounting, streaming, egress, and errors: caller-supplied model and max_tokens (min_output_tokens 16 for OpenAI Responses, 1 otherwise), exact per-provider TokenUsage (no OpenAI reasoning double-counting), verbatim opaque signature/encrypted/redacted_thinking round-trip, bounded 1 MiB SSE parser, normative StreamAggregator with unary/streaming FinishReason parity, configurable 30s/120s/600s/600s timeouts, bounded 429-only retries honouring Retry-After (capped at 60s) and cancellable while sleeping, cancellation surfacing exclusively as cancelled.
+            - Language discipline: Rust 2024 (no unwrap on untrusted input, clippy -D warnings); strict TypeScript (no any, ESM-only, zero runtime deps); Python 3.11+ asyncio.timeout/TaskGroup/assert_never with uv and httpx only (import descoped_llm_client); Java 25 sealed/record, JPMS module-info without transitive Jackson leakage, Javadoc on public API, -Xlint:all -Werror; Go 1.26 stdlib-only with zero external runtime deps.
             - Public-repo neutrality, pinned GitHub Actions (full commit SHA + version comment), hardcoded values, leaked secrets, tests for new behaviour, and docs/README parity.
 
             The tests are not run here; the CI workflow runs them. Distinguish CRITICAL (must fix before merge) from SUGGESTION (non-blocking). Post one concise PR review with file:line citations. If the PR is clean, say so plainly; do not manufacture issues. Complete the entire review within this run and post the consolidated review before ending; never end the turn while any review pass is deferred, backgrounded or promised for later.
@@ -148,8 +149,8 @@ jobs:
         with:
           fetch-depth: 1
 
-      # Add language toolchain setup steps (Node/pnpm, uv, Temurin JDK 25) as
-      # ts/, python/, and java/ land in M1-M3.
+      # Add language toolchain setup steps (Rust, Node/pnpm, uv, Temurin JDK 25,
+      # Go) as rust/, ts/, python/, java/, and go/ land in M1-M2.
       - name: Run Claude Code
         uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f  # v1 (v1.0.293)
         with:
@@ -158,6 +159,6 @@ jobs:
             --model opus
             --disallowedTools "Agent"
             --allowedTools "Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh issue view:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git status:*)"
-            --append-system-prompt "Read .claude/CLAUDE.md before changing anything. Run the relevant language checks once ts/, python/, or java/ exist, and push only when they pass; say plainly when a check cannot run here."
+            --append-system-prompt "Read .claude/CLAUDE.md before changing anything. Run the relevant language and TCK checks once rust/, ts/, python/, java/, or go/ exist, and push only when they pass; say plainly when a check cannot run here."
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           track_progress: true
