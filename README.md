@@ -9,8 +9,8 @@ by one normative specification ([spec/v0.1.md](spec/v0.1.md)) and one shared exe
 ([tck/](tck/README.md)).
 
 > **Status:** M0 (normative v0.1 spec + executable 100-case Conformance TCK), M1 (Rust North Star
-> `descoped-llm-client`), and M2 TypeScript (`@descoped/llm-client`) are implemented at 100% parity against
-> `tck/manifest.json`. Python, Java, and Go follow in M2. No packages have been published yet.
+> `descoped-llm-client`), and M2 TypeScript (`@descoped/llm-client`) and Python (`descoped-llm-client`) are implemented
+> at 100% parity against `tck/manifest.json`. Java and Go follow in M2. No packages have been published yet.
 
 ## Design principles
 
@@ -61,9 +61,10 @@ by one normative specification ([spec/v0.1.md](spec/v0.1.md)) and one shared exe
 ## Local verification
 
 ```sh
-just check     # validates JSON schemas, TCK vectors/wire scenarios, tck/server tests, and all implemented languages
-just tck-rust  # runs fmt, clippy, 100-case TCK suite, and parity verification for rust/
-just tck-ts    # runs typecheck, build, 100-case TCK suite, and parity verification for ts/
+just check       # validates JSON schemas, TCK vectors/wire scenarios, tck/server tests, and all implemented languages
+just tck-rust    # runs fmt, clippy, 100-case TCK suite, and parity verification for rust/
+just tck-ts      # runs typecheck, build, 100-case TCK suite, and parity verification for ts/
+just tck-python  # runs ruff, ty, 100-case TCK suite, and parity verification for python/
 ```
 
 ## License
