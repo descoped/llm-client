@@ -1,7 +1,7 @@
 set shell := ["sh", "-eu", "-c"]
 
 # Run all conformance, TCK server, and implemented language checks.
-check: tck-validate tck-server-fmt tck-server-clippy tck-server-test tck-rust
+check: tck-validate tck-server-fmt tck-server-clippy tck-server-test tck-rust tck-go
 
 # Validate Draft 2020-12 JSON schemas, TCK vectors, wire scenarios, and manifest parity.
 tck-validate:
@@ -33,3 +33,10 @@ tck-rust:
     cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
     cargo test --manifest-path rust/Cargo.toml --locked
     python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --reports tck-report-rust.json
+
+# Format-check, vet, race-test, and run 100% TCK conformance on the Go module.
+tck-go:
+    test -z "$(gofmt -l go)"
+    go -C go vet ./...
+    go -C go test -race -count=1 ./...
+    python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --reports tck-report-go.json
