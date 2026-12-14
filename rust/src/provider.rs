@@ -139,17 +139,19 @@ pub fn preflight_check(
             capability: ProviderCapability::ToolUse,
         });
     }
+    if let ResponseFormat::JsonSchema { .. } = &request.response_format
+        && !caps.contains(&ProviderCapability::StructuredOutputs)
+    {
+        return Err(LlmProviderError::CapabilityUnsupported {
+            capability: ProviderCapability::StructuredOutputs,
+        });
+    }
     if streaming && !caps.contains(&ProviderCapability::Streaming) {
         return Err(LlmProviderError::CapabilityUnsupported {
             capability: ProviderCapability::Streaming,
         });
     }
     if let ResponseFormat::JsonSchema { schema, .. } = &request.response_format {
-        if !caps.contains(&ProviderCapability::StructuredOutputs) {
-            return Err(LlmProviderError::CapabilityUnsupported {
-                capability: ProviderCapability::StructuredOutputs,
-            });
-        }
         validate_dialect(schema).map_err(|v| {
             LlmProviderError::configuration(format!(
                 "response_format schema violation at '{}': {}",

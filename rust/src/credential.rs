@@ -64,6 +64,19 @@ pub(crate) fn is_valid_identifier(s: &str) -> bool {
         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
+fn is_valid_gcp_label(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() || bytes.len() > 63 {
+        return false;
+    }
+    if !(bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit()) {
+        return false;
+    }
+    bytes[1..]
+        .iter()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+}
+
 fn validate_header_secret(val: &str, label: &str) -> Result<(), LlmProviderError> {
     if val.trim().is_empty() {
         return Err(LlmProviderError::configuration(format!(
@@ -120,14 +133,14 @@ impl ProviderCredential {
     ) -> Result<Self, LlmProviderError> {
         let project = project.into();
         let location = location.into();
-        if project.trim().is_empty() {
+        if !is_valid_gcp_label(&project) {
             return Err(LlmProviderError::configuration(
-                "gcp_adc project must not be empty",
+                "gcp_adc project must match ^[a-z0-9][a-z0-9-]{0,62}$",
             ));
         }
-        if location.trim().is_empty() {
+        if !is_valid_gcp_label(&location) {
             return Err(LlmProviderError::configuration(
-                "gcp_adc location must not be empty",
+                "gcp_adc location must match ^[a-z0-9][a-z0-9-]{0,62}$",
             ));
         }
         if let Some(ref tok) = access_token {

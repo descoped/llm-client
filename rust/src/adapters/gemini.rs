@@ -1,6 +1,6 @@
-use crate::adapters::extract_single_system_text;
+use crate::adapters::{encode_path_segment, extract_single_system_text};
 use crate::credential::{ProviderAuthMode, ProviderCredential};
-use crate::egress::{HttpEgress, classify_generic_status};
+use crate::egress::{HttpEgress, classify_generic_status, sensitive_header_value};
 use crate::error::LlmProviderError;
 use crate::profile::{ProviderKind, ProviderProfile};
 use crate::provider::{ChunkStream, ClientOptions, LlmProvider, preflight_check};
@@ -9,15 +9,18 @@ use crate::types::{
     ContentBlock, FinishReason, LlmRequest, LlmResponse, ModelInfo, ProviderCapability,
     ReasoningEffort, ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice,
 };
+use reqwest::header::HeaderValue;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeSet, HashMap};
 use tokio_util::sync::CancellationToken;
+use zeroize::Zeroizing;
 
 pub const GEMINI_DEFAULT_BASE_URL: &str = "https://generativelanguage.googleapis.com";
 
 pub struct GeminiProvider {
     profile: ProviderProfile,
     credential: ProviderCredential,
+    auth_header: (&'static str, HeaderValue),
     egress: HttpEgress,
     capabilities: BTreeSet<ProviderCapability>,
 }
@@ -36,11 +39,26 @@ impl GeminiProvider {
         let cred = credential.ok_or_else(|| {
             LlmProviderError::configuration("gemini provider requires a credential")
         })?;
-        if let Some((_, _, None)) = cred.expose_gcp_adc() {
+        let auth_header = if let Some(key) = cred.expose_api_key() {
+            (
+                "x-goog-api-key",
+                sensitive_header_value(Zeroizing::new(key.to_string()))?,
+            )
+        } else if let Some(tok) = cred.expose_oauth_bearer() {
+            (
+                "authorization",
+                sensitive_header_value(Zeroizing::new(format!("Bearer {tok}")))?,
+            )
+        } else if let Some((_, _, Some(tok))) = cred.expose_gcp_adc() {
+            (
+                "authorization",
+                sensitive_header_value(Zeroizing::new(format!("Bearer {tok}")))?,
+            )
+        } else {
             return Err(LlmProviderError::configuration(
                 "gcp_adc credential requires an access_token",
             ));
-        }
+        };
         let capabilities = options.capabilities_override.clone().unwrap_or_else(|| {
             BTreeSet::from([
                 ProviderCapability::BasicCompletion,
@@ -55,6 +73,7 @@ impl GeminiProvider {
         Ok(Self {
             profile,
             credential: cred,
+            auth_header,
             egress,
             capabilities,
         })
@@ -66,15 +85,16 @@ impl GeminiProvider {
         } else {
             "generateContent"
         };
+        let encoded_model = encode_path_segment(model);
         if let Some((project, location, _)) = self.credential.expose_gcp_adc() {
             let default_vertex = format!("https://{location}-aiplatform.googleapis.com");
             let base = self.profile.base_url().unwrap_or(&default_vertex);
             format!(
-                "{base}/v1/projects/{project}/locations/{location}/publishers/google/models/{model}:{action}"
+                "{base}/v1/projects/{project}/locations/{location}/publishers/google/models/{encoded_model}:{action}"
             )
         } else {
             let base = self.profile.base_url().unwrap_or(GEMINI_DEFAULT_BASE_URL);
-            format!("{base}/v1beta/models/{model}:{action}")
+            format!("{base}/v1beta/models/{encoded_model}:{action}")
         }
     }
 
@@ -82,23 +102,14 @@ impl GeminiProvider {
         &self,
         mut req: reqwest::RequestBuilder,
         stream: bool,
-    ) -> Result<reqwest::RequestBuilder, LlmProviderError> {
-        req = req.header("content-type", "application/json");
+    ) -> reqwest::RequestBuilder {
+        req = req
+            .header("content-type", "application/json")
+            .header(self.auth_header.0, self.auth_header.1.clone());
         if stream {
             req = req.header("accept", "text/event-stream");
         }
-        if let Some(key) = self.credential.expose_api_key() {
-            req = req.header("x-goog-api-key", key);
-        } else if let Some(tok) = self.credential.expose_oauth_bearer() {
-            req = req.header("authorization", format!("Bearer {tok}"));
-        } else if let Some((_, _, Some(tok))) = self.credential.expose_gcp_adc() {
-            req = req.header("authorization", format!("Bearer {tok}"));
-        } else {
-            return Err(LlmProviderError::configuration(
-                "missing Gemini auth credential",
-            ));
-        }
-        Ok(req)
+        req
     }
 }
 
@@ -136,10 +147,9 @@ impl LlmProvider for GeminiProvider {
         let (status, headers, raw_body) = self
             .egress
             .send_unary_with_retry(cancel, |client| {
-                let req = self
-                    .apply_headers(client.post(&url), false)
-                    .expect("validated credential");
-                req.json(&body).send()
+                self.apply_headers(client.post(&url), false)
+                    .json(&body)
+                    .send()
             })
             .await?;
 
@@ -170,20 +180,16 @@ impl LlmProvider for GeminiProvider {
         let resp = self
             .egress
             .send_stream_with_retry(cancel, |client| {
-                let req = self
-                    .apply_headers(client.post(&url), true)
-                    .expect("validated credential");
-                req.json(&body).send()
+                self.apply_headers(client.post(&url), true)
+                    .json(&body)
+                    .send()
             })
             .await?;
 
         let status = resp.status().as_u16();
         if !(200..300).contains(&status) {
             let headers = resp.headers().clone();
-            let raw_body = resp
-                .bytes()
-                .await
-                .map_err(|e| LlmProviderError::http(e.to_string()))?;
+            let raw_body = self.egress.read_error_body(resp, cancel).await?;
             return Err(classify_gemini_error(
                 status,
                 &headers,

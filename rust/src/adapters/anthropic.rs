@@ -1,6 +1,6 @@
 use crate::adapters::extract_single_system_text;
 use crate::credential::{ProviderAuthMode, ProviderCredential};
-use crate::egress::{HttpEgress, classify_generic_status};
+use crate::egress::{HttpEgress, classify_generic_status, sensitive_header_value};
 use crate::error::LlmProviderError;
 use crate::profile::{ProviderKind, ProviderProfile};
 use crate::provider::{ChunkStream, ClientOptions, LlmProvider, preflight_check};
@@ -9,9 +9,11 @@ use crate::types::{
     ContentBlock, FinishReason, LlmRequest, LlmResponse, ModelInfo, ProviderCapability,
     ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice,
 };
+use reqwest::header::HeaderValue;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tokio_util::sync::CancellationToken;
+use zeroize::Zeroizing;
 
 pub const ANTHROPIC_DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
 pub const ANTHROPIC_VERSION: &str = "2023-06-01";
@@ -19,7 +21,10 @@ pub const ANTHROPIC_OAUTH_BETA: &str = "oauth-2025-04-20";
 
 pub struct AnthropicProvider {
     profile: ProviderProfile,
-    credential: ProviderCredential,
+    _credential: ProviderCredential,
+    auth_mode: ProviderAuthMode,
+    auth_header: (&'static str, HeaderValue),
+    send_oauth_beta: bool,
     egress: HttpEgress,
     capabilities: BTreeSet<ProviderCapability>,
 }
@@ -38,15 +43,29 @@ impl AnthropicProvider {
         let cred = credential.ok_or_else(|| {
             LlmProviderError::configuration("anthropic provider requires a credential")
         })?;
-        match cred.auth_mode() {
-            ProviderAuthMode::ApiKey | ProviderAuthMode::OauthBearer => {}
-            other => {
-                return Err(LlmProviderError::configuration(format!(
-                    "anthropic provider rejects credential auth mode '{}'",
-                    other.as_str()
-                )));
-            }
-        }
+        let auth_mode = cred.auth_mode();
+        let (auth_header, send_oauth_beta) = if let Some(key) = cred.expose_api_key() {
+            (
+                (
+                    "x-api-key",
+                    sensitive_header_value(Zeroizing::new(key.to_string()))?,
+                ),
+                false,
+            )
+        } else if let Some(tok) = cred.expose_oauth_bearer() {
+            (
+                (
+                    "authorization",
+                    sensitive_header_value(Zeroizing::new(format!("Bearer {tok}")))?,
+                ),
+                true,
+            )
+        } else {
+            return Err(LlmProviderError::configuration(format!(
+                "anthropic provider rejects credential auth mode '{}'",
+                auth_mode.as_str()
+            )));
+        };
         let capabilities = options.capabilities_override.clone().unwrap_or_else(|| {
             BTreeSet::from([
                 ProviderCapability::BasicCompletion,
@@ -60,7 +79,10 @@ impl AnthropicProvider {
         let egress = HttpEgress::new(options)?;
         Ok(Self {
             profile,
-            credential: cred,
+            _credential: cred,
+            auth_mode,
+            auth_header,
+            send_oauth_beta,
             egress,
             capabilities,
         })
@@ -78,25 +100,18 @@ impl AnthropicProvider {
         &self,
         mut req: reqwest::RequestBuilder,
         stream: bool,
-    ) -> Result<reqwest::RequestBuilder, LlmProviderError> {
+    ) -> reqwest::RequestBuilder {
         req = req
             .header("content-type", "application/json")
-            .header("anthropic-version", ANTHROPIC_VERSION);
+            .header("anthropic-version", ANTHROPIC_VERSION)
+            .header(self.auth_header.0, self.auth_header.1.clone());
+        if self.send_oauth_beta {
+            req = req.header("anthropic-beta", ANTHROPIC_OAUTH_BETA);
+        }
         if stream {
             req = req.header("accept", "text/event-stream");
         }
-        if let Some(key) = self.credential.expose_api_key() {
-            req = req.header("x-api-key", key);
-        } else if let Some(tok) = self.credential.expose_oauth_bearer() {
-            req = req
-                .header("authorization", format!("Bearer {tok}"))
-                .header("anthropic-beta", ANTHROPIC_OAUTH_BETA);
-        } else {
-            return Err(LlmProviderError::configuration(
-                "unsupported Anthropic credential",
-            ));
-        }
-        Ok(req)
+        req
     }
 }
 
@@ -111,7 +126,7 @@ impl LlmProvider for AnthropicProvider {
     }
 
     fn auth_mode(&self) -> ProviderAuthMode {
-        self.credential.auth_mode()
+        self.auth_mode
     }
 
     fn capabilities(&self) -> BTreeSet<ProviderCapability> {
@@ -134,10 +149,9 @@ impl LlmProvider for AnthropicProvider {
         let (status, headers, raw_body) = self
             .egress
             .send_unary_with_retry(cancel, |client| {
-                let req = self
-                    .apply_headers(client.post(&url), false)
-                    .expect("validated credential");
-                req.json(&body).send()
+                self.apply_headers(client.post(&url), false)
+                    .json(&body)
+                    .send()
             })
             .await?;
 
@@ -168,20 +182,16 @@ impl LlmProvider for AnthropicProvider {
         let resp = self
             .egress
             .send_stream_with_retry(cancel, |client| {
-                let req = self
-                    .apply_headers(client.post(&url), true)
-                    .expect("validated credential");
-                req.json(&body).send()
+                self.apply_headers(client.post(&url), true)
+                    .json(&body)
+                    .send()
             })
             .await?;
 
         let status = resp.status().as_u16();
         if !(200..300).contains(&status) {
             let headers = resp.headers().clone();
-            let raw_body = resp
-                .bytes()
-                .await
-                .map_err(|e| LlmProviderError::http(e.to_string()))?;
+            let raw_body = self.egress.read_error_body(resp, cancel).await?;
             return Err(classify_anthropic_error(
                 status,
                 &headers,

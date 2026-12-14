@@ -1,6 +1,6 @@
 use crate::adapters::{extract_single_system_text, parse_openai_error};
 use crate::credential::{ProviderAuthMode, ProviderCredential};
-use crate::egress::{HttpEgress, classify_generic_status};
+use crate::egress::{HttpEgress, classify_generic_status, sensitive_header_value};
 use crate::error::LlmProviderError;
 use crate::profile::{ProviderKind, ProviderProfile};
 use crate::provider::{ChunkStream, ClientOptions, LlmProvider, preflight_check};
@@ -10,15 +10,19 @@ use crate::types::{
     ContentBlock, FinishReason, LlmRequest, LlmResponse, ModelInfo, ProviderCapability,
     ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice,
 };
+use reqwest::header::HeaderValue;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tokio_util::sync::CancellationToken;
+use zeroize::Zeroizing;
 
 pub const OPENAI_DEFAULT_BASE_URL: &str = "https://api.openai.com";
 
 pub struct OpenAiResponsesProvider {
     profile: ProviderProfile,
-    credential: ProviderCredential,
+    _credential: ProviderCredential,
+    auth_mode: ProviderAuthMode,
+    auth_header: HeaderValue,
     egress: HttpEgress,
     capabilities: BTreeSet<ProviderCapability>,
 }
@@ -37,12 +41,14 @@ impl OpenAiResponsesProvider {
         let cred = credential.ok_or_else(|| {
             LlmProviderError::configuration("openai provider requires an api_key credential")
         })?;
-        if cred.expose_api_key().is_none() {
-            return Err(LlmProviderError::configuration(format!(
+        let key = cred.expose_api_key().ok_or_else(|| {
+            LlmProviderError::configuration(format!(
                 "openai provider requires api_key credential, got {}",
                 cred.auth_mode().as_str()
-            )));
-        }
+            ))
+        })?;
+        let auth_header = sensitive_header_value(Zeroizing::new(format!("Bearer {key}")))?;
+        let auth_mode = cred.auth_mode();
         let capabilities = options.capabilities_override.clone().unwrap_or_else(|| {
             BTreeSet::from([
                 ProviderCapability::BasicCompletion,
@@ -56,7 +62,9 @@ impl OpenAiResponsesProvider {
         let egress = HttpEgress::new(options)?;
         Ok(Self {
             profile,
-            credential: cred,
+            _credential: cred,
+            auth_mode,
+            auth_header,
             egress,
             capabilities,
         })
@@ -65,14 +73,6 @@ impl OpenAiResponsesProvider {
     fn endpoint_url(&self) -> String {
         let base = self.profile.base_url().unwrap_or(OPENAI_DEFAULT_BASE_URL);
         format!("{base}/v1/responses")
-    }
-
-    fn auth_header(&self) -> Result<String, LlmProviderError> {
-        let key = self
-            .credential
-            .expose_api_key()
-            .ok_or_else(|| LlmProviderError::configuration("missing api_key"))?;
-        Ok(format!("Bearer {key}"))
     }
 }
 
@@ -87,7 +87,7 @@ impl LlmProvider for OpenAiResponsesProvider {
     }
 
     fn auth_mode(&self) -> ProviderAuthMode {
-        self.credential.auth_mode()
+        self.auth_mode
     }
 
     fn capabilities(&self) -> BTreeSet<ProviderCapability> {
@@ -106,14 +106,13 @@ impl LlmProvider for OpenAiResponsesProvider {
         preflight_check(self, &request, false, cancel)?;
         let body = build_responses_body(&request, false)?;
         let url = self.endpoint_url();
-        let auth = self.auth_header()?;
 
         let (status, headers, raw_body) = self
             .egress
             .send_unary_with_retry(cancel, |client| {
                 client
                     .post(&url)
-                    .header("authorization", &auth)
+                    .header("authorization", self.auth_header.clone())
                     .header("content-type", "application/json")
                     .json(&body)
                     .send()
@@ -145,14 +144,13 @@ impl LlmProvider for OpenAiResponsesProvider {
         preflight_check(self, &request, true, cancel)?;
         let body = build_responses_body(&request, true)?;
         let url = self.endpoint_url();
-        let auth = self.auth_header()?;
 
         let resp = self
             .egress
             .send_stream_with_retry(cancel, |client| {
                 client
                     .post(&url)
-                    .header("authorization", &auth)
+                    .header("authorization", self.auth_header.clone())
                     .header("content-type", "application/json")
                     .header("accept", "text/event-stream")
                     .json(&body)
@@ -163,10 +161,7 @@ impl LlmProvider for OpenAiResponsesProvider {
         let status = resp.status().as_u16();
         if !(200..300).contains(&status) {
             let headers = resp.headers().clone();
-            let raw_body = resp
-                .bytes()
-                .await
-                .map_err(|e| LlmProviderError::http(e.to_string()))?;
+            let raw_body = self.egress.read_error_body(resp, cancel).await?;
             return match parse_openai_error(status, &raw_body, &request.model) {
                 Ok(err) => Err(err),
                 Err(msg) => Err(classify_generic_status(

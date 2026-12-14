@@ -54,7 +54,10 @@ pub(crate) fn extract_single_system_text(
         for block in &msg.content {
             match block {
                 ContentBlock::Text { text } => buf.push_str(text),
-                _ => {
+                ContentBlock::ToolUse { .. }
+                | ContentBlock::ToolResult { .. }
+                | ContentBlock::Thinking { .. }
+                | ContentBlock::RedactedThinking { .. } => {
                     return Err(LlmProviderError::internal(
                         "system message may contain only text content blocks",
                     ));
@@ -64,6 +67,21 @@ pub(crate) fn extract_single_system_text(
         found = Some(buf);
     }
     Ok(found)
+}
+
+/// Percent-encodes a single URL path segment per RFC 3986 unreserved characters so
+/// caller-controlled model/deployment names cannot inject path traversal or query delimiters.
+pub(crate) fn encode_path_segment(segment: &str) -> String {
+    let mut out = String::with_capacity(segment.len());
+    for byte in segment.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(byte as char);
+        } else {
+            use std::fmt::Write;
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
 }
 
 /// Classifies OpenAI-family `{ error: { code, type, message } }` error bodies.

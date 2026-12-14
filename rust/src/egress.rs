@@ -3,7 +3,7 @@ use crate::provider::ClientOptions;
 use crate::sse::{SseEvent, SseParser};
 use crate::types::StreamingChunk;
 use futures_core::Future;
-use reqwest::header::HeaderMap;
+use reqwest::header::{HeaderMap, HeaderValue};
 use reqwest::{Client, Response};
 use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime};
@@ -11,6 +11,19 @@ use tokio::sync::mpsc;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_util::sync::CancellationToken;
+use zeroize::Zeroizing;
+
+pub const MAX_ERROR_BODY_BYTES: usize = 1_048_576;
+
+/// Builds a `HeaderValue` marked sensitive (`set_sensitive(true)`) from a `Zeroizing<String>`
+/// so temporary bearer/key strings are wiped on drop and redacted by HTTP debug logs.
+pub fn sensitive_header_value(raw: Zeroizing<String>) -> Result<HeaderValue, LlmProviderError> {
+    let mut hv = HeaderValue::from_str(&raw).map_err(|_| {
+        LlmProviderError::configuration("credential contains invalid HTTP header bytes")
+    })?;
+    hv.set_sensitive(true);
+    Ok(hv)
+}
 
 /// Biased cancellation race: `Cancelled` always wins same-poll ties (`spec/v0.1.md` §1.7).
 pub async fn cancel_or<T, F>(cancel: &CancellationToken, fut: F) -> Result<T, LlmProviderError>
@@ -273,7 +286,53 @@ impl HttpEgress {
         }
     }
 
-    /// Drives an HTTP SSE response stream with raw-byte `stream_idle` liveness and biased cancel.
+    /// Reads a non-2xx streaming error body bounded by `cancel_or`, `awaiting_response` timeout,
+    /// and `MAX_ERROR_BODY_BYTES` so stalled or oversized vendor error bodies never hang.
+    pub async fn read_error_body(
+        &self,
+        resp: Response,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<u8>, LlmProviderError> {
+        let timeout = self.options.awaiting_response;
+        cancel_or(cancel, async {
+            match tokio::time::timeout(timeout, async {
+                let mut stream = resp.bytes_stream();
+                let mut buf = Vec::new();
+                while let Some(chunk) = stream.next().await {
+                    let bytes = chunk.map_err(|e| {
+                        if e.is_timeout() {
+                            LlmProviderError::UpstreamTimeout {
+                                phase: UpstreamTimeoutPhase::AwaitingResponse,
+                            }
+                        } else {
+                            LlmProviderError::http(e.to_string())
+                        }
+                    })?;
+                    let remaining = MAX_ERROR_BODY_BYTES.saturating_sub(buf.len());
+                    if remaining == 0 {
+                        break;
+                    }
+                    let take = bytes.len().min(remaining);
+                    buf.extend_from_slice(&bytes[..take]);
+                    if buf.len() >= MAX_ERROR_BODY_BYTES {
+                        break;
+                    }
+                }
+                Ok::<Vec<u8>, LlmProviderError>(buf)
+            })
+            .await
+            {
+                Ok(res) => res,
+                Err(_) => Err(LlmProviderError::UpstreamTimeout {
+                    phase: UpstreamTimeoutPhase::AwaitingResponse,
+                }),
+            }
+        })
+        .await
+    }
+
+    /// Drives an HTTP SSE response stream with raw-byte `stream_idle` liveness, biased cancel,
+    /// and prompt teardown when the consumer drops the stream.
     pub fn spawn_sse_stream<T>(
         &self,
         response: Response,
@@ -300,6 +359,9 @@ impl HttpEgress {
                     biased;
                     _ = cancel.cancelled() => {
                         let _ = tx.send(Err(LlmProviderError::Cancelled)).await;
+                        return;
+                    }
+                    _ = tx.closed() => {
                         return;
                     }
                     item = tokio::time::timeout(idle, byte_stream.next()) => item,

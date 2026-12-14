@@ -1,5 +1,4 @@
-use crate::error::{LlmProviderError, UpstreamTimeoutPhase};
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt};
+use crate::error::LlmProviderError;
 
 pub const MAX_SSE_LINE_BYTES: usize = 1_048_576;
 
@@ -9,11 +8,9 @@ pub struct SseEvent {
     pub data: String,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SseParseError {
     LineTooLong,
-    TimedOut,
-    Io(String),
 }
 
 impl From<SseParseError> for LlmProviderError {
@@ -22,10 +19,6 @@ impl From<SseParseError> for LlmProviderError {
             SseParseError::LineTooLong => {
                 LlmProviderError::parse("SSE line exceeded maximum length of 1,048,576 bytes")
             }
-            SseParseError::TimedOut => LlmProviderError::UpstreamTimeout {
-                phase: UpstreamTimeoutPhase::StreamIdle,
-            },
-            SseParseError::Io(detail) => LlmProviderError::http(detail),
         }
     }
 }
@@ -44,6 +37,8 @@ impl SseParser {
     }
 
     /// Feed raw bytes and emit any completed `SseEvent`s.
+    ///
+    /// `MAX_SSE_LINE_BYTES` caps content bytes excluding the trailing `\r\n` or `\n` terminator.
     pub fn push_bytes(&mut self, bytes: &[u8]) -> Result<Vec<SseEvent>, SseParseError> {
         let mut events = Vec::new();
         for &b in bytes {
@@ -61,7 +56,11 @@ impl SseParser {
                 }
             } else {
                 self.line_buf.push(b);
-                if self.line_buf.len() > MAX_SSE_LINE_BYTES {
+                // Allow one extra byte while it could still be the `\r` of a `\r\n` terminator.
+                let over_limit = self.line_buf.len() > MAX_SSE_LINE_BYTES + 1
+                    || (self.line_buf.len() == MAX_SSE_LINE_BYTES + 1
+                        && self.line_buf.last() != Some(&b'\r'));
+                if over_limit {
                     return Err(SseParseError::LineTooLong);
                 }
             }
@@ -118,36 +117,5 @@ impl SseParser {
         self.data_lines.clear();
         let event = self.event.take();
         Some(SseEvent { event, data })
-    }
-}
-
-/// Reads all SSE events from an async buffered reader enforcing `MAX_SSE_LINE_BYTES`.
-pub async fn read_next_sse_event<R: AsyncBufRead + Unpin>(
-    reader: &mut R,
-    parser: &mut SseParser,
-) -> Result<Option<SseEvent>, SseParseError> {
-    let mut raw = Vec::new();
-    loop {
-        raw.clear();
-        let limit = (MAX_SSE_LINE_BYTES + 2) as u64;
-        let read = reader
-            .take(limit)
-            .read_until(b'\n', &mut raw)
-            .await
-            .map_err(|e| {
-                if e.kind() == std::io::ErrorKind::TimedOut {
-                    SseParseError::TimedOut
-                } else {
-                    SseParseError::Io(e.to_string())
-                }
-            })?;
-        if read == 0 {
-            let mut rem = parser.finish()?;
-            return Ok(rem.pop());
-        }
-        let events = parser.push_bytes(&raw)?;
-        if let Some(ev) = events.into_iter().next() {
-            return Ok(Some(ev));
-        }
     }
 }

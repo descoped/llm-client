@@ -1,6 +1,6 @@
-use crate::adapters::parse_openai_error;
+use crate::adapters::{encode_path_segment, parse_openai_error};
 use crate::credential::{ProviderAuthMode, ProviderCredential};
-use crate::egress::{HttpEgress, classify_generic_status};
+use crate::egress::{HttpEgress, classify_generic_status, sensitive_header_value};
 use crate::error::LlmProviderError;
 use crate::profile::{ProviderKind, ProviderProfile};
 use crate::provider::{ChunkStream, ClientOptions, LlmProvider, preflight_check};
@@ -10,9 +10,12 @@ use crate::types::{
     ContentBlock, FinishReason, LlmRequest, LlmResponse, ModelInfo, ProviderCapability,
     ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice, UpstreamRoute,
 };
+use reqwest::header::HeaderValue;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 use tokio_util::sync::CancellationToken;
+use url::form_urlencoded;
+use zeroize::Zeroizing;
 
 pub const OPENROUTER_DEFAULT_BASE_URL: &str = "https://openrouter.ai/api/v1";
 
@@ -25,7 +28,8 @@ enum ChatDialect {
 
 pub struct OpenAiChatProvider {
     profile: ProviderProfile,
-    credential: Option<ProviderCredential>,
+    auth_mode: ProviderAuthMode,
+    auth_header: Option<HeaderValue>,
     dialect: ChatDialect,
     egress: HttpEgress,
     capabilities: BTreeSet<ProviderCapability>,
@@ -47,19 +51,29 @@ impl OpenAiChatProvider {
         } else {
             ChatDialect::GenericCompat
         };
-        if let Some(ref cred) = credential
-            && cred.expose_api_key().is_none()
-        {
-            return Err(LlmProviderError::configuration(format!(
-                "openai_compatible requires api_key credential, got {}",
-                cred.auth_mode().as_str()
-            )));
-        }
         if profile.credential_ref().is_some() && credential.is_none() {
             return Err(LlmProviderError::configuration(
                 "profile requires a credential",
             ));
         }
+        let (auth_mode, auth_header) = match credential {
+            Some(cred) => {
+                let Some(key) = cred.expose_api_key() else {
+                    return Err(LlmProviderError::configuration(format!(
+                        "openai_compatible requires api_key credential, got {}",
+                        cred.auth_mode().as_str()
+                    )));
+                };
+                let raw = match dialect {
+                    ChatDialect::Azure => Zeroizing::new(key.to_string()),
+                    ChatDialect::GenericCompat | ChatDialect::OpenRouter => {
+                        Zeroizing::new(format!("Bearer {key}"))
+                    }
+                };
+                (cred.auth_mode(), Some(sensitive_header_value(raw)?))
+            }
+            None => (ProviderAuthMode::Unspecified, None),
+        };
         let capabilities = options.capabilities_override.clone().unwrap_or_else(|| {
             BTreeSet::from([
                 ProviderCapability::BasicCompletion,
@@ -72,7 +86,8 @@ impl OpenAiChatProvider {
         let egress = HttpEgress::new(options)?;
         Ok(Self {
             profile,
-            credential,
+            auth_mode,
+            auth_header,
             dialect,
             egress,
             capabilities,
@@ -92,12 +107,16 @@ impl OpenAiChatProvider {
         let cred = credential.ok_or_else(|| {
             LlmProviderError::configuration("openrouter requires an api_key credential")
         })?;
-        if cred.expose_api_key().is_none() {
+        let Some(key) = cred.expose_api_key() else {
             return Err(LlmProviderError::configuration(format!(
                 "openrouter requires api_key credential, got {}",
                 cred.auth_mode().as_str()
             )));
-        }
+        };
+        let auth_mode = cred.auth_mode();
+        let auth_header = Some(sensitive_header_value(Zeroizing::new(format!(
+            "Bearer {key}"
+        )))?);
         let capabilities = options.capabilities_override.clone().unwrap_or_else(|| {
             BTreeSet::from([
                 ProviderCapability::BasicCompletion,
@@ -110,7 +129,8 @@ impl OpenAiChatProvider {
         let egress = HttpEgress::new(options)?;
         Ok(Self {
             profile,
-            credential: Some(cred),
+            auth_mode,
+            auth_header,
             dialect: ChatDialect::OpenRouter,
             egress,
             capabilities,
@@ -132,8 +152,11 @@ impl OpenAiChatProvider {
                     .profile
                     .api_version()
                     .ok_or_else(|| LlmProviderError::configuration("missing Azure api_version"))?;
+                let encoded_deployment = encode_path_segment(deployment);
+                let encoded_version: String =
+                    form_urlencoded::byte_serialize(api_version.as_bytes()).collect();
                 Ok(format!(
-                    "{base}/openai/deployments/{deployment}/chat/completions?api-version={api_version}"
+                    "{base}/openai/deployments/{encoded_deployment}/chat/completions?api-version={encoded_version}"
                 ))
             }
             ChatDialect::GenericCompat => {
@@ -161,15 +184,13 @@ impl OpenAiChatProvider {
         if stream {
             req = req.header("accept", "text/event-stream");
         }
-        if let Some(ref cred) = self.credential
-            && let Some(key) = cred.expose_api_key()
-        {
+        if let Some(ref val) = self.auth_header {
             match self.dialect {
                 ChatDialect::Azure => {
-                    req = req.header("api-key", key);
+                    req = req.header("api-key", val.clone());
                 }
                 ChatDialect::GenericCompat | ChatDialect::OpenRouter => {
-                    req = req.header("authorization", format!("Bearer {key}"));
+                    req = req.header("authorization", val.clone());
                 }
             }
         }
@@ -216,10 +237,7 @@ impl LlmProvider for OpenAiChatProvider {
     }
 
     fn auth_mode(&self) -> ProviderAuthMode {
-        self.credential
-            .as_ref()
-            .map(ProviderCredential::auth_mode)
-            .unwrap_or(ProviderAuthMode::Unspecified)
+        self.auth_mode
     }
 
     fn capabilities(&self) -> BTreeSet<ProviderCapability> {
@@ -282,10 +300,7 @@ impl LlmProvider for OpenAiChatProvider {
         let status = resp.status().as_u16();
         if !(200..300).contains(&status) {
             let headers = resp.headers().clone();
-            let raw_body = resp
-                .bytes()
-                .await
-                .map_err(|e| LlmProviderError::http(e.to_string()))?;
+            let raw_body = self.egress.read_error_body(resp, cancel).await?;
             return Err(self.classify_error(status, &headers, &raw_body, &request.model));
         }
 
@@ -368,14 +383,20 @@ fn build_chat_body(
     for msg in &request.messages {
         match msg.role {
             Role::System => {
-                let text = msg
-                    .content
-                    .iter()
-                    .filter_map(|b| match b {
-                        ContentBlock::Text { text } => Some(text.as_str()),
-                        _ => None,
-                    })
-                    .collect::<String>();
+                let mut text = String::new();
+                for block in &msg.content {
+                    match block {
+                        ContentBlock::Text { text: t } => text.push_str(t),
+                        ContentBlock::ToolUse { .. }
+                        | ContentBlock::ToolResult { .. }
+                        | ContentBlock::Thinking { .. }
+                        | ContentBlock::RedactedThinking { .. } => {
+                            return Err(LlmProviderError::internal(
+                                "system message may contain only text content blocks",
+                            ));
+                        }
+                    }
+                }
                 wire_messages.push(json!({ "role": "system", "content": text }));
             }
             Role::User => {
@@ -399,7 +420,13 @@ fn build_chat_body(
                             }));
                         }
                         ContentBlock::Text { text } => text_parts.push_str(text),
-                        _ => {}
+                        ContentBlock::ToolUse { .. }
+                        | ContentBlock::Thinking { .. }
+                        | ContentBlock::RedactedThinking { .. } => {
+                            return Err(LlmProviderError::internal(
+                                "user message may contain only text or tool_result blocks",
+                            ));
+                        }
                     }
                 }
                 if !text_parts.is_empty() {
@@ -411,7 +438,7 @@ fn build_chat_body(
                 let mut tool_calls: Vec<Value> = Vec::new();
                 for block in &msg.content {
                     match block {
-                        ContentBlock::Text { text } | ContentBlock::Thinking { text, .. } => {
+                        ContentBlock::Text { text } => {
                             text_parts.push_str(text);
                         }
                         ContentBlock::ToolUse {
@@ -426,7 +453,14 @@ fn build_chat_body(
                                 "function": { "name": name, "arguments": args },
                             }));
                         }
-                        ContentBlock::ToolResult { .. } | ContentBlock::RedactedThinking { .. } => {
+                        // Chat Completions has no standard structured thinking replay field;
+                        // deliberately omit private reasoning blocks rather than leaking them
+                        // into visible assistant `content`.
+                        ContentBlock::Thinking { .. } | ContentBlock::RedactedThinking { .. } => {}
+                        ContentBlock::ToolResult { .. } => {
+                            return Err(LlmProviderError::internal(
+                                "assistant message cannot contain tool_result blocks",
+                            ));
                         }
                     }
                 }

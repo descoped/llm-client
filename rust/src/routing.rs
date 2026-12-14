@@ -31,8 +31,8 @@ pub fn resolve_model_route(
     }
 
     let mut listing_providers = BTreeSet::new();
-    let mut explicit_matches: BTreeMap<String, String> = BTreeMap::new();
-    let mut wildcard_matches: BTreeMap<String, String> = BTreeMap::new();
+    let mut explicit_matches: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut wildcard_matches: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
 
     for spec in &matching_specs {
         listing_providers.insert(spec.provider.clone());
@@ -41,9 +41,15 @@ pub fn resolve_model_route(
                 continue;
             }
             if profile.serves().is_empty() {
-                wildcard_matches.insert(profile.id().to_string(), spec.id.clone());
+                wildcard_matches
+                    .entry(profile.id().to_string())
+                    .or_default()
+                    .insert(spec.id.clone());
             } else if profile.serves().iter().any(|s| s == &spec.id) {
-                explicit_matches.insert(profile.id().to_string(), spec.id.clone());
+                explicit_matches
+                    .entry(profile.id().to_string())
+                    .or_default()
+                    .insert(spec.id.clone());
             }
         }
     }
@@ -60,7 +66,14 @@ pub fn resolve_model_route(
             providers: listing_providers.into_iter().collect(),
         }),
         1 => {
-            let (profile_id, canonical_model) = winners.into_iter().next().unwrap();
+            let (profile_id, canonical_models) = winners.into_iter().next().unwrap();
+            if canonical_models.len() > 1 {
+                return Err(ModelRouteError::AmbiguousProvider {
+                    model: model.to_string(),
+                    profiles: vec![profile_id],
+                });
+            }
+            let canonical_model = canonical_models.into_iter().next().unwrap();
             Ok(ResolvedModelRoute {
                 profile_id,
                 canonical_model,

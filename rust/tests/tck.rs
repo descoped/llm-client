@@ -1014,3 +1014,87 @@ fn closed_vocabulary_exhaustive_canaries() {
     let _ = SystemTime::now();
     let _ = Arc::new(());
 }
+
+#[test]
+fn review_regressions_fail_closed() {
+    // 1. Unknown fields on core request/sampling structs must fail closed.
+    let err = serde_json::from_value::<LlmRequest>(json!({
+        "model": "gpt-6.2-sol",
+        "messages": [{"role": "user", "content": [{"kind": "text", "text": "hi"}]}],
+        "max_tokens": 64,
+        "sampling": {"temprature": 0.2}
+    }))
+    .unwrap_err();
+    assert!(
+        err.to_string().contains("unknown field"),
+        "expected unknown field error, got: {err}"
+    );
+
+    // 2. Hostile Vertex project/location values must be rejected in ProviderCredential::gcp_adc.
+    assert!(
+        ProviderCredential::gcp_adc("my-proj", "attacker.example/x", Some("tok".into())).is_err()
+    );
+    assert!(ProviderCredential::gcp_adc("../evil", "us-central1", Some("tok".into())).is_err());
+    assert!(ProviderCredential::gcp_adc("my-proj-1", "us-central1", Some("tok".into())).is_ok());
+
+    // 3. Exact 1 MiB SSE line ending with CRLF must succeed; 1 MiB + 1 byte must fail.
+    let mut parser = SseParser::new();
+    let mut exact_line = b"data: ".to_vec();
+    exact_line.resize(descoped_llm_client::MAX_SSE_LINE_BYTES, b'a');
+    exact_line.extend_from_slice(b"\r\n\r\n");
+    let events = parser
+        .push_bytes(&exact_line)
+        .expect("exact 1 MiB CRLF line must succeed");
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        events[0].data.len(),
+        descoped_llm_client::MAX_SSE_LINE_BYTES - 6
+    );
+
+    let mut parser2 = SseParser::new();
+    let mut over_line = b"data: ".to_vec();
+    over_line.resize(descoped_llm_client::MAX_SSE_LINE_BYTES + 1, b'a');
+    over_line.extend_from_slice(b"\r\n");
+    let err = parser2.push_bytes(&over_line).unwrap_err();
+    assert!(matches!(err, SseParseError::LineTooLong));
+
+    // 4. Conflicting canonical_model aliases on the same profile must fail closed as AmbiguousProvider.
+    let profile = ProviderProfile::new(ProviderProfileParams {
+        id: "dup".into(),
+        kind: ProviderKind::Openai,
+        base_url: None,
+        credential_ref: Some("ref".into()),
+        deployment: None,
+        api_version: None,
+        serves: vec![],
+        default_model: None,
+        default_reasoning: None,
+    })
+    .unwrap();
+    let catalog: Vec<ModelSpec> = serde_json::from_value(json!([
+        {
+            "id": "m-one",
+            "aliases": ["shared"],
+            "provider": "openai",
+            "display_name": "One",
+            "context_window": 128000,
+            "max_output": 4096,
+            "capabilities": ["basic_completion"]
+        },
+        {
+            "id": "m-two",
+            "aliases": ["shared"],
+            "provider": "openai",
+            "display_name": "Two",
+            "context_window": 128000,
+            "max_output": 4096,
+            "capabilities": ["basic_completion"]
+        }
+    ]))
+    .unwrap();
+    let err = resolve_model_route("shared", &catalog, &[profile]).unwrap_err();
+    assert!(
+        matches!(err, ModelRouteError::AmbiguousProvider { .. }),
+        "expected AmbiguousProvider, got: {err:?}"
+    );
+}
