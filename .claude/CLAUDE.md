@@ -11,7 +11,8 @@ boundary: **validated parameters & credentials → vendor wire request → typed
 chains, prompt templates, agent loops, memory stores, RAG pipelines, config-file loaders, or proxy/gateway servers.
 
 **Status:** M0 (normative spec + 100-case executable Conformance TCK), M1 (Rust North Star `rust/`), and M2 TypeScript
-(`ts/`) and Python (`python/`) are implemented at 100% parity against `tck/manifest.json`. Java and Go follow in M2.
+(`ts/`), Python (`python/`), and Go (`go/`) are implemented at 100% parity against `tck/manifest.json`. Java follows in
+M2.
 
 ## Repository layout
 
@@ -84,6 +85,8 @@ just tck-ts          # pnpm typecheck/build/test on ts/ + 100% parity gate
 pnpm --dir ts exec vitest run -t "<name>"                                 # run single TS test
 just tck-python      # uv ruff/ty/pytest on python/ + 100% parity gate
 uv --directory python run pytest -k "<name>"                              # run single Python test
+just tck-go          # gofmt/vet/race test on go/ + 100% parity gate
+go -C go test -run TestTCKConformance100Percent ./...                     # run single Go test
 ```
 
 Update this section with per-language build and single-test commands as `rust/`, `ts/`, `python/`, `java/`, and `go/`

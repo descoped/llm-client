@@ -1,0 +1,209 @@
+package llmclient
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"iter"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	DefaultConnectTimeout      = 30 * time.Second
+	DefaultUnaryDeadline       = 120 * time.Second
+	DefaultAwaitingResponse    = 600 * time.Second
+	DefaultStreamIdle          = 600 * time.Second
+	DefaultRetryBackoffBase    = 500 * time.Millisecond
+	DefaultRetryBackoffCeiling = 8 * time.Second
+	DefaultMaxRetryAfter       = 60 * time.Second
+	MaxRateLimitRetries        = 6
+)
+
+// ClientOptions configures timeouts, retry budgets, and optional provider settings.
+type ClientOptions struct {
+	ConnectTimeout                time.Duration
+	UnaryDeadline                 time.Duration
+	AwaitingResponse              time.Duration
+	StreamIdle                    time.Duration
+	RetryBackoffBase              time.Duration
+	RetryBackoffBaseSet           bool
+	RetryBackoffCeiling           time.Duration
+	MaxRetryAfter                 time.Duration
+	MaxRateLimitRetries           int
+	MaxRateLimitRetriesSet        bool
+	CapabilitiesOverride          CapabilitySet
+	OpenRouterReferer             *string
+	OpenRouterTitle               *string
+	OpenRouterProviderPreferences any
+}
+
+// DefaultClientOptions returns a ClientOptions populated with normative defaults.
+func DefaultClientOptions() ClientOptions {
+	return ClientOptions{
+		ConnectTimeout:         DefaultConnectTimeout,
+		UnaryDeadline:          DefaultUnaryDeadline,
+		AwaitingResponse:       DefaultAwaitingResponse,
+		StreamIdle:             DefaultStreamIdle,
+		RetryBackoffBase:       DefaultRetryBackoffBase,
+		RetryBackoffBaseSet:    true,
+		RetryBackoffCeiling:    DefaultRetryBackoffCeiling,
+		MaxRetryAfter:          DefaultMaxRetryAfter,
+		MaxRateLimitRetries:    MaxRateLimitRetries,
+		MaxRateLimitRetriesSet: true,
+	}
+}
+
+func (o ClientOptions) withDefaults() ClientOptions {
+	if o.ConnectTimeout <= 0 {
+		o.ConnectTimeout = DefaultConnectTimeout
+	}
+	if o.UnaryDeadline <= 0 {
+		o.UnaryDeadline = DefaultUnaryDeadline
+	}
+	if o.AwaitingResponse <= 0 {
+		o.AwaitingResponse = DefaultAwaitingResponse
+	}
+	if o.StreamIdle <= 0 {
+		o.StreamIdle = DefaultStreamIdle
+	}
+	if !o.RetryBackoffBaseSet && o.RetryBackoffBase == 0 {
+		o.RetryBackoffBase = DefaultRetryBackoffBase
+	}
+	if o.RetryBackoffCeiling <= 0 {
+		o.RetryBackoffCeiling = DefaultRetryBackoffCeiling
+	}
+	if o.MaxRetryAfter <= 0 {
+		o.MaxRetryAfter = DefaultMaxRetryAfter
+	}
+	if !o.MaxRateLimitRetriesSet && o.MaxRateLimitRetries == 0 {
+		o.MaxRateLimitRetries = MaxRateLimitRetries
+	}
+	return o
+}
+
+type streamItem struct {
+	chunk StreamingChunk
+	err   error
+}
+
+// ChunkStream is a typed streaming iterator with Close() and range-over-func support.
+type ChunkStream struct {
+	ch        <-chan streamItem
+	closeOnce sync.Once
+	closeFn   func()
+}
+
+func newChunkStream(ch <-chan streamItem, closeFn func()) *ChunkStream {
+	return &ChunkStream{
+		ch:      ch,
+		closeFn: closeFn,
+	}
+}
+
+// Next pulls the next StreamingChunk from the stream.
+// Returns (nil, false, nil) on clean EOF, or (nil, false, err) on stream error.
+func (s *ChunkStream) Next() (StreamingChunk, bool, error) {
+	item, ok := <-s.ch
+	if !ok {
+		return nil, false, nil
+	}
+	if item.err != nil {
+		return nil, false, item.err
+	}
+	return item.chunk, true, nil
+}
+
+// All returns an iter.Seq2[StreamingChunk, error] suitable for Go range-over-func iteration.
+func (s *ChunkStream) All() iter.Seq2[StreamingChunk, error] {
+	return func(yield func(StreamingChunk, error) bool) {
+		defer func() { _ = s.Close() }()
+		for item := range s.ch {
+			if item.err != nil {
+				yield(nil, item.err)
+				return
+			}
+			if !yield(item.chunk, nil) {
+				return
+			}
+		}
+	}
+}
+
+// Close promptly terminates the underlying stream and releases resources.
+func (s *ChunkStream) Close() error {
+	s.closeOnce.Do(func() {
+		if s.closeFn != nil {
+			s.closeFn()
+		}
+	})
+	return nil
+}
+
+// LlmProvider is the uniform provider boundary implemented by all wire adapters and test doubles.
+type LlmProvider interface {
+	io.Closer
+	Name() string
+	Kind() ProviderKind
+	AuthMode() ProviderAuthMode
+	Capabilities() CapabilitySet
+	CapabilitiesFor(model string) CapabilitySet
+	MinOutputTokens() uint32
+	Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error)
+	DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error)
+	ListModels(ctx context.Context) ([]ModelInfo, error)
+}
+
+// PreflightCheck runs the normative pre-flight guards in exact spec §2.5 order before any HTTP call.
+func PreflightCheck(ctx context.Context, provider LlmProvider, req LlmRequest, streaming bool) error {
+	if ctx != nil && ctx.Err() != nil {
+		return NewCancelledError()
+	}
+	if strings.TrimSpace(req.Model) == "" {
+		return NewConfigurationError("request.model must not be empty")
+	}
+	minOut := provider.MinOutputTokens()
+	if req.MaxTokens < minOut {
+		return NewConfigurationError(fmt.Sprintf(
+			"request.max_tokens (%d) is below min_output_tokens (%d) for provider %q",
+			req.MaxTokens, minOut, provider.Name(),
+		))
+	}
+	seenTools := make(map[string]struct{}, len(req.Tools))
+	for _, tool := range req.Tools {
+		if strings.TrimSpace(tool.Name) == "" {
+			return NewConfigurationError("tool name must not be empty")
+		}
+		if _, dup := seenTools[tool.Name]; dup {
+			return NewConfigurationError(fmt.Sprintf("duplicate tool name %q", tool.Name))
+		}
+		seenTools[tool.Name] = struct{}{}
+	}
+	caps := provider.CapabilitiesFor(req.Model)
+	if len(req.Tools) > 0 && !caps.Has(CapabilityToolUse) {
+		return NewCapabilityUnsupportedError(CapabilityToolUse)
+	}
+	if _, isSchema := req.ResponseFormat.(ResponseFormatJSONSchema); isSchema && !caps.Has(CapabilityStructuredOutputs) {
+		return NewCapabilityUnsupportedError(CapabilityStructuredOutputs)
+	}
+	if streaming && !caps.Has(CapabilityStreaming) {
+		return NewCapabilityUnsupportedError(CapabilityStreaming)
+	}
+	if js, isSchema := req.ResponseFormat.(ResponseFormatJSONSchema); isSchema {
+		if v := ValidateDialect(js.Schema); v != nil {
+			return NewConfigurationError(fmt.Sprintf(
+				"response_format schema violation at %q: %s",
+				v.Path, v.Reason,
+			))
+		}
+	}
+	switch provider.Kind() {
+	case ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindOpenRouter:
+		if req.Sampling.TopK != nil {
+			return NewConfigurationError("sampling.top_k is not supported by OpenAI-family providers")
+		}
+	case ProviderKindGemini, ProviderKindAnthropic:
+	}
+	return nil
+}

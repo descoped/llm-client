@@ -152,3 +152,36 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/tck-venv"
           "$RUNNER_TEMP/tck-venv/bin/pip" install --quiet jsonschema
           "$RUNNER_TEMP/tck-venv/bin/python" tck/verify_parity.py --manifest tck/manifest.json --repo-root . --require-jsonschema --reports tck-report-python.json
+
+  go:
+    name: Go (100% TCK)
+    needs: tck
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.mod
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        with:
+          workspaces: tck/server -> target
+
+      - name: Format-check, vet, race-test, and run 100-case TCK suite
+        run: |
+          test -z "$(gofmt -l go)"
+          go -C go vet ./...
+          go -C go test -race -count=1 ./...
+
+      - name: Verify 100% TCK parity report (Draft 2020-12)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/tck-venv"
+          "$RUNNER_TEMP/tck-venv/bin/pip" install --quiet jsonschema
+          "$RUNNER_TEMP/tck-venv/bin/python" tck/verify_parity.py --manifest tck/manifest.json --repo-root . --require-jsonschema --reports tck-report-go.json
