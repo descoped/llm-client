@@ -1,0 +1,1123 @@
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Any, Literal, TypeAlias, assert_never
+
+
+class ProviderKind(StrEnum):
+    OPENAI = "openai"
+    OPENAI_COMPATIBLE = "openai_compatible"
+    GEMINI = "gemini"
+    ANTHROPIC = "anthropic"
+    OPENROUTER = "openrouter"
+
+    def catalog_provider(self) -> str:
+        match self:
+            case ProviderKind.OPENAI | ProviderKind.OPENAI_COMPATIBLE:
+                return "openai"
+            case ProviderKind.GEMINI:
+                return "gemini"
+            case ProviderKind.ANTHROPIC:
+                return "anthropic"
+            case ProviderKind.OPENROUTER:
+                return "openrouter"
+            case _:
+                assert_never(self)
+
+
+class ProviderAuthMode(StrEnum):
+    UNSPECIFIED = "unspecified"
+    API_KEY = "api_key"
+    OAUTH_BEARER = "oauth_bearer"
+    GCP_ADC = "gcp_adc"
+
+
+class Role(StrEnum):
+    SYSTEM = "system"
+    USER = "user"
+    ASSISTANT = "assistant"
+
+
+class ReasoningEffort(StrEnum):
+    NONE = "none"
+    MINIMAL = "minimal"
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+
+
+class ProviderCapability(StrEnum):
+    BASIC_COMPLETION = "basic_completion"
+    STREAMING = "streaming"
+    TOOL_USE = "tool_use"
+    STRUCTURED_OUTPUTS = "structured_outputs"
+    MULTI_TURN_REASONING = "multi_turn_reasoning"
+    PROMPT_CACHING = "prompt_caching"
+
+
+def _config_error(message: str) -> Exception:
+    from descoped_llm_client.error import LlmProviderError
+
+    return LlmProviderError.configuration(message)
+
+
+def _check_unknown_keys(data: Mapping[str, Any], allowed: frozenset[str], context: str) -> None:
+    for key in data:
+        if key not in allowed:
+            raise _config_error(f"unknown field '{key}' in {context}")
+
+
+def _require_mapping(value: Any, context: str) -> Mapping[str, Any]:
+    if not isinstance(value, Mapping):
+        raise _config_error(f"{context} must be a mapping/object")
+    return value
+
+
+def _require_str(data: Mapping[str, Any], key: str, context: str) -> str:
+    val = data.get(key)
+    if not isinstance(val, str):
+        raise _config_error(f"{context}.{key} must be a string")
+    return val
+
+
+def _optional_str(data: Mapping[str, Any], key: str, context: str) -> str | None:
+    val = data.get(key)
+    if val is None:
+        return None
+    if not isinstance(val, str):
+        raise _config_error(f"{context}.{key} must be a string or null")
+    return val
+
+
+def _require_int(data: Mapping[str, Any], key: str, context: str) -> int:
+    val = data.get(key)
+    if not isinstance(val, int) or isinstance(val, bool):
+        raise _config_error(f"{context}.{key} must be an integer")
+    return val
+
+
+def _optional_int(data: Mapping[str, Any], key: str, context: str) -> int | None:
+    val = data.get(key)
+    if val is None:
+        return None
+    if not isinstance(val, int) or isinstance(val, bool):
+        raise _config_error(f"{context}.{key} must be an integer or null")
+    return val
+
+
+def _optional_number(data: Mapping[str, Any], key: str, context: str) -> float | None:
+    val = data.get(key)
+    if val is None:
+        return None
+    if not isinstance(val, (int, float)) or isinstance(val, bool):
+        raise _config_error(f"{context}.{key} must be a number or null")
+    return float(val)
+
+
+def _require_bool(data: Mapping[str, Any], key: str, context: str) -> bool:
+    val = data.get(key)
+    if not isinstance(val, bool):
+        raise _config_error(f"{context}.{key} must be a boolean")
+    return val
+
+
+# --- SafetyCategory (closed 11-variant union) ---
+
+
+@dataclass(frozen=True, slots=True)
+class SafetyCategorySafety:
+    kind: Literal["safety"] = "safety"
+
+
+@dataclass(frozen=True, slots=True)
+class SafetyCategoryRecitation:
+    kind: Literal["recitation"] = "recitation"
+
+
+@dataclass(frozen=True, slots=True)
+class SafetyCategoryBlocklist:
+    kind: Literal["blocklist"] = "blocklist"
+
+
+@dataclass(frozen=True, slots=True)
+class SafetyCategoryProhibitedContent:
+    kind: Literal["prohibited_content"] = "prohibited_content"
+
+
+@dataclass(frozen=True, slots=True)
+class SafetyCategorySensitivePii:
+    kind: Literal["sensitive_pii"] = "sensitive_pii"
+
+
+@dataclass(frozen=True, slots=True)
+class SafetyCategoryMalformedToolCall:
+    kind: Literal["malformed_tool_call"] = "malformed_tool_call"
+
+
+@dataclass(frozen=True, slots=True)
+class SafetyCategoryCyber:
+    kind: Literal["cyber"] = "cyber"
+
+
+@dataclass(frozen=True, slots=True)
+class SafetyCategoryBio:
+    kind: Literal["bio"] = "bio"
+
+
+@dataclass(frozen=True, slots=True)
+class SafetyCategoryFrontierLlm:
+    kind: Literal["frontier_llm"] = "frontier_llm"
+
+
+@dataclass(frozen=True, slots=True)
+class SafetyCategoryGeneralHarms:
+    kind: Literal["general_harms"] = "general_harms"
+
+
+@dataclass(frozen=True, slots=True)
+class SafetyCategoryOther:
+    reason: str
+    kind: Literal["other"] = "other"
+
+
+SafetyCategory: TypeAlias = (
+    SafetyCategorySafety
+    | SafetyCategoryRecitation
+    | SafetyCategoryBlocklist
+    | SafetyCategoryProhibitedContent
+    | SafetyCategorySensitivePii
+    | SafetyCategoryMalformedToolCall
+    | SafetyCategoryCyber
+    | SafetyCategoryBio
+    | SafetyCategoryFrontierLlm
+    | SafetyCategoryGeneralHarms
+    | SafetyCategoryOther
+)
+
+
+def safety_category_to_dict(cat: SafetyCategory) -> dict[str, Any]:
+    match cat:
+        case (
+            SafetyCategorySafety()
+            | SafetyCategoryRecitation()
+            | SafetyCategoryBlocklist()
+            | SafetyCategoryProhibitedContent()
+            | SafetyCategorySensitivePii()
+            | SafetyCategoryMalformedToolCall()
+            | SafetyCategoryCyber()
+            | SafetyCategoryBio()
+            | SafetyCategoryFrontierLlm()
+            | SafetyCategoryGeneralHarms()
+        ):
+            return {"kind": cat.kind}
+        case SafetyCategoryOther(reason=reason):
+            return {"kind": "other", "reason": reason}
+        case _:
+            assert_never(cat)
+
+
+def safety_category_from_dict(value: Any) -> SafetyCategory:
+    data = _require_mapping(value, "SafetyCategory")
+    kind = _require_str(data, "kind", "SafetyCategory")
+    if kind == "other":
+        _check_unknown_keys(data, frozenset({"kind", "reason"}), "SafetyCategory")
+        return SafetyCategoryOther(reason=_require_str(data, "reason", "SafetyCategory"))
+    _check_unknown_keys(data, frozenset({"kind"}), "SafetyCategory")
+    match kind:
+        case "safety":
+            return SafetyCategorySafety()
+        case "recitation":
+            return SafetyCategoryRecitation()
+        case "blocklist":
+            return SafetyCategoryBlocklist()
+        case "prohibited_content":
+            return SafetyCategoryProhibitedContent()
+        case "sensitive_pii":
+            return SafetyCategorySensitivePii()
+        case "malformed_tool_call":
+            return SafetyCategoryMalformedToolCall()
+        case "cyber":
+            return SafetyCategoryCyber()
+        case "bio":
+            return SafetyCategoryBio()
+        case "frontier_llm":
+            return SafetyCategoryFrontierLlm()
+        case "general_harms":
+            return SafetyCategoryGeneralHarms()
+        case _:
+            raise _config_error(f"unknown SafetyCategory kind '{kind}'")
+
+
+# --- FinishReason (closed 5-variant union) ---
+
+
+@dataclass(frozen=True, slots=True)
+class FinishReasonEndTurn:
+    kind: Literal["end_turn"] = "end_turn"
+
+
+@dataclass(frozen=True, slots=True)
+class FinishReasonMaxTokens:
+    kind: Literal["max_tokens"] = "max_tokens"
+
+
+@dataclass(frozen=True, slots=True)
+class FinishReasonStopSequence:
+    kind: Literal["stop_sequence"] = "stop_sequence"
+
+
+@dataclass(frozen=True, slots=True)
+class FinishReasonToolUse:
+    kind: Literal["tool_use"] = "tool_use"
+
+
+@dataclass(frozen=True, slots=True)
+class FinishReasonFiltered:
+    reason: SafetyCategory
+    kind: Literal["filtered"] = "filtered"
+
+
+FinishReason: TypeAlias = (
+    FinishReasonEndTurn
+    | FinishReasonMaxTokens
+    | FinishReasonStopSequence
+    | FinishReasonToolUse
+    | FinishReasonFiltered
+)
+
+
+def finish_reason_to_dict(fr: FinishReason) -> dict[str, Any]:
+    match fr:
+        case (
+            FinishReasonEndTurn()
+            | FinishReasonMaxTokens()
+            | FinishReasonStopSequence()
+            | FinishReasonToolUse()
+        ):
+            return {"kind": fr.kind}
+        case FinishReasonFiltered(reason=reason):
+            return {"kind": "filtered", "reason": safety_category_to_dict(reason)}
+        case _:
+            assert_never(fr)
+
+
+def finish_reason_from_dict(value: Any) -> FinishReason:
+    data = _require_mapping(value, "FinishReason")
+    kind = _require_str(data, "kind", "FinishReason")
+    if kind == "filtered":
+        _check_unknown_keys(data, frozenset({"kind", "reason"}), "FinishReason")
+        return FinishReasonFiltered(reason=safety_category_from_dict(data.get("reason")))
+    _check_unknown_keys(data, frozenset({"kind"}), "FinishReason")
+    match kind:
+        case "end_turn":
+            return FinishReasonEndTurn()
+        case "max_tokens":
+            return FinishReasonMaxTokens()
+        case "stop_sequence":
+            return FinishReasonStopSequence()
+        case "tool_use":
+            return FinishReasonToolUse()
+        case _:
+            raise _config_error(f"unknown FinishReason kind '{kind}'")
+
+
+# --- ContentBlock (closed 5-variant union) ---
+
+
+@dataclass(frozen=True, slots=True)
+class TextBlock:
+    text: str
+    kind: Literal["text"] = "text"
+
+
+@dataclass(frozen=True, slots=True)
+class ToolUseBlock:
+    id: str
+    name: str
+    input: dict[str, Any]
+    signature: str | None = None
+    kind: Literal["tool_use"] = "tool_use"
+
+
+@dataclass(frozen=True, slots=True)
+class ToolResultBlock:
+    tool_use_id: str
+    output: str
+    is_error: bool
+    kind: Literal["tool_result"] = "tool_result"
+
+
+@dataclass(frozen=True, slots=True)
+class ThinkingBlock:
+    text: str
+    signature: str | None = None
+    encrypted: str | None = None
+    kind: Literal["thinking"] = "thinking"
+
+
+@dataclass(frozen=True, slots=True)
+class RedactedThinkingBlock:
+    data: str
+    kind: Literal["redacted_thinking"] = "redacted_thinking"
+
+
+ContentBlock: TypeAlias = (
+    TextBlock | ToolUseBlock | ToolResultBlock | ThinkingBlock | RedactedThinkingBlock
+)
+
+
+def content_block_to_dict(block: ContentBlock) -> dict[str, Any]:
+    match block:
+        case TextBlock(text=text):
+            return {"kind": "text", "text": text}
+        case ToolUseBlock(id=id_, name=name, input=inp, signature=sig):
+            out: dict[str, Any] = {
+                "kind": "tool_use",
+                "id": id_,
+                "name": name,
+                "input": inp,
+            }
+            if sig is not None:
+                out["signature"] = sig
+            return out
+        case ToolResultBlock(tool_use_id=tid, output=output, is_error=is_error):
+            return {
+                "kind": "tool_result",
+                "tool_use_id": tid,
+                "output": output,
+                "is_error": is_error,
+            }
+        case ThinkingBlock(text=text, signature=sig, encrypted=enc):
+            out = {"kind": "thinking", "text": text}
+            if sig is not None:
+                out["signature"] = sig
+            if enc is not None:
+                out["encrypted"] = enc
+            return out
+        case RedactedThinkingBlock(data=data):
+            return {"kind": "redacted_thinking", "data": data}
+        case _:
+            assert_never(block)
+
+
+def content_block_from_dict(value: Any) -> ContentBlock:
+    data = _require_mapping(value, "ContentBlock")
+    kind = _require_str(data, "kind", "ContentBlock")
+    match kind:
+        case "text":
+            _check_unknown_keys(data, frozenset({"kind", "text"}), "ContentBlock")
+            return TextBlock(text=_require_str(data, "text", "ContentBlock"))
+        case "tool_use":
+            _check_unknown_keys(
+                data, frozenset({"kind", "id", "name", "input", "signature"}), "ContentBlock"
+            )
+            inp = data.get("input")
+            if not isinstance(inp, dict):
+                raise _config_error("ContentBlock.input must be a JSON object")
+            return ToolUseBlock(
+                id=_require_str(data, "id", "ContentBlock"),
+                name=_require_str(data, "name", "ContentBlock"),
+                input=dict(inp),
+                signature=_optional_str(data, "signature", "ContentBlock"),
+            )
+        case "tool_result":
+            _check_unknown_keys(
+                data,
+                frozenset({"kind", "tool_use_id", "output", "is_error"}),
+                "ContentBlock",
+            )
+            return ToolResultBlock(
+                tool_use_id=_require_str(data, "tool_use_id", "ContentBlock"),
+                output=_require_str(data, "output", "ContentBlock"),
+                is_error=_require_bool(data, "is_error", "ContentBlock"),
+            )
+        case "thinking":
+            _check_unknown_keys(
+                data, frozenset({"kind", "text", "signature", "encrypted"}), "ContentBlock"
+            )
+            return ThinkingBlock(
+                text=_require_str(data, "text", "ContentBlock"),
+                signature=_optional_str(data, "signature", "ContentBlock"),
+                encrypted=_optional_str(data, "encrypted", "ContentBlock"),
+            )
+        case "redacted_thinking":
+            _check_unknown_keys(data, frozenset({"kind", "data"}), "ContentBlock")
+            return RedactedThinkingBlock(data=_require_str(data, "data", "ContentBlock"))
+        case _:
+            raise _config_error(f"unknown ContentBlock kind '{kind}'")
+
+
+# --- Message ---
+
+
+@dataclass(frozen=True, slots=True)
+class Message:
+    role: Role
+    content: tuple[ContentBlock, ...]
+
+    @classmethod
+    def system(cls, text: str) -> Message:
+        return cls(role=Role.SYSTEM, content=(TextBlock(text=text),))
+
+    @classmethod
+    def user(cls, text: str) -> Message:
+        return cls(role=Role.USER, content=(TextBlock(text=text),))
+
+    @classmethod
+    def assistant(cls, text: str) -> Message:
+        return cls(role=Role.ASSISTANT, content=(TextBlock(text=text),))
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "role": self.role.value,
+            "content": [content_block_to_dict(b) for b in self.content],
+        }
+
+    @classmethod
+    def from_dict(cls, value: Any) -> Message:
+        data = _require_mapping(value, "Message")
+        _check_unknown_keys(data, frozenset({"role", "content"}), "Message")
+        role_raw = _require_str(data, "role", "Message")
+        try:
+            role = Role(role_raw)
+        except ValueError as exc:
+            raise _config_error(f"invalid Message.role '{role_raw}'") from exc
+        raw_content = data.get("content")
+        if not isinstance(raw_content, Sequence) or isinstance(raw_content, (str, bytes)):
+            raise _config_error("Message.content must be a list of ContentBlock")
+        blocks = tuple(content_block_from_dict(item) for item in raw_content)
+        return cls(role=role, content=blocks)
+
+
+# --- ToolDefinition & ToolChoice ---
+
+
+@dataclass(frozen=True, slots=True)
+class ToolDefinition:
+    name: str
+    description: str
+    input_schema: dict[str, Any]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "description": self.description,
+            "input_schema": self.input_schema,
+        }
+
+    @classmethod
+    def from_dict(cls, value: Any) -> ToolDefinition:
+        data = _require_mapping(value, "ToolDefinition")
+        _check_unknown_keys(
+            data, frozenset({"name", "description", "input_schema"}), "ToolDefinition"
+        )
+        schema = data.get("input_schema")
+        if not isinstance(schema, dict):
+            raise _config_error("ToolDefinition.input_schema must be a JSON object")
+        return cls(
+            name=_require_str(data, "name", "ToolDefinition"),
+            description=_require_str(data, "description", "ToolDefinition"),
+            input_schema=dict(schema),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ToolChoiceAuto:
+    kind: Literal["auto"] = "auto"
+
+
+@dataclass(frozen=True, slots=True)
+class ToolChoiceNone:
+    kind: Literal["none"] = "none"
+
+
+@dataclass(frozen=True, slots=True)
+class ToolChoiceRequired:
+    kind: Literal["required"] = "required"
+
+
+@dataclass(frozen=True, slots=True)
+class ToolChoiceTool:
+    name: str
+    kind: Literal["tool"] = "tool"
+
+
+ToolChoice: TypeAlias = ToolChoiceAuto | ToolChoiceNone | ToolChoiceRequired | ToolChoiceTool
+
+
+def tool_choice_to_dict(tc: ToolChoice) -> dict[str, Any]:
+    match tc:
+        case ToolChoiceAuto() | ToolChoiceNone() | ToolChoiceRequired():
+            return {"kind": tc.kind}
+        case ToolChoiceTool(name=name):
+            return {"kind": "tool", "name": name}
+        case _:
+            assert_never(tc)
+
+
+def tool_choice_from_dict(value: Any) -> ToolChoice:
+    data = _require_mapping(value, "ToolChoice")
+    kind = _require_str(data, "kind", "ToolChoice")
+    if kind == "tool":
+        _check_unknown_keys(data, frozenset({"kind", "name"}), "ToolChoice")
+        return ToolChoiceTool(name=_require_str(data, "name", "ToolChoice"))
+    _check_unknown_keys(data, frozenset({"kind"}), "ToolChoice")
+    match kind:
+        case "auto":
+            return ToolChoiceAuto()
+        case "none":
+            return ToolChoiceNone()
+        case "required":
+            return ToolChoiceRequired()
+        case _:
+            raise _config_error(f"unknown ToolChoice kind '{kind}'")
+
+
+# --- ResponseFormat ---
+
+
+@dataclass(frozen=True, slots=True)
+class ResponseFormatAuto:
+    kind: Literal["auto"] = "auto"
+
+
+@dataclass(frozen=True, slots=True)
+class ResponseFormatJsonSchema:
+    name: str
+    schema: dict[str, Any]
+    kind: Literal["json_schema"] = "json_schema"
+
+
+ResponseFormat: TypeAlias = ResponseFormatAuto | ResponseFormatJsonSchema
+
+
+def response_format_to_dict(rf: ResponseFormat) -> dict[str, Any]:
+    match rf:
+        case ResponseFormatAuto():
+            return {"kind": "auto"}
+        case ResponseFormatJsonSchema(name=name, schema=schema):
+            return {"kind": "json_schema", "name": name, "schema": schema}
+        case _:
+            assert_never(rf)
+
+
+def response_format_from_dict(value: Any) -> ResponseFormat:
+    data = _require_mapping(value, "ResponseFormat")
+    kind = _require_str(data, "kind", "ResponseFormat")
+    match kind:
+        case "auto":
+            _check_unknown_keys(data, frozenset({"kind"}), "ResponseFormat")
+            return ResponseFormatAuto()
+        case "json_schema":
+            _check_unknown_keys(data, frozenset({"kind", "name", "schema"}), "ResponseFormat")
+            schema = data.get("schema")
+            if not isinstance(schema, dict):
+                raise _config_error("ResponseFormat.schema must be a JSON object")
+            return ResponseFormatJsonSchema(
+                name=_require_str(data, "name", "ResponseFormat"),
+                schema=dict(schema),
+            )
+        case _:
+            raise _config_error(f"unknown ResponseFormat kind '{kind}'")
+
+
+# --- Sampling & LlmRequest ---
+
+
+@dataclass(frozen=True, slots=True)
+class Sampling:
+    temperature: float | None = None
+    top_p: float | None = None
+    top_k: int | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        if self.temperature is not None:
+            out["temperature"] = self.temperature
+        if self.top_p is not None:
+            out["top_p"] = self.top_p
+        if self.top_k is not None:
+            out["top_k"] = self.top_k
+        return out
+
+    @classmethod
+    def from_dict(cls, value: Any) -> Sampling:
+        data = _require_mapping(value, "Sampling")
+        _check_unknown_keys(data, frozenset({"temperature", "top_p", "top_k"}), "Sampling")
+        top_k = _optional_int(data, "top_k", "Sampling")
+        if top_k is not None and top_k < 0:
+            raise _config_error("Sampling.top_k must be non-negative")
+        return cls(
+            temperature=_optional_number(data, "temperature", "Sampling"),
+            top_p=_optional_number(data, "top_p", "Sampling"),
+            top_k=top_k,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class LlmRequest:
+    model: str
+    messages: tuple[Message, ...]
+    max_tokens: int
+    tools: tuple[ToolDefinition, ...] = ()
+    tool_choice: ToolChoice | None = None
+    response_format: ResponseFormat = field(default_factory=ResponseFormatAuto)
+    sampling: Sampling = field(default_factory=Sampling)
+    reasoning: ReasoningEffort | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "model": self.model,
+            "messages": [m.to_dict() for m in self.messages],
+            "max_tokens": self.max_tokens,
+            "tools": [t.to_dict() for t in self.tools],
+            "response_format": response_format_to_dict(self.response_format),
+            "sampling": self.sampling.to_dict(),
+        }
+        if self.tool_choice is not None:
+            out["tool_choice"] = tool_choice_to_dict(self.tool_choice)
+        if self.reasoning is not None:
+            out["reasoning"] = self.reasoning.value
+        return out
+
+    @classmethod
+    def from_dict(cls, value: Any) -> LlmRequest:
+        data = _require_mapping(value, "LlmRequest")
+        _check_unknown_keys(
+            data,
+            frozenset(
+                {
+                    "model",
+                    "messages",
+                    "max_tokens",
+                    "tools",
+                    "tool_choice",
+                    "response_format",
+                    "sampling",
+                    "reasoning",
+                }
+            ),
+            "LlmRequest",
+        )
+        model = _require_str(data, "model", "LlmRequest")
+        raw_msgs = data.get("messages")
+        if not isinstance(raw_msgs, Sequence) or isinstance(raw_msgs, (str, bytes)):
+            raise _config_error("LlmRequest.messages must be a list of Message")
+        messages = tuple(Message.from_dict(m) for m in raw_msgs)
+        max_tokens = _require_int(data, "max_tokens", "LlmRequest")
+        if max_tokens < 0:
+            raise _config_error("LlmRequest.max_tokens must be non-negative")
+
+        raw_tools = data.get("tools")
+        if raw_tools is None:
+            tools: tuple[ToolDefinition, ...] = ()
+        elif isinstance(raw_tools, Sequence) and not isinstance(raw_tools, (str, bytes)):
+            tools = tuple(ToolDefinition.from_dict(t) for t in raw_tools)
+        else:
+            raise _config_error("LlmRequest.tools must be a list of ToolDefinition")
+
+        raw_tc = data.get("tool_choice")
+        tool_choice = None if raw_tc is None else tool_choice_from_dict(raw_tc)
+
+        raw_rf = data.get("response_format")
+        response_format: ResponseFormat = (
+            ResponseFormatAuto() if raw_rf is None else response_format_from_dict(raw_rf)
+        )
+
+        raw_sampling = data.get("sampling")
+        sampling = Sampling() if raw_sampling is None else Sampling.from_dict(raw_sampling)
+
+        raw_reasoning = data.get("reasoning")
+        reasoning: ReasoningEffort | None
+        if raw_reasoning is None:
+            reasoning = None
+        elif isinstance(raw_reasoning, str):
+            try:
+                reasoning = ReasoningEffort(raw_reasoning)
+            except ValueError as exc:
+                raise _config_error(f"invalid LlmRequest.reasoning '{raw_reasoning}'") from exc
+        else:
+            raise _config_error("LlmRequest.reasoning must be a string or null")
+
+        return cls(
+            model=model,
+            messages=messages,
+            max_tokens=max_tokens,
+            tools=tools,
+            tool_choice=tool_choice,
+            response_format=response_format,
+            sampling=sampling,
+            reasoning=reasoning,
+        )
+
+
+# --- TokenUsage, UpstreamRoute, LlmResponse ---
+
+
+@dataclass(frozen=True, slots=True)
+class TokenUsage:
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cached_tokens: int = 0
+
+    def to_dict(self) -> dict[str, int]:
+        return {
+            "input_tokens": self.input_tokens,
+            "output_tokens": self.output_tokens,
+            "cached_tokens": self.cached_tokens,
+        }
+
+    @classmethod
+    def from_dict(cls, value: Any) -> TokenUsage:
+        data = _require_mapping(value, "TokenUsage")
+        _check_unknown_keys(
+            data, frozenset({"input_tokens", "output_tokens", "cached_tokens"}), "TokenUsage"
+        )
+        return cls(
+            input_tokens=_require_int(data, "input_tokens", "TokenUsage"),
+            output_tokens=_require_int(data, "output_tokens", "TokenUsage"),
+            cached_tokens=_require_int(data, "cached_tokens", "TokenUsage"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class UpstreamRoute:
+    settled_cost_usd: str | None = None
+    provider_receipt: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        if self.settled_cost_usd is not None:
+            out["settled_cost_usd"] = self.settled_cost_usd
+        if self.provider_receipt is not None:
+            out["provider_receipt"] = self.provider_receipt
+        return out
+
+    @classmethod
+    def from_dict(cls, value: Any) -> UpstreamRoute:
+        data = _require_mapping(value, "UpstreamRoute")
+        _check_unknown_keys(
+            data, frozenset({"settled_cost_usd", "provider_receipt"}), "UpstreamRoute"
+        )
+        return cls(
+            settled_cost_usd=_optional_str(data, "settled_cost_usd", "UpstreamRoute"),
+            provider_receipt=_optional_str(data, "provider_receipt", "UpstreamRoute"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class LlmResponse:
+    content: tuple[ContentBlock, ...]
+    finish_reason: FinishReason
+    usage: TokenUsage
+    model_id: str
+    upstream_route: UpstreamRoute | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "content": [content_block_to_dict(b) for b in self.content],
+            "finish_reason": finish_reason_to_dict(self.finish_reason),
+            "usage": self.usage.to_dict(),
+            "model_id": self.model_id,
+        }
+        if self.upstream_route is not None:
+            out["upstream_route"] = self.upstream_route.to_dict()
+        return out
+
+    @classmethod
+    def from_dict(cls, value: Any) -> LlmResponse:
+        data = _require_mapping(value, "LlmResponse")
+        _check_unknown_keys(
+            data,
+            frozenset({"content", "finish_reason", "usage", "model_id", "upstream_route"}),
+            "LlmResponse",
+        )
+        raw_content = data.get("content")
+        if not isinstance(raw_content, Sequence) or isinstance(raw_content, (str, bytes)):
+            raise _config_error("LlmResponse.content must be a list")
+        content = tuple(content_block_from_dict(b) for b in raw_content)
+        finish_reason = finish_reason_from_dict(data.get("finish_reason"))
+        usage = TokenUsage.from_dict(data.get("usage"))
+        model_id = _require_str(data, "model_id", "LlmResponse")
+        raw_route = data.get("upstream_route")
+        upstream_route = None if raw_route is None else UpstreamRoute.from_dict(raw_route)
+        return cls(
+            content=content,
+            finish_reason=finish_reason,
+            usage=usage,
+            model_id=model_id,
+            upstream_route=upstream_route,
+        )
+
+
+# --- ModelSpec, ModelInfo, ModelRequirements, MissingCapabilities ---
+
+
+@dataclass(frozen=True, slots=True)
+class ModelSpec:
+    provider: str
+    id: str
+    context_window: int
+    max_output: int
+    capabilities: frozenset[ProviderCapability]
+    aliases: tuple[str, ...] = ()
+    display_name: str | None = None
+    supported_reasoning: tuple[ReasoningEffort, ...] = ()
+
+    @classmethod
+    def from_dict(cls, value: Any) -> ModelSpec:
+        data = _require_mapping(value, "ModelSpec")
+        _check_unknown_keys(
+            data,
+            frozenset(
+                {
+                    "provider",
+                    "id",
+                    "aliases",
+                    "display_name",
+                    "context_window",
+                    "max_output",
+                    "capabilities",
+                    "supported_reasoning",
+                }
+            ),
+            "ModelSpec",
+        )
+        raw_aliases = data.get("aliases")
+        if raw_aliases is None:
+            aliases: tuple[str, ...] = ()
+        elif isinstance(raw_aliases, Sequence) and not isinstance(raw_aliases, (str, bytes)):
+            if not all(isinstance(a, str) for a in raw_aliases):
+                raise _config_error("ModelSpec.aliases entries must be strings")
+            aliases = tuple(raw_aliases)
+        else:
+            raise _config_error("ModelSpec.aliases must be a list of strings")
+
+        raw_caps = data.get("capabilities")
+        if not isinstance(raw_caps, Sequence) or isinstance(raw_caps, (str, bytes)):
+            raise _config_error("ModelSpec.capabilities must be a list")
+        caps: set[ProviderCapability] = set()
+        for c in raw_caps:
+            if not isinstance(c, str):
+                raise _config_error("ModelSpec.capabilities entries must be strings")
+            try:
+                caps.add(ProviderCapability(c))
+            except ValueError as exc:
+                raise _config_error(f"unknown ProviderCapability '{c}'") from exc
+
+        raw_reasoning = data.get("supported_reasoning")
+        if raw_reasoning is None:
+            supported_reasoning: tuple[ReasoningEffort, ...] = ()
+        elif isinstance(raw_reasoning, Sequence) and not isinstance(raw_reasoning, (str, bytes)):
+            parsed_r: list[ReasoningEffort] = []
+            for r in raw_reasoning:
+                if not isinstance(r, str):
+                    raise _config_error("ModelSpec.supported_reasoning entries must be strings")
+                try:
+                    parsed_r.append(ReasoningEffort(r))
+                except ValueError as exc:
+                    raise _config_error(f"unknown ReasoningEffort '{r}'") from exc
+            supported_reasoning = tuple(parsed_r)
+        else:
+            raise _config_error("ModelSpec.supported_reasoning must be a list")
+
+        return cls(
+            provider=_require_str(data, "provider", "ModelSpec"),
+            id=_require_str(data, "id", "ModelSpec"),
+            aliases=aliases,
+            display_name=_optional_str(data, "display_name", "ModelSpec"),
+            context_window=_require_int(data, "context_window", "ModelSpec"),
+            max_output=_require_int(data, "max_output", "ModelSpec"),
+            capabilities=frozenset(caps),
+            supported_reasoning=supported_reasoning,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ModelInfo:
+    id: str
+    display_name: str | None = None
+    context_window: int | None = None
+    max_output: int | None = None
+    capabilities: frozenset[ProviderCapability] = frozenset()
+
+
+@dataclass(frozen=True, slots=True)
+class ModelRequirements:
+    capabilities: frozenset[ProviderCapability] = frozenset()
+    min_context_window: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MissingCapabilities:
+    unstated: frozenset[ProviderCapability]
+    unhonoured: frozenset[ProviderCapability]
+
+    @classmethod
+    def of(
+        cls,
+        required: frozenset[ProviderCapability],
+        stated: frozenset[ProviderCapability],
+        honoured: frozenset[ProviderCapability],
+    ) -> MissingCapabilities | None:
+        unstated = frozenset(cap for cap in required if cap not in stated)
+        unhonoured = frozenset(cap for cap in required if cap in stated and cap not in honoured)
+        if not unstated and not unhonoured:
+            return None
+        return cls(unstated=unstated, unhonoured=unhonoured)
+
+
+# --- StreamingChunk (closed 12-variant union) ---
+
+
+@dataclass(frozen=True, slots=True)
+class TextDeltaChunk:
+    text: str
+    kind: Literal["text_delta"] = "text_delta"
+
+
+@dataclass(frozen=True, slots=True)
+class ThinkingDeltaChunk:
+    text: str
+    kind: Literal["thinking_delta"] = "thinking_delta"
+
+
+@dataclass(frozen=True, slots=True)
+class ThinkingSignatureChunk:
+    signature: str
+    kind: Literal["thinking_signature"] = "thinking_signature"
+
+
+@dataclass(frozen=True, slots=True)
+class ThinkingEncryptedChunk:
+    encrypted: str
+    kind: Literal["thinking_encrypted"] = "thinking_encrypted"
+
+
+@dataclass(frozen=True, slots=True)
+class RedactedThinkingChunk:
+    data: str
+    kind: Literal["redacted_thinking"] = "redacted_thinking"
+
+
+@dataclass(frozen=True, slots=True)
+class ToolUseStartChunk:
+    id: str
+    name: str
+    kind: Literal["tool_use_start"] = "tool_use_start"
+
+
+@dataclass(frozen=True, slots=True)
+class ToolUseDeltaChunk:
+    partial_args: str
+    kind: Literal["tool_use_delta"] = "tool_use_delta"
+
+
+@dataclass(frozen=True, slots=True)
+class ToolUseSignatureChunk:
+    signature: str
+    kind: Literal["tool_use_signature"] = "tool_use_signature"
+
+
+@dataclass(frozen=True, slots=True)
+class ToolUseStopChunk:
+    kind: Literal["tool_use_stop"] = "tool_use_stop"
+
+
+@dataclass(frozen=True, slots=True)
+class MessageDeltaChunk:
+    finish_reason: FinishReason | None = None
+    usage: TokenUsage | None = None
+    kind: Literal["message_delta"] = "message_delta"
+
+
+@dataclass(frozen=True, slots=True)
+class ModelIdChunk:
+    model: str
+    kind: Literal["model_id"] = "model_id"
+
+
+@dataclass(frozen=True, slots=True)
+class UpstreamRouteChunk:
+    route: UpstreamRoute
+    kind: Literal["upstream_route"] = "upstream_route"
+
+
+StreamingChunk: TypeAlias = (
+    TextDeltaChunk
+    | ThinkingDeltaChunk
+    | ThinkingSignatureChunk
+    | ThinkingEncryptedChunk
+    | RedactedThinkingChunk
+    | ToolUseStartChunk
+    | ToolUseDeltaChunk
+    | ToolUseSignatureChunk
+    | ToolUseStopChunk
+    | MessageDeltaChunk
+    | ModelIdChunk
+    | UpstreamRouteChunk
+)
+
+
+def streaming_chunk_from_dict(value: Any) -> StreamingChunk:
+    data = _require_mapping(value, "StreamingChunk")
+    kind = _require_str(data, "kind", "StreamingChunk")
+    match kind:
+        case "text_delta":
+            _check_unknown_keys(data, frozenset({"kind", "text"}), "StreamingChunk")
+            return TextDeltaChunk(text=_require_str(data, "text", "StreamingChunk"))
+        case "thinking_delta":
+            _check_unknown_keys(data, frozenset({"kind", "text"}), "StreamingChunk")
+            return ThinkingDeltaChunk(text=_require_str(data, "text", "StreamingChunk"))
+        case "thinking_signature":
+            _check_unknown_keys(data, frozenset({"kind", "signature"}), "StreamingChunk")
+            return ThinkingSignatureChunk(
+                signature=_require_str(data, "signature", "StreamingChunk")
+            )
+        case "thinking_encrypted":
+            _check_unknown_keys(data, frozenset({"kind", "encrypted"}), "StreamingChunk")
+            return ThinkingEncryptedChunk(
+                encrypted=_require_str(data, "encrypted", "StreamingChunk")
+            )
+        case "redacted_thinking":
+            _check_unknown_keys(data, frozenset({"kind", "data"}), "StreamingChunk")
+            return RedactedThinkingChunk(data=_require_str(data, "data", "StreamingChunk"))
+        case "tool_use_start":
+            _check_unknown_keys(data, frozenset({"kind", "id", "name"}), "StreamingChunk")
+            return ToolUseStartChunk(
+                id=_require_str(data, "id", "StreamingChunk"),
+                name=_require_str(data, "name", "StreamingChunk"),
+            )
+        case "tool_use_delta":
+            _check_unknown_keys(data, frozenset({"kind", "partial_args"}), "StreamingChunk")
+            return ToolUseDeltaChunk(
+                partial_args=_require_str(data, "partial_args", "StreamingChunk")
+            )
+        case "tool_use_signature":
+            _check_unknown_keys(data, frozenset({"kind", "signature"}), "StreamingChunk")
+            return ToolUseSignatureChunk(
+                signature=_require_str(data, "signature", "StreamingChunk")
+            )
+        case "tool_use_stop":
+            _check_unknown_keys(data, frozenset({"kind"}), "StreamingChunk")
+            return ToolUseStopChunk()
+        case "message_delta":
+            _check_unknown_keys(
+                data, frozenset({"kind", "finish_reason", "usage"}), "StreamingChunk"
+            )
+            raw_fr = data.get("finish_reason")
+            raw_u = data.get("usage")
+            return MessageDeltaChunk(
+                finish_reason=None if raw_fr is None else finish_reason_from_dict(raw_fr),
+                usage=None if raw_u is None else TokenUsage.from_dict(raw_u),
+            )
+        case "model_id":
+            _check_unknown_keys(data, frozenset({"kind", "model"}), "StreamingChunk")
+            return ModelIdChunk(model=_require_str(data, "model", "StreamingChunk"))
+        case "upstream_route":
+            _check_unknown_keys(data, frozenset({"kind", "route"}), "StreamingChunk")
+            return UpstreamRouteChunk(route=UpstreamRoute.from_dict(data.get("route")))
+        case _:
+            raise _config_error(f"unknown StreamingChunk kind '{kind}'")

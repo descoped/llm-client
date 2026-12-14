@@ -1,0 +1,194 @@
+import { LlmClientError } from "./error.js";
+import { assertNever } from "./exhaustive.js";
+
+export const MAX_SSE_LINE_BYTES = 1_048_576;
+
+export interface SseEvent {
+  readonly event?: string;
+  readonly data: string;
+}
+
+export type SseParseError = { readonly kind: "line_too_long" };
+
+function formatSseParseError(error: SseParseError): string {
+  switch (error.kind) {
+    case "line_too_long":
+      return "SSE line exceeded maximum length of 1,048,576 bytes";
+    default:
+      return assertNever(error.kind, "unhandled SseParseError");
+  }
+}
+
+export class SseParserError extends Error {
+  readonly error: SseParseError;
+
+  constructor(error: SseParseError) {
+    super(formatSseParseError(error));
+    this.name = "SseParserError";
+    this.error = error;
+  }
+
+  toLlmClientError(): LlmClientError {
+    return LlmClientError.parse(this.message);
+  }
+}
+
+const utf8Decoder = new TextDecoder("utf-8", { fatal: false });
+
+/** Incremental bounded WHATWG-subset SSE parser (`spec/v0.1.md` §3). */
+export class SseParser {
+  #lineChunks: Uint8Array[] = [];
+  #lineLen = 0;
+  #lastByte = -1;
+  #event: string | undefined;
+  #dataLines: string[] = [];
+
+  /**
+   * Feed raw bytes and return any completed `SseEvent`s.
+   *
+   * `MAX_SSE_LINE_BYTES` caps content bytes excluding the trailing `\r\n` or `\n` terminator.
+   */
+  pushBytes(bytes: Uint8Array): SseEvent[] {
+    const events: SseEvent[] = [];
+    let segStart = 0;
+
+    for (let i = 0; i < bytes.length; i++) {
+      const b = bytes[i]!;
+      if (b === 0x0a) {
+        // Append bytes[segStart..i] to current line buffer
+        if (i > segStart) {
+          this.#appendSlice(bytes.subarray(segStart, i));
+        }
+        segStart = i + 1;
+
+        const line = this.#takeLine();
+        const ev = this.#processLine(line);
+        if (ev !== undefined) {
+          events.push(ev);
+        }
+      } else {
+        const nextLen = this.#lineLen + (i - segStart) + 1;
+        // Allow one extra byte while it could still be the `\r` of a `\r\n` terminator.
+        const overLimit =
+          nextLen > MAX_SSE_LINE_BYTES + 1 || (nextLen === MAX_SSE_LINE_BYTES + 1 && b !== 0x0d);
+        if (overLimit) {
+          throw new SseParserError({ kind: "line_too_long" });
+        }
+      }
+    }
+
+    if (segStart < bytes.length) {
+      this.#appendSlice(bytes.subarray(segStart));
+    }
+
+    return events;
+  }
+
+  /** Flush any buffered line and unterminated event at EOF. */
+  finish(): SseEvent[] {
+    const events: SseEvent[] = [];
+    if (this.#lineLen > 0) {
+      const line = this.#takeLine();
+      const ev = this.#processLine(line);
+      if (ev !== undefined) {
+        events.push(ev);
+      }
+    }
+    const ev = this.#flushEvent();
+    if (ev !== undefined) {
+      events.push(ev);
+    }
+    return events;
+  }
+
+  #appendSlice(slice: Uint8Array): void {
+    if (slice.length === 0) {
+      return;
+    }
+    // Copy so caller buffer mutation cannot corrupt buffered bytes.
+    this.#lineChunks.push(slice.slice());
+    this.#lineLen += slice.length;
+    this.#lastByte = slice[slice.length - 1]!;
+  }
+
+  #takeLine(): string {
+    let effectiveLen = this.#lineLen;
+    const stripCr = effectiveLen > 0 && this.#lastByte === 0x0d;
+    if (stripCr) {
+      effectiveLen -= 1;
+    }
+    if (effectiveLen > MAX_SSE_LINE_BYTES) {
+      this.#lineChunks = [];
+      this.#lineLen = 0;
+      this.#lastByte = -1;
+      throw new SseParserError({ kind: "line_too_long" });
+    }
+
+    if (effectiveLen === 0) {
+      this.#lineChunks = [];
+      this.#lineLen = 0;
+      this.#lastByte = -1;
+      return "";
+    }
+
+    let combined: Uint8Array;
+    if (this.#lineChunks.length === 1) {
+      const only = this.#lineChunks[0]!;
+      combined = stripCr ? only.subarray(0, only.length - 1) : only;
+    } else {
+      combined = new Uint8Array(effectiveLen);
+      let offset = 0;
+      for (const ch of this.#lineChunks) {
+        const remaining = effectiveLen - offset;
+        if (remaining <= 0) {
+          break;
+        }
+        const take = Math.min(ch.length, remaining);
+        combined.set(ch.subarray(0, take), offset);
+        offset += take;
+      }
+    }
+
+    this.#lineChunks = [];
+    this.#lineLen = 0;
+    this.#lastByte = -1;
+    return utf8Decoder.decode(combined);
+  }
+
+  #processLine(line: string): SseEvent | undefined {
+    if (line.length === 0) {
+      return this.#flushEvent();
+    }
+    if (line.startsWith(":")) {
+      return undefined;
+    }
+    const colonIdx = line.indexOf(":");
+    let field: string;
+    let rawVal: string;
+    if (colonIdx === -1) {
+      field = line;
+      rawVal = "";
+    } else {
+      field = line.slice(0, colonIdx);
+      const after = line.slice(colonIdx + 1);
+      rawVal = after.startsWith(" ") ? after.slice(1) : after;
+    }
+    if (field === "data") {
+      this.#dataLines.push(rawVal);
+    } else if (field === "event") {
+      this.#event = rawVal;
+    }
+    return undefined;
+  }
+
+  #flushEvent(): SseEvent | undefined {
+    if (this.#dataLines.length === 0 && this.#event === undefined) {
+      return undefined;
+    }
+    const data = this.#dataLines.join("\n");
+    this.#dataLines = [];
+    const event = this.#event;
+    this.#event = undefined;
+    return event !== undefined ? { event, data } : { data };
+  }
+}

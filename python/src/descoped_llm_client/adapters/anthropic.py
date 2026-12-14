@@ -1,0 +1,560 @@
+from __future__ import annotations
+
+import json
+from collections.abc import AsyncIterator, Mapping
+from typing import Any, assert_never
+
+import httpx
+
+from descoped_llm_client.adapters._common import (
+    as_nonneg_int,
+    extract_single_system_text,
+)
+from descoped_llm_client.credential import (
+    ApiKeyCredential,
+    GcpAdcCredential,
+    OauthBearerCredential,
+    ProviderCredential,
+)
+from descoped_llm_client.egress import HttpEgress, classify_generic_status
+from descoped_llm_client.error import LlmProviderError
+from descoped_llm_client.profile import ProviderProfile
+from descoped_llm_client.provider import (
+    CancellationToken,
+    ClientOptions,
+    LlmProvider,
+    coerce_request,
+    preflight_check,
+)
+from descoped_llm_client.sse import SseEvent
+from descoped_llm_client.types import (
+    ContentBlock,
+    FinishReason,
+    FinishReasonEndTurn,
+    FinishReasonFiltered,
+    FinishReasonMaxTokens,
+    FinishReasonStopSequence,
+    FinishReasonToolUse,
+    LlmRequest,
+    LlmResponse,
+    MessageDeltaChunk,
+    ModelIdChunk,
+    ModelInfo,
+    ProviderAuthMode,
+    ProviderCapability,
+    ProviderKind,
+    RedactedThinkingBlock,
+    RedactedThinkingChunk,
+    ResponseFormatAuto,
+    ResponseFormatJsonSchema,
+    Role,
+    SafetyCategory,
+    SafetyCategoryBio,
+    SafetyCategoryCyber,
+    SafetyCategoryFrontierLlm,
+    SafetyCategoryGeneralHarms,
+    SafetyCategoryOther,
+    SafetyCategorySafety,
+    StreamingChunk,
+    TextBlock,
+    TextDeltaChunk,
+    ThinkingBlock,
+    ThinkingDeltaChunk,
+    ThinkingSignatureChunk,
+    TokenUsage,
+    ToolChoiceAuto,
+    ToolChoiceNone,
+    ToolChoiceRequired,
+    ToolChoiceTool,
+    ToolResultBlock,
+    ToolUseBlock,
+    ToolUseDeltaChunk,
+    ToolUseStartChunk,
+    ToolUseStopChunk,
+)
+
+ANTHROPIC_DEFAULT_BASE_URL: str = "https://api.anthropic.com"
+ANTHROPIC_VERSION: str = "2023-06-01"
+ANTHROPIC_OAUTH_BETA: str = "oauth-2025-04-20"
+
+_DEFAULT_CAPABILITIES: frozenset[ProviderCapability] = frozenset(
+    {
+        ProviderCapability.BASIC_COMPLETION,
+        ProviderCapability.STREAMING,
+        ProviderCapability.TOOL_USE,
+        ProviderCapability.STRUCTURED_OUTPUTS,
+        ProviderCapability.MULTI_TURN_REASONING,
+        ProviderCapability.PROMPT_CACHING,
+    }
+)
+
+
+class AnthropicProvider(LlmProvider):
+    """Anthropic Messages API (/v1/messages) adapter."""
+
+    def __init__(
+        self,
+        profile: ProviderProfile,
+        credential: ProviderCredential | None,
+        options: ClientOptions | None = None,
+    ) -> None:
+        if profile.kind is not ProviderKind.ANTHROPIC:
+            raise LlmProviderError.configuration(
+                "AnthropicProvider requires ProviderKind.ANTHROPIC"
+            )
+        if credential is None:
+            raise LlmProviderError.configuration("anthropic provider requires a credential")
+        match credential:
+            case ApiKeyCredential() | OauthBearerCredential():
+                self._credential: ApiKeyCredential | OauthBearerCredential = credential
+            case GcpAdcCredential():
+                raise LlmProviderError.configuration(
+                    f"anthropic provider rejects credential auth mode "
+                    f"'{credential.auth_mode().value}'"
+                )
+            case _:
+                assert_never(credential)
+
+        opts = options if options is not None else ClientOptions()
+        self._profile = profile
+        self._auth_mode = credential.auth_mode()
+        self._capabilities = (
+            opts.capabilities_override
+            if opts.capabilities_override is not None
+            else _DEFAULT_CAPABILITIES
+        )
+        self._egress = HttpEgress(opts)
+
+    def _endpoint_url(self) -> str:
+        base = self._profile.base_url or ANTHROPIC_DEFAULT_BASE_URL
+        return f"{base}/v1/messages"
+
+    def _headers(self, *, stream: bool) -> dict[str, str]:
+        headers: dict[str, str] = {
+            "content-type": "application/json",
+            "anthropic-version": ANTHROPIC_VERSION,
+        }
+        cred = self._credential
+        match cred:
+            case ApiKeyCredential():
+                headers["x-api-key"] = cred._expose_key()
+            case OauthBearerCredential():
+                headers["authorization"] = f"Bearer {cred._expose_token()}"
+                headers["anthropic-beta"] = ANTHROPIC_OAUTH_BETA
+            case _:
+                assert_never(cred)
+        if stream:
+            headers["accept"] = "text/event-stream"
+        return headers
+
+    def name(self) -> str:
+        return self._profile.id
+
+    def kind(self) -> ProviderKind:
+        return ProviderKind.ANTHROPIC
+
+    def auth_mode(self) -> ProviderAuthMode:
+        return self._auth_mode
+
+    def capabilities(self) -> frozenset[ProviderCapability]:
+        return self._capabilities
+
+    def min_output_tokens(self) -> int:
+        return 1
+
+    async def dispatch(
+        self,
+        request: LlmRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> LlmResponse:
+        req = coerce_request(request)
+        preflight_check(self, req, False, cancel)
+        body = _build_anthropic_body(req, stream=False)
+        url = self._endpoint_url()
+
+        status, headers, raw_body = await self._egress.send_unary_with_retry(
+            cancel,
+            lambda client: client.build_request(
+                "POST", url, headers=self._headers(stream=False), json=body
+            ),
+        )
+
+        if not (200 <= status < 300):
+            raise _classify_anthropic_error(
+                status, headers, raw_body, req.model, self._egress.options.max_retry_after
+            )
+
+        try:
+            val = json.loads(raw_body)
+        except json.JSONDecodeError as exc:
+            raise LlmProviderError.parse(f"invalid Anthropic JSON: {exc}") from exc
+        if not isinstance(val, dict):
+            raise LlmProviderError.parse("invalid Anthropic JSON: root must be object")
+        return _parse_anthropic_body(val, req.model)
+
+    async def dispatch_stream(
+        self,
+        request: LlmRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> AsyncIterator[StreamingChunk]:
+        req = coerce_request(request)
+        preflight_check(self, req, True, cancel)
+        body = _build_anthropic_body(req, stream=True)
+        url = self._endpoint_url()
+
+        resp = await self._egress.send_stream_with_retry(
+            cancel,
+            lambda client: client.build_request(
+                "POST", url, headers=self._headers(stream=True), json=body
+            ),
+        )
+
+        status = resp.status_code
+        if not (200 <= status < 300):
+            headers = httpx.Headers(resp.headers)
+            raw_body = await self._egress.read_error_body(resp, cancel)
+            raise _classify_anthropic_error(
+                status, headers, raw_body, req.model, self._egress.options.max_retry_after
+            )
+
+        initial = [ModelIdChunk(model=req.model)]
+        translator = _AnthropicStreamTranslator()
+        return self._egress.iter_sse_stream(resp, initial, cancel, translator.translate)
+
+    async def list_models(
+        self,
+        cancel: CancellationToken | None = None,
+    ) -> list[ModelInfo]:
+        if cancel is not None and cancel.is_cancelled:
+            raise LlmProviderError.cancelled()
+        return []
+
+    async def aclose(self) -> None:
+        await self._egress.aclose()
+
+
+def _build_anthropic_body(request: LlmRequest, *, stream: bool) -> dict[str, Any]:
+    system_text = extract_single_system_text(request.messages)
+    non_system = [m for m in request.messages if m.role is not Role.SYSTEM]
+    if not non_system or non_system[-1].role is not Role.USER:
+        raise LlmProviderError.internal("Anthropic conversation must end on a user turn")
+
+    messages: list[dict[str, Any]] = []
+    for msg in non_system:
+        match msg.role:
+            case Role.USER:
+                role = "user"
+            case Role.ASSISTANT:
+                role = "assistant"
+            case Role.SYSTEM:
+                continue
+            case _:
+                assert_never(msg.role)
+
+        blocks: list[dict[str, Any]] = []
+        for block in msg.content:
+            match block:
+                case TextBlock(text=text):
+                    blocks.append({"type": "text", "text": text})
+                case ToolUseBlock(id=id_, name=name, input=inp):
+                    blocks.append(
+                        {
+                            "type": "tool_use",
+                            "id": id_,
+                            "name": name,
+                            "input": inp,
+                        }
+                    )
+                case ToolResultBlock(tool_use_id=tid, output=output, is_error=is_error):
+                    blocks.append(
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": tid,
+                            "content": output,
+                            "is_error": is_error,
+                        }
+                    )
+                case ThinkingBlock(text=text, signature=sig):
+                    if not sig:
+                        raise LlmProviderError.configuration(
+                            "replayed Anthropic thinking block requires a non-empty signature"
+                        )
+                    blocks.append(
+                        {
+                            "type": "thinking",
+                            "thinking": text,
+                            "signature": sig,
+                        }
+                    )
+                case RedactedThinkingBlock(data=data):
+                    blocks.append({"type": "redacted_thinking", "data": data})
+                case _:
+                    assert_never(block)
+        messages.append({"role": role, "content": blocks})
+
+    body: dict[str, Any] = {
+        "model": request.model,
+        "max_tokens": request.max_tokens,
+        "messages": messages,
+    }
+    if system_text is not None:
+        body["system"] = system_text
+    if stream:
+        body["stream"] = True
+    if request.tools:
+        body["tools"] = [
+            {
+                "name": t.name,
+                "description": t.description,
+                "input_schema": t.input_schema,
+            }
+            for t in request.tools
+        ]
+    if request.tool_choice is not None:
+        tc = request.tool_choice
+        match tc:
+            case ToolChoiceAuto():
+                body["tool_choice"] = {"type": "auto"}
+            case ToolChoiceNone():
+                body["tool_choice"] = {"type": "none"}
+            case ToolChoiceRequired():
+                body["tool_choice"] = {"type": "any"}
+            case ToolChoiceTool(name=name):
+                body["tool_choice"] = {"type": "tool", "name": name}
+            case _:
+                assert_never(tc)
+    rf = request.response_format
+    match rf:
+        case ResponseFormatAuto():
+            pass
+        case ResponseFormatJsonSchema(schema=schema):
+            body["output_config"] = {"format": {"type": "json_schema", "schema": schema}}
+        case _:
+            assert_never(rf)
+    if request.sampling.temperature is not None:
+        body["temperature"] = request.sampling.temperature
+    if request.sampling.top_p is not None:
+        body["top_p"] = request.sampling.top_p
+    if request.sampling.top_k is not None:
+        body["top_k"] = request.sampling.top_k
+    return body
+
+
+def _parse_anthropic_usage(usage_val: Any) -> TokenUsage:
+    if not isinstance(usage_val, dict):
+        return TokenUsage()
+    base_in = as_nonneg_int(usage_val.get("input_tokens"))
+    cache_create = as_nonneg_int(usage_val.get("cache_creation_input_tokens"))
+    cache_read = as_nonneg_int(usage_val.get("cache_read_input_tokens"))
+    output_tokens = as_nonneg_int(usage_val.get("output_tokens"))
+    return TokenUsage(
+        input_tokens=base_in + cache_create + cache_read,
+        output_tokens=output_tokens,
+        cached_tokens=cache_read,
+    )
+
+
+def _map_anthropic_stop_reason(stop_reason: Any, stop_details: Any) -> FinishReason:
+    if stop_reason is None or stop_reason == "end_turn":
+        return FinishReasonEndTurn()
+    if stop_reason == "max_tokens":
+        return FinishReasonMaxTokens()
+    if stop_reason == "stop_sequence":
+        return FinishReasonStopSequence()
+    if stop_reason == "tool_use":
+        return FinishReasonToolUse()
+    if stop_reason == "refusal":
+        raw_cat = stop_details.get("category") if isinstance(stop_details, dict) else None
+        category: SafetyCategory
+        if raw_cat == "cyber":
+            category = SafetyCategoryCyber()
+        elif raw_cat == "bio":
+            category = SafetyCategoryBio()
+        elif raw_cat == "frontier_llm":
+            category = SafetyCategoryFrontierLlm()
+        elif raw_cat == "general_harms":
+            category = SafetyCategoryGeneralHarms()
+        else:
+            category = SafetyCategorySafety()
+        return FinishReasonFiltered(reason=category)
+    if isinstance(stop_reason, str):
+        return FinishReasonFiltered(reason=SafetyCategoryOther(reason=stop_reason))
+    return FinishReasonEndTurn()
+
+
+def _parse_anthropic_body(val: dict[str, Any], fallback_model: str) -> LlmResponse:
+    content: list[ContentBlock] = []
+    blocks = val.get("content")
+    if isinstance(blocks, list):
+        for b in blocks:
+            if not isinstance(b, dict):
+                continue
+            btype = b.get("type")
+            if btype == "text":
+                t = b.get("text")
+                if isinstance(t, str) and t:
+                    content.append(TextBlock(text=t))
+            elif btype == "thinking":
+                raw_t = b.get("thinking")
+                text = raw_t if isinstance(raw_t, str) else ""
+                raw_sig = b.get("signature")
+                sig = raw_sig if isinstance(raw_sig, str) and raw_sig else None
+                content.append(ThinkingBlock(text=text, signature=sig, encrypted=None))
+            elif btype == "redacted_thinking":
+                d = b.get("data")
+                if isinstance(d, str):
+                    content.append(RedactedThinkingBlock(data=d))
+            elif btype == "tool_use":
+                raw_id = b.get("id")
+                tid = raw_id if isinstance(raw_id, str) else ""
+                raw_name = b.get("name")
+                name = raw_name if isinstance(raw_name, str) else ""
+                raw_inp = b.get("input")
+                if raw_inp is None:
+                    inp: dict[str, Any] = {}
+                elif isinstance(raw_inp, dict):
+                    inp = dict(raw_inp)
+                else:
+                    raise LlmProviderError.parse("Anthropic tool_use.input must be a JSON object")
+                content.append(ToolUseBlock(id=tid, name=name, input=inp, signature=None))
+
+    finish_reason = _map_anthropic_stop_reason(val.get("stop_reason"), val.get("stop_details"))
+    raw_model = val.get("model")
+    model_id = raw_model if isinstance(raw_model, str) and raw_model else fallback_model
+
+    return LlmResponse(
+        content=tuple(content),
+        finish_reason=finish_reason,
+        usage=_parse_anthropic_usage(val.get("usage")),
+        model_id=model_id,
+        upstream_route=None,
+    )
+
+
+class _AnthropicStreamTranslator:
+    def __init__(self) -> None:
+        self._base_usage: TokenUsage = TokenUsage()
+        self._block_kinds: dict[int, str] = {}
+
+    def translate(self, ev: SseEvent) -> list[StreamingChunk]:
+        data = ev.data.strip()
+        if not data:
+            return []
+        try:
+            val = json.loads(data)
+        except json.JSONDecodeError as exc:
+            raise LlmProviderError.parse(f"invalid Anthropic SSE JSON: {exc}") from exc
+        if not isinstance(val, dict):
+            return []
+
+        raw_ty = val.get("type")
+        ty = raw_ty if isinstance(raw_ty, str) else (ev.event or "")
+        chunks: list[StreamingChunk] = []
+
+        if ty == "message_start":
+            msg = val.get("message")
+            if isinstance(msg, dict):
+                m = msg.get("model")
+                if isinstance(m, str) and m:
+                    chunks.append(ModelIdChunk(model=m))
+                self._base_usage = _parse_anthropic_usage(msg.get("usage"))
+        elif ty == "content_block_start":
+            idx = as_nonneg_int(val.get("index"))
+            cb = val.get("content_block")
+            if isinstance(cb, dict):
+                raw_kind = cb.get("type")
+                kind = raw_kind if isinstance(raw_kind, str) else ""
+                self._block_kinds[idx] = kind
+                if kind == "tool_use":
+                    raw_id = cb.get("id")
+                    tid = raw_id if isinstance(raw_id, str) else ""
+                    raw_name = cb.get("name")
+                    name = raw_name if isinstance(raw_name, str) else ""
+                    chunks.append(ToolUseStartChunk(id=tid, name=name))
+                elif kind == "redacted_thinking":
+                    d = cb.get("data")
+                    if isinstance(d, str):
+                        chunks.append(RedactedThinkingChunk(data=d))
+        elif ty == "content_block_delta":
+            delta = val.get("delta")
+            if isinstance(delta, dict):
+                dtype = delta.get("type")
+                if dtype == "text_delta":
+                    t = delta.get("text")
+                    if isinstance(t, str) and t:
+                        chunks.append(TextDeltaChunk(text=t))
+                elif dtype == "thinking_delta":
+                    t = delta.get("thinking")
+                    if isinstance(t, str) and t:
+                        chunks.append(ThinkingDeltaChunk(text=t))
+                elif dtype == "signature_delta":
+                    s = delta.get("signature")
+                    if isinstance(s, str) and s:
+                        chunks.append(ThinkingSignatureChunk(signature=s))
+                elif dtype == "input_json_delta":
+                    p = delta.get("partial_json")
+                    if isinstance(p, str) and p:
+                        chunks.append(ToolUseDeltaChunk(partial_args=p))
+        elif ty == "content_block_stop":
+            idx = as_nonneg_int(val.get("index"))
+            if self._block_kinds.pop(idx, None) == "tool_use":
+                chunks.append(ToolUseStopChunk())
+        elif ty == "message_delta":
+            delta = val.get("delta")
+            stop_reason = delta.get("stop_reason") if isinstance(delta, dict) else None
+            stop_details = delta.get("stop_details") if isinstance(delta, dict) else None
+            finish_reason = (
+                _map_anthropic_stop_reason(stop_reason, stop_details)
+                if isinstance(stop_reason, str)
+                else None
+            )
+            usage_val = val.get("usage")
+            usage: TokenUsage | None = None
+            if isinstance(usage_val, dict):
+                out_tok = usage_val.get("output_tokens")
+                output_tokens = (
+                    out_tok
+                    if isinstance(out_tok, int) and not isinstance(out_tok, bool) and out_tok >= 0
+                    else self._base_usage.output_tokens
+                )
+                usage = TokenUsage(
+                    input_tokens=self._base_usage.input_tokens,
+                    output_tokens=output_tokens,
+                    cached_tokens=self._base_usage.cached_tokens,
+                )
+            chunks.append(MessageDeltaChunk(finish_reason=finish_reason, usage=usage))
+        return chunks
+
+
+def _classify_anthropic_error(
+    status: int,
+    headers: httpx.Headers,
+    raw_body: bytes,
+    model: str,
+    max_retry_after: float,
+) -> LlmProviderError:
+    raw = raw_body.decode("utf-8", errors="replace")
+    try:
+        val = json.loads(raw)
+    except json.JSONDecodeError:
+        val = None
+    if isinstance(val, dict) and isinstance(val.get("error"), dict):
+        err = val["error"]
+        raw_ty = err.get("type")
+        ty = raw_ty if isinstance(raw_ty, str) else ""
+        raw_msg = err.get("message")
+        msg = raw_msg if isinstance(raw_msg, str) else raw
+        lower = msg.lower()
+        if (
+            status == 400
+            and ty == "invalid_request_error"
+            and (
+                lower.startswith("prompt is too long")
+                or lower.startswith("input is too long")
+                or lower.startswith("input length and `max_tokens` exceed context limit")
+            )
+        ):
+            return LlmProviderError.context_exceeded(model=model)
+        formatted = f"{ty}: {msg}" if ty else msg
+        return classify_generic_status(status, headers, formatted, max_retry_after)
+    return classify_generic_status(status, headers, raw, max_retry_after)
