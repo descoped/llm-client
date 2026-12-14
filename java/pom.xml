@@ -80,6 +80,7 @@
                 <configuration>
                     <release>${maven.compiler.release}</release>
                     <doclint>all</doclint>
+                    <failOnWarnings>true</failOnWarnings>
                 </configuration>
             </plugin>
         </plugins>

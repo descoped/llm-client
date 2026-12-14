@@ -2,19 +2,20 @@ package io.descoped.llm.client;
 
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.safe.Secret;
-import io.descoped.safe.SecretMemory;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
-import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
 
 /**
  * Closed, redacting outbound provider credential ({@code spec/v0.1.md} §2.2).
  *
- * <p>Secret bytes are stored off-heap in guarded native memory via {@link io.descoped.safe.Secret}
- * ({@code io.descoped.safe:safe-buffers}) and wiped on {@link #close()}. {@link Object#toString()}
- * always returns {@code <redacted:kind>} and never reveals secret bytes.
+ * <p>Secret bytes at rest are stored off-heap in guarded native memory via
+ * {@link io.descoped.safe.Secret} ({@code io.descoped.safe:safe-buffers}) and wiped on
+ * {@link #close()}. Because {@link java.net.http.HttpRequest.Builder#header(String, String)}
+ * requires a {@code String}, each outbound HTTP request briefly materializes a header string on
+ * the JVM heap inside a scoped callback. {@link Object#toString()} always returns
+ * {@code <redacted:kind>} and never reveals secret bytes.
  */
 public sealed interface ProviderCredential extends AutoCloseable
         permits ProviderCredential.ApiKey,

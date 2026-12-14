@@ -2,6 +2,7 @@ package io.descoped.llm.client;
 
 import io.descoped.llm.client.error.ProfileError;
 import io.descoped.llm.client.json.JsonValue;
+import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -438,9 +439,10 @@ public final class ProviderProfile {
         if (stripped.startsWith("[") && stripped.endsWith("]")) {
             stripped = stripped.substring(1, stripped.length() - 1);
             try {
-                // Only parse IPv6 literal addresses (no DNS lookup).
+                // Only parse IPv6 literal addresses (no DNS lookup); reject IPv4-mapped addresses.
                 if (stripped.indexOf(':') >= 0) {
-                    return InetAddress.ofLiteral(stripped).isLoopbackAddress();
+                    return InetAddress.ofLiteral(stripped) instanceof Inet6Address v6
+                            && v6.isLoopbackAddress();
                 }
             } catch (IllegalArgumentException ignored) {
                 return false;

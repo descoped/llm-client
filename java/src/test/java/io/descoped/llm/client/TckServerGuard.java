@@ -32,15 +32,19 @@ final class TckServerGuard implements AutoCloseable {
     static TckServerGuard start(Path root) throws IOException, InterruptedException {
         Path manifest = root.resolve("tck/server/Cargo.toml");
         Path bin = root.resolve("tck/server/target/debug/llm-client-tck-server");
-        if (!Files.isRegularFile(bin)) {
-            Process build =
-                    new ProcessBuilder("cargo", "build", "--quiet", "--manifest-path", manifest.toString())
-                            .inheritIO()
-                            .start();
-            int code = build.waitFor();
-            if (code != 0) {
-                throw new IllegalStateException("tck/server cargo build failed with exit code " + code);
-            }
+        Process build =
+                new ProcessBuilder(
+                                "cargo",
+                                "build",
+                                "--quiet",
+                                "--locked",
+                                "--manifest-path",
+                                manifest.toString())
+                        .inheritIO()
+                        .start();
+        int code = build.waitFor();
+        if (code != 0) {
+            throw new IllegalStateException("tck/server cargo build failed with exit code " + code);
         }
 
         ProcessBuilder pb;
@@ -58,6 +62,7 @@ final class TckServerGuard implements AutoCloseable {
                             "cargo",
                             "run",
                             "--quiet",
+                            "--locked",
                             "--manifest-path",
                             manifest.toString(),
                             "--",

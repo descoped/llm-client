@@ -1,6 +1,10 @@
 /**
  * Descoped LLM Client — direct, zero-framework Java 25 client library implementing
  * the {@code descoped/llm-client} v0.1 specification.
+ *
+ * <p>Secret bytes at rest are stored in guarded off-heap memory via {@code io.descoped.safe}.
+ * On JDK 25+, launch JVMs with {@code --enable-native-access=io.descoped.safe} to grant native
+ * memory access cleanly without warnings.
  */
 module io.descoped.llm.client {
     requires transitive java.net.http;

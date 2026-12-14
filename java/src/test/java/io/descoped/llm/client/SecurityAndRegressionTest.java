@@ -349,6 +349,18 @@ final class SecurityAndRegressionTest {
                             () -> compat.dispatch(badReq, CancellationToken.none()));
             assertInstanceOf(LlmProviderError.Internal.class, badBlock.error());
         }
+
+        // 6. IPv4-mapped IPv6 loopback [::ffff:127.0.0.1] must fail closed as InsecureBaseUrl.
+        ProfileException mappedLoopback =
+                assertThrows(
+                        ProfileException.class,
+                        () ->
+                                ProviderProfile.of(
+                                        ProviderProfileParams.builder(
+                                                        "v4mapped", ProviderKind.OPENAI_COMPATIBLE)
+                                                .baseUrl("http://[::ffff:127.0.0.1]:8080")
+                                                .build()));
+        assertInstanceOf(ProfileError.InsecureBaseUrl.class, mappedLoopback.error());
     }
 
     @Test
