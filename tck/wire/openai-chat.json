@@ -180,6 +180,108 @@
           "model_id": "gpt-6-luna"
         }
       }
+    },
+    {
+      "id": "wire/openai-chat/streaming-repeated-tool-name",
+      "description": "Chat Completions stream repeating function.name on the same tool index does not emit duplicate tool_use_start",
+      "mode": "stream",
+      "profile": {
+        "id": "compat-stream",
+        "kind": "openai_compatible",
+        "credential_ref": "compat-key"
+      },
+      "credential": { "kind": "api_key", "key": "sk-compat" },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Weather" }] }],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Weather",
+            "input_schema": { "type": "object", "additionalProperties": false, "required": ["city"], "properties": { "city": { "type": "string" } } }
+          }
+        ],
+        "tool_choice": { "kind": "auto" },
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              { "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_rep1\",\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"arguments\":\"{\\\"city\\\":\"}}]},\"finish_reason\":null}]}\n\n" },
+              { "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_rep1\",\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"arguments\":\"\\\"Oslo\\\"}\"}}]},\"finish_reason\":null}]}\n\n" },
+              { "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":8}}\n\n" },
+              { "data": "data: [DONE]\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "min_chunks": 4,
+        "response": {
+          "content": [
+            { "kind": "tool_use", "id": "call_rep1", "name": "get_weather", "input": { "city": "Oslo" } }
+          ],
+          "finish_reason": { "kind": "tool_use" },
+          "usage": { "input_tokens": 11, "output_tokens": 8, "cached_tokens": 0 },
+          "model_id": "gpt-6-luna"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/streaming-refusal-parity",
+      "description": "Chat Completions streaming delta.refusal emits text and FinishReason.filtered(safety) matching unary",
+      "mode": "stream",
+      "profile": {
+        "id": "compat-stream",
+        "kind": "openai_compatible",
+        "credential_ref": "compat-key"
+      },
+      "credential": { "kind": "api_key", "key": "sk-compat" },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Refuse" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              { "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{\"refusal\":\"Cannot comply.\"},\"finish_reason\":null}]}\n\n" },
+              { "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":3}}\n\n" },
+              { "data": "data: [DONE]\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "min_chunks": 3,
+        "response": {
+          "content": [{ "kind": "text", "text": "Cannot comply." }],
+          "finish_reason": { "kind": "filtered", "reason": { "kind": "safety" } },
+          "usage": { "input_tokens": 5, "output_tokens": 3, "cached_tokens": 0 },
+          "model_id": "gpt-6-luna"
+        }
+      }
     }
   ]
 }

@@ -217,6 +217,19 @@
       }
     },
     {
+      "id": "vectors/profile/err-insecure-ipv4-mapped-ipv6-http",
+      "description": "Plain http:// to IPv4-mapped IPv6 address [::ffff:127.0.0.1] is refused as insecure_base_url",
+      "input": {
+        "id": "insecure-v4mapped",
+        "kind": "openai_compatible",
+        "base_url": "http://[::ffff:127.0.0.1]:8080"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "insecure_base_url"
+      }
+    },
+    {
       "id": "vectors/profile/err-invalid-base-url-userinfo",
       "description": "base_url containing userinfo credentials is refused",
       "input": {
