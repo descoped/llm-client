@@ -61,8 +61,9 @@ by one normative specification ([spec/v0.1.md](spec/v0.1.md)) and one shared exe
 ## Local verification
 
 ```sh
-just check     # validates JSON schemas, TCK vectors/wire scenarios, tck/server tests, and Rust North Star 100% TCK
-just tck-rust  # runs fmt, clippy, 100-case TCK suite, and parity verification for rust/
+just check       # validates JSON schemas, TCK vectors/wire scenarios, tck/server tests, and all implemented languages
+just tck-rust    # runs fmt, clippy, 100-case TCK suite, and parity verification for rust/
+just tck-python  # runs ruff, ty, 100-case TCK suite, and parity verification for python/
 ```
 
 ## License
