@@ -1,0 +1,1071 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import pathlib
+import subprocess
+import sys
+from typing import Any, assert_never
+
+import httpx
+import pytest
+
+from descoped_llm_client import (
+    MAX_SSE_LINE_BYTES,
+    AggregatorError,
+    AmbiguousProviderErrorDetail,
+    ApiKeyCredential,
+    CancellationToken,
+    CapabilityUnsupportedErrorDetail,
+    ClientOptions,
+    ContentBlock,
+    ContextExceededErrorDetail,
+    DialectViolationError,
+    FieldNotHonouredErrorDetail,
+    FinishReason,
+    FinishReasonEndTurn,
+    FinishReasonFiltered,
+    FinishReasonMaxTokens,
+    FinishReasonStopSequence,
+    FinishReasonToolUse,
+    GcpAdcCredential,
+    LlmCassette,
+    LlmProviderError,
+    LlmRequest,
+    LlmResponse,
+    Message,
+    ModelRouteError,
+    ModelSpec,
+    NoConfiguredProviderErrorDetail,
+    NotInCatalogErrorDetail,
+    OauthBearerCredential,
+    ProfileError,
+    ProviderAuthMode,
+    ProviderCapability,
+    ProviderKind,
+    ProviderProfile,
+    ProviderProfileParams,
+    RateLimitedErrorDetail,
+    ReasoningEffort,
+    RecordingProvider,
+    RedactedThinkingBlock,
+    ReplayProvider,
+    ResponseFormat,
+    ResponseFormatAuto,
+    ResponseFormatJsonSchema,
+    Role,
+    SafetyCategory,
+    SafetyCategoryBio,
+    SafetyCategoryBlocklist,
+    SafetyCategoryCyber,
+    SafetyCategoryFrontierLlm,
+    SafetyCategoryGeneralHarms,
+    SafetyCategoryMalformedToolCall,
+    SafetyCategoryOther,
+    SafetyCategoryProhibitedContent,
+    SafetyCategoryRecitation,
+    SafetyCategorySafety,
+    SafetyCategorySensitivePii,
+    Sampling,
+    SseEvent,
+    SseParseError,
+    SseParser,
+    StreamAggregator,
+    TextBlock,
+    ThinkingBlock,
+    ToolChoice,
+    ToolChoiceAuto,
+    ToolChoiceNone,
+    ToolChoiceRequired,
+    ToolChoiceTool,
+    ToolDefinition,
+    ToolResultBlock,
+    ToolUseBlock,
+    TransientErrorDetail,
+    UnknownFieldErrorDetail,
+    UpstreamTimeoutErrorDetail,
+    UpstreamTimeoutPhase,
+    capture_safe_headers,
+    coerce_via_tool_use,
+    content_block_from_dict,
+    create_provider,
+    credential_from_dict,
+    exponential_backoff,
+    extract_coerced_response,
+    is_strict_conformant,
+    jcs_canonicalize,
+    parse_retry_after,
+    refuse_ambiguous_routes,
+    request_digest,
+    resolve_model_route,
+    response_format_from_dict,
+    streaming_chunk_from_dict,
+    tool_choice_from_dict,
+    validate_dialect,
+)
+from descoped_llm_client.adapters.gemini import GeminiProvider
+from descoped_llm_client.adapters.openai_chat import _build_chat_body, _ChatDialect
+
+
+def _repo_root() -> pathlib.Path:
+    return pathlib.Path(__file__).resolve().parents[2]
+
+
+def _load_json(path: pathlib.Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+class TckServerGuard:
+    def __init__(self, root: pathlib.Path) -> None:
+        manifest = root / "tck" / "server" / "Cargo.toml"
+        build = subprocess.run(
+            ["cargo", "build", "--quiet", "--manifest-path", str(manifest)],
+            check=False,
+        )
+        assert build.returncode == 0, "tck/server build failed"
+
+        bin_path = root / "tck" / "server" / "target" / "debug" / "llm-client-tck-server"
+        wire_dir = root / "tck" / "wire"
+        if bin_path.is_file():
+            cmd = [str(bin_path), "--wire-dir", str(wire_dir), "--port", "0"]
+        else:
+            cmd = [
+                "cargo",
+                "run",
+                "--quiet",
+                "--manifest-path",
+                str(manifest),
+                "--",
+                "--wire-dir",
+                str(wire_dir),
+                "--port",
+                "0",
+            ]
+        self._proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=sys.stderr,
+            text=True,
+        )
+        assert self._proc.stdout is not None
+        line = self._proc.stdout.readline().strip()
+        assert line.startswith("TCK_SERVER_URL="), f"unexpected startup line: {line!r}"
+        self.base_url: str = line.removeprefix("TCK_SERVER_URL=")
+
+    def close(self) -> None:
+        self._proc.kill()
+        self._proc.wait()
+
+    def __enter__(self) -> TckServerGuard:
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
+        self.close()
+
+
+def _run_profile_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -> None:
+    doc = _load_json(root / "tck" / "vectors" / "profile-validation.json")
+    for case in doc["cases"]:
+        cid: str = case["id"]
+        exp = case["expected"]
+        try:
+            prof = ProviderProfile.from_dict(case["input"])
+            if exp["ok"] and prof.to_dict() == exp["normalized"]:
+                passed.append(cid)
+            else:
+                failed.append(cid)
+        except ProfileError as err:
+            if exp["ok"]:
+                failed.append(cid)
+                continue
+            kind_ok = err.kind == exp["error_kind"]
+            exp_field = exp.get("field")
+            field_ok = True
+            if exp_field is not None:
+                match err.detail:
+                    case UnknownFieldErrorDetail(field=f) | FieldNotHonouredErrorDetail(field=f):
+                        field_ok = f == exp_field
+                    case _:
+                        field_ok = False
+            if kind_ok and field_ok:
+                passed.append(cid)
+            else:
+                failed.append(cid)
+
+
+def _run_credential_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -> None:
+    doc = _load_json(root / "tck" / "vectors" / "credential-redaction.json")
+    for case in doc["cases"]:
+        cid: str = case["id"]
+        exp = case["expected"]
+        if "provider_kind" in case:
+            kind = ProviderKind(case["provider_kind"])
+            cred = credential_from_dict(case["credential"])
+            profile = ProviderProfile.create(
+                ProviderProfileParams(
+                    id="tck-cred-check",
+                    kind=kind,
+                    credential_ref="cred-1",
+                    base_url=(
+                        "https://example.com" if kind is ProviderKind.OPENAI_COMPATIBLE else None
+                    ),
+                )
+            )
+            try:
+                create_provider(profile, cred, ClientOptions())
+                failed.append(cid)
+            except LlmProviderError as err:
+                if err.kind == exp["error_kind"]:
+                    passed.append(cid)
+                else:
+                    failed.append(cid)
+        elif exp["ok"]:
+            try:
+                cred = credential_from_dict(case["credential"])
+            except LlmProviderError:
+                failed.append(cid)
+                continue
+            s_val = str(cred)
+            r_val = repr(cred)
+            secret = exp["must_not_contain"]
+            expected_redacted = exp["redacted_string"]
+            json_refused = False
+            try:
+                json.dumps(cred)
+            except TypeError:
+                json_refused = True
+            ok = (
+                cred.auth_mode().value == exp["auth_mode"]
+                and s_val == expected_redacted
+                and r_val == expected_redacted
+                and secret not in s_val
+                and secret not in r_val
+                and json_refused
+            )
+            if ok:
+                passed.append(cid)
+            else:
+                failed.append(cid)
+        else:
+            try:
+                credential_from_dict(case["credential"])
+                failed.append(cid)
+            except LlmProviderError as err:
+                if err.kind == exp["error_kind"]:
+                    passed.append(cid)
+                else:
+                    failed.append(cid)
+
+
+def _run_routing_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -> None:
+    doc = _load_json(root / "tck" / "vectors" / "model-routing.json")
+    catalog = [ModelSpec.from_dict(item) for item in doc["catalog"]]
+    for case in doc["cases"]:
+        cid: str = case["id"]
+        profiles = [ProviderProfile.from_dict(p) for p in case["profiles"]]
+        exp = case["expected"]
+        try:
+            route = resolve_model_route(case["model"], catalog, profiles)
+            if (
+                exp["ok"]
+                and route.profile_id == exp["profile_id"]
+                and route.canonical_model == exp["canonical_model"]
+            ):
+                passed.append(cid)
+            else:
+                failed.append(cid)
+        except ModelRouteError as err:
+            if exp["ok"]:
+                failed.append(cid)
+                continue
+            kind_ok = err.kind == exp["error_kind"]
+            detail_ok = False
+            match err.detail:
+                case NotInCatalogErrorDetail(model=m):
+                    detail_ok = m == exp["model"]
+                case NoConfiguredProviderErrorDetail(model=m, providers=provs):
+                    detail_ok = m == exp["model"] and list(provs) == exp["providers"]
+                case AmbiguousProviderErrorDetail(model=m, profiles=profs):
+                    detail_ok = m == exp["model"] and list(profs) == exp["profiles"]
+                case _:
+                    assert_never(err.detail)
+            if kind_ok and detail_ok:
+                passed.append(cid)
+            else:
+                failed.append(cid)
+
+
+def _run_sse_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -> None:
+    doc = _load_json(root / "tck" / "vectors" / "sse-parser.json")
+    for case in doc["cases"]:
+        cid: str = case["id"]
+        exp = case["expected"]
+        parser = SseParser()
+        try:
+            if "oversized_line_bytes" in case:
+                n = int(case["oversized_line_bytes"])
+                buf = b"data: " + (b"a" * (n - 6)) + b"\n"
+                events = parser.push_bytes(buf)
+            else:
+                events = []
+                for chunk in case["chunks"]:
+                    events.extend(parser.push_bytes(chunk.encode("utf-8")))
+                events.extend(parser.finish())
+            if exp["ok"]:
+                expected_evs = [SseEvent(event=e["event"], data=e["data"]) for e in exp["events"]]
+                if events == expected_evs:
+                    passed.append(cid)
+                else:
+                    failed.append(cid)
+            else:
+                failed.append(cid)
+        except SseParseError as err:
+            if not exp["ok"] and err.to_provider_error().kind == exp["error_kind"]:
+                passed.append(cid)
+            else:
+                failed.append(cid)
+
+
+def _run_aggregator_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -> None:
+    doc = _load_json(root / "tck" / "vectors" / "stream-aggregator.json")
+    for case in doc["cases"]:
+        cid: str = case["id"]
+        exp = case["expected"]
+        chunks = [streaming_chunk_from_dict(c) for c in case["chunks"]]
+        agg = StreamAggregator()
+        try:
+            for c in chunks:
+                agg.push(c)
+            resp = agg.finalize()
+            if exp["ok"]:
+                exp_resp = LlmResponse.from_dict(exp["response"])
+                if resp == exp_resp:
+                    passed.append(cid)
+                else:
+                    failed.append(cid)
+            else:
+                failed.append(cid)
+        except AggregatorError as err:
+            if not exp["ok"] and err.kind == exp["error_kind"]:
+                passed.append(cid)
+            else:
+                failed.append(cid)
+
+
+def _run_schema_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -> None:
+    doc = _load_json(root / "tck" / "vectors" / "schema-dialect.json")
+    for case in doc["cases"]:
+        cid: str = case["id"]
+        exp = case["expected"]
+        op = case["operation"]
+        ok = False
+        if op == "validate_dialect":
+            try:
+                validate_dialect(case["schema"])
+                ok = bool(exp["ok"])
+            except DialectViolationError as exc:
+                if not exp["ok"]:
+                    exp_path = exp.get("path")
+                    ok = True if exp_path is None else exc.violation.path == exp_path
+        elif op == "is_strict_conformant":
+            ok = is_strict_conformant(case["schema"]) is bool(exp["strict"])
+        elif op == "coerce_roundtrip":
+            tool_name = case["tool_name"]
+            tool_def, choice = coerce_via_tool_use(tool_name, "coerce", case["schema"])
+            resp = LlmResponse.from_dict(case["response"])
+            extracted = extract_coerced_response(resp, tool_name)
+            ok = (
+                tool_def.name == tool_name
+                and choice == ToolChoiceTool(name=tool_name)
+                and extracted == exp["extracted"]
+            )
+        else:
+            raise AssertionError(f"unknown schema operation {op!r}")
+
+        if ok:
+            passed.append(cid)
+        else:
+            failed.append(cid)
+
+
+def _run_retry_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -> None:
+    doc = _load_json(root / "tck" / "vectors" / "retry-policy.json")
+    for case in doc["cases"]:
+        cid: str = case["id"]
+        op = case["operation"]
+        if op == "backoff_schedule":
+            base_s = case["base_ms"] / 1000.0
+            ceiling_s = case["ceiling_ms"] / 1000.0
+            max_retries = int(case["max_retries"])
+            got = [
+                round(exponential_backoff(i, base_s, ceiling_s) * 1000) for i in range(max_retries)
+            ]
+            ok = got == case["expected_delays_ms"]
+        elif op == "parse_retry_after":
+            res = parse_retry_after(
+                case["header"],
+                float(case["now_epoch_s"]),
+                float(case["max_retry_after_s"]),
+            )
+            got_ms = None if res is None else round(res * 1000)
+            ok = got_ms == case["expected_delay_ms"]
+        else:
+            raise AssertionError(f"unknown retry operation {op!r}")
+
+        if ok:
+            passed.append(cid)
+        else:
+            failed.append(cid)
+
+
+def _run_cassette_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -> None:
+    doc = _load_json(root / "tck" / "vectors" / "cassette-digest.json")
+    for case in doc["cases"]:
+        cid: str = case["id"]
+        req = LlmRequest.from_dict(case["request"])
+        canon = jcs_canonicalize(req.to_dict())
+        sha = request_digest(req)
+        if canon == case["expected_canonical_json"] and sha == case["expected_sha256_hex"]:
+            passed.append(cid)
+        else:
+            failed.append(cid)
+
+
+async def _execute_wire_scenario(
+    http: httpx.AsyncClient,
+    server_url: str,
+    sc: dict[str, Any],
+) -> None:
+    sid_resp = await http.post(f"{server_url}/__tck/session", json={"scenario_id": sc["id"]})
+    begin = sid_resp.json()
+    sid: str = begin["session_id"]
+    base_url: str = begin["base_url"]
+
+    prof_v = sc["profile"]
+    if prof_v.get("base_url_suffix"):
+        base_url += prof_v["base_url_suffix"]
+
+    profile = ProviderProfile.create(
+        ProviderProfileParams(
+            id=prof_v["id"],
+            kind=ProviderKind(prof_v["kind"]),
+            credential_ref=prof_v.get("credential_ref"),
+            base_url=base_url,
+            api_version=prof_v.get("api_version"),
+            deployment=prof_v.get("deployment"),
+        )
+    )
+    raw_cred = sc.get("credential")
+    credential = None if raw_cred is None else credential_from_dict(raw_cred)
+
+    caps_override: frozenset[ProviderCapability] | None = None
+    if prof_v.get("capabilities_override") is not None:
+        caps_override = frozenset(ProviderCapability(c) for c in prof_v["capabilities_override"])
+
+    co = sc.get("client_options") or {}
+    cancel_after_ms: int | None = co.get("cancel_after_ms")
+    opts = ClientOptions(
+        connect_timeout=(
+            co["connect_timeout_ms"] / 1000.0
+            if "connect_timeout_ms" in co
+            else ClientOptions().connect_timeout
+        ),
+        unary_deadline=(
+            co["unary_deadline_ms"] / 1000.0
+            if "unary_deadline_ms" in co
+            else ClientOptions().unary_deadline
+        ),
+        awaiting_response=(
+            co["awaiting_response_ms"] / 1000.0
+            if "awaiting_response_ms" in co
+            else ClientOptions().awaiting_response
+        ),
+        stream_idle=(
+            co["stream_idle_ms"] / 1000.0 if "stream_idle_ms" in co else ClientOptions().stream_idle
+        ),
+        retry_backoff_base=(
+            co["retry_backoff_base_ms"] / 1000.0
+            if "retry_backoff_base_ms" in co
+            else ClientOptions().retry_backoff_base
+        ),
+        capabilities_override=caps_override,
+        openrouter_referer=co.get("openrouter_referer"),
+        openrouter_title=co.get("openrouter_title"),
+        openrouter_provider_preferences=co.get("openrouter_provider_preferences"),
+    )
+
+    provider = create_provider(profile, credential, opts)
+    request = LlmRequest.from_dict(sc["request"])
+
+    cancel = CancellationToken()
+    cancel_task: asyncio.Task[None] | None = None
+    if cancel_after_ms is not None:
+        if cancel_after_ms == 0:
+            cancel.cancel()
+        else:
+
+            async def _delayed_cancel(ms: int = cancel_after_ms) -> None:
+                await asyncio.sleep(ms / 1000.0)
+                cancel.cancel()
+
+            cancel_task = asyncio.create_task(_delayed_cancel())
+
+    chunk_count = 0
+    call_resp: LlmResponse | None = None
+    call_err: LlmProviderError | None = None
+
+    try:
+        async with provider:
+            mode = sc["mode"]
+            if mode == "unary":
+                try:
+                    call_resp = await provider.dispatch(request, cancel=cancel)
+                except LlmProviderError as err:
+                    call_err = err
+            elif mode == "stream":
+                try:
+                    stream = await provider.dispatch_stream(request, cancel=cancel)
+                    agg = StreamAggregator()
+                    async for chunk in stream:
+                        chunk_count += 1
+                        try:
+                            agg.push(chunk)
+                        except AggregatorError as ae:
+                            raise ae.to_provider_error() from ae
+                    try:
+                        call_resp = agg.finalize()
+                    except AggregatorError as ae:
+                        raise ae.to_provider_error() from ae
+                except LlmProviderError as err:
+                    call_err = err
+            else:
+                raise AssertionError(f"unknown mode {mode!r}")
+    finally:
+        if cancel_task is not None and not cancel_task.done():
+            cancel_task.cancel()
+
+    exp = sc["expected"]
+    if exp["outcome"] == "ok":
+        assert call_err is None, f"expected ok, got error: {call_err!r}"
+        assert call_resp is not None
+        exp_resp = LlmResponse.from_dict(exp["response"])
+        assert call_resp == exp_resp, f"\ngot: {call_resp.to_dict()}\nexp: {exp_resp.to_dict()}"
+        if "min_chunks" in exp:
+            assert chunk_count >= exp["min_chunks"], (
+                f"expected at least {exp['min_chunks']} chunks, got {chunk_count}"
+            )
+    elif exp["outcome"] == "error":
+        assert call_err is not None, f"expected error, got ok response: {call_resp!r}"
+        exp_err = exp["error"]
+        assert call_err.kind == exp_err["kind"], (
+            f"error kind mismatch: expected {exp_err['kind']!r}, got {call_err!r}"
+        )
+        match call_err.detail:
+            case CapabilityUnsupportedErrorDetail(capability=cap):
+                assert cap == ProviderCapability(exp_err["capability"])
+            case ContextExceededErrorDetail(model=m):
+                if "model" in exp_err:
+                    assert m == exp_err["model"]
+            case TransientErrorDetail(status=st):
+                if "status" in exp_err:
+                    assert st == exp_err["status"]
+            case UpstreamTimeoutErrorDetail(phase=ph):
+                if "phase" in exp_err:
+                    assert ph.value == exp_err["phase"]
+            case RateLimitedErrorDetail(retry_after_seconds=ras):
+                if "retry_after_seconds" in exp_err:
+                    assert ras == exp_err["retry_after_seconds"]
+            case _:
+                pass
+    else:
+        raise AssertionError(f"unknown expected outcome {exp['outcome']!r}")
+
+    verify_resp = await http.post(f"{server_url}/__tck/session/{sid}/verify")
+    verify = verify_resp.json()
+    assert verify.get("ok") is True, f"tck/server wire verification failed: {verify}"
+
+
+async def _run_wire_suites(
+    root: pathlib.Path,
+    server_url: str,
+    passed: list[str],
+    failed: list[str],
+) -> None:
+    wire_files = sorted((root / "tck" / "wire").glob("*.json"))
+    async with httpx.AsyncClient() as http:
+        for wf in wire_files:
+            doc = _load_json(wf)
+            for sc in doc["scenarios"]:
+                sid: str = sc["id"]
+                try:
+                    await _execute_wire_scenario(http, server_url, sc)
+                    passed.append(sid)
+                except Exception as exc:
+                    print(f"FAIL {sid}: {exc}", file=sys.stderr)
+                    failed.append(sid)
+
+
+async def test_tck_conformance_100_percent() -> None:
+    root = _repo_root()
+    passed: list[str] = []
+    failed: list[str] = []
+
+    with TckServerGuard(root) as server:
+        _run_profile_vectors(root, passed, failed)
+        _run_credential_vectors(root, passed, failed)
+        _run_routing_vectors(root, passed, failed)
+        _run_sse_vectors(root, passed, failed)
+        _run_aggregator_vectors(root, passed, failed)
+        _run_schema_vectors(root, passed, failed)
+        _run_retry_vectors(root, passed, failed)
+        _run_cassette_vectors(root, passed, failed)
+        await _run_wire_suites(root, server.base_url, passed, failed)
+
+    report = {
+        "spec_version": "0.1",
+        "language": "python",
+        "passed": passed,
+        "failed": failed,
+        "skipped": [],
+    }
+    report_path = root / "tck-report-python.json"
+    report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+    assert not failed, f"TCK failed {len(failed)} case(s): {failed}"
+
+    parity = subprocess.run(
+        [
+            sys.executable,
+            str(root / "tck" / "verify_parity.py"),
+            "--manifest",
+            str(root / "tck" / "manifest.json"),
+            "--repo-root",
+            str(root),
+            "--reports",
+            str(report_path),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert parity.returncode == 0, f"parity gate failed:\n{parity.stdout}\n{parity.stderr}"
+
+
+async def test_cassette_recording_and_replay_roundtrip() -> None:
+    root = _repo_root()
+    with TckServerGuard(root) as server:
+        async with httpx.AsyncClient() as http:
+            begin = (
+                await http.post(
+                    f"{server.base_url}/__tck/session",
+                    json={"scenario_id": "wire/openai-chat/loopback-authless-unary"},
+                )
+            ).json()
+            base_url: str = begin["base_url"]
+
+        profile = ProviderProfile.create(
+            ProviderProfileParams(
+                id="ollama-local",
+                kind=ProviderKind.OPENAI_COMPATIBLE,
+                base_url=base_url,
+            )
+        )
+        inner = create_provider(profile, None, ClientOptions())
+        recorder = RecordingProvider(inner)
+
+        req_dict = {
+            "model": "qwen3-coder",
+            "messages": [{"role": "user", "content": [{"kind": "text", "text": "Hello local"}]}],
+            "max_tokens": 64,
+            "tools": [],
+            "response_format": {"kind": "auto"},
+            "sampling": {"temperature": 0.2},
+        }
+        async with recorder:
+            live_resp = await recorder.dispatch(req_dict)
+
+        cassette = recorder.into_cassette("local-echo")
+        # Round-trip cassette through JSON dict representation.
+        reloaded = LlmCassette.from_dict(cassette.to_dict())
+        assert reloaded == cassette
+
+        replayer = ReplayProvider.from_cassette(ProviderKind.OPENAI_COMPATIBLE, reloaded)
+        replay_resp = await replayer.dispatch(req_dict)
+        assert replay_resp == live_resp
+
+        # Exhausted FIFO queue fails closed with internal error.
+        with pytest.raises(LlmProviderError) as exc_info:
+            await replayer.dispatch(req_dict)
+        assert exc_info.value.kind == "internal"
+
+
+def test_closed_vocabulary_exhaustive_canaries() -> None:
+    for k in ProviderKind:
+        match k:
+            case (
+                ProviderKind.OPENAI
+                | ProviderKind.OPENAI_COMPATIBLE
+                | ProviderKind.GEMINI
+                | ProviderKind.ANTHROPIC
+                | ProviderKind.OPENROUTER
+            ):
+                pass
+            case _:
+                assert_never(k)
+
+    for p in UpstreamTimeoutPhase:
+        match p:
+            case (
+                UpstreamTimeoutPhase.REQUEST_DEADLINE
+                | UpstreamTimeoutPhase.AWAITING_RESPONSE
+                | UpstreamTimeoutPhase.STREAM_IDLE
+            ):
+                pass
+            case _:
+                assert_never(p)
+
+    for a in ProviderAuthMode:
+        match a:
+            case (
+                ProviderAuthMode.UNSPECIFIED
+                | ProviderAuthMode.API_KEY
+                | ProviderAuthMode.OAUTH_BEARER
+                | ProviderAuthMode.GCP_ADC
+            ):
+                pass
+            case _:
+                assert_never(a)
+
+    for e in ReasoningEffort:
+        match e:
+            case (
+                ReasoningEffort.NONE
+                | ReasoningEffort.MINIMAL
+                | ReasoningEffort.LOW
+                | ReasoningEffort.MEDIUM
+                | ReasoningEffort.HIGH
+            ):
+                pass
+            case _:
+                assert_never(e)
+
+    safety_cases: list[SafetyCategory] = [
+        SafetyCategorySafety(),
+        SafetyCategoryRecitation(),
+        SafetyCategoryBlocklist(),
+        SafetyCategoryProhibitedContent(),
+        SafetyCategorySensitivePii(),
+        SafetyCategoryMalformedToolCall(),
+        SafetyCategoryCyber(),
+        SafetyCategoryBio(),
+        SafetyCategoryFrontierLlm(),
+        SafetyCategoryGeneralHarms(),
+        SafetyCategoryOther(reason="x"),
+    ]
+    for s in safety_cases:
+        match s:
+            case (
+                SafetyCategorySafety()
+                | SafetyCategoryRecitation()
+                | SafetyCategoryBlocklist()
+                | SafetyCategoryProhibitedContent()
+                | SafetyCategorySensitivePii()
+                | SafetyCategoryMalformedToolCall()
+                | SafetyCategoryCyber()
+                | SafetyCategoryBio()
+                | SafetyCategoryFrontierLlm()
+                | SafetyCategoryGeneralHarms()
+                | SafetyCategoryOther()
+            ):
+                pass
+            case _:
+                assert_never(s)
+
+    rf_cases: list[ResponseFormat] = [
+        ResponseFormatAuto(),
+        ResponseFormatJsonSchema(name="n", schema={}),
+    ]
+    for rf in rf_cases:
+        match rf:
+            case ResponseFormatAuto() | ResponseFormatJsonSchema():
+                pass
+            case _:
+                assert_never(rf)
+
+    cb_cases: list[ContentBlock] = [
+        TextBlock(text="a"),
+        ToolUseBlock(id="1", name="n", input={}),
+        ToolResultBlock(tool_use_id="1", output="ok", is_error=False),
+        ThinkingBlock(text="t"),
+        RedactedThinkingBlock(data="d"),
+    ]
+    for cb in cb_cases:
+        match cb:
+            case (
+                TextBlock()
+                | ToolUseBlock()
+                | ToolResultBlock()
+                | ThinkingBlock()
+                | RedactedThinkingBlock()
+            ):
+                pass
+            case _:
+                assert_never(cb)
+
+    tc_cases: list[ToolChoice] = [
+        ToolChoiceAuto(),
+        ToolChoiceNone(),
+        ToolChoiceRequired(),
+        ToolChoiceTool(name="fn"),
+    ]
+    for tc in tc_cases:
+        match tc:
+            case ToolChoiceAuto() | ToolChoiceNone() | ToolChoiceRequired() | ToolChoiceTool():
+                pass
+            case _:
+                assert_never(tc)
+
+    fr_cases: list[FinishReason] = [
+        FinishReasonEndTurn(),
+        FinishReasonMaxTokens(),
+        FinishReasonStopSequence(),
+        FinishReasonToolUse(),
+        FinishReasonFiltered(reason=SafetyCategorySafety()),
+    ]
+    for fr in fr_cases:
+        match fr:
+            case (
+                FinishReasonEndTurn()
+                | FinishReasonMaxTokens()
+                | FinishReasonStopSequence()
+                | FinishReasonToolUse()
+                | FinishReasonFiltered()
+            ):
+                pass
+            case _:
+                assert_never(fr)
+
+
+def test_review_regressions_fail_closed() -> None:
+    # 1. Unknown fields on core request/sampling/message/block/tool/model structs fail closed.
+    with pytest.raises(LlmProviderError) as exc_req:
+        LlmRequest.from_dict(
+            {
+                "model": "gpt-6.2-sol",
+                "messages": [{"role": "user", "content": [{"kind": "text", "text": "hi"}]}],
+                "max_tokens": 64,
+                "sampling": {"temprature": 0.2},
+            }
+        )
+    assert exc_req.value.kind == "configuration"
+    assert "unknown field" in str(exc_req.value)
+
+    for bad_fn in [
+        lambda: Sampling.from_dict({"extra": 1}),
+        lambda: Message.from_dict({"role": "user", "content": [], "extra": 1}),
+        lambda: content_block_from_dict({"kind": "text", "text": "a", "extra": 1}),
+        lambda: ToolDefinition.from_dict(
+            {"name": "t", "description": "d", "input_schema": {}, "extra": 1}
+        ),
+        lambda: tool_choice_from_dict({"kind": "auto", "extra": 1}),
+        lambda: response_format_from_dict({"kind": "auto", "extra": 1}),
+        lambda: ModelSpec.from_dict(
+            {
+                "provider": "openai",
+                "id": "m",
+                "context_window": 100,
+                "max_output": 10,
+                "capabilities": ["basic_completion"],
+                "extra": 1,
+            }
+        ),
+    ]:
+        with pytest.raises(LlmProviderError) as err_info:
+            bad_fn()
+        assert err_info.value.kind == "configuration"
+        assert "unknown field" in str(err_info.value)
+
+    # 2. Hostile Vertex project/location values must be rejected in GcpAdcCredential.
+    with pytest.raises(LlmProviderError):
+        GcpAdcCredential("my-proj", "attacker.example/x", "tok")
+    with pytest.raises(LlmProviderError):
+        GcpAdcCredential("../evil", "us-central1", "tok")
+    ok_gcp = GcpAdcCredential("my-proj-1", "us-central1", "tok")
+    assert str(ok_gcp) == "<redacted:gcp_adc>"
+    assert repr(ok_gcp) == "<redacted:gcp_adc>"
+    with pytest.raises(TypeError):
+        ok_gcp.to_dict()
+
+    # Credential close() wipes bytearray and context manager closes cleanly.
+    with ApiKeyCredential("sk-secret-wipe-test") as cred:
+        assert str(cred) == "<redacted:api_key>"
+        assert cred._expose_key() == "sk-secret-wipe-test"
+    with pytest.raises(LlmProviderError):
+        cred._expose_key()
+
+    with OauthBearerCredential("oauth-secret-wipe") as oauth:
+        assert repr(oauth) == "<redacted:oauth_bearer>"
+        assert oauth._expose_token() == "oauth-secret-wipe"
+    with pytest.raises(LlmProviderError):
+        oauth._expose_token()
+
+    # 3. Exact 1 MiB SSE line ending with CRLF succeeds; 1 MiB + 1 byte fails.
+    parser = SseParser()
+    exact_line = b"data: " + (b"a" * (MAX_SSE_LINE_BYTES - 6)) + b"\r\n\r\n"
+    events = parser.push_bytes(exact_line)
+    assert len(events) == 1
+    assert len(events[0].data) == MAX_SSE_LINE_BYTES - 6
+
+    parser2 = SseParser()
+    over_line = b"data: " + (b"a" * (MAX_SSE_LINE_BYTES + 1 - 6)) + b"\r\n"
+    with pytest.raises(SseParseError) as sse_err:
+        parser2.push_bytes(over_line)
+    assert sse_err.value.to_provider_error().kind == "parse"
+
+    # 4. Conflicting canonical_model aliases on the same profile fail closed as ambiguous_provider.
+    profile = ProviderProfile.create(
+        ProviderProfileParams(id="dup", kind=ProviderKind.OPENAI, credential_ref="ref")
+    )
+    catalog = [
+        ModelSpec.from_dict(
+            {
+                "id": "m-one",
+                "aliases": ["shared"],
+                "provider": "openai",
+                "display_name": "One",
+                "context_window": 128000,
+                "max_output": 4096,
+                "capabilities": ["basic_completion"],
+            }
+        ),
+        ModelSpec.from_dict(
+            {
+                "id": "m-two",
+                "aliases": ["shared"],
+                "provider": "openai",
+                "display_name": "Two",
+                "context_window": 128000,
+                "max_output": 4096,
+                "capabilities": ["basic_completion"],
+            }
+        ),
+    ]
+    with pytest.raises(ModelRouteError) as route_err:
+        resolve_model_route("shared", catalog, [profile])
+    assert route_err.value.kind == "ambiguous_provider"
+
+    # refuse_ambiguous_routes allows unserved models and fails on ambiguous models.
+    refuse_ambiguous_routes(catalog, [])
+    profile2 = ProviderProfile.create(
+        ProviderProfileParams(id="dup-2", kind=ProviderKind.OPENAI, credential_ref="ref2")
+    )
+    with pytest.raises(ModelRouteError) as refuse_err:
+        refuse_ambiguous_routes(catalog, [profile, profile2])
+    assert refuse_err.value.kind == "ambiguous_provider"
+
+    # 5. Safe diagnostic header capture strips secrets and redacts non-ASCII.
+    safe = capture_safe_headers(
+        {
+            "Authorization": "Bearer secret",
+            "x-api-key": "sk-secret",
+            "x-goog-api-key": "AIza-secret",
+            "api-key": "az-secret",
+            "Cookie": "sid=secret",
+            "Retry-After": "12",
+            "X-Request-Id": "req-123",
+            "X-RateLimit-Remaining": "5",
+            "Anthropic-RateLimit-Tokens-Reset": "2026-01-01T00:00:00Z",
+            "Request-Id": "café",
+        }
+    )
+    assert safe == {
+        "retry-after": "12",
+        "x-request-id": "req-123",
+        "x-ratelimit-remaining": "5",
+        "anthropic-ratelimit-tokens-reset": "2026-01-01T00:00:00Z",
+        "request-id": "<non-ascii>",
+    }
+
+    # 6. Chat Completions replay omits thinking blocks and refuses invalid block placement.
+    req_thinking = LlmRequest(
+        model="qwen3-coder",
+        messages=(
+            Message.user("hi"),
+            Message(
+                role=Role.ASSISTANT,
+                content=(ThinkingBlock(text="private"), TextBlock(text="visible")),
+            ),
+            Message.user("next"),
+        ),
+        max_tokens=32,
+    )
+    chat_body = _build_chat_body(
+        req_thinking, stream=False, dialect=_ChatDialect.GENERIC_COMPAT, options=ClientOptions()
+    )
+    assert chat_body["messages"][1] == {"role": "assistant", "content": "visible"}
+
+    req_bad_asst = LlmRequest(
+        model="qwen3-coder",
+        messages=(
+            Message(
+                role=Role.ASSISTANT,
+                content=(ToolResultBlock(tool_use_id="1", output="x", is_error=False),),
+            ),
+        ),
+        max_tokens=32,
+    )
+    with pytest.raises(LlmProviderError) as bad_asst_err:
+        _build_chat_body(
+            req_bad_asst, stream=False, dialect=_ChatDialect.GENERIC_COMPAT, options=ClientOptions()
+        )
+    assert bad_asst_err.value.kind == "internal"
+
+    # 7. Gemini Vertex endpoint URL encoding.
+    gem_profile = ProviderProfile.create(
+        ProviderProfileParams(id="vertex-main", kind=ProviderKind.GEMINI, credential_ref="gcp-cred")
+    )
+    gem = GeminiProvider(gem_profile, GcpAdcCredential("proj-1", "europe-west4", "ya29.tok"))
+    assert (
+        gem._endpoint_url("gemini-3.8/flash", stream=False)
+        == "https://europe-west4-aiplatform.googleapis.com/v1/projects/proj-1"
+        "/locations/europe-west4/publishers/google/models/gemini-3.8%2Fflash:generateContent"
+    )
+
+
+async def test_native_asyncio_task_cancellation_maps_to_cancelled() -> None:
+    root = _repo_root()
+    with TckServerGuard(root) as server:
+        async with httpx.AsyncClient() as http:
+            begin = (
+                await http.post(
+                    f"{server.base_url}/__tck/session",
+                    json={"scenario_id": "wire/openai-responses/err-cancel-in-flight"},
+                )
+            ).json()
+            base_url: str = begin["base_url"]
+
+        profile = ProviderProfile.create(
+            ProviderProfileParams(
+                id="openai-tck",
+                kind=ProviderKind.OPENAI,
+                credential_ref="openai-key",
+                base_url=base_url,
+            )
+        )
+        provider = create_provider(
+            profile,
+            ApiKeyCredential("sk-tck-openai"),
+            ClientOptions(unary_deadline=5.0),
+        )
+        req = LlmRequest(
+            model="gpt-6.2-sol",
+            messages=(Message.user("Cancel me"),),
+            max_tokens=32,
+        )
+        async with provider:
+            task = asyncio.create_task(provider.dispatch(req))
+            await asyncio.sleep(0.08)
+            task.cancel()
+            with pytest.raises(LlmProviderError) as exc_info:
+                await task
+            assert exc_info.value.kind == "cancelled"

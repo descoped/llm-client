@@ -1,0 +1,269 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from collections import deque
+from collections.abc import AsyncIterator, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from descoped_llm_client.error import LlmProviderError
+from descoped_llm_client.provider import CancellationToken, LlmProvider, coerce_request
+from descoped_llm_client.types import (
+    LlmRequest,
+    LlmResponse,
+    ModelInfo,
+    ProviderAuthMode,
+    ProviderCapability,
+    ProviderKind,
+    StreamingChunk,
+)
+
+_MAX_SAFE_INT = 9_007_199_254_740_991
+
+
+def _jcs_number(val: int | float) -> str:
+    """Serialize an IEEE 754 number per RFC 8785 §3.2.2.3 (ECMAScript Number::toString)."""
+    if isinstance(val, int) and not isinstance(val, bool):
+        if -_MAX_SAFE_INT <= val <= _MAX_SAFE_INT:
+            return str(val)
+        val = float(val)
+    if not math.isfinite(val):
+        raise LlmProviderError.internal(
+            f"non-finite floating point number not allowed in JCS: {val!r}"
+        )
+    if val == 0.0:
+        return "0"
+    sign = "-" if math.copysign(1.0, val) < 0 else ""
+    a = abs(val)
+    if a == math.trunc(a) and a < 1e21:
+        return f"{sign}{int(a)}"
+    s = repr(a)
+    if "e" in s or "E" in s:
+        mant, exp_s = s.lower().split("e")
+        exp = int(exp_s)
+        digits = mant.replace(".", "")
+        if -6 <= exp < 21:
+            if exp >= 0:
+                int_len = exp + 1
+                if int_len >= len(digits):
+                    return f"{sign}{digits}{'0' * (int_len - len(digits))}"
+                return f"{sign}{digits[:int_len]}.{digits[int_len:]}"
+            return f"{sign}0.{'0' * (-exp - 1)}{digits}"
+        exp_sign = "+" if exp >= 0 else "-"
+        trimmed_mant = mant.removesuffix(".0")
+        return f"{sign}{trimmed_mant}e{exp_sign}{abs(exp)}"
+    return f"{sign}{s.removesuffix('.0')}"
+
+
+def jcs_canonicalize(value: Any) -> str:
+    """Serialize any JSON value according to RFC 8785 (JCS)."""
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return _jcs_number(value)
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, (list, tuple)):
+        return "[" + ",".join(jcs_canonicalize(item) for item in value) + "]"
+    if isinstance(value, Mapping):
+        items = sorted(value.items(), key=lambda kv: str(kv[0]).encode("utf-16-be"))
+        return (
+            "{"
+            + ",".join(
+                f"{json.dumps(str(k), ensure_ascii=False)}:{jcs_canonicalize(v)}" for k, v in items
+            )
+            + "}"
+        )
+    raise LlmProviderError.internal(f"unsupported JCS value type: {type(value).__name__}")
+
+
+def request_digest(request: LlmRequest | Mapping[str, Any]) -> str:
+    """Compute the deterministic cross-language RFC 8785 (JCS) SHA-256 request digest."""
+    req = coerce_request(request)
+    canonical = jcs_canonicalize(req.to_dict())
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class CassetteEntry:
+    request_digest: str
+    response: LlmResponse
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "request_digest": self.request_digest,
+            "response": self.response.to_dict(),
+        }
+
+    @classmethod
+    def from_dict(cls, value: Any) -> CassetteEntry:
+        if not isinstance(value, Mapping):
+            raise LlmProviderError.configuration("CassetteEntry must be a JSON object")
+        allowed = frozenset({"request_digest", "response"})
+        for k in value:
+            if k not in allowed:
+                raise LlmProviderError.configuration(f"unknown field '{k}' in CassetteEntry")
+        digest = value.get("request_digest")
+        if not isinstance(digest, str):
+            raise LlmProviderError.configuration("CassetteEntry.request_digest must be a string")
+        return cls(
+            request_digest=digest,
+            response=LlmResponse.from_dict(value.get("response")),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class LlmCassette:
+    scenario: str
+    capabilities: frozenset[ProviderCapability]
+    entries: tuple[CassetteEntry, ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "scenario": self.scenario,
+            "capabilities": sorted(c.value for c in self.capabilities),
+            "entries": [e.to_dict() for e in self.entries],
+        }
+
+    @classmethod
+    def from_dict(cls, value: Any) -> LlmCassette:
+        if not isinstance(value, Mapping):
+            raise LlmProviderError.configuration("LlmCassette must be a JSON object")
+        allowed = frozenset({"scenario", "capabilities", "entries"})
+        for k in value:
+            if k not in allowed:
+                raise LlmProviderError.configuration(f"unknown field '{k}' in LlmCassette")
+        scenario = value.get("scenario")
+        if not isinstance(scenario, str):
+            raise LlmProviderError.configuration("LlmCassette.scenario must be a string")
+        raw_caps = value.get("capabilities")
+        if not isinstance(raw_caps, Sequence) or isinstance(raw_caps, (str, bytes)):
+            raise LlmProviderError.configuration("LlmCassette.capabilities must be a list")
+        caps: set[ProviderCapability] = set()
+        for c in raw_caps:
+            if not isinstance(c, str):
+                raise LlmProviderError.configuration(
+                    "LlmCassette.capabilities entries must be strings"
+                )
+            try:
+                caps.add(ProviderCapability(c))
+            except ValueError as exc:
+                raise LlmProviderError.configuration(f"unknown capability '{c}'") from exc
+        raw_entries = value.get("entries")
+        if not isinstance(raw_entries, Sequence) or isinstance(raw_entries, (str, bytes)):
+            raise LlmProviderError.configuration("LlmCassette.entries must be a list")
+        entries = tuple(CassetteEntry.from_dict(e) for e in raw_entries)
+        return cls(scenario=scenario, capabilities=frozenset(caps), entries=entries)
+
+
+class RecordingProvider(LlmProvider):
+    """Wraps a live LlmProvider and records successful unary responses into an LlmCassette."""
+
+    def __init__(self, inner: LlmProvider) -> None:
+        self._inner = inner
+        self._entries: list[CassetteEntry] = []
+
+    def into_cassette(self, scenario: str) -> LlmCassette:
+        return LlmCassette(
+            scenario=scenario,
+            capabilities=self._inner.capabilities(),
+            entries=tuple(self._entries),
+        )
+
+    def name(self) -> str:
+        return self._inner.name()
+
+    def kind(self) -> ProviderKind:
+        return self._inner.kind()
+
+    def auth_mode(self) -> ProviderAuthMode:
+        return self._inner.auth_mode()
+
+    def capabilities(self) -> frozenset[ProviderCapability]:
+        return self._inner.capabilities()
+
+    def capabilities_for(self, model: str) -> frozenset[ProviderCapability]:
+        return self._inner.capabilities_for(model)
+
+    def min_output_tokens(self) -> int:
+        return self._inner.min_output_tokens()
+
+    async def dispatch(
+        self,
+        request: LlmRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> LlmResponse:
+        req = coerce_request(request)
+        digest = request_digest(req)
+        resp = await self._inner.dispatch(req, cancel=cancel)
+        self._entries.append(CassetteEntry(request_digest=digest, response=resp))
+        return resp
+
+    async def dispatch_stream(
+        self,
+        request: LlmRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> AsyncIterator[StreamingChunk]:
+        return await self._inner.dispatch_stream(request, cancel=cancel)
+
+    async def list_models(
+        self,
+        cancel: CancellationToken | None = None,
+    ) -> list[ModelInfo]:
+        return await self._inner.list_models(cancel=cancel)
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+
+class ReplayProvider(LlmProvider):
+    """Replays recorded responses from an LlmCassette in FIFO order per request digest."""
+
+    def __init__(self, kind: ProviderKind, cassette: LlmCassette) -> None:
+        self._kind = kind
+        self._capabilities = cassette.capabilities
+        self._queues: dict[str, deque[LlmResponse]] = {}
+        for entry in cassette.entries:
+            self._queues.setdefault(entry.request_digest, deque()).append(entry.response)
+
+    @classmethod
+    def from_cassette(cls, kind: ProviderKind, cassette: LlmCassette) -> ReplayProvider:
+        return cls(kind=kind, cassette=cassette)
+
+    def name(self) -> str:
+        return "cassette-replay"
+
+    def kind(self) -> ProviderKind:
+        return self._kind
+
+    def auth_mode(self) -> ProviderAuthMode:
+        return ProviderAuthMode.UNSPECIFIED
+
+    def capabilities(self) -> frozenset[ProviderCapability]:
+        return self._capabilities
+
+    async def dispatch(
+        self,
+        request: LlmRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> LlmResponse:
+        if cancel is not None and cancel.is_cancelled:
+            raise LlmProviderError.cancelled()
+        req = coerce_request(request)
+        digest = request_digest(req)
+        q = self._queues.get(digest)
+        if q:
+            return q.popleft()
+        raise LlmProviderError.internal(f"cassette miss for request digest {digest}")
+
+    async def list_models(
+        self,
+        cancel: CancellationToken | None = None,
+    ) -> list[ModelInfo]:
+        if cancel is not None and cancel.is_cancelled:
+            raise LlmProviderError.cancelled()
+        return []

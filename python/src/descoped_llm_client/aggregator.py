@@ -1,0 +1,213 @@
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from typing import assert_never
+
+from descoped_llm_client.error import (
+    AggregatorError,
+    InvalidToolArgsDetail,
+    MissingFinishReasonDetail,
+    OverlappingToolUseStartDetail,
+    UnstartedToolUseDeltaDetail,
+    UnstartedToolUseSignatureDetail,
+    UnstartedToolUseStopDetail,
+    UnterminatedToolUseDetail,
+)
+from descoped_llm_client.types import (
+    ContentBlock,
+    FinishReason,
+    FinishReasonEndTurn,
+    FinishReasonFiltered,
+    FinishReasonMaxTokens,
+    FinishReasonStopSequence,
+    FinishReasonToolUse,
+    LlmResponse,
+    MessageDeltaChunk,
+    ModelIdChunk,
+    RedactedThinkingBlock,
+    RedactedThinkingChunk,
+    StreamingChunk,
+    TextBlock,
+    TextDeltaChunk,
+    ThinkingBlock,
+    ThinkingDeltaChunk,
+    ThinkingEncryptedChunk,
+    ThinkingSignatureChunk,
+    TokenUsage,
+    ToolUseBlock,
+    ToolUseDeltaChunk,
+    ToolUseSignatureChunk,
+    ToolUseStartChunk,
+    ToolUseStopChunk,
+    UpstreamRoute,
+    UpstreamRouteChunk,
+)
+
+
+@dataclass(slots=True)
+class _ToolUseInFlight:
+    id: str
+    name: str
+    args: list[str]
+    signature: list[str] | None = None
+
+
+class StreamAggregator:
+    """Normative StreamAggregator state machine (spec/v0.1.md §4.2)."""
+
+    def __init__(self) -> None:
+        self._content: list[ContentBlock] = []
+        self._text_buf: list[str] | None = None
+        self._thinking_buf: list[str] | None = None
+        self._thinking_signature_buf: list[str] | None = None
+        self._thinking_encrypted_buf: list[str] | None = None
+        self._tool_use_buf: _ToolUseInFlight | None = None
+        self._finish_reason: FinishReason | None = None
+        self._usage: TokenUsage | None = None
+        self._model_id: str | None = None
+        self._upstream_route: UpstreamRoute | None = None
+        self._saw_tool_use: bool = False
+
+    def push(self, chunk: StreamingChunk) -> None:
+        match chunk:
+            case TextDeltaChunk(text=text):
+                self._flush_thinking()
+                if self._text_buf is None:
+                    self._text_buf = [text]
+                else:
+                    self._text_buf.append(text)
+            case ThinkingDeltaChunk(text=text):
+                self._flush_text()
+                if (
+                    self._thinking_signature_buf is not None
+                    or self._thinking_encrypted_buf is not None
+                ):
+                    self._flush_thinking()
+                if self._thinking_buf is None:
+                    self._thinking_buf = [text]
+                else:
+                    self._thinking_buf.append(text)
+            case ThinkingSignatureChunk(signature=signature):
+                self._flush_text()
+                if self._thinking_signature_buf is None:
+                    self._thinking_signature_buf = [signature]
+                else:
+                    self._thinking_signature_buf.append(signature)
+            case ThinkingEncryptedChunk(encrypted=encrypted):
+                self._flush_text()
+                if self._thinking_encrypted_buf is None:
+                    self._thinking_encrypted_buf = [encrypted]
+                else:
+                    self._thinking_encrypted_buf.append(encrypted)
+            case RedactedThinkingChunk(data=data):
+                self._flush_text()
+                self._flush_thinking()
+                self._content.append(RedactedThinkingBlock(data=data))
+            case ToolUseStartChunk(id=id_, name=name):
+                self._flush_text()
+                self._flush_thinking()
+                if self._tool_use_buf is not None:
+                    raise AggregatorError(OverlappingToolUseStartDetail())
+                self._tool_use_buf = _ToolUseInFlight(id=id_, name=name, args=[], signature=None)
+            case ToolUseDeltaChunk(partial_args=partial_args):
+                if self._tool_use_buf is None:
+                    raise AggregatorError(UnstartedToolUseDeltaDetail())
+                self._tool_use_buf.args.append(partial_args)
+            case ToolUseSignatureChunk(signature=signature):
+                if self._tool_use_buf is None:
+                    raise AggregatorError(UnstartedToolUseSignatureDetail())
+                if self._tool_use_buf.signature is None:
+                    self._tool_use_buf.signature = [signature]
+                else:
+                    self._tool_use_buf.signature.append(signature)
+            case ToolUseStopChunk():
+                if self._tool_use_buf is None:
+                    raise AggregatorError(UnstartedToolUseStopDetail())
+                in_flight = self._tool_use_buf
+                self._tool_use_buf = None
+                raw_args = "".join(in_flight.args)
+                if raw_args == "":
+                    parsed_input: dict[str, object] = {}
+                else:
+                    try:
+                        parsed = json.loads(raw_args)
+                    except json.JSONDecodeError as exc:
+                        raise AggregatorError(InvalidToolArgsDetail(str(exc))) from exc
+                    if not isinstance(parsed, dict):
+                        raise AggregatorError(
+                            InvalidToolArgsDetail(
+                                f"tool input must be a JSON object, got {type(parsed).__name__}"
+                            )
+                        )
+                    parsed_input = parsed
+                sig = None if in_flight.signature is None else "".join(in_flight.signature)
+                self._content.append(
+                    ToolUseBlock(
+                        id=in_flight.id,
+                        name=in_flight.name,
+                        input=parsed_input,
+                        signature=sig,
+                    )
+                )
+                self._saw_tool_use = True
+            case MessageDeltaChunk(finish_reason=fr, usage=u):
+                if fr is not None:
+                    self._finish_reason = fr
+                if u is not None:
+                    self._usage = u
+            case ModelIdChunk(model=model):
+                self._model_id = model
+            case UpstreamRouteChunk(route=route):
+                self._upstream_route = route
+            case _:
+                assert_never(chunk)
+
+    def finalize(self) -> LlmResponse:
+        self._flush_text()
+        self._flush_thinking()
+
+        finish_reason = self._finish_reason
+        if finish_reason is None:
+            raise AggregatorError(MissingFinishReasonDetail())
+
+        if self._tool_use_buf is not None:
+            match finish_reason:
+                case FinishReasonMaxTokens() | FinishReasonStopSequence():
+                    self._tool_use_buf = None
+                case FinishReasonEndTurn() | FinishReasonToolUse() | FinishReasonFiltered():
+                    raise AggregatorError(UnterminatedToolUseDetail())
+                case _:
+                    assert_never(finish_reason)
+
+        if self._saw_tool_use and isinstance(finish_reason, FinishReasonEndTurn):
+            finish_reason = FinishReasonToolUse()
+
+        return LlmResponse(
+            content=tuple(self._content),
+            finish_reason=finish_reason,
+            usage=self._usage if self._usage is not None else TokenUsage(),
+            model_id=self._model_id if self._model_id is not None else "",
+            upstream_route=self._upstream_route,
+        )
+
+    def _flush_text(self) -> None:
+        if self._text_buf is not None:
+            text = "".join(self._text_buf)
+            self._text_buf = None
+            if text:
+                self._content.append(TextBlock(text=text))
+
+    def _flush_thinking(self) -> None:
+        text = "" if self._thinking_buf is None else "".join(self._thinking_buf)
+        signature = (
+            None if self._thinking_signature_buf is None else "".join(self._thinking_signature_buf)
+        )
+        encrypted = (
+            None if self._thinking_encrypted_buf is None else "".join(self._thinking_encrypted_buf)
+        )
+        self._thinking_buf = None
+        self._thinking_signature_buf = None
+        self._thinking_encrypted_buf = None
+        if text or signature is not None or encrypted is not None:
+            self._content.append(ThinkingBlock(text=text, signature=signature, encrypted=encrypted))

@@ -1,0 +1,132 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal, TypeAlias, assert_never
+
+from descoped_llm_client.error import LlmProviderError
+
+MAX_SSE_LINE_BYTES: int = 1_048_576
+
+
+@dataclass(frozen=True, slots=True)
+class SseEvent:
+    event: str | None
+    data: str
+
+
+@dataclass(frozen=True, slots=True)
+class LineTooLongDetail:
+    kind: Literal["line_too_long"] = "line_too_long"
+
+
+SseParseErrorDetail: TypeAlias = LineTooLongDetail
+
+
+class SseParseError(Exception):
+    """Error raised by the bounded SSE parser."""
+
+    def __init__(self, detail: SseParseErrorDetail) -> None:
+        self.detail: SseParseErrorDetail = detail
+        match detail:
+            case LineTooLongDetail():
+                msg = "SSE line exceeded maximum length of 1,048,576 bytes"
+            case _:
+                assert_never(detail)
+        super().__init__(msg)
+
+    def to_provider_error(self) -> LlmProviderError:
+        return LlmProviderError.parse(str(self))
+
+
+class SseParser:
+    """Incremental bounded WHATWG-subset SSE parser (spec/v0.1.md §3)."""
+
+    def __init__(self) -> None:
+        self._line_buf: bytearray = bytearray()
+        self._event: str | None = None
+        self._data_lines: list[str] = []
+
+    def push_bytes(self, data: bytes | bytearray | memoryview) -> list[SseEvent]:
+        """Feed raw bytes and emit any completed SseEvents.
+
+        MAX_SSE_LINE_BYTES caps content bytes excluding the trailing `\\r\\n` or `\\n` terminator.
+        """
+        events: list[SseEvent] = []
+        raw = bytes(data)
+        pos = 0
+        n = len(raw)
+
+        while pos < n:
+            nl = raw.find(b"\n", pos)
+            if nl == -1:
+                segment = raw[pos:]
+                new_len = len(self._line_buf) + len(segment)
+                if new_len > MAX_SSE_LINE_BYTES + 1 or (
+                    new_len == MAX_SSE_LINE_BYTES + 1 and segment[-1] != 0x0D
+                ):
+                    raise SseParseError(LineTooLongDetail())
+                self._line_buf.extend(segment)
+                break
+
+            segment = raw[pos:nl]
+            pos = nl + 1
+            new_len = len(self._line_buf) + len(segment)
+            if new_len > MAX_SSE_LINE_BYTES + 1:
+                raise SseParseError(LineTooLongDetail())
+            self._line_buf.extend(segment)
+            if self._line_buf and self._line_buf[-1] == 0x0D:
+                self._line_buf.pop()
+            if len(self._line_buf) > MAX_SSE_LINE_BYTES:
+                raise SseParseError(LineTooLongDetail())
+            line = self._line_buf.decode("utf-8", errors="replace")
+            self._line_buf.clear()
+            ev = self._process_line(line)
+            if ev is not None:
+                events.append(ev)
+
+        return events
+
+    def finish(self) -> list[SseEvent]:
+        """Flush any buffered line and unterminated event at EOF."""
+        events: list[SseEvent] = []
+        if self._line_buf:
+            if self._line_buf[-1] == 0x0D:
+                self._line_buf.pop()
+            if len(self._line_buf) > MAX_SSE_LINE_BYTES:
+                raise SseParseError(LineTooLongDetail())
+            line = self._line_buf.decode("utf-8", errors="replace")
+            self._line_buf.clear()
+            ev = self._process_line(line)
+            if ev is not None:
+                events.append(ev)
+        ev = self._flush_event()
+        if ev is not None:
+            events.append(ev)
+        return events
+
+    def _process_line(self, line: str) -> SseEvent | None:
+        if not line:
+            return self._flush_event()
+        if line.startswith(":"):
+            return None
+        if ":" in line:
+            field_name, raw_val = line.split(":", 1)
+            val = raw_val[1:] if raw_val.startswith(" ") else raw_val
+        else:
+            field_name = line
+            val = ""
+
+        if field_name == "data":
+            self._data_lines.append(val)
+        elif field_name == "event":
+            self._event = val
+        return None
+
+    def _flush_event(self) -> SseEvent | None:
+        if not self._data_lines and self._event is None:
+            return None
+        data = "\n".join(self._data_lines)
+        self._data_lines.clear()
+        event = self._event
+        self._event = None
+        return SseEvent(event=event, data=data)

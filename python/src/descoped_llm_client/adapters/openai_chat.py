@@ -1,0 +1,732 @@
+from __future__ import annotations
+
+import json
+import uuid
+from collections.abc import AsyncIterator, Mapping
+from decimal import Decimal
+from enum import StrEnum
+from typing import Any, assert_never
+from urllib.parse import quote_plus
+
+import httpx
+
+from descoped_llm_client.adapters._common import (
+    as_nonneg_int,
+    encode_path_segment,
+    parse_openai_error,
+)
+from descoped_llm_client.credential import (
+    ApiKeyCredential,
+    GcpAdcCredential,
+    OauthBearerCredential,
+    ProviderCredential,
+)
+from descoped_llm_client.egress import HttpEgress, classify_generic_status
+from descoped_llm_client.error import LlmProviderError
+from descoped_llm_client.profile import ProviderProfile
+from descoped_llm_client.provider import (
+    CancellationToken,
+    ClientOptions,
+    LlmProvider,
+    coerce_request,
+    preflight_check,
+)
+from descoped_llm_client.schema import is_strict_conformant
+from descoped_llm_client.sse import SseEvent
+from descoped_llm_client.types import (
+    ContentBlock,
+    FinishReason,
+    FinishReasonEndTurn,
+    FinishReasonFiltered,
+    FinishReasonMaxTokens,
+    FinishReasonToolUse,
+    LlmRequest,
+    LlmResponse,
+    MessageDeltaChunk,
+    ModelIdChunk,
+    ModelInfo,
+    ProviderAuthMode,
+    ProviderCapability,
+    ProviderKind,
+    RedactedThinkingBlock,
+    ResponseFormatAuto,
+    ResponseFormatJsonSchema,
+    Role,
+    SafetyCategoryOther,
+    SafetyCategorySafety,
+    StreamingChunk,
+    TextBlock,
+    TextDeltaChunk,
+    ThinkingBlock,
+    TokenUsage,
+    ToolChoiceAuto,
+    ToolChoiceNone,
+    ToolChoiceRequired,
+    ToolChoiceTool,
+    ToolResultBlock,
+    ToolUseBlock,
+    ToolUseDeltaChunk,
+    ToolUseStartChunk,
+    ToolUseStopChunk,
+    UpstreamRoute,
+    UpstreamRouteChunk,
+)
+
+OPENROUTER_DEFAULT_BASE_URL: str = "https://openrouter.ai/api/v1"
+
+_DEFAULT_CAPABILITIES: frozenset[ProviderCapability] = frozenset(
+    {
+        ProviderCapability.BASIC_COMPLETION,
+        ProviderCapability.STREAMING,
+        ProviderCapability.TOOL_USE,
+        ProviderCapability.STRUCTURED_OUTPUTS,
+        ProviderCapability.MULTI_TURN_REASONING,
+    }
+)
+
+
+class _ChatDialect(StrEnum):
+    GENERIC_COMPAT = "generic_compat"
+    AZURE = "azure"
+    OPENROUTER = "openrouter"
+
+
+class OpenAiChatProvider(LlmProvider):
+    """Chat Completions adapter for openai_compatible (generic, loopback, Azure) and openrouter."""
+
+    def __init__(
+        self,
+        profile: ProviderProfile,
+        credential: ApiKeyCredential | None,
+        dialect: _ChatDialect,
+        options: ClientOptions,
+    ) -> None:
+        self._profile = profile
+        self._credential = credential
+        self._auth_mode = (
+            credential.auth_mode() if credential is not None else ProviderAuthMode.UNSPECIFIED
+        )
+        self._dialect = dialect
+        self._capabilities = (
+            options.capabilities_override
+            if options.capabilities_override is not None
+            else _DEFAULT_CAPABILITIES
+        )
+        self._egress = HttpEgress(options)
+
+    @classmethod
+    def new_compatible(
+        cls,
+        profile: ProviderProfile,
+        credential: ProviderCredential | None,
+        options: ClientOptions | None = None,
+    ) -> OpenAiChatProvider:
+        if profile.kind is not ProviderKind.OPENAI_COMPATIBLE:
+            raise LlmProviderError.configuration(
+                "new_compatible requires ProviderKind.OPENAI_COMPATIBLE"
+            )
+        dialect = _ChatDialect.AZURE if profile.is_azure else _ChatDialect.GENERIC_COMPAT
+        if profile.credential_ref is not None and credential is None:
+            raise LlmProviderError.configuration("profile requires a credential")
+        api_key_cred: ApiKeyCredential | None = None
+        if credential is not None:
+            match credential:
+                case ApiKeyCredential():
+                    api_key_cred = credential
+                case OauthBearerCredential() | GcpAdcCredential():
+                    raise LlmProviderError.configuration(
+                        f"openai_compatible requires api_key credential, got "
+                        f"{credential.auth_mode().value}"
+                    )
+                case _:
+                    assert_never(credential)
+        opts = options if options is not None else ClientOptions()
+        return cls(profile=profile, credential=api_key_cred, dialect=dialect, options=opts)
+
+    @classmethod
+    def new_openrouter(
+        cls,
+        profile: ProviderProfile,
+        credential: ProviderCredential | None,
+        options: ClientOptions | None = None,
+    ) -> OpenAiChatProvider:
+        if profile.kind is not ProviderKind.OPENROUTER:
+            raise LlmProviderError.configuration("new_openrouter requires ProviderKind.OPENROUTER")
+        if credential is None:
+            raise LlmProviderError.configuration("openrouter requires an api_key credential")
+        match credential:
+            case ApiKeyCredential():
+                api_key_cred = credential
+            case OauthBearerCredential() | GcpAdcCredential():
+                raise LlmProviderError.configuration(
+                    f"openrouter requires api_key credential, got {credential.auth_mode().value}"
+                )
+            case _:
+                assert_never(credential)
+        opts = options if options is not None else ClientOptions()
+        return cls(
+            profile=profile,
+            credential=api_key_cred,
+            dialect=_ChatDialect.OPENROUTER,
+            options=opts,
+        )
+
+    def _endpoint_url(self) -> str:
+        match self._dialect:
+            case _ChatDialect.AZURE:
+                if self._profile.base_url is None:
+                    raise LlmProviderError.configuration("missing Azure base_url")
+                if self._profile.deployment is None:
+                    raise LlmProviderError.configuration("missing Azure deployment")
+                if self._profile.api_version is None:
+                    raise LlmProviderError.configuration("missing Azure api_version")
+                encoded_deployment = encode_path_segment(self._profile.deployment)
+                encoded_version = quote_plus(self._profile.api_version)
+                return (
+                    f"{self._profile.base_url}/openai/deployments/{encoded_deployment}"
+                    f"/chat/completions?api-version={encoded_version}"
+                )
+            case _ChatDialect.GENERIC_COMPAT:
+                if self._profile.base_url is None:
+                    raise LlmProviderError.configuration("missing openai_compatible base_url")
+                return f"{self._profile.base_url}/v1/chat/completions"
+            case _ChatDialect.OPENROUTER:
+                base = self._profile.base_url or OPENROUTER_DEFAULT_BASE_URL
+                return f"{base}/chat/completions"
+            case _:
+                assert_never(self._dialect)
+
+    def _headers(self, stream: bool) -> dict[str, str]:
+        headers: dict[str, str] = {"content-type": "application/json"}
+        if stream:
+            headers["accept"] = "text/event-stream"
+        if self._credential is not None:
+            key = self._credential._expose_key()
+            match self._dialect:
+                case _ChatDialect.AZURE:
+                    headers["api-key"] = key
+                case _ChatDialect.GENERIC_COMPAT | _ChatDialect.OPENROUTER:
+                    headers["authorization"] = f"Bearer {key}"
+                case _:
+                    assert_never(self._dialect)
+        if self._dialect is _ChatDialect.OPENROUTER:
+            if self._egress.options.openrouter_referer is not None:
+                headers["http-referer"] = self._egress.options.openrouter_referer
+            if self._egress.options.openrouter_title is not None:
+                headers["x-title"] = self._egress.options.openrouter_title
+        return headers
+
+    def _classify_error(
+        self,
+        status: int,
+        headers: httpx.Headers,
+        raw_body: bytes,
+        model: str,
+    ) -> LlmProviderError:
+        if self._dialect is _ChatDialect.OPENROUTER:
+            or_err = _classify_openrouter_error(status, raw_body)
+            if or_err is not None:
+                return or_err
+        classified = parse_openai_error(status, raw_body, model)
+        if isinstance(classified, LlmProviderError):
+            return classified
+        return classify_generic_status(
+            status, headers, classified, self._egress.options.max_retry_after
+        )
+
+    def name(self) -> str:
+        return self._profile.id
+
+    def kind(self) -> ProviderKind:
+        return self._profile.kind
+
+    def auth_mode(self) -> ProviderAuthMode:
+        return self._auth_mode
+
+    def capabilities(self) -> frozenset[ProviderCapability]:
+        return self._capabilities
+
+    def min_output_tokens(self) -> int:
+        return 1
+
+    async def dispatch(
+        self,
+        request: LlmRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> LlmResponse:
+        req = coerce_request(request)
+        preflight_check(self, req, False, cancel)
+        body = _build_chat_body(
+            req, stream=False, dialect=self._dialect, options=self._egress.options
+        )
+        url = self._endpoint_url()
+
+        status, headers, raw_body = await self._egress.send_unary_with_retry(
+            cancel,
+            lambda client: client.build_request(
+                "POST", url, headers=self._headers(stream=False), json=body
+            ),
+        )
+
+        if not (200 <= status < 300):
+            raise self._classify_error(status, headers, raw_body, req.model)
+
+        try:
+            val = json.loads(raw_body)
+        except json.JSONDecodeError as exc:
+            raise LlmProviderError.parse(f"invalid Chat Completions JSON: {exc}") from exc
+        if not isinstance(val, dict):
+            raise LlmProviderError.parse("invalid Chat Completions JSON: root must be object")
+        return _parse_chat_body(
+            val, req.model, is_openrouter=self._dialect is _ChatDialect.OPENROUTER
+        )
+
+    async def dispatch_stream(
+        self,
+        request: LlmRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> AsyncIterator[StreamingChunk]:
+        req = coerce_request(request)
+        preflight_check(self, req, True, cancel)
+        body = _build_chat_body(
+            req, stream=True, dialect=self._dialect, options=self._egress.options
+        )
+        url = self._endpoint_url()
+
+        resp = await self._egress.send_stream_with_retry(
+            cancel,
+            lambda client: client.build_request(
+                "POST", url, headers=self._headers(stream=True), json=body
+            ),
+        )
+
+        status = resp.status_code
+        if not (200 <= status < 300):
+            headers = httpx.Headers(resp.headers)
+            raw_body = await self._egress.read_error_body(resp, cancel)
+            raise self._classify_error(status, headers, raw_body, req.model)
+
+        initial = [ModelIdChunk(model=req.model)]
+        translator = _ChatStreamTranslator(is_openrouter=self._dialect is _ChatDialect.OPENROUTER)
+        return self._egress.iter_sse_stream(resp, initial, cancel, translator.translate)
+
+    async def list_models(
+        self,
+        cancel: CancellationToken | None = None,
+    ) -> list[ModelInfo]:
+        if cancel is not None and cancel.is_cancelled:
+            raise LlmProviderError.cancelled()
+        return []
+
+    async def aclose(self) -> None:
+        await self._egress.aclose()
+
+
+def _classify_openrouter_error(status: int, raw_body: bytes) -> LlmProviderError | None:
+    raw = raw_body.decode("utf-8", errors="replace")
+    try:
+        val = json.loads(raw)
+    except json.JSONDecodeError:
+        val = None
+    err_obj = val.get("error") if isinstance(val, dict) else None
+    err_dict = err_obj if isinstance(err_obj, dict) else {}
+    raw_msg = err_dict.get("message")
+    msg = raw_msg if isinstance(raw_msg, str) else raw
+    meta_obj = err_dict.get("metadata")
+    meta = meta_obj if isinstance(meta_obj, dict) else {}
+
+    if status == 402:
+        return LlmProviderError.configuration(msg)
+    if status == 403:
+        if "reasons" in meta and meta["reasons"] is not None:
+            return LlmProviderError.filtered(SafetyCategorySafety())
+        return None
+    if status == 408:
+        return LlmProviderError.transient(status=408, detail=f"408: {msg}")
+    if status == 502:
+        if "provider_name" in meta and meta["provider_name"] is not None:
+            return LlmProviderError.transient(status=502, detail=f"502: {msg}")
+        return LlmProviderError.configuration(msg)
+    return None
+
+
+def _build_chat_body(
+    request: LlmRequest,
+    *,
+    stream: bool,
+    dialect: _ChatDialect,
+    options: ClientOptions,
+) -> dict[str, Any]:
+    wire_messages: list[dict[str, Any]] = []
+    for msg in request.messages:
+        match msg.role:
+            case Role.SYSTEM:
+                sys_parts: list[str] = []
+                for block in msg.content:
+                    match block:
+                        case TextBlock(text=text):
+                            sys_parts.append(text)
+                        case (
+                            ToolUseBlock()
+                            | ToolResultBlock()
+                            | ThinkingBlock()
+                            | RedactedThinkingBlock()
+                        ):
+                            raise LlmProviderError.internal(
+                                "system message may contain only text content blocks"
+                            )
+                        case _:
+                            assert_never(block)
+                wire_messages.append({"role": "system", "content": "".join(sys_parts)})
+            case Role.USER:
+                user_parts: list[str] = []
+                for block in msg.content:
+                    match block:
+                        case ToolResultBlock(tool_use_id=tid, output=output, is_error=is_error):
+                            content = json.dumps({"error": output}) if is_error else output
+                            wire_messages.append(
+                                {
+                                    "role": "tool",
+                                    "tool_call_id": tid,
+                                    "content": content,
+                                }
+                            )
+                        case TextBlock(text=text):
+                            user_parts.append(text)
+                        case ToolUseBlock() | ThinkingBlock() | RedactedThinkingBlock():
+                            raise LlmProviderError.internal(
+                                "user message may contain only text or tool_result blocks"
+                            )
+                        case _:
+                            assert_never(block)
+                user_text = "".join(user_parts)
+                if user_text:
+                    wire_messages.append({"role": "user", "content": user_text})
+            case Role.ASSISTANT:
+                asst_parts: list[str] = []
+                tool_calls: list[dict[str, Any]] = []
+                for block in msg.content:
+                    match block:
+                        case TextBlock(text=text):
+                            asst_parts.append(text)
+                        case ToolUseBlock(id=id_, name=name, input=inp):
+                            tool_calls.append(
+                                {
+                                    "id": id_,
+                                    "type": "function",
+                                    "function": {
+                                        "name": name,
+                                        "arguments": json.dumps(inp),
+                                    },
+                                }
+                            )
+                        case ThinkingBlock() | RedactedThinkingBlock():
+                            # Deliberately omit private reasoning blocks on Chat Completions replay.
+                            pass
+                        case ToolResultBlock():
+                            raise LlmProviderError.internal(
+                                "assistant message cannot contain tool_result blocks"
+                            )
+                        case _:
+                            assert_never(block)
+                asst_text = "".join(asst_parts)
+                obj: dict[str, Any] = {"role": "assistant"}
+                if asst_text or not tool_calls:
+                    obj["content"] = asst_text
+                if tool_calls:
+                    obj["tool_calls"] = tool_calls
+                wire_messages.append(obj)
+            case _:
+                assert_never(msg.role)
+
+    body: dict[str, Any] = {
+        "model": request.model,
+        "messages": wire_messages,
+    }
+    match dialect:
+        case _ChatDialect.AZURE:
+            body["max_completion_tokens"] = request.max_tokens
+        case _ChatDialect.GENERIC_COMPAT | _ChatDialect.OPENROUTER:
+            body["max_tokens"] = request.max_tokens
+        case _:
+            assert_never(dialect)
+
+    body["stream"] = stream
+    if stream:
+        body["stream_options"] = {"include_usage": True}
+
+    if request.tools:
+        body["tools"] = [
+            {
+                "type": "function",
+                "function": {
+                    "name": t.name,
+                    "description": t.description,
+                    "parameters": t.input_schema,
+                    "strict": is_strict_conformant(t.input_schema),
+                },
+            }
+            for t in request.tools
+        ]
+    if request.tool_choice is not None:
+        tc = request.tool_choice
+        match tc:
+            case ToolChoiceAuto():
+                body["tool_choice"] = "auto"
+            case ToolChoiceNone():
+                body["tool_choice"] = "none"
+            case ToolChoiceRequired():
+                body["tool_choice"] = "required"
+            case ToolChoiceTool(name=name):
+                body["tool_choice"] = {"type": "function", "function": {"name": name}}
+            case _:
+                assert_never(tc)
+    rf = request.response_format
+    match rf:
+        case ResponseFormatAuto():
+            pass
+        case ResponseFormatJsonSchema(name=name, schema=schema):
+            body["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": name,
+                    "schema": schema,
+                    "strict": True,
+                },
+            }
+        case _:
+            assert_never(rf)
+    if request.sampling.temperature is not None:
+        body["temperature"] = request.sampling.temperature
+    if request.sampling.top_p is not None:
+        body["top_p"] = request.sampling.top_p
+    if request.reasoning is not None:
+        match dialect:
+            case _ChatDialect.OPENROUTER:
+                body["reasoning"] = {"effort": request.reasoning.value}
+            case _ChatDialect.AZURE | _ChatDialect.GENERIC_COMPAT:
+                body["reasoning_effort"] = request.reasoning.value
+            case _:
+                assert_never(dialect)
+    if dialect is _ChatDialect.OPENROUTER and options.openrouter_provider_preferences is not None:
+        body["provider"] = options.openrouter_provider_preferences
+    return body
+
+
+def _parse_chat_usage(usage_val: Any) -> TokenUsage:
+    if not isinstance(usage_val, dict):
+        return TokenUsage()
+    input_tokens = as_nonneg_int(usage_val.get("prompt_tokens"))
+    output_tokens = as_nonneg_int(usage_val.get("completion_tokens"))
+    details = usage_val.get("prompt_tokens_details")
+    cached_tokens = as_nonneg_int(details.get("cached_tokens")) if isinstance(details, dict) else 0
+    return TokenUsage(
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        cached_tokens=cached_tokens,
+    )
+
+
+def _format_decimal_cost(cost: Any) -> str | None:
+    if isinstance(cost, str):
+        return cost
+    if isinstance(cost, (int, float)) and not isinstance(cost, bool):
+        return format(Decimal(str(cost)).normalize(), "f")
+    return None
+
+
+def _parse_openrouter_route(val: dict[str, Any]) -> UpstreamRoute | None:
+    usage = val.get("usage")
+    settled_cost_usd = _format_decimal_cost(usage.get("cost")) if isinstance(usage, dict) else None
+    raw_id = val.get("id")
+    provider_receipt = raw_id if isinstance(raw_id, str) and raw_id else None
+    if settled_cost_usd is not None or provider_receipt is not None:
+        return UpstreamRoute(
+            settled_cost_usd=settled_cost_usd,
+            provider_receipt=provider_receipt,
+        )
+    return None
+
+
+def _map_chat_finish_reason(raw: Any) -> FinishReason:
+    if raw is None or raw == "stop":
+        return FinishReasonEndTurn()
+    if raw == "length":
+        return FinishReasonMaxTokens()
+    if raw in ("tool_calls", "function_call"):
+        return FinishReasonToolUse()
+    if raw == "content_filter":
+        return FinishReasonFiltered(reason=SafetyCategorySafety())
+    if isinstance(raw, str):
+        return FinishReasonFiltered(reason=SafetyCategoryOther(reason=raw))
+    return FinishReasonEndTurn()
+
+
+def _parse_chat_body(
+    val: dict[str, Any],
+    fallback_model: str,
+    *,
+    is_openrouter: bool,
+) -> LlmResponse:
+    content: list[ContentBlock] = []
+    saw_refusal = False
+    saw_tool_call = False
+
+    choices = val.get("choices")
+    choice = (
+        choices[0]
+        if isinstance(choices, list) and choices and isinstance(choices[0], dict)
+        else None
+    )
+
+    if choice is not None:
+        msg = choice.get("message")
+        if isinstance(msg, dict):
+            refusal = msg.get("refusal")
+            if isinstance(refusal, str) and refusal:
+                saw_refusal = True
+                content.append(TextBlock(text=refusal))
+            else:
+                text = msg.get("content")
+                if isinstance(text, str) and text:
+                    content.append(TextBlock(text=text))
+                tcs = msg.get("tool_calls")
+                if isinstance(tcs, list):
+                    for tc in tcs:
+                        if not isinstance(tc, dict):
+                            continue
+                        saw_tool_call = True
+                        raw_id = tc.get("id")
+                        tc_id = raw_id if isinstance(raw_id, str) else ""
+                        func = tc.get("function")
+                        func_dict = func if isinstance(func, dict) else {}
+                        raw_name = func_dict.get("name")
+                        name = raw_name if isinstance(raw_name, str) else ""
+                        raw_args = func_dict.get("arguments")
+                        args_str = raw_args if isinstance(raw_args, str) else ""
+                        if not args_str:
+                            inp: dict[str, Any] = {}
+                        else:
+                            try:
+                                parsed = json.loads(args_str)
+                            except json.JSONDecodeError as exc:
+                                raise LlmProviderError.parse(
+                                    "Chat Completions tool arguments must be a JSON object"
+                                ) from exc
+                            if not isinstance(parsed, dict):
+                                raise LlmProviderError.parse(
+                                    "Chat Completions tool arguments must be a JSON object"
+                                )
+                            inp = parsed
+                        content.append(ToolUseBlock(id=tc_id, name=name, input=inp, signature=None))
+
+    finish_reason: FinishReason
+    if saw_refusal:
+        finish_reason = FinishReasonFiltered(reason=SafetyCategorySafety())
+    elif saw_tool_call:
+        finish_reason = FinishReasonToolUse()
+    else:
+        raw_fr = choice.get("finish_reason") if choice is not None else None
+        finish_reason = _map_chat_finish_reason(raw_fr)
+
+    raw_model = val.get("model")
+    model_id = raw_model if isinstance(raw_model, str) and raw_model else fallback_model
+
+    return LlmResponse(
+        content=tuple(content),
+        finish_reason=finish_reason,
+        usage=_parse_chat_usage(val.get("usage")),
+        model_id=model_id,
+        upstream_route=_parse_openrouter_route(val) if is_openrouter else None,
+    )
+
+
+class _ChatStreamTranslator:
+    def __init__(self, *, is_openrouter: bool) -> None:
+        self._is_openrouter = is_openrouter
+        self._open_tool_index: int | None = None
+        self._finish_emitted: bool = False
+
+    def translate(self, ev: SseEvent) -> list[StreamingChunk]:
+        data = ev.data.strip()
+        if not data:
+            return []
+        chunks: list[StreamingChunk] = []
+        if data == "[DONE]":
+            if self._open_tool_index is not None:
+                self._open_tool_index = None
+                chunks.append(ToolUseStopChunk())
+            if not self._finish_emitted:
+                self._finish_emitted = True
+                chunks.append(MessageDeltaChunk(finish_reason=FinishReasonEndTurn(), usage=None))
+            return chunks
+
+        try:
+            val = json.loads(data)
+        except json.JSONDecodeError as exc:
+            raise LlmProviderError.parse(f"invalid Chat SSE JSON: {exc}") from exc
+        if not isinstance(val, dict):
+            return []
+
+        m = val.get("model")
+        if isinstance(m, str) and m:
+            chunks.append(ModelIdChunk(model=m))
+        if self._is_openrouter:
+            route = _parse_openrouter_route(val)
+            if route is not None:
+                chunks.append(UpstreamRouteChunk(route=route))
+
+        choices = val.get("choices")
+        choice = (
+            choices[0]
+            if isinstance(choices, list) and choices and isinstance(choices[0], dict)
+            else None
+        )
+        if choice is not None:
+            delta = choice.get("delta")
+            if isinstance(delta, dict):
+                text = delta.get("content")
+                if isinstance(text, str) and text:
+                    chunks.append(TextDeltaChunk(text=text))
+                tcs = delta.get("tool_calls")
+                if isinstance(tcs, list):
+                    for tc in tcs:
+                        if not isinstance(tc, dict):
+                            continue
+                        idx = as_nonneg_int(tc.get("index"))
+                        func = tc.get("function")
+                        func_dict = func if isinstance(func, dict) else {}
+                        name = func_dict.get("name")
+                        if isinstance(name, str) and name:
+                            if self._open_tool_index is not None and self._open_tool_index != idx:
+                                chunks.append(ToolUseStopChunk())
+                            raw_id = tc.get("id")
+                            tc_id = (
+                                raw_id
+                                if isinstance(raw_id, str) and raw_id
+                                else f"chat-call:{uuid.uuid4()}"
+                            )
+                            self._open_tool_index = idx
+                            chunks.append(ToolUseStartChunk(id=tc_id, name=name))
+                        if self._open_tool_index == idx:
+                            args = func_dict.get("arguments")
+                            if isinstance(args, str) and args:
+                                chunks.append(ToolUseDeltaChunk(partial_args=args))
+
+            raw_fr = choice.get("finish_reason")
+            if isinstance(raw_fr, str):
+                if self._open_tool_index is not None:
+                    self._open_tool_index = None
+                    chunks.append(ToolUseStopChunk())
+                self._finish_emitted = True
+                chunks.append(
+                    MessageDeltaChunk(
+                        finish_reason=_map_chat_finish_reason(raw_fr),
+                        usage=None,
+                    )
+                )
+
+        usage_val = val.get("usage")
+        if usage_val is not None:
+            chunks.append(MessageDeltaChunk(finish_reason=None, usage=_parse_chat_usage(usage_val)))
+        return chunks

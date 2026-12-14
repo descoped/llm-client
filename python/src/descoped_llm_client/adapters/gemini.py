@@ -1,0 +1,619 @@
+from __future__ import annotations
+
+import json
+import uuid
+from collections.abc import AsyncIterator, Mapping
+from typing import Any, assert_never
+
+import httpx
+
+from descoped_llm_client.adapters._common import (
+    as_nonneg_int,
+    encode_path_segment,
+    extract_single_system_text,
+)
+from descoped_llm_client.credential import (
+    ApiKeyCredential,
+    GcpAdcCredential,
+    OauthBearerCredential,
+    ProviderCredential,
+)
+from descoped_llm_client.egress import HttpEgress, classify_generic_status
+from descoped_llm_client.error import LlmProviderError
+from descoped_llm_client.profile import ProviderProfile
+from descoped_llm_client.provider import (
+    CancellationToken,
+    ClientOptions,
+    LlmProvider,
+    coerce_request,
+    preflight_check,
+)
+from descoped_llm_client.sse import SseEvent
+from descoped_llm_client.types import (
+    ContentBlock,
+    FinishReason,
+    FinishReasonEndTurn,
+    FinishReasonFiltered,
+    FinishReasonMaxTokens,
+    FinishReasonToolUse,
+    LlmRequest,
+    LlmResponse,
+    MessageDeltaChunk,
+    ModelIdChunk,
+    ModelInfo,
+    ProviderAuthMode,
+    ProviderCapability,
+    ProviderKind,
+    ReasoningEffort,
+    RedactedThinkingBlock,
+    ResponseFormatAuto,
+    ResponseFormatJsonSchema,
+    Role,
+    SafetyCategoryBlocklist,
+    SafetyCategoryMalformedToolCall,
+    SafetyCategoryOther,
+    SafetyCategoryProhibitedContent,
+    SafetyCategoryRecitation,
+    SafetyCategorySafety,
+    SafetyCategorySensitivePii,
+    StreamingChunk,
+    TextBlock,
+    TextDeltaChunk,
+    ThinkingBlock,
+    ThinkingDeltaChunk,
+    ThinkingSignatureChunk,
+    TokenUsage,
+    ToolChoiceAuto,
+    ToolChoiceNone,
+    ToolChoiceRequired,
+    ToolChoiceTool,
+    ToolResultBlock,
+    ToolUseBlock,
+    ToolUseDeltaChunk,
+    ToolUseSignatureChunk,
+    ToolUseStartChunk,
+    ToolUseStopChunk,
+)
+
+GEMINI_DEFAULT_BASE_URL: str = "https://generativelanguage.googleapis.com"
+
+_DEFAULT_CAPABILITIES: frozenset[ProviderCapability] = frozenset(
+    {
+        ProviderCapability.BASIC_COMPLETION,
+        ProviderCapability.STREAMING,
+        ProviderCapability.TOOL_USE,
+        ProviderCapability.STRUCTURED_OUTPUTS,
+        ProviderCapability.MULTI_TURN_REASONING,
+        ProviderCapability.PROMPT_CACHING,
+    }
+)
+
+
+class GeminiProvider(LlmProvider):
+    """Google Gemini Developer API and Vertex AI adapter."""
+
+    def __init__(
+        self,
+        profile: ProviderProfile,
+        credential: ProviderCredential | None,
+        options: ClientOptions | None = None,
+    ) -> None:
+        if profile.kind is not ProviderKind.GEMINI:
+            raise LlmProviderError.configuration("GeminiProvider requires ProviderKind.GEMINI")
+        if credential is None:
+            raise LlmProviderError.configuration("gemini provider requires a credential")
+        match credential:
+            case ApiKeyCredential() | OauthBearerCredential():
+                pass
+            case GcpAdcCredential():
+                if credential._expose_access_token() is None:
+                    raise LlmProviderError.configuration(
+                        "gcp_adc credential requires an access_token"
+                    )
+            case _:
+                assert_never(credential)
+
+        opts = options if options is not None else ClientOptions()
+        self._profile = profile
+        self._credential: ProviderCredential = credential
+        self._capabilities = (
+            opts.capabilities_override
+            if opts.capabilities_override is not None
+            else _DEFAULT_CAPABILITIES
+        )
+        self._egress = HttpEgress(opts)
+
+    def _endpoint_url(self, model: str, *, stream: bool) -> str:
+        action = "streamGenerateContent?alt=sse" if stream else "generateContent"
+        encoded_model = encode_path_segment(model)
+        cred = self._credential
+        match cred:
+            case GcpAdcCredential(project=project, location=location):
+                base = self._profile.base_url or f"https://{location}-aiplatform.googleapis.com"
+                return (
+                    f"{base}/v1/projects/{project}/locations/{location}"
+                    f"/publishers/google/models/{encoded_model}:{action}"
+                )
+            case ApiKeyCredential() | OauthBearerCredential():
+                base = self._profile.base_url or GEMINI_DEFAULT_BASE_URL
+                return f"{base}/v1beta/models/{encoded_model}:{action}"
+            case _:
+                assert_never(cred)
+
+    def _headers(self, *, stream: bool) -> dict[str, str]:
+        headers: dict[str, str] = {"content-type": "application/json"}
+        cred = self._credential
+        match cred:
+            case ApiKeyCredential():
+                headers["x-goog-api-key"] = cred._expose_key()
+            case OauthBearerCredential():
+                headers["authorization"] = f"Bearer {cred._expose_token()}"
+            case GcpAdcCredential():
+                tok = cred._expose_access_token()
+                if tok is None:
+                    raise LlmProviderError.configuration(
+                        "gcp_adc credential requires an access_token"
+                    )
+                headers["authorization"] = f"Bearer {tok}"
+            case _:
+                assert_never(cred)
+        if stream:
+            headers["accept"] = "text/event-stream"
+        return headers
+
+    def name(self) -> str:
+        return self._profile.id
+
+    def kind(self) -> ProviderKind:
+        return ProviderKind.GEMINI
+
+    def auth_mode(self) -> ProviderAuthMode:
+        return self._credential.auth_mode()
+
+    def capabilities(self) -> frozenset[ProviderCapability]:
+        return self._capabilities
+
+    def min_output_tokens(self) -> int:
+        return 1
+
+    async def dispatch(
+        self,
+        request: LlmRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> LlmResponse:
+        req = coerce_request(request)
+        preflight_check(self, req, False, cancel)
+        body = _build_gemini_body(req)
+        url = self._endpoint_url(req.model, stream=False)
+
+        status, headers, raw_body = await self._egress.send_unary_with_retry(
+            cancel,
+            lambda client: client.build_request(
+                "POST", url, headers=self._headers(stream=False), json=body
+            ),
+        )
+
+        if not (200 <= status < 300):
+            raise _classify_gemini_error(
+                status, headers, raw_body, req.model, self._egress.options.max_retry_after
+            )
+
+        try:
+            val = json.loads(raw_body)
+        except json.JSONDecodeError as exc:
+            raise LlmProviderError.parse(f"invalid Gemini JSON: {exc}") from exc
+        if not isinstance(val, dict):
+            raise LlmProviderError.parse("invalid Gemini JSON: root must be object")
+        return _parse_gemini_body(val, req.model)
+
+    async def dispatch_stream(
+        self,
+        request: LlmRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> AsyncIterator[StreamingChunk]:
+        req = coerce_request(request)
+        preflight_check(self, req, True, cancel)
+        body = _build_gemini_body(req)
+        url = self._endpoint_url(req.model, stream=True)
+
+        resp = await self._egress.send_stream_with_retry(
+            cancel,
+            lambda client: client.build_request(
+                "POST", url, headers=self._headers(stream=True), json=body
+            ),
+        )
+
+        status = resp.status_code
+        if not (200 <= status < 300):
+            headers = httpx.Headers(resp.headers)
+            raw_body = await self._egress.read_error_body(resp, cancel)
+            raise _classify_gemini_error(
+                status, headers, raw_body, req.model, self._egress.options.max_retry_after
+            )
+
+        initial = [ModelIdChunk(model=req.model)]
+        return self._egress.iter_sse_stream(resp, initial, cancel, _translate_gemini_sse)
+
+    async def list_models(
+        self,
+        cancel: CancellationToken | None = None,
+    ) -> list[ModelInfo]:
+        if cancel is not None and cancel.is_cancelled:
+            raise LlmProviderError.cancelled()
+        return []
+
+    async def aclose(self) -> None:
+        await self._egress.aclose()
+
+
+def _is_minted_gemini_id(id_: str) -> bool:
+    parts = id_.split(":", 2)
+    if len(parts) != 3 or parts[0] != "gemini" or not parts[1]:
+        return False
+    try:
+        uuid.UUID(parts[2])
+    except ValueError:
+        return False
+    return True
+
+
+def _outbound_call_id(id_: str) -> str | None:
+    if not id_ or _is_minted_gemini_id(id_):
+        return None
+    return id_
+
+
+def _build_gemini_body(request: LlmRequest) -> dict[str, Any]:
+    system_text = extract_single_system_text(request.messages)
+
+    id_to_name: dict[str, str] = {}
+    for msg in request.messages:
+        for block in msg.content:
+            if isinstance(block, ToolUseBlock):
+                id_to_name[block.id] = block.name
+
+    contents: list[dict[str, Any]] = []
+    for msg in request.messages:
+        if msg.role is Role.SYSTEM:
+            continue
+        match msg.role:
+            case Role.USER:
+                role = "user"
+            case Role.ASSISTANT:
+                role = "model"
+            case Role.SYSTEM:
+                continue
+            case _:
+                assert_never(msg.role)
+
+        parts: list[dict[str, Any]] = []
+        for block in msg.content:
+            match block:
+                case TextBlock(text=text):
+                    parts.append({"text": text})
+                case ThinkingBlock(text=text, signature=sig):
+                    p: dict[str, Any] = {"thought": True, "text": text}
+                    if sig:
+                        p["thoughtSignature"] = sig
+                    parts.append(p)
+                case ToolUseBlock(id=id_, name=name, input=inp, signature=sig):
+                    fc: dict[str, Any] = {}
+                    real_id = _outbound_call_id(id_)
+                    if real_id is not None:
+                        fc["id"] = real_id
+                    fc["name"] = name
+                    fc["args"] = inp
+                    p = {"functionCall": fc}
+                    if sig:
+                        p["thoughtSignature"] = sig
+                    parts.append(p)
+                case ToolResultBlock(tool_use_id=tid, output=output, is_error=is_error):
+                    tool_name = id_to_name.get(tid)
+                    if tool_name is None:
+                        raise LlmProviderError.internal(
+                            f"unknown tool_use_id '{tid}' in tool_result"
+                        )
+                    fr: dict[str, Any] = {}
+                    real_id = _outbound_call_id(tid)
+                    if real_id is not None:
+                        fr["id"] = real_id
+                    fr["name"] = tool_name
+                    fr["response"] = (
+                        {"name": tool_name, "error": output}
+                        if is_error
+                        else {"name": tool_name, "content": output}
+                    )
+                    parts.append({"functionResponse": fr})
+                case RedactedThinkingBlock():
+                    pass
+                case _:
+                    assert_never(block)
+        contents.append({"role": role, "parts": parts})
+
+    gen_cfg: dict[str, Any] = {"maxOutputTokens": request.max_tokens}
+    if request.sampling.temperature is not None:
+        gen_cfg["temperature"] = request.sampling.temperature
+    if request.sampling.top_p is not None:
+        gen_cfg["topP"] = request.sampling.top_p
+    if request.sampling.top_k is not None:
+        gen_cfg["topK"] = request.sampling.top_k
+    if request.reasoning is not None:
+        effort = request.reasoning
+        match effort:
+            case ReasoningEffort.NONE:
+                gen_cfg["thinkingConfig"] = {"includeThoughts": False, "thinkingLevel": "NONE"}
+            case ReasoningEffort.MINIMAL:
+                gen_cfg["thinkingConfig"] = {"includeThoughts": True, "thinkingLevel": "MINIMAL"}
+            case ReasoningEffort.LOW:
+                gen_cfg["thinkingConfig"] = {"includeThoughts": True, "thinkingLevel": "LOW"}
+            case ReasoningEffort.MEDIUM:
+                gen_cfg["thinkingConfig"] = {"includeThoughts": True, "thinkingLevel": "MEDIUM"}
+            case ReasoningEffort.HIGH:
+                gen_cfg["thinkingConfig"] = {"includeThoughts": True, "thinkingLevel": "HIGH"}
+            case _:
+                assert_never(effort)
+    rf = request.response_format
+    match rf:
+        case ResponseFormatAuto():
+            pass
+        case ResponseFormatJsonSchema(schema=schema):
+            gen_cfg["responseMimeType"] = "application/json"
+            gen_cfg["responseJsonSchema"] = schema
+        case _:
+            assert_never(rf)
+
+    body: dict[str, Any] = {
+        "contents": contents,
+        "generationConfig": gen_cfg,
+    }
+    if system_text is not None:
+        body["systemInstruction"] = {"parts": [{"text": system_text}]}
+    if request.tools:
+        body["tools"] = [
+            {
+                "functionDeclarations": [
+                    {
+                        "name": t.name,
+                        "description": t.description,
+                        "parameters": t.input_schema,
+                    }
+                    for t in request.tools
+                ]
+            }
+        ]
+    if request.tool_choice is not None:
+        tc = request.tool_choice
+        match tc:
+            case ToolChoiceAuto():
+                cfg: dict[str, Any] = {"mode": "AUTO"}
+            case ToolChoiceNone():
+                cfg = {"mode": "NONE"}
+            case ToolChoiceRequired():
+                cfg = {"mode": "ANY"}
+            case ToolChoiceTool(name=name):
+                cfg = {"mode": "ANY", "allowedFunctionNames": [name]}
+            case _:
+                assert_never(tc)
+        body["toolConfig"] = {"functionCallingConfig": cfg}
+    return body
+
+
+def _map_gemini_finish_reason(raw: Any) -> FinishReason:
+    if raw is None or raw == "STOP":
+        return FinishReasonEndTurn()
+    if raw == "MAX_TOKENS":
+        return FinishReasonMaxTokens()
+    if raw == "SAFETY":
+        return FinishReasonFiltered(reason=SafetyCategorySafety())
+    if raw == "RECITATION":
+        return FinishReasonFiltered(reason=SafetyCategoryRecitation())
+    if raw == "BLOCKLIST":
+        return FinishReasonFiltered(reason=SafetyCategoryBlocklist())
+    if raw == "PROHIBITED_CONTENT":
+        return FinishReasonFiltered(reason=SafetyCategoryProhibitedContent())
+    if raw == "SPII":
+        return FinishReasonFiltered(reason=SafetyCategorySensitivePii())
+    if raw == "MALFORMED_FUNCTION_CALL":
+        return FinishReasonFiltered(reason=SafetyCategoryMalformedToolCall())
+    if isinstance(raw, str):
+        return FinishReasonFiltered(reason=SafetyCategoryOther(reason=raw))
+    return FinishReasonEndTurn()
+
+
+def _parse_gemini_usage(usage_val: Any) -> TokenUsage:
+    if not isinstance(usage_val, dict):
+        return TokenUsage()
+    input_tokens = as_nonneg_int(usage_val.get("promptTokenCount"))
+    cand = as_nonneg_int(usage_val.get("candidatesTokenCount"))
+    thoughts = as_nonneg_int(usage_val.get("thoughtsTokenCount"))
+    cached_tokens = as_nonneg_int(usage_val.get("cachedContentTokenCount"))
+    return TokenUsage(
+        input_tokens=input_tokens,
+        output_tokens=cand + thoughts,
+        cached_tokens=cached_tokens,
+    )
+
+
+def _parse_gemini_body(val: dict[str, Any], fallback_model: str) -> LlmResponse:
+    raw_mv = val.get("modelVersion")
+    model_id = raw_mv if isinstance(raw_mv, str) and raw_mv else fallback_model
+    usage = _parse_gemini_usage(val.get("usageMetadata"))
+
+    candidates = val.get("candidates")
+    cand = (
+        candidates[0]
+        if isinstance(candidates, list) and candidates and isinstance(candidates[0], dict)
+        else None
+    )
+    if cand is None:
+        pf = val.get("promptFeedback")
+        block_reason = pf.get("blockReason") if isinstance(pf, dict) else None
+        finish_reason = (
+            _map_gemini_finish_reason(block_reason)
+            if isinstance(block_reason, str)
+            else FinishReasonEndTurn()
+        )
+        return LlmResponse(
+            content=(),
+            finish_reason=finish_reason,
+            usage=usage,
+            model_id=model_id,
+            upstream_route=None,
+        )
+
+    content: list[ContentBlock] = []
+    saw_tool_call = False
+    cand_content = cand.get("content")
+    parts = cand_content.get("parts") if isinstance(cand_content, dict) else None
+    if isinstance(parts, list):
+        for p in parts:
+            if not isinstance(p, dict):
+                continue
+            raw_sig = p.get("thoughtSignature")
+            sig = raw_sig if isinstance(raw_sig, str) and raw_sig else None
+            if p.get("thought") is True:
+                raw_t = p.get("text")
+                text = raw_t if isinstance(raw_t, str) else ""
+                if text or sig is not None:
+                    content.append(ThinkingBlock(text=text, signature=sig, encrypted=None))
+            elif isinstance(p.get("functionCall"), dict):
+                saw_tool_call = True
+                fc = p["functionCall"]
+                raw_name = fc.get("name")
+                name = raw_name if isinstance(raw_name, str) else ""
+                raw_id = fc.get("id")
+                call_id = (
+                    raw_id
+                    if isinstance(raw_id, str) and raw_id
+                    else f"gemini:{name}:{uuid.uuid4()}"
+                )
+                raw_args = fc.get("args")
+                if raw_args is None:
+                    inp: dict[str, Any] = {}
+                elif isinstance(raw_args, dict):
+                    inp = dict(raw_args)
+                else:
+                    raise LlmProviderError.parse("Gemini functionCall.args must be a JSON object")
+                content.append(ToolUseBlock(id=call_id, name=name, input=inp, signature=sig))
+            else:
+                raw_t = p.get("text")
+                if isinstance(raw_t, str) and raw_t:
+                    content.append(TextBlock(text=raw_t))
+
+    finish_reason = _map_gemini_finish_reason(cand.get("finishReason"))
+    if saw_tool_call and isinstance(finish_reason, FinishReasonEndTurn):
+        finish_reason = FinishReasonToolUse()
+
+    return LlmResponse(
+        content=tuple(content),
+        finish_reason=finish_reason,
+        usage=usage,
+        model_id=model_id,
+        upstream_route=None,
+    )
+
+
+def _translate_gemini_sse(ev: SseEvent) -> list[StreamingChunk]:
+    data = ev.data.strip()
+    if not data:
+        return []
+    try:
+        val = json.loads(data)
+    except json.JSONDecodeError as exc:
+        raise LlmProviderError.parse(f"invalid Gemini SSE JSON: {exc}") from exc
+    if not isinstance(val, dict):
+        return []
+
+    chunks: list[StreamingChunk] = []
+    mv = val.get("modelVersion")
+    if isinstance(mv, str) and mv:
+        chunks.append(ModelIdChunk(model=mv))
+
+    finish_reason: FinishReason | None = None
+    candidates = val.get("candidates")
+    cand = (
+        candidates[0]
+        if isinstance(candidates, list) and candidates and isinstance(candidates[0], dict)
+        else None
+    )
+    if cand is not None:
+        cand_content = cand.get("content")
+        parts = cand_content.get("parts") if isinstance(cand_content, dict) else None
+        if isinstance(parts, list):
+            for p in parts:
+                if not isinstance(p, dict):
+                    continue
+                raw_sig = p.get("thoughtSignature")
+                sig = raw_sig if isinstance(raw_sig, str) and raw_sig else None
+                if p.get("thought") is True:
+                    t = p.get("text")
+                    if isinstance(t, str) and t:
+                        chunks.append(ThinkingDeltaChunk(text=t))
+                    if sig is not None:
+                        chunks.append(ThinkingSignatureChunk(signature=sig))
+                elif isinstance(p.get("functionCall"), dict):
+                    fc = p["functionCall"]
+                    raw_name = fc.get("name")
+                    name = raw_name if isinstance(raw_name, str) else ""
+                    raw_id = fc.get("id")
+                    call_id = (
+                        raw_id
+                        if isinstance(raw_id, str) and raw_id
+                        else f"gemini:{name}:{uuid.uuid4()}"
+                    )
+                    raw_args = fc.get("args")
+                    args_str = "{}" if raw_args is None else json.dumps(raw_args)
+                    chunks.append(ToolUseStartChunk(id=call_id, name=name))
+                    chunks.append(ToolUseDeltaChunk(partial_args=args_str))
+                    if sig is not None:
+                        chunks.append(ToolUseSignatureChunk(signature=sig))
+                    chunks.append(ToolUseStopChunk())
+                else:
+                    t = p.get("text")
+                    if isinstance(t, str) and t:
+                        chunks.append(TextDeltaChunk(text=t))
+
+        raw_fr = cand.get("finishReason")
+        if isinstance(raw_fr, str):
+            finish_reason = _map_gemini_finish_reason(raw_fr)
+
+    usage_val = val.get("usageMetadata")
+    usage = _parse_gemini_usage(usage_val) if usage_val is not None else None
+    if finish_reason is not None or usage is not None:
+        chunks.append(MessageDeltaChunk(finish_reason=finish_reason, usage=usage))
+    return chunks
+
+
+def _classify_gemini_error(
+    status: int,
+    headers: httpx.Headers,
+    raw_body: bytes,
+    model: str,
+    max_retry_after: float,
+) -> LlmProviderError:
+    raw = raw_body.decode("utf-8", errors="replace")
+    try:
+        val = json.loads(raw)
+    except json.JSONDecodeError:
+        val = None
+    if isinstance(val, dict) and isinstance(val.get("error"), dict):
+        err = val["error"]
+        raw_status = err.get("status")
+        err_status = raw_status if isinstance(raw_status, str) else ""
+        raw_msg = err.get("message")
+        msg = raw_msg if isinstance(raw_msg, str) else raw
+        lower = msg.lower()
+        if (
+            status == 400
+            and err_status == "INVALID_ARGUMENT"
+            and "input token count" in lower
+            and "exceeds the maximum number of tokens" in lower
+        ):
+            return LlmProviderError.context_exceeded(model=model)
+        code = err.get("code")
+        if isinstance(code, int) and not isinstance(code, bool):
+            formatted = f"{code}: {msg}"
+        else:
+            formatted = msg
+        return classify_generic_status(status, headers, formatted, max_retry_after)
+    return classify_generic_status(status, headers, raw, max_retry_after)
