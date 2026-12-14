@@ -1,7 +1,7 @@
 set shell := ["sh", "-eu", "-c"]
 
 # Run all conformance, TCK server, and implemented language checks.
-check: tck-validate tck-server-fmt tck-server-clippy tck-server-test tck-rust
+check: tck-validate tck-server-fmt tck-server-clippy tck-server-test tck-rust tck-java
 
 # Validate Draft 2020-12 JSON schemas, TCK vectors, wire scenarios, and manifest parity.
 tck-validate:
@@ -33,3 +33,8 @@ tck-rust:
     cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
     cargo test --manifest-path rust/Cargo.toml --locked
     python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --reports tck-report-rust.json
+
+# Build, javadoc-check, and run 100% TCK conformance on the Java 25 JPMS library.
+tck-java:
+    ./java/mvnw -B -f java/pom.xml test javadoc:javadoc
+    python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --reports tck-report-java.json
