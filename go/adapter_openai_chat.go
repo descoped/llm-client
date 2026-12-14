@@ -1,0 +1,783 @@
+package llmclient
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+const OpenRouterDefaultBaseURL = "https://openrouter.ai/api/v1"
+
+type chatDialect uint8
+
+const (
+	chatDialectGenericCompat chatDialect = iota
+	chatDialectAzure
+	chatDialectOpenRouter
+)
+
+// OpenAIChatProvider implements openai_compatible (Chat Completions / Azure / loopback) and openrouter.
+type OpenAIChatProvider struct {
+	profile      *ProviderProfile
+	authMode     ProviderAuthMode
+	mu           sync.RWMutex
+	authHeader   []byte
+	hasAuth      bool
+	dialect      chatDialect
+	egress       *httpEgress
+	capabilities CapabilitySet
+}
+
+func NewOpenAICompatibleProvider(
+	profile *ProviderProfile,
+	cred *ProviderCredential,
+	options ClientOptions,
+) (*OpenAIChatProvider, error) {
+	if profile == nil || profile.Kind() != ProviderKindOpenAICompatible {
+		return nil, NewConfigurationError("NewOpenAICompatibleProvider requires ProviderKindOpenAICompatible")
+	}
+	dialect := chatDialectGenericCompat
+	if profile.IsAzure() {
+		dialect = chatDialectAzure
+	}
+	if profile.CredentialRef() != nil && cred == nil {
+		return nil, NewConfigurationError("profile requires a credential")
+	}
+
+	authMode := AuthModeUnspecified
+	var authHeader []byte
+	hasAuth := false
+	if cred != nil {
+		keyBytes, ok := cred.exposeAPIKey()
+		if !ok {
+			return nil, NewConfigurationError(fmt.Sprintf(
+				"openai_compatible requires api_key credential, got %s",
+				cred.AuthMode(),
+			))
+		}
+		defer clear(keyBytes)
+		authMode = cred.AuthMode()
+		hasAuth = true
+		if dialect == chatDialectAzure {
+			authHeader = make([]byte, len(keyBytes))
+			copy(authHeader, keyBytes)
+		} else {
+			authHeader = make([]byte, 0, len("Bearer ")+len(keyBytes))
+			authHeader = append(authHeader, "Bearer "...)
+			authHeader = append(authHeader, keyBytes...)
+		}
+	}
+
+	caps := options.CapabilitiesOverride.Clone()
+	if caps == nil {
+		caps = NewCapabilitySet(
+			CapabilityBasicCompletion,
+			CapabilityStreaming,
+			CapabilityToolUse,
+			CapabilityStructuredOutputs,
+			CapabilityMultiTurnReasoning,
+		)
+	}
+
+	return &OpenAIChatProvider{
+		profile:      profile,
+		authMode:     authMode,
+		authHeader:   authHeader,
+		hasAuth:      hasAuth,
+		dialect:      dialect,
+		egress:       newHTTPEgress(options),
+		capabilities: caps,
+	}, nil
+}
+
+func NewOpenRouterProvider(
+	profile *ProviderProfile,
+	cred *ProviderCredential,
+	options ClientOptions,
+) (*OpenAIChatProvider, error) {
+	if profile == nil || profile.Kind() != ProviderKindOpenRouter {
+		return nil, NewConfigurationError("NewOpenRouterProvider requires ProviderKindOpenRouter")
+	}
+	if cred == nil {
+		return nil, NewConfigurationError("openrouter requires an api_key credential")
+	}
+	keyBytes, ok := cred.exposeAPIKey()
+	if !ok {
+		return nil, NewConfigurationError(fmt.Sprintf(
+			"openrouter requires api_key credential, got %s",
+			cred.AuthMode(),
+		))
+	}
+	defer clear(keyBytes)
+
+	authHeader := make([]byte, 0, len("Bearer ")+len(keyBytes))
+	authHeader = append(authHeader, "Bearer "...)
+	authHeader = append(authHeader, keyBytes...)
+
+	caps := options.CapabilitiesOverride.Clone()
+	if caps == nil {
+		caps = NewCapabilitySet(
+			CapabilityBasicCompletion,
+			CapabilityStreaming,
+			CapabilityToolUse,
+			CapabilityStructuredOutputs,
+			CapabilityMultiTurnReasoning,
+		)
+	}
+
+	return &OpenAIChatProvider{
+		profile:      profile,
+		authMode:     cred.AuthMode(),
+		authHeader:   authHeader,
+		hasAuth:      true,
+		dialect:      chatDialectOpenRouter,
+		egress:       newHTTPEgress(options),
+		capabilities: caps,
+	}, nil
+}
+
+// Close zeroes secret header bytes held by this provider and closes idle connections.
+func (p *OpenAIChatProvider) Close() error {
+	p.mu.Lock()
+	if p.authHeader != nil {
+		clear(p.authHeader)
+		p.authHeader = nil
+	}
+	p.mu.Unlock()
+	p.egress.Close()
+	return nil
+}
+
+func (p *OpenAIChatProvider) Name() string                           { return p.profile.ID() }
+func (p *OpenAIChatProvider) Kind() ProviderKind                     { return p.profile.Kind() }
+func (p *OpenAIChatProvider) AuthMode() ProviderAuthMode             { return p.authMode }
+func (p *OpenAIChatProvider) Capabilities() CapabilitySet            { return p.capabilities.Clone() }
+func (p *OpenAIChatProvider) CapabilitiesFor(_ string) CapabilitySet { return p.capabilities.Clone() }
+func (p *OpenAIChatProvider) MinOutputTokens() uint32                { return 1 }
+
+func (p *OpenAIChatProvider) endpointURL() (string, error) {
+	switch p.dialect {
+	case chatDialectAzure:
+		if p.profile.BaseURL() == nil {
+			return "", NewConfigurationError("missing Azure base_url")
+		}
+		if p.profile.Deployment() == nil {
+			return "", NewConfigurationError("missing Azure deployment")
+		}
+		if p.profile.APIVersion() == nil {
+			return "", NewConfigurationError("missing Azure api_version")
+		}
+		base := *p.profile.BaseURL()
+		deployment := encodePathSegment(*p.profile.Deployment())
+		apiVersion := url.QueryEscape(*p.profile.APIVersion())
+		return fmt.Sprintf("%s/openai/deployments/%s/chat/completions?api-version=%s", base, deployment, apiVersion), nil
+	case chatDialectGenericCompat:
+		if p.profile.BaseURL() == nil {
+			return "", NewConfigurationError("missing openai_compatible base_url")
+		}
+		return *p.profile.BaseURL() + "/v1/chat/completions", nil
+	case chatDialectOpenRouter:
+		base := OpenRouterDefaultBaseURL
+		if p.profile.BaseURL() != nil {
+			base = *p.profile.BaseURL()
+		}
+		return base + "/chat/completions", nil
+	default:
+		return "", NewConfigurationError("unknown chat dialect")
+	}
+}
+
+func (p *OpenAIChatProvider) applyHeaders(req *http.Request, stream bool) error {
+	req.Header.Set("Content-Type", "application/json")
+	if stream {
+		req.Header.Set("Accept", "text/event-stream")
+	}
+	if p.hasAuth {
+		p.mu.RLock()
+		if p.authHeader == nil {
+			p.mu.RUnlock()
+			return NewConfigurationError("provider credential has been closed")
+		}
+		val := string(p.authHeader)
+		p.mu.RUnlock()
+		switch p.dialect {
+		case chatDialectAzure:
+			req.Header.Set("api-key", val)
+		case chatDialectGenericCompat, chatDialectOpenRouter:
+			req.Header.Set("Authorization", val)
+		}
+	}
+	if p.dialect == chatDialectOpenRouter {
+		opts := p.egress.Options()
+		if opts.OpenRouterReferer != nil {
+			req.Header.Set("HTTP-Referer", *opts.OpenRouterReferer)
+		}
+		if opts.OpenRouterTitle != nil {
+			req.Header.Set("X-Title", *opts.OpenRouterTitle)
+		}
+	}
+	return nil
+}
+
+func (p *OpenAIChatProvider) classifyError(status int, headers http.Header, rawBody []byte, model string) *LlmProviderError {
+	if p.dialect == chatDialectOpenRouter {
+		if err := classifyOpenRouterError(status, rawBody); err != nil {
+			return err
+		}
+	}
+	if classified, msg, ok := parseOpenAIError(status, rawBody, model); ok {
+		return classified
+	} else {
+		return classifyGenericStatus(status, headers, msg, p.egress.Options().MaxRetryAfter)
+	}
+}
+
+func (p *OpenAIChatProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
+	if err := PreflightCheck(ctx, p, req, false); err != nil {
+		return nil, err
+	}
+	bodyMap, err := buildChatBody(req, false, p.dialect, p.egress.Options())
+	if err != nil {
+		return nil, err
+	}
+	bodyBytes, err := marshalJSONNoEscape(bodyMap)
+	if err != nil {
+		return nil, NewInternalError(fmt.Sprintf("marshal Chat Completions request: %v", err))
+	}
+	endpoint, err := p.endpointURL()
+	if err != nil {
+		return nil, err
+	}
+
+	status, headers, rawBody, err := p.egress.sendUnaryWithRetry(ctx, func(reqCtx context.Context) (*http.Request, error) {
+		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
+		if err != nil {
+			return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
+		}
+		if err := p.applyHeaders(httpReq, false); err != nil {
+			return nil, err
+		}
+		return httpReq, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	if status < 200 || status >= 300 {
+		return nil, p.classifyError(status, headers, rawBody, req.Model)
+	}
+
+	val, err := decodeJSONMap(rawBody)
+	if err != nil {
+		return nil, NewParseError(fmt.Sprintf("invalid Chat Completions JSON: %v", err))
+	}
+	return parseChatBody(val, req.Model, p.dialect == chatDialectOpenRouter)
+}
+
+func (p *OpenAIChatProvider) DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error) {
+	if err := PreflightCheck(ctx, p, req, true); err != nil {
+		return nil, err
+	}
+	bodyMap, err := buildChatBody(req, true, p.dialect, p.egress.Options())
+	if err != nil {
+		return nil, err
+	}
+	bodyBytes, err := marshalJSONNoEscape(bodyMap)
+	if err != nil {
+		return nil, NewInternalError(fmt.Sprintf("marshal Chat Completions stream request: %v", err))
+	}
+	endpoint, err := p.endpointURL()
+	if err != nil {
+		return nil, err
+	}
+
+	resp, cancelReq, err := p.egress.sendStreamWithRetry(ctx, func(reqCtx context.Context) (*http.Request, error) {
+		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
+		if err != nil {
+			return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
+		}
+		if err := p.applyHeaders(httpReq, true); err != nil {
+			return nil, err
+		}
+		return httpReq, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		headers := resp.Header.Clone()
+		rawBody, readErr := p.egress.readErrorBody(ctx, resp, cancelReq)
+		if readErr != nil {
+			return nil, readErr
+		}
+		return nil, p.classifyError(resp.StatusCode, headers, rawBody, req.Model)
+	}
+
+	initial := []StreamingChunk{ModelIDChunk{Model: req.Model}}
+	translator := &chatStreamTranslator{isOpenRouter: p.dialect == chatDialectOpenRouter}
+	return p.egress.spawnSSEStream(ctx, resp, cancelReq, initial, translator.translate), nil
+}
+
+func (p *OpenAIChatProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, NewCancelledError()
+	}
+	return []ModelInfo{}, nil
+}
+
+func classifyOpenRouterError(status int, rawBody []byte) *LlmProviderError {
+	raw := string(rawBody)
+	val, _ := decodeJSONMap(rawBody)
+	errObj, _ := jsonMap(val, "error")
+	msg, ok := jsonString(errObj, "message")
+	if !ok {
+		msg = raw
+	}
+	meta, _ := jsonMap(errObj, "metadata")
+
+	switch status {
+	case 402:
+		return NewConfigurationError(msg)
+	case 403:
+		if meta != nil {
+			if _, hasReasons := meta["reasons"]; hasReasons {
+				return NewFilteredError(SafetyCategorySafety{})
+			}
+		}
+		return nil
+	case 408:
+		return NewTransientError(408, fmt.Sprintf("408: %s", msg))
+	case 502:
+		if meta != nil {
+			if _, hasProv := meta["provider_name"]; hasProv {
+				return NewTransientError(502, fmt.Sprintf("502: %s", msg))
+			}
+		}
+		return NewConfigurationError(msg)
+	default:
+		return nil
+	}
+}
+
+func buildChatBody(req LlmRequest, stream bool, dialect chatDialect, opts ClientOptions) (map[string]any, error) {
+	wireMessages := make([]any, 0, len(req.Messages))
+	for _, msg := range req.Messages {
+		switch msg.Role {
+		case RoleSystem:
+			var text strings.Builder
+			for _, block := range msg.Content {
+				switch b := block.(type) {
+				case TextBlock:
+					text.WriteString(b.Text)
+				case ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock:
+					return nil, NewInternalError("system message may contain only text content blocks")
+				default:
+					return nil, NewInternalError("system message may contain only text content blocks")
+				}
+			}
+			wireMessages = append(wireMessages, map[string]any{
+				"role":    "system",
+				"content": text.String(),
+			})
+		case RoleUser:
+			var textParts strings.Builder
+			for _, block := range msg.Content {
+				switch b := block.(type) {
+				case ToolResultBlock:
+					content := b.Output
+					if b.IsError {
+						wrapped, err := marshalJSONNoEscape(map[string]any{"error": b.Output})
+						if err != nil {
+							return nil, NewInternalError(fmt.Sprintf("serialize tool error: %v", err))
+						}
+						content = string(wrapped)
+					}
+					wireMessages = append(wireMessages, map[string]any{
+						"role":         "tool",
+						"tool_call_id": b.ToolUseID,
+						"content":      content,
+					})
+				case TextBlock:
+					textParts.WriteString(b.Text)
+				case ToolUseBlock, ThinkingBlock, RedactedThinkingBlock:
+					return nil, NewInternalError("user message may contain only text or tool_result blocks")
+				default:
+					return nil, NewInternalError("user message may contain only text or tool_result blocks")
+				}
+			}
+			if textParts.Len() > 0 {
+				wireMessages = append(wireMessages, map[string]any{
+					"role":    "user",
+					"content": textParts.String(),
+				})
+			}
+		case RoleAssistant:
+			var textParts strings.Builder
+			var toolCalls []any
+			for _, block := range msg.Content {
+				switch b := block.(type) {
+				case TextBlock:
+					textParts.WriteString(b.Text)
+				case ToolUseBlock:
+					inp := b.Input
+					if inp == nil {
+						inp = map[string]any{}
+					}
+					argsBytes, err := marshalJSONNoEscape(inp)
+					if err != nil {
+						return nil, NewInternalError(fmt.Sprintf("serialize tool args: %v", err))
+					}
+					toolCalls = append(toolCalls, map[string]any{
+						"id":   b.ID,
+						"type": "function",
+						"function": map[string]any{
+							"name":      b.Name,
+							"arguments": string(argsBytes),
+						},
+					})
+				case ThinkingBlock, RedactedThinkingBlock:
+					// Chat Completions has no standard structured thinking replay field;
+					// deliberately omit private reasoning blocks rather than leaking them
+					// into visible assistant content.
+				case ToolResultBlock:
+					return nil, NewInternalError("assistant message cannot contain tool_result blocks")
+				default:
+					return nil, NewInternalError("assistant message contains unsupported content block")
+				}
+			}
+			obj := map[string]any{"role": "assistant"}
+			if textParts.Len() > 0 || len(toolCalls) == 0 {
+				obj["content"] = textParts.String()
+			}
+			if len(toolCalls) > 0 {
+				obj["tool_calls"] = toolCalls
+			}
+			wireMessages = append(wireMessages, obj)
+		}
+	}
+
+	body := map[string]any{
+		"model":    req.Model,
+		"messages": wireMessages,
+		"stream":   stream,
+	}
+	switch dialect {
+	case chatDialectAzure:
+		body["max_completion_tokens"] = req.MaxTokens
+	case chatDialectGenericCompat, chatDialectOpenRouter:
+		body["max_tokens"] = req.MaxTokens
+	}
+	if stream {
+		body["stream_options"] = map[string]any{"include_usage": true}
+	}
+	if len(req.Tools) > 0 {
+		tools := make([]any, 0, len(req.Tools))
+		for _, t := range req.Tools {
+			tools = append(tools, map[string]any{
+				"type": "function",
+				"function": map[string]any{
+					"name":        t.Name,
+					"description": t.Description,
+					"parameters":  t.InputSchema,
+					"strict":      IsStrictConformant(t.InputSchema),
+				},
+			})
+		}
+		body["tools"] = tools
+	}
+	if req.ToolChoice != nil {
+		switch tc := req.ToolChoice.(type) {
+		case ToolChoiceAuto:
+			body["tool_choice"] = "auto"
+		case ToolChoiceNone:
+			body["tool_choice"] = "none"
+		case ToolChoiceRequired:
+			body["tool_choice"] = "required"
+		case ToolChoiceTool:
+			body["tool_choice"] = map[string]any{
+				"type":     "function",
+				"function": map[string]any{"name": tc.Name},
+			}
+		}
+	}
+	switch rf := req.ResponseFormat.(type) {
+	case nil, ResponseFormatAuto:
+	case ResponseFormatJSONSchema:
+		body["response_format"] = map[string]any{
+			"type": "json_schema",
+			"json_schema": map[string]any{
+				"name":   rf.Name,
+				"schema": rf.Schema,
+				"strict": true,
+			},
+		}
+	}
+	if req.Sampling.Temperature != nil {
+		body["temperature"] = *req.Sampling.Temperature
+	}
+	if req.Sampling.TopP != nil {
+		body["top_p"] = *req.Sampling.TopP
+	}
+	if req.Reasoning != nil {
+		switch dialect {
+		case chatDialectOpenRouter:
+			body["reasoning"] = map[string]any{"effort": string(*req.Reasoning)}
+		case chatDialectAzure, chatDialectGenericCompat:
+			body["reasoning_effort"] = string(*req.Reasoning)
+		}
+	}
+	if dialect == chatDialectOpenRouter && opts.OpenRouterProviderPreferences != nil {
+		body["provider"] = opts.OpenRouterProviderPreferences
+	}
+	return body, nil
+}
+
+func parseChatUsage(usageVal map[string]any) TokenUsage {
+	if usageVal == nil {
+		return TokenUsage{}
+	}
+	inputTokens, _ := jsonUint64(usageVal, "prompt_tokens")
+	outputTokens, _ := jsonUint64(usageVal, "completion_tokens")
+	var cachedTokens uint64
+	if details, ok := jsonMap(usageVal, "prompt_tokens_details"); ok {
+		cachedTokens, _ = jsonUint64(details, "cached_tokens")
+	}
+	return TokenUsage{
+		InputTokens:  inputTokens,
+		OutputTokens: outputTokens,
+		CachedTokens: cachedTokens,
+	}
+}
+
+func parseOpenRouterRoute(val map[string]any) *UpstreamRoute {
+	var settledCost *string
+	if usage, ok := jsonMap(val, "usage"); ok {
+		if cost, exists := usage["cost"]; exists && cost != nil {
+			switch c := cost.(type) {
+			case string:
+				if c != "" {
+					s := c
+					settledCost = &s
+				}
+			case json.Number:
+				s := c.String()
+				settledCost = &s
+			case float64:
+				s := strconv.FormatFloat(c, 'f', -1, 64)
+				settledCost = &s
+			}
+		}
+	}
+	var receipt *string
+	if id, ok := jsonString(val, "id"); ok && id != "" {
+		s := id
+		receipt = &s
+	}
+	if settledCost == nil && receipt == nil {
+		return nil
+	}
+	return &UpstreamRoute{
+		SettledCostUSD:  settledCost,
+		ProviderReceipt: receipt,
+	}
+}
+
+func mapChatFinishReason(raw string, hasRaw bool) FinishReason {
+	if !hasRaw || raw == "stop" {
+		return FinishReasonEndTurn{}
+	}
+	switch raw {
+	case "length":
+		return FinishReasonMaxTokens{}
+	case "tool_calls", "function_call":
+		return FinishReasonToolUse{}
+	case "content_filter":
+		return FinishReasonFiltered{Reason: SafetyCategorySafety{}}
+	default:
+		return FinishReasonFiltered{Reason: SafetyCategoryOther{Reason: raw}}
+	}
+}
+
+func parseChatBody(val map[string]any, fallbackModel string, isOpenRouter bool) (*LlmResponse, error) {
+	content := []ContentBlock{}
+	sawRefusal := false
+	sawToolCall := false
+
+	var firstChoice map[string]any
+	if choices, ok := jsonSlice(val, "choices"); ok && len(choices) > 0 {
+		firstChoice, _ = choices[0].(map[string]any)
+	}
+
+	if firstChoice != nil {
+		if msg, ok := jsonMap(firstChoice, "message"); ok {
+			if refusal, ok := jsonString(msg, "refusal"); ok && refusal != "" {
+				sawRefusal = true
+				content = append(content, TextBlock{Text: refusal})
+			} else {
+				if text, ok := jsonString(msg, "content"); ok && text != "" {
+					content = append(content, TextBlock{Text: text})
+				}
+				if tcs, ok := jsonSlice(msg, "tool_calls"); ok {
+					for _, rawTC := range tcs {
+						tc, ok := rawTC.(map[string]any)
+						if !ok {
+							continue
+						}
+						sawToolCall = true
+						id, _ := jsonString(tc, "id")
+						fn, _ := jsonMap(tc, "function")
+						name, _ := jsonString(fn, "name")
+						argsStr, _ := jsonString(fn, "arguments")
+						var input map[string]any
+						if argsStr == "" {
+							input = map[string]any{}
+						} else {
+							m, err := decodeJSONMap([]byte(argsStr))
+							if err != nil {
+								return nil, NewParseError("Chat Completions tool arguments must be a JSON object")
+							}
+							input = m
+						}
+						content = append(content, ToolUseBlock{
+							ID:    id,
+							Name:  name,
+							Input: input,
+						})
+					}
+				}
+			}
+		}
+	}
+
+	var finishReason FinishReason
+	switch {
+	case sawRefusal:
+		finishReason = FinishReasonFiltered{Reason: SafetyCategorySafety{}}
+	case sawToolCall:
+		finishReason = FinishReasonToolUse{}
+	default:
+		frRaw, hasFR := jsonString(firstChoice, "finish_reason")
+		finishReason = mapChatFinishReason(frRaw, hasFR)
+	}
+
+	modelID, ok := jsonString(val, "model")
+	if !ok || modelID == "" {
+		modelID = fallbackModel
+	}
+	usageMap, _ := jsonMap(val, "usage")
+
+	var route *UpstreamRoute
+	if isOpenRouter {
+		route = parseOpenRouterRoute(val)
+	}
+
+	return &LlmResponse{
+		Content:       content,
+		FinishReason:  finishReason,
+		Usage:         parseChatUsage(usageMap),
+		ModelID:       modelID,
+		UpstreamRoute: route,
+	}, nil
+}
+
+type chatStreamTranslator struct {
+	isOpenRouter  bool
+	hasOpenTool   bool
+	openToolIndex uint64
+	finishEmitted bool
+}
+
+func (t *chatStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) {
+	data := strings.TrimSpace(ev.Data)
+	if data == "" {
+		return nil, nil
+	}
+	var chunks []StreamingChunk
+	if data == "[DONE]" {
+		if t.hasOpenTool {
+			t.hasOpenTool = false
+			chunks = append(chunks, ToolUseStopChunk{})
+		}
+		if !t.finishEmitted {
+			t.finishEmitted = true
+			chunks = append(chunks, MessageDeltaChunk{FinishReason: FinishReasonEndTurn{}})
+		}
+		return chunks, nil
+	}
+
+	val, err := decodeJSONMap([]byte(data))
+	if err != nil {
+		return nil, NewParseError(fmt.Sprintf("invalid Chat SSE JSON: %v", err))
+	}
+
+	if m, ok := jsonString(val, "model"); ok && m != "" {
+		chunks = append(chunks, ModelIDChunk{Model: m})
+	}
+	if t.isOpenRouter {
+		if route := parseOpenRouterRoute(val); route != nil {
+			chunks = append(chunks, UpstreamRouteChunk{Route: *route})
+		}
+	}
+
+	if choices, ok := jsonSlice(val, "choices"); ok && len(choices) > 0 {
+		if choice, ok := choices[0].(map[string]any); ok {
+			if delta, ok := jsonMap(choice, "delta"); ok {
+				if text, ok := jsonString(delta, "content"); ok && text != "" {
+					chunks = append(chunks, TextDeltaChunk{Text: text})
+				}
+				if tcs, ok := jsonSlice(delta, "tool_calls"); ok {
+					for _, rawTC := range tcs {
+						tc, ok := rawTC.(map[string]any)
+						if !ok {
+							continue
+						}
+						idx, _ := jsonUint64(tc, "index")
+						fn, _ := jsonMap(tc, "function")
+						if name, ok := jsonString(fn, "name"); ok && name != "" {
+							if t.hasOpenTool && t.openToolIndex != idx {
+								chunks = append(chunks, ToolUseStopChunk{})
+							}
+							id, _ := jsonString(tc, "id")
+							if id == "" {
+								id = "chat-call:" + mintUUIDv7()
+							}
+							t.hasOpenTool = true
+							t.openToolIndex = idx
+							chunks = append(chunks, ToolUseStartChunk{ID: id, Name: name})
+						}
+						if t.hasOpenTool && t.openToolIndex == idx {
+							if args, ok := jsonString(fn, "arguments"); ok && args != "" {
+								chunks = append(chunks, ToolUseDeltaChunk{PartialArgs: args})
+							}
+						}
+					}
+				}
+			}
+
+			if frStr, ok := jsonString(choice, "finish_reason"); ok && frStr != "" {
+				if t.hasOpenTool {
+					t.hasOpenTool = false
+					chunks = append(chunks, ToolUseStopChunk{})
+				}
+				t.finishEmitted = true
+				chunks = append(chunks, MessageDeltaChunk{
+					FinishReason: mapChatFinishReason(frStr, true),
+				})
+			}
+		}
+	}
+
+	if uMap, ok := jsonMap(val, "usage"); ok {
+		u := parseChatUsage(uMap)
+		chunks = append(chunks, MessageDeltaChunk{Usage: &u})
+	}
+
+	return chunks, nil
+}

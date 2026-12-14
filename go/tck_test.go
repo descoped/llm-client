@@ -1,0 +1,1332 @@
+package llmclient
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func repoRoot(t *testing.T) string {
+	t.Helper()
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("cannot resolve caller path")
+	}
+	return filepath.Dir(filepath.Dir(file))
+}
+
+func loadJSONFile(t *testing.T, path string) map[string]any {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	m, err := decodeJSONMap(data)
+	if err != nil {
+		t.Fatalf("parse %s: %v", path, err)
+	}
+	return m
+}
+
+func startTCKServer(t *testing.T, root string) string {
+	t.Helper()
+	manifest := filepath.Join(root, "tck", "server", "Cargo.toml")
+	bin := filepath.Join(root, "tck", "server", "target", "debug", "llm-client-tck-server")
+	if _, err := os.Stat(bin); err != nil {
+		build := exec.Command("cargo", "build", "--quiet", "--manifest-path", manifest)
+		if out, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("cargo build tck/server failed: %v\n%s", err, string(out))
+		}
+	}
+
+	var cmd *exec.Cmd
+	if _, err := os.Stat(bin); err == nil {
+		cmd = exec.Command(bin, "--wire-dir", filepath.Join(root, "tck", "wire"), "--port", "0")
+	} else {
+		cmd = exec.Command("cargo", "run", "--quiet", "--manifest-path", manifest, "--", "--wire-dir", filepath.Join(root, "tck", "wire"), "--port", "0")
+	}
+	cmd.Stderr = os.Stderr
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatalf("tck-server stdout pipe: %v", err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start tck-server: %v", err)
+	}
+	t.Cleanup(func() {
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		_ = cmd.Wait()
+	})
+
+	reader := bufio.NewReader(stdout)
+	line, err := reader.ReadString('\n')
+	if err != nil {
+		t.Fatalf("read TCK_SERVER_URL: %v", err)
+	}
+	trimmed := strings.TrimSpace(line)
+	if !strings.HasPrefix(trimmed, "TCK_SERVER_URL=") {
+		t.Fatalf("unexpected tck-server startup line: %q", line)
+	}
+	return strings.TrimPrefix(trimmed, "TCK_SERVER_URL=")
+}
+
+func parseTCKCredential(m map[string]any) (*ProviderCredential, error) {
+	kind, _ := jsonString(m, "kind")
+	switch kind {
+	case "api_key":
+		key, _ := jsonString(m, "key")
+		return NewAPIKeyCredential(key)
+	case "oauth_bearer":
+		tok, _ := jsonString(m, "token")
+		return NewOAuthBearerCredential(tok)
+	case "gcp_adc":
+		proj, _ := jsonString(m, "project")
+		loc, _ := jsonString(m, "location")
+		var tok *string
+		if s, ok := jsonString(m, "access_token"); ok {
+			tok = &s
+		}
+		return NewGCPADCCredential(proj, loc, tok)
+	default:
+		return nil, NewConfigurationError(fmt.Sprintf("unknown credential kind: %q", kind))
+	}
+}
+
+func canonicalEqual(a, b any) bool {
+	ca, err1 := JcsCanonicalize(a)
+	cb, err2 := JcsCanonicalize(b)
+	return err1 == nil && err2 == nil && ca == cb
+}
+
+func runProfileVectors(t *testing.T, root string, passed, failed *[]string) {
+	doc := loadJSONFile(t, filepath.Join(root, "tck", "vectors", "profile-validation.json"))
+	cases, _ := jsonSlice(doc, "cases")
+	for _, rawCase := range cases {
+		c := rawCase.(map[string]any)
+		id, _ := jsonString(c, "id")
+		inputBytes, _ := marshalJSONNoEscape(c["input"])
+		prof, err := ParseProviderProfileJSON(inputBytes)
+		exp, _ := jsonMap(c, "expected")
+		wantOK, _ := jsonBool(exp, "ok")
+
+		ok := false
+		if wantOK {
+			if err != nil {
+				t.Logf("%s: expected ok, got %v", id, err)
+			} else {
+				gotBytes, _ := json.Marshal(prof)
+				gotMap, _ := decodeJSONMap(gotBytes)
+				ok = canonicalEqual(gotMap, exp["normalized"])
+				if !ok {
+					t.Logf("%s: normalized mismatch\ngot: %s\nexp: %v", id, string(gotBytes), exp["normalized"])
+				}
+			}
+		} else {
+			if err == nil {
+				t.Logf("%s: expected error, got ok %+v", id, prof)
+			} else {
+				var pe *ProfileError
+				if errors.As(err, &pe) {
+					wantKind, _ := jsonString(exp, "error_kind")
+					kindOK := pe.KindStr() == wantKind
+					fieldOK := true
+					if wantField, hasField := jsonString(exp, "field"); hasField {
+						fieldOK = (pe.Kind == ProfileErrUnknownField || pe.Kind == ProfileErrFieldNotHonoured) && pe.Field == wantField
+					}
+					ok = kindOK && fieldOK
+					if !ok {
+						t.Logf("%s: error mismatch: got %+v, exp %v", id, pe, exp)
+					}
+				}
+			}
+		}
+		if ok {
+			*passed = append(*passed, id)
+		} else {
+			*failed = append(*failed, id)
+		}
+	}
+}
+
+func runCredentialVectors(t *testing.T, root string, passed, failed *[]string) {
+	doc := loadJSONFile(t, filepath.Join(root, "tck", "vectors", "credential-redaction.json"))
+	cases, _ := jsonSlice(doc, "cases")
+	for _, rawCase := range cases {
+		c := rawCase.(map[string]any)
+		id, _ := jsonString(c, "id")
+		exp, _ := jsonMap(c, "expected")
+		credMap, _ := jsonMap(c, "credential")
+
+		ok := false
+		if pkStr, hasPK := jsonString(c, "provider_kind"); hasPK {
+			kind := ProviderKind(pkStr)
+			cred, err := parseTCKCredential(credMap)
+			if err != nil {
+				t.Logf("%s: unexpected cred parse error: %v", id, err)
+			} else {
+				defer cred.Close()
+				credRef := "cred-1"
+				var baseURL *string
+				if kind == ProviderKindOpenAICompatible {
+					u := "https://example.com"
+					baseURL = &u
+				}
+				prof, perr := NewProviderProfile(ProviderProfileParams{
+					ID:            "tck-cred-check",
+					Kind:          kind,
+					CredentialRef: &credRef,
+					BaseURL:       baseURL,
+				})
+				if perr != nil {
+					t.Fatalf("%s: NewProviderProfile failed: %v", id, perr)
+				}
+				_, cerr := CreateProvider(prof, cred, DefaultClientOptions())
+				var pe *LlmProviderError
+				wantKind, _ := jsonString(exp, "error_kind")
+				ok = errors.As(cerr, &pe) && pe.KindStr() == wantKind
+			}
+		} else if wantOK, _ := jsonBool(exp, "ok"); wantOK {
+			cred, err := parseTCKCredential(credMap)
+			if err == nil {
+				defer cred.Close()
+				str := cred.String()
+				goStr := cred.GoString()
+				fmtV := fmt.Sprintf("%+v", cred)
+				logVal := cred.LogValue().String()
+				_, jsonErr := json.Marshal(cred)
+				secret, _ := jsonString(exp, "must_not_contain")
+				wantRedacted, _ := jsonString(exp, "redacted_string")
+				wantMode, _ := jsonString(exp, "auth_mode")
+				ok = string(cred.AuthMode()) == wantMode &&
+					str == wantRedacted &&
+					goStr == wantRedacted &&
+					fmtV == wantRedacted &&
+					logVal == wantRedacted &&
+					jsonErr != nil &&
+					!strings.Contains(str, secret) &&
+					!strings.Contains(goStr, secret) &&
+					!strings.Contains(fmtV, secret) &&
+					!strings.Contains(logVal, secret)
+			}
+		} else {
+			_, err := parseTCKCredential(credMap)
+			var pe *LlmProviderError
+			wantKind, _ := jsonString(exp, "error_kind")
+			ok = errors.As(err, &pe) && pe.KindStr() == wantKind
+		}
+
+		if ok {
+			*passed = append(*passed, id)
+		} else {
+			t.Logf("FAIL %s", id)
+			*failed = append(*failed, id)
+		}
+	}
+}
+
+func runRoutingVectors(t *testing.T, root string, passed, failed *[]string) {
+	doc := loadJSONFile(t, filepath.Join(root, "tck", "vectors", "model-routing.json"))
+	catBytes, _ := marshalJSONNoEscape(doc["catalog"])
+	var catalog []ModelSpec
+	if err := json.Unmarshal(catBytes, &catalog); err != nil {
+		t.Fatalf("parse catalog: %v", err)
+	}
+	cases, _ := jsonSlice(doc, "cases")
+	for _, rawCase := range cases {
+		c := rawCase.(map[string]any)
+		id, _ := jsonString(c, "id")
+		model, _ := jsonString(c, "model")
+		rawProfs, _ := jsonSlice(c, "profiles")
+		profiles := make([]*ProviderProfile, 0, len(rawProfs))
+		for _, rp := range rawProfs {
+			b, _ := marshalJSONNoEscape(rp)
+			p, err := ParseProviderProfileJSON(b)
+			if err != nil {
+				t.Fatalf("%s: parse profile: %v", id, err)
+			}
+			profiles = append(profiles, p)
+		}
+		res, err := ResolveModelRoute(model, catalog, profiles)
+		exp, _ := jsonMap(c, "expected")
+		wantOK, _ := jsonBool(exp, "ok")
+
+		ok := false
+		if wantOK {
+			wantPID, _ := jsonString(exp, "profile_id")
+			wantCM, _ := jsonString(exp, "canonical_model")
+			ok = err == nil && res.ProfileID == wantPID && res.CanonicalModel == wantCM
+		} else {
+			var re *ModelRouteError
+			if errors.As(err, &re) {
+				wantKind, _ := jsonString(exp, "error_kind")
+				wantModel, _ := jsonString(exp, "model")
+				if re.KindStr() == wantKind && re.Model == wantModel {
+					switch re.Kind {
+					case RouteErrNotInCatalog:
+						ok = true
+					case RouteErrNoConfiguredProvider:
+						expProvs := toStringSlice(exp["providers"])
+						ok = slices.Equal(re.Providers, expProvs)
+					case RouteErrAmbiguousProvider:
+						expProfs := toStringSlice(exp["profiles"])
+						ok = slices.Equal(re.Profiles, expProfs)
+					}
+				}
+			}
+		}
+		if ok {
+			*passed = append(*passed, id)
+		} else {
+			t.Logf("FAIL %s", id)
+			*failed = append(*failed, id)
+		}
+	}
+}
+
+func toStringSlice(v any) []string {
+	arr, ok := v.([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, len(arr))
+	for _, item := range arr {
+		if s, ok := item.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func runSSEVectors(t *testing.T, root string, passed, failed *[]string) {
+	doc := loadJSONFile(t, filepath.Join(root, "tck", "vectors", "sse-parser.json"))
+	cases, _ := jsonSlice(doc, "cases")
+	for _, rawCase := range cases {
+		c := rawCase.(map[string]any)
+		id, _ := jsonString(c, "id")
+		exp, _ := jsonMap(c, "expected")
+		parser := NewSSEParser()
+
+		var gotEvents []SSEEvent
+		var parseErr error
+		if n, hasOversized := jsonUint64(c, "oversized_line_bytes"); hasOversized {
+			buf := make([]byte, int(n)+1)
+			copy(buf, "data: ")
+			for i := 6; i < int(n); i++ {
+				buf[i] = 'a'
+			}
+			buf[int(n)] = '\n'
+			gotEvents, parseErr = parser.PushBytes(buf)
+		} else {
+			chunks, _ := jsonSlice(c, "chunks")
+			for _, ch := range chunks {
+				evs, err := parser.PushBytes([]byte(ch.(string)))
+				if err != nil {
+					parseErr = err
+					break
+				}
+				gotEvents = append(gotEvents, evs...)
+			}
+			if parseErr == nil {
+				rem, err := parser.Finish()
+				if err != nil {
+					parseErr = err
+				} else {
+					gotEvents = append(gotEvents, rem...)
+				}
+			}
+		}
+
+		ok := false
+		if wantOK, _ := jsonBool(exp, "ok"); wantOK {
+			if parseErr == nil {
+				expRaw, _ := jsonSlice(exp, "events")
+				expEvs := make([]SSEEvent, 0, len(expRaw))
+				for _, re := range expRaw {
+					em := re.(map[string]any)
+					var evName *string
+					if s, has := jsonString(em, "event"); has {
+						cp := s
+						evName = &cp
+					}
+					d, _ := jsonString(em, "data")
+					expEvs = append(expEvs, SSEEvent{Event: evName, Data: d})
+				}
+				ok = reflect.DeepEqual(gotEvents, expEvs)
+			}
+		} else if parseErr != nil {
+			pe := sseErrorToProviderError(parseErr)
+			wantKind, _ := jsonString(exp, "error_kind")
+			ok = pe.KindStr() == wantKind
+		}
+
+		if ok {
+			*passed = append(*passed, id)
+		} else {
+			t.Logf("FAIL %s", id)
+			*failed = append(*failed, id)
+		}
+	}
+}
+
+func runAggregatorVectors(t *testing.T, root string, passed, failed *[]string) {
+	doc := loadJSONFile(t, filepath.Join(root, "tck", "vectors", "stream-aggregator.json"))
+	cases, _ := jsonSlice(doc, "cases")
+	for _, rawCase := range cases {
+		c := rawCase.(map[string]any)
+		id, _ := jsonString(c, "id")
+		exp, _ := jsonMap(c, "expected")
+		rawChunks, _ := jsonSlice(c, "chunks")
+
+		agg := NewStreamAggregator()
+		var aggErr error
+		for _, rc := range rawChunks {
+			b, _ := marshalJSONNoEscape(rc)
+			chunk, err := UnmarshalStreamingChunk(b)
+			if err != nil {
+				t.Fatalf("%s: unmarshal chunk: %v", id, err)
+			}
+			if err := agg.Push(chunk); err != nil {
+				aggErr = err
+				break
+			}
+		}
+		var resp *LlmResponse
+		if aggErr == nil {
+			resp, aggErr = agg.Finalize()
+		}
+
+		ok := false
+		if wantOK, _ := jsonBool(exp, "ok"); wantOK {
+			if aggErr != nil {
+				t.Logf("%s: expected ok, got %v", id, aggErr)
+			} else {
+				expBytes, _ := marshalJSONNoEscape(exp["response"])
+				var expResp LlmResponse
+				if err := json.Unmarshal(expBytes, &expResp); err != nil {
+					t.Fatalf("%s: parse expected response: %v", id, err)
+				}
+				ok = canonicalEqual(resp, expResp)
+				if !ok {
+					gotJSON, _ := json.MarshalIndent(resp, "", "  ")
+					expJSON, _ := json.MarshalIndent(expResp, "", "  ")
+					t.Logf("%s: mismatch\ngot: %s\nexp: %s", id, gotJSON, expJSON)
+				}
+			}
+		} else {
+			var ae *AggregatorError
+			wantKind, _ := jsonString(exp, "error_kind")
+			ok = errors.As(aggErr, &ae) && ae.KindStr() == wantKind
+			if !ok {
+				t.Logf("%s: expected error %q, got %v", id, wantKind, aggErr)
+			}
+		}
+
+		if ok {
+			*passed = append(*passed, id)
+		} else {
+			*failed = append(*failed, id)
+		}
+	}
+}
+
+func runSchemaVectors(t *testing.T, root string, passed, failed *[]string) {
+	doc := loadJSONFile(t, filepath.Join(root, "tck", "vectors", "schema-dialect.json"))
+	cases, _ := jsonSlice(doc, "cases")
+	for _, rawCase := range cases {
+		c := rawCase.(map[string]any)
+		id, _ := jsonString(c, "id")
+		exp, _ := jsonMap(c, "expected")
+		op, _ := jsonString(c, "operation")
+
+		ok := false
+		switch op {
+		case "validate_dialect":
+			v := ValidateDialect(c["schema"])
+			if wantOK, _ := jsonBool(exp, "ok"); wantOK {
+				ok = v == nil
+			} else if v != nil {
+				if wantPath, hasPath := jsonString(exp, "path"); hasPath {
+					ok = v.Path == wantPath
+				} else {
+					ok = true
+				}
+			}
+		case "is_strict_conformant":
+			wantStrict, _ := jsonBool(exp, "strict")
+			ok = IsStrictConformant(c["schema"]) == wantStrict
+		case "coerce_roundtrip":
+			toolName, _ := jsonString(c, "tool_name")
+			def, choice := CoerceViaToolUse(toolName, "coerce", c["schema"])
+			respBytes, _ := marshalJSONNoEscape(c["response"])
+			var resp LlmResponse
+			if err := json.Unmarshal(respBytes, &resp); err != nil {
+				t.Fatalf("%s: unmarshal response: %v", id, err)
+			}
+			extracted, err := ExtractCoercedResponse(&resp, toolName)
+			tcTool, isTool := choice.(ToolChoiceTool)
+			ok = def.Name == toolName &&
+				isTool && tcTool.Name == toolName &&
+				err == nil &&
+				canonicalEqual(extracted, exp["extracted"])
+		default:
+			t.Fatalf("unknown schema op %q", op)
+		}
+
+		if ok {
+			*passed = append(*passed, id)
+		} else {
+			t.Logf("FAIL %s", id)
+			*failed = append(*failed, id)
+		}
+	}
+}
+
+func runRetryVectors(t *testing.T, root string, passed, failed *[]string) {
+	doc := loadJSONFile(t, filepath.Join(root, "tck", "vectors", "retry-policy.json"))
+	cases, _ := jsonSlice(doc, "cases")
+	for _, rawCase := range cases {
+		c := rawCase.(map[string]any)
+		id, _ := jsonString(c, "id")
+		op, _ := jsonString(c, "operation")
+
+		ok := false
+		switch op {
+		case "backoff_schedule":
+			baseMs, _ := jsonUint64(c, "base_ms")
+			ceilMs, _ := jsonUint64(c, "ceiling_ms")
+			maxRetries, _ := jsonUint64(c, "max_retries")
+			got := make([]uint64, 0, maxRetries)
+			for i := 0; i < int(maxRetries); i++ {
+				d := ExponentialBackoff(i, time.Duration(baseMs)*time.Millisecond, time.Duration(ceilMs)*time.Millisecond)
+				got = append(got, uint64(d.Milliseconds()))
+			}
+			expArr, _ := jsonSlice(c, "expected_delays_ms")
+			exp := make([]uint64, 0, len(expArr))
+			for _, item := range expArr {
+				n, _ := asNonNegInt(item)
+				exp = append(exp, n)
+			}
+			ok = slices.Equal(got, exp)
+		case "parse_retry_after":
+			header, _ := jsonString(c, "header")
+			nowEpoch, _ := jsonUint64(c, "now_epoch_s")
+			maxS, _ := jsonUint64(c, "max_retry_after_s")
+			now := time.Unix(int64(nowEpoch), 0).UTC()
+			d, parsed := ParseRetryAfter(header, now, time.Duration(maxS)*time.Second)
+			if expMs, hasExp := jsonUint64(c, "expected_delay_ms"); hasExp {
+				ok = parsed && uint64(d.Milliseconds()) == expMs
+			} else {
+				ok = !parsed
+			}
+		default:
+			t.Fatalf("unknown retry op %q", op)
+		}
+
+		if ok {
+			*passed = append(*passed, id)
+		} else {
+			t.Logf("FAIL %s", id)
+			*failed = append(*failed, id)
+		}
+	}
+}
+
+func runCassetteVectors(t *testing.T, root string, passed, failed *[]string) {
+	doc := loadJSONFile(t, filepath.Join(root, "tck", "vectors", "cassette-digest.json"))
+	cases, _ := jsonSlice(doc, "cases")
+	for _, rawCase := range cases {
+		c := rawCase.(map[string]any)
+		id, _ := jsonString(c, "id")
+		reqBytes, _ := marshalJSONNoEscape(c["request"])
+		var req LlmRequest
+		if err := json.Unmarshal(reqBytes, &req); err != nil {
+			t.Fatalf("%s: unmarshal LlmRequest: %v", id, err)
+		}
+		marshaled, err := json.Marshal(req)
+		if err != nil {
+			t.Fatalf("%s: marshal LlmRequest: %v", id, err)
+		}
+		val, err := decodeJSONMap(marshaled)
+		if err != nil {
+			t.Fatalf("%s: decode marshaled request: %v", id, err)
+		}
+		canon, err := JcsCanonicalize(val)
+		if err != nil {
+			t.Fatalf("%s: JcsCanonicalize: %v", id, err)
+		}
+		sha, err := RequestDigest(req)
+		if err != nil {
+			t.Fatalf("%s: RequestDigest: %v", id, err)
+		}
+		expCanon, _ := jsonString(c, "expected_canonical_json")
+		expSha, _ := jsonString(c, "expected_sha256_hex")
+		if canon == expCanon && sha == expSha {
+			*passed = append(*passed, id)
+		} else {
+			t.Logf("FAIL %s\ncanon got: %s\ncanon exp: %s\nsha got: %s\nsha exp: %s", id, canon, expCanon, sha, expSha)
+			*failed = append(*failed, id)
+		}
+	}
+}
+
+func runWireSuites(t *testing.T, root, serverURL string, passed, failed *[]string) {
+	entries, err := os.ReadDir(filepath.Join(root, "tck", "wire"))
+	if err != nil {
+		t.Fatalf("read tck/wire: %v", err)
+	}
+	var files []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
+			files = append(files, filepath.Join(root, "tck", "wire", e.Name()))
+		}
+	}
+	slices.Sort(files)
+
+	httpClient := &http.Client{Timeout: 30 * time.Second}
+	for _, wf := range files {
+		doc := loadJSONFile(t, wf)
+		scenarios, _ := jsonSlice(doc, "scenarios")
+		for _, rawSC := range scenarios {
+			sc := rawSC.(map[string]any)
+			id, _ := jsonString(sc, "id")
+			if err := executeWireScenario(httpClient, serverURL, sc); err != nil {
+				t.Logf("FAIL %s: %v", id, err)
+				*failed = append(*failed, id)
+			} else {
+				*passed = append(*passed, id)
+			}
+		}
+	}
+}
+
+func executeWireScenario(httpClient *http.Client, serverURL string, sc map[string]any) error {
+	id, _ := jsonString(sc, "id")
+	beginBody, _ := json.Marshal(map[string]string{"scenario_id": id})
+	resp, err := httpClient.Post(serverURL+"/__tck/session", "application/json", bytes.NewReader(beginBody))
+	if err != nil {
+		return fmt.Errorf("begin session HTTP error: %w", err)
+	}
+	defer resp.Body.Close()
+	var begin map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&begin); err != nil {
+		return fmt.Errorf("begin session JSON error: %w", err)
+	}
+	sid, _ := jsonString(begin, "session_id")
+	baseURL, _ := jsonString(begin, "base_url")
+	if sid == "" || baseURL == "" {
+		return fmt.Errorf("missing session_id/base_url in %v", begin)
+	}
+
+	profV, _ := jsonMap(sc, "profile")
+	if suffix, ok := jsonString(profV, "base_url_suffix"); ok {
+		baseURL += suffix
+	}
+	profID, _ := jsonString(profV, "id")
+	kindStr, _ := jsonString(profV, "kind")
+	var credRef, apiVer, dep *string
+	if s, ok := jsonString(profV, "credential_ref"); ok {
+		credRef = &s
+	}
+	if s, ok := jsonString(profV, "api_version"); ok {
+		apiVer = &s
+	}
+	if s, ok := jsonString(profV, "deployment"); ok {
+		dep = &s
+	}
+	profile, err := NewProviderProfile(ProviderProfileParams{
+		ID:            profID,
+		Kind:          ProviderKind(kindStr),
+		CredentialRef: credRef,
+		BaseURL:       &baseURL,
+		APIVersion:    apiVer,
+		Deployment:    dep,
+	})
+	if err != nil {
+		return fmt.Errorf("NewProviderProfile failed: %w", err)
+	}
+
+	var cred *ProviderCredential
+	if credMap, ok := jsonMap(sc, "credential"); ok {
+		c, err := parseTCKCredential(credMap)
+		if err != nil {
+			return fmt.Errorf("parseTCKCredential: %w", err)
+		}
+		cred = c
+		defer cred.Close()
+	}
+
+	opts := DefaultClientOptions()
+	if capsRaw, ok := jsonSlice(profV, "capabilities_override"); ok {
+		set := NewCapabilitySet()
+		for _, item := range capsRaw {
+			if s, ok := item.(string); ok {
+				set[ProviderCapability(s)] = struct{}{}
+			}
+		}
+		opts.CapabilitiesOverride = set
+	}
+
+	var cancelAfterMs *uint64
+	if co, ok := jsonMap(sc, "client_options"); ok {
+		if v, ok := jsonUint64(co, "connect_timeout_ms"); ok {
+			opts.ConnectTimeout = time.Duration(v) * time.Millisecond
+		}
+		if v, ok := jsonUint64(co, "unary_deadline_ms"); ok {
+			opts.UnaryDeadline = time.Duration(v) * time.Millisecond
+		}
+		if v, ok := jsonUint64(co, "awaiting_response_ms"); ok {
+			opts.AwaitingResponse = time.Duration(v) * time.Millisecond
+		}
+		if v, ok := jsonUint64(co, "stream_idle_ms"); ok {
+			opts.StreamIdle = time.Duration(v) * time.Millisecond
+		}
+		if v, ok := jsonUint64(co, "retry_backoff_base_ms"); ok {
+			opts.RetryBackoffBase = time.Duration(v) * time.Millisecond
+			opts.RetryBackoffBaseSet = true
+		}
+		if v, ok := jsonUint64(co, "cancel_after_ms"); ok {
+			cp := v
+			cancelAfterMs = &cp
+		}
+		if v, ok := jsonString(co, "openrouter_referer"); ok {
+			opts.OpenRouterReferer = &v
+		}
+		if v, ok := jsonString(co, "openrouter_title"); ok {
+			opts.OpenRouterTitle = &v
+		}
+		if v, exists := co["openrouter_provider_preferences"]; exists && v != nil {
+			opts.OpenRouterProviderPreferences = v
+		}
+	}
+
+	provider, err := CreateProvider(profile, cred, opts)
+	if err != nil {
+		return fmt.Errorf("CreateProvider failed: %w", err)
+	}
+	if closer, ok := provider.(interface{ Close() error }); ok {
+		defer closer.Close()
+	}
+
+	reqBytes, _ := marshalJSONNoEscape(sc["request"])
+	var req LlmRequest
+	if err := json.Unmarshal(reqBytes, &req); err != nil {
+		return fmt.Errorf("parse LlmRequest: %w", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if cancelAfterMs != nil {
+		if *cancelAfterMs == 0 {
+			cancel()
+		} else {
+			delay := time.Duration(*cancelAfterMs) * time.Millisecond
+			time.AfterFunc(delay, cancel)
+		}
+	}
+
+	mode, _ := jsonString(sc, "mode")
+	chunkCount := 0
+	var callResp *LlmResponse
+	var callErr error
+
+	switch mode {
+	case "unary":
+		callResp, callErr = provider.Dispatch(ctx, req)
+	case "stream":
+		stream, err := provider.DispatchStream(ctx, req)
+		if err != nil {
+			callErr = err
+		} else {
+			agg := NewStreamAggregator()
+			for chunk, err := range stream.All() {
+				if err != nil {
+					callErr = err
+					break
+				}
+				chunkCount++
+				if err := agg.Push(chunk); err != nil {
+					var ae *AggregatorError
+					if errors.As(err, &ae) {
+						callErr = ae.ToProviderError()
+					} else {
+						callErr = err
+					}
+					break
+				}
+			}
+			if callErr == nil {
+				r, err := agg.Finalize()
+				if err != nil {
+					var ae *AggregatorError
+					if errors.As(err, &ae) {
+						callErr = ae.ToProviderError()
+					} else {
+						callErr = err
+					}
+				} else {
+					callResp = r
+				}
+			}
+		}
+	default:
+		return fmt.Errorf("unknown mode %q", mode)
+	}
+
+	exp, _ := jsonMap(sc, "expected")
+	outcome, _ := jsonString(exp, "outcome")
+	switch outcome {
+	case "ok":
+		if callErr != nil {
+			return fmt.Errorf("expected ok, got error: %v", callErr)
+		}
+		expRespBytes, _ := marshalJSONNoEscape(exp["response"])
+		var expResp LlmResponse
+		if err := json.Unmarshal(expRespBytes, &expResp); err != nil {
+			return fmt.Errorf("parse expected response: %w", err)
+		}
+		if !canonicalEqual(callResp, expResp) {
+			gotPretty, _ := json.MarshalIndent(callResp, "", "  ")
+			expPretty, _ := json.MarshalIndent(expResp, "", "  ")
+			return fmt.Errorf("response mismatch\ngot: %s\nexp: %s", gotPretty, expPretty)
+		}
+		if minC, ok := jsonUint64(exp, "min_chunks"); ok && uint64(chunkCount) < minC {
+			return fmt.Errorf("expected at least %d stream chunks, got %d", minC, chunkCount)
+		}
+	case "error":
+		if callErr == nil {
+			return fmt.Errorf("expected error, got ok response: %+v", callResp)
+		}
+		var pe *LlmProviderError
+		if !errors.As(callErr, &pe) {
+			return fmt.Errorf("expected *LlmProviderError, got %T: %v", callErr, callErr)
+		}
+		expErr, _ := jsonMap(exp, "error")
+		expKind, _ := jsonString(expErr, "kind")
+		if pe.KindStr() != expKind {
+			return fmt.Errorf("error kind mismatch: expected %q, got %q (%v)", expKind, pe.KindStr(), pe)
+		}
+		switch pe.Kind {
+		case ErrKindCapabilityUnsupported:
+			if wantCap, ok := jsonString(expErr, "capability"); ok && string(pe.Capability) != wantCap {
+				return fmt.Errorf("capability mismatch: got %q, exp %q", pe.Capability, wantCap)
+			}
+		case ErrKindContextExceeded:
+			if wantModel, ok := jsonString(expErr, "model"); ok && pe.Model != wantModel {
+				return fmt.Errorf("model mismatch: got %q, exp %q", pe.Model, wantModel)
+			}
+		case ErrKindTransient:
+			if wantStatus, ok := jsonUint64(expErr, "status"); ok && uint64(pe.Status) != wantStatus {
+				return fmt.Errorf("status mismatch: got %d, exp %d", pe.Status, wantStatus)
+			}
+		case ErrKindUpstreamTimeout:
+			if wantPhase, ok := jsonString(expErr, "phase"); ok && string(pe.Phase) != wantPhase {
+				return fmt.Errorf("phase mismatch: got %q, exp %q", pe.Phase, wantPhase)
+			}
+		case ErrKindRateLimited:
+			if wantSec, ok := jsonUint64(expErr, "retry_after_seconds"); ok {
+				if pe.RetryAfterSeconds == nil || *pe.RetryAfterSeconds != wantSec {
+					return fmt.Errorf("retry_after_seconds mismatch: got %v, exp %d", pe.RetryAfterSeconds, wantSec)
+				}
+			}
+		}
+	default:
+		return fmt.Errorf("unknown expected outcome %q", outcome)
+	}
+
+	// Verify server-side outbound wire expectations (headers, query, body, exchange count).
+	verifyResp, err := httpClient.Post(serverURL+"/__tck/session/"+sid+"/verify", "application/json", nil)
+	if err != nil {
+		return fmt.Errorf("verify HTTP error: %w", err)
+	}
+	defer verifyResp.Body.Close()
+	var verify map[string]any
+	if err := json.NewDecoder(verifyResp.Body).Decode(&verify); err != nil {
+		return fmt.Errorf("verify JSON error: %w", err)
+	}
+	if okVal, _ := verify["ok"].(bool); !okVal {
+		return fmt.Errorf("tck/server wire verification failed: %v", verify)
+	}
+	return nil
+}
+
+func TestTCKConformance100Percent(t *testing.T) {
+	root := repoRoot(t)
+	serverURL := startTCKServer(t, root)
+
+	passed := []string{}
+	failed := []string{}
+
+	runProfileVectors(t, root, &passed, &failed)
+	runCredentialVectors(t, root, &passed, &failed)
+	runRoutingVectors(t, root, &passed, &failed)
+	runSSEVectors(t, root, &passed, &failed)
+	runAggregatorVectors(t, root, &passed, &failed)
+	runSchemaVectors(t, root, &passed, &failed)
+	runRetryVectors(t, root, &passed, &failed)
+	runCassetteVectors(t, root, &passed, &failed)
+	runWireSuites(t, root, serverURL, &passed, &failed)
+
+	report := map[string]any{
+		"spec_version": "0.1",
+		"language":     "go",
+		"passed":       passed,
+		"failed":       failed,
+		"skipped":      []string{},
+	}
+	reportBytes, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		t.Fatalf("marshal report: %v", err)
+	}
+	reportPath := filepath.Join(root, "tck-report-go.json")
+	if err := os.WriteFile(reportPath, append(reportBytes, '\n'), 0o644); err != nil {
+		t.Fatalf("write tck-report-go.json: %v", err)
+	}
+
+	if len(failed) > 0 {
+		t.Fatalf("TCK failed %d case(s): %v", len(failed), failed)
+	}
+
+	cmd := exec.Command(
+		"python3",
+		filepath.Join(root, "tck", "verify_parity.py"),
+		"--manifest", filepath.Join(root, "tck", "manifest.json"),
+		"--repo-root", root,
+		"--reports", reportPath,
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("parity gate failed: %v\n%s", err, string(out))
+	}
+	t.Log(strings.TrimSpace(string(out)))
+}
+
+func TestCassetteRecordingAndReplayRoundtrip(t *testing.T) {
+	root := repoRoot(t)
+	serverURL := startTCKServer(t, root)
+
+	beginBody, _ := json.Marshal(map[string]string{"scenario_id": "wire/openai-chat/loopback-authless-unary"})
+	resp, err := http.Post(serverURL+"/__tck/session", "application/json", bytes.NewReader(beginBody))
+	if err != nil {
+		t.Fatalf("begin session: %v", err)
+	}
+	defer resp.Body.Close()
+	var begin map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&begin); err != nil {
+		t.Fatalf("decode begin: %v", err)
+	}
+	baseURL := begin["base_url"].(string)
+
+	profile, err := NewProviderProfile(ProviderProfileParams{
+		ID:      "ollama-local",
+		Kind:    ProviderKindOpenAICompatible,
+		BaseURL: &baseURL,
+	})
+	if err != nil {
+		t.Fatalf("NewProviderProfile: %v", err)
+	}
+	inner, err := CreateProvider(profile, nil, DefaultClientOptions())
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	recorder := NewRecordingProvider(inner)
+
+	temp := 0.2
+	req := LlmRequest{
+		Model:          "qwen3-coder",
+		Messages:       []Message{UserMessage("Hello local")},
+		MaxTokens:      64,
+		Tools:          []ToolDefinition{},
+		ResponseFormat: ResponseFormatAuto{},
+		Sampling:       Sampling{Temperature: &temp},
+	}
+
+	liveResp, err := recorder.Dispatch(context.Background(), req)
+	if err != nil {
+		t.Fatalf("live dispatch: %v", err)
+	}
+
+	cassette := recorder.IntoCassette("local-echo")
+	// Verify JSON serialization round-trip of LlmCassette.
+	rawCassette, err := json.Marshal(cassette)
+	if err != nil {
+		t.Fatalf("marshal cassette: %v", err)
+	}
+	var roundtripped LlmCassette
+	if err := json.Unmarshal(rawCassette, &roundtripped); err != nil {
+		t.Fatalf("unmarshal cassette: %v", err)
+	}
+
+	replayer := NewReplayProvider(ProviderKindOpenAICompatible, roundtripped)
+	replayResp, err := replayer.Dispatch(context.Background(), req)
+	if err != nil {
+		t.Fatalf("replay dispatch: %v", err)
+	}
+	if !canonicalEqual(liveResp, replayResp) {
+		t.Fatalf("replay mismatch:\nlive:   %+v\nreplay: %+v", liveResp, replayResp)
+	}
+
+	// Exhausted FIFO queue fails closed with internal error.
+	_, missErr := replayer.Dispatch(context.Background(), req)
+	var pe *LlmProviderError
+	if !errors.As(missErr, &pe) || pe.Kind != ErrKindInternal {
+		t.Fatalf("expected internal error on cassette miss, got: %v", missErr)
+	}
+
+	// Cancelled context fails closed with cancelled.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, cancelErr := replayer.Dispatch(ctx, req)
+	if !errors.As(cancelErr, &pe) || pe.Kind != ErrKindCancelled {
+		t.Fatalf("expected cancelled error, got: %v", cancelErr)
+	}
+}
+
+func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
+	for _, k := range AllProviderKinds() {
+		switch k {
+		case ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindGemini, ProviderKindAnthropic, ProviderKindOpenRouter:
+		}
+	}
+	for _, p := range AllUpstreamTimeoutPhases() {
+		switch p {
+		case TimeoutPhaseRequestDeadline, TimeoutPhaseAwaitingResponse, TimeoutPhaseStreamIdle:
+		}
+	}
+	for _, m := range AllProviderAuthModes() {
+		switch m {
+		case AuthModeUnspecified, AuthModeAPIKey, AuthModeOAuthBearer, AuthModeGCPADC:
+		}
+	}
+	for _, r := range AllRoles() {
+		switch r {
+		case RoleSystem, RoleUser, RoleAssistant:
+		}
+	}
+	for _, e := range AllReasoningEfforts() {
+		switch e {
+		case ReasoningNone, ReasoningMinimal, ReasoningLow, ReasoningMedium, ReasoningHigh:
+		}
+	}
+	for _, c := range AllProviderCapabilities() {
+		switch c {
+		case CapabilityBasicCompletion, CapabilityStreaming, CapabilityToolUse, CapabilityStructuredOutputs, CapabilityMultiTurnReasoning, CapabilityPromptCaching:
+		}
+	}
+	for _, ek := range AllLlmProviderErrorKinds() {
+		switch ek {
+		case ErrKindCancelled, ErrKindConfiguration, ErrKindCapabilityUnsupported, ErrKindContextExceeded,
+			ErrKindFiltered, ErrKindRateLimited, ErrKindTransient, ErrKindUpstreamTimeout,
+			ErrKindStatus, ErrKindParse, ErrKindHTTP, ErrKindInternal:
+		}
+	}
+	for _, pk := range AllProfileErrorKinds() {
+		switch pk {
+		case ProfileErrUnknownField, ProfileErrInvalidID, ProfileErrInvalidCredentialRef,
+			ProfileErrMissingCredentialRef, ProfileErrMissingBaseURL, ProfileErrInvalidBaseURL,
+			ProfileErrInsecureBaseURL, ProfileErrInvalidAzureConfig, ProfileErrFieldNotHonoured:
+		}
+	}
+	for _, rk := range AllModelRouteErrorKinds() {
+		switch rk {
+		case RouteErrNotInCatalog, RouteErrNoConfiguredProvider, RouteErrAmbiguousProvider:
+		}
+	}
+	for _, ak := range AllAggregatorErrorKinds() {
+		switch ak {
+		case AggErrOverlappingToolUseStart, AggErrUnstartedToolUseDelta, AggErrUnstartedToolUseSignature,
+			AggErrUnstartedToolUseStop, AggErrInvalidToolArgs, AggErrMissingFinishReason, AggErrUnterminatedToolUse:
+		}
+	}
+
+	safety := []SafetyCategory{
+		SafetyCategorySafety{},
+		SafetyCategoryRecitation{},
+		SafetyCategoryBlocklist{},
+		SafetyCategoryProhibitedContent{},
+		SafetyCategorySensitivePII{},
+		SafetyCategoryMalformedToolCall{},
+		SafetyCategoryCyber{},
+		SafetyCategoryBio{},
+		SafetyCategoryFrontierLLM{},
+		SafetyCategoryGeneralHarms{},
+		SafetyCategoryOther{Reason: "x"},
+	}
+	for _, s := range safety {
+		switch s.(type) {
+		case SafetyCategorySafety, SafetyCategoryRecitation, SafetyCategoryBlocklist,
+			SafetyCategoryProhibitedContent, SafetyCategorySensitivePII, SafetyCategoryMalformedToolCall,
+			SafetyCategoryCyber, SafetyCategoryBio, SafetyCategoryFrontierLLM,
+			SafetyCategoryGeneralHarms, SafetyCategoryOther:
+		}
+	}
+
+	rfs := []ResponseFormat{
+		ResponseFormatAuto{},
+		ResponseFormatJSONSchema{Name: "n", Schema: map[string]any{}},
+	}
+	for _, r := range rfs {
+		switch r.(type) {
+		case ResponseFormatAuto, ResponseFormatJSONSchema:
+		}
+	}
+
+	tcs := []ToolChoice{
+		ToolChoiceAuto{},
+		ToolChoiceNone{},
+		ToolChoiceRequired{},
+		ToolChoiceTool{Name: "f"},
+	}
+	for _, tc := range tcs {
+		switch tc.(type) {
+		case ToolChoiceAuto, ToolChoiceNone, ToolChoiceRequired, ToolChoiceTool:
+		}
+	}
+
+	blocks := []ContentBlock{
+		TextBlock{Text: "a"},
+		ToolUseBlock{ID: "1", Name: "n", Input: map[string]any{}},
+		ToolResultBlock{ToolUseID: "1", Output: "ok", IsError: false},
+		ThinkingBlock{Text: "t"},
+		RedactedThinkingBlock{Data: "d"},
+	}
+	for _, b := range blocks {
+		switch b.(type) {
+		case TextBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock:
+		}
+	}
+
+	chunks := []StreamingChunk{
+		TextDeltaChunk{Text: "a"},
+		ThinkingDeltaChunk{Text: "t"},
+		ThinkingSignatureChunk{Signature: "s"},
+		ThinkingEncryptedChunk{Encrypted: "e"},
+		RedactedThinkingChunk{Data: "d"},
+		ToolUseStartChunk{ID: "1", Name: "f"},
+		ToolUseDeltaChunk{PartialArgs: "{}"},
+		ToolUseSignatureChunk{Signature: "s"},
+		ToolUseStopChunk{},
+		MessageDeltaChunk{FinishReason: FinishReasonEndTurn{}},
+		ModelIDChunk{Model: "m"},
+		UpstreamRouteChunk{Route: UpstreamRoute{}},
+	}
+	for _, ch := range chunks {
+		switch ch.(type) {
+		case TextDeltaChunk, ThinkingDeltaChunk, ThinkingSignatureChunk, ThinkingEncryptedChunk,
+			RedactedThinkingChunk, ToolUseStartChunk, ToolUseDeltaChunk, ToolUseSignatureChunk,
+			ToolUseStopChunk, MessageDeltaChunk, ModelIDChunk, UpstreamRouteChunk:
+		}
+	}
+}
+
+func TestReviewRegressionsFailClosed(t *testing.T) {
+	// 1. Unknown fields on core request/sampling structs must fail closed.
+	var req LlmRequest
+	err := json.Unmarshal([]byte(`{
+		"model": "gpt-6.2-sol",
+		"messages": [{"role": "user", "content": [{"kind": "text", "text": "hi"}]}],
+		"max_tokens": 64,
+		"sampling": {"temprature": 0.2}
+	}`), &req)
+	if err == nil || !strings.Contains(err.Error(), "unknown field") {
+		t.Fatalf("expected unknown field error on Sampling, got: %v", err)
+	}
+
+	// Unknown field on LlmRequest itself.
+	err = json.Unmarshal([]byte(`{
+		"model": "gpt-6.2-sol",
+		"messages": [{"role": "user", "content": [{"kind": "text", "text": "hi"}]}],
+		"max_tokens": 64,
+		"extra_knob": true
+	}`), &req)
+	if err == nil || !strings.Contains(err.Error(), "unknown field") {
+		t.Fatalf("expected unknown field error on LlmRequest, got: %v", err)
+	}
+
+	// Unknown field on ModelSpec.
+	var spec ModelSpec
+	err = json.Unmarshal([]byte(`{
+		"provider": "openai",
+		"id": "m1",
+		"context_window": 1000,
+		"max_output": 100,
+		"capabilities": ["basic_completion"],
+		"rogue": 1
+	}`), &spec)
+	if err == nil || !strings.Contains(err.Error(), "unknown field") {
+		t.Fatalf("expected unknown field error on ModelSpec, got: %v", err)
+	}
+
+	// 2. Hostile Vertex project/location values must be rejected in NewGCPADCCredential.
+	tok := "tok"
+	if _, err := NewGCPADCCredential("my-proj", "attacker.example/x", &tok); err == nil {
+		t.Fatal("expected error for hostile location")
+	}
+	if _, err := NewGCPADCCredential("../evil", "us-central1", &tok); err == nil {
+		t.Fatal("expected error for hostile project")
+	}
+	validADC, err := NewGCPADCCredential("my-proj-1", "us-central1", &tok)
+	if err != nil {
+		t.Fatalf("expected valid gcp_adc, got: %v", err)
+	}
+	defer validADC.Close()
+
+	// 3. Exact 1 MiB SSE line ending with CRLF must succeed; 1 MiB + 1 byte must fail.
+	parser := NewSSEParser()
+	exactLine := make([]byte, MaxSSELineBytes+4)
+	copy(exactLine, "data: ")
+	for i := 6; i < MaxSSELineBytes; i++ {
+		exactLine[i] = 'a'
+	}
+	copy(exactLine[MaxSSELineBytes:], "\r\n\r\n")
+	events, err := parser.PushBytes(exactLine)
+	if err != nil {
+		t.Fatalf("exact 1 MiB CRLF line must succeed, got: %v", err)
+	}
+	if len(events) != 1 || len(events[0].Data) != MaxSSELineBytes-6 {
+		t.Fatalf("unexpected exact 1 MiB SSE output: len=%d dataLen=%d", len(events), len(events[0].Data))
+	}
+
+	parser2 := NewSSEParser()
+	overLine := make([]byte, MaxSSELineBytes+3)
+	copy(overLine, "data: ")
+	for i := 6; i < MaxSSELineBytes+1; i++ {
+		overLine[i] = 'a'
+	}
+	copy(overLine[MaxSSELineBytes+1:], "\r\n")
+	if _, err := parser2.PushBytes(overLine); !errors.Is(err, ErrSSELineTooLong) {
+		t.Fatalf("expected ErrSSELineTooLong, got: %v", err)
+	}
+
+	// 4. Conflicting canonical_model aliases on the same profile must fail closed as AmbiguousProvider.
+	credRef := "ref"
+	dupProfile, err := NewProviderProfile(ProviderProfileParams{
+		ID:            "dup",
+		Kind:          ProviderKindOpenAI,
+		CredentialRef: &credRef,
+	})
+	if err != nil {
+		t.Fatalf("NewProviderProfile: %v", err)
+	}
+	var catalog []ModelSpec
+	if err := json.Unmarshal([]byte(`[
+		{
+			"id": "m-one",
+			"aliases": ["shared"],
+			"provider": "openai",
+			"display_name": "One",
+			"context_window": 128000,
+			"max_output": 4096,
+			"capabilities": ["basic_completion"]
+		},
+		{
+			"id": "m-two",
+			"aliases": ["shared"],
+			"provider": "openai",
+			"display_name": "Two",
+			"context_window": 128000,
+			"max_output": 4096,
+			"capabilities": ["basic_completion"]
+		}
+	]`), &catalog); err != nil {
+		t.Fatalf("unmarshal catalog: %v", err)
+	}
+	_, err = ResolveModelRoute("shared", catalog, []*ProviderProfile{dupProfile})
+	var routeErr *ModelRouteError
+	if !errors.As(err, &routeErr) || routeErr.Kind != RouteErrAmbiguousProvider {
+		t.Fatalf("expected AmbiguousProvider, got: %v", err)
+	}
+
+	// RefuseAmbiguousRoutes allows unserved models and succeeds when unique canonical IDs resolve cleanly.
+	if err := RefuseAmbiguousRoutes(catalog, []*ProviderProfile{dupProfile}); err != nil {
+		t.Fatalf("expected RefuseAmbiguousRoutes ok for single profile, got: %v", err)
+	}
+
+	// 5. Credential redaction in slog, MarshalJSON refusal, and Close() zeroing backing bytes.
+	cred, err := NewAPIKeyCredential("sk-zeroize-canary-123456")
+	if err != nil {
+		t.Fatalf("NewAPIKeyCredential: %v", err)
+	}
+	backingRef := cred.secret
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, nil))
+	logger.Info("testing cred", "cred", cred)
+	if !strings.Contains(logBuf.String(), "<redacted:api_key>") || strings.Contains(logBuf.String(), "sk-zeroize-canary-123456") {
+		t.Fatalf("slog leaked or misformatted credential: %s", logBuf.String())
+	}
+	if _, err := json.Marshal(cred); err == nil {
+		t.Fatal("expected MarshalJSON on ProviderCredential to fail")
+	}
+	_ = cred.Close()
+	for i, b := range backingRef {
+		if b != 0 {
+			t.Fatalf("expected backing secret byte %d to be zeroed on Close(), got %d", i, b)
+		}
+	}
+
+	// 6. Safe header allowlist omits secret headers and renders non-ASCII as "<non-ascii>".
+	hdrs := http.Header{
+		"Authorization":        {"Bearer sk-secret"},
+		"X-Api-Key":            {"sk-ant-secret"},
+		"X-Goog-Api-Key":       {"AIza-secret"},
+		"Api-Key":              {"az-secret"},
+		"Cookie":               {"session=secret"},
+		"Retry-After":          {"5"},
+		"X-Request-Id":         {"req-123"},
+		"X-Ratelimit-Reset":    {"10"},
+		"Anthropic-Request-Id": {"non-ascii-\xff"},
+	}
+	safe := CaptureSafeHeaders(hdrs)
+	if len(safe) != 4 {
+		t.Fatalf("expected 4 safe headers, got %v", safe)
+	}
+	if safe["retry-after"] != "5" || safe["x-request-id"] != "req-123" ||
+		safe["x-ratelimit-reset"] != "10" || safe["anthropic-request-id"] != "<non-ascii>" {
+		t.Fatalf("unexpected safe headers: %v", safe)
+	}
+
+	// 7. OpenAI Chat omits ThinkingBlock on replay and fails closed on invalid block placements.
+	chatBody, err := buildChatBody(LlmRequest{
+		Model: "qwen3-coder",
+		Messages: []Message{
+			UserMessage("Hi"),
+			{Role: RoleAssistant, Content: []ContentBlock{
+				ThinkingBlock{Text: "private chain of thought"},
+				TextBlock{Text: "visible answer"},
+			}},
+			UserMessage("Thanks"),
+		},
+		MaxTokens: 32,
+	}, false, chatDialectGenericCompat, DefaultClientOptions())
+	if err != nil {
+		t.Fatalf("buildChatBody: %v", err)
+	}
+	bodyJSON, _ := marshalJSONNoEscape(chatBody)
+	if strings.Contains(string(bodyJSON), "private chain of thought") {
+		t.Fatalf("OpenAI Chat leaked private thinking into wire payload: %s", string(bodyJSON))
+	}
+	if _, err := buildChatBody(LlmRequest{
+		Model: "qwen3-coder",
+		Messages: []Message{
+			{Role: RoleUser, Content: []ContentBlock{ToolUseBlock{ID: "1", Name: "f", Input: map[string]any{}}}},
+		},
+		MaxTokens: 32,
+	}, false, chatDialectGenericCompat, DefaultClientOptions()); err == nil {
+		t.Fatal("expected error for tool_use in user message")
+	}
+}

@@ -1,0 +1,226 @@
+package llmclient
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+)
+
+type toolUseInFlight struct {
+	id        string
+	name      string
+	args      strings.Builder
+	signature strings.Builder
+	hasSig    bool
+}
+
+// StreamAggregator implements the normative StreamingChunk -> LlmResponse state machine (spec §4.2).
+type StreamAggregator struct {
+	content        []ContentBlock
+	textBuf        strings.Builder
+	hasText        bool
+	thinkingBuf    strings.Builder
+	thinkingSigBuf strings.Builder
+	hasThinkingSig bool
+	thinkingEncBuf strings.Builder
+	hasThinkingEnc bool
+	toolUseBuf     *toolUseInFlight
+	finishReason   FinishReason
+	usage          *TokenUsage
+	modelID        *string
+	upstreamRoute  *UpstreamRoute
+	sawToolUse     bool
+}
+
+// NewStreamAggregator creates an initialized StreamAggregator.
+func NewStreamAggregator() *StreamAggregator {
+	return &StreamAggregator{
+		content: []ContentBlock{},
+	}
+}
+
+// Push feeds a single StreamingChunk into the aggregator state machine.
+func (a *StreamAggregator) Push(chunk StreamingChunk) error {
+	switch c := chunk.(type) {
+	case TextDeltaChunk:
+		a.flushThinking()
+		a.hasText = true
+		a.textBuf.WriteString(c.Text)
+	case ThinkingDeltaChunk:
+		a.flushText()
+		if a.hasThinkingSig || a.hasThinkingEnc {
+			a.flushThinking()
+		}
+		a.thinkingBuf.WriteString(c.Text)
+	case ThinkingSignatureChunk:
+		a.flushText()
+		a.hasThinkingSig = true
+		a.thinkingSigBuf.WriteString(c.Signature)
+	case ThinkingEncryptedChunk:
+		a.flushText()
+		a.hasThinkingEnc = true
+		a.thinkingEncBuf.WriteString(c.Encrypted)
+	case RedactedThinkingChunk:
+		a.flushText()
+		a.flushThinking()
+		a.content = append(a.content, RedactedThinkingBlock{Data: c.Data})
+	case ToolUseStartChunk:
+		a.flushText()
+		a.flushThinking()
+		if a.toolUseBuf != nil {
+			return &AggregatorError{Kind: AggErrOverlappingToolUseStart}
+		}
+		a.toolUseBuf = &toolUseInFlight{
+			id:   c.ID,
+			name: c.Name,
+		}
+	case ToolUseDeltaChunk:
+		if a.toolUseBuf == nil {
+			return &AggregatorError{Kind: AggErrUnstartedToolUseDelta}
+		}
+		a.toolUseBuf.args.WriteString(c.PartialArgs)
+	case ToolUseSignatureChunk:
+		if a.toolUseBuf == nil {
+			return &AggregatorError{Kind: AggErrUnstartedToolUseSignature}
+		}
+		a.toolUseBuf.hasSig = true
+		a.toolUseBuf.signature.WriteString(c.Signature)
+	case ToolUseStopChunk:
+		if a.toolUseBuf == nil {
+			return &AggregatorError{Kind: AggErrUnstartedToolUseStop}
+		}
+		inFlight := a.toolUseBuf
+		a.toolUseBuf = nil
+		argsStr := inFlight.args.String()
+		var input map[string]any
+		if argsStr == "" {
+			input = map[string]any{}
+		} else {
+			dec := json.NewDecoder(bytes.NewBufferString(argsStr))
+			dec.UseNumber()
+			var parsed any
+			if err := dec.Decode(&parsed); err != nil {
+				return &AggregatorError{Kind: AggErrInvalidToolArgs, Detail: err.Error()}
+			}
+			var trailing any
+			if err := dec.Decode(&trailing); err != io.EOF {
+				return &AggregatorError{Kind: AggErrInvalidToolArgs, Detail: "unexpected trailing tokens in tool args"}
+			}
+			obj, ok := parsed.(map[string]any)
+			if !ok || obj == nil {
+				return &AggregatorError{
+					Kind:   AggErrInvalidToolArgs,
+					Detail: fmt.Sprintf("tool input must be a JSON object, got %T", parsed),
+				}
+			}
+			input = obj
+		}
+		var sig *string
+		if inFlight.hasSig {
+			s := inFlight.signature.String()
+			sig = &s
+		}
+		a.content = append(a.content, ToolUseBlock{
+			ID:        inFlight.id,
+			Name:      inFlight.name,
+			Input:     input,
+			Signature: sig,
+		})
+		a.sawToolUse = true
+	case MessageDeltaChunk:
+		if c.FinishReason != nil {
+			a.finishReason = c.FinishReason
+		}
+		if c.Usage != nil {
+			u := *c.Usage
+			a.usage = &u
+		}
+	case ModelIDChunk:
+		m := c.Model
+		a.modelID = &m
+	case UpstreamRouteChunk:
+		r := c.Route
+		a.upstreamRoute = &r
+	default:
+		return &AggregatorError{Kind: AggErrInvalidToolArgs, Detail: fmt.Sprintf("unknown chunk type %T", chunk)}
+	}
+	return nil
+}
+
+// Finalize completes aggregation in the exact normative spec §4.2 check order.
+func (a *StreamAggregator) Finalize() (*LlmResponse, error) {
+	a.flushText()
+	a.flushThinking()
+
+	if a.finishReason == nil {
+		return nil, &AggregatorError{Kind: AggErrMissingFinishReason}
+	}
+	finishReason := a.finishReason
+
+	if a.toolUseBuf != nil {
+		switch finishReason.(type) {
+		case FinishReasonMaxTokens, FinishReasonStopSequence:
+			a.toolUseBuf = nil
+		case FinishReasonEndTurn, FinishReasonToolUse, FinishReasonFiltered:
+			return nil, &AggregatorError{Kind: AggErrUnterminatedToolUse}
+		}
+	}
+
+	if a.sawToolUse {
+		if _, isEndTurn := finishReason.(FinishReasonEndTurn); isEndTurn {
+			finishReason = FinishReasonToolUse{}
+		}
+	}
+
+	var usage TokenUsage
+	if a.usage != nil {
+		usage = *a.usage
+	}
+	modelID := ""
+	if a.modelID != nil {
+		modelID = *a.modelID
+	}
+
+	return &LlmResponse{
+		Content:       a.content,
+		FinishReason:  finishReason,
+		Usage:         usage,
+		ModelID:       modelID,
+		UpstreamRoute: a.upstreamRoute,
+	}, nil
+}
+
+func (a *StreamAggregator) flushText() {
+	if a.hasText && a.textBuf.Len() > 0 {
+		a.content = append(a.content, TextBlock{Text: a.textBuf.String()})
+	}
+	a.textBuf.Reset()
+	a.hasText = false
+}
+
+func (a *StreamAggregator) flushThinking() {
+	text := a.thinkingBuf.String()
+	var sig, enc *string
+	if a.hasThinkingSig {
+		s := a.thinkingSigBuf.String()
+		sig = &s
+	}
+	if a.hasThinkingEnc {
+		e := a.thinkingEncBuf.String()
+		enc = &e
+	}
+	a.thinkingBuf.Reset()
+	a.thinkingSigBuf.Reset()
+	a.hasThinkingSig = false
+	a.thinkingEncBuf.Reset()
+	a.hasThinkingEnc = false
+	if text != "" || sig != nil || enc != nil {
+		a.content = append(a.content, ThinkingBlock{
+			Text:      text,
+			Signature: sig,
+			Encrypted: enc,
+		})
+	}
+}

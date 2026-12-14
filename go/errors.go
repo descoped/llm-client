@@ -1,0 +1,412 @@
+package llmclient
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+)
+
+// UpstreamTimeoutPhase identifies the phase in which an upstream timeout occurred.
+type UpstreamTimeoutPhase string
+
+const (
+	TimeoutPhaseRequestDeadline  UpstreamTimeoutPhase = "request_deadline"
+	TimeoutPhaseAwaitingResponse UpstreamTimeoutPhase = "awaiting_response"
+	TimeoutPhaseStreamIdle       UpstreamTimeoutPhase = "stream_idle"
+)
+
+// AllUpstreamTimeoutPhases returns every closed variant of UpstreamTimeoutPhase.
+func AllUpstreamTimeoutPhases() []UpstreamTimeoutPhase {
+	return []UpstreamTimeoutPhase{
+		TimeoutPhaseRequestDeadline,
+		TimeoutPhaseAwaitingResponse,
+		TimeoutPhaseStreamIdle,
+	}
+}
+
+// IsValid reports whether p is a valid closed UpstreamTimeoutPhase variant.
+func (p UpstreamTimeoutPhase) IsValid() bool {
+	switch p {
+	case TimeoutPhaseRequestDeadline, TimeoutPhaseAwaitingResponse, TimeoutPhaseStreamIdle:
+		return true
+	}
+	return false
+}
+
+// LlmProviderErrorKind is the closed discriminator for LlmProviderError (12 variants).
+type LlmProviderErrorKind string
+
+const (
+	ErrKindCancelled             LlmProviderErrorKind = "cancelled"
+	ErrKindConfiguration         LlmProviderErrorKind = "configuration"
+	ErrKindCapabilityUnsupported LlmProviderErrorKind = "capability_unsupported"
+	ErrKindContextExceeded       LlmProviderErrorKind = "context_exceeded"
+	ErrKindFiltered              LlmProviderErrorKind = "filtered"
+	ErrKindRateLimited           LlmProviderErrorKind = "rate_limited"
+	ErrKindTransient             LlmProviderErrorKind = "transient"
+	ErrKindUpstreamTimeout       LlmProviderErrorKind = "upstream_timeout"
+	ErrKindStatus                LlmProviderErrorKind = "status"
+	ErrKindParse                 LlmProviderErrorKind = "parse"
+	ErrKindHTTP                  LlmProviderErrorKind = "http"
+	ErrKindInternal              LlmProviderErrorKind = "internal"
+)
+
+// AllLlmProviderErrorKinds returns all 12 closed LlmProviderErrorKind variants.
+func AllLlmProviderErrorKinds() []LlmProviderErrorKind {
+	return []LlmProviderErrorKind{
+		ErrKindCancelled,
+		ErrKindConfiguration,
+		ErrKindCapabilityUnsupported,
+		ErrKindContextExceeded,
+		ErrKindFiltered,
+		ErrKindRateLimited,
+		ErrKindTransient,
+		ErrKindUpstreamTimeout,
+		ErrKindStatus,
+		ErrKindParse,
+		ErrKindHTTP,
+		ErrKindInternal,
+	}
+}
+
+// LlmProviderError is the closed 12-variant error type returned by LlmProvider operations.
+type LlmProviderError struct {
+	Kind              LlmProviderErrorKind
+	Message           string
+	Capability        ProviderCapability
+	Model             string
+	LimitTokens       *uint64
+	RequestedTokens   *uint64
+	Reason            SafetyCategory
+	RetryAfterSeconds *uint64
+	Status            uint16
+	Phase             UpstreamTimeoutPhase
+}
+
+func NewCancelledError() *LlmProviderError {
+	return &LlmProviderError{Kind: ErrKindCancelled}
+}
+
+func NewConfigurationError(message string) *LlmProviderError {
+	return &LlmProviderError{Kind: ErrKindConfiguration, Message: message}
+}
+
+func NewCapabilityUnsupportedError(capability ProviderCapability) *LlmProviderError {
+	return &LlmProviderError{Kind: ErrKindCapabilityUnsupported, Capability: capability}
+}
+
+func NewContextExceededError(model string, limitTokens, requestedTokens *uint64) *LlmProviderError {
+	return &LlmProviderError{
+		Kind:            ErrKindContextExceeded,
+		Model:           model,
+		LimitTokens:     limitTokens,
+		RequestedTokens: requestedTokens,
+	}
+}
+
+func NewFilteredError(reason SafetyCategory) *LlmProviderError {
+	return &LlmProviderError{Kind: ErrKindFiltered, Reason: reason}
+}
+
+func NewRateLimitedError(retryAfterSeconds *uint64) *LlmProviderError {
+	return &LlmProviderError{Kind: ErrKindRateLimited, RetryAfterSeconds: retryAfterSeconds}
+}
+
+func NewTransientError(status uint16, detail string) *LlmProviderError {
+	return &LlmProviderError{Kind: ErrKindTransient, Status: status, Message: detail}
+}
+
+func NewUpstreamTimeoutError(phase UpstreamTimeoutPhase) *LlmProviderError {
+	return &LlmProviderError{Kind: ErrKindUpstreamTimeout, Phase: phase}
+}
+
+func NewStatusError(status uint16, message string) *LlmProviderError {
+	return &LlmProviderError{Kind: ErrKindStatus, Status: status, Message: message}
+}
+
+func NewParseError(detail string) *LlmProviderError {
+	return &LlmProviderError{Kind: ErrKindParse, Message: detail}
+}
+
+func NewHTTPError(detail string) *LlmProviderError {
+	return &LlmProviderError{Kind: ErrKindHTTP, Message: detail}
+}
+
+func NewInternalError(detail string) *LlmProviderError {
+	return &LlmProviderError{Kind: ErrKindInternal, Message: detail}
+}
+
+// KindStr returns the canonical snake_case error kind string.
+func (e *LlmProviderError) KindStr() string {
+	return string(e.Kind)
+}
+
+func (e *LlmProviderError) Error() string {
+	switch e.Kind {
+	case ErrKindCancelled:
+		return "request cancelled"
+	case ErrKindConfiguration:
+		return fmt.Sprintf("configuration error: %s", e.Message)
+	case ErrKindCapabilityUnsupported:
+		return fmt.Sprintf("capability unsupported: %s", e.Capability)
+	case ErrKindContextExceeded:
+		return fmt.Sprintf("context window exceeded for model %s", e.Model)
+	case ErrKindFiltered:
+		return fmt.Sprintf("request filtered: %v", e.Reason)
+	case ErrKindRateLimited:
+		return "rate limited"
+	case ErrKindTransient:
+		return fmt.Sprintf("transient upstream error (%d): %s", e.Status, e.Message)
+	case ErrKindUpstreamTimeout:
+		return fmt.Sprintf("upstream timeout during %s", e.Phase)
+	case ErrKindStatus:
+		return fmt.Sprintf("unexpected HTTP status %d: %s", e.Status, e.Message)
+	case ErrKindParse:
+		return fmt.Sprintf("parse error: %s", e.Message)
+	case ErrKindHTTP:
+		return fmt.Sprintf("HTTP transport error: %s", e.Message)
+	case ErrKindInternal:
+		return fmt.Sprintf("internal invariant error: %s", e.Message)
+	}
+	return fmt.Sprintf("unknown provider error kind: %s", e.Kind)
+}
+
+func (e *LlmProviderError) MarshalJSON() ([]byte, error) {
+	m := map[string]any{"kind": string(e.Kind)}
+	switch e.Kind {
+	case ErrKindCancelled:
+	case ErrKindConfiguration:
+		m["message"] = e.Message
+	case ErrKindCapabilityUnsupported:
+		m["capability"] = string(e.Capability)
+	case ErrKindContextExceeded:
+		m["model"] = e.Model
+		if e.LimitTokens != nil {
+			m["limit_tokens"] = *e.LimitTokens
+		}
+		if e.RequestedTokens != nil {
+			m["requested_tokens"] = *e.RequestedTokens
+		}
+	case ErrKindFiltered:
+		m["reason"] = e.Reason
+	case ErrKindRateLimited:
+		if e.RetryAfterSeconds != nil {
+			m["retry_after_seconds"] = *e.RetryAfterSeconds
+		}
+	case ErrKindTransient:
+		m["status"] = e.Status
+		m["detail"] = e.Message
+	case ErrKindUpstreamTimeout:
+		m["phase"] = string(e.Phase)
+	case ErrKindStatus:
+		m["status"] = e.Status
+		m["message"] = e.Message
+	case ErrKindParse:
+		m["detail"] = e.Message
+	case ErrKindHTTP:
+		m["detail"] = e.Message
+	case ErrKindInternal:
+		m["detail"] = e.Message
+	}
+	return json.Marshal(m)
+}
+
+// ProfileErrorKind is the closed discriminator for ProfileError (9 variants).
+type ProfileErrorKind string
+
+const (
+	ProfileErrUnknownField         ProfileErrorKind = "unknown_field"
+	ProfileErrInvalidID            ProfileErrorKind = "invalid_id"
+	ProfileErrInvalidCredentialRef ProfileErrorKind = "invalid_credential_ref"
+	ProfileErrMissingCredentialRef ProfileErrorKind = "missing_credential_ref"
+	ProfileErrMissingBaseURL       ProfileErrorKind = "missing_base_url"
+	ProfileErrInvalidBaseURL       ProfileErrorKind = "invalid_base_url"
+	ProfileErrInsecureBaseURL      ProfileErrorKind = "insecure_base_url"
+	ProfileErrInvalidAzureConfig   ProfileErrorKind = "invalid_azure_config"
+	ProfileErrFieldNotHonoured     ProfileErrorKind = "field_not_honoured"
+)
+
+// AllProfileErrorKinds returns all 9 closed ProfileErrorKind variants.
+func AllProfileErrorKinds() []ProfileErrorKind {
+	return []ProfileErrorKind{
+		ProfileErrUnknownField,
+		ProfileErrInvalidID,
+		ProfileErrInvalidCredentialRef,
+		ProfileErrMissingCredentialRef,
+		ProfileErrMissingBaseURL,
+		ProfileErrInvalidBaseURL,
+		ProfileErrInsecureBaseURL,
+		ProfileErrInvalidAzureConfig,
+		ProfileErrFieldNotHonoured,
+	}
+}
+
+// ProfileError is the closed 9-variant error type returned during ProviderProfile validation.
+type ProfileError struct {
+	Kind         ProfileErrorKind
+	Field        string
+	Detail       string
+	ProfileID    string
+	URL          string
+	ProviderKind ProviderKind
+}
+
+func (e *ProfileError) KindStr() string {
+	return string(e.Kind)
+}
+
+func (e *ProfileError) Error() string {
+	switch e.Kind {
+	case ProfileErrUnknownField:
+		return fmt.Sprintf("unknown profile field %q", e.Field)
+	case ProfileErrInvalidID:
+		return fmt.Sprintf("invalid profile id: %s", e.Detail)
+	case ProfileErrInvalidCredentialRef:
+		return fmt.Sprintf("invalid credential_ref: %s", e.Detail)
+	case ProfileErrMissingCredentialRef:
+		return fmt.Sprintf("profile %q requires credential_ref", e.ProfileID)
+	case ProfileErrMissingBaseURL:
+		return fmt.Sprintf("profile %q requires base_url", e.ProfileID)
+	case ProfileErrInvalidBaseURL:
+		return fmt.Sprintf("invalid base_url: %s", e.Detail)
+	case ProfileErrInsecureBaseURL:
+		return fmt.Sprintf("insecure non-loopback http base_url: %s", e.URL)
+	case ProfileErrInvalidAzureConfig:
+		return fmt.Sprintf("invalid Azure configuration: %s", e.Detail)
+	case ProfileErrFieldNotHonoured:
+		return fmt.Sprintf("field %q is not honoured for provider kind %s", e.Field, e.ProviderKind)
+	}
+	return fmt.Sprintf("unknown profile error kind: %s", e.Kind)
+}
+
+// ModelRouteErrorKind is the closed discriminator for ModelRouteError (3 variants).
+type ModelRouteErrorKind string
+
+const (
+	RouteErrNotInCatalog         ModelRouteErrorKind = "not_in_catalog"
+	RouteErrNoConfiguredProvider ModelRouteErrorKind = "no_configured_provider"
+	RouteErrAmbiguousProvider    ModelRouteErrorKind = "ambiguous_provider"
+)
+
+// AllModelRouteErrorKinds returns all 3 closed ModelRouteErrorKind variants.
+func AllModelRouteErrorKinds() []ModelRouteErrorKind {
+	return []ModelRouteErrorKind{
+		RouteErrNotInCatalog,
+		RouteErrNoConfiguredProvider,
+		RouteErrAmbiguousProvider,
+	}
+}
+
+// ModelRouteError is the closed 3-variant error type returned by model routing functions.
+type ModelRouteError struct {
+	Kind      ModelRouteErrorKind
+	Model     string
+	Providers []string
+	Profiles  []string
+}
+
+func (e *ModelRouteError) KindStr() string {
+	return string(e.Kind)
+}
+
+func (e *ModelRouteError) Error() string {
+	switch e.Kind {
+	case RouteErrNotInCatalog:
+		return fmt.Sprintf("model %q not found in catalog", e.Model)
+	case RouteErrNoConfiguredProvider:
+		return fmt.Sprintf("no configured provider for model %q (providers: [%s])", e.Model, strings.Join(e.Providers, ", "))
+	case RouteErrAmbiguousProvider:
+		return fmt.Sprintf("ambiguous provider route for model %q (profiles: [%s])", e.Model, strings.Join(e.Profiles, ", "))
+	}
+	return fmt.Sprintf("unknown model route error kind: %s", e.Kind)
+}
+
+// AggregatorErrorKind is the closed discriminator for AggregatorError (7 variants).
+type AggregatorErrorKind string
+
+const (
+	AggErrOverlappingToolUseStart   AggregatorErrorKind = "overlapping_tool_use_start"
+	AggErrUnstartedToolUseDelta     AggregatorErrorKind = "unstarted_tool_use_delta"
+	AggErrUnstartedToolUseSignature AggregatorErrorKind = "unstarted_tool_use_signature"
+	AggErrUnstartedToolUseStop      AggregatorErrorKind = "unstarted_tool_use_stop"
+	AggErrInvalidToolArgs           AggregatorErrorKind = "invalid_tool_args"
+	AggErrMissingFinishReason       AggregatorErrorKind = "missing_finish_reason"
+	AggErrUnterminatedToolUse       AggregatorErrorKind = "unterminated_tool_use"
+)
+
+// AllAggregatorErrorKinds returns all 7 closed AggregatorErrorKind variants.
+func AllAggregatorErrorKinds() []AggregatorErrorKind {
+	return []AggregatorErrorKind{
+		AggErrOverlappingToolUseStart,
+		AggErrUnstartedToolUseDelta,
+		AggErrUnstartedToolUseSignature,
+		AggErrUnstartedToolUseStop,
+		AggErrInvalidToolArgs,
+		AggErrMissingFinishReason,
+		AggErrUnterminatedToolUse,
+	}
+}
+
+// AggregatorError is the closed 7-variant error type returned by StreamAggregator.
+type AggregatorError struct {
+	Kind   AggregatorErrorKind
+	Detail string
+}
+
+func (e *AggregatorError) KindStr() string {
+	return string(e.Kind)
+}
+
+func (e *AggregatorError) Error() string {
+	switch e.Kind {
+	case AggErrOverlappingToolUseStart:
+		return "overlapping tool_use_start while previous tool_use is still open"
+	case AggErrUnstartedToolUseDelta:
+		return "tool_use_delta arrived without an open tool_use"
+	case AggErrUnstartedToolUseSignature:
+		return "tool_use_signature arrived without an open tool_use"
+	case AggErrUnstartedToolUseStop:
+		return "tool_use_stop arrived without an open tool_use"
+	case AggErrInvalidToolArgs:
+		return fmt.Sprintf("invalid tool arguments JSON: %s", e.Detail)
+	case AggErrMissingFinishReason:
+		return "stream finalized without a finish_reason"
+	case AggErrUnterminatedToolUse:
+		return "stream finalized with an unterminated tool_use block"
+	}
+	return fmt.Sprintf("unknown aggregator error kind: %s", e.Kind)
+}
+
+// ToProviderError maps any AggregatorError to LlmProviderError with kind "parse".
+func (e *AggregatorError) ToProviderError() *LlmProviderError {
+	return NewParseError(e.Error())
+}
+
+// CoercionErrorKind is the closed discriminator for CoercionError (2 variants).
+type CoercionErrorKind string
+
+const (
+	CoercionErrNoToolUseBlock   CoercionErrorKind = "no_tool_use_block"
+	CoercionErrToolNameMismatch CoercionErrorKind = "tool_name_mismatch"
+)
+
+// CoercionError is returned by ExtractCoercedResponse when no matching tool call is present.
+type CoercionError struct {
+	Kind     CoercionErrorKind
+	Expected string
+	Found    string
+}
+
+func (e *CoercionError) KindStr() string {
+	return string(e.Kind)
+}
+
+func (e *CoercionError) Error() string {
+	switch e.Kind {
+	case CoercionErrNoToolUseBlock:
+		return "response contained no tool_use block"
+	case CoercionErrToolNameMismatch:
+		return fmt.Sprintf("expected tool %q, found %q", e.Expected, e.Found)
+	}
+	return fmt.Sprintf("unknown coercion error kind: %s", e.Kind)
+}
