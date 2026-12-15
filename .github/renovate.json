@@ -54,6 +54,14 @@
         "github-actions"
       ],
       "groupName": "GitHub Actions"
+    },
+    {
+      "description": "Lockfile maintenance merges itself once the full CI and the release-age soak have passed: it changes transitive versions only, and every language's tests ran on it.",
+      "matchUpdateTypes": [
+        "lockFileMaintenance"
+      ],
+      "automerge": true,
+      "automergeType": "pr"
     }
   ],
   "minimumReleaseAge": "3 days",
