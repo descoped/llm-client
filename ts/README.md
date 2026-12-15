@@ -35,7 +35,7 @@ const profile = ProviderProfile.create({
 });
 
 using credential = ProviderCredential.apiKey(process.env["OPENAI_API_KEY"]!);
-const provider = createProvider(profile, credential);
+using provider = createProvider(profile, credential);
 
 const response = await provider.dispatch(
   createRequest({
@@ -72,7 +72,7 @@ const profile = ProviderProfile.create({
 });
 
 using credential = ProviderCredential.apiKey(process.env["ANTHROPIC_API_KEY"]!);
-const provider = createProvider(profile, credential);
+using provider = createProvider(profile, credential);
 
 const controller = new AbortController();
 const stream = await provider.dispatchStream(
@@ -181,12 +181,12 @@ Schemas are validated against the cross-provider portable JSON Schema dialect be
 ```ts
 import { RecordingProvider, ReplayProvider } from "@descoped/llm-client";
 
-const recorder = new RecordingProvider(provider);
+using recorder = new RecordingProvider(provider);
 const liveResponse = await recorder.dispatch(request);
 const cassette = recorder.toCassette("weather-turn-1");
 
 // Replay offline in tests using RFC 8785 JCS + SHA-256 request digests:
-const replayer = ReplayProvider.fromCassette("openai", cassette);
+using replayer = ReplayProvider.fromCassette("openai", cassette);
 const replayedResponse = await replayer.dispatch(request);
 ```
 

@@ -550,7 +550,7 @@ describe("@descoped/llm-client live smoke harness", () => {
 
           const { profile, credential } = scenario.build(begin.base_url);
           try {
-            const provider = createProvider(profile, credential);
+            using provider = createProvider(profile, credential);
             await runSmokeTarget(provider, scenario.targetName, scenario.model);
           } finally {
             credential?.close();
@@ -603,7 +603,7 @@ describe("@descoped/llm-client live smoke harness", () => {
       for (const target of targets) {
         const { profile, credential } = target.build();
         try {
-          const provider = createProvider(profile, credential);
+          using provider = createProvider(profile, credential);
           await runSmokeTarget(provider, target.targetName, target.model);
           console.info(`PASS ${target.targetName} (model=${target.model})`);
         } catch (err) {

@@ -283,7 +283,7 @@ function runCredentialVectors(passed: string[], failed: string[]): void {
         ...(c.provider_kind === "openai_compatible" ? { base_url: "https://example.com" } : {}),
       });
       try {
-        createProvider(profile, cred);
+        using _p = createProvider(profile, cred);
         ok = false;
       } catch (err) {
         ok = err instanceof LlmClientError && err.kind === c.expected.error_kind;
@@ -735,6 +735,7 @@ async function executeWireScenario(
     if (cancelTimer !== undefined) {
       clearTimeout(cancelTimer);
     }
+    provider.close();
     credential?.close();
   }
 
@@ -920,8 +921,8 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
         kind: "openai_compatible",
         base_url: begin.base_url,
       });
-      const inner = createProvider(profile, null);
-      const recorder = new RecordingProvider(inner);
+      using inner = createProvider(profile, null);
+      using recorder = new RecordingProvider(inner);
 
       const req = parseLlmRequest({
         model: "qwen3-coder",
@@ -934,7 +935,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
 
       const liveResp = await recorder.dispatch(req);
       const cassette = recorder.toCassette("local-echo");
-      const replayer = ReplayProvider.fromCassette("openai_compatible", cassette);
+      using replayer = ReplayProvider.fromCassette("openai_compatible", cassette);
       const replayResp = await replayer.dispatch(req);
       expect(replayResp).toEqual(liveResp);
 

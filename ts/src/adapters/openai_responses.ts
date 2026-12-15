@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  cloneCredential,
   exposeCredential,
   type ProviderAuthMode,
   type ProviderCredential,
@@ -56,6 +57,7 @@ export class OpenAiResponsesProvider implements LlmProvider {
   readonly #authMode: ProviderAuthMode;
   readonly #egress: HttpEgress;
   readonly #capabilities: ReadonlySet<ProviderCapability>;
+  #closed = false;
 
   constructor(
     profile: ProviderProfile,
@@ -77,9 +79,10 @@ export class OpenAiResponsesProvider implements LlmProvider {
       );
     }
     const resolved = resolveClientOptions(options);
+    const ownedCredential = cloneCredential(credential);
     this.#profile = profile;
-    this.#credential = credential;
-    this.#authMode = credential.authMode();
+    this.#credential = ownedCredential;
+    this.#authMode = ownedCredential.authMode();
     this.#capabilities =
       resolved.capabilitiesOverride !== undefined
         ? new Set(resolved.capabilitiesOverride)
@@ -112,6 +115,12 @@ export class OpenAiResponsesProvider implements LlmProvider {
   }
 
   async dispatch(request: LlmRequest, signal?: AbortSignal): Promise<LlmResponse> {
+    if (signal?.aborted) {
+      throw LlmClientError.cancelled();
+    }
+    if (this.#closed) {
+      throw LlmClientError.configuration("provider has been closed");
+    }
     preflightCheck(this, request, false, signal);
     const body = JSON.stringify(buildResponsesBody(request, false));
     const url = this.#endpointUrl();
@@ -151,6 +160,12 @@ export class OpenAiResponsesProvider implements LlmProvider {
   }
 
   async dispatchStream(request: LlmRequest, signal?: AbortSignal): Promise<ChunkStream> {
+    if (signal?.aborted) {
+      throw LlmClientError.cancelled();
+    }
+    if (this.#closed) {
+      throw LlmClientError.configuration("provider has been closed");
+    }
     preflightCheck(this, request, true, signal);
     const body = JSON.stringify(buildResponsesBody(request, true));
     const url = this.#endpointUrl();
@@ -190,7 +205,19 @@ export class OpenAiResponsesProvider implements LlmProvider {
     if (signal?.aborted) {
       throw LlmClientError.cancelled();
     }
+    if (this.#closed) {
+      throw LlmClientError.configuration("provider has been closed");
+    }
     return [];
+  }
+
+  close(): void {
+    this.#closed = true;
+    this.#credential.close();
+  }
+
+  [Symbol.dispose](): void {
+    this.close();
   }
 
   #endpointUrl(): string {
@@ -199,6 +226,9 @@ export class OpenAiResponsesProvider implements LlmProvider {
   }
 
   #buildAuthHeader(): string {
+    if (this.#closed) {
+      throw LlmClientError.configuration("provider has been closed");
+    }
     const exposed = exposeCredential(this.#credential);
     if (exposed.kind !== "api_key") {
       throw LlmClientError.configuration("openai provider requires api_key credential");

@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Literal, NoReturn, Self, TypeAlias, assert_never
+from typing import Any, Literal, NoReturn, Self, TypeAlias, assert_never, overload
 
 from descoped_llm_client.error import LlmProviderError
 from descoped_llm_client.types import ProviderAuthMode
@@ -67,6 +67,17 @@ class ApiKeyCredential:
         self._key_buf: bytearray = bytearray(encoded)
         self._closed: bool = False
 
+    @classmethod
+    def _from_buf(cls, buf: bytearray) -> Self:
+        obj = cls.__new__(cls)
+        obj._key_buf = bytearray(buf)
+        obj._closed = False
+        return obj
+
+    @property
+    def is_closed(self) -> bool:
+        return self._closed
+
     def auth_mode(self) -> ProviderAuthMode:
         return ProviderAuthMode.API_KEY
 
@@ -122,6 +133,17 @@ class OauthBearerCredential:
         encoded = _validate_header_secret(token, "oauth_bearer")
         self._token_buf: bytearray = bytearray(encoded)
         self._closed: bool = False
+
+    @classmethod
+    def _from_buf(cls, buf: bytearray) -> Self:
+        obj = cls.__new__(cls)
+        obj._token_buf = bytearray(buf)
+        obj._closed = False
+        return obj
+
+    @property
+    def is_closed(self) -> bool:
+        return self._closed
 
     def auth_mode(self) -> ProviderAuthMode:
         return ProviderAuthMode.OAUTH_BEARER
@@ -197,6 +219,26 @@ class GcpAdcCredential:
         self._access_token_buf: bytearray | None = token_buf
         self._closed: bool = False
 
+    @classmethod
+    def _from_buf(
+        cls,
+        project: str,
+        location: str,
+        access_token_buf: bytearray | None,
+    ) -> Self:
+        obj = cls.__new__(cls)
+        obj._project = project
+        obj._location = location
+        obj._access_token_buf = (
+            bytearray(access_token_buf) if access_token_buf is not None else None
+        )
+        obj._closed = False
+        return obj
+
+    @property
+    def is_closed(self) -> bool:
+        return self._closed
+
     @property
     def project(self) -> str:
         return self._project
@@ -253,6 +295,41 @@ class GcpAdcCredential:
 
 
 ProviderCredential: TypeAlias = ApiKeyCredential | OauthBearerCredential | GcpAdcCredential
+
+
+@overload
+def _clone_credential(cred: ApiKeyCredential) -> ApiKeyCredential: ...
+
+
+@overload
+def _clone_credential(cred: OauthBearerCredential) -> OauthBearerCredential: ...
+
+
+@overload
+def _clone_credential(cred: GcpAdcCredential) -> GcpAdcCredential: ...
+
+
+@overload
+def _clone_credential(cred: ProviderCredential) -> ProviderCredential: ...
+
+
+def _clone_credential(cred: ProviderCredential) -> ProviderCredential:
+    """Return a fresh owned copy of ``cred`` backed by an independent wipeable buffer."""
+    if cred.is_closed:
+        raise LlmProviderError.configuration("credential has been closed")
+    match cred:
+        case ApiKeyCredential():
+            return ApiKeyCredential._from_buf(cred._key_buf)
+        case OauthBearerCredential():
+            return OauthBearerCredential._from_buf(cred._token_buf)
+        case GcpAdcCredential():
+            return GcpAdcCredential._from_buf(
+                cred._project,
+                cred._location,
+                cred._access_token_buf,
+            )
+        case _:
+            assert_never(cred)
 
 
 def credential_auth_mode(credential: ProviderCredential | None) -> ProviderAuthMode:

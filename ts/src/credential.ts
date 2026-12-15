@@ -84,6 +84,7 @@ export type ExposedCredential =
 interface CredentialInternals {
   readonly expose: () => ExposedCredential;
   readonly hasGcpAccessToken: () => boolean;
+  readonly clone: () => ProviderCredential;
 }
 
 /** Module-private registry so no Symbol property ever appears on ProviderCredential.prototype. */
@@ -108,6 +109,19 @@ export function hasGcpAccessToken(cred: ProviderCredential): boolean {
     return false;
   }
   return entry.hasGcpAccessToken();
+}
+
+/**
+ * @internal Package-only helper that clones a `ProviderCredential` into a provider-owned copy
+ * without decoding secret bytes into JS strings. Fails closed if the source credential is closed.
+ * Not re-exported from index.ts.
+ */
+export function cloneCredential(credential: ProviderCredential): ProviderCredential {
+  const entry = CREDENTIAL_INTERNALS.get(credential);
+  if (entry === undefined) {
+    throw LlmClientError.configuration("invalid ProviderCredential instance");
+  }
+  return entry.clone();
 }
 
 /**
@@ -140,6 +154,7 @@ export class ProviderCredential {
       expose: () => this.#expose(),
       hasGcpAccessToken: () =>
         !this.#closed && this.#kind === "gcp_adc" && this.#secretBytes !== null,
+      clone: () => this.#clone(),
     });
   }
 
@@ -251,6 +266,30 @@ export class ProviderCredential {
 
   [inspect.custom](): string {
     return this.redactedString();
+  }
+
+  #clone(): ProviderCredential {
+    if (this.#closed) {
+      throw LlmClientError.configuration("credential has been closed");
+    }
+    switch (this.#kind) {
+      case "api_key":
+        if (this.#secretBytes === null) {
+          throw LlmClientError.configuration("api_key credential has no secret bytes");
+        }
+        return new ProviderCredential("api_key", new Uint8Array(this.#secretBytes));
+      case "oauth_bearer":
+        if (this.#secretBytes === null) {
+          throw LlmClientError.configuration("oauth_bearer credential has no secret bytes");
+        }
+        return new ProviderCredential("oauth_bearer", new Uint8Array(this.#secretBytes));
+      case "gcp_adc": {
+        const copied = this.#secretBytes !== null ? new Uint8Array(this.#secretBytes) : null;
+        return new ProviderCredential("gcp_adc", copied, this.#project, this.#location);
+      }
+      default:
+        return assertNever(this.#kind, "unhandled ProviderCredentialKind");
+    }
   }
 
   #expose(): ExposedCredential {

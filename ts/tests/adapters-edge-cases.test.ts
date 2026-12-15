@@ -3,6 +3,7 @@ import net, { type AddressInfo } from "node:net";
 import { inspect } from "node:util";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
+import { cloneCredential, exposeCredential } from "../src/credential.js";
 import {
   createProvider,
   createRequest,
@@ -13,6 +14,8 @@ import {
   ProfileValidationError,
   ProviderCredential,
   ProviderProfile,
+  RecordingProvider,
+  ReplayProvider,
   resolveClientOptions,
   SchemaDialectError,
   StreamAggregator,
@@ -21,6 +24,7 @@ import {
   validateDialect,
   type ClientOptions,
   type JsonValue,
+  type LlmProvider,
 } from "../src/index.js";
 
 interface CapturedRequest {
@@ -91,7 +95,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
           kind: "openai_compatible",
           base_url: baseUrl,
         });
-        const provider = createProvider(profile, null);
+        using provider = createProvider(profile, null);
         await provider.dispatch(
           parseLlmRequest({
             model: "gpt-compat",
@@ -160,7 +164,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
           api_version: "2025-04-01+preview",
         });
         const azCred = ProviderCredential.apiKey("az-secret");
-        const azProvider = createProvider(azProfile, azCred);
+        using azProvider = createProvider(azProfile, azCred);
         await azProvider.dispatch(
           parseLlmRequest({
             model: "gpt-compat",
@@ -202,7 +206,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
           kind: "openai_compatible",
           base_url: baseUrl,
         });
-        const provider = createProvider(profile, null);
+        using provider = createProvider(profile, null);
         const stream = await provider.dispatchStream(
           parseLlmRequest({
             model: "m",
@@ -276,7 +280,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
           base_url: baseUrl,
         });
         const cred = ProviderCredential.gcpAdc("my-proj-1", "europe-west1", "ya29.tok");
-        const provider = createProvider(profile, cred);
+        using provider = createProvider(profile, cred);
 
         const mintedId = "gemini:get_weather:11111111-2222-3333-4444-555555555555";
         const resp = await provider.dispatch(
@@ -396,7 +400,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
           base_url: baseUrl,
         });
         const cred = ProviderCredential.apiKey("sk-ant-edge");
-        const provider = createProvider(profile, cred);
+        using provider = createProvider(profile, cred);
 
         // Missing signature on replayed thinking -> configuration error
         await expect(
@@ -466,7 +470,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
           base_url: baseUrl,
         });
         const cred = ProviderCredential.apiKey("sk-or-edge");
-        const provider = createProvider(profile, cred);
+        using provider = createProvider(profile, cred);
         const req = parseLlmRequest({
           model: "openai/gpt-6.2-sol",
           max_tokens: 32,
@@ -521,7 +525,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
           kind: "openai_compatible",
           base_url: baseUrl,
         });
-        const provider = createProvider(profile, null);
+        using provider = createProvider(profile, null);
         const req = parseLlmRequest({
           model: "m",
           max_tokens: 32,
@@ -605,7 +609,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         kind: "openai_compatible",
         base_url: `https://127.0.0.1:${addr.port}`,
       });
-      const provider = createProvider(profile, null, {
+      using provider = createProvider(profile, null, {
         connectTimeoutMs: 80,
         unaryDeadlineMs: 5_000,
         awaitingResponseMs: 5_000,
@@ -700,7 +704,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
           kind: "openai_compatible",
           base_url: baseUrl,
         });
-        const provider = createProvider(profile, null);
+        using provider = createProvider(profile, null);
         const req = createRequest({
           model: "m",
           max_tokens: 32,
@@ -740,7 +744,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
           kind: "openai_compatible",
           base_url: baseUrl,
         });
-        const provider = createProvider(profile, null);
+        using provider = createProvider(profile, null);
         const req = createRequest({
           model: "m",
           max_tokens: 32,
@@ -789,7 +793,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         kind: "openai_compatible",
         base_url: baseUrl,
       });
-      const provider = createProvider(profile, null, { streamIdleMs: 30_000 });
+      using provider = createProvider(profile, null, { streamIdleMs: 30_000 });
       const req = createRequest({
         model: "m",
         max_tokens: 32,
@@ -902,7 +906,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
           api_version: "2025-04-01",
         });
         using cred = ProviderCredential.apiKey("az-secret");
-        const provider = createProvider(azProfile, cred);
+        using provider = createProvider(azProfile, cred);
         await provider.dispatch(req);
         expect(urls[urls.length - 1]).toBe(
           "/openai/deployments/gpt%2Fv1/chat/completions?api-version=2025-04-01",
@@ -957,5 +961,559 @@ describe("adapter, egress, schema, and credential edge cases", () => {
     expect(req.tools).toEqual([]);
     expect(req.response_format).toEqual({ kind: "auto" });
     expect(req.sampling).toEqual({});
+  });
+
+  it("clones ProviderCredential into independent secret buffers and fails closed on closed credentials", () => {
+    const apiKeySecret = "sk-clone-canary-api-key-9911";
+    const oauthSecret = "oauth-clone-canary-token-8822";
+    const gcpSecret = "ya29.clone-canary-gcp-7733";
+
+    // api_key: independent lifetime between source and clone
+    const srcApi = ProviderCredential.apiKey(apiKeySecret);
+    const clonedApi = cloneCredential(srcApi);
+    srcApi.close();
+    expect(srcApi.isClosed).toBe(true);
+    expect(clonedApi.isClosed).toBe(false);
+    expect(exposeCredential(clonedApi)).toEqual({ kind: "api_key", key: apiKeySecret });
+    clonedApi.close();
+    expect(clonedApi.isClosed).toBe(true);
+    expect(() => exposeCredential(clonedApi)).toThrow(LlmClientError);
+
+    // oauth_bearer: closing clone does not close source
+    using srcOauth = ProviderCredential.oauthBearer(oauthSecret);
+    const clonedOauth = cloneCredential(srcOauth);
+    clonedOauth.close();
+    expect(clonedOauth.isClosed).toBe(true);
+    expect(srcOauth.isClosed).toBe(false);
+    expect(exposeCredential(srcOauth)).toEqual({ kind: "oauth_bearer", token: oauthSecret });
+
+    // gcp_adc with access_token
+    const srcGcpWithTok = ProviderCredential.gcpAdc("proj-a", "europe-west1", gcpSecret);
+    using clonedGcpWithTok = cloneCredential(srcGcpWithTok);
+    srcGcpWithTok.close();
+    expect(exposeCredential(clonedGcpWithTok)).toEqual({
+      kind: "gcp_adc",
+      project: "proj-a",
+      location: "europe-west1",
+      accessToken: gcpSecret,
+    });
+
+    // gcp_adc without access_token
+    const srcGcpNoTok = ProviderCredential.gcpAdc("proj-b", "global");
+    using clonedGcpNoTok = cloneCredential(srcGcpNoTok);
+    srcGcpNoTok.close();
+    expect(exposeCredential(clonedGcpNoTok)).toEqual({
+      kind: "gcp_adc",
+      project: "proj-b",
+      location: "global",
+    });
+
+    // Cloning an already-closed credential fails closed without leaking secrets
+    for (const [closedCred, secret] of [
+      [srcApi, apiKeySecret],
+      [clonedOauth, oauthSecret],
+      [srcGcpWithTok, gcpSecret],
+    ] as const) {
+      let caught: unknown;
+      try {
+        cloneCredential(closedCred);
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(LlmClientError);
+      const llmErr = caught as LlmClientError;
+      expect(llmErr.kind).toBe("configuration");
+      expect(llmErr.message).not.toContain(secret);
+    }
+  });
+
+  it("refuses already-closed ProviderCredential across all provider kinds without leaking secrets", () => {
+    const cases: Array<{ profile: ProviderProfile; cred: ProviderCredential; secret: string }> = [
+      {
+        profile: ProviderProfile.create({
+          id: "closed-openai",
+          kind: "openai",
+          credential_ref: "k",
+        }),
+        cred: ProviderCredential.apiKey("sk-closed-openai-secret-111"),
+        secret: "sk-closed-openai-secret-111",
+      },
+      {
+        profile: ProviderProfile.create({
+          id: "closed-compat",
+          kind: "openai_compatible",
+          credential_ref: "k",
+          base_url: "https://example.com",
+        }),
+        cred: ProviderCredential.apiKey("sk-closed-compat-secret-222"),
+        secret: "sk-closed-compat-secret-222",
+      },
+      {
+        profile: ProviderProfile.create({
+          id: "closed-or",
+          kind: "openrouter",
+          credential_ref: "k",
+        }),
+        cred: ProviderCredential.apiKey("sk-closed-or-secret-333"),
+        secret: "sk-closed-or-secret-333",
+      },
+      {
+        profile: ProviderProfile.create({
+          id: "closed-gem-key",
+          kind: "gemini",
+          credential_ref: "k",
+        }),
+        cred: ProviderCredential.apiKey("AIza-closed-gem-secret-444"),
+        secret: "AIza-closed-gem-secret-444",
+      },
+      {
+        profile: ProviderProfile.create({
+          id: "closed-gem-adc",
+          kind: "gemini",
+          credential_ref: "k",
+        }),
+        cred: ProviderCredential.gcpAdc("proj-1", "us-central1", "ya29.closed-adc-555"),
+        secret: "ya29.closed-adc-555",
+      },
+      {
+        profile: ProviderProfile.create({
+          id: "closed-anth-key",
+          kind: "anthropic",
+          credential_ref: "k",
+        }),
+        cred: ProviderCredential.apiKey("sk-ant-closed-secret-666"),
+        secret: "sk-ant-closed-secret-666",
+      },
+      {
+        profile: ProviderProfile.create({
+          id: "closed-anth-oauth",
+          kind: "anthropic",
+          credential_ref: "k",
+        }),
+        cred: ProviderCredential.oauthBearer("oauth-ant-closed-secret-777"),
+        secret: "oauth-ant-closed-secret-777",
+      },
+    ];
+
+    for (const c of cases) {
+      c.cred.close();
+      let caught: unknown;
+      try {
+        using _p = createProvider(c.profile, c.cred);
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(LlmClientError);
+      const llmErr = caught as LlmClientError;
+      expect(llmErr.kind).toBe("configuration");
+      expect(llmErr.message).toContain("closed");
+      expect(llmErr.message).not.toContain(c.secret);
+    }
+  });
+
+  it("owns secret bytes independently of caller credential close, and fails closed after provider.close() or using disposal", async () => {
+    let requestCount = 0;
+    let lastHeaders: Record<string, string | string[] | undefined> = {};
+
+    await withMockServer(
+      (req, res) => {
+        requestCount += 1;
+        lastHeaders = req.headers;
+        const isStream = req.headers["accept"] === "text/event-stream";
+
+        if (req.url === "/v1/responses") {
+          if (isStream) {
+            res.writeHead(200, { "content-type": "text/event-stream" });
+            res.write(
+              'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"ok-oa"}\n\n',
+            );
+            res.write(
+              'event: response.completed\ndata: {"type":"response.completed","response":{"model":"gpt-6","status":"completed","usage":{"input_tokens":1,"output_tokens":1}}}\n\n',
+            );
+            res.end();
+          } else {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(
+              JSON.stringify({
+                model: "gpt-6",
+                status: "completed",
+                output: [
+                  {
+                    type: "message",
+                    role: "assistant",
+                    content: [{ type: "output_text", text: "ok-oa" }],
+                  },
+                ],
+                usage: { input_tokens: 1, output_tokens: 1 },
+              }),
+            );
+          }
+          return;
+        }
+
+        if (req.url.includes("chat/completions")) {
+          if (isStream) {
+            res.writeHead(200, { "content-type": "text/event-stream" });
+            res.write(
+              'data: {"model":"m","choices":[{"index":0,"delta":{"content":"ok-chat"}}]}\n\n',
+            );
+            res.write(
+              'data: {"model":"m","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}\n\n',
+            );
+            res.write("data: [DONE]\n\n");
+            res.end();
+          } else {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(
+              JSON.stringify({
+                model: "m",
+                choices: [
+                  {
+                    index: 0,
+                    message: { role: "assistant", content: "ok-chat" },
+                    finish_reason: "stop",
+                  },
+                ],
+                usage: { prompt_tokens: 1, completion_tokens: 1 },
+              }),
+            );
+          }
+          return;
+        }
+
+        if (req.url.includes(":generateContent") || req.url.includes(":streamGenerateContent")) {
+          if (isStream) {
+            res.writeHead(200, { "content-type": "text/event-stream" });
+            res.write(
+              'data: {"modelVersion":"gemini-3","candidates":[{"content":{"role":"model","parts":[{"text":"ok-gem"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":1}}\n\n',
+            );
+            res.end();
+          } else {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(
+              JSON.stringify({
+                modelVersion: "gemini-3",
+                candidates: [
+                  {
+                    content: { role: "model", parts: [{ text: "ok-gem" }] },
+                    finishReason: "STOP",
+                  },
+                ],
+                usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 },
+              }),
+            );
+          }
+          return;
+        }
+
+        if (req.url === "/v1/messages") {
+          if (isStream) {
+            res.writeHead(200, { "content-type": "text/event-stream" });
+            res.write(
+              'event: message_start\ndata: {"type":"message_start","message":{"model":"claude-4","usage":{"input_tokens":1,"output_tokens":0}}}\n\n',
+            );
+            res.write(
+              'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n',
+            );
+            res.write(
+              'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok-ant"}}\n\n',
+            );
+            res.write('event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n');
+            res.write(
+              'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}\n\n',
+            );
+            res.end();
+          } else {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(
+              JSON.stringify({
+                model: "claude-4",
+                content: [{ type: "text", text: "ok-ant" }],
+                stop_reason: "end_turn",
+                usage: { input_tokens: 1, output_tokens: 1 },
+              }),
+            );
+          }
+          return;
+        }
+
+        res.writeHead(404);
+        res.end();
+      },
+      async (baseUrl) => {
+        const scenarios: Array<{
+          label: string;
+          profile: ProviderProfile;
+          makeCred: () => ProviderCredential | null;
+          secret: string | null;
+          expectedHeader: [string, string] | null;
+          expectedText: string;
+        }> = [
+          {
+            label: "openai",
+            profile: ProviderProfile.create({
+              id: "own-openai",
+              kind: "openai",
+              credential_ref: "k",
+              base_url: baseUrl,
+            }),
+            makeCred: () => ProviderCredential.apiKey("sk-own-openai-canary-1"),
+            secret: "sk-own-openai-canary-1",
+            expectedHeader: ["authorization", "Bearer sk-own-openai-canary-1"],
+            expectedText: "ok-oa",
+          },
+          {
+            label: "openai_compatible_key",
+            profile: ProviderProfile.create({
+              id: "own-compat",
+              kind: "openai_compatible",
+              credential_ref: "k",
+              base_url: baseUrl,
+            }),
+            makeCred: () => ProviderCredential.apiKey("sk-own-compat-canary-2"),
+            secret: "sk-own-compat-canary-2",
+            expectedHeader: ["authorization", "Bearer sk-own-compat-canary-2"],
+            expectedText: "ok-chat",
+          },
+          {
+            label: "openai_compatible_keyless",
+            profile: ProviderProfile.create({
+              id: "own-compat-keyless",
+              kind: "openai_compatible",
+              base_url: baseUrl,
+            }),
+            makeCred: () => null,
+            secret: null,
+            expectedHeader: null,
+            expectedText: "ok-chat",
+          },
+          {
+            label: "openrouter",
+            profile: ProviderProfile.create({
+              id: "own-or",
+              kind: "openrouter",
+              credential_ref: "k",
+              base_url: baseUrl,
+            }),
+            makeCred: () => ProviderCredential.apiKey("sk-own-or-canary-3"),
+            secret: "sk-own-or-canary-3",
+            expectedHeader: ["authorization", "Bearer sk-own-or-canary-3"],
+            expectedText: "ok-chat",
+          },
+          {
+            label: "gemini_api_key",
+            profile: ProviderProfile.create({
+              id: "own-gem",
+              kind: "gemini",
+              credential_ref: "k",
+              base_url: baseUrl,
+            }),
+            makeCred: () => ProviderCredential.apiKey("AIza-own-gem-canary-4"),
+            secret: "AIza-own-gem-canary-4",
+            expectedHeader: ["x-goog-api-key", "AIza-own-gem-canary-4"],
+            expectedText: "ok-gem",
+          },
+          {
+            label: "gemini_gcp_adc",
+            profile: ProviderProfile.create({
+              id: "own-vertex",
+              kind: "gemini",
+              credential_ref: "k",
+              base_url: baseUrl,
+            }),
+            makeCred: () => ProviderCredential.gcpAdc("proj-own", "us-central1", "ya29.own-adc-5"),
+            secret: "ya29.own-adc-5",
+            expectedHeader: ["authorization", "Bearer ya29.own-adc-5"],
+            expectedText: "ok-gem",
+          },
+          {
+            label: "anthropic_api_key",
+            profile: ProviderProfile.create({
+              id: "own-anth",
+              kind: "anthropic",
+              credential_ref: "k",
+              base_url: baseUrl,
+            }),
+            makeCred: () => ProviderCredential.apiKey("sk-ant-own-canary-6"),
+            secret: "sk-ant-own-canary-6",
+            expectedHeader: ["x-api-key", "sk-ant-own-canary-6"],
+            expectedText: "ok-ant",
+          },
+          {
+            label: "anthropic_oauth",
+            profile: ProviderProfile.create({
+              id: "own-anth-oauth",
+              kind: "anthropic",
+              credential_ref: "k",
+              base_url: baseUrl,
+            }),
+            makeCred: () => ProviderCredential.oauthBearer("oauth-ant-own-canary-7"),
+            secret: "oauth-ant-own-canary-7",
+            expectedHeader: ["authorization", "Bearer oauth-ant-own-canary-7"],
+            expectedText: "ok-ant",
+          },
+        ];
+
+        const req = createRequest({
+          model: "test-model",
+          max_tokens: 32,
+          messages: [userMessage("ping")],
+        });
+
+        for (const sc of scenarios) {
+          // 1. Caller closes credential immediately after createProvider; provider still works.
+          let providerRef!: LlmProvider;
+          {
+            const callerCred = sc.makeCred();
+            using provider = createProvider(sc.profile, callerCred);
+            providerRef = provider;
+            callerCred?.close();
+            if (callerCred !== null) {
+              expect(callerCred.isClosed, sc.label).toBe(true);
+            }
+
+            const unary = await provider.dispatch(req);
+            expect(unary.content, `${sc.label} unary`).toEqual([
+              { kind: "text", text: sc.expectedText },
+            ]);
+            if (sc.expectedHeader !== null) {
+              expect(lastHeaders[sc.expectedHeader[0]], `${sc.label} unary header`).toBe(
+                sc.expectedHeader[1],
+              );
+            }
+
+            const stream = await provider.dispatchStream(req);
+            const agg = new StreamAggregator();
+            for await (const ch of stream) {
+              agg.push(ch);
+            }
+            const streamed = agg.finalize();
+            expect(streamed.content, `${sc.label} stream`).toEqual([
+              { kind: "text", text: sc.expectedText },
+            ]);
+            if (sc.expectedHeader !== null) {
+              expect(lastHeaders[sc.expectedHeader[0]], `${sc.label} stream header`).toBe(
+                sc.expectedHeader[1],
+              );
+            }
+
+            expect(await provider.listModels(), `${sc.label} listModels`).toEqual([]);
+          }
+
+          // 2. Exited `using` block -> provider disposed; close() is idempotent.
+          expect(() => providerRef.close()).not.toThrow();
+          expect(() => providerRef.close()).not.toThrow();
+
+          // 3. Subsequent dispatch / dispatchStream / listModels fail closed with 0 network calls.
+          const countBefore = requestCount;
+          for (const op of [
+            () => providerRef.dispatch(req),
+            () => providerRef.dispatchStream(req),
+            () => providerRef.listModels(),
+          ]) {
+            let caught: unknown;
+            try {
+              await op();
+            } catch (err) {
+              caught = err;
+            }
+            expect(caught, `${sc.label} closed op`).toBeInstanceOf(LlmClientError);
+            const llmErr = caught as LlmClientError;
+            expect(llmErr.kind, `${sc.label} closed kind`).toBe("configuration");
+            if (sc.secret !== null) {
+              expect(llmErr.message, `${sc.label} no secret leak`).not.toContain(sc.secret);
+            }
+          }
+          expect(requestCount, `${sc.label} zero network calls after close`).toBe(countBefore);
+
+          // 4. Pre-aborted AbortSignal still yields cancelled before closed check.
+          const ac = new AbortController();
+          ac.abort();
+          await expect(providerRef.dispatch(req, ac.signal)).rejects.toSatisfy(
+            (e: unknown) => e instanceof LlmClientError && e.kind === "cancelled",
+          );
+          await expect(providerRef.dispatchStream(req, ac.signal)).rejects.toSatisfy(
+            (e: unknown) => e instanceof LlmClientError && e.kind === "cancelled",
+          );
+          await expect(providerRef.listModels(ac.signal)).rejects.toSatisfy(
+            (e: unknown) => e instanceof LlmClientError && e.kind === "cancelled",
+          );
+        }
+      },
+    );
+  });
+
+  it("RecordingProvider.close() closes its inner provider and ReplayProvider.close() fails closed", async () => {
+    let requestCount = 0;
+    await withMockServer(
+      (_req, res) => {
+        requestCount += 1;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            model: "m",
+            choices: [
+              { index: 0, message: { role: "assistant", content: "recorded" }, finish_reason: "stop" },
+            ],
+            usage: { prompt_tokens: 2, completion_tokens: 1 },
+          }),
+        );
+      },
+      async (baseUrl) => {
+        const profile = ProviderProfile.create({
+          id: "rec-close",
+          kind: "openai_compatible",
+          credential_ref: "k",
+          base_url: baseUrl,
+        });
+        const req = createRequest({
+          model: "m",
+          max_tokens: 16,
+          messages: [userMessage("hi")],
+        });
+
+        using cred = ProviderCredential.apiKey("sk-rec-close-canary");
+        const inner = createProvider(profile, cred);
+        let cassette;
+        {
+          using recorder = new RecordingProvider(inner);
+          const resp = await recorder.dispatch(req);
+          expect(resp.content).toEqual([{ kind: "text", text: "recorded" }]);
+          cassette = recorder.toCassette("close-test");
+        }
+
+        // Disposing RecordingProvider must have closed inner provider (0 new network calls).
+        const countAfterClose = requestCount;
+        await expect(inner.dispatch(req)).rejects.toSatisfy(
+          (e: unknown) => e instanceof LlmClientError && e.kind === "configuration",
+        );
+        await expect(inner.dispatchStream(req)).rejects.toSatisfy(
+          (e: unknown) => e instanceof LlmClientError && e.kind === "configuration",
+        );
+        await expect(inner.listModels()).rejects.toSatisfy(
+          (e: unknown) => e instanceof LlmClientError && e.kind === "configuration",
+        );
+        expect(requestCount).toBe(countAfterClose);
+
+        // ReplayProvider.close() is idempotent and fails closed on subsequent ops.
+        const replayer = ReplayProvider.fromCassette("openai_compatible", cassette);
+        replayer.close();
+        expect(() => replayer.close()).not.toThrow();
+        await expect(replayer.dispatch(req)).rejects.toSatisfy(
+          (e: unknown) => e instanceof LlmClientError && e.kind === "configuration",
+        );
+        await expect(replayer.dispatchStream(req)).rejects.toSatisfy(
+          (e: unknown) => e instanceof LlmClientError && e.kind === "configuration",
+        );
+        await expect(replayer.listModels()).rejects.toSatisfy(
+          (e: unknown) => e instanceof LlmClientError && e.kind === "configuration",
+        );
+        const ac = new AbortController();
+        ac.abort();
+        await expect(replayer.dispatch(req, ac.signal)).rejects.toSatisfy(
+          (e: unknown) => e instanceof LlmClientError && e.kind === "cancelled",
+        );
+      },
+    );
   });
 });
