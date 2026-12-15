@@ -237,8 +237,9 @@ class ChunkStream(AsyncIterator[StreamingChunk]):
 def _transport_error_text(exc: httpx.HTTPError) -> str:
     """Message for a transport failure.
 
-    h11 puts a rejected header value (which can be the API key) into its exception text, and httpx re-raises it
-    as `LocalProtocolError`, so that class gets a fixed message. Other transport messages carry no request data.
+    h11 puts a rejected header value (which can be the API key) into its exception text, and httpx
+    re-raises it as `LocalProtocolError`, so that class gets a fixed message. Other transport
+    messages carry no request data.
     """
     if isinstance(exc, httpx.LocalProtocolError):
         return "invalid HTTP request (local protocol error)"
