@@ -1,4 +1,6 @@
-use crate::adapters::{encode_path_segment, parse_openai_error};
+use crate::adapters::{
+    encode_path_segment, encode_query_value, parse_openai_error, parse_openai_models_list,
+};
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::egress::{HttpEgress, classify_generic_status, sensitive_header_value};
 use crate::error::LlmProviderError;
@@ -170,15 +172,42 @@ impl OpenAiChatProvider {
         }
     }
 
-    fn apply_headers(
+    fn models_url(&self) -> Result<String, LlmProviderError> {
+        match self.dialect {
+            ChatDialect::Azure => {
+                let base = self
+                    .profile
+                    .base_url()
+                    .ok_or_else(|| LlmProviderError::configuration("missing Azure base_url"))?;
+                let api_version = self
+                    .profile
+                    .api_version()
+                    .ok_or_else(|| LlmProviderError::configuration("missing Azure api_version"))?;
+                let encoded_version = encode_query_value(api_version);
+                Ok(format!(
+                    "{base}/openai/models?api-version={encoded_version}"
+                ))
+            }
+            ChatDialect::GenericCompat => {
+                let base = self.profile.base_url().ok_or_else(|| {
+                    LlmProviderError::configuration("missing openai_compatible base_url")
+                })?;
+                Ok(format!("{base}/v1/models"))
+            }
+            ChatDialect::OpenRouter => {
+                let base = self
+                    .profile
+                    .base_url()
+                    .unwrap_or(OPENROUTER_DEFAULT_BASE_URL);
+                Ok(format!("{base}/models"))
+            }
+        }
+    }
+
+    fn apply_auth_and_vendor_headers(
         &self,
         mut req: reqwest::RequestBuilder,
-        stream: bool,
     ) -> Result<reqwest::RequestBuilder, LlmProviderError> {
-        req = req.header("content-type", "application/json");
-        if stream {
-            req = req.header("accept", "text/event-stream");
-        }
         if let Some(ref cred) = self.credential {
             let label = match self.dialect {
                 ChatDialect::OpenRouter => "openrouter",
@@ -197,6 +226,18 @@ impl OpenAiChatProvider {
             }
         }
         Ok(req)
+    }
+
+    fn apply_headers(
+        &self,
+        mut req: reqwest::RequestBuilder,
+        stream: bool,
+    ) -> Result<reqwest::RequestBuilder, LlmProviderError> {
+        req = req.header("content-type", "application/json");
+        if stream {
+            req = req.header("accept", "text/event-stream");
+        }
+        self.apply_auth_and_vendor_headers(req)
     }
 
     fn classify_error(
@@ -318,7 +359,18 @@ impl LlmProvider for OpenAiChatProvider {
         if cancel.is_cancelled() {
             return Err(LlmProviderError::Cancelled);
         }
-        Ok(Vec::new())
+        let url = self.models_url()?;
+        let (status, headers, raw_body) = self
+            .egress
+            .send_unary_with_retry(cancel, |client| {
+                self.apply_auth_and_vendor_headers(client.get(&url))
+            })
+            .await?;
+
+        if !(200..300).contains(&status) {
+            return Err(self.classify_error(status, &headers, &raw_body, ""));
+        }
+        parse_openai_models_list(self, &raw_body, self.dialect == ChatDialect::OpenRouter)
     }
 }
 

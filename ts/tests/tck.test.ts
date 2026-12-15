@@ -12,19 +12,31 @@ import {
   ALL_REASONING_EFFORTS,
   ALL_ROLES,
   ALL_UPSTREAM_TIMEOUT_PHASES,
+  anthropic,
   assertNever,
+  azureOpenai,
   captureSafeHeaders,
   coerceViaToolUse,
+  collectStream,
   createProvider,
+  createRequest,
   exponentialBackoff,
   extractCoercedResponse,
+  gemini,
+  geminiVertex,
   isStrictConformant,
   jcsCanonicalize,
   LlmClientError,
+  MAX_MODEL_LIST_PAGES,
   MAX_SSE_LINE_BYTES,
   ModelRoutingError,
+  openai,
+  openaiCompatible,
+  openrouter,
+  parseContentBlock,
   parseLlmRequest,
   parseLlmResponse,
+  parseMessage,
   parseModelSpec,
   parseProviderCapability,
   parseRetryAfter,
@@ -38,24 +50,37 @@ import {
   requestDigest,
   requestToJson,
   resolveModelRoute,
+  responseParseJson,
+  responseText,
+  responseThinking,
+  responseToolUses,
   SchemaDialectError,
   SseParser,
   SseParserError,
   StreamAggregator,
   StreamAggregatorError,
+  toAssistantMessage,
   ToolCoercionError,
+  toolErrorMessage,
+  toolResultBlock,
+  toolResultMessage,
+  toolResultsMessage,
+  userMessage,
   validateDialect,
+  type ChunkStream,
   type ClientOptions,
   type ContentBlock,
   type FinishReason,
   type JsonValue,
   type LlmProviderError,
   type LlmResponse,
+  type ModelInfo,
   type ModelSpec,
   type ProviderCapability,
   type ProviderKind,
   type ResponseFormat,
   type SafetyCategory,
+  type StreamingChunk,
   type ToolChoice,
 } from "../src/index.js";
 
@@ -603,6 +628,144 @@ function runCassetteVectors(passed: string[], failed: string[]): void {
   }
 }
 
+function runResponseHelperVectors(passed: string[], failed: string[]): void {
+  const doc = loadJson(join(REPO_ROOT, "tck/vectors/response-helpers.json")) as {
+    cases: Array<{
+      id: string;
+      response: unknown;
+      expected: {
+        text?: string;
+        thinking?: string;
+        tool_uses?: unknown[];
+        assistant_message?: unknown;
+        parse_json?: {
+          outcome: string;
+          value?: unknown;
+          error_kind?: string;
+        };
+      };
+    }>;
+  };
+
+  for (const c of doc.cases) {
+    const resp = parseLlmResponse(c.response);
+    let ok = true;
+
+    if (c.expected.text !== undefined && responseText(resp) !== c.expected.text) {
+      console.error(c.id, "text mismatch:", responseText(resp), c.expected.text);
+      ok = false;
+    }
+    if (c.expected.thinking !== undefined && responseThinking(resp) !== c.expected.thinking) {
+      console.error(c.id, "thinking mismatch:", responseThinking(resp), c.expected.thinking);
+      ok = false;
+    }
+    if (c.expected.tool_uses !== undefined) {
+      const expTools = c.expected.tool_uses.map(parseContentBlock);
+      const gotTools = responseToolUses(resp);
+      if (!deepEqual(gotTools, expTools)) {
+        console.error(c.id, "tool_uses mismatch:", gotTools, expTools);
+        ok = false;
+      }
+    }
+    if (c.expected.assistant_message !== undefined) {
+      const expMsg = parseMessage(c.expected.assistant_message);
+      const gotMsg = toAssistantMessage(resp);
+      if (!deepEqual(gotMsg, expMsg)) {
+        console.error(c.id, "assistant_message mismatch:", gotMsg, expMsg);
+        ok = false;
+      }
+    }
+    if (c.expected.parse_json !== undefined) {
+      const pj = c.expected.parse_json;
+      if (pj.outcome === "ok") {
+        try {
+          const parsed = responseParseJson(resp);
+          if (!deepEqual(parsed, pj.value)) {
+            console.error(c.id, "parse_json value mismatch:", parsed, pj.value);
+            ok = false;
+          }
+        } catch (err) {
+          console.error(c.id, "parse_json unexpected error:", err);
+          ok = false;
+        }
+      } else if (pj.outcome === "error") {
+        try {
+          const parsed = responseParseJson(resp);
+          console.error(c.id, "parse_json expected error, got:", parsed);
+          ok = false;
+        } catch (err) {
+          if (!(err instanceof LlmClientError) || err.kind !== pj.error_kind) {
+            console.error(c.id, "parse_json error mismatch:", err, pj.error_kind);
+            ok = false;
+          }
+        }
+      } else {
+        ok = false;
+      }
+    }
+
+    if (ok) {
+      passed.push(c.id);
+    } else {
+      failed.push(c.id);
+    }
+  }
+}
+
+function runMessageHelperVectors(passed: string[], failed: string[]): void {
+  const doc = loadJson(join(REPO_ROOT, "tck/vectors/message-helpers.json")) as {
+    cases: Array<{
+      id: string;
+      op: string;
+      tool_use_id?: string;
+      output?: string;
+      blocks?: unknown[];
+      expected: {
+        outcome: string;
+        message?: unknown;
+      };
+    }>;
+  };
+
+  for (const c of doc.cases) {
+    let ok = false;
+    try {
+      let msg;
+      if (c.op === "tool_result") {
+        msg = toolResultMessage(c.tool_use_id!, c.output!);
+      } else if (c.op === "tool_error") {
+        msg = toolErrorMessage(c.tool_use_id!, c.output!);
+      } else if (c.op === "tool_results") {
+        const blocks = (c.blocks ?? []).map(parseContentBlock) as Extract<
+          ContentBlock,
+          { kind: "tool_result" }
+        >[];
+        msg = toolResultsMessage(blocks);
+      } else {
+        throw new Error(`unknown message-helper op '${c.op}'`);
+      }
+      if (c.expected.outcome === "ok") {
+        const expMsg = parseMessage(c.expected.message);
+        ok = deepEqual(msg, expMsg);
+        if (!ok) {
+          console.error(c.id, "message mismatch:", msg, expMsg);
+        }
+      }
+    } catch (err) {
+      if (c.expected.outcome === "error") {
+        ok = err instanceof LlmClientError;
+      } else {
+        console.error(c.id, "unexpected error:", err);
+      }
+    }
+    if (ok) {
+      passed.push(c.id);
+    } else {
+      failed.push(c.id);
+    }
+  }
+}
+
 async function executeWireScenario(
   serverUrl: string,
   sc: Record<string, unknown>,
@@ -680,7 +843,7 @@ async function executeWireScenario(
   }
 
   const provider = createProvider(profile, credential, opts);
-  const request = parseLlmRequest(sc["request"]);
+  const mode = String(sc["mode"]);
 
   const ac = new AbortController();
   let cancelTimer: ReturnType<typeof setTimeout> | undefined;
@@ -692,36 +855,23 @@ async function executeWireScenario(
     }
   }
 
-  const mode = String(sc["mode"]);
   let chunkCount = 0;
   let response: LlmResponse | undefined;
+  let models: readonly ModelInfo[] | undefined;
   let caughtErr: LlmClientError | undefined;
 
   try {
-    if (mode === "unary") {
+    if (mode === "list_models") {
+      models = await provider.listModels(ac.signal);
+    } else if (mode === "unary") {
+      const request = parseLlmRequest(sc["request"]);
       response = await provider.dispatch(request, ac.signal);
     } else if (mode === "stream") {
+      const request = parseLlmRequest(sc["request"]);
       const stream = await provider.dispatchStream(request, ac.signal);
-      const agg = new StreamAggregator();
-      for await (const chunk of stream) {
+      response = await collectStream(stream, () => {
         chunkCount += 1;
-        try {
-          agg.push(chunk);
-        } catch (err) {
-          if (err instanceof StreamAggregatorError) {
-            throw err.toLlmClientError();
-          }
-          throw err;
-        }
-      }
-      try {
-        response = agg.finalize();
-      } catch (err) {
-        if (err instanceof StreamAggregatorError) {
-          throw err.toLlmClientError();
-        }
-        throw err;
-      }
+      });
     } else {
       throw new Error(`unknown mode ${mode}`);
     }
@@ -743,20 +893,76 @@ async function executeWireScenario(
   const outcome = String(exp["outcome"]);
   if (outcome === "ok") {
     if (caughtErr !== undefined) {
-      throw new Error(`expected ok, got error: ${caughtErr.message} (${JSON.stringify(caughtErr.error)})`);
-    }
-    const expResp = parseLlmResponse(exp["response"]);
-    if (!deepEqual(response, expResp)) {
       throw new Error(
-        `response mismatch\ngot: ${JSON.stringify(response, null, 2)}\nexp: ${JSON.stringify(expResp, null, 2)}`,
+        `expected ok, got error: ${caughtErr.message} (${JSON.stringify(caughtErr.error)})`,
       );
     }
-    if (typeof exp["min_chunks"] === "number" && chunkCount < exp["min_chunks"]) {
-      throw new Error(`expected at least ${exp["min_chunks"]} stream chunks, got ${chunkCount}`);
+    if (mode === "list_models") {
+      const expModels = exp["models"];
+      if (!Array.isArray(expModels)) {
+        throw new Error("expected.models must be an array");
+      }
+      if (models === undefined || models.length !== expModels.length) {
+        throw new Error(
+          `model count mismatch: got ${String(models?.length)}, exp ${expModels.length}`,
+        );
+      }
+      for (let i = 0; i < models.length; i++) {
+        const actual = models[i]!;
+        const expected = expModels[i] as Record<string, unknown>;
+        if (actual.id !== expected["id"]) {
+          throw new Error(
+            `models[${i}].id mismatch: got '${actual.id}', exp '${String(expected["id"])}'`,
+          );
+        }
+        const expDn =
+          typeof expected["display_name"] === "string" ? expected["display_name"] : undefined;
+        if (actual.display_name !== expDn) {
+          throw new Error(
+            `models[${i}].display_name mismatch: got ${String(actual.display_name)}, exp ${String(expDn)}`,
+          );
+        }
+        const expCw =
+          typeof expected["context_window"] === "number" ? expected["context_window"] : undefined;
+        if (actual.context_window !== expCw) {
+          throw new Error(
+            `models[${i}].context_window mismatch: got ${String(actual.context_window)}, exp ${String(expCw)}`,
+          );
+        }
+        const expMo =
+          typeof expected["max_output"] === "number" ? expected["max_output"] : undefined;
+        if (actual.max_output !== expMo) {
+          throw new Error(
+            `models[${i}].max_output mismatch: got ${String(actual.max_output)}, exp ${String(expMo)}`,
+          );
+        }
+        const expectedCaps = Array.isArray(expected["capabilities"])
+          ? new Set((expected["capabilities"] as unknown[]).map(parseProviderCapability))
+          : provider.capabilitiesFor(actual.id);
+        const gotCaps = [...actual.capabilities].sort();
+        const wantCaps = [...expectedCaps].sort();
+        if (!deepEqual(gotCaps, wantCaps)) {
+          throw new Error(
+            `models[${i}].capabilities mismatch: got ${JSON.stringify(gotCaps)}, exp ${JSON.stringify(wantCaps)}`,
+          );
+        }
+      }
+    } else {
+      const expResp = parseLlmResponse(exp["response"]);
+      if (!deepEqual(response, expResp)) {
+        throw new Error(
+          `response mismatch\ngot: ${JSON.stringify(response, null, 2)}\nexp: ${JSON.stringify(expResp, null, 2)}`,
+        );
+      }
+      if (typeof exp["min_chunks"] === "number" && chunkCount < exp["min_chunks"]) {
+        throw new Error(`expected at least ${exp["min_chunks"]} stream chunks, got ${chunkCount}`);
+      }
     }
   } else if (outcome === "error") {
     if (caughtErr === undefined) {
-      throw new Error(`expected error, got ok response: ${JSON.stringify(response)}`);
+      throw new Error(
+        `expected error, got ok result: ${JSON.stringify(mode === "list_models" ? models : response)}`,
+      );
     }
     const expErr = exp["error"] as Record<string, unknown>;
     const expKind = String(expErr["kind"]);
@@ -799,10 +1005,14 @@ async function executeWireScenario(
           );
         }
         break;
+      case "status":
+        if (typeof expErr["status"] === "number" && e.status !== expErr["status"]) {
+          throw new Error(`status mismatch: got ${e.status}, exp ${expErr["status"]}`);
+        }
+        break;
       case "cancelled":
       case "configuration":
       case "filtered":
-      case "status":
       case "parse":
       case "http":
       case "internal":
@@ -871,6 +1081,8 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
       runSchemaVectors(passed, failed);
       runRetryVectors(passed, failed);
       runCassetteVectors(passed, failed);
+      runResponseHelperVectors(passed, failed);
+      runMessageHelperVectors(passed, failed);
       await runWireSuites(server.baseUrl, passed, failed);
     } finally {
       await server.stop();
@@ -950,8 +1162,234 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
       await expect(replayer.dispatch(req, ac.signal)).rejects.toSatisfy(
         (err: unknown) => err instanceof LlmClientError && err.kind === "cancelled",
       );
+
+      // ReplayProvider.listModels fails closed with configuration (and cancellation wins).
+      await expect(replayer.listModels()).rejects.toSatisfy(
+        (err: unknown) => err instanceof LlmClientError && err.kind === "configuration",
+      );
+      await expect(replayer.listModels(ac.signal)).rejects.toSatisfy(
+        (err: unknown) => err instanceof LlmClientError && err.kind === "cancelled",
+      );
     } finally {
       await server.stop();
+    }
+  });
+
+  it("constructs all 7 direct vendor factories, fails closed on invalid input, and wipes secrets on close", async () => {
+    expect(MAX_MODEL_LIST_PAGES).toBe(20);
+
+    {
+      using p1 = openai("sk-ok");
+      expect(p1.kind()).toBe("openai");
+      expect(p1.authMode()).toBe("api_key");
+
+      using p2 = gemini("gem-ok");
+      expect(p2.kind()).toBe("gemini");
+      expect(p2.authMode()).toBe("api_key");
+
+      using p3 = geminiVertex("demo-proj", "europe-west4", "ya29.tok");
+      expect(p3.kind()).toBe("gemini");
+      expect(p3.authMode()).toBe("gcp_adc");
+
+      using p4 = anthropic("sk-ant");
+      expect(p4.kind()).toBe("anthropic");
+      expect(p4.authMode()).toBe("api_key");
+
+      using p5 = openrouter("sk-or", { openrouterTitle: "Test App" });
+      expect(p5.kind()).toBe("openrouter");
+      expect(p5.authMode()).toBe("api_key");
+
+      using p6 = openaiCompatible("http://127.0.0.1:11434");
+      expect(p6.kind()).toBe("openai_compatible");
+      expect(p6.authMode()).toBe("unspecified");
+
+      using p6Key = openaiCompatible("https://compat.example.com", "sk-compat");
+      expect(p6Key.kind()).toBe("openai_compatible");
+      expect(p6Key.authMode()).toBe("api_key");
+
+      using p7 = azureOpenai(
+        "https://example.openai.azure.com",
+        "gpt-6-luna",
+        "2024-10-21",
+        "az-key",
+      );
+      expect(p7.kind()).toBe("openai_compatible");
+      expect(p7.authMode()).toBe("api_key");
+    }
+
+    // Fail-closed validation checks
+    const expectConfigErr = (fn: () => unknown): void => {
+      try {
+        fn();
+        expect.unreachable("expected LlmClientError.configuration");
+      } catch (err) {
+        expect(err).toBeInstanceOf(LlmClientError);
+        expect((err as LlmClientError).kind).toBe("configuration");
+      }
+    };
+
+    expectConfigErr(() => openai("sk-non-ascii-\u00e9"));
+    expectConfigErr(() => openai("sk-ok", { base_url: "http://remote.example.com" }));
+    expectConfigErr(() =>
+      openai("sk-ok", { bogus: 123 } as unknown as ClientOptions & { base_url?: string }),
+    );
+    expectConfigErr(() => geminiVertex("demo-proj", "europe-west4", ""));
+    expectConfigErr(() => geminiVertex("demo-proj", "europe-west4", "   "));
+    expectConfigErr(() => openaiCompatible("http://remote.example.com", "sk-k"));
+    expectConfigErr(() => openaiCompatible("https://remote.example.com"));
+    expectConfigErr(() => openaiCompatible("http://127.0.0.1:11434", ""));
+    expectConfigErr(() =>
+      azureOpenai("https://example.openai.azure.com", "..", "2024-10-21", "az-key"),
+    );
+
+    // Closing a factory-constructed provider wipes secret bytes and fails closed on subsequent calls.
+    const provider = openai("sk-wipe-canary-secret");
+    provider.close();
+    const req = createRequest({
+      model: "gpt-6-luna",
+      max_tokens: 32,
+      messages: [userMessage("hi")],
+    });
+    for (const op of [
+      () => provider.dispatch(req),
+      () => provider.dispatchStream(req),
+      () => provider.listModels(),
+    ]) {
+      try {
+        await op();
+        expect.unreachable("expected closed provider to reject");
+      } catch (err) {
+        expect(err).toBeInstanceOf(LlmClientError);
+        expect((err as LlmClientError).kind).toBe("configuration");
+        expect((err as LlmClientError).message).not.toContain("sk-wipe-canary-secret");
+      }
+    }
+  });
+
+  it("collectStream pushes before onChunk and closes iterator on aggregator, callback, and stream errors", async () => {
+    function makeTrackedStream(
+      steps: Array<() => StreamingChunk>,
+    ): { stream: ChunkStream; isClosed: () => boolean } {
+      let closed = false;
+      let idx = 0;
+      const stream: ChunkStream = {
+        [Symbol.asyncIterator](): AsyncIterator<StreamingChunk> {
+          return {
+            async next(): Promise<IteratorResult<StreamingChunk>> {
+              if (idx >= steps.length) {
+                return { value: undefined, done: true };
+              }
+              const step = steps[idx++]!;
+              return { value: step(), done: false };
+            },
+            async return(): Promise<IteratorResult<StreamingChunk>> {
+              closed = true;
+              return { value: undefined, done: true };
+            },
+          };
+        },
+      };
+      return { stream, isClosed: () => closed };
+    }
+
+    // 1. Invalid chunk fails push() BEFORE onChunk runs, and iterator is closed.
+    const s1 = makeTrackedStream([
+      () => ({ kind: "text_delta", text: "ok" }),
+      () => ({ kind: "tool_use_stop" }), // invalid: no matching start
+    ]);
+    const seen1: StreamingChunk[] = [];
+    await expect(
+      collectStream(s1.stream, (ch) => {
+        seen1.push(ch);
+      }),
+    ).rejects.toSatisfy((err: unknown) => err instanceof LlmClientError && err.kind === "parse");
+    expect(seen1).toEqual([{ kind: "text_delta", text: "ok" }]);
+    expect(s1.isClosed()).toBe(true);
+
+    // 2. Callback throwing still closes the iterator and propagates the callback error.
+    const s2 = makeTrackedStream([
+      () => ({ kind: "text_delta", text: "first" }),
+      () => ({ kind: "text_delta", text: "second" }),
+    ]);
+    await expect(
+      collectStream(s2.stream, () => {
+        throw new Error("callback boom");
+      }),
+    ).rejects.toThrow("callback boom");
+    expect(s2.isClosed()).toBe(true);
+
+    // 3. Stream throwing still closes the iterator and propagates the stream error.
+    const s3 = makeTrackedStream([
+      () => ({ kind: "text_delta", text: "ok" }),
+      () => {
+        throw LlmClientError.upstreamTimeout("stream_idle");
+      },
+    ]);
+    await expect(collectStream(s3.stream)).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof LlmClientError &&
+        err.error.kind === "upstream_timeout" &&
+        err.error.phase === "stream_idle",
+    );
+    expect(s3.isClosed()).toBe(true);
+
+    // 4. Normal completion returns aggregated LlmResponse and closes iterator.
+    const s4 = makeTrackedStream([
+      () => ({ kind: "model_id", model: "gpt-6-luna" }),
+      () => ({ kind: "text_delta", text: "hi" }),
+      () => ({
+        kind: "message_delta",
+        finish_reason: { kind: "end_turn" },
+        usage: { input_tokens: 2, output_tokens: 1, cached_tokens: 0 },
+      }),
+    ]);
+    const resp = await collectStream(s4.stream);
+    expect(responseText(resp)).toBe("hi");
+    expect(resp.model_id).toBe("gpt-6-luna");
+    expect(s4.isClosed()).toBe(true);
+  });
+
+  it("toolResult helpers accept tool_use blocks and toolResultsMessage rejects non-tool_result blocks at runtime", () => {
+    const call: Extract<ContentBlock, { kind: "tool_use" }> = {
+      kind: "tool_use",
+      id: "call_42",
+      name: "lookup",
+      input: { q: "Oslo" },
+      signature: "sig-42",
+    };
+
+    expect(toolResultBlock(call, '{"ok":true}')).toEqual({
+      kind: "tool_result",
+      tool_use_id: "call_42",
+      output: '{"ok":true}',
+      is_error: false,
+    });
+    expect(toolResultMessage(call, '{"ok":true}')).toEqual({
+      role: "user",
+      content: [
+        { kind: "tool_result", tool_use_id: "call_42", output: '{"ok":true}', is_error: false },
+      ],
+    });
+    expect(toolErrorMessage(call, "boom")).toEqual({
+      role: "user",
+      content: [{ kind: "tool_result", tool_use_id: "call_42", output: "boom", is_error: true }],
+    });
+
+    // Runtime non-tool_result element fails closed with configuration error.
+    expect(() =>
+      toolResultsMessage([
+        { kind: "text", text: "not a tool_result" } as unknown as Extract<
+          ContentBlock,
+          { kind: "tool_result" }
+        >,
+      ]),
+    ).toThrow(LlmClientError);
+    try {
+      toolResultsMessage([
+        { kind: "text", text: "bad" } as unknown as Extract<ContentBlock, { kind: "tool_result" }>,
+      ]);
+    } catch (err) {
+      expect(err instanceof LlmClientError && err.kind === "configuration").toBe(true);
     }
   });
 

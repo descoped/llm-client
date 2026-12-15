@@ -9,6 +9,7 @@ import io.descoped.llm.client.ProviderAuthMode;
 import io.descoped.llm.client.ProviderCapability;
 import io.descoped.llm.client.ProviderKind;
 import io.descoped.llm.client.error.LlmProviderError;
+import io.descoped.llm.client.streaming.ChunkStream;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashMap;
@@ -16,15 +17,19 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Offline {@link LlmProvider} serving recorded {@link LlmCassette} entries from per-digest FIFO
- * queues, failing closed with {@link LlmProviderError.Internal} on miss ({@code spec/v0.1.md} §6.4).
+ * queues, failing closed with {@link LlmProviderError.Internal} on miss and
+ * {@link LlmProviderError.Configuration} on {@link #listModels(CancellationToken)}
+ * ({@code spec/v0.1.md} §6.4).
  */
 public final class ReplayProvider implements LlmProvider {
     private final ProviderKind kind;
     private final Set<ProviderCapability> capabilities;
     private final Map<String, Deque<LlmResponse>> queues = new HashMap<>();
+    private final AtomicBoolean closed = new AtomicBoolean(false);
 
     private ReplayProvider(ProviderKind kind, LlmCassette cassette) {
         this.kind = Objects.requireNonNull(kind, "kind");
@@ -72,6 +77,7 @@ public final class ReplayProvider implements LlmProvider {
         Objects.requireNonNull(request, "request");
         Objects.requireNonNull(cancel, "cancel");
         cancel.throwIfCancelled();
+        checkNotClosed();
         String digest = JcsCanonicalizer.requestDigest(request);
         synchronized (this) {
             Deque<LlmResponse> q = queues.get(digest);
@@ -84,9 +90,32 @@ public final class ReplayProvider implements LlmProvider {
     }
 
     @Override
+    public ChunkStream dispatchStream(LlmRequest request, CancellationToken cancel) {
+        Objects.requireNonNull(request, "request");
+        Objects.requireNonNull(cancel, "cancel");
+        cancel.throwIfCancelled();
+        checkNotClosed();
+        throw new LlmProviderError.CapabilityUnsupported(ProviderCapability.STREAMING)
+                .toException();
+    }
+
+    @Override
     public List<ModelInfo> listModels(CancellationToken cancel) {
         Objects.requireNonNull(cancel, "cancel");
         cancel.throwIfCancelled();
-        return List.of();
+        checkNotClosed();
+        throw new LlmProviderError.Configuration("ReplayProvider does not support listModels")
+                .toException();
+    }
+
+    @Override
+    public void close() {
+        closed.set(true);
+    }
+
+    private void checkNotClosed() {
+        if (closed.get()) {
+            throw new LlmProviderError.Configuration("provider has been closed").toException();
+        }
     }
 }

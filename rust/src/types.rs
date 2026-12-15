@@ -1,3 +1,4 @@
+use crate::error::LlmProviderError;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
@@ -38,6 +39,45 @@ impl Message {
             content: vec![ContentBlock::text(text)],
         }
     }
+
+    pub fn tool_result(tool_use_id: impl Into<String>, output: impl Into<String>) -> Self {
+        Self {
+            role: Role::User,
+            content: vec![ContentBlock::tool_result(tool_use_id, output)],
+        }
+    }
+
+    pub fn tool_error(tool_use_id: impl Into<String>, error: impl Into<String>) -> Self {
+        Self {
+            role: Role::User,
+            content: vec![ContentBlock::tool_error(tool_use_id, error)],
+        }
+    }
+
+    pub fn tool_results(blocks: Vec<ContentBlock>) -> Result<Self, LlmProviderError> {
+        if blocks.is_empty() {
+            return Err(LlmProviderError::configuration(
+                "tool_results requires at least one ToolResult block",
+            ));
+        }
+        for block in &blocks {
+            match block {
+                ContentBlock::ToolResult { .. } => {}
+                ContentBlock::Text { .. }
+                | ContentBlock::ToolUse { .. }
+                | ContentBlock::Thinking { .. }
+                | ContentBlock::RedactedThinking { .. } => {
+                    return Err(LlmProviderError::configuration(
+                        "tool_results accepts only ToolResult blocks",
+                    ));
+                }
+            }
+        }
+        Ok(Self {
+            role: Role::User,
+            content: blocks,
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -74,6 +114,31 @@ impl ContentBlock {
     pub fn text(text: impl Into<String>) -> Self {
         Self::Text { text: text.into() }
     }
+
+    pub fn tool_result(tool_use_id: impl Into<String>, output: impl Into<String>) -> Self {
+        Self::ToolResult {
+            tool_use_id: tool_use_id.into(),
+            output: output.into(),
+            is_error: false,
+        }
+    }
+
+    pub fn tool_error(tool_use_id: impl Into<String>, error: impl Into<String>) -> Self {
+        Self::ToolResult {
+            tool_use_id: tool_use_id.into(),
+            output: error.into(),
+            is_error: true,
+        }
+    }
+}
+
+/// Borrowed view of a [`ContentBlock::ToolUse`] block returned by [`LlmResponse::tool_uses`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ToolUseRef<'a> {
+    pub id: &'a str,
+    pub name: &'a str,
+    pub input: &'a Map<String, Value>,
+    pub signature: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -247,6 +312,81 @@ pub struct LlmResponse {
     pub model_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upstream_route: Option<UpstreamRoute>,
+}
+
+impl LlmResponse {
+    /// Concatenates all [`ContentBlock::Text`] blocks in wire order (`""` if none).
+    pub fn text(&self) -> String {
+        let mut out = String::new();
+        for block in &self.content {
+            match block {
+                ContentBlock::Text { text } => out.push_str(text),
+                ContentBlock::ToolUse { .. }
+                | ContentBlock::ToolResult { .. }
+                | ContentBlock::Thinking { .. }
+                | ContentBlock::RedactedThinking { .. } => {}
+            }
+        }
+        out
+    }
+
+    /// Concatenates all [`ContentBlock::Thinking`] text blocks in wire order (`""` if none;
+    /// excludes [`ContentBlock::RedactedThinking`]).
+    pub fn thinking(&self) -> String {
+        let mut out = String::new();
+        for block in &self.content {
+            match block {
+                ContentBlock::Thinking { text, .. } => out.push_str(text),
+                ContentBlock::Text { .. }
+                | ContentBlock::ToolUse { .. }
+                | ContentBlock::ToolResult { .. }
+                | ContentBlock::RedactedThinking { .. } => {}
+            }
+        }
+        out
+    }
+
+    /// Returns all [`ContentBlock::ToolUse`] blocks in wire order.
+    pub fn tool_uses(&self) -> Vec<ToolUseRef<'_>> {
+        let mut out = Vec::new();
+        for block in &self.content {
+            match block {
+                ContentBlock::ToolUse {
+                    id,
+                    name,
+                    input,
+                    signature,
+                } => out.push(ToolUseRef {
+                    id: id.as_str(),
+                    name: name.as_str(),
+                    input,
+                    signature: signature.as_deref(),
+                }),
+                ContentBlock::Text { .. }
+                | ContentBlock::ToolResult { .. }
+                | ContentBlock::Thinking { .. }
+                | ContentBlock::RedactedThinking { .. } => {}
+            }
+        }
+        out
+    }
+
+    /// Wraps `self.content` verbatim as an assistant [`Message`], preserving `Thinking`,
+    /// `RedactedThinking`, and `ToolUse.signature` for multi-turn replay.
+    pub fn to_assistant_message(&self) -> Message {
+        Message {
+            role: Role::Assistant,
+            content: self.content.clone(),
+        }
+    }
+
+    /// Parses [`Self::text`] strictly as JSON (no markdown-fence stripping), failing closed
+    /// with [`LlmProviderError::Parse`] on empty or malformed JSON.
+    pub fn parse_json(&self) -> Result<Value, LlmProviderError> {
+        let text = self.text();
+        serde_json::from_str::<Value>(&text)
+            .map_err(|e| LlmProviderError::parse(format!("response text is not valid JSON: {e}")))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

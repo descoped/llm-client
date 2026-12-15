@@ -583,6 +583,156 @@ func runCassetteVectors(t *testing.T, root string, passed, failed *[]string) {
 	}
 }
 
+func runResponseHelperVectors(t *testing.T, root string, passed, failed *[]string) {
+	doc := loadJSONFile(t, filepath.Join(root, "tck", "vectors", "response-helpers.json"))
+	cases, _ := jsonSlice(doc, "cases")
+	for _, rawCase := range cases {
+		c := rawCase.(map[string]any)
+		id, _ := jsonString(c, "id")
+		respBytes, _ := marshalJSONNoEscape(c["response"])
+		var resp LlmResponse
+		if err := json.Unmarshal(respBytes, &resp); err != nil {
+			t.Fatalf("%s: unmarshal LlmResponse: %v", id, err)
+		}
+		exp, _ := jsonMap(c, "expected")
+		ok := true
+
+		if expText, has := jsonString(exp, "text"); has {
+			if resp.Text() != expText {
+				t.Logf("%s: text mismatch: got %q, exp %q", id, resp.Text(), expText)
+				ok = false
+			}
+		}
+		if expThinking, has := jsonString(exp, "thinking"); has {
+			if resp.Thinking() != expThinking {
+				t.Logf("%s: thinking mismatch: got %q, exp %q", id, resp.Thinking(), expThinking)
+				ok = false
+			}
+		}
+		if expTools, has := exp["tool_uses"]; has && expTools != nil {
+			actualTools := resp.ToolUses()
+			actualBytes, err := json.Marshal(actualTools)
+			if err != nil {
+				t.Fatalf("%s: marshal ToolUses: %v", id, err)
+			}
+			var actualAny any
+			dec := json.NewDecoder(bytes.NewReader(actualBytes))
+			dec.UseNumber()
+			if err := dec.Decode(&actualAny); err != nil {
+				t.Fatalf("%s: decode ToolUses: %v", id, err)
+			}
+			if !canonicalEqual(actualAny, expTools) {
+				t.Logf("%s: tool_uses mismatch\ngot: %s\nexp: %v", id, string(actualBytes), expTools)
+				ok = false
+			}
+		}
+		if expMsgVal, has := exp["assistant_message"]; has && expMsgVal != nil {
+			expMsgBytes, _ := marshalJSONNoEscape(expMsgVal)
+			var expMsg Message
+			if err := json.Unmarshal(expMsgBytes, &expMsg); err != nil {
+				t.Fatalf("%s: unmarshal expected assistant_message: %v", id, err)
+			}
+			gotMsg := resp.ToAssistantMessage()
+			if !canonicalEqual(gotMsg, expMsg) {
+				t.Logf("%s: assistant_message mismatch\ngot: %+v\nexp: %+v", id, gotMsg, expMsg)
+				ok = false
+			}
+		}
+		if pj, has := jsonMap(exp, "parse_json"); has {
+			outcome, _ := jsonString(pj, "outcome")
+			var decoded any
+			err := resp.DecodeJSON(&decoded)
+			switch outcome {
+			case "ok":
+				if err != nil || !canonicalEqual(decoded, pj["value"]) {
+					t.Logf("%s: DecodeJSON mismatch: err=%v got=%v exp=%v", id, err, decoded, pj["value"])
+					ok = false
+				}
+			case "error":
+				wantKind, _ := jsonString(pj, "error_kind")
+				var pe *LlmProviderError
+				if !errors.As(err, &pe) || pe.KindStr() != wantKind {
+					t.Logf("%s: DecodeJSON expected error %q, got %v", id, wantKind, err)
+					ok = false
+				}
+			default:
+				ok = false
+			}
+		}
+
+		if ok {
+			*passed = append(*passed, id)
+		} else {
+			*failed = append(*failed, id)
+		}
+	}
+}
+
+func runMessageHelperVectors(t *testing.T, root string, passed, failed *[]string) {
+	doc := loadJSONFile(t, filepath.Join(root, "tck", "vectors", "message-helpers.json"))
+	cases, _ := jsonSlice(doc, "cases")
+	for _, rawCase := range cases {
+		c := rawCase.(map[string]any)
+		id, _ := jsonString(c, "id")
+		op, _ := jsonString(c, "op")
+		exp, _ := jsonMap(c, "expected")
+
+		var gotMsg Message
+		var gotErr error
+		switch op {
+		case "tool_result":
+			tid, _ := jsonString(c, "tool_use_id")
+			out, _ := jsonString(c, "output")
+			gotMsg = ToolResultMessage(tid, out)
+		case "tool_error":
+			tid, _ := jsonString(c, "tool_use_id")
+			out, _ := jsonString(c, "output")
+			gotMsg = ToolErrorMessage(tid, out)
+		case "tool_results":
+			rawBlocks, _ := jsonSlice(c, "blocks")
+			blocks := make([]ToolResultBlock, 0, len(rawBlocks))
+			for _, rb := range rawBlocks {
+				bBytes, _ := marshalJSONNoEscape(rb)
+				cb, err := UnmarshalContentBlock(bBytes)
+				if err != nil {
+					t.Fatalf("%s: unmarshal content block: %v", id, err)
+				}
+				trb, ok := cb.(ToolResultBlock)
+				if !ok {
+					t.Fatalf("%s: expected ToolResultBlock, got %T", id, cb)
+				}
+				blocks = append(blocks, trb)
+			}
+			gotMsg, gotErr = ToolResultsMessage(blocks...)
+		default:
+			t.Fatalf("unknown message-helper op %q", op)
+		}
+
+		outcome, _ := jsonString(exp, "outcome")
+		ok := false
+		switch outcome {
+		case "ok":
+			if gotErr == nil {
+				expMsgBytes, _ := marshalJSONNoEscape(exp["message"])
+				var expMsg Message
+				if err := json.Unmarshal(expMsgBytes, &expMsg); err != nil {
+					t.Fatalf("%s: unmarshal expected message: %v", id, err)
+				}
+				ok = canonicalEqual(gotMsg, expMsg)
+			}
+		case "error":
+			ok = gotErr != nil
+		}
+
+		if ok {
+			*passed = append(*passed, id)
+		} else {
+			t.Logf("FAIL %s: msg=%+v err=%v", id, gotMsg, gotErr)
+			*failed = append(*failed, id)
+		}
+	}
+}
+
 func runWireSuites(t *testing.T, root, serverURL string, passed, failed *[]string) {
 	entries, err := os.ReadDir(filepath.Join(root, "tck", "wire"))
 	if err != nil {
@@ -721,12 +871,6 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 		defer closer.Close()
 	}
 
-	reqBytes, _ := marshalJSONNoEscape(sc["request"])
-	var req LlmRequest
-	if err := json.Unmarshal(reqBytes, &req); err != nil {
-		return fmt.Errorf("parse LlmRequest: %w", err)
-	}
-
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	if cancelAfterMs != nil {
@@ -739,6 +883,102 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 	}
 
 	mode, _ := jsonString(sc, "mode")
+	exp, _ := jsonMap(sc, "expected")
+	outcome, _ := jsonString(exp, "outcome")
+
+	if mode == "list_models" {
+		models, listErr := provider.ListModels(ctx)
+		switch outcome {
+		case "ok":
+			if listErr != nil {
+				return fmt.Errorf("expected ok, got error: %v", listErr)
+			}
+			expModels, ok := jsonSlice(exp, "models")
+			if !ok {
+				return fmt.Errorf("expected.models must be an array")
+			}
+			if len(models) != len(expModels) {
+				return fmt.Errorf("model count mismatch: got %d, exp %d", len(models), len(expModels))
+			}
+			for i, rawExp := range expModels {
+				em := rawExp.(map[string]any)
+				actual := models[i]
+				expID, _ := jsonString(em, "id")
+				if actual.ID != expID {
+					return fmt.Errorf("models[%d].id mismatch: got %q, exp %q", i, actual.ID, expID)
+				}
+				var expDN *string
+				if s, has := jsonString(em, "display_name"); has {
+					cp := s
+					expDN = &cp
+				}
+				if !equalOptString(actual.DisplayName, expDN) {
+					return fmt.Errorf("models[%d].display_name mismatch: got %v, exp %v", i, actual.DisplayName, expDN)
+				}
+				var expCW *uint64
+				if n, has := jsonUint64(em, "context_window"); has {
+					cp := n
+					expCW = &cp
+				}
+				if !equalOptUint64(actual.ContextWindow, expCW) {
+					return fmt.Errorf("models[%d].context_window mismatch: got %v, exp %v", i, actual.ContextWindow, expCW)
+				}
+				var expMO *uint64
+				if n, has := jsonUint64(em, "max_output"); has {
+					cp := n
+					expMO = &cp
+				}
+				if !equalOptUint64(actual.MaxOutput, expMO) {
+					return fmt.Errorf("models[%d].max_output mismatch: got %v, exp %v", i, actual.MaxOutput, expMO)
+				}
+				var expCaps CapabilitySet
+				if arr, has := jsonSlice(em, "capabilities"); has {
+					expCaps = NewCapabilitySet()
+					for _, item := range arr {
+						if s, ok := item.(string); ok {
+							expCaps[ProviderCapability(s)] = struct{}{}
+						}
+					}
+				} else {
+					expCaps = provider.CapabilitiesFor(actual.ID)
+				}
+				if !slices.Equal(actual.Capabilities.Sorted(), expCaps.Sorted()) {
+					return fmt.Errorf("models[%d].capabilities mismatch: got %v, exp %v", i, actual.Capabilities.Sorted(), expCaps.Sorted())
+				}
+			}
+		case "error":
+			if listErr == nil {
+				return fmt.Errorf("expected error, got ok model list: %+v", models)
+			}
+			expErr, _ := jsonMap(exp, "error")
+			if err := verifyExpectedProviderError(listErr, expErr); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("unknown expected outcome %q", outcome)
+		}
+
+		verifyResp, err := httpClient.Post(serverURL+"/__tck/session/"+sid+"/verify", "application/json", nil)
+		if err != nil {
+			return fmt.Errorf("verify HTTP error: %w", err)
+		}
+		defer verifyResp.Body.Close()
+		var verify map[string]any
+		if err := json.NewDecoder(verifyResp.Body).Decode(&verify); err != nil {
+			return fmt.Errorf("verify JSON error: %w", err)
+		}
+		if okVal, _ := verify["ok"].(bool); !okVal {
+			return fmt.Errorf("tck/server wire verification failed: %v", verify)
+		}
+		return nil
+	}
+
+	reqBytes, _ := marshalJSONNoEscape(sc["request"])
+	var req LlmRequest
+	if err := json.Unmarshal(reqBytes, &req); err != nil {
+		return fmt.Errorf("parse LlmRequest: %w", err)
+	}
+
 	chunkCount := 0
 	var callResp *LlmResponse
 	var callErr error
@@ -751,43 +991,14 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 		if err != nil {
 			callErr = err
 		} else {
-			agg := NewStreamAggregator()
-			for chunk, err := range stream.All() {
-				if err != nil {
-					callErr = err
-					break
-				}
+			callResp, callErr = CollectStream(stream, func(StreamingChunk) {
 				chunkCount++
-				if err := agg.Push(chunk); err != nil {
-					var ae *AggregatorError
-					if errors.As(err, &ae) {
-						callErr = ae.ToProviderError()
-					} else {
-						callErr = err
-					}
-					break
-				}
-			}
-			if callErr == nil {
-				r, err := agg.Finalize()
-				if err != nil {
-					var ae *AggregatorError
-					if errors.As(err, &ae) {
-						callErr = ae.ToProviderError()
-					} else {
-						callErr = err
-					}
-				} else {
-					callResp = r
-				}
-			}
+			})
 		}
 	default:
 		return fmt.Errorf("unknown mode %q", mode)
 	}
 
-	exp, _ := jsonMap(sc, "expected")
-	outcome, _ := jsonString(exp, "outcome")
 	switch outcome {
 	case "ok":
 		if callErr != nil {
@@ -810,38 +1021,9 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 		if callErr == nil {
 			return fmt.Errorf("expected error, got ok response: %+v", callResp)
 		}
-		var pe *LlmProviderError
-		if !errors.As(callErr, &pe) {
-			return fmt.Errorf("expected *LlmProviderError, got %T: %v", callErr, callErr)
-		}
 		expErr, _ := jsonMap(exp, "error")
-		expKind, _ := jsonString(expErr, "kind")
-		if pe.KindStr() != expKind {
-			return fmt.Errorf("error kind mismatch: expected %q, got %q (%v)", expKind, pe.KindStr(), pe)
-		}
-		switch pe.Kind {
-		case ErrKindCapabilityUnsupported:
-			if wantCap, ok := jsonString(expErr, "capability"); ok && string(pe.Capability) != wantCap {
-				return fmt.Errorf("capability mismatch: got %q, exp %q", pe.Capability, wantCap)
-			}
-		case ErrKindContextExceeded:
-			if wantModel, ok := jsonString(expErr, "model"); ok && pe.Model != wantModel {
-				return fmt.Errorf("model mismatch: got %q, exp %q", pe.Model, wantModel)
-			}
-		case ErrKindTransient:
-			if wantStatus, ok := jsonUint64(expErr, "status"); ok && uint64(pe.Status) != wantStatus {
-				return fmt.Errorf("status mismatch: got %d, exp %d", pe.Status, wantStatus)
-			}
-		case ErrKindUpstreamTimeout:
-			if wantPhase, ok := jsonString(expErr, "phase"); ok && string(pe.Phase) != wantPhase {
-				return fmt.Errorf("phase mismatch: got %q, exp %q", pe.Phase, wantPhase)
-			}
-		case ErrKindRateLimited:
-			if wantSec, ok := jsonUint64(expErr, "retry_after_seconds"); ok {
-				if pe.RetryAfterSeconds == nil || *pe.RetryAfterSeconds != wantSec {
-					return fmt.Errorf("retry_after_seconds mismatch: got %v, exp %d", pe.RetryAfterSeconds, wantSec)
-				}
-			}
+		if err := verifyExpectedProviderError(callErr, expErr); err != nil {
+			return err
 		}
 	default:
 		return fmt.Errorf("unknown expected outcome %q", outcome)
@@ -863,6 +1045,62 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 	return nil
 }
 
+func equalOptString(a, b *string) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return *a == *b
+}
+
+func equalOptUint64(a, b *uint64) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return *a == *b
+}
+
+func verifyExpectedProviderError(callErr error, expErr map[string]any) error {
+	var pe *LlmProviderError
+	if !errors.As(callErr, &pe) {
+		return fmt.Errorf("expected *LlmProviderError, got %T: %v", callErr, callErr)
+	}
+	expKind, _ := jsonString(expErr, "kind")
+	if pe.KindStr() != expKind {
+		return fmt.Errorf("error kind mismatch: expected %q, got %q (%v)", expKind, pe.KindStr(), pe)
+	}
+	switch pe.Kind {
+	case ErrKindCapabilityUnsupported:
+		if wantCap, ok := jsonString(expErr, "capability"); ok && string(pe.Capability) != wantCap {
+			return fmt.Errorf("capability mismatch: got %q, exp %q", pe.Capability, wantCap)
+		}
+	case ErrKindContextExceeded:
+		if wantModel, ok := jsonString(expErr, "model"); ok && pe.Model != wantModel {
+			return fmt.Errorf("model mismatch: got %q, exp %q", pe.Model, wantModel)
+		}
+	case ErrKindTransient, ErrKindStatus:
+		if wantStatus, ok := jsonUint64(expErr, "status"); ok && uint64(pe.Status) != wantStatus {
+			return fmt.Errorf("status mismatch: got %d, exp %d", pe.Status, wantStatus)
+		}
+	case ErrKindUpstreamTimeout:
+		if wantPhase, ok := jsonString(expErr, "phase"); ok && string(pe.Phase) != wantPhase {
+			return fmt.Errorf("phase mismatch: got %q, exp %q", pe.Phase, wantPhase)
+		}
+	case ErrKindRateLimited:
+		if wantSec, ok := jsonUint64(expErr, "retry_after_seconds"); ok {
+			if pe.RetryAfterSeconds == nil || *pe.RetryAfterSeconds != wantSec {
+				return fmt.Errorf("retry_after_seconds mismatch: got %v, exp %d", pe.RetryAfterSeconds, wantSec)
+			}
+		}
+	}
+	return nil
+}
+
 func TestTCKConformance100Percent(t *testing.T) {
 	root := repoRoot(t)
 	serverURL := startTCKServer(t, root)
@@ -878,6 +1116,8 @@ func TestTCKConformance100Percent(t *testing.T) {
 	runSchemaVectors(t, root, &passed, &failed)
 	runRetryVectors(t, root, &passed, &failed)
 	runCassetteVectors(t, root, &passed, &failed)
+	runResponseHelperVectors(t, root, &passed, &failed)
+	runMessageHelperVectors(t, root, &passed, &failed)
 	runWireSuites(t, root, serverURL, &passed, &failed)
 
 	report := map[string]any{
@@ -1007,6 +1247,16 @@ func TestCassetteRecordingAndReplayRoundtrip(t *testing.T) {
 	_, cancelErr := replayer.Dispatch(ctx, req)
 	if !errors.As(cancelErr, &pe) || pe.Kind != ErrKindCancelled {
 		t.Fatalf("expected cancelled error, got: %v", cancelErr)
+	}
+
+	// ReplayProvider.ListModels fails closed with configuration (and cancellation wins).
+	_, lmErr := replayer.ListModels(context.Background())
+	if !errors.As(lmErr, &pe) || pe.Kind != ErrKindConfiguration {
+		t.Fatalf("expected configuration error on ReplayProvider.ListModels, got: %v", lmErr)
+	}
+	_, lmCancelErr := replayer.ListModels(ctx)
+	if !errors.As(lmCancelErr, &pe) || pe.Kind != ErrKindCancelled {
+		t.Fatalf("expected cancelled error on cancelled ReplayProvider.ListModels, got: %v", lmCancelErr)
 	}
 }
 

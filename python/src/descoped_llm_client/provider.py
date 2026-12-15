@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 import threading
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Self, assert_never
 
-from descoped_llm_client.error import LlmProviderError
+from descoped_llm_client.aggregator import StreamAggregator
+from descoped_llm_client.error import AggregatorError, LlmProviderError
 from descoped_llm_client.schema import DialectViolationError, validate_dialect
 from descoped_llm_client.types import (
     LlmRequest,
@@ -29,6 +31,7 @@ DEFAULT_RETRY_BACKOFF_BASE: float = 0.5
 DEFAULT_RETRY_BACKOFF_CEILING: float = 8.0
 DEFAULT_MAX_RETRY_AFTER: float = 60.0
 MAX_RATE_LIMIT_RETRIES: int = 6
+MAX_MODEL_LIST_PAGES: int = 20
 
 
 class CancellationToken:
@@ -222,3 +225,34 @@ def preflight_check(
             pass
         case _:
             assert_never(kind)
+
+
+async def collect_stream(
+    stream: AsyncIterator[StreamingChunk],
+    on_chunk: Callable[[StreamingChunk], None] | None = None,
+) -> LlmResponse:
+    """Drain a chunk stream through StreamAggregator into a final LlmResponse (spec/v0.1.md §4.3).
+
+    Calls ``agg.push(chunk)`` first and invokes ``on_chunk(chunk)`` only for chunks that pushed
+    cleanly. Always closes ``stream`` (awaiting ``aclose()`` if present) even when the stream,
+    aggregator, or ``on_chunk`` raises. Maps ``AggregatorError`` to ``LlmProviderError.parse``.
+    """
+    agg = StreamAggregator()
+    try:
+        async for chunk in stream:
+            try:
+                agg.push(chunk)
+            except AggregatorError as exc:
+                raise exc.to_provider_error() from exc
+            if on_chunk is not None:
+                on_chunk(chunk)
+    finally:
+        aclose: Any = getattr(stream, "aclose", None)
+        if callable(aclose):
+            closed = aclose()
+            if inspect.isawaitable(closed):
+                await closed
+    try:
+        return agg.finalize()
+    except AggregatorError as exc:
+        raise exc.to_provider_error() from exc

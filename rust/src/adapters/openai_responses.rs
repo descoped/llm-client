@@ -1,4 +1,4 @@
-use crate::adapters::{extract_single_system_text, parse_openai_error};
+use crate::adapters::{extract_single_system_text, parse_openai_error, parse_openai_models_list};
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::egress::{HttpEgress, classify_generic_status, sensitive_header_value};
 use crate::error::LlmProviderError;
@@ -76,14 +76,26 @@ impl OpenAiResponsesProvider {
         format!("{base}/v1/responses")
     }
 
+    fn models_url(&self) -> String {
+        let base = self.profile.base_url().unwrap_or(OPENAI_DEFAULT_BASE_URL);
+        format!("{base}/v1/models")
+    }
+
+    fn apply_auth_header(
+        &self,
+        req: reqwest::RequestBuilder,
+    ) -> Result<reqwest::RequestBuilder, LlmProviderError> {
+        let auth_val = Self::materialize_auth_header(&self.credential)?;
+        Ok(req.header("authorization", auth_val))
+    }
+
     fn apply_headers(
         &self,
         mut req: reqwest::RequestBuilder,
         stream: bool,
     ) -> Result<reqwest::RequestBuilder, LlmProviderError> {
-        let auth_val = Self::materialize_auth_header(&self.credential)?;
-        req = req
-            .header("authorization", auth_val)
+        req = self
+            .apply_auth_header(req)?
             .header("content-type", "application/json");
         if stream {
             req = req.header("accept", "text/event-stream");
@@ -199,7 +211,24 @@ impl LlmProvider for OpenAiResponsesProvider {
         if cancel.is_cancelled() {
             return Err(LlmProviderError::Cancelled);
         }
-        Ok(Vec::new())
+        let url = self.models_url();
+        let (status, headers, raw_body) = self
+            .egress
+            .send_unary_with_retry(cancel, |client| self.apply_auth_header(client.get(&url)))
+            .await?;
+
+        if !(200..300).contains(&status) {
+            return match parse_openai_error(status, &raw_body, "") {
+                Ok(err) => Err(err),
+                Err(msg) => Err(classify_generic_status(
+                    status,
+                    &headers,
+                    msg,
+                    self.egress.options().max_retry_after,
+                )),
+            };
+        }
+        parse_openai_models_list(self, &raw_body, false)
     }
 }
 

@@ -27,6 +27,17 @@
       ]
     },
     {
+      "name": "message-helpers",
+      "layer": "vectors",
+      "file": "vectors/message-helpers.json",
+      "cases": [
+        "vectors/message-helpers/tool-result-from-id",
+        "vectors/message-helpers/tool-error-from-id",
+        "vectors/message-helpers/tool-results-multiple-in-one-turn",
+        "vectors/message-helpers/tool-results-err-empty"
+      ]
+    },
+    {
       "name": "model-routing",
       "layer": "vectors",
       "file": "vectors/model-routing.json",
@@ -63,6 +74,20 @@
         "vectors/profile/err-azure-dot-segment-deployment",
         "vectors/profile/err-azure-on-openai-not-honoured",
         "vectors/profile/err-azure-on-gemini-not-honoured"
+      ]
+    },
+    {
+      "name": "response-helpers",
+      "layer": "vectors",
+      "file": "vectors/response-helpers.json",
+      "cases": [
+        "vectors/response-helpers/text-and-thinking-concat",
+        "vectors/response-helpers/empty-content-projections",
+        "vectors/response-helpers/to-assistant-message-verbatim",
+        "vectors/response-helpers/parse-json-valid-object",
+        "vectors/response-helpers/parse-json-valid-array",
+        "vectors/response-helpers/parse-json-err-fenced-markdown",
+        "vectors/response-helpers/parse-json-err-empty-or-invalid"
       ]
     },
     {
@@ -146,6 +171,26 @@
         "wire/gemini/streaming-sse-empty-signed-thought-and-tool",
         "wire/gemini/safety-finish-and-context-exceeded",
         "wire/gemini/streaming-prompt-blocked-filtered"
+      ]
+    },
+    {
+      "name": "wire-list-models",
+      "layer": "wire",
+      "file": "wire/list-models.json",
+      "cases": [
+        "wire/list-models/openai-single-page",
+        "wire/list-models/openai-compat-loopback-keyless",
+        "wire/list-models/azure-models",
+        "wire/list-models/openrouter-models",
+        "wire/list-models/gemini-developer-paginated",
+        "wire/list-models/anthropic-oauth-paginated",
+        "wire/list-models/err-gemini-vertex-configuration",
+        "wire/list-models/err-already-cancelled",
+        "wire/list-models/err-anthropic-missing-last-id",
+        "wire/list-models/err-gemini-repeated-page-token",
+        "wire/list-models/err-anthropic-pagination-cap",
+        "wire/list-models/retry-429-then-ok",
+        "wire/list-models/err-redirect-302-not-followed"
       ]
     },
     {

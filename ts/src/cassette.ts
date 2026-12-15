@@ -318,7 +318,7 @@ export class ReplayProvider implements LlmProvider {
     if (this.#closed) {
       throw LlmClientError.configuration("provider has been closed");
     }
-    return [];
+    throw LlmClientError.configuration("ReplayProvider does not support listModels");
   }
 
   close(): void {

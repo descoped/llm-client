@@ -1,0 +1,1351 @@
+{
+  "suite": "wire-list-models",
+  "provider_kind": "openai",
+  "scenarios": [
+    {
+      "id": "wire/list-models/openai-single-page",
+      "description": "OpenAI GET /v1/models projects data[].id in order and fills capabilities from provider.capabilities_for(id)",
+      "mode": "list_models",
+      "profile": {
+        "id": "openai-models",
+        "kind": "openai",
+        "credential_ref": "openai-key",
+        "capabilities_override": [
+          "basic_completion",
+          "streaming",
+          "tool_use"
+        ]
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "required_headers": {
+              "authorization": "Bearer sk-tck-openai"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "object": "list",
+              "data": [
+                {
+                  "id": "gpt-6-luna",
+                  "object": "model"
+                },
+                {
+                  "id": "gpt-6.2-sol",
+                  "object": "model"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "models": [
+          {
+            "id": "gpt-6-luna",
+            "display_name": null,
+            "context_window": null,
+            "max_output": null,
+            "capabilities": [
+              "basic_completion",
+              "streaming",
+              "tool_use"
+            ]
+          },
+          {
+            "id": "gpt-6.2-sol",
+            "display_name": null,
+            "context_window": null,
+            "max_output": null,
+            "capabilities": [
+              "basic_completion",
+              "streaming",
+              "tool_use"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/list-models/openai-compat-loopback-keyless",
+      "description": "Keyless loopback openai_compatible calls GET /v1/models with no Authorization header",
+      "mode": "list_models",
+      "profile": {
+        "id": "local-models",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "forbidden_headers": [
+              "authorization",
+              "api-key"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "id": "qwen3-coder"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "models": [
+          {
+            "id": "qwen3-coder",
+            "display_name": null,
+            "context_window": null,
+            "max_output": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/list-models/azure-models",
+      "description": "Azure openai_compatible calls GET /openai/models?api-version=... with api-key header and no Authorization",
+      "mode": "list_models",
+      "profile": {
+        "id": "azure-models",
+        "kind": "openai_compatible",
+        "credential_ref": "azure-key",
+        "deployment": "gpt-6-luna",
+        "api_version": "2024-10-21"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "az-secret-1"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/openai/models",
+            "query": {
+              "api-version": "2024-10-21"
+            },
+            "required_headers": {
+              "api-key": "az-secret-1"
+            },
+            "forbidden_headers": [
+              "authorization"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "id": "gpt-6-luna"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "models": [
+          {
+            "id": "gpt-6-luna",
+            "display_name": null,
+            "context_window": null,
+            "max_output": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/list-models/openrouter-models",
+      "description": "OpenRouter calls GET /models with optional HTTP-Referer/X-Title and projects name and context_length",
+      "mode": "list_models",
+      "profile": {
+        "id": "openrouter-models",
+        "kind": "openrouter",
+        "credential_ref": "or-key"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "client_options": {
+        "openrouter_referer": "https://example.test/app",
+        "openrouter_title": "TCK App"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/models",
+            "required_headers": {
+              "authorization": "Bearer sk-or-tck",
+              "http-referer": "https://example.test/app",
+              "x-title": "TCK App"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "id": "openai/gpt-6-luna",
+                  "name": "OpenAI: GPT-6 Luna",
+                  "context_length": 200000
+                },
+                {
+                  "id": "anthropic/claude-sonnet-4-6"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "models": [
+          {
+            "id": "openai/gpt-6-luna",
+            "display_name": "OpenAI: GPT-6 Luna",
+            "context_window": 200000,
+            "max_output": null
+          },
+          {
+            "id": "anthropic/claude-sonnet-4-6",
+            "display_name": null,
+            "context_window": null,
+            "max_output": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/list-models/gemini-developer-paginated",
+      "description": "Gemini Developer API paginates GET /v1beta/models?pageSize=1000 via URL-encoded pageToken, strips models/ prefix, and projects displayName and token limits",
+      "mode": "list_models",
+      "profile": {
+        "id": "gemini-models",
+        "kind": "gemini",
+        "credential_ref": "gemini-key"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "gem-tck-key"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1beta/models",
+            "query": {
+              "pageSize": "1000"
+            },
+            "required_headers": {
+              "x-goog-api-key": "gem-tck-key"
+            },
+            "forbidden_headers": [
+              "authorization"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "models": [
+                {
+                  "name": "models/gemini-3.5-flash-lite",
+                  "displayName": "Gemini 3.5 Flash Lite",
+                  "inputTokenLimit": 1048576,
+                  "outputTokenLimit": 65536
+                }
+              ],
+              "nextPageToken": "next/tok+1&v=2"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1beta/models",
+            "query": {
+              "pageSize": "1000",
+              "pageToken": "next/tok+1&v=2"
+            },
+            "required_headers": {
+              "x-goog-api-key": "gem-tck-key"
+            },
+            "forbidden_headers": [
+              "authorization"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "models": [
+                {
+                  "name": "gemini-3.8-flash",
+                  "displayName": "Gemini 3.8 Flash"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "models": [
+          {
+            "id": "gemini-3.5-flash-lite",
+            "display_name": "Gemini 3.5 Flash Lite",
+            "context_window": 1048576,
+            "max_output": 65536
+          },
+          {
+            "id": "gemini-3.8-flash",
+            "display_name": "Gemini 3.8 Flash",
+            "context_window": null,
+            "max_output": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/list-models/anthropic-oauth-paginated",
+      "description": "Anthropic paginates GET /v1/models?limit=1000 via URL-encoded after_id with anthropic-version and OAuth beta headers",
+      "mode": "list_models",
+      "profile": {
+        "id": "anthropic-models",
+        "kind": "anthropic",
+        "credential_ref": "ant-oauth"
+      },
+      "credential": {
+        "kind": "oauth_bearer",
+        "token": "ant-oauth-tok"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": {
+              "limit": "1000"
+            },
+            "required_headers": {
+              "authorization": "Bearer ant-oauth-tok",
+              "anthropic-version": "2023-06-01",
+              "anthropic-beta": "oauth-2025-04-20"
+            },
+            "forbidden_headers": [
+              "x-api-key"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "id": "claude-sonnet-4-6",
+                  "display_name": "Claude Sonnet 4.6"
+                }
+              ],
+              "has_more": true,
+              "last_id": "claude/next+1"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": {
+              "limit": "1000",
+              "after_id": "claude/next+1"
+            },
+            "required_headers": {
+              "authorization": "Bearer ant-oauth-tok",
+              "anthropic-version": "2023-06-01",
+              "anthropic-beta": "oauth-2025-04-20"
+            },
+            "forbidden_headers": [
+              "x-api-key"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "id": "claude-haiku-4-5",
+                  "display_name": "Claude Haiku 4.5"
+                }
+              ],
+              "has_more": false,
+              "last_id": "claude-haiku-4-5"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "models": [
+          {
+            "id": "claude-sonnet-4-6",
+            "display_name": "Claude Sonnet 4.6",
+            "context_window": null,
+            "max_output": null
+          },
+          {
+            "id": "claude-haiku-4-5",
+            "display_name": "Claude Haiku 4.5",
+            "context_window": null,
+            "max_output": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/list-models/err-gemini-vertex-configuration",
+      "description": "Gemini Vertex (gcp_adc) refuses list_models() pre-flight with configuration error and zero HTTP requests",
+      "mode": "list_models",
+      "profile": {
+        "id": "gemini-vertex",
+        "kind": "gemini",
+        "credential_ref": "vertex-adc"
+      },
+      "credential": {
+        "kind": "gcp_adc",
+        "project": "demo-proj",
+        "location": "europe-west4",
+        "access_token": "ya29.vertex-tok"
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/list-models/err-already-cancelled",
+      "description": "Pre-cancelled list_models() fails closed as cancelled with zero outbound HTTP requests",
+      "mode": "list_models",
+      "profile": {
+        "id": "openai-cancelled",
+        "kind": "openai",
+        "credential_ref": "openai-key"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-cancel"
+      },
+      "client_options": {
+        "cancel_after_ms": 0
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "cancelled"
+        }
+      }
+    },
+    {
+      "id": "wire/list-models/err-anthropic-missing-last-id",
+      "description": "Anthropic has_more=true with missing or empty last_id fails closed with parse error",
+      "mode": "list_models",
+      "profile": {
+        "id": "anthropic-bad-cursor",
+        "kind": "anthropic",
+        "credential_ref": "ant-key"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-bad"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": {
+              "limit": "1000"
+            },
+            "required_headers": {
+              "x-api-key": "sk-ant-bad",
+              "anthropic-version": "2023-06-01"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "id": "claude-sonnet-4-6"
+                }
+              ],
+              "has_more": true,
+              "last_id": ""
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/list-models/err-gemini-repeated-page-token",
+      "description": "Gemini repeated nextPageToken cycle fails closed with parse error",
+      "mode": "list_models",
+      "profile": {
+        "id": "gemini-cycle",
+        "kind": "gemini",
+        "credential_ref": "gem-key"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "gem-cycle-key"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1beta/models",
+            "query": {
+              "pageSize": "1000"
+            },
+            "required_headers": {
+              "x-goog-api-key": "gem-cycle-key"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "models": [
+                {
+                  "name": "models/m1"
+                }
+              ],
+              "nextPageToken": "loop-tok"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1beta/models",
+            "query": {
+              "pageSize": "1000",
+              "pageToken": "loop-tok"
+            },
+            "required_headers": {
+              "x-goog-api-key": "gem-cycle-key"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "models": [
+                {
+                  "name": "models/m2"
+                }
+              ],
+              "nextPageToken": "loop-tok"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/list-models/err-anthropic-pagination-cap",
+      "description": "Paginated list_models exceeding MAX_MODEL_LIST_PAGES=20 fails closed with parse error after 20 requests",
+      "mode": "list_models",
+      "profile": {
+        "id": "anthropic-cap",
+        "kind": "anthropic",
+        "credential_ref": "ant-key"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-cap"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": {
+              "limit": "1000"
+            },
+            "required_headers": {
+              "x-api-key": "sk-ant-cap",
+              "anthropic-version": "2023-06-01"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "id": "m-1",
+                  "display_name": "Model 1"
+                }
+              ],
+              "has_more": true,
+              "last_id": "m-1"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": {
+              "limit": "1000",
+              "after_id": "m-1"
+            },
+            "required_headers": {
+              "x-api-key": "sk-ant-cap",
+              "anthropic-version": "2023-06-01"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "id": "m-2",
+                  "display_name": "Model 2"
+                }
+              ],
+              "has_more": true,
+              "last_id": "m-2"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": {
+              "limit": "1000",
+              "after_id": "m-2"
+            },
+            "required_headers": {
+              "x-api-key": "sk-ant-cap",
+              "anthropic-version": "2023-06-01"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "id": "m-3",
+                  "display_name": "Model 3"
+                }
+              ],
+              "has_more": true,
+              "last_id": "m-3"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": {
+              "limit": "1000",
+              "after_id": "m-3"
+            },
+            "required_headers": {
+              "x-api-key": "sk-ant-cap",
+              "anthropic-version": "2023-06-01"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "id": "m-4",
+                  "display_name": "Model 4"
+                }
+              ],
+              "has_more": true,
+              "last_id": "m-4"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": {
+              "limit": "1000",
+              "after_id": "m-4"
+            },
+            "required_headers": {
+              "x-api-key": "sk-ant-cap",
+              "anthropic-version": "2023-06-01"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "id": "m-5",
+                  "display_name": "Model 5"
+                }
+              ],
+              "has_more": true,
+              "last_id": "m-5"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": {
+              "limit": "1000",
+              "after_id": "m-5"
+            },
+            "required_headers": {
+              "x-api-key": "sk-ant-cap",
+              "anthropic-version": "2023-06-01"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "id": "m-6",
+                  "display_name": "Model 6"
+                }
+              ],
+              "has_more": true,
+              "last_id": "m-6"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": {
+              "limit": "1000",
+              "after_id": "m-6"
+            },
+            "required_headers": {
+              "x-api-key": "sk-ant-cap",
+              "anthropic-version": "2023-06-01"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "id": "m-7",
+                  "display_name": "Model 7"
+                }
+              ],
+              "has_more": true,
+              "last_id": "m-7"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": {
+              "limit": "1000",
+              "after_id": "m-7"
+            },
+            "required_headers": {
+              "x-api-key": "sk-ant-cap",
+              "anthropic-version": "2023-06-01"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "id": "m-8",
+                  "display_name": "Model 8"
+                }
+              ],
+              "has_more": true,
+              "last_id": "m-8"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": {
+              "limit": "1000",
+              "after_id": "m-8"
+            },
+            "required_headers": {
+              "x-api-key": "sk-ant-cap",
+              "anthropic-version": "2023-06-01"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "id": "m-9",
+                  "display_name": "Model 9"
+                }
+              ],
+              "has_more": true,
+              "last_id": "m-9"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": {
+              "limit": "1000",
+              "after_id": "m-9"
+            },
+            "required_headers": {
+              "x-api-key": "sk-ant-cap",
+              "anthropic-version": "2023-06-01"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "id": "m-10",
+                  "display_name": "Model 10"
+                }
+              ],
+              "has_more": true,
+              "last_id": "m-10"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": {
+              "limit": "1000",
+              "after_id": "m-10"
+            },
+            "required_headers": {
+              "x-api-key": "sk-ant-cap",
+              "anthropic-version": "2023-06-01"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "id": "m-11",
+                  "display_name": "Model 11"
+                }
+              ],
+              "has_more": true,
+              "last_id": "m-11"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": {
+              "limit": "1000",
+              "after_id": "m-11"
+            },
+            "required_headers": {
+              "x-api-key": "sk-ant-cap",
+              "anthropic-version": "2023-06-01"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "id": "m-12",
+                  "display_name": "Model 12"
+                }
+              ],
+              "has_more": true,
+              "last_id": "m-12"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": {
+              "limit": "1000",
+              "after_id": "m-12"
+            },
+            "required_headers": {
+              "x-api-key": "sk-ant-cap",
+              "anthropic-version": "2023-06-01"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "id": "m-13",
+                  "display_name": "Model 13"
+                }
+              ],
+              "has_more": true,
+              "last_id": "m-13"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": {
+              "limit": "1000",
+              "after_id": "m-13"
+            },
+            "required_headers": {
+              "x-api-key": "sk-ant-cap",
+              "anthropic-version": "2023-06-01"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "id": "m-14",
+                  "display_name": "Model 14"
+                }
+              ],
+              "has_more": true,
+              "last_id": "m-14"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": {
+              "limit": "1000",
+              "after_id": "m-14"
+            },
+            "required_headers": {
+              "x-api-key": "sk-ant-cap",
+              "anthropic-version": "2023-06-01"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "id": "m-15",
+                  "display_name": "Model 15"
+                }
+              ],
+              "has_more": true,
+              "last_id": "m-15"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": {
+              "limit": "1000",
+              "after_id": "m-15"
+            },
+            "required_headers": {
+              "x-api-key": "sk-ant-cap",
+              "anthropic-version": "2023-06-01"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "id": "m-16",
+                  "display_name": "Model 16"
+                }
+              ],
+              "has_more": true,
+              "last_id": "m-16"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": {
+              "limit": "1000",
+              "after_id": "m-16"
+            },
+            "required_headers": {
+              "x-api-key": "sk-ant-cap",
+              "anthropic-version": "2023-06-01"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "id": "m-17",
+                  "display_name": "Model 17"
+                }
+              ],
+              "has_more": true,
+              "last_id": "m-17"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": {
+              "limit": "1000",
+              "after_id": "m-17"
+            },
+            "required_headers": {
+              "x-api-key": "sk-ant-cap",
+              "anthropic-version": "2023-06-01"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "id": "m-18",
+                  "display_name": "Model 18"
+                }
+              ],
+              "has_more": true,
+              "last_id": "m-18"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": {
+              "limit": "1000",
+              "after_id": "m-18"
+            },
+            "required_headers": {
+              "x-api-key": "sk-ant-cap",
+              "anthropic-version": "2023-06-01"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "id": "m-19",
+                  "display_name": "Model 19"
+                }
+              ],
+              "has_more": true,
+              "last_id": "m-19"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": {
+              "limit": "1000",
+              "after_id": "m-19"
+            },
+            "required_headers": {
+              "x-api-key": "sk-ant-cap",
+              "anthropic-version": "2023-06-01"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "id": "m-20",
+                  "display_name": "Model 20"
+                }
+              ],
+              "has_more": true,
+              "last_id": "m-20"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/list-models/retry-429-then-ok",
+      "description": "list_models retries HTTP 429 via RateLimitRetry and succeeds on retry",
+      "mode": "list_models",
+      "profile": {
+        "id": "openai-429",
+        "kind": "openai",
+        "credential_ref": "openai-key"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-retry"
+      },
+      "client_options": {
+        "retry_backoff_base_ms": 0
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "required_headers": {
+              "authorization": "Bearer sk-tck-retry"
+            }
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after": "0"
+            },
+            "body_json": {
+              "error": {
+                "message": "slow down"
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "required_headers": {
+              "authorization": "Bearer sk-tck-retry"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "id": "gpt-6-luna"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "models": [
+          {
+            "id": "gpt-6-luna",
+            "display_name": null,
+            "context_window": null,
+            "max_output": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/list-models/err-redirect-302-not-followed",
+      "description": "list_models refuses 302 redirect fail-closed as status error without following Location",
+      "mode": "list_models",
+      "profile": {
+        "id": "openai-302",
+        "kind": "openai",
+        "credential_ref": "openai-key"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-302"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "required_headers": {
+              "authorization": "Bearer sk-tck-302"
+            }
+          },
+          "response": {
+            "status": 302,
+            "headers": {
+              "location": "http://127.0.0.1:9/stolen"
+            },
+            "body_text": ""
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 302
+        }
+      }
+    }
+  ]
+}

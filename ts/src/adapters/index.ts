@@ -1,6 +1,7 @@
-import type { ProviderCredential } from "../credential.js";
+import { ProviderCredential } from "../credential.js";
+import { LlmClientError, ProfileValidationError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
-import type { ProviderProfile } from "../profile.js";
+import { ProviderProfile, type ProviderProfileParams } from "../profile.js";
 import type { ClientOptions, LlmProvider } from "../provider.js";
 import { AnthropicProvider } from "./anthropic.js";
 import { GeminiProvider } from "./gemini.js";
@@ -16,6 +17,8 @@ export {
 export { GEMINI_DEFAULT_BASE_URL, GeminiProvider } from "./gemini.js";
 export { OPENROUTER_DEFAULT_BASE_URL, OpenAiChatProvider } from "./openai_chat.js";
 export { OPENAI_DEFAULT_BASE_URL, OpenAiResponsesProvider } from "./openai_responses.js";
+
+export type DirectFactoryOptions = ClientOptions & { readonly base_url?: string };
 
 /**
  * Constructs the concrete `LlmProvider` for any validated `ProviderProfile` and optional
@@ -40,5 +43,173 @@ export function createProvider(
       return new AnthropicProvider(profile, credential, options);
     default:
       return assertNever(kind, "unhandled ProviderKind");
+  }
+}
+
+function splitDirectFactoryOptions(options?: DirectFactoryOptions): {
+  baseUrl: string | undefined;
+  clientOptions: ClientOptions;
+} {
+  if (options === undefined) {
+    return { baseUrl: undefined, clientOptions: {} };
+  }
+  if (typeof options !== "object" || options === null || Array.isArray(options)) {
+    throw LlmClientError.configuration("DirectFactoryOptions must be a plain object");
+  }
+  const { base_url, ...rest } = options;
+  if (base_url !== undefined && typeof base_url !== "string") {
+    throw LlmClientError.configuration("DirectFactoryOptions.base_url must be a string");
+  }
+  return { baseUrl: base_url, clientOptions: rest };
+}
+
+function createProfileOrConfigError(params: ProviderProfileParams): ProviderProfile {
+  try {
+    return ProviderProfile.create(params);
+  } catch (err) {
+    if (err instanceof ProfileValidationError) {
+      throw LlmClientError.configuration(err.message);
+    }
+    throw err;
+  }
+}
+
+/** Direct factory for OpenAI (Responses API). Caller owns the returned provider and must close/dispose it. */
+export function openai(apiKey: string, options?: DirectFactoryOptions): LlmProvider {
+  const { baseUrl, clientOptions } = splitDirectFactoryOptions(options);
+  const profile = createProfileOrConfigError({
+    id: "openai",
+    kind: "openai",
+    credential_ref: "openai",
+    ...(baseUrl !== undefined ? { base_url: baseUrl } : {}),
+  });
+  const cred = ProviderCredential.apiKey(apiKey);
+  try {
+    return createProvider(profile, cred, clientOptions);
+  } finally {
+    cred.close();
+  }
+}
+
+/** Direct factory for Google Gemini (Developer API). */
+export function gemini(apiKey: string, options?: DirectFactoryOptions): LlmProvider {
+  const { baseUrl, clientOptions } = splitDirectFactoryOptions(options);
+  const profile = createProfileOrConfigError({
+    id: "gemini",
+    kind: "gemini",
+    credential_ref: "gemini",
+    ...(baseUrl !== undefined ? { base_url: baseUrl } : {}),
+  });
+  const cred = ProviderCredential.apiKey(apiKey);
+  try {
+    return createProvider(profile, cred, clientOptions);
+  } finally {
+    cred.close();
+  }
+}
+
+/** Direct factory for Google Gemini on Vertex AI (`gcp_adc`; requires non-empty `accessToken`). */
+export function geminiVertex(
+  project: string,
+  location: string,
+  accessToken: string,
+  options?: DirectFactoryOptions,
+): LlmProvider {
+  if (typeof accessToken !== "string" || accessToken.trim().length === 0) {
+    throw LlmClientError.configuration("geminiVertex requires a non-empty accessToken");
+  }
+  const { baseUrl, clientOptions } = splitDirectFactoryOptions(options);
+  const profile = createProfileOrConfigError({
+    id: "gemini-vertex",
+    kind: "gemini",
+    credential_ref: "gemini-vertex",
+    ...(baseUrl !== undefined ? { base_url: baseUrl } : {}),
+  });
+  const cred = ProviderCredential.gcpAdc(project, location, accessToken);
+  try {
+    return createProvider(profile, cred, clientOptions);
+  } finally {
+    cred.close();
+  }
+}
+
+/** Direct factory for Anthropic (Messages API). */
+export function anthropic(apiKey: string, options?: DirectFactoryOptions): LlmProvider {
+  const { baseUrl, clientOptions } = splitDirectFactoryOptions(options);
+  const profile = createProfileOrConfigError({
+    id: "anthropic",
+    kind: "anthropic",
+    credential_ref: "anthropic",
+    ...(baseUrl !== undefined ? { base_url: baseUrl } : {}),
+  });
+  const cred = ProviderCredential.apiKey(apiKey);
+  try {
+    return createProvider(profile, cred, clientOptions);
+  } finally {
+    cred.close();
+  }
+}
+
+/** Direct factory for OpenRouter. */
+export function openrouter(apiKey: string, options?: DirectFactoryOptions): LlmProvider {
+  const { baseUrl, clientOptions } = splitDirectFactoryOptions(options);
+  const profile = createProfileOrConfigError({
+    id: "openrouter",
+    kind: "openrouter",
+    credential_ref: "openrouter",
+    ...(baseUrl !== undefined ? { base_url: baseUrl } : {}),
+  });
+  const cred = ProviderCredential.apiKey(apiKey);
+  try {
+    return createProvider(profile, cred, clientOptions);
+  } finally {
+    cred.close();
+  }
+}
+
+/** Direct factory for OpenAI-compatible endpoints (omitting `apiKey` is allowed only on loopback). */
+export function openaiCompatible(
+  baseUrl: string,
+  apiKey?: string,
+  options?: ClientOptions,
+): LlmProvider {
+  const profile = createProfileOrConfigError({
+    id: "openai-compatible",
+    kind: "openai_compatible",
+    base_url: baseUrl,
+    ...(apiKey !== undefined ? { credential_ref: "openai-compatible" } : {}),
+  });
+  if (apiKey === undefined) {
+    return createProvider(profile, null, options);
+  }
+  const cred = ProviderCredential.apiKey(apiKey);
+  try {
+    return createProvider(profile, cred, options);
+  } finally {
+    cred.close();
+  }
+}
+
+/** Direct factory for Azure OpenAI (Chat Completions + `/openai/models`). */
+export function azureOpenai(
+  endpoint: string,
+  deployment: string,
+  apiVersion: string,
+  apiKey: string,
+  options?: ClientOptions,
+): LlmProvider {
+  const profile = createProfileOrConfigError({
+    id: "azure-openai",
+    kind: "openai_compatible",
+    base_url: endpoint,
+    credential_ref: "azure-openai",
+    deployment,
+    api_version: apiVersion,
+  });
+  const cred = ProviderCredential.apiKey(apiKey);
+  try {
+    return createProvider(profile, cred, options);
+  } finally {
+    cred.close();
   }
 }

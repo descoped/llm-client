@@ -1,6 +1,8 @@
 package io.descoped.llm.client;
 
 import io.descoped.llm.client.error.LlmProviderError;
+import io.descoped.llm.client.error.LlmProviderException;
+import io.descoped.llm.client.error.ProfileException;
 import io.descoped.llm.client.internal.adapters.AdapterSupport;
 import io.descoped.llm.client.internal.adapters.AnthropicProvider;
 import io.descoped.llm.client.internal.adapters.GeminiProvider;
@@ -65,6 +67,614 @@ public final class LlmProviders {
             case GEMINI -> createGemini(profile, credential, opts);
             case ANTHROPIC -> createAnthropic(profile, credential, opts);
         };
+    }
+
+    /**
+     * Direct factory for vendor OpenAI (Responses API) using default options
+     * ({@code spec/v0.1.md} §4.3).
+     *
+     * @param apiKey OpenAI API key
+     * @return concrete OpenAI provider owning its own secret copy
+     */
+    public static LlmProvider openai(String apiKey) {
+        return openai(apiKey, null, ClientOptions.DEFAULTS);
+    }
+
+    /**
+     * Direct factory for vendor OpenAI (Responses API) from a char array using default options.
+     * The supplied {@code apiKey} array is wiped in-place before returning, including on error.
+     *
+     * @param apiKey OpenAI API key characters (wiped in-place)
+     * @return concrete OpenAI provider owning its own secret copy
+     */
+    public static LlmProvider openai(char[] apiKey) {
+        return openai(apiKey, null, ClientOptions.DEFAULTS);
+    }
+
+    /**
+     * Direct factory for vendor OpenAI (Responses API) with optional base URL override and client
+     * options ({@code spec/v0.1.md} §4.3).
+     *
+     * @param apiKey OpenAI API key
+     * @param baseUrl optional base URL override (null uses vendor default)
+     * @param options optional client options (null uses {@link ClientOptions#DEFAULTS})
+     * @return concrete OpenAI provider owning its own secret copy
+     */
+    public static LlmProvider openai(String apiKey, String baseUrl, ClientOptions options) {
+        ProviderProfile profile =
+                buildDirectProfile(
+                        ProviderProfileParams.builder("openai", ProviderKind.OPENAI)
+                                .credentialRef("openai")
+                                .baseUrl(baseUrl)
+                                .build());
+        try (ProviderCredential cred = ProviderCredential.apiKey(apiKey)) {
+            return create(profile, cred, options);
+        }
+    }
+
+    /**
+     * Direct factory for vendor OpenAI (Responses API) from a char array with optional base URL
+     * override and client options. The supplied {@code apiKey} array is wiped in-place before
+     * returning, including on error.
+     *
+     * @param apiKey OpenAI API key characters (wiped in-place)
+     * @param baseUrl optional base URL override (null uses vendor default)
+     * @param options optional client options (null uses {@link ClientOptions#DEFAULTS})
+     * @return concrete OpenAI provider owning its own secret copy
+     */
+    public static LlmProvider openai(char[] apiKey, String baseUrl, ClientOptions options) {
+        try {
+            ProviderProfile profile =
+                    buildDirectProfile(
+                            ProviderProfileParams.builder("openai", ProviderKind.OPENAI)
+                                    .credentialRef("openai")
+                                    .baseUrl(baseUrl)
+                                    .build());
+            try (ProviderCredential cred = ProviderCredential.apiKey(apiKey)) {
+                return create(profile, cred, options);
+            }
+        } finally {
+            wipeChars(apiKey);
+        }
+    }
+
+    /**
+     * Direct factory for Google Gemini (Developer API) using default options
+     * ({@code spec/v0.1.md} §4.3).
+     *
+     * @param apiKey Gemini API key
+     * @return concrete Gemini provider owning its own secret copy
+     */
+    public static LlmProvider gemini(String apiKey) {
+        return gemini(apiKey, null, ClientOptions.DEFAULTS);
+    }
+
+    /**
+     * Direct factory for Google Gemini (Developer API) from a char array using default options.
+     * The supplied {@code apiKey} array is wiped in-place before returning, including on error.
+     *
+     * @param apiKey Gemini API key characters (wiped in-place)
+     * @return concrete Gemini provider owning its own secret copy
+     */
+    public static LlmProvider gemini(char[] apiKey) {
+        return gemini(apiKey, null, ClientOptions.DEFAULTS);
+    }
+
+    /**
+     * Direct factory for Google Gemini (Developer API) with optional base URL override and client
+     * options ({@code spec/v0.1.md} §4.3).
+     *
+     * @param apiKey Gemini API key
+     * @param baseUrl optional base URL override (null uses vendor default)
+     * @param options optional client options (null uses {@link ClientOptions#DEFAULTS})
+     * @return concrete Gemini provider owning its own secret copy
+     */
+    public static LlmProvider gemini(String apiKey, String baseUrl, ClientOptions options) {
+        ProviderProfile profile =
+                buildDirectProfile(
+                        ProviderProfileParams.builder("gemini", ProviderKind.GEMINI)
+                                .credentialRef("gemini")
+                                .baseUrl(baseUrl)
+                                .build());
+        try (ProviderCredential cred = ProviderCredential.apiKey(apiKey)) {
+            return create(profile, cred, options);
+        }
+    }
+
+    /**
+     * Direct factory for Google Gemini (Developer API) from a char array with optional base URL
+     * override and client options. The supplied {@code apiKey} array is wiped in-place before
+     * returning, including on error.
+     *
+     * @param apiKey Gemini API key characters (wiped in-place)
+     * @param baseUrl optional base URL override (null uses vendor default)
+     * @param options optional client options (null uses {@link ClientOptions#DEFAULTS})
+     * @return concrete Gemini provider owning its own secret copy
+     */
+    public static LlmProvider gemini(char[] apiKey, String baseUrl, ClientOptions options) {
+        try {
+            ProviderProfile profile =
+                    buildDirectProfile(
+                            ProviderProfileParams.builder("gemini", ProviderKind.GEMINI)
+                                    .credentialRef("gemini")
+                                    .baseUrl(baseUrl)
+                                    .build());
+            try (ProviderCredential cred = ProviderCredential.apiKey(apiKey)) {
+                return create(profile, cred, options);
+            }
+        } finally {
+            wipeChars(apiKey);
+        }
+    }
+
+    /**
+     * Direct factory for Google Gemini on Vertex AI ({@code gcp_adc}) using default options
+     * ({@code spec/v0.1.md} §4.3). Requires a non-empty {@code accessToken} eagerly.
+     *
+     * @param project GCP project identifier matching {@code ^[a-z0-9][a-z0-9-]{0,62}$}
+     * @param location GCP location identifier matching {@code ^[a-z0-9][a-z0-9-]{0,62}$}
+     * @param accessToken non-empty OAuth2 bearer access token
+     * @return concrete Gemini Vertex provider owning its own secret copy
+     */
+    public static LlmProvider geminiVertex(String project, String location, String accessToken) {
+        return geminiVertex(project, location, accessToken, null, ClientOptions.DEFAULTS);
+    }
+
+    /**
+     * Direct factory for Google Gemini on Vertex AI ({@code gcp_adc}) from a char array using
+     * default options. Requires a non-empty {@code accessToken} eagerly; wipes {@code accessToken}
+     * in-place before returning, including on error.
+     *
+     * @param project GCP project identifier matching {@code ^[a-z0-9][a-z0-9-]{0,62}$}
+     * @param location GCP location identifier matching {@code ^[a-z0-9][a-z0-9-]{0,62}$}
+     * @param accessToken non-empty OAuth2 bearer access token characters (wiped in-place)
+     * @return concrete Gemini Vertex provider owning its own secret copy
+     */
+    public static LlmProvider geminiVertex(String project, String location, char[] accessToken) {
+        return geminiVertex(project, location, accessToken, null, ClientOptions.DEFAULTS);
+    }
+
+    /**
+     * Direct factory for Google Gemini on Vertex AI ({@code gcp_adc}) with optional base URL
+     * override and client options ({@code spec/v0.1.md} §4.3). Requires a non-empty
+     * {@code accessToken} eagerly.
+     *
+     * @param project GCP project identifier matching {@code ^[a-z0-9][a-z0-9-]{0,62}$}
+     * @param location GCP location identifier matching {@code ^[a-z0-9][a-z0-9-]{0,62}$}
+     * @param accessToken non-empty OAuth2 bearer access token
+     * @param baseUrl optional base URL override (null uses Vertex location default)
+     * @param options optional client options (null uses {@link ClientOptions#DEFAULTS})
+     * @return concrete Gemini Vertex provider owning its own secret copy
+     */
+    public static LlmProvider geminiVertex(
+            String project,
+            String location,
+            String accessToken,
+            String baseUrl,
+            ClientOptions options) {
+        if (accessToken == null || accessToken.trim().isEmpty()) {
+            throw new LlmProviderError.Configuration(
+                            "geminiVertex requires a non-empty accessToken")
+                    .toException();
+        }
+        ProviderProfile profile =
+                buildDirectProfile(
+                        ProviderProfileParams.builder("gemini-vertex", ProviderKind.GEMINI)
+                                .credentialRef("gemini-vertex")
+                                .baseUrl(baseUrl)
+                                .build());
+        try (ProviderCredential cred = ProviderCredential.gcpAdc(project, location, accessToken)) {
+            return create(profile, cred, options);
+        }
+    }
+
+    /**
+     * Direct factory for Google Gemini on Vertex AI ({@code gcp_adc}) from a char array with
+     * optional base URL override and client options ({@code spec/v0.1.md} §4.3). Requires a
+     * non-empty {@code accessToken} eagerly; wipes {@code accessToken} in-place before returning,
+     * including on error.
+     *
+     * @param project GCP project identifier matching {@code ^[a-z0-9][a-z0-9-]{0,62}$}
+     * @param location GCP location identifier matching {@code ^[a-z0-9][a-z0-9-]{0,62}$}
+     * @param accessToken non-empty OAuth2 bearer access token characters (wiped in-place)
+     * @param baseUrl optional base URL override (null uses Vertex location default)
+     * @param options optional client options (null uses {@link ClientOptions#DEFAULTS})
+     * @return concrete Gemini Vertex provider owning its own secret copy
+     */
+    public static LlmProvider geminiVertex(
+            String project,
+            String location,
+            char[] accessToken,
+            String baseUrl,
+            ClientOptions options) {
+        if (accessToken == null) {
+            throw new LlmProviderError.Configuration(
+                            "geminiVertex requires a non-empty accessToken")
+                    .toException();
+        }
+        try {
+            if (isBlankChars(accessToken)) {
+                throw new LlmProviderError.Configuration(
+                                "geminiVertex requires a non-empty accessToken")
+                        .toException();
+            }
+            ProviderProfile profile =
+                    buildDirectProfile(
+                            ProviderProfileParams.builder("gemini-vertex", ProviderKind.GEMINI)
+                                    .credentialRef("gemini-vertex")
+                                    .baseUrl(baseUrl)
+                                    .build());
+            try (ProviderCredential cred =
+                    ProviderCredential.gcpAdcChars(project, location, accessToken)) {
+                return create(profile, cred, options);
+            }
+        } finally {
+            wipeChars(accessToken);
+        }
+    }
+
+    /**
+     * Direct factory for Anthropic (Messages API) using default options
+     * ({@code spec/v0.1.md} §4.3).
+     *
+     * @param apiKey Anthropic API key
+     * @return concrete Anthropic provider owning its own secret copy
+     */
+    public static LlmProvider anthropic(String apiKey) {
+        return anthropic(apiKey, null, ClientOptions.DEFAULTS);
+    }
+
+    /**
+     * Direct factory for Anthropic (Messages API) from a char array using default options. The
+     * supplied {@code apiKey} array is wiped in-place before returning, including on error.
+     *
+     * @param apiKey Anthropic API key characters (wiped in-place)
+     * @return concrete Anthropic provider owning its own secret copy
+     */
+    public static LlmProvider anthropic(char[] apiKey) {
+        return anthropic(apiKey, null, ClientOptions.DEFAULTS);
+    }
+
+    /**
+     * Direct factory for Anthropic (Messages API) with optional base URL override and client
+     * options ({@code spec/v0.1.md} §4.3).
+     *
+     * @param apiKey Anthropic API key
+     * @param baseUrl optional base URL override (null uses vendor default)
+     * @param options optional client options (null uses {@link ClientOptions#DEFAULTS})
+     * @return concrete Anthropic provider owning its own secret copy
+     */
+    public static LlmProvider anthropic(String apiKey, String baseUrl, ClientOptions options) {
+        ProviderProfile profile =
+                buildDirectProfile(
+                        ProviderProfileParams.builder("anthropic", ProviderKind.ANTHROPIC)
+                                .credentialRef("anthropic")
+                                .baseUrl(baseUrl)
+                                .build());
+        try (ProviderCredential cred = ProviderCredential.apiKey(apiKey)) {
+            return create(profile, cred, options);
+        }
+    }
+
+    /**
+     * Direct factory for Anthropic (Messages API) from a char array with optional base URL
+     * override and client options. The supplied {@code apiKey} array is wiped in-place before
+     * returning, including on error.
+     *
+     * @param apiKey Anthropic API key characters (wiped in-place)
+     * @param baseUrl optional base URL override (null uses vendor default)
+     * @param options optional client options (null uses {@link ClientOptions#DEFAULTS})
+     * @return concrete Anthropic provider owning its own secret copy
+     */
+    public static LlmProvider anthropic(char[] apiKey, String baseUrl, ClientOptions options) {
+        try {
+            ProviderProfile profile =
+                    buildDirectProfile(
+                            ProviderProfileParams.builder("anthropic", ProviderKind.ANTHROPIC)
+                                    .credentialRef("anthropic")
+                                    .baseUrl(baseUrl)
+                                    .build());
+            try (ProviderCredential cred = ProviderCredential.apiKey(apiKey)) {
+                return create(profile, cred, options);
+            }
+        } finally {
+            wipeChars(apiKey);
+        }
+    }
+
+    /**
+     * Direct factory for OpenRouter using default options ({@code spec/v0.1.md} §4.3).
+     *
+     * @param apiKey OpenRouter API key
+     * @return concrete OpenRouter provider owning its own secret copy
+     */
+    public static LlmProvider openrouter(String apiKey) {
+        return openrouter(apiKey, null, ClientOptions.DEFAULTS);
+    }
+
+    /**
+     * Direct factory for OpenRouter from a char array using default options. The supplied
+     * {@code apiKey} array is wiped in-place before returning, including on error.
+     *
+     * @param apiKey OpenRouter API key characters (wiped in-place)
+     * @return concrete OpenRouter provider owning its own secret copy
+     */
+    public static LlmProvider openrouter(char[] apiKey) {
+        return openrouter(apiKey, null, ClientOptions.DEFAULTS);
+    }
+
+    /**
+     * Direct factory for OpenRouter with optional base URL override and client options
+     * ({@code spec/v0.1.md} §4.3).
+     *
+     * @param apiKey OpenRouter API key
+     * @param baseUrl optional base URL override (null uses vendor default)
+     * @param options optional client options (null uses {@link ClientOptions#DEFAULTS})
+     * @return concrete OpenRouter provider owning its own secret copy
+     */
+    public static LlmProvider openrouter(String apiKey, String baseUrl, ClientOptions options) {
+        ProviderProfile profile =
+                buildDirectProfile(
+                        ProviderProfileParams.builder("openrouter", ProviderKind.OPENROUTER)
+                                .credentialRef("openrouter")
+                                .baseUrl(baseUrl)
+                                .build());
+        try (ProviderCredential cred = ProviderCredential.apiKey(apiKey)) {
+            return create(profile, cred, options);
+        }
+    }
+
+    /**
+     * Direct factory for OpenRouter from a char array with optional base URL override and client
+     * options. The supplied {@code apiKey} array is wiped in-place before returning, including on
+     * error.
+     *
+     * @param apiKey OpenRouter API key characters (wiped in-place)
+     * @param baseUrl optional base URL override (null uses vendor default)
+     * @param options optional client options (null uses {@link ClientOptions#DEFAULTS})
+     * @return concrete OpenRouter provider owning its own secret copy
+     */
+    public static LlmProvider openrouter(char[] apiKey, String baseUrl, ClientOptions options) {
+        try {
+            ProviderProfile profile =
+                    buildDirectProfile(
+                            ProviderProfileParams.builder("openrouter", ProviderKind.OPENROUTER)
+                                    .credentialRef("openrouter")
+                                    .baseUrl(baseUrl)
+                                    .build());
+            try (ProviderCredential cred = ProviderCredential.apiKey(apiKey)) {
+                return create(profile, cred, options);
+            }
+        } finally {
+            wipeChars(apiKey);
+        }
+    }
+
+    /**
+     * Direct factory for keyless local loopback OpenAI-compatible servers (e.g. Ollama, vLLM, LM
+     * Studio) using default options ({@code spec/v0.1.md} §4.3). Non-loopback endpoints fail
+     * closed requiring an API key.
+     *
+     * @param baseUrl server base URL without {@code /v1} suffix
+     * @return concrete OpenAI-compatible provider
+     */
+    public static LlmProvider openaiCompatible(String baseUrl) {
+        return openaiCompatible(baseUrl, (String) null, ClientOptions.DEFAULTS);
+    }
+
+    /**
+     * Direct factory for keyless local loopback OpenAI-compatible servers with custom client
+     * options ({@code spec/v0.1.md} §4.3). Non-loopback endpoints fail closed requiring an API
+     * key.
+     *
+     * @param baseUrl server base URL without {@code /v1} suffix
+     * @param options optional client options (null uses {@link ClientOptions#DEFAULTS})
+     * @return concrete OpenAI-compatible provider
+     */
+    public static LlmProvider openaiCompatible(String baseUrl, ClientOptions options) {
+        return openaiCompatible(baseUrl, (String) null, options);
+    }
+
+    /**
+     * Direct factory for OpenAI-compatible servers with an optional API key and default options
+     * ({@code spec/v0.1.md} §4.3).
+     *
+     * @param baseUrl server base URL without {@code /v1} suffix
+     * @param apiKey optional API key (null allowed only for loopback endpoints)
+     * @return concrete OpenAI-compatible provider
+     */
+    public static LlmProvider openaiCompatible(String baseUrl, String apiKey) {
+        return openaiCompatible(baseUrl, apiKey, ClientOptions.DEFAULTS);
+    }
+
+    /**
+     * Direct factory for OpenAI-compatible servers with an optional char-array API key and default
+     * options. When non-null, {@code apiKey} is wiped in-place before returning, including on
+     * error.
+     *
+     * @param baseUrl server base URL without {@code /v1} suffix
+     * @param apiKey optional API key characters (wiped in-place if non-null; null allowed only for
+     *     loopback endpoints)
+     * @return concrete OpenAI-compatible provider
+     */
+    public static LlmProvider openaiCompatible(String baseUrl, char[] apiKey) {
+        return openaiCompatible(baseUrl, apiKey, ClientOptions.DEFAULTS);
+    }
+
+    /**
+     * Direct factory for OpenAI-compatible servers with an optional API key and custom client
+     * options ({@code spec/v0.1.md} §4.3).
+     *
+     * @param baseUrl server base URL without {@code /v1} suffix
+     * @param apiKey optional API key (null allowed only for loopback endpoints)
+     * @param options optional client options (null uses {@link ClientOptions#DEFAULTS})
+     * @return concrete OpenAI-compatible provider
+     */
+    public static LlmProvider openaiCompatible(
+            String baseUrl, String apiKey, ClientOptions options) {
+        ProviderProfileParams.Builder params =
+                ProviderProfileParams.builder("openai-compatible", ProviderKind.OPENAI_COMPATIBLE)
+                        .baseUrl(baseUrl);
+        if (apiKey == null) {
+            ProviderProfile profile = buildDirectProfile(params.build());
+            return create(profile, null, options);
+        }
+        params.credentialRef("openai-compatible");
+        ProviderProfile profile = buildDirectProfile(params.build());
+        try (ProviderCredential cred = ProviderCredential.apiKey(apiKey)) {
+            return create(profile, cred, options);
+        }
+    }
+
+    /**
+     * Direct factory for OpenAI-compatible servers with an optional char-array API key and custom
+     * client options. When non-null, {@code apiKey} is wiped in-place before returning, including
+     * on error.
+     *
+     * @param baseUrl server base URL without {@code /v1} suffix
+     * @param apiKey optional API key characters (wiped in-place if non-null; null allowed only for
+     *     loopback endpoints)
+     * @param options optional client options (null uses {@link ClientOptions#DEFAULTS})
+     * @return concrete OpenAI-compatible provider
+     */
+    public static LlmProvider openaiCompatible(
+            String baseUrl, char[] apiKey, ClientOptions options) {
+        try {
+            ProviderProfileParams.Builder params =
+                    ProviderProfileParams.builder(
+                                    "openai-compatible", ProviderKind.OPENAI_COMPATIBLE)
+                            .baseUrl(baseUrl);
+            if (apiKey == null) {
+                ProviderProfile profile = buildDirectProfile(params.build());
+                return create(profile, null, options);
+            }
+            params.credentialRef("openai-compatible");
+            ProviderProfile profile = buildDirectProfile(params.build());
+            try (ProviderCredential cred = ProviderCredential.apiKey(apiKey)) {
+                return create(profile, cred, options);
+            }
+        } finally {
+            wipeChars(apiKey);
+        }
+    }
+
+    /**
+     * Direct factory for Azure OpenAI (Chat Completions and {@code /openai/models}) using default
+     * options ({@code spec/v0.1.md} §4.3).
+     *
+     * @param endpoint Azure OpenAI endpoint URL
+     * @param deployment Azure deployment name
+     * @param apiVersion Azure API version string
+     * @param apiKey Azure OpenAI API key
+     * @return concrete Azure OpenAI provider owning its own secret copy
+     */
+    public static LlmProvider azureOpenai(
+            String endpoint, String deployment, String apiVersion, String apiKey) {
+        return azureOpenai(endpoint, deployment, apiVersion, apiKey, ClientOptions.DEFAULTS);
+    }
+
+    /**
+     * Direct factory for Azure OpenAI from a char-array API key using default options. The
+     * supplied {@code apiKey} array is wiped in-place before returning, including on error.
+     *
+     * @param endpoint Azure OpenAI endpoint URL
+     * @param deployment Azure deployment name
+     * @param apiVersion Azure API version string
+     * @param apiKey Azure OpenAI API key characters (wiped in-place)
+     * @return concrete Azure OpenAI provider owning its own secret copy
+     */
+    public static LlmProvider azureOpenai(
+            String endpoint, String deployment, String apiVersion, char[] apiKey) {
+        return azureOpenai(endpoint, deployment, apiVersion, apiKey, ClientOptions.DEFAULTS);
+    }
+
+    /**
+     * Direct factory for Azure OpenAI with custom client options ({@code spec/v0.1.md} §4.3).
+     *
+     * @param endpoint Azure OpenAI endpoint URL
+     * @param deployment Azure deployment name
+     * @param apiVersion Azure API version string
+     * @param apiKey Azure OpenAI API key
+     * @param options optional client options (null uses {@link ClientOptions#DEFAULTS})
+     * @return concrete Azure OpenAI provider owning its own secret copy
+     */
+    public static LlmProvider azureOpenai(
+            String endpoint,
+            String deployment,
+            String apiVersion,
+            String apiKey,
+            ClientOptions options) {
+        ProviderProfile profile =
+                buildDirectProfile(
+                        ProviderProfileParams.builder(
+                                        "azure-openai", ProviderKind.OPENAI_COMPATIBLE)
+                                .baseUrl(endpoint)
+                                .deployment(deployment)
+                                .apiVersion(apiVersion)
+                                .credentialRef("azure-openai")
+                                .build());
+        try (ProviderCredential cred = ProviderCredential.apiKey(apiKey)) {
+            return create(profile, cred, options);
+        }
+    }
+
+    /**
+     * Direct factory for Azure OpenAI from a char-array API key with custom client options. The
+     * supplied {@code apiKey} array is wiped in-place before returning, including on error.
+     *
+     * @param endpoint Azure OpenAI endpoint URL
+     * @param deployment Azure deployment name
+     * @param apiVersion Azure API version string
+     * @param apiKey Azure OpenAI API key characters (wiped in-place)
+     * @param options optional client options (null uses {@link ClientOptions#DEFAULTS})
+     * @return concrete Azure OpenAI provider owning its own secret copy
+     */
+    public static LlmProvider azureOpenai(
+            String endpoint,
+            String deployment,
+            String apiVersion,
+            char[] apiKey,
+            ClientOptions options) {
+        try {
+            ProviderProfile profile =
+                    buildDirectProfile(
+                            ProviderProfileParams.builder(
+                                            "azure-openai", ProviderKind.OPENAI_COMPATIBLE)
+                                    .baseUrl(endpoint)
+                                    .deployment(deployment)
+                                    .apiVersion(apiVersion)
+                                    .credentialRef("azure-openai")
+                                    .build());
+            try (ProviderCredential cred = ProviderCredential.apiKey(apiKey)) {
+                return create(profile, cred, options);
+            }
+        } finally {
+            wipeChars(apiKey);
+        }
+    }
+
+    private static ProviderProfile buildDirectProfile(ProviderProfileParams params) {
+        try {
+            return ProviderProfile.of(params);
+        } catch (ProfileException ex) {
+            throw new LlmProviderException(
+                    new LlmProviderError.Configuration(ex.getMessage()), ex);
+        }
+    }
+
+    private static boolean isBlankChars(char[] chars) {
+        for (char c : chars) {
+            if (!Character.isWhitespace(c)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static void wipeChars(char[] chars) {
+        if (chars != null) {
+            Arrays.fill(chars, '\0');
+        }
     }
 
     private static LlmProvider createOpenAi(

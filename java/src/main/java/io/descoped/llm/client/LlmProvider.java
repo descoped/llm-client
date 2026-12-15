@@ -11,6 +11,12 @@ import java.util.Set;
 public interface LlmProvider extends AutoCloseable {
 
     /**
+     * Maximum number of pages followed by paginated {@link #listModels(CancellationToken)} calls
+     * before failing closed with {@link LlmProviderError.Parse} ({@code spec/v0.1.md} §7.1).
+     */
+    int MAX_MODEL_LIST_PAGES = 20;
+
+    /**
      * Returns the profile/provider identifier for tracing.
      *
      * @return provider name
@@ -60,6 +66,19 @@ public interface LlmProvider extends AutoCloseable {
     }
 
     /**
+     * Executes a unary completion request with {@link CancellationToken#none()}
+     * ({@code spec/v0.1.md} §4.3).
+     *
+     * @param request completion request
+     * @return typed completion response
+     * @throws io.descoped.llm.client.error.LlmProviderException on provider, transport, or
+     *     cancellation errors
+     */
+    default LlmResponse dispatch(LlmRequest request) {
+        return dispatch(request, CancellationToken.none());
+    }
+
+    /**
      * Executes a unary completion request.
      *
      * @param request completion request
@@ -69,6 +88,19 @@ public interface LlmProvider extends AutoCloseable {
      *     cancellation errors
      */
     LlmResponse dispatch(LlmRequest request, CancellationToken cancel);
+
+    /**
+     * Executes a streaming completion request with {@link CancellationToken#none()} returning a
+     * closeable {@link ChunkStream} ({@code spec/v0.1.md} §4.3).
+     *
+     * @param request completion request
+     * @return chunk stream
+     * @throws io.descoped.llm.client.error.LlmProviderException on provider, transport, or
+     *     cancellation errors
+     */
+    default ChunkStream dispatchStream(LlmRequest request) {
+        return dispatchStream(request, CancellationToken.none());
+    }
 
     /**
      * Executes a streaming completion request returning a closeable {@link ChunkStream}.
@@ -85,10 +117,24 @@ public interface LlmProvider extends AutoCloseable {
     }
 
     /**
-     * Lists models available from this provider.
+     * Lists models available from this provider with {@link CancellationToken#none()}
+     * ({@code spec/v0.1.md} §7.1).
+     *
+     * @return list of discovered models
+     * @throws io.descoped.llm.client.error.LlmProviderException on provider, transport, parse, or
+     *     cancellation errors
+     */
+    default List<ModelInfo> listModels() {
+        return listModels(CancellationToken.none());
+    }
+
+    /**
+     * Lists models available from this provider ({@code spec/v0.1.md} §7.1).
      *
      * @param cancel cooperative cancellation token
      * @return list of discovered models
+     * @throws io.descoped.llm.client.error.LlmProviderException on provider, transport, parse, or
+     *     cancellation errors
      */
     List<ModelInfo> listModels(CancellationToken cancel);
 

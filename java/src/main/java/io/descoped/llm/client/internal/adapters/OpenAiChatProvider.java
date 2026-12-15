@@ -40,6 +40,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * OpenAI Chat Completions dialect adapter covering {@code openai_compatible} (generic / loopback /
@@ -74,6 +75,7 @@ public final class OpenAiChatProvider implements LlmProvider {
     private final ChatDialect dialect;
     private final HttpEgress egress;
     private final Set<ProviderCapability> capabilities;
+    private final AtomicBoolean closed = new AtomicBoolean(false);
 
     /**
      * Constructs a Chat Completions adapter.
@@ -150,6 +152,66 @@ public final class OpenAiChatProvider implements LlmProvider {
         return URI.create(url);
     }
 
+    private URI modelsUri() {
+        String url =
+                switch (dialect) {
+                    case AZURE -> {
+                        String base =
+                                profile.baseUrl()
+                                        .orElseThrow(
+                                                () ->
+                                                        new LlmProviderError.Configuration(
+                                                                        "missing Azure base_url")
+                                                                .toException());
+                        String apiVersion =
+                                profile.apiVersion()
+                                        .orElseThrow(
+                                                () ->
+                                                        new LlmProviderError.Configuration(
+                                                                        "missing Azure api_version")
+                                                                .toException());
+                        yield base
+                                + "/openai/models?api-version="
+                                + AdapterSupport.encodeQueryParam(apiVersion);
+                    }
+                    case GENERIC_COMPAT -> {
+                        String base =
+                                profile.baseUrl()
+                                        .orElseThrow(
+                                                () ->
+                                                        new LlmProviderError.Configuration(
+                                                                        "missing openai_compatible base_url")
+                                                                .toException());
+                        yield base + "/v1/models";
+                    }
+                    case OPENROUTER -> {
+                        String base = profile.baseUrl().orElse(OPENROUTER_DEFAULT_BASE_URL);
+                        yield base + "/models";
+                    }
+                };
+        return URI.create(url);
+    }
+
+    private void checkNotClosed() {
+        if (closed.get()) {
+            throw new LlmProviderError.Configuration("provider has been closed").toException();
+        }
+    }
+
+    private HttpRequest buildGetRequest(URI uri) {
+        HttpRequest.Builder rb = HttpEgress.newRequestBuilder(uri).GET();
+        authApplier.apply(rb);
+        if (dialect == ChatDialect.OPENROUTER) {
+            if (egress.options().openrouterReferer() != null) {
+                rb.header("http-referer", egress.options().openrouterReferer());
+            }
+            if (egress.options().openrouterTitle() != null) {
+                rb.header("x-title", egress.options().openrouterTitle());
+            }
+        }
+        return rb.build();
+    }
+
     private HttpRequest buildHttpRequest(URI uri, byte[] payload, boolean stream) {
         HttpRequest.Builder rb =
                 HttpEgress.newRequestBuilder(uri)
@@ -209,6 +271,10 @@ public final class OpenAiChatProvider implements LlmProvider {
 
     @Override
     public LlmResponse dispatch(LlmRequest request, CancellationToken cancel) {
+        Objects.requireNonNull(request, "request");
+        Objects.requireNonNull(cancel, "cancel");
+        cancel.throwIfCancelled();
+        checkNotClosed();
         Preflight.check(this, request, false, cancel);
         byte[] payload =
                 JsonCodec.stringify(buildBody(request, false, dialect, egress.options()))
@@ -235,6 +301,10 @@ public final class OpenAiChatProvider implements LlmProvider {
 
     @Override
     public ChunkStream dispatchStream(LlmRequest request, CancellationToken cancel) {
+        Objects.requireNonNull(request, "request");
+        Objects.requireNonNull(cancel, "cancel");
+        cancel.throwIfCancelled();
+        checkNotClosed();
         Preflight.check(this, request, true, cancel);
         byte[] payload =
                 JsonCodec.stringify(buildBody(request, true, dialect, egress.options()))
@@ -258,16 +328,30 @@ public final class OpenAiChatProvider implements LlmProvider {
 
     @Override
     public List<ModelInfo> listModels(CancellationToken cancel) {
+        Objects.requireNonNull(cancel, "cancel");
         cancel.throwIfCancelled();
-        return List.of();
+        checkNotClosed();
+        URI uri = modelsUri();
+
+        HttpEgress.UnaryResponse resp =
+                egress.sendUnaryWithRetry(cancel, () -> buildGetRequest(uri));
+
+        if (resp.status() < 200 || resp.status() >= 300) {
+            throw classifyError(resp.status(), resp.headers(), resp.body(), "").toException();
+        }
+
+        return AdapterSupport.parseOpenAiModelsList(
+                this, resp.body(), dialect == ChatDialect.OPENROUTER);
     }
 
     @Override
     public void close() {
-        try {
-            egress.close();
-        } finally {
-            authApplier.close();
+        if (closed.compareAndSet(false, true)) {
+            try {
+                egress.close();
+            } finally {
+                authApplier.close();
+            }
         }
     }
 

@@ -20,7 +20,6 @@ import io.descoped.llm.client.routing.ResolvedModelRoute;
 import io.descoped.llm.client.schema.DialectViolation;
 import io.descoped.llm.client.schema.SchemaValidator;
 import io.descoped.llm.client.schema.ToolCoercion;
-import io.descoped.llm.client.streaming.ChunkStream;
 import io.descoped.llm.client.streaming.SseEvent;
 import io.descoped.llm.client.streaming.SseParser;
 import io.descoped.llm.client.streaming.StreamAggregator;
@@ -42,6 +41,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
@@ -98,6 +98,8 @@ final class TckConformanceTest {
             runSchemaVectors(root, passed, failed);
             runRetryVectors(root, passed, failed);
             runCassetteVectors(root, passed, failed);
+            runResponseHelperVectors(root, passed, failed);
+            runMessageHelperVectors(root, passed, failed);
             runWireSuites(root, controlHttp, server.baseUrl(), passed, failed);
         }
 
@@ -534,6 +536,196 @@ final class TckConformanceTest {
         }
     }
 
+    private static void runResponseHelperVectors(
+            Path root, List<String> passed, List<String> failed) throws IOException {
+        JsonValue.JsonObject doc =
+                loadJsonObject(root.resolve("tck/vectors/response-helpers.json"));
+        for (JsonValue caseVal : doc.getArray("cases").orElseThrow().elements()) {
+            JsonValue.JsonObject c = caseVal.asObject().orElseThrow();
+            String id = c.getString("id").orElseThrow();
+            LlmResponse resp = LlmResponse.fromJson(c.get("response"));
+            JsonValue.JsonObject exp = c.getObject("expected").orElseThrow();
+            boolean ok = true;
+
+            Optional<String> expText = exp.getString("text");
+            if (expText.isPresent() && !resp.text().equals(expText.get())) {
+                System.err.println(
+                        id + ": text() mismatch: got '" + resp.text() + "', exp '" + expText.get() + "'");
+                ok = false;
+            }
+            Optional<String> expThinking = exp.getString("thinking");
+            if (expThinking.isPresent() && !resp.thinking().equals(expThinking.get())) {
+                System.err.println(
+                        id
+                                + ": thinking() mismatch: got '"
+                                + resp.thinking()
+                                + "', exp '"
+                                + expThinking.get()
+                                + "'");
+                ok = false;
+            }
+            Optional<JsonValue.JsonArray> expToolUses = exp.getArray("tool_uses");
+            if (expToolUses.isPresent()) {
+                List<ContentBlock.ToolUse> expected = new ArrayList<>();
+                for (JsonValue item : expToolUses.get().elements()) {
+                    expected.add((ContentBlock.ToolUse) ContentBlock.fromJson(item));
+                }
+                if (!resp.toolUses().equals(expected)) {
+                    System.err.println(
+                            id + ": toolUses() mismatch: got " + resp.toolUses() + ", exp " + expected);
+                    ok = false;
+                }
+            }
+            Optional<JsonValue.JsonObject> expAssistant = exp.getObject("assistant_message");
+            if (expAssistant.isPresent()) {
+                Message expected = Message.fromJson(expAssistant.get());
+                if (!resp.toAssistantMessage().equals(expected)) {
+                    System.err.println(
+                            id
+                                    + ": toAssistantMessage() mismatch: got "
+                                    + resp.toAssistantMessage()
+                                    + ", exp "
+                                    + expected);
+                    ok = false;
+                }
+            }
+            Optional<JsonValue.JsonObject> expParseJson = exp.getObject("parse_json");
+            if (expParseJson.isPresent()) {
+                JsonValue.JsonObject pj = expParseJson.get();
+                String outcome = pj.getString("outcome").orElseThrow();
+                if ("ok".equals(outcome)) {
+                    try {
+                        JsonValue parsed = resp.parseJson();
+                        if (!parsed.equals(pj.get("value"))) {
+                            System.err.println(
+                                    id
+                                            + ": parseJson() mismatch: got "
+                                            + parsed
+                                            + ", exp "
+                                            + pj.get("value"));
+                            ok = false;
+                        }
+                    } catch (LlmProviderException ex) {
+                        System.err.println(
+                                id + ": parseJson() expected ok, got " + ex.error());
+                        ok = false;
+                    }
+                } else if ("error".equals(outcome)) {
+                    String expKind = pj.getString("error_kind").orElseThrow();
+                    try {
+                        JsonValue parsed = resp.parseJson();
+                        System.err.println(
+                                id + ": parseJson() expected error '" + expKind + "', got " + parsed);
+                        ok = false;
+                    } catch (LlmProviderException ex) {
+                        if (!ex.error().kind().equals(expKind)) {
+                            System.err.println(
+                                    id
+                                            + ": parseJson() error kind mismatch: got "
+                                            + ex.error().kind()
+                                            + ", exp "
+                                            + expKind);
+                            ok = false;
+                        }
+                    }
+                } else {
+                    throw new IllegalStateException("Unknown parse_json outcome: " + outcome);
+                }
+            }
+
+            (ok ? passed : failed).add(id);
+        }
+    }
+
+    private static void runMessageHelperVectors(
+            Path root, List<String> passed, List<String> failed) throws IOException {
+        JsonValue.JsonObject doc =
+                loadJsonObject(root.resolve("tck/vectors/message-helpers.json"));
+        for (JsonValue caseVal : doc.getArray("cases").orElseThrow().elements()) {
+            JsonValue.JsonObject c = caseVal.asObject().orElseThrow();
+            String id = c.getString("id").orElseThrow();
+            String op = c.getString("op").orElseThrow();
+            JsonValue.JsonObject exp = c.getObject("expected").orElseThrow();
+            String outcome = exp.getString("outcome").orElseThrow();
+            boolean ok;
+
+            try {
+                Message actual =
+                        switch (op) {
+                            case "tool_result" -> {
+                                String toolUseId = c.getString("tool_use_id").orElseThrow();
+                                String output = c.getString("output").orElseThrow();
+                                Message byId = Message.toolResult(toolUseId, output);
+                                Message byCall =
+                                        Message.toolResult(
+                                                new ContentBlock.ToolUse(
+                                                        toolUseId,
+                                                        "fn",
+                                                        JsonValue.emptyObject(),
+                                                        null),
+                                                output);
+                                if (!byId.equals(byCall)) {
+                                    throw new AssertionError(
+                                            "Message.toolResult(id, ...) != Message.toolResult(call, ...)");
+                                }
+                                yield byId;
+                            }
+                            case "tool_error" -> {
+                                String toolUseId = c.getString("tool_use_id").orElseThrow();
+                                String output = c.getString("output").orElseThrow();
+                                Message byId = Message.toolError(toolUseId, output);
+                                Message byCall =
+                                        Message.toolError(
+                                                new ContentBlock.ToolUse(
+                                                        toolUseId,
+                                                        "fn",
+                                                        JsonValue.emptyObject(),
+                                                        null),
+                                                output);
+                                if (!byId.equals(byCall)) {
+                                    throw new AssertionError(
+                                            "Message.toolError(id, ...) != Message.toolError(call, ...)");
+                                }
+                                yield byId;
+                            }
+                            case "tool_results" -> {
+                                List<ContentBlock.ToolResult> blocks = new ArrayList<>();
+                                for (JsonValue item :
+                                        c.getArray("blocks").orElseThrow().elements()) {
+                                    blocks.add((ContentBlock.ToolResult) ContentBlock.fromJson(item));
+                                }
+                                yield Message.toolResults(blocks);
+                            }
+                            default -> throw new IllegalStateException("Unknown message helper op: " + op);
+                        };
+                if ("ok".equals(outcome)) {
+                    Message expected = Message.fromJson(exp.get("message"));
+                    ok = actual.equals(expected);
+                    if (!ok) {
+                        System.err.println(
+                                id + ": message mismatch\ngot: " + actual + "\nexp: " + expected);
+                    }
+                } else {
+                    System.err.println(id + ": expected error, got " + actual);
+                    ok = false;
+                }
+            } catch (LlmProviderException ex) {
+                if ("error".equals(outcome)) {
+                    ok = ex.error() instanceof LlmProviderError.Configuration;
+                    if (!ok) {
+                        System.err.println(
+                                id + ": expected configuration error, got " + ex.error());
+                    }
+                } else {
+                    System.err.println(id + ": expected ok, got " + ex.error());
+                    ok = false;
+                }
+            }
+
+            (ok ? passed : failed).add(id);
+        }
+    }
+
     private static void runWireSuites(
             Path root,
             HttpClient controlHttp,
@@ -633,7 +825,6 @@ final class TckConformanceTest {
             }
         }
 
-        LlmRequest request = LlmRequest.fromJson(sc.get("request"));
         CancellationToken cancel = CancellationToken.create();
         Thread cancelThread = null;
         if (cancelAfterMs != null) {
@@ -656,7 +847,114 @@ final class TckConformanceTest {
         }
 
         String mode = sc.getString("mode").orElseThrow();
-        int chunkCount = 0;
+        JsonValue.JsonObject exp = sc.getObject("expected").orElseThrow();
+        String outcome = exp.getString("outcome").orElseThrow();
+
+        if ("list_models".equals(mode)) {
+            List<ModelInfo> actualModels = null;
+            LlmProviderError actualErr = null;
+            Set<ProviderCapability> defaultCaps = null;
+
+            try (ProviderCredential _ = credential;
+                    LlmProvider provider =
+                            LlmProviders.create(profile, credential, optsBuilder.build())) {
+                defaultCaps = provider.capabilities();
+                actualModels = provider.listModels(cancel);
+            } catch (LlmProviderException ex) {
+                actualErr = ex.error();
+            } finally {
+                if (cancelThread != null) {
+                    cancelThread.interrupt();
+                }
+            }
+
+            if ("ok".equals(outcome)) {
+                if (actualErr != null) {
+                    throw new AssertionError("expected ok, got error: " + actualErr);
+                }
+                JsonValue.JsonArray expModels = exp.getArray("models").orElseThrow();
+                if (actualModels.size() != expModels.size()) {
+                    throw new AssertionError(
+                            "model count mismatch: got "
+                                    + actualModels.size()
+                                    + ", exp "
+                                    + expModels.size());
+                }
+                for (int i = 0; i < actualModels.size(); i++) {
+                    ModelInfo actual = actualModels.get(i);
+                    JsonValue.JsonObject expM = expModels.get(i).asObject().orElseThrow();
+                    String expId = expM.getString("id").orElseThrow();
+                    if (!actual.id().equals(expId)) {
+                        throw new AssertionError(
+                                "models[" + i + "].id mismatch: got '" + actual.id() + "', exp '" + expId + "'");
+                    }
+                    String expDisplayName = expM.getString("display_name").orElse(null);
+                    if (!java.util.Objects.equals(actual.displayName(), expDisplayName)) {
+                        throw new AssertionError(
+                                "models["
+                                        + i
+                                        + "].display_name mismatch: got "
+                                        + actual.displayName()
+                                        + ", exp "
+                                        + expDisplayName);
+                    }
+                    Long expContextWindow = expM.getLong("context_window").orElse(null);
+                    if (!java.util.Objects.equals(actual.contextWindow(), expContextWindow)) {
+                        throw new AssertionError(
+                                "models["
+                                        + i
+                                        + "].context_window mismatch: got "
+                                        + actual.contextWindow()
+                                        + ", exp "
+                                        + expContextWindow);
+                    }
+                    Long expMaxOutput = expM.getLong("max_output").orElse(null);
+                    if (!java.util.Objects.equals(actual.maxOutput(), expMaxOutput)) {
+                        throw new AssertionError(
+                                "models["
+                                        + i
+                                        + "].max_output mismatch: got "
+                                        + actual.maxOutput()
+                                        + ", exp "
+                                        + expMaxOutput);
+                    }
+                    Set<ProviderCapability> expectedCaps;
+                    if (expM.getArray("capabilities").isPresent()) {
+                        Set<ProviderCapability> parsedCaps =
+                                EnumSet.noneOf(ProviderCapability.class);
+                        for (JsonValue cv : expM.getArray("capabilities").get().elements()) {
+                            parsedCaps.add(
+                                    ProviderCapability.fromWireValue(cv.asString().orElseThrow()));
+                        }
+                        expectedCaps = parsedCaps;
+                    } else {
+                        expectedCaps = defaultCaps;
+                    }
+                    if (!actual.capabilities().equals(expectedCaps)) {
+                        throw new AssertionError(
+                                "models["
+                                        + i
+                                        + "].capabilities mismatch: got "
+                                        + actual.capabilities()
+                                        + ", exp "
+                                        + expectedCaps);
+                    }
+                }
+            } else if ("error".equals(outcome)) {
+                if (actualErr == null) {
+                    throw new AssertionError("expected error, got ok models: " + actualModels);
+                }
+                verifyExpectedError(actualErr, exp.getObject("error").orElseThrow());
+            } else {
+                throw new IllegalStateException("Unknown expected outcome: " + outcome);
+            }
+
+            verifyServerSession(controlHttp, serverUrl, sid);
+            return;
+        }
+
+        LlmRequest request = LlmRequest.fromJson(sc.get("request"));
+        AtomicInteger chunkCount = new AtomicInteger(0);
         LlmResponse actualResp = null;
         LlmProviderError actualErr = null;
 
@@ -666,20 +964,9 @@ final class TckConformanceTest {
             if ("unary".equals(mode)) {
                 actualResp = provider.dispatch(request, cancel);
             } else if ("stream".equals(mode)) {
-                try (ChunkStream stream = provider.dispatchStream(request, cancel)) {
-                    StreamAggregator agg = new StreamAggregator();
-                    while (true) {
-                        Optional<StreamingChunk> item = stream.next();
-                        if (item.isEmpty()) {
-                            break;
-                        }
-                        chunkCount++;
-                        agg.push(item.get());
-                    }
-                    actualResp = agg.finalizeResponse();
-                } catch (AggregatorException ex) {
-                    actualErr = ex.error().toProviderError();
-                }
+                actualResp =
+                        provider.dispatchStream(request, cancel)
+                                .collect(_ -> chunkCount.incrementAndGet());
             } else {
                 throw new IllegalStateException("Unknown mode: " + mode);
             }
@@ -691,8 +978,6 @@ final class TckConformanceTest {
             }
         }
 
-        JsonValue.JsonObject exp = sc.getObject("expected").orElseThrow();
-        String outcome = exp.getString("outcome").orElseThrow();
         if ("ok".equals(outcome)) {
             if (actualErr != null) {
                 throw new AssertionError("expected ok, got error: " + actualErr);
@@ -706,68 +991,82 @@ final class TckConformanceTest {
                                 + JsonCodec.stringifyPretty(expResp.toJson()));
             }
             Optional<Long> minC = exp.getLong("min_chunks");
-            if (minC.isPresent() && chunkCount < minC.get()) {
+            if (minC.isPresent() && chunkCount.get() < minC.get()) {
                 throw new AssertionError(
-                        "expected at least " + minC.get() + " stream chunks, got " + chunkCount);
+                        "expected at least " + minC.get() + " stream chunks, got " + chunkCount.get());
             }
         } else if ("error".equals(outcome)) {
             if (actualErr == null) {
                 throw new AssertionError("expected error, got ok response: " + actualResp);
             }
-            JsonValue.JsonObject expErr = exp.getObject("error").orElseThrow();
-            String expKind = expErr.getString("kind").orElseThrow();
-            if (!actualErr.kind().equals(expKind)) {
-                throw new AssertionError(
-                        "error kind mismatch: expected '" + expKind + "', got " + actualErr);
-            }
-            switch (actualErr) {
-                case LlmProviderError.CapabilityUnsupported(var cap) -> {
-                    ProviderCapability expCap =
-                            ProviderCapability.fromWireValue(
-                                    expErr.getString("capability").orElseThrow());
-                    if (cap != expCap) {
-                        throw new AssertionError(
-                                "capability mismatch: got " + cap + ", exp " + expCap);
-                    }
-                }
-                case LlmProviderError.ContextExceeded(var model, _, _) -> {
-                    Optional<String> m = expErr.getString("model");
-                    if (m.isPresent() && !model.equals(m.get())) {
-                        throw new AssertionError("model mismatch: got " + model + ", exp " + m.get());
-                    }
-                }
-                case LlmProviderError.Transient(var status, _) -> {
-                    Optional<Long> s = expErr.getLong("status");
-                    if (s.isPresent() && status != s.get().intValue()) {
-                        throw new AssertionError("status mismatch: got " + status + ", exp " + s.get());
-                    }
-                }
-                case LlmProviderError.UpstreamTimeout(var phase) -> {
-                    Optional<String> p = expErr.getString("phase");
-                    if (p.isPresent() && !phase.wireValue().equals(p.get())) {
-                        throw new AssertionError(
-                                "phase mismatch: got " + phase.wireValue() + ", exp " + p.get());
-                    }
-                }
-                case LlmProviderError.RateLimited(var secs) -> {
-                    Optional<Long> s = expErr.getLong("retry_after_seconds");
-                    if (s.isPresent() && !s.get().equals(secs)) {
-                        throw new AssertionError(
-                                "retry_after_seconds mismatch: got " + secs + ", exp " + s.get());
-                    }
-                }
-                case LlmProviderError.Cancelled _,
-                        LlmProviderError.Configuration _,
-                        LlmProviderError.Filtered _,
-                        LlmProviderError.Status _,
-                        LlmProviderError.Parse _,
-                        LlmProviderError.Http _,
-                        LlmProviderError.Internal _ -> {}
-            }
+            verifyExpectedError(actualErr, exp.getObject("error").orElseThrow());
         } else {
             throw new IllegalStateException("Unknown expected outcome: " + outcome);
         }
 
+        verifyServerSession(controlHttp, serverUrl, sid);
+    }
+
+    private static void verifyExpectedError(
+            LlmProviderError actualErr, JsonValue.JsonObject expErr) {
+        String expKind = expErr.getString("kind").orElseThrow();
+        if (!actualErr.kind().equals(expKind)) {
+            throw new AssertionError(
+                    "error kind mismatch: expected '" + expKind + "', got " + actualErr);
+        }
+        switch (actualErr) {
+            case LlmProviderError.CapabilityUnsupported(var cap) -> {
+                ProviderCapability expCap =
+                        ProviderCapability.fromWireValue(
+                                expErr.getString("capability").orElseThrow());
+                if (cap != expCap) {
+                    throw new AssertionError(
+                            "capability mismatch: got " + cap + ", exp " + expCap);
+                }
+            }
+            case LlmProviderError.ContextExceeded(var model, _, _) -> {
+                Optional<String> m = expErr.getString("model");
+                if (m.isPresent() && !model.equals(m.get())) {
+                    throw new AssertionError("model mismatch: got " + model + ", exp " + m.get());
+                }
+            }
+            case LlmProviderError.Transient(var status, _) -> {
+                Optional<Long> s = expErr.getLong("status");
+                if (s.isPresent() && status != s.get().intValue()) {
+                    throw new AssertionError("status mismatch: got " + status + ", exp " + s.get());
+                }
+            }
+            case LlmProviderError.Status(var status, _) -> {
+                Optional<Long> s = expErr.getLong("status");
+                if (s.isPresent() && status != s.get().intValue()) {
+                    throw new AssertionError("status mismatch: got " + status + ", exp " + s.get());
+                }
+            }
+            case LlmProviderError.UpstreamTimeout(var phase) -> {
+                Optional<String> p = expErr.getString("phase");
+                if (p.isPresent() && !phase.wireValue().equals(p.get())) {
+                    throw new AssertionError(
+                            "phase mismatch: got " + phase.wireValue() + ", exp " + p.get());
+                }
+            }
+            case LlmProviderError.RateLimited(var secs) -> {
+                Optional<Long> s = expErr.getLong("retry_after_seconds");
+                if (s.isPresent() && !s.get().equals(secs)) {
+                    throw new AssertionError(
+                            "retry_after_seconds mismatch: got " + secs + ", exp " + s.get());
+                }
+            }
+            case LlmProviderError.Cancelled _,
+                    LlmProviderError.Configuration _,
+                    LlmProviderError.Filtered _,
+                    LlmProviderError.Parse _,
+                    LlmProviderError.Http _,
+                    LlmProviderError.Internal _ -> {}
+        }
+    }
+
+    private static void verifyServerSession(
+            HttpClient controlHttp, String serverUrl, String sid) throws Exception {
         HttpRequest verifyReq =
                 HttpRequest.newBuilder(
                                 URI.create(serverUrl + "/__tck/session/" + sid + "/verify"))

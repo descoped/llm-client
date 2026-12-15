@@ -36,12 +36,14 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Anthropic Messages API adapter ({@code /v1/messages}, {@code spec/v0.1.md} §7). */
 public final class AnthropicProvider implements LlmProvider {
@@ -68,6 +70,7 @@ public final class AnthropicProvider implements LlmProvider {
     private final boolean sendOauthBeta;
     private final HttpEgress egress;
     private final Set<ProviderCapability> capabilities;
+    private final AtomicBoolean closed = new AtomicBoolean(false);
 
     /**
      * Constructs an Anthropic Messages API adapter.
@@ -98,6 +101,33 @@ public final class AnthropicProvider implements LlmProvider {
     private URI endpointUri() {
         String base = profile.baseUrl().orElse(DEFAULT_BASE_URL);
         return URI.create(base + "/v1/messages");
+    }
+
+    private URI modelsUri(String afterId) {
+        String base = profile.baseUrl().orElse(DEFAULT_BASE_URL);
+        if (afterId == null) {
+            return URI.create(base + "/v1/models?limit=1000");
+        }
+        return URI.create(
+                base + "/v1/models?limit=1000&after_id=" + AdapterSupport.encodeQueryParam(afterId));
+    }
+
+    private void checkNotClosed() {
+        if (closed.get()) {
+            throw new LlmProviderError.Configuration("provider has been closed").toException();
+        }
+    }
+
+    private HttpRequest buildGetRequest(URI uri) {
+        HttpRequest.Builder rb =
+                HttpEgress.newRequestBuilder(uri)
+                        .header("anthropic-version", ANTHROPIC_VERSION)
+                        .GET();
+        authApplier.apply(rb);
+        if (sendOauthBeta) {
+            rb.header("anthropic-beta", ANTHROPIC_OAUTH_BETA);
+        }
+        return rb.build();
     }
 
     private HttpRequest buildHttpRequest(URI uri, byte[] payload, boolean stream) {
@@ -138,6 +168,10 @@ public final class AnthropicProvider implements LlmProvider {
 
     @Override
     public LlmResponse dispatch(LlmRequest request, CancellationToken cancel) {
+        Objects.requireNonNull(request, "request");
+        Objects.requireNonNull(cancel, "cancel");
+        cancel.throwIfCancelled();
+        checkNotClosed();
         Preflight.check(this, request, false, cancel);
         byte[] payload = JsonCodec.stringify(buildBody(request, false)).getBytes(StandardCharsets.UTF_8);
         URI uri = endpointUri();
@@ -167,6 +201,10 @@ public final class AnthropicProvider implements LlmProvider {
 
     @Override
     public ChunkStream dispatchStream(LlmRequest request, CancellationToken cancel) {
+        Objects.requireNonNull(request, "request");
+        Objects.requireNonNull(cancel, "cancel");
+        cancel.throwIfCancelled();
+        checkNotClosed();
         Preflight.check(this, request, true, cancel);
         byte[] payload = JsonCodec.stringify(buildBody(request, true)).getBytes(StandardCharsets.UTF_8);
         URI uri = endpointUri();
@@ -192,16 +230,115 @@ public final class AnthropicProvider implements LlmProvider {
 
     @Override
     public List<ModelInfo> listModels(CancellationToken cancel) {
+        Objects.requireNonNull(cancel, "cancel");
         cancel.throwIfCancelled();
-        return List.of();
+        checkNotClosed();
+
+        List<ModelInfo> models = new ArrayList<>();
+        Set<String> seenCursors = new HashSet<>();
+        String afterId = null;
+
+        for (int page = 1; page <= LlmProvider.MAX_MODEL_LIST_PAGES; page++) {
+            URI uri = modelsUri(afterId);
+            HttpEgress.UnaryResponse resp =
+                    egress.sendUnaryWithRetry(cancel, () -> buildGetRequest(uri));
+
+            if (resp.status() < 200 || resp.status() >= 300) {
+                throw classifyError(
+                                resp.status(),
+                                resp.headers(),
+                                resp.body(),
+                                "",
+                                egress.options().maxRetryAfter())
+                        .toException();
+            }
+
+            JsonValue parsed;
+            try {
+                parsed = JsonCodec.parse(resp.body());
+            } catch (IllegalArgumentException ex) {
+                throw new LlmProviderError.Parse(
+                                "invalid Anthropic models JSON: " + ex.getMessage())
+                        .toException();
+            }
+            JsonValue.JsonObject root =
+                    parsed.asObject()
+                            .orElseThrow(
+                                    () ->
+                                            new LlmProviderError.Parse(
+                                                            "Anthropic models response must be a JSON object")
+                                                    .toException());
+            JsonValue.JsonArray items =
+                    root.getArray("data")
+                            .orElseThrow(
+                                    () ->
+                                            new LlmProviderError.Parse(
+                                                            "Anthropic models response missing 'data' array")
+                                                    .toException());
+
+            for (JsonValue item : items.elements()) {
+                JsonValue.JsonObject obj =
+                        item.asObject()
+                                .orElseThrow(
+                                        () ->
+                                                new LlmProviderError.Parse(
+                                                                "Anthropic models entry must be an object")
+                                                        .toException());
+                String id =
+                        obj.getString("id")
+                                .filter(s -> !s.isEmpty())
+                                .orElseThrow(
+                                        () ->
+                                                new LlmProviderError.Parse(
+                                                                "Anthropic models entry missing non-empty 'id'")
+                                                        .toException());
+                String displayName =
+                        obj.getString("display_name").filter(s -> !s.isEmpty()).orElse(null);
+                models.add(new ModelInfo(id, displayName, null, null, capabilitiesFor(id)));
+            }
+
+            boolean hasMore = root.getBoolean("has_more").orElse(false);
+            if (!hasMore) {
+                return List.copyOf(models);
+            }
+
+            String nextCursor =
+                    root.getString("last_id")
+                            .filter(s -> !s.isEmpty())
+                            .orElseThrow(
+                                    () ->
+                                            new LlmProviderError.Parse(
+                                                            "Anthropic models response set has_more=true without non-empty last_id")
+                                                    .toException());
+            if (!seenCursors.add(nextCursor)) {
+                throw new LlmProviderError.Parse("Anthropic models list repeated last_id cursor")
+                        .toException();
+            }
+            if (page >= LlmProvider.MAX_MODEL_LIST_PAGES) {
+                throw new LlmProviderError.Parse(
+                                "Anthropic models list exceeded maximum of "
+                                        + LlmProvider.MAX_MODEL_LIST_PAGES
+                                        + " pages")
+                        .toException();
+            }
+            afterId = nextCursor;
+        }
+
+        throw new LlmProviderError.Parse(
+                        "Anthropic models list exceeded maximum of "
+                                + LlmProvider.MAX_MODEL_LIST_PAGES
+                                + " pages")
+                .toException();
     }
 
     @Override
     public void close() {
-        try {
-            egress.close();
-        } finally {
-            authApplier.close();
+        if (closed.compareAndSet(false, true)) {
+            try {
+                egress.close();
+            } finally {
+                authApplier.close();
+            }
         }
     }
 

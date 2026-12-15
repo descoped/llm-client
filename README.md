@@ -34,9 +34,14 @@ by one normative specification ([spec/v0.1.md](spec/v0.1.md)) and one shared exe
   needed), with optional opt-in guarded native memory via
   [safe-buffers](https://github.com/descoped/safe-buffers-project) (`io.descoped.safe`); Go zeros secret byte slices on
   `Close()`.
-- **Explicit budgets & streaming parity.** Callers always supply `model` and `max_tokens`. Opaque vendor reasoning
-  signatures and encrypted reasoning tokens are round-tripped verbatim. One normative `StreamAggregator` state machine
-  turns `StreamingChunk`s into the exact `LlmResponse` returned by `dispatch()`.
+- **Explicit budgets, ergonomic helpers & streaming parity.** Callers always supply `model` and `max_tokens`. Direct
+  vendor factories (`openai`, `gemini`, `gemini_vertex`, `anthropic`, `openrouter`, `openai_compatible`, `azure_openai`)
+  wrap validated `ProviderProfile` + `ProviderCredential` construction. `LlmResponse` projections (`text`, `thinking`,
+  `tool_uses`, `to_assistant_message`, strict `parse_json`) and `Message` tool-result constructors preserve opaque
+  vendor reasoning signatures and encrypted reasoning tokens verbatim across turns. One normative `StreamAggregator`
+  state machine (and `collect_stream` / `ChunkStream.collect`) turns `StreamingChunk`s into the exact `LlmResponse`
+  returned by `dispatch()`. Every concrete provider implements live paginated `list_models()` (with Gemini Vertex
+  `gcp_adc` and `ReplayProvider` failing closed with `configuration`).
 - **Production egress.** Configurable connect (`30 s`), unary deadline (`120 s`), streaming header (`600 s`), and
   raw-byte stream idle (`600 s`) timeouts, bounded `429`-only retries honouring `Retry-After` and cancellable while
   sleeping, safe diagnostic header capture, and native cancellation surfacing exclusively as `cancelled`.
@@ -67,11 +72,11 @@ by one normative specification ([spec/v0.1.md](spec/v0.1.md)) and one shared exe
 
 ```sh
 just check       # validates JSON schemas, TCK vectors/wire scenarios, tck/server tests, and all 5 languages at 100% parity
-just tck-rust    # runs fmt, clippy, 111-case TCK suite, and parity verification for rust/
-just tck-ts      # runs typecheck, build, 111-case TCK suite, and parity verification for ts/
-just tck-python  # runs ruff, ty, 111-case TCK suite, and parity verification for python/
-just tck-java    # runs Maven build, javadoc check, 111-case TCK suite, and parity verification for java/
-just tck-go      # runs gofmt, vet, race tests, 111-case TCK suite, and parity verification for go/
+just tck-rust    # runs fmt, clippy, 135-case TCK suite, and parity verification for rust/
+just tck-ts      # runs typecheck, build, 135-case TCK suite, and parity verification for ts/
+just tck-python  # runs ruff, ty, 135-case TCK suite, and parity verification for python/
+just tck-java    # runs Maven build, javadoc check, 135-case TCK suite, and parity verification for java/
+just tck-go      # runs gofmt, vet, race tests, 135-case TCK suite, and parity verification for go/
 ```
 
 Note for Java 25+ callers: default secret storage (`SecretStorage.HEAP`) requires no optional dependencies or JVM

@@ -1,6 +1,7 @@
 package io.descoped.llm.client;
 
 import io.descoped.llm.client.error.LlmProviderError;
+import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
 import java.util.ArrayList;
 import java.util.List;
@@ -32,6 +33,101 @@ public record LlmResponse(
         Objects.requireNonNull(finishReason, "finishReason");
         Objects.requireNonNull(usage, "usage");
         Objects.requireNonNull(modelId, "modelId");
+    }
+
+    /**
+     * Concatenates all {@link ContentBlock.Text} blocks in wire order ({@code ""} if none)
+     * ({@code spec/v0.1.md} §4.3).
+     *
+     * @return concatenated text content
+     */
+    public String text() {
+        StringBuilder out = new StringBuilder();
+        for (ContentBlock block : content) {
+            switch (block) {
+                case ContentBlock.Text(var text) -> out.append(text);
+                case ContentBlock.ToolUse _,
+                        ContentBlock.ToolResult _,
+                        ContentBlock.Thinking _,
+                        ContentBlock.RedactedThinking _ -> {}
+            }
+        }
+        return out.toString();
+    }
+
+    /**
+     * Concatenates all {@link ContentBlock.Thinking#text()} blocks in wire order ({@code ""} if
+     * none; excludes {@link ContentBlock.RedactedThinking}) ({@code spec/v0.1.md} §4.3).
+     *
+     * @return concatenated thinking text
+     */
+    public String thinking() {
+        StringBuilder out = new StringBuilder();
+        for (ContentBlock block : content) {
+            switch (block) {
+                case ContentBlock.Thinking(var text, _, _) -> out.append(text);
+                case ContentBlock.Text _,
+                        ContentBlock.ToolUse _,
+                        ContentBlock.ToolResult _,
+                        ContentBlock.RedactedThinking _ -> {}
+            }
+        }
+        return out.toString();
+    }
+
+    /**
+     * Returns all {@link ContentBlock.ToolUse} blocks in wire order as an immutable list
+     * ({@code spec/v0.1.md} §4.3).
+     *
+     * @return immutable list of tool-use blocks
+     */
+    public List<ContentBlock.ToolUse> toolUses() {
+        List<ContentBlock.ToolUse> out = new ArrayList<>();
+        for (ContentBlock block : content) {
+            switch (block) {
+                case ContentBlock.ToolUse toolUse -> out.add(toolUse);
+                case ContentBlock.Text _,
+                        ContentBlock.ToolResult _,
+                        ContentBlock.Thinking _,
+                        ContentBlock.RedactedThinking _ -> {}
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    /**
+     * Wraps {@link #content()} verbatim as an assistant {@link Message}, preserving {@code
+     * Thinking} signatures/encrypted payloads, {@code RedactedThinking}, and {@code
+     * ToolUse.signature} for multi-turn replay ({@code spec/v0.1.md} §4.3).
+     *
+     * @return assistant message preserving all content blocks verbatim
+     */
+    public Message toAssistantMessage() {
+        return new Message(Role.ASSISTANT, content);
+    }
+
+    /**
+     * Parses {@link #text()} strictly as JSON with no markdown-fence stripping, failing closed with
+     * {@link LlmProviderError.Parse} on empty, fenced, or malformed JSON ({@code spec/v0.1.md}
+     * §4.3).
+     *
+     * @return parsed JSON value
+     * @throws io.descoped.llm.client.error.LlmProviderException with {@link LlmProviderError.Parse}
+     *     if {@link #text()} is empty or not valid JSON
+     */
+    public JsonValue parseJson() {
+        String raw = text();
+        if (raw.isBlank()) {
+            throw new LlmProviderError.Parse("response text is not valid JSON: empty input")
+                    .toException();
+        }
+        try {
+            return JsonCodec.parse(raw);
+        } catch (IllegalArgumentException ex) {
+            throw new LlmProviderError.Parse(
+                            "response text is not valid JSON: " + ex.getMessage())
+                    .toException();
+        }
     }
 
     /**

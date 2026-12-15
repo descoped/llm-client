@@ -1,4 +1,5 @@
 import { LlmClientError } from "./error.js";
+import { assertNever } from "./exhaustive.js";
 
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonObject | JsonArray;
@@ -55,14 +56,55 @@ export function assistantMessage(text: string): Message {
   return { role: "assistant", content: [textBlock(text)] };
 }
 
+export function toolResultBlock(
+  idOrCall: string | Extract<ContentBlock, { kind: "tool_use" }>,
+  output: string,
+  isError = false,
+): Extract<ContentBlock, { kind: "tool_result" }> {
+  const toolUseId = typeof idOrCall === "string" ? idOrCall : idOrCall.id;
+  return { kind: "tool_result", tool_use_id: toolUseId, output, is_error: isError };
+}
+
 export function toolResultMessage(
-  toolUseId: string,
+  idOrCall: string | Extract<ContentBlock, { kind: "tool_use" }>,
   output: string,
   isError = false,
 ): Message {
   return {
     role: "user",
-    content: [{ kind: "tool_result", tool_use_id: toolUseId, output, is_error: isError }],
+    content: [toolResultBlock(idOrCall, output, isError)],
+  };
+}
+
+export function toolErrorMessage(
+  idOrCall: string | Extract<ContentBlock, { kind: "tool_use" }>,
+  error: string,
+): Message {
+  return {
+    role: "user",
+    content: [toolResultBlock(idOrCall, error, true)],
+  };
+}
+
+export function toolResultsMessage(
+  blocks: readonly Extract<ContentBlock, { kind: "tool_result" }>[],
+): Message {
+  if (!Array.isArray(blocks) || blocks.length === 0) {
+    throw LlmClientError.configuration(
+      "toolResultsMessage requires at least one tool_result block",
+    );
+  }
+  for (let i = 0; i < blocks.length; i++) {
+    const block: unknown = blocks[i];
+    if (!isPlainObject(block) || block["kind"] !== "tool_result") {
+      throw LlmClientError.configuration(
+        `toolResultsMessage block[${i}] must have kind 'tool_result'`,
+      );
+    }
+  }
+  return {
+    role: "user",
+    content: [...blocks],
   };
 }
 
@@ -170,6 +212,94 @@ export interface LlmResponse {
   readonly usage: TokenUsage;
   readonly model_id: string;
   readonly upstream_route?: UpstreamRoute;
+}
+
+/** Concatenates all `text` content blocks in wire arrival order (`""` if none). */
+export function responseText(resp: LlmResponse): string {
+  let out = "";
+  for (const block of resp.content) {
+    switch (block.kind) {
+      case "text":
+        out += block.text;
+        break;
+      case "tool_use":
+      case "tool_result":
+      case "thinking":
+      case "redacted_thinking":
+        break;
+      default:
+        assertNever(block, "unhandled ContentBlock");
+    }
+  }
+  return out;
+}
+
+/** Concatenates all `thinking` block texts in wire arrival order (excludes `redacted_thinking`). */
+export function responseThinking(resp: LlmResponse): string {
+  let out = "";
+  for (const block of resp.content) {
+    switch (block.kind) {
+      case "thinking":
+        out += block.text;
+        break;
+      case "text":
+      case "tool_use":
+      case "tool_result":
+      case "redacted_thinking":
+        break;
+      default:
+        assertNever(block, "unhandled ContentBlock");
+    }
+  }
+  return out;
+}
+
+/** Returns all `tool_use` blocks in wire arrival order. */
+export function responseToolUses(
+  resp: LlmResponse,
+): readonly Extract<ContentBlock, { kind: "tool_use" }>[] {
+  const out: Extract<ContentBlock, { kind: "tool_use" }>[] = [];
+  for (const block of resp.content) {
+    switch (block.kind) {
+      case "tool_use":
+        out.push(block);
+        break;
+      case "text":
+      case "tool_result":
+      case "thinking":
+      case "redacted_thinking":
+        break;
+      default:
+        assertNever(block, "unhandled ContentBlock");
+    }
+  }
+  return out;
+}
+
+/** Projects an `LlmResponse` into a verbatim `assistant` `Message` preserving signatures/encrypted payloads. */
+export function toAssistantMessage(resp: LlmResponse): Message {
+  return {
+    role: "assistant",
+    content: [...resp.content],
+  };
+}
+
+/**
+ * Strictly parses `responseText(resp)` as JSON (NO markdown-fence stripping).
+ * Throws `LlmClientError.parse(...)` on empty, fenced, or invalid JSON.
+ */
+export function responseParseJson(resp: LlmResponse): JsonValue {
+  const raw = responseText(resp);
+  if (raw.trim().length === 0) {
+    throw LlmClientError.parse("response contains no JSON text");
+  }
+  try {
+    return JSON.parse(raw) as JsonValue;
+  } catch (err) {
+    throw LlmClientError.parse(
+      `invalid JSON in response text: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
 }
 
 export type ProviderCapability =

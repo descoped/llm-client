@@ -40,6 +40,7 @@ import {
   decodeUtf8Lossy,
   encodePathSegment,
   parseOpenAiError,
+  parseOpenAiModelsList,
 } from "./shared.js";
 
 export const OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
@@ -240,7 +241,18 @@ export class OpenAiChatProvider implements LlmProvider {
     if (this.#closed) {
       throw LlmClientError.configuration("provider has been closed");
     }
-    return [];
+    const url = this.#modelsUrl();
+    const resp = await this.#egress.sendUnaryWithRetry(signal, () => ({
+      url,
+      method: "GET",
+      headers: this.#buildAuthAndVendorHeaders(),
+    }));
+
+    if (resp.status < 200 || resp.status >= 300) {
+      throw this.#classifyError(resp.status, resp.headers, resp.body, "");
+    }
+
+    return parseOpenAiModelsList(this, resp.body, this.#dialect === "openrouter");
   }
 
   close(): void {
@@ -287,16 +299,41 @@ export class OpenAiChatProvider implements LlmProvider {
     }
   }
 
-  #buildHeaders(stream: boolean): Record<string, string> {
+  #modelsUrl(): string {
+    switch (this.#dialect) {
+      case "azure": {
+        const base = this.#profile.baseUrl;
+        const apiVersion = this.#profile.apiVersion;
+        if (base === undefined) {
+          throw LlmClientError.configuration("missing Azure base_url");
+        }
+        if (apiVersion === undefined) {
+          throw LlmClientError.configuration("missing Azure api_version");
+        }
+        const encodedVersion = encodeURIComponent(apiVersion);
+        return `${base}/openai/models?api-version=${encodedVersion}`;
+      }
+      case "generic_compat": {
+        const base = this.#profile.baseUrl;
+        if (base === undefined) {
+          throw LlmClientError.configuration("missing openai_compatible base_url");
+        }
+        return `${base}/v1/models`;
+      }
+      case "openrouter": {
+        const base = this.#profile.baseUrl ?? OPENROUTER_DEFAULT_BASE_URL;
+        return `${base}/models`;
+      }
+      default:
+        return assertNever(this.#dialect, "unhandled ChatDialect");
+    }
+  }
+
+  #buildAuthAndVendorHeaders(): Record<string, string> {
     if (this.#closed) {
       throw LlmClientError.configuration("provider has been closed");
     }
-    const headers: Record<string, string> = {
-      "content-type": "application/json",
-    };
-    if (stream) {
-      headers["accept"] = "text/event-stream";
-    }
+    const headers: Record<string, string> = {};
     if (this.#credential !== undefined) {
       const exposed = exposeCredential(this.#credential);
       if (exposed.kind !== "api_key") {
@@ -321,6 +358,15 @@ export class OpenAiChatProvider implements LlmProvider {
       if (this.#egress.options.openrouterTitle !== undefined) {
         headers["x-title"] = this.#egress.options.openrouterTitle;
       }
+    }
+    return headers;
+  }
+
+  #buildHeaders(stream: boolean): Record<string, string> {
+    const headers = this.#buildAuthAndVendorHeaders();
+    headers["content-type"] = "application/json";
+    if (stream) {
+      headers["accept"] = "text/event-stream";
     }
     return headers;
   }

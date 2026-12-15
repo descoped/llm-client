@@ -10,7 +10,7 @@ homepage = "https://github.com/descoped/llm-client/tree/main/rust"
 description = "Direct, zero-framework, standalone LLM client library (Rust North Star)."
 keywords = ["llm", "openai", "anthropic", "gemini", "ai"]
 categories = ["api-bindings", "asynchronous", "web-programming::http-client"]
-exclude = ["tests/tck.rs", "tests/live_smoke.rs", "rust-toolchain.toml"]
+exclude = ["tests/tck.rs", "tests/live_smoke.rs", "tests/readme_quickstart.rs", "rust-toolchain.toml"]
 
 [lib]
 name = "descoped_llm_client"

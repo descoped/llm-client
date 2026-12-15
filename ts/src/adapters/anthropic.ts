@@ -9,6 +9,7 @@ import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
 import type { ProviderKind, ProviderProfile } from "../profile.js";
 import {
+  MAX_MODEL_LIST_PAGES,
   preflightCheck,
   resolveClientOptions,
   type ChunkStream,
@@ -203,7 +204,86 @@ export class AnthropicProvider implements LlmProvider {
     if (this.#closed) {
       throw LlmClientError.configuration("provider has been closed");
     }
-    return [];
+
+    const models: ModelInfo[] = [];
+    const seenCursors = new Set<string>();
+    let afterId: string | undefined;
+
+    for (let page = 1; page <= MAX_MODEL_LIST_PAGES; page++) {
+      const url = this.#modelsUrl(afterId);
+      const resp = await this.#egress.sendUnaryWithRetry(signal, () => ({
+        url,
+        method: "GET",
+        headers: this.#buildAuthAndVersionHeaders(),
+      }));
+
+      if (resp.status < 200 || resp.status >= 300) {
+        throw classifyAnthropicError(
+          resp.status,
+          resp.headers,
+          resp.body,
+          "",
+          this.#egress.options.maxRetryAfterMs,
+        );
+      }
+
+      let val: unknown;
+      try {
+        val = JSON.parse(decodeUtf8Lossy(resp.body));
+      } catch (err) {
+        throw LlmClientError.parse(
+          `invalid Anthropic models JSON: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+      const root = asRecord(val);
+      const items = root?.["data"];
+      if (!Array.isArray(items)) {
+        throw LlmClientError.parse("Anthropic models response missing 'data' array");
+      }
+
+      for (const item of items) {
+        const obj = asRecord(item);
+        if (obj === undefined) {
+          throw LlmClientError.parse("Anthropic models entry must be an object");
+        }
+        const id = asNonEmptyString(obj["id"]);
+        if (id === undefined) {
+          throw LlmClientError.parse("Anthropic models entry missing non-empty 'id'");
+        }
+        const displayName = asNonEmptyString(obj["display_name"]);
+        models.push({
+          id,
+          ...(displayName !== undefined ? { display_name: displayName } : {}),
+          capabilities: this.capabilitiesFor(id),
+        });
+      }
+
+      const hasMore = root?.["has_more"] === true;
+      if (!hasMore) {
+        return models;
+      }
+
+      const nextCursor = asNonEmptyString(root?.["last_id"]);
+      if (nextCursor === undefined) {
+        throw LlmClientError.parse(
+          "Anthropic models response set has_more=true without non-empty last_id",
+        );
+      }
+      if (seenCursors.has(nextCursor)) {
+        throw LlmClientError.parse("Anthropic models list repeated last_id cursor");
+      }
+      seenCursors.add(nextCursor);
+      if (page >= MAX_MODEL_LIST_PAGES) {
+        throw LlmClientError.parse(
+          `Anthropic models list exceeded maximum of ${MAX_MODEL_LIST_PAGES} pages`,
+        );
+      }
+      afterId = nextCursor;
+    }
+
+    throw LlmClientError.parse(
+      `Anthropic models list exceeded maximum of ${MAX_MODEL_LIST_PAGES} pages`,
+    );
   }
 
   close(): void {
@@ -220,12 +300,19 @@ export class AnthropicProvider implements LlmProvider {
     return `${base}/v1/messages`;
   }
 
-  #buildHeaders(stream: boolean): Record<string, string> {
+  #modelsUrl(afterId?: string): string {
+    const base = this.#profile.baseUrl ?? ANTHROPIC_DEFAULT_BASE_URL;
+    if (afterId !== undefined) {
+      return `${base}/v1/models?limit=1000&after_id=${encodeURIComponent(afterId)}`;
+    }
+    return `${base}/v1/models?limit=1000`;
+  }
+
+  #buildAuthAndVersionHeaders(): Record<string, string> {
     if (this.#closed) {
       throw LlmClientError.configuration("provider has been closed");
     }
     const headers: Record<string, string> = {
-      "content-type": "application/json",
       "anthropic-version": ANTHROPIC_VERSION,
     };
     const exposed = exposeCredential(this.#credential);
@@ -242,6 +329,12 @@ export class AnthropicProvider implements LlmProvider {
       default:
         assertNever(exposed, "unhandled ExposedCredential");
     }
+    return headers;
+  }
+
+  #buildHeaders(stream: boolean): Record<string, string> {
+    const headers = this.#buildAuthAndVersionHeaders();
+    headers["content-type"] = "application/json";
     if (stream) {
       headers["accept"] = "text/event-stream";
     }

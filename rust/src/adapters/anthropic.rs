@@ -1,16 +1,18 @@
-use crate::adapters::extract_single_system_text;
+use crate::adapters::{encode_query_value, extract_single_system_text};
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::egress::{HttpEgress, classify_generic_status, sensitive_header_value};
 use crate::error::LlmProviderError;
 use crate::profile::{ProviderKind, ProviderProfile};
-use crate::provider::{ChunkStream, ClientOptions, LlmProvider, preflight_check};
+use crate::provider::{
+    ChunkStream, ClientOptions, LlmProvider, MAX_MODEL_LIST_PAGES, preflight_check,
+};
 use crate::sse::SseEvent;
 use crate::types::{
     ContentBlock, FinishReason, LlmRequest, LlmResponse, ModelInfo, ProviderCapability,
     ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice,
 };
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
@@ -91,20 +93,43 @@ impl AnthropicProvider {
         format!("{base}/v1/messages")
     }
 
-    fn apply_headers(
+    fn models_url(&self, after_id: Option<&str>) -> String {
+        let base = self
+            .profile
+            .base_url()
+            .unwrap_or(ANTHROPIC_DEFAULT_BASE_URL);
+        match after_id {
+            Some(cursor) => format!(
+                "{base}/v1/models?limit=1000&after_id={}",
+                encode_query_value(cursor)
+            ),
+            None => format!("{base}/v1/models?limit=1000"),
+        }
+    }
+
+    fn apply_auth_and_version_headers(
         &self,
         mut req: reqwest::RequestBuilder,
-        stream: bool,
     ) -> Result<reqwest::RequestBuilder, LlmProviderError> {
         let (header_name, header_val, send_oauth_beta) =
             Self::materialize_auth_header(&self.credential)?;
         req = req
-            .header("content-type", "application/json")
             .header("anthropic-version", ANTHROPIC_VERSION)
             .header(header_name, header_val);
         if send_oauth_beta {
             req = req.header("anthropic-beta", ANTHROPIC_OAUTH_BETA);
         }
+        Ok(req)
+    }
+
+    fn apply_headers(
+        &self,
+        mut req: reqwest::RequestBuilder,
+        stream: bool,
+    ) -> Result<reqwest::RequestBuilder, LlmProviderError> {
+        req = self
+            .apply_auth_and_version_headers(req)?
+            .header("content-type", "application/json");
         if stream {
             req = req.header("accept", "text/event-stream");
         }
@@ -215,7 +240,97 @@ impl LlmProvider for AnthropicProvider {
         if cancel.is_cancelled() {
             return Err(LlmProviderError::Cancelled);
         }
-        Ok(Vec::new())
+
+        let mut models = Vec::new();
+        let mut seen_cursors: HashSet<String> = HashSet::new();
+        let mut after_id: Option<String> = None;
+
+        for page in 1..=MAX_MODEL_LIST_PAGES {
+            let url = self.models_url(after_id.as_deref());
+            let (status, headers, raw_body) = self
+                .egress
+                .send_unary_with_retry(cancel, |client| {
+                    self.apply_auth_and_version_headers(client.get(&url))
+                })
+                .await?;
+
+            if !(200..300).contains(&status) {
+                return Err(classify_anthropic_error(
+                    status,
+                    &headers,
+                    &raw_body,
+                    "",
+                    self.egress.options().max_retry_after,
+                ));
+            }
+
+            let val: Value = serde_json::from_slice(&raw_body).map_err(|e| {
+                LlmProviderError::parse(format!("invalid Anthropic models JSON: {e}"))
+            })?;
+            let items = val.get("data").and_then(Value::as_array).ok_or_else(|| {
+                LlmProviderError::parse("Anthropic models response missing 'data' array")
+            })?;
+
+            for item in items {
+                let obj = item.as_object().ok_or_else(|| {
+                    LlmProviderError::parse("Anthropic models entry must be an object")
+                })?;
+                let id = obj
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        LlmProviderError::parse("Anthropic models entry missing non-empty 'id'")
+                    })?;
+                let display_name = obj
+                    .get("display_name")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned);
+                models.push(ModelInfo {
+                    capabilities: self.capabilities_for(id),
+                    id: id.to_string(),
+                    display_name,
+                    context_window: None,
+                    max_output: None,
+                });
+            }
+
+            let has_more = val
+                .get("has_more")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            if !has_more {
+                return Ok(models);
+            }
+
+            let next_cursor = val
+                .get("last_id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    LlmProviderError::parse(
+                        "Anthropic models response set has_more=true without non-empty last_id",
+                    )
+                })?
+                .to_string();
+
+            if !seen_cursors.insert(next_cursor.clone()) {
+                return Err(LlmProviderError::parse(
+                    "Anthropic models list repeated last_id cursor",
+                ));
+            }
+            if page >= MAX_MODEL_LIST_PAGES {
+                return Err(LlmProviderError::parse(format!(
+                    "Anthropic models list exceeded maximum of {MAX_MODEL_LIST_PAGES} pages"
+                )));
+            }
+            after_id = Some(next_cursor);
+        }
+
+        Err(LlmProviderError::parse(format!(
+            "Anthropic models list exceeded maximum of {MAX_MODEL_LIST_PAGES} pages"
+        )))
     }
 }
 

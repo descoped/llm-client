@@ -4,11 +4,11 @@ Direct, zero-framework TypeScript LLM client library for Node.js (`>= 24.0.0`) w
 
 Implements the `spec/v0.1.md` contract across five wire adapters:
 
-- `openai` — OpenAI Responses API (`/v1/responses`)
-- `openai_compatible` — OpenAI Chat Completions (generic/loopback appends `/v1/chat/completions` to `base_url`; Azure profiles with `deployment` + `api_version` use `/openai/deployments/{deployment}/chat/completions?api-version={api_version}`)
-- `openrouter` — OpenRouter Chat Completions (`https://openrouter.ai/api/v1/chat/completions`)
-- `gemini` — Google Gemini API & Vertex AI (`gcp_adc`)
-- `anthropic` — Anthropic Messages API (`/v1/messages`, API key and OAuth Bearer)
+- `openai` — OpenAI Responses API (`/v1/responses`, `/v1/models`)
+- `openai_compatible` — OpenAI Chat Completions (generic/loopback uses `/v1/chat/completions` and `/v1/models`; Azure profiles with `deployment` + `api_version` use `/openai/deployments/{deployment}/chat/completions?api-version={api_version}` and `/openai/models?api-version={api_version}`)
+- `openrouter` — OpenRouter Chat Completions (`https://openrouter.ai/api/v1/chat/completions`, `/models`)
+- `gemini` — Google Gemini Developer API (`/v1beta/models`) & Vertex AI (`gcp_adc`)
+- `anthropic` — Anthropic Messages API (`/v1/messages`, `/v1/models`, API key and OAuth Bearer)
 
 ## Install
 
@@ -18,28 +18,22 @@ pnpm add @descoped/llm-client
 
 ## Quickstart (Unary)
 
+Direct vendor factories (`openai`, `gemini`, `geminiVertex`, `anthropic`, `openrouter`, `openaiCompatible`, `azureOpenai`) validate credentials and profiles eagerly and return an `LlmProvider` that wipes its owned secret bytes on `close()` / `[Symbol.dispose]()`.
+
 ```ts
 import {
-  createProvider,
   createRequest,
-  ProviderCredential,
-  ProviderProfile,
+  openai,
+  responseText,
   systemMessage,
   userMessage,
 } from "@descoped/llm-client";
 
-const profile = ProviderProfile.create({
-  id: "openai-main",
-  kind: "openai",
-  credential_ref: "openai-key",
-});
-
-using credential = ProviderCredential.apiKey(process.env["OPENAI_API_KEY"]!);
-using provider = createProvider(profile, credential);
+using provider = openai(process.env["OPENAI_API_KEY"]!);
 
 const response = await provider.dispatch(
   createRequest({
-    model: "gpt-6.2-sol",
+    model: "gpt-6-luna",
     max_tokens: 256,
     messages: [
       systemMessage("Be concise."),
@@ -48,63 +42,60 @@ const response = await provider.dispatch(
   }),
 );
 
-console.log(response.content, response.usage);
+console.log(responseText(response), response.usage);
 ```
 
-> **Note on `openai_compatible` base URLs:** `openai_compatible` appends `/v1/chat/completions` to `base_url` (for example, `base_url: "http://localhost:11434"` posts to `http://localhost:11434/v1/chat/completions`). Pass the origin/prefix without `/v1/chat/completions`. Loopback `http://` profiles (`localhost`, `127.0.0.1`, `[::1]`) may omit `credential_ref` and pass `null` as the credential.
+> **Note on `openai_compatible` base URLs:** `openaiCompatible(baseUrl, apiKey?)` appends `/v1/chat/completions` (and `/v1/models`) to `baseUrl` (for example, `"http://localhost:11434"` posts to `http://localhost:11434/v1/chat/completions`). Pass the origin/prefix without `/v1/chat/completions`. Loopback `http://` endpoints (`localhost`, `127.0.0.1`, `[::1]`) may omit `apiKey`.
 
-## Streaming with `StreamAggregator`
+## Streaming with `collectStream`
 
 ```ts
 import {
-  createProvider,
+  anthropic,
+  collectStream,
   createRequest,
-  ProviderCredential,
-  ProviderProfile,
-  StreamAggregator,
   userMessage,
 } from "@descoped/llm-client";
 
-const profile = ProviderProfile.create({
-  id: "anthropic-main",
-  kind: "anthropic",
-  credential_ref: "anthropic-key",
-});
-
-using credential = ProviderCredential.apiKey(process.env["ANTHROPIC_API_KEY"]!);
-using provider = createProvider(profile, credential);
+using provider = anthropic(process.env["ANTHROPIC_API_KEY"]!);
 
 const controller = new AbortController();
 const stream = await provider.dispatchStream(
   createRequest({
-    model: "claude-sonnet-4-5",
+    model: "claude-sonnet-4-6",
     max_tokens: 512,
     messages: [userMessage("Write a haiku about deterministic tests.")],
   }),
   controller.signal,
 );
 
-const aggregator = new StreamAggregator();
-for await (const chunk of stream) {
+const finalResponse = await collectStream(stream, (chunk) => {
   if (chunk.kind === "text_delta") {
     process.stdout.write(chunk.text);
   }
-  aggregator.push(chunk);
-}
+});
 
-const finalResponse = aggregator.finalize();
 console.log("\nFinish:", finalResponse.finish_reason, "Usage:", finalResponse.usage);
 ```
 
-## Tool Use
+## Multi-Turn Tool Replay
+
+`toAssistantMessage(response)` preserves `thinking` signatures, encrypted reasoning payloads, `redacted_thinking`, and `tool_use.signature` verbatim across turns. Use `toolResultMessage` / `toolErrorMessage` for single tool calls or `toolResultsMessage` + `toolResultBlock` to bundle parallel tool results in one `user` turn.
 
 ```ts
 import {
   createRequest,
-  toolResultMessage,
+  openai,
+  responseText,
+  responseToolUses,
+  toAssistantMessage,
+  toolResultBlock,
+  toolResultsMessage,
   userMessage,
   type ToolDefinition,
 } from "@descoped/llm-client";
+
+using provider = openai(process.env["OPENAI_API_KEY"]!);
 
 const getWeather: ToolDefinition = {
   name: "get_weather",
@@ -119,42 +110,51 @@ const getWeather: ToolDefinition = {
   },
 };
 
+const prompt = userMessage("What is the weather in Oslo?");
 const firstTurn = await provider.dispatch(
   createRequest({
-    model: "gpt-6.2-sol",
+    model: "gpt-6-luna",
     max_tokens: 256,
-    messages: [userMessage("What is the weather in Oslo?")],
+    messages: [prompt],
     tools: [getWeather],
     tool_choice: { kind: "auto" },
   }),
 );
 
-const toolCall = firstTurn.content.find((b) => b.kind === "tool_use");
-if (toolCall?.kind === "tool_use") {
+const toolCalls = responseToolUses(firstTurn);
+if (toolCalls.length > 0) {
+  const results = toolCalls.map((call) =>
+    toolResultBlock(call, JSON.stringify({ temp_c: 4, condition: "clear" })),
+  );
   const followUp = await provider.dispatch(
     createRequest({
-      model: "gpt-6.2-sol",
+      model: "gpt-6-luna",
       max_tokens: 256,
-      messages: [
-        userMessage("What is the weather in Oslo?"),
-        { role: "assistant", content: firstTurn.content },
-        toolResultMessage(toolCall.id, JSON.stringify({ temp_c: 4, condition: "clear" })),
-      ],
+      messages: [prompt, toAssistantMessage(firstTurn), toolResultsMessage(results)],
       tools: [getWeather],
     }),
   );
-  console.log(followUp.content);
+  console.log(responseText(followUp));
 }
 ```
 
 ## Structured Outputs
 
+Schemas are validated against the cross-provider portable JSON Schema dialect before any outbound network call (`validateDialect`). `responseParseJson` strictly parses `responseText(response)` without stripping markdown fences.
+
 ```ts
-import { createRequest, userMessage } from "@descoped/llm-client";
+import {
+  createRequest,
+  gemini,
+  responseParseJson,
+  userMessage,
+} from "@descoped/llm-client";
+
+using provider = gemini(process.env["GEMINI_API_KEY"]!);
 
 const response = await provider.dispatch(
   createRequest({
-    model: "gpt-6.2-sol",
+    model: "gemini-3.5-flash-lite",
     max_tokens: 256,
     messages: [userMessage("Return the capital and ISO code of Norway.")],
     response_format: {
@@ -172,22 +172,111 @@ const response = await provider.dispatch(
     },
   }),
 );
-```
 
-Schemas are validated against the cross-provider portable JSON Schema dialect before any outbound network call (`validateDialect`).
+const parsed = responseParseJson(response);
+console.log(parsed);
+```
 
 ## Cassette Recording & Deterministic Replay
 
 ```ts
-import { RecordingProvider, ReplayProvider } from "@descoped/llm-client";
+import {
+  createRequest,
+  openai,
+  RecordingProvider,
+  ReplayProvider,
+  responseText,
+  userMessage,
+} from "@descoped/llm-client";
 
-using recorder = new RecordingProvider(provider);
+using live = openai(process.env["OPENAI_API_KEY"]!);
+using recorder = new RecordingProvider(live);
+
+const request = createRequest({
+  model: "gpt-6-luna",
+  max_tokens: 128,
+  messages: [userMessage("Say hello.")],
+});
+
 const liveResponse = await recorder.dispatch(request);
-const cassette = recorder.toCassette("weather-turn-1");
+const cassette = recorder.toCassette("hello-turn-1");
 
 // Replay offline in tests using RFC 8785 JCS + SHA-256 request digests:
 using replayer = ReplayProvider.fromCassette("openai", cassette);
 const replayedResponse = await replayer.dispatch(request);
+console.log(responseText(liveResponse) === responseText(replayedResponse));
+```
+
+## Multi-Provider Routing & `listModels()`
+
+For config-driven applications with multiple profiles, keep profiles secret-free (`ProviderProfile`), store credentials separately (`ProviderCredential`), validate unambiguous routes with `refuseAmbiguousRoutes` / `resolveModelRoute`, and construct providers via `createProvider`.
+
+```ts
+import {
+  createProvider,
+  parseModelSpec,
+  ProviderCredential,
+  ProviderProfile,
+  refuseAmbiguousRoutes,
+  resolveModelRoute,
+} from "@descoped/llm-client";
+
+const profiles = [
+  ProviderProfile.create({
+    id: "openai-main",
+    kind: "openai",
+    credential_ref: "openai-key",
+    serves: ["gpt-6-luna"],
+  }),
+  ProviderProfile.create({
+    id: "gemini-main",
+    kind: "gemini",
+    credential_ref: "gemini-key",
+    serves: ["gemini-3.5-flash-lite"],
+  }),
+  ProviderProfile.create({
+    id: "anthropic-main",
+    kind: "anthropic",
+    credential_ref: "anthropic-key",
+    serves: ["claude-sonnet-4-6"],
+  }),
+];
+
+const catalog = [
+  parseModelSpec({
+    provider: "openai",
+    id: "gpt-6-luna",
+    aliases: ["luna"],
+    context_window: 200_000,
+    max_output: 16_384,
+    capabilities: ["basic_completion", "streaming", "tool_use", "structured_outputs"],
+  }),
+  parseModelSpec({
+    provider: "gemini",
+    id: "gemini-3.5-flash-lite",
+    aliases: ["flash-lite"],
+    context_window: 1_048_576,
+    max_output: 65_536,
+    capabilities: ["basic_completion", "streaming", "tool_use", "structured_outputs"],
+  }),
+  parseModelSpec({
+    provider: "anthropic",
+    id: "claude-sonnet-4-6",
+    aliases: ["sonnet"],
+    context_window: 200_000,
+    max_output: 16_384,
+    capabilities: ["basic_completion", "streaming", "tool_use", "structured_outputs"],
+  }),
+];
+
+refuseAmbiguousRoutes(catalog, profiles);
+const route = resolveModelRoute("sonnet", catalog, profiles);
+const selected = profiles.find((p) => p.id === route.profile_id)!;
+
+using credential = ProviderCredential.apiKey(process.env["ANTHROPIC_API_KEY"]!);
+using provider = createProvider(selected, credential);
+const models = await provider.listModels();
+console.log(route.canonical_model, models.map((m) => m.id));
 ```
 
 ## Live Smoke Test

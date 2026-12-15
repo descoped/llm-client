@@ -38,6 +38,7 @@ import {
   decodeUtf8Lossy,
   extractSingleSystemText,
   parseOpenAiError,
+  parseOpenAiModelsList,
 } from "./shared.js";
 
 export const OPENAI_DEFAULT_BASE_URL = "https://api.openai.com";
@@ -208,7 +209,29 @@ export class OpenAiResponsesProvider implements LlmProvider {
     if (this.#closed) {
       throw LlmClientError.configuration("provider has been closed");
     }
-    return [];
+    const url = this.#modelsUrl();
+    const resp = await this.#egress.sendUnaryWithRetry(signal, () => ({
+      url,
+      method: "GET",
+      headers: {
+        authorization: this.#buildAuthHeader(),
+      },
+    }));
+
+    if (resp.status < 200 || resp.status >= 300) {
+      const parsed = parseOpenAiError(resp.status, resp.body, "");
+      if (parsed.kind === "classified") {
+        throw parsed.error;
+      }
+      throw classifyGenericStatus(
+        resp.status,
+        resp.headers,
+        parsed.message,
+        this.#egress.options.maxRetryAfterMs,
+      );
+    }
+
+    return parseOpenAiModelsList(this, resp.body, false);
   }
 
   close(): void {
@@ -223,6 +246,11 @@ export class OpenAiResponsesProvider implements LlmProvider {
   #endpointUrl(): string {
     const base = this.#profile.baseUrl ?? OPENAI_DEFAULT_BASE_URL;
     return `${base}/v1/responses`;
+  }
+
+  #modelsUrl(): string {
+    const base = this.#profile.baseUrl ?? OPENAI_DEFAULT_BASE_URL;
+    return `${base}/v1/models`;
   }
 
   #buildAuthHeader(): string {

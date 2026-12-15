@@ -26,6 +26,52 @@ public sealed interface ContentBlock
     }
 
     /**
+     * Creates a non-error {@link ToolResult} block for {@code toolUseId}.
+     *
+     * @param toolUseId identifier of the matching {@link ToolUse}
+     * @param output textual tool output
+     * @return tool-result block with {@code isError = false}
+     */
+    static ToolResult toolResult(String toolUseId, String output) {
+        return new ToolResult(toolUseId, output, false);
+    }
+
+    /**
+     * Creates a non-error {@link ToolResult} block referencing {@code call.id()}.
+     *
+     * @param call tool-use call being answered
+     * @param output textual tool output
+     * @return tool-result block with {@code isError = false}
+     */
+    static ToolResult toolResult(ToolUse call, String output) {
+        Objects.requireNonNull(call, "call");
+        return new ToolResult(call.id(), output, false);
+    }
+
+    /**
+     * Creates an error {@link ToolResult} block for {@code toolUseId}.
+     *
+     * @param toolUseId identifier of the matching {@link ToolUse}
+     * @param error textual error message
+     * @return tool-result block with {@code isError = true}
+     */
+    static ToolResult toolError(String toolUseId, String error) {
+        return new ToolResult(toolUseId, error, true);
+    }
+
+    /**
+     * Creates an error {@link ToolResult} block referencing {@code call.id()}.
+     *
+     * @param call tool-use call that failed
+     * @param error textual error message
+     * @return tool-result block with {@code isError = true}
+     */
+    static ToolResult toolError(ToolUse call, String error) {
+        Objects.requireNonNull(call, "call");
+        return new ToolResult(call.id(), error, true);
+    }
+
+    /**
      * Serializes this block to its canonical {@link JsonValue.JsonObject} representation.
      *
      * @return JSON object

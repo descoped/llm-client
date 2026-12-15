@@ -40,73 +40,60 @@ Opting into `SecretStorage.SAFE_BUFFERS` without `io.descoped.safe:safe-buffers`
 
 ## Quickstart
 
-### 1. Unary Completion
+All snippets below are compile-checked in [ReadmeQuickstartTest.java](src/test/java/io/descoped/llm/client/ReadmeQuickstartTest.java).
 
-Each constructed `LlmProvider` copies secret bytes into its own provider-owned secret box (matching the credential's `SecretStorage`), so you can close your `ProviderCredential` immediately after construction and close the provider when done.
+### 1. Unary Completion (Direct Vendor Factories)
+
+Direct factories (`LlmProviders.openai`, `gemini`, `geminiVertex`, `anthropic`, `openrouter`, `openaiCompatible`, `azureOpenai` — each with `String` and auto-wiping `char[]` overloads) construct a validated `ProviderProfile` and `ProviderCredential` internally and close the temporary credential immediately so only the returned `LlmProvider` owns secret bytes:
 
 ```java
 import io.descoped.llm.client.*;
 import java.util.List;
 
-ProviderProfile profile = ProviderProfile.of(
-        ProviderProfileParams.builder("openai-main", ProviderKind.OPENAI)
-                .credentialRef("openai-key")
-                .build());
-
-LlmProvider provider;
-try (ProviderCredential credential = ProviderCredential.apiKey(System.getenv("OPENAI_API_KEY"))) {
-    provider = LlmProviders.create(profile, credential);
-}
-
-try (provider) {
+try (LlmProvider provider = LlmProviders.openai(System.getenv("OPENAI_API_KEY"))) {
     LlmRequest request = LlmRequest.builder(
-                    "gpt-4o-mini",
+                    "gpt-6-luna",
                     List.of(
                             Message.system("Be concise."),
                             Message.user("Summarize the Java Module System in one sentence.")),
                     128)
             .build();
 
-    LlmResponse response = provider.dispatch(request, CancellationToken.none());
-    for (ContentBlock block : response.content()) {
-        if (block instanceof ContentBlock.Text(var text)) {
-            System.out.println(text);
-        }
-    }
+    LlmResponse response = provider.dispatch(request);
+    System.out.println(response.text());
 }
 ```
 
-> **Note for `openai_compatible` profiles:** The `openai_compatible` adapter automatically appends `/v1/chat/completions` to `base_url` (except Azure profiles configured with `api_version` + `deployment`). Pass the server origin without `/v1` — for example, `http://127.0.0.1:11434`.
+> **Note for `openai_compatible` profiles:** The `openai_compatible` adapter automatically appends `/v1/chat/completions` and `/v1/models` to `base_url` (except Azure profiles configured with `api_version` + `deployment`). Pass the server origin without `/v1` — for example, `LlmProviders.openaiCompatible("http://127.0.0.1:11434")`.
 
-### 2. Streaming + `StreamAggregator`
+### 2. Streaming with `ChunkStream.collect`
 
-`dispatchStream(...)` returns a closeable `ChunkStream`, and `StreamAggregator` reassembles chunks into the exact same `LlmResponse` produced by unary `dispatch(...)`:
+`ChunkStream.collect(onChunk)` drains every chunk through the normative `StreamAggregator`, invokes `onChunk` only after `StreamAggregator.push` accepts the chunk, always closes the stream even on failure, and returns the exact same `LlmResponse` produced by unary `dispatch(...)`:
 
 ```java
 import io.descoped.llm.client.*;
 import io.descoped.llm.client.streaming.*;
-import java.util.Optional;
 
-StreamAggregator aggregator = new StreamAggregator();
 CancellationToken cancel = CancellationToken.create();
-
-try (ChunkStream stream = provider.dispatchStream(request, cancel)) {
-    for (Optional<StreamingChunk> item = stream.next(); item.isPresent(); item = stream.next()) {
-        StreamingChunk chunk = item.get();
-        if (chunk instanceof StreamingChunk.TextDelta(var delta)) {
-            System.out.print(delta);
-        }
-        aggregator.push(chunk);
-    }
-}
-LlmResponse assembled = aggregator.finalizeResponse();
+LlmResponse assembled =
+        provider.dispatchStream(request, cancel)
+                .collect(
+                        chunk -> {
+                            if (chunk instanceof StreamingChunk.TextDelta(var delta)) {
+                                System.out.print(delta);
+                            }
+                        });
+System.out.println("\nTokens: " + assembled.usage().outputTokens());
 ```
 
-### 3. Tool Calling
+### 3. Multi-Turn Tool Calling
+
+Use `response.toolUses()`, `response.toAssistantMessage()` (which preserves opaque `Thinking` / `RedactedThinking` / `ToolUse.signature` blocks verbatim), and `Message.toolResult` / `Message.toolResults` to replay tool outputs cleanly:
 
 ```java
 import io.descoped.llm.client.*;
 import io.descoped.llm.client.json.*;
+import java.util.ArrayList;
 import java.util.List;
 
 JsonValue weatherSchema = JsonCodec.parse("""
@@ -120,23 +107,35 @@ JsonValue weatherSchema = JsonCodec.parse("""
         }
         """);
 
-LlmRequest request = LlmRequest.builder(
-                "claude-sonnet-4-5",
-                List.of(Message.user("What is the weather in Oslo?")),
-                256)
-        .tools(List.of(new ToolDefinition("get_weather", "Lookup current weather", weatherSchema)))
+List<ToolDefinition> tools =
+        List.of(new ToolDefinition("get_weather", "Lookup current weather", weatherSchema));
+
+List<Message> history = new ArrayList<>();
+history.add(Message.user("What is the weather in Oslo?"));
+
+LlmRequest turn1 = LlmRequest.builder("claude-sonnet-4-6", history, 256)
+        .tools(tools)
         .toolChoice(ToolChoice.AUTO)
         .build();
 
-LlmResponse response = provider.dispatch(request, CancellationToken.none());
-for (ContentBlock block : response.content()) {
-    if (block instanceof ContentBlock.ToolUse(var id, var name, var input, _)) {
-        System.out.println("Tool call " + id + ": " + name + " " + JsonCodec.stringify(input));
-    }
+LlmResponse first = provider.dispatch(turn1);
+history.add(first.toAssistantMessage());
+
+List<ContentBlock.ToolResult> results = new ArrayList<>();
+for (ContentBlock.ToolUse call : first.toolUses()) {
+    String city = call.input().getString("city").orElse("unknown");
+    results.add(ContentBlock.toolResult(call, "{\"city\":\"" + city + "\",\"temp_c\":4}"));
 }
+history.add(Message.toolResults(results));
+
+LlmRequest turn2 = LlmRequest.builder("claude-sonnet-4-6", history, 256)
+        .tools(tools)
+        .build();
+LlmResponse answer = provider.dispatch(turn2);
+System.out.println(answer.text());
 ```
 
-### 4. Structured Outputs
+### 4. Structured Outputs & `response.parseJson()`
 
 ```java
 import io.descoped.llm.client.*;
@@ -156,22 +155,34 @@ JsonValue personSchema = JsonCodec.parse("""
         """);
 
 LlmRequest request = LlmRequest.builder(
-                "gpt-4o-mini",
+                "gemini-3.5-flash-lite",
                 List.of(Message.user("Extract: Ada Lovelace, age 36.")),
                 128)
         .responseFormat(ResponseFormat.jsonSchema("person", personSchema))
         .build();
 
-LlmResponse response = provider.dispatch(request, CancellationToken.none());
-for (ContentBlock block : response.content()) {
-    if (block instanceof ContentBlock.Text(var jsonText)) {
-        JsonValue extracted = JsonCodec.parse(jsonText);
-        System.out.println(extracted);
+LlmResponse response = provider.dispatch(request);
+JsonValue extracted = response.parseJson();
+System.out.println(extracted);
+```
+
+### 5. Live Model Discovery (`listModels`)
+
+Every concrete provider queries the vendor's model listing endpoint over `HttpEgress` (with pagination capped at `LlmProvider.MAX_MODEL_LIST_PAGES = 20`, `429`-only retries, and no redirects) and populates each `ModelInfo.capabilities()` via `capabilitiesFor(id)`:
+
+```java
+import io.descoped.llm.client.*;
+import java.util.List;
+
+try (LlmProvider provider = LlmProviders.gemini(System.getenv("GEMINI_API_KEY"))) {
+    List<ModelInfo> models = provider.listModels();
+    for (ModelInfo model : models) {
+        System.out.println(model.id() + " -> " + model.capabilities());
     }
 }
 ```
 
-### 5. Deterministic Cassette Recording & Replay
+### 6. Deterministic Cassette Recording & Replay
 
 Record live unary responses into an RFC 8785 (JCS) SHA-256 keyed `LlmCassette` and replay them offline without network calls:
 
@@ -182,7 +193,7 @@ import io.descoped.llm.client.json.JsonCodec;
 
 LlmCassette cassette;
 try (RecordingProvider recorder = new RecordingProvider(liveProvider)) {
-    recorder.dispatch(request, CancellationToken.none());
+    recorder.dispatch(request);
     cassette = recorder.toCassette("weather-turn-1");
 }
 
@@ -190,16 +201,84 @@ String serialized = JsonCodec.stringifyPretty(cassette.toJson());
 LlmCassette loaded = LlmCassette.fromJson(JsonCodec.parse(serialized));
 
 try (ReplayProvider replayer = ReplayProvider.fromCassette(ProviderKind.OPENAI, loaded)) {
-    LlmResponse replayed = replayer.dispatch(request, CancellationToken.none());
+    LlmResponse replayed = replayer.dispatch(request);
+    System.out.println(replayed.text());
+}
+```
+
+### 7. Multi-Provider Routing (Config-Driven `ProviderProfile`)
+
+For applications managing multiple profiles and explicit model routing, keep secret-free `ProviderProfile` records separate from `ProviderCredential` and route models fail-closed via `ModelRouter.resolveModelRoute`:
+
+```java
+import io.descoped.llm.client.*;
+import io.descoped.llm.client.routing.*;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+ProviderProfile openaiProfile = ProviderProfile.of(
+        ProviderProfileParams.builder("openai-main", ProviderKind.OPENAI)
+                .credentialRef("openai-key")
+                .serves(List.of("gpt-6-luna"))
+                .build());
+ProviderProfile geminiProfile = ProviderProfile.of(
+        ProviderProfileParams.builder("gemini-main", ProviderKind.GEMINI)
+                .credentialRef("gemini-key")
+                .serves(List.of("gemini-3.5-flash-lite"))
+                .build());
+
+List<ModelSpec> catalog = List.of(
+        new ModelSpec(
+                "openai",
+                "gpt-6-luna",
+                List.of("luna"),
+                "GPT-6 Luna",
+                200_000L,
+                16_384L,
+                Set.of(ProviderCapability.BASIC_COMPLETION, ProviderCapability.TOOL_USE),
+                List.of(ReasoningEffort.LOW, ReasoningEffort.MEDIUM)),
+        new ModelSpec(
+                "gemini",
+                "gemini-3.5-flash-lite",
+                List.of("flash-lite"),
+                "Gemini 3.5 Flash Lite",
+                1_048_576L,
+                65_536L,
+                Set.of(ProviderCapability.BASIC_COMPLETION, ProviderCapability.STRUCTURED_OUTPUTS),
+                List.of(ReasoningEffort.NONE, ReasoningEffort.LOW)));
+
+List<ProviderProfile> profiles = List.of(openaiProfile, geminiProfile);
+ModelRouter.refuseAmbiguousRoutes(catalog, profiles);
+
+ResolvedModelRoute route = ModelRouter.resolveModelRoute("luna", catalog, profiles);
+Map<String, ProviderProfile> byId = Map.of(
+        openaiProfile.id(), openaiProfile,
+        geminiProfile.id(), geminiProfile);
+
+ProviderProfile selected = byId.get(route.profileId());
+LlmProvider provider;
+try (ProviderCredential credential = ProviderCredential.apiKey(System.getenv("OPENAI_API_KEY"))) {
+    provider = LlmProviders.create(selected, credential);
+}
+try (provider) {
+    LlmRequest req = LlmRequest.builder(
+                    route.canonicalModel(), List.of(Message.user("Hello!")), 64)
+            .build();
+    LlmResponse resp = provider.dispatch(req);
+    System.out.println(resp.text());
 }
 ```
 
 ## Build & Verify
 
-Run compilation (with `-Xlint:all -Werror`), Javadoc validation (`-Xdoclint:all`), unit/security tests, the loopback smoke self-test, and the full 111-case TCK conformance suite:
+Run compilation (with `-Xlint:all -Werror`), Javadoc validation (`-Xdoclint:all`), unit/security/quickstart tests, the loopback smoke self-test, both default heap (`--illegal-native-access=deny`) and opt-in `-Psafe-buffers` profiles, and the full 135-case TCK conformance suite:
 
 ```bash
-./java/mvnw -B -f java/pom.xml clean package javadoc:javadoc
+just tck-java
+# or manually:
+./java/mvnw -B -f java/pom.xml test javadoc:javadoc
+./java/mvnw -B -f java/pom.xml -Psafe-buffers test
 python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --reports tck-report-java.json
 ```
 

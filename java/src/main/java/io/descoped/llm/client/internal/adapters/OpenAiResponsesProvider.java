@@ -42,6 +42,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Vendor OpenAI Responses API adapter ({@code /v1/responses}, {@code spec/v0.1.md} §7). */
 public final class OpenAiResponsesProvider implements LlmProvider {
@@ -63,6 +64,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
     private final AdapterSupport.AuthHeaderApplier authApplier;
     private final HttpEgress egress;
     private final Set<ProviderCapability> capabilities;
+    private final AtomicBoolean closed = new AtomicBoolean(false);
 
     /**
      * Constructs an OpenAI Responses provider adapter.
@@ -92,6 +94,17 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         return URI.create(base + "/v1/responses");
     }
 
+    private URI modelsUri() {
+        String base = profile.baseUrl().orElse(DEFAULT_BASE_URL);
+        return URI.create(base + "/v1/models");
+    }
+
+    private void checkNotClosed() {
+        if (closed.get()) {
+            throw new LlmProviderError.Configuration("provider has been closed").toException();
+        }
+    }
+
     @Override
     public String name() {
         return profile.id();
@@ -119,6 +132,10 @@ public final class OpenAiResponsesProvider implements LlmProvider {
 
     @Override
     public LlmResponse dispatch(LlmRequest request, CancellationToken cancel) {
+        Objects.requireNonNull(request, "request");
+        Objects.requireNonNull(cancel, "cancel");
+        cancel.throwIfCancelled();
+        checkNotClosed();
         Preflight.check(this, request, false, cancel);
         byte[] payload = JsonCodec.stringify(buildBody(request, false)).getBytes(StandardCharsets.UTF_8);
         URI uri = endpointUri();
@@ -161,6 +178,10 @@ public final class OpenAiResponsesProvider implements LlmProvider {
 
     @Override
     public ChunkStream dispatchStream(LlmRequest request, CancellationToken cancel) {
+        Objects.requireNonNull(request, "request");
+        Objects.requireNonNull(cancel, "cancel");
+        cancel.throwIfCancelled();
+        checkNotClosed();
         Preflight.check(this, request, true, cancel);
         byte[] payload = JsonCodec.stringify(buildBody(request, true)).getBytes(StandardCharsets.UTF_8);
         URI uri = endpointUri();
@@ -200,16 +221,45 @@ public final class OpenAiResponsesProvider implements LlmProvider {
 
     @Override
     public List<ModelInfo> listModels(CancellationToken cancel) {
+        Objects.requireNonNull(cancel, "cancel");
         cancel.throwIfCancelled();
-        return List.of();
+        checkNotClosed();
+        URI uri = modelsUri();
+
+        HttpEgress.UnaryResponse resp =
+                egress.sendUnaryWithRetry(
+                        cancel,
+                        () -> {
+                            HttpRequest.Builder rb = HttpEgress.newRequestBuilder(uri).GET();
+                            authApplier.apply(rb);
+                            return rb.build();
+                        });
+
+        if (resp.status() < 200 || resp.status() >= 300) {
+            AdapterSupport.OpenAiErrorParse err =
+                    AdapterSupport.parseOpenAiError(resp.status(), resp.body(), "");
+            if (err.classified() != null) {
+                throw err.classified().toException();
+            }
+            throw HttpEgress.classifyGenericStatus(
+                            resp.status(),
+                            resp.headers(),
+                            err.fallbackMessage(),
+                            egress.options().maxRetryAfter())
+                    .toException();
+        }
+
+        return AdapterSupport.parseOpenAiModelsList(this, resp.body(), false);
     }
 
     @Override
     public void close() {
-        try {
-            egress.close();
-        } finally {
-            authApplier.close();
+        if (closed.compareAndSet(false, true)) {
+            try {
+                egress.close();
+            } finally {
+                authApplier.close();
+            }
         }
     }
 

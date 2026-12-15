@@ -19,6 +19,7 @@ type OpenAIResponsesProvider struct {
 	authMode     ProviderAuthMode
 	mu           sync.RWMutex
 	authHeader   []byte
+	closed       bool
 	egress       *httpEgress
 	capabilities CapabilitySet
 }
@@ -71,6 +72,7 @@ func NewOpenAIResponsesProvider(
 // Close zeroes secret header bytes held by this provider and closes idle connections.
 func (p *OpenAIResponsesProvider) Close() error {
 	p.mu.Lock()
+	p.closed = true
 	if p.authHeader != nil {
 		clear(p.authHeader)
 		p.authHeader = nil
@@ -124,16 +126,43 @@ func (p *OpenAIResponsesProvider) endpointURL() string {
 	return base + "/v1/responses"
 }
 
+func (p *OpenAIResponsesProvider) modelsURL() string {
+	base := OpenAIDefaultBaseURL
+	if p.profile.BaseURL() != nil {
+		base = *p.profile.BaseURL()
+	}
+	return base + "/v1/models"
+}
+
+func (p *OpenAIResponsesProvider) checkOpen(ctx context.Context) error {
+	if ctx != nil && ctx.Err() != nil {
+		return NewCancelledError()
+	}
+	p.mu.RLock()
+	closed := p.closed
+	p.mu.RUnlock()
+	if closed {
+		return NewConfigurationError("provider has been closed")
+	}
+	return nil
+}
+
 func (p *OpenAIResponsesProvider) authHeaderString() (string, error) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	if p.authHeader == nil {
-		return "", NewConfigurationError("provider credential has been closed")
+	if p.closed || p.authHeader == nil {
+		return "", NewConfigurationError("provider has been closed")
 	}
 	return string(p.authHeader), nil
 }
 
 func (p *OpenAIResponsesProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
+	if err := p.checkOpen(ctx); err != nil {
+		return nil, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := PreflightCheck(ctx, p, req, false); err != nil {
 		return nil, err
 	}
@@ -180,6 +209,12 @@ func (p *OpenAIResponsesProvider) Dispatch(ctx context.Context, req LlmRequest) 
 }
 
 func (p *OpenAIResponsesProvider) DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error) {
+	if err := p.checkOpen(ctx); err != nil {
+		return nil, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := PreflightCheck(ctx, p, req, true); err != nil {
 		return nil, err
 	}
@@ -233,10 +268,36 @@ func (p *OpenAIResponsesProvider) DispatchStream(ctx context.Context, req LlmReq
 }
 
 func (p *OpenAIResponsesProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
-	if ctx != nil && ctx.Err() != nil {
-		return nil, NewCancelledError()
+	if err := p.checkOpen(ctx); err != nil {
+		return nil, err
 	}
-	return []ModelInfo{}, nil
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	endpoint := p.modelsURL()
+	status, headers, rawBody, err := p.egress.sendUnaryWithRetry(ctx, func(reqCtx context.Context) (*http.Request, error) {
+		authVal, err := p.authHeaderString()
+		if err != nil {
+			return nil, err
+		}
+		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
+		}
+		httpReq.Header.Set("Authorization", authVal)
+		return httpReq, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if status < 200 || status >= 300 {
+		if classified, msg, ok := parseOpenAIError(status, rawBody, ""); ok {
+			return nil, classified
+		} else {
+			return nil, classifyGenericStatus(status, headers, msg, p.egress.Options().MaxRetryAfter)
+		}
+	}
+	return parseOpenAIModelsList(p, rawBody, false)
 }
 
 func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {

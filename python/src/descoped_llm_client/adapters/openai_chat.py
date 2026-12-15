@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from decimal import Decimal
 from enum import StrEnum
 from typing import Any, assert_never
-from urllib.parse import quote_plus
+from urllib.parse import quote, quote_plus
 
 import httpx
 
@@ -14,6 +14,7 @@ from descoped_llm_client.adapters._common import (
     as_nonneg_int,
     encode_path_segment,
     parse_openai_error,
+    parse_openai_models_list,
 )
 from descoped_llm_client.credential import (
     ApiKeyCredential,
@@ -201,10 +202,27 @@ class OpenAiChatProvider(LlmProvider):
             case _:
                 assert_never(self._dialect)
 
-    def _headers(self, stream: bool) -> dict[str, str]:
-        headers: dict[str, str] = {"content-type": "application/json"}
-        if stream:
-            headers["accept"] = "text/event-stream"
+    def _models_url(self) -> str:
+        match self._dialect:
+            case _ChatDialect.AZURE:
+                if self._profile.base_url is None:
+                    raise LlmProviderError.configuration("missing Azure base_url")
+                if self._profile.api_version is None:
+                    raise LlmProviderError.configuration("missing Azure api_version")
+                encoded_version = quote(self._profile.api_version, safe="")
+                return f"{self._profile.base_url}/openai/models?api-version={encoded_version}"
+            case _ChatDialect.GENERIC_COMPAT:
+                if self._profile.base_url is None:
+                    raise LlmProviderError.configuration("missing openai_compatible base_url")
+                return f"{self._profile.base_url}/v1/models"
+            case _ChatDialect.OPENROUTER:
+                base = self._profile.base_url or OPENROUTER_DEFAULT_BASE_URL
+                return f"{base}/models"
+            case _:
+                assert_never(self._dialect)
+
+    def _auth_and_vendor_headers(self) -> dict[str, str]:
+        headers: dict[str, str] = {}
         if self._credential is not None:
             key = self._credential._expose_key()
             match self._dialect:
@@ -219,6 +237,13 @@ class OpenAiChatProvider(LlmProvider):
                 headers["http-referer"] = self._egress.options.openrouter_referer
             if self._egress.options.openrouter_title is not None:
                 headers["x-title"] = self._egress.options.openrouter_title
+        return headers
+
+    def _headers(self, stream: bool) -> dict[str, str]:
+        headers = self._auth_and_vendor_headers()
+        headers["content-type"] = "application/json"
+        if stream:
+            headers["accept"] = "text/event-stream"
         return headers
 
     def _classify_error(
@@ -334,7 +359,18 @@ class OpenAiChatProvider(LlmProvider):
             raise LlmProviderError.cancelled()
         if self._closed:
             raise LlmProviderError.configuration("provider has been closed")
-        return []
+        url = self._models_url()
+        status, headers, raw_body = await self._egress.send_unary_with_retry(
+            cancel,
+            lambda client: client.build_request(
+                "GET", url, headers=self._auth_and_vendor_headers()
+            ),
+        )
+        if not (200 <= status < 300):
+            raise self._classify_error(status, headers, raw_body, "")
+        return parse_openai_models_list(
+            self, raw_body, include_openrouter_fields=self._dialect is _ChatDialect.OPENROUTER
+        )
 
     async def aclose(self) -> None:
         self._closed = True

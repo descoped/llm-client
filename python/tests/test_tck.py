@@ -12,6 +12,7 @@ import httpx
 import pytest
 
 from descoped_llm_client import (
+    MAX_MODEL_LIST_PAGES,
     MAX_SSE_LINE_BYTES,
     AggregatorError,
     AmbiguousProviderErrorDetail,
@@ -36,6 +37,8 @@ from descoped_llm_client import (
     LlmRequest,
     LlmResponse,
     Message,
+    MessageDeltaChunk,
+    ModelInfo,
     ModelRouteError,
     ModelSpec,
     NoConfiguredProviderErrorDetail,
@@ -73,8 +76,11 @@ from descoped_llm_client import (
     SseEvent,
     SseParseError,
     SseParser,
+    StatusErrorDetail,
     StreamAggregator,
+    StreamingChunk,
     TextBlock,
+    TextDeltaChunk,
     ThinkingBlock,
     ToolChoice,
     ToolChoiceAuto,
@@ -84,19 +90,29 @@ from descoped_llm_client import (
     ToolDefinition,
     ToolResultBlock,
     ToolUseBlock,
+    ToolUseStopChunk,
     TransientErrorDetail,
     UnknownFieldErrorDetail,
     UpstreamTimeoutErrorDetail,
     UpstreamTimeoutPhase,
+    anthropic,
+    azure_openai,
     capture_safe_headers,
     coerce_via_tool_use,
+    collect_stream,
     content_block_from_dict,
+    content_block_to_dict,
     create_provider,
     credential_from_dict,
     exponential_backoff,
     extract_coerced_response,
+    gemini,
+    gemini_vertex,
     is_strict_conformant,
     jcs_canonicalize,
+    openai,
+    openai_compatible,
+    openrouter,
     parse_retry_after,
     refuse_ambiguous_routes,
     request_digest,
@@ -443,6 +459,106 @@ def _run_cassette_vectors(root: pathlib.Path, passed: list[str], failed: list[st
             failed.append(cid)
 
 
+def _run_response_helper_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -> None:
+    doc = _load_json(root / "tck" / "vectors" / "response-helpers.json")
+    for case in doc["cases"]:
+        cid: str = case["id"]
+        resp = LlmResponse.from_dict(case["response"])
+        exp = case["expected"]
+        ok = True
+        if "text" in exp and resp.text != exp["text"]:
+            ok = False
+        if "thinking" in exp and resp.thinking != exp["thinking"]:
+            ok = False
+        if "tool_uses" in exp:
+            got_uses = [content_block_to_dict(b) for b in resp.tool_uses]
+            if got_uses != exp["tool_uses"]:
+                ok = False
+        if "assistant_message" in exp:
+            exp_msg = Message.from_dict(exp["assistant_message"])
+            if resp.to_assistant_message() != exp_msg:
+                ok = False
+        if "parse_json" in exp:
+            pj = exp["parse_json"]
+            if pj["outcome"] == "ok":
+                try:
+                    if resp.parse_json() != pj["value"]:
+                        ok = False
+                except LlmProviderError:
+                    ok = False
+            elif pj["outcome"] == "error":
+                try:
+                    resp.parse_json()
+                    ok = False
+                except LlmProviderError as err:
+                    if err.kind != pj["error_kind"]:
+                        ok = False
+            else:
+                raise AssertionError(f"unknown parse_json outcome {pj['outcome']!r}")
+        if ok:
+            passed.append(cid)
+        else:
+            failed.append(cid)
+
+
+def _run_message_helper_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -> None:
+    doc = _load_json(root / "tck" / "vectors" / "message-helpers.json")
+    for case in doc["cases"]:
+        cid: str = case["id"]
+        op: str = case["op"]
+        exp = case["expected"]
+        try:
+            if op == "tool_result":
+                msg = Message.tool_result(case["tool_use_id"], case["output"])
+            elif op == "tool_error":
+                msg = Message.tool_error(case["tool_use_id"], case["output"])
+            elif op == "tool_results":
+                raw_blocks = [content_block_from_dict(b) for b in case["blocks"]]
+                blocks: list[ToolResultBlock] = []
+                for b in raw_blocks:
+                    assert isinstance(b, ToolResultBlock)
+                    blocks.append(b)
+                msg = Message.tool_results(blocks)
+            else:
+                raise AssertionError(f"unknown message-helpers op {op!r}")
+
+            if exp["outcome"] == "ok" and msg == Message.from_dict(exp["message"]):
+                passed.append(cid)
+            else:
+                failed.append(cid)
+        except LlmProviderError:
+            if exp["outcome"] == "error":
+                passed.append(cid)
+            else:
+                failed.append(cid)
+
+
+def _verify_expected_error(call_err: LlmProviderError, exp_err: dict[str, Any]) -> None:
+    assert call_err.kind == exp_err["kind"], (
+        f"error kind mismatch: expected {exp_err['kind']!r}, got {call_err!r}"
+    )
+    match call_err.detail:
+        case CapabilityUnsupportedErrorDetail(capability=cap):
+            assert cap == ProviderCapability(exp_err["capability"])
+        case ContextExceededErrorDetail(model=m):
+            if "model" in exp_err:
+                assert m == exp_err["model"]
+        case TransientErrorDetail(status=st):
+            if "status" in exp_err:
+                assert st == exp_err["status"]
+        case StatusErrorDetail(status=st):
+            if "status" in exp_err:
+                assert st == exp_err["status"]
+        case UpstreamTimeoutErrorDetail(phase=ph):
+            if "phase" in exp_err:
+                assert ph.value == exp_err["phase"]
+        case RateLimitedErrorDetail(retry_after_seconds=ras):
+            if "retry_after_seconds" in exp_err:
+                assert ras == exp_err["retry_after_seconds"]
+        case _:
+            pass
+
+
 async def _execute_wire_scenario(
     http: httpx.AsyncClient,
     server_url: str,
@@ -507,7 +623,6 @@ async def _execute_wire_scenario(
     )
 
     provider = create_provider(profile, credential, opts)
-    request = LlmRequest.from_dict(sc["request"])
 
     cancel = CancellationToken()
     cancel_task: asyncio.Task[None] | None = None
@@ -522,13 +637,72 @@ async def _execute_wire_scenario(
 
             cancel_task = asyncio.create_task(_delayed_cancel())
 
+    mode: str = sc["mode"]
+    exp = sc["expected"]
+
+    if mode == "list_models":
+        list_res: list[ModelInfo] | None = None
+        list_err: LlmProviderError | None = None
+        try:
+            async with provider:
+                try:
+                    list_res = await provider.list_models(cancel=cancel)
+                except LlmProviderError as err:
+                    list_err = err
+        finally:
+            if cancel_task is not None and not cancel_task.done():
+                cancel_task.cancel()
+
+        if exp["outcome"] == "ok":
+            assert list_err is None, f"expected ok, got error: {list_err!r}"
+            assert list_res is not None
+            exp_models = exp["models"]
+            assert len(list_res) == len(exp_models), (
+                f"model count mismatch: got {len(list_res)}, exp {len(exp_models)}"
+            )
+            for i, (actual, expected) in enumerate(zip(list_res, exp_models, strict=True)):
+                assert actual.id == expected["id"], (
+                    f"models[{i}].id mismatch: got {actual.id!r}, exp {expected['id']!r}"
+                )
+                assert actual.display_name == expected.get("display_name"), (
+                    f"models[{i}].display_name mismatch: got {actual.display_name!r}, "
+                    f"exp {expected.get('display_name')!r}"
+                )
+                assert actual.context_window == expected.get("context_window"), (
+                    f"models[{i}].context_window mismatch: got {actual.context_window!r}, "
+                    f"exp {expected.get('context_window')!r}"
+                )
+                assert actual.max_output == expected.get("max_output"), (
+                    f"models[{i}].max_output mismatch: got {actual.max_output!r}, "
+                    f"exp {expected.get('max_output')!r}"
+                )
+                if "capabilities" in expected:
+                    exp_caps = frozenset(ProviderCapability(c) for c in expected["capabilities"])
+                else:
+                    exp_caps = provider.capabilities_for(actual.id)
+                assert actual.capabilities == exp_caps, (
+                    f"models[{i}].capabilities mismatch: got {actual.capabilities!r}, "
+                    f"exp {exp_caps!r}"
+                )
+        elif exp["outcome"] == "error":
+            assert list_err is not None, f"expected error, got ok model list: {list_res!r}"
+            _verify_expected_error(list_err, exp["error"])
+        else:
+            raise AssertionError(f"unknown expected outcome {exp['outcome']!r}")
+
+        verify_resp = await http.post(f"{server_url}/__tck/session/{sid}/verify")
+        verify = verify_resp.json()
+        assert verify.get("ok") is True, f"tck/server wire verification failed: {verify}"
+        return
+
+    request = LlmRequest.from_dict(sc["request"])
+
     chunk_count = 0
     call_resp: LlmResponse | None = None
     call_err: LlmProviderError | None = None
 
     try:
         async with provider:
-            mode = sc["mode"]
             if mode == "unary":
                 try:
                     call_resp = await provider.dispatch(request, cancel=cancel)
@@ -537,17 +711,12 @@ async def _execute_wire_scenario(
             elif mode == "stream":
                 try:
                     stream = await provider.dispatch_stream(request, cancel=cancel)
-                    agg = StreamAggregator()
-                    async for chunk in stream:
+
+                    def _count_chunk(_chunk: StreamingChunk) -> None:
+                        nonlocal chunk_count
                         chunk_count += 1
-                        try:
-                            agg.push(chunk)
-                        except AggregatorError as ae:
-                            raise ae.to_provider_error() from ae
-                    try:
-                        call_resp = agg.finalize()
-                    except AggregatorError as ae:
-                        raise ae.to_provider_error() from ae
+
+                    call_resp = await collect_stream(stream, _count_chunk)
                 except LlmProviderError as err:
                     call_err = err
             else:
@@ -556,7 +725,6 @@ async def _execute_wire_scenario(
         if cancel_task is not None and not cancel_task.done():
             cancel_task.cancel()
 
-    exp = sc["expected"]
     if exp["outcome"] == "ok":
         assert call_err is None, f"expected ok, got error: {call_err!r}"
         assert call_resp is not None
@@ -568,27 +736,7 @@ async def _execute_wire_scenario(
             )
     elif exp["outcome"] == "error":
         assert call_err is not None, f"expected error, got ok response: {call_resp!r}"
-        exp_err = exp["error"]
-        assert call_err.kind == exp_err["kind"], (
-            f"error kind mismatch: expected {exp_err['kind']!r}, got {call_err!r}"
-        )
-        match call_err.detail:
-            case CapabilityUnsupportedErrorDetail(capability=cap):
-                assert cap == ProviderCapability(exp_err["capability"])
-            case ContextExceededErrorDetail(model=m):
-                if "model" in exp_err:
-                    assert m == exp_err["model"]
-            case TransientErrorDetail(status=st):
-                if "status" in exp_err:
-                    assert st == exp_err["status"]
-            case UpstreamTimeoutErrorDetail(phase=ph):
-                if "phase" in exp_err:
-                    assert ph.value == exp_err["phase"]
-            case RateLimitedErrorDetail(retry_after_seconds=ras):
-                if "retry_after_seconds" in exp_err:
-                    assert ras == exp_err["retry_after_seconds"]
-            case _:
-                pass
+        _verify_expected_error(call_err, exp["error"])
     else:
         raise AssertionError(f"unknown expected outcome {exp['outcome']!r}")
 
@@ -631,6 +779,8 @@ async def test_tck_conformance_100_percent() -> None:
         _run_schema_vectors(root, passed, failed)
         _run_retry_vectors(root, passed, failed)
         _run_cassette_vectors(root, passed, failed)
+        _run_response_helper_vectors(root, passed, failed)
+        _run_message_helper_vectors(root, passed, failed)
         await _run_wire_suites(root, server.base_url, passed, failed)
 
     report = {
@@ -714,6 +864,16 @@ async def test_cassette_recording_and_replay_roundtrip() -> None:
         with pytest.raises(LlmProviderError) as exc_info:
             await replayer.dispatch(req_dict)
         assert exc_info.value.kind == "internal"
+
+        # Open ReplayProvider.list_models fails closed with configuration; cancel wins.
+        with pytest.raises(LlmProviderError) as lm_err:
+            await replayer.list_models()
+        assert lm_err.value.kind == "configuration"
+        cancelled = CancellationToken()
+        cancelled.cancel()
+        with pytest.raises(LlmProviderError) as lm_cancel:
+            await replayer.list_models(cancel=cancelled)
+        assert lm_cancel.value.kind == "cancelled"
 
 
 def test_closed_vocabulary_exhaustive_canaries() -> None:
@@ -1375,3 +1535,174 @@ async def test_python_311_structured_concurrency_cancellation() -> None:
             assert len(sub_excs) == 1
             assert isinstance(sub_excs[0], ValueError)
             assert str(sub_excs[0]) == "sibling failure"
+
+
+async def test_direct_vendor_factories_validate_fail_closed_and_wipe_on_aclose() -> None:
+    assert MAX_MODEL_LIST_PAGES == 20
+
+    # All 7 direct factories construct valid providers and wipe owned secrets on aclose().
+    cases = [
+        (openai("sk-openai-ok"), ProviderKind.OPENAI, ProviderAuthMode.API_KEY),
+        (gemini("gem-ok"), ProviderKind.GEMINI, ProviderAuthMode.API_KEY),
+        (
+            gemini_vertex("demo-proj", "europe-west4", "ya29.vertex-tok"),
+            ProviderKind.GEMINI,
+            ProviderAuthMode.GCP_ADC,
+        ),
+        (anthropic("sk-ant-ok"), ProviderKind.ANTHROPIC, ProviderAuthMode.API_KEY),
+        (openrouter("sk-or-ok"), ProviderKind.OPENROUTER, ProviderAuthMode.API_KEY),
+        (
+            openai_compatible("http://127.0.0.1:11434"),
+            ProviderKind.OPENAI_COMPATIBLE,
+            ProviderAuthMode.UNSPECIFIED,
+        ),
+        (
+            openai_compatible("https://gateway.example.com", api_key="sk-compat-ok"),
+            ProviderKind.OPENAI_COMPATIBLE,
+            ProviderAuthMode.API_KEY,
+        ),
+        (
+            azure_openai(
+                "https://example.openai.azure.com",
+                "gpt-6-luna",
+                "2024-10-21",
+                "az-secret-ok",
+            ),
+            ProviderKind.OPENAI_COMPATIBLE,
+            ProviderAuthMode.API_KEY,
+        ),
+    ]
+    for provider, expected_kind, expected_auth in cases:
+        async with provider:
+            assert provider.kind() is expected_kind
+            assert provider.auth_mode() is expected_auth
+        # After async with exit, owned credential is wiped and subsequent calls fail closed.
+        owned: Any = getattr(provider, "_credential", None)
+        if owned is not None:
+            assert owned.is_closed
+        with pytest.raises(LlmProviderError) as closed_err:
+            await provider.list_models()
+        assert closed_err.value.kind == "configuration"
+
+    # Fail-closed validation checks.
+    bad_calls = [
+        lambda: openai("sk-non-ascii-\u00e9"),
+        lambda: openai("   "),
+        lambda: gemini("gem-ok", base_url="http://remote.example.com"),
+        lambda: gemini_vertex("demo-proj", "europe-west4", "   "),
+        lambda: gemini_vertex("demo-proj", "europe-west4", ""),
+        lambda: anthropic("sk-ant-\n-crlf"),
+        lambda: openrouter("sk-or", base_url="http://remote.example.com"),
+        lambda: openai_compatible("http://remote.example.com", api_key="sk-k"),
+        lambda: openai_compatible("https://remote.example.com"),
+        lambda: azure_openai("https://example.openai.azure.com", "..", "2024-10-21", "az-key"),
+        lambda: azure_openai(
+            "http://example.openai.azure.com", "gpt-6-luna", "2024-10-21", "az-key"
+        ),
+    ]
+    for bad_fn in bad_calls:
+        with pytest.raises(LlmProviderError) as err_info:
+            bad_fn()
+        assert err_info.value.kind == "configuration"
+
+
+async def test_collect_stream_push_before_callback_and_guaranteed_aclose() -> None:
+    class _TrackingChunkStream:
+        def __init__(
+            self,
+            items: list[StreamingChunk | BaseException],
+        ) -> None:
+            self._items = list(items)
+            self.closed = False
+
+        def __aiter__(self) -> _TrackingChunkStream:
+            return self
+
+        async def __anext__(self) -> StreamingChunk:
+            if not self._items:
+                raise StopAsyncIteration
+            nxt = self._items.pop(0)
+            if isinstance(nxt, BaseException):
+                raise nxt
+            return nxt
+
+        async def aclose(self) -> None:
+            self.closed = True
+
+    # 1. Happy path with callback and without callback.
+    s_ok = _TrackingChunkStream(
+        [
+            TextDeltaChunk(text="Hello "),
+            TextDeltaChunk(text="world"),
+            MessageDeltaChunk(finish_reason=FinishReasonEndTurn()),
+        ]
+    )
+    seen_ok: list[StreamingChunk] = []
+    resp_ok = await collect_stream(s_ok, seen_ok.append)
+    assert resp_ok.text == "Hello world"
+    assert len(seen_ok) == 3
+    assert s_ok.closed is True
+
+    s_no_cb = _TrackingChunkStream(
+        [
+            TextDeltaChunk(text="No callback"),
+            MessageDeltaChunk(finish_reason=FinishReasonEndTurn()),
+        ]
+    )
+    resp_no_cb = await collect_stream(s_no_cb)
+    assert resp_no_cb.text == "No callback"
+    assert s_no_cb.closed is True
+
+    # 2. Invalid chunk fails agg.push() BEFORE on_chunk runs, and stream is closed.
+    s_bad_agg = _TrackingChunkStream(
+        [
+            TextDeltaChunk(text="ok"),
+            ToolUseStopChunk(),  # invalid: no matching start
+        ]
+    )
+    seen_bad: list[StreamingChunk] = []
+    with pytest.raises(LlmProviderError) as agg_err:
+        await collect_stream(s_bad_agg, seen_bad.append)
+    assert agg_err.value.kind == "parse"
+    assert seen_bad == [TextDeltaChunk(text="ok")]
+    assert s_bad_agg.closed is True
+
+    # 3. Exception raised inside on_chunk still closes stream.
+    s_cb_err = _TrackingChunkStream(
+        [
+            TextDeltaChunk(text="boom"),
+            MessageDeltaChunk(finish_reason=FinishReasonEndTurn()),
+        ]
+    )
+
+    def _boom_cb(_chunk: StreamingChunk) -> None:
+        raise RuntimeError("callback exploded")
+
+    with pytest.raises(RuntimeError, match="callback exploded"):
+        await collect_stream(s_cb_err, _boom_cb)
+    assert s_cb_err.closed is True
+
+    # 4. Exception raised by stream iteration still closes stream.
+    s_stream_err = _TrackingChunkStream(
+        [
+            TextDeltaChunk(text="partial"),
+            LlmProviderError.http("connection reset"),
+        ]
+    )
+    with pytest.raises(LlmProviderError) as http_err:
+        await collect_stream(s_stream_err)
+    assert http_err.value.kind == "http"
+    assert s_stream_err.closed is True
+
+
+def test_message_helpers_accept_tool_use_block_and_reject_bad_blocks() -> None:
+    call = ToolUseBlock(id="call_42", name="get_weather", input={"city": "Oslo"})
+    assert Message.tool_result(call, '{"temp_c":2}') == Message.tool_result(
+        "call_42", '{"temp_c":2}'
+    )
+    assert Message.tool_error(call, "timeout") == Message.tool_error("call_42", "timeout")
+
+    bad_blocks: Any = [TextBlock(text="not a tool result")]
+    with pytest.raises(LlmProviderError) as bad_err:
+        Message.tool_results(bad_blocks)
+    assert bad_err.value.kind == "configuration"

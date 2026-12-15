@@ -6,11 +6,11 @@ Direct, zero-framework multi-provider LLM client for Python 3.11+ (`httpx` as th
 
 ## Supported providers
 
-- **`ProviderKind.OPENAI`** — OpenAI Responses API (`/v1/responses`, `min_output_tokens = 16`)
-- **`ProviderKind.OPENAI_COMPATIBLE`** — Chat Completions (automatically appends `/v1/chat/completions` to `base_url`), Azure OpenAI deployments (`api_version` + `deployment`), and authless local loopback endpoints (`http://localhost`, `http://127.0.0.1`, `http://[::1]`)
-- **`ProviderKind.GEMINI`** — Google Gemini Generative Language API and Vertex AI (`GcpAdcCredential`)
-- **`ProviderKind.ANTHROPIC`** — Anthropic Messages API (`/v1/messages`, `ApiKeyCredential` or `OauthBearerCredential`)
-- **`ProviderKind.OPENROUTER`** — OpenRouter Chat Completions dialect (`/api/v1/chat/completions`)
+- **`openai(...)` / `ProviderKind.OPENAI`** — OpenAI Responses API (`/v1/responses`, `min_output_tokens = 16`, live `GET /v1/models`)
+- **`openai_compatible(...)` / `azure_openai(...)` / `ProviderKind.OPENAI_COMPATIBLE`** — Chat Completions (automatically appends `/v1/chat/completions` and `/v1/models` to `base_url`), Azure OpenAI deployments (`api_version` + `deployment`, live `GET /openai/models`), and authless local loopback endpoints (`http://localhost`, `http://127.0.0.1`, `http://[::1]`)
+- **`gemini(...)` / `gemini_vertex(...)` / `ProviderKind.GEMINI`** — Google Gemini Developer API (paginated `GET /v1beta/models`) and Vertex AI (`GcpAdcCredential`)
+- **`anthropic(...)` / `ProviderKind.ANTHROPIC`** — Anthropic Messages API (`/v1/messages`, `ApiKeyCredential` or `OauthBearerCredential`, paginated `GET /v1/models`)
+- **`openrouter(...)` / `ProviderKind.OPENROUTER`** — OpenRouter Chat Completions dialect (`/api/v1/chat/completions`, live `GET /models`)
 
 > **Note (`openai_compatible`):** Pass the server origin/prefix as `base_url` (for example `http://127.0.0.1:11434` or `https://gateway.example.com`). The adapter automatically appends `/v1/chat/completions`, so do not include `/v1/chat/completions` in `base_url`.
 
@@ -24,36 +24,30 @@ pip install descoped-llm-client
 
 ## Quickstart
 
-### Unary completion
+All snippets below are type-checked (`ty`), linted (`ruff`), and executed by `tests/test_readme_quickstart.py`.
+
+### Direct factory, unary `response.text`, `collect_stream`, structured `parse_json()`, and `list_models()`
 
 ```python
-import asyncio
-import os
+from typing import Any
 
 from descoped_llm_client import (
-    ApiKeyCredential,
     LlmRequest,
     Message,
-    ProviderKind,
-    ProviderProfile,
-    ProviderProfileParams,
-    TextBlock,
-    create_provider,
+    ResponseFormatJsonSchema,
+    StreamingChunk,
+    TextDeltaChunk,
+    collect_stream,
+    openai,
 )
 
 
-async def main() -> None:
-    profile = ProviderProfile.create(
-        ProviderProfileParams(
-            id="openai-main",
-            kind=ProviderKind.OPENAI,
-            credential_ref="openai-key",
-        )
-    )
-    credential = ApiKeyCredential(os.environ["OPENAI_API_KEY"])
-
+async def quickstart_unary_stream_and_json(
+    api_key: str,
+    base_url: str | None = None,
+) -> tuple[str, str, dict[str, Any], list[str]]:
     request = LlmRequest(
-        model="gpt-4.1-mini",
+        model="gpt-6-luna",
         messages=[
             Message.system("Be concise."),
             Message.user("Say hello in one sentence."),
@@ -61,92 +55,243 @@ async def main() -> None:
         max_tokens=64,
     )
 
-    with credential:
-        async with create_provider(profile, credential) as provider:
-            response = await provider.dispatch(request)
-            for block in response.content:
-                if isinstance(block, TextBlock):
-                    print(block.text)
+    async with openai(api_key, base_url=base_url) as provider:
+        # Unary completion
+        response = await provider.dispatch(request)
 
+        # Streaming with collect_stream
+        deltas: list[str] = []
 
-asyncio.run(main())
+        def on_chunk(chunk: StreamingChunk) -> None:
+            if isinstance(chunk, TextDeltaChunk):
+                deltas.append(chunk.text)
+
+        stream = await provider.dispatch_stream(request)
+        streamed = await collect_stream(stream, on_chunk)
+
+        # Structured JSON output
+        json_request = LlmRequest(
+            model="gpt-6-luna",
+            messages=[Message.user("Extract the city and country from: Oslo, Norway.")],
+            max_tokens=128,
+            response_format=ResponseFormatJsonSchema(
+                name="location",
+                schema={
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["city", "country"],
+                    "properties": {
+                        "city": {"type": "string"},
+                        "country": {"type": "string"},
+                    },
+                },
+            ),
+        )
+        json_response = await provider.dispatch(json_request)
+        data: dict[str, Any] = json_response.parse_json()
+
+        # Live model listing
+        models = await provider.list_models()
+        return response.text, streamed.text, data, [m.id for m in models]
 ```
 
-### Streaming with `StreamAggregator`
+### Multi-turn tool replay
 
-`dispatch_stream` returns a `ChunkStream` async context manager / async iterator that owns the underlying HTTP response and closes it cleanly even on early exit or uniterated `aclose()`.
-
-```python
-from descoped_llm_client import StreamAggregator, TextDeltaChunk
-
-agg = StreamAggregator()
-async with await provider.dispatch_stream(request) as stream:
-    async for chunk in stream:
-        agg.push(chunk)
-        if isinstance(chunk, TextDeltaChunk):
-            print(chunk.text, end="", flush=True)
-
-response = agg.finalize()
-```
-
-### Tool calling
+Use `response.to_assistant_message()` to preserve `ThinkingBlock` (with `signature` and `encrypted`), `RedactedThinkingBlock`, and `ToolUseBlock` signatures verbatim across turns, paired with `Message.tool_result`, `Message.tool_error`, or `Message.tool_results` for parallel calls:
 
 ```python
 from descoped_llm_client import (
+    LlmProvider,
     LlmRequest,
+    LlmResponse,
     Message,
     ToolChoiceAuto,
     ToolDefinition,
-    ToolUseBlock,
+    ToolResultBlock,
 )
 
-weather_tool = ToolDefinition(
-    name="get_weather",
-    description="Look up the current weather for a city.",
-    input_schema={
-        "type": "object",
-        "additionalProperties": False,
-        "required": ["city"],
-        "properties": {"city": {"type": "string"}},
-    },
-)
 
-request = LlmRequest(
-    model="gpt-4.1-mini",
-    messages=[Message.user("What is the weather in Oslo?")],
-    max_tokens=128,
-    tools=[weather_tool],
-    tool_choice=ToolChoiceAuto(),
-)
-
-response = await provider.dispatch(request)
-for block in response.content:
-    if isinstance(block, ToolUseBlock):
-        print(block.id, block.name, block.input)
-```
-
-### Structured outputs
-
-```python
-from descoped_llm_client import LlmRequest, Message, ResponseFormatJsonSchema
-
-request = LlmRequest(
-    model="gpt-4.1-mini",
-    messages=[Message.user("Extract the city and country from: Oslo, Norway.")],
-    max_tokens=128,
-    response_format=ResponseFormatJsonSchema(
-        name="location",
-        schema={
+async def multi_turn_tool_replay(provider: LlmProvider) -> LlmResponse:
+    weather_tool = ToolDefinition(
+        name="get_weather",
+        description="Look up the current weather for a city.",
+        input_schema={
             "type": "object",
             "additionalProperties": False,
-            "required": ["city", "country"],
-            "properties": {
-                "city": {"type": "string"},
-                "country": {"type": "string"},
-            },
+            "required": ["city"],
+            "properties": {"city": {"type": "string"}},
         },
-    ),
+    )
+
+    messages: list[Message] = [Message.user("What is the weather in Oslo?")]
+    turn_1 = await provider.dispatch(
+        LlmRequest(
+            model="claude-sonnet-4-6",
+            messages=messages,
+            max_tokens=256,
+            tools=[weather_tool],
+            tool_choice=ToolChoiceAuto(),
+        )
+    )
+
+    # Preserve thinking blocks, signatures, and tool_use blocks verbatim on replay.
+    messages.append(turn_1.to_assistant_message())
+    if len(turn_1.tool_uses) == 1:
+        call = turn_1.tool_uses[0]
+        messages.append(Message.tool_result(call, '{"city":"Oslo","temp_c":2}'))
+    elif turn_1.tool_uses:
+        messages.append(
+            Message.tool_results(
+                [
+                    ToolResultBlock(
+                        tool_use_id=call.id,
+                        output='{"city":"Oslo","temp_c":2}',
+                        is_error=False,
+                    )
+                    for call in turn_1.tool_uses
+                ]
+            )
+        )
+
+    return await provider.dispatch(
+        LlmRequest(
+            model="claude-sonnet-4-6",
+            messages=messages,
+            max_tokens=256,
+            tools=[weather_tool],
+        )
+    )
+```
+
+### Local loopback (`openai_compatible`)
+
+```python
+from descoped_llm_client import LlmRequest, Message, openai_compatible
+
+async with openai_compatible("http://127.0.0.1:11434") as local:
+    resp = await local.dispatch(
+        LlmRequest(
+            model="local-model",
+            messages=[Message.user("Hi")],
+            max_tokens=32,
+        )
+    )
+    print(resp.text)
+```
+
+### Cassette recording and deterministic replay
+
+`RecordingProvider` and `ReplayProvider` key entries by RFC 8785 (JCS) SHA-256 request digests for deterministic offline tests across languages:
+
+```python
+from descoped_llm_client import (
+    LlmCassette,
+    LlmProvider,
+    LlmRequest,
+    LlmResponse,
+    ProviderKind,
+    RecordingProvider,
+    ReplayProvider,
 )
+
+
+async def cassette_roundtrip(provider: LlmProvider, request: LlmRequest) -> LlmResponse:
+    recorder = RecordingProvider(provider)
+    async with recorder:
+        live_response = await recorder.dispatch(request)
+    cassette = recorder.into_cassette("quickstart-demo")
+
+    # Serialize to JSON-safe dict and replay deterministically offline
+    reloaded = LlmCassette.from_dict(cassette.to_dict())
+    async with ReplayProvider.from_cassette(ProviderKind.OPENAI, reloaded) as replayer:
+        replay_response = await replayer.dispatch(request)
+    assert replay_response == live_response
+    return replay_response
+```
+
+### Multi-provider routing (`ProviderProfile` + `resolve_model_route`)
+
+For multi-provider applications, keep secret-free `ProviderProfile` objects separate from `ProviderCredential` and route models deterministically with `refuse_ambiguous_routes` and `resolve_model_route`:
+
+```python
+from descoped_llm_client import (
+    ApiKeyCredential,
+    ModelSpec,
+    ProviderCapability,
+    ProviderKind,
+    ProviderProfile,
+    ProviderProfileParams,
+    create_provider,
+    refuse_ambiguous_routes,
+    resolve_model_route,
+)
+
+
+async def multi_provider_routing_example() -> tuple[str, str]:
+    caps = frozenset(
+        {
+            ProviderCapability.BASIC_COMPLETION,
+            ProviderCapability.STREAMING,
+            ProviderCapability.TOOL_USE,
+            ProviderCapability.STRUCTURED_OUTPUTS,
+        }
+    )
+    catalog = [
+        ModelSpec(
+            provider="openai",
+            id="gpt-6-luna",
+            context_window=200_000,
+            max_output=16_384,
+            capabilities=caps,
+        ),
+        ModelSpec(
+            provider="gemini",
+            id="gemini-3.5-flash-lite",
+            context_window=1_048_576,
+            max_output=65_536,
+            capabilities=caps,
+        ),
+        ModelSpec(
+            provider="anthropic",
+            id="claude-sonnet-4-6",
+            aliases=("sonnet",),
+            context_window=200_000,
+            max_output=16_384,
+            capabilities=caps,
+        ),
+    ]
+    profiles = [
+        ProviderProfile.create(
+            ProviderProfileParams(
+                id="openai-main",
+                kind=ProviderKind.OPENAI,
+                credential_ref="openai-key",
+            )
+        ),
+        ProviderProfile.create(
+            ProviderProfileParams(
+                id="gemini-main",
+                kind=ProviderKind.GEMINI,
+                credential_ref="gemini-key",
+            )
+        ),
+        ProviderProfile.create(
+            ProviderProfileParams(
+                id="anthropic-main",
+                kind=ProviderKind.ANTHROPIC,
+                credential_ref="anthropic-key",
+            )
+        ),
+    ]
+
+    refuse_ambiguous_routes(catalog, profiles)
+    route = resolve_model_route("sonnet", catalog, profiles)
+    selected_profile = next(p for p in profiles if p.id == route.profile_id)
+    with ApiKeyCredential("sk-ant-example") as cred:
+        provider = create_provider(selected_profile, cred)
+    async with provider:
+        assert provider.kind() is ProviderKind.ANTHROPIC
+    return route.profile_id, route.canonical_model
 ```
 
 ### Timeouts and structured concurrency (`asyncio.timeout` & `CancellationToken`)
@@ -171,30 +316,6 @@ try:
 except LlmProviderError as err:
     if err.kind == "cancelled":
         print("Cancelled cooperatively")
-```
-
-### Cassette recording and deterministic replay
-
-`RecordingProvider` and `ReplayProvider` key entries by RFC 8785 (JCS) SHA-256 request digests for deterministic offline tests across languages:
-
-```python
-from descoped_llm_client import (
-    LlmCassette,
-    ProviderKind,
-    RecordingProvider,
-    ReplayProvider,
-)
-
-# Record live responses
-recorder = RecordingProvider(provider)
-async with recorder:
-    await recorder.dispatch(request)
-cassette = recorder.into_cassette("my-scenario")
-
-# Serialize to JSON-safe dict and replay deterministically offline
-reloaded = LlmCassette.from_dict(cassette.to_dict())
-replayer = ReplayProvider.from_cassette(ProviderKind.OPENAI, reloaded)
-response = await replayer.dispatch(request)
 ```
 
 ## Live Smoke Test

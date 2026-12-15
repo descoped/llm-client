@@ -21,14 +21,14 @@
     "WireScenario": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "description", "mode", "profile", "request", "exchanges", "expected"],
+      "required": ["id", "description", "mode", "profile", "exchanges", "expected"],
       "properties": {
         "id": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9._/-]*$"
         },
         "description": { "type": "string", "minLength": 1 },
-        "mode": { "enum": ["unary", "stream"] },
+        "mode": { "enum": ["unary", "stream", "list_models"] },
         "profile": {
           "type": "object",
           "additionalProperties": false,
@@ -110,6 +110,24 @@
           "properties": {
             "outcome": { "enum": ["ok", "error"] },
             "response": { "type": "object" },
+            "models": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id"],
+                "properties": {
+                  "id": { "type": "string", "minLength": 1 },
+                  "display_name": { "type": ["string", "null"] },
+                  "context_window": { "type": ["integer", "null"], "minimum": 0 },
+                  "max_output": { "type": ["integer", "null"], "minimum": 0 },
+                  "capabilities": {
+                    "type": "array",
+                    "items": { "$ref": "provider-profile.schema.json#/$defs/ProviderCapability" }
+                  }
+                }
+              }
+            },
             "error": { "type": "object" },
             "min_chunks": { "type": "integer", "minimum": 0 }
           }

@@ -444,6 +444,7 @@ type ReplayProvider struct {
 	capabilities CapabilitySet
 	mu           sync.Mutex
 	queues       map[string][]LlmResponse
+	closed       bool
 }
 
 func NewReplayProvider(kind ProviderKind, cassette LlmCassette) *ReplayProvider {
@@ -469,12 +470,22 @@ func (p *ReplayProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResp
 	if ctx != nil && ctx.Err() != nil {
 		return nil, NewCancelledError()
 	}
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return nil, NewConfigurationError("provider has been closed")
+	}
+	p.mu.Unlock()
+
 	digest, err := RequestDigest(req)
 	if err != nil {
 		return nil, err
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.closed {
+		return nil, NewConfigurationError("provider has been closed")
+	}
 	q := p.queues[digest]
 	if len(q) > 0 {
 		resp := q[0]
@@ -488,6 +499,12 @@ func (p *ReplayProvider) DispatchStream(ctx context.Context, _ LlmRequest) (*Chu
 	if ctx != nil && ctx.Err() != nil {
 		return nil, NewCancelledError()
 	}
+	p.mu.Lock()
+	closed := p.closed
+	p.mu.Unlock()
+	if closed {
+		return nil, NewConfigurationError("provider has been closed")
+	}
 	return nil, NewCapabilityUnsupportedError(CapabilityStreaming)
 }
 
@@ -495,9 +512,18 @@ func (p *ReplayProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 	if ctx != nil && ctx.Err() != nil {
 		return nil, NewCancelledError()
 	}
-	return []ModelInfo{}, nil
+	p.mu.Lock()
+	closed := p.closed
+	p.mu.Unlock()
+	if closed {
+		return nil, NewConfigurationError("provider has been closed")
+	}
+	return nil, NewConfigurationError("ReplayProvider does not support ListModels")
 }
 
 func (p *ReplayProvider) Close() error {
+	p.mu.Lock()
+	p.closed = true
+	p.mu.Unlock()
 	return nil
 }

@@ -11,6 +11,7 @@ import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
 import type { ProviderKind, ProviderProfile } from "../profile.js";
 import {
+  MAX_MODEL_LIST_PAGES,
   preflightCheck,
   resolveClientOptions,
   type ChunkStream,
@@ -33,6 +34,7 @@ import {
 import {
   asNonEmptyString,
   asNonNegInt,
+  asNonNegSafeInt,
   asRecord,
   asString,
   decodeUtf8Lossy,
@@ -202,7 +204,92 @@ export class GeminiProvider implements LlmProvider {
     if (this.#closed) {
       throw LlmClientError.configuration("provider has been closed");
     }
-    return [];
+    if (this.#credential.kind === "gcp_adc") {
+      throw LlmClientError.configuration(
+        "listModels is not supported for Gemini Vertex (gcp_adc)",
+      );
+    }
+
+    const models: ModelInfo[] = [];
+    const seenTokens = new Set<string>();
+    let pageToken: string | undefined;
+
+    for (let page = 1; page <= MAX_MODEL_LIST_PAGES; page++) {
+      const url = this.#modelsUrl(pageToken);
+      const resp = await this.#egress.sendUnaryWithRetry(signal, () => ({
+        url,
+        method: "GET",
+        headers: this.#buildAuthHeaders(),
+      }));
+
+      if (resp.status < 200 || resp.status >= 300) {
+        throw classifyGeminiError(
+          resp.status,
+          resp.headers,
+          resp.body,
+          "",
+          this.#egress.options.maxRetryAfterMs,
+        );
+      }
+
+      let val: unknown;
+      try {
+        val = JSON.parse(decodeUtf8Lossy(resp.body));
+      } catch (err) {
+        throw LlmClientError.parse(
+          `invalid Gemini models JSON: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+      const root = asRecord(val);
+      const items = root?.["models"];
+      if (!Array.isArray(items)) {
+        throw LlmClientError.parse("Gemini models response missing 'models' array");
+      }
+
+      for (const item of items) {
+        const obj = asRecord(item);
+        if (obj === undefined) {
+          throw LlmClientError.parse("Gemini models entry must be an object");
+        }
+        const rawName = asNonEmptyString(obj["name"]);
+        if (rawName === undefined) {
+          throw LlmClientError.parse("Gemini models entry missing non-empty 'name'");
+        }
+        const id = rawName.startsWith("models/") ? rawName.slice("models/".length) : rawName;
+        if (id.length === 0) {
+          throw LlmClientError.parse("Gemini models entry 'name' resolves to empty id");
+        }
+        const displayName = asNonEmptyString(obj["displayName"]);
+        const contextWindow = asNonNegSafeInt(obj["inputTokenLimit"]);
+        const maxOutput = asNonNegSafeInt(obj["outputTokenLimit"]);
+        models.push({
+          id,
+          ...(displayName !== undefined ? { display_name: displayName } : {}),
+          ...(contextWindow !== undefined ? { context_window: contextWindow } : {}),
+          ...(maxOutput !== undefined ? { max_output: maxOutput } : {}),
+          capabilities: this.capabilitiesFor(id),
+        });
+      }
+
+      const nextToken = asNonEmptyString(root?.["nextPageToken"]);
+      if (nextToken === undefined) {
+        return models;
+      }
+      if (seenTokens.has(nextToken)) {
+        throw LlmClientError.parse("Gemini models list repeated nextPageToken");
+      }
+      seenTokens.add(nextToken);
+      if (page >= MAX_MODEL_LIST_PAGES) {
+        throw LlmClientError.parse(
+          `Gemini models list exceeded maximum of ${MAX_MODEL_LIST_PAGES} pages`,
+        );
+      }
+      pageToken = nextToken;
+    }
+
+    throw LlmClientError.parse(
+      `Gemini models list exceeded maximum of ${MAX_MODEL_LIST_PAGES} pages`,
+    );
   }
 
   close(): void {
@@ -231,13 +318,19 @@ export class GeminiProvider implements LlmProvider {
     return `${base}/v1beta/models/${encodedModel}:${action}`;
   }
 
-  #buildHeaders(stream: boolean): Record<string, string> {
+  #modelsUrl(pageToken?: string): string {
+    const base = this.#profile.baseUrl ?? GEMINI_DEFAULT_BASE_URL;
+    if (pageToken !== undefined) {
+      return `${base}/v1beta/models?pageSize=1000&pageToken=${encodeURIComponent(pageToken)}`;
+    }
+    return `${base}/v1beta/models?pageSize=1000`;
+  }
+
+  #buildAuthHeaders(): Record<string, string> {
     if (this.#closed) {
       throw LlmClientError.configuration("provider has been closed");
     }
-    const headers: Record<string, string> = {
-      "content-type": "application/json",
-    };
+    const headers: Record<string, string> = {};
     const exposed = exposeCredential(this.#credential);
     switch (exposed.kind) {
       case "api_key":
@@ -255,6 +348,12 @@ export class GeminiProvider implements LlmProvider {
       default:
         assertNever(exposed, "unhandled ExposedCredential");
     }
+    return headers;
+  }
+
+  #buildHeaders(stream: boolean): Record<string, string> {
+    const headers = this.#buildAuthHeaders();
+    headers["content-type"] = "application/json";
     if (stream) {
       headers["accept"] = "text/event-stream";
     }

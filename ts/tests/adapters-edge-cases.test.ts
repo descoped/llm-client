@@ -1237,6 +1237,19 @@ describe("adapter, egress, schema, and credential edge cases", () => {
           return;
         }
 
+        if (req.method === "GET") {
+          if (req.url.startsWith("/v1beta/models")) {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({ models: [{ name: "models/gemini-3.5-flash-lite" }] }));
+            return;
+          }
+          if (req.url.startsWith("/v1/models") || req.url.startsWith("/models")) {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({ data: [{ id: "m-1" }], has_more: false }));
+            return;
+          }
+        }
+
         res.writeHead(404);
         res.end();
       },
@@ -1397,7 +1410,14 @@ describe("adapter, egress, schema, and credential edge cases", () => {
               );
             }
 
-            expect(await provider.listModels(), `${sc.label} listModels`).toEqual([]);
+            if (sc.label === "gemini_gcp_adc") {
+              await expect(provider.listModels(), `${sc.label} listModels`).rejects.toSatisfy(
+                (e: unknown) => e instanceof LlmClientError && e.kind === "configuration",
+              );
+            } else {
+              const listed = await provider.listModels();
+              expect(listed.length, `${sc.label} listModels`).toBe(1);
+            }
           }
 
           // 2. Exited `using` block -> provider disposed; close() is idempotent.

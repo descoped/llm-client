@@ -7,9 +7,11 @@ Owns one clean boundary: **profile & credentials → wire request → typed `Llm
 ## Highlights
 
 - **Strict separation of concerns:** `ProviderKind`, secret-free `ProviderProfile`, and opaque `ProviderCredential` (`Zeroizing<String>` wiped on drop; `Debug`/`Display` always emit `<redacted:kind>`).
+- **Direct vendor factories & config-driven path:** Start in a few lines with `openai`, `gemini`, `gemini_vertex`, `anthropic`, `openrouter`, `openai_compatible`, or `azure_openai`, or wire validated `ProviderProfile` + `ProviderCredential` via `create_provider`.
 - **Fail-closed defaults:** Refuses unknown fields (`deny_unknown_fields`), non-ASCII or control bytes in secrets, non-loopback `http://` base URLs, unadvertised capabilities, and HTTP `3xx` redirects.
 - **Explicit budgets & cancellation:** `model` and `max_tokens` are always caller-supplied. Every call accepts a `CancellationToken` (re-exported at the crate root) with cancel-biased streaming and `429`-only `Retry-After` / exponential backoff.
-- **Normative `StreamAggregator`:** Folds any provider's `ChunkStream` into a typed `LlmResponse` matching unary parity.
+- **Normative `StreamAggregator` & `collect_stream`:** Folds any provider's `ChunkStream` into a typed `LlmResponse` matching unary parity.
+- **Live model listing:** `provider.list_models(&cancel)` queries each vendor's models endpoint (paginated for Gemini Developer API and Anthropic; Vertex `gcp_adc` and `ReplayProvider` fail closed with `configuration`).
 - **Deterministic cassettes:** RFC 8785 (JCS) SHA-256 request digests via `RecordingProvider` and `ReplayProvider`.
 
 ## Installation
@@ -18,119 +20,223 @@ Owns one clean boundary: **profile & credentials → wire request → typed `Llm
 [dependencies]
 descoped-llm-client = "0.1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
-tokio-stream = "0.1"
 ```
 
 ## Quickstart
 
-### Unary completion
+All snippets below are copied verbatim from [`tests/readme_quickstart.rs`](tests/readme_quickstart.rs), which is compile-checked in CI.
+
+### Unary & streaming completion
 
 ```rust
 use descoped_llm_client::{
-    CancellationToken, ClientOptions, LlmRequest, Message, ProviderCredential, ProviderKind,
-    ProviderProfile, ProviderProfileParams, create_provider,
+    CancellationToken, LlmRequest, Message, StreamingChunk, collect_stream, openai,
 };
 
-# async fn example() -> Result<(), Box<dyn std::error::Error>> {
-let profile = ProviderProfile::new(
-    ProviderProfileParams::new("openai-main", ProviderKind::Openai)
-        .with_credential_ref("openai-key"),
-)?;
-let credential = ProviderCredential::api_key(std::env::var("OPENAI_API_KEY")?)?;
-let provider = create_provider(profile, Some(credential), ClientOptions::default())?;
+async fn quickstart_unary_and_streaming() -> Result<(), Box<dyn std::error::Error>> {
+    let provider = openai(std::env::var("OPENAI_API_KEY")?)?;
+    let cancel = CancellationToken::new();
+    let req = LlmRequest::new(
+        "gpt-6-luna",
+        vec![Message::user("Explain RFC 8785 in one sentence.")],
+        256,
+    );
 
-let request = LlmRequest::new(
-    "gpt-6.2-sol",
-    vec![Message::system("Be concise."), Message::user("Hello!")],
-    256,
-);
-let response = provider.dispatch(request, &CancellationToken::new()).await?;
-println!("finish={:?} blocks={:?}", response.finish_reason, response.content);
-# Ok(())
-# }
-```
+    // Unary
+    let reply = provider.dispatch(req.clone(), &cancel).await?;
+    println!("{}", reply.text());
 
-### Streaming with `StreamAggregator`
-
-```rust
-use descoped_llm_client::{
-    CancellationToken, LlmProvider, LlmRequest, Message, StreamAggregator, StreamingChunk,
-};
-use tokio_stream::StreamExt;
-
-# async fn example(provider: &dyn LlmProvider) -> Result<(), Box<dyn std::error::Error>> {
-let cancel = CancellationToken::new();
-let request = LlmRequest::new("gpt-6.2-sol", vec![Message::user("Stream a haiku")], 256);
-
-let mut stream = provider.dispatch_stream(request, &cancel).await?;
-let mut agg = StreamAggregator::new();
-while let Some(chunk) = stream.next().await {
-    let chunk = chunk?;
-    if let StreamingChunk::TextDelta { ref text } = chunk {
-        print!("{text}");
-    }
-    agg.push(chunk)?;
+    // Streaming with live callback + full LlmResponse
+    let stream = provider.dispatch_stream(req, &cancel).await?;
+    let streamed = collect_stream(stream, |chunk| {
+        if let StreamingChunk::TextDelta { text } = chunk {
+            print!("{text}");
+        }
+    })
+    .await?;
+    println!("\nusage: {:?}", streamed.usage);
+    Ok(())
 }
-let response = agg.finalize()?;
-println!("\nusage: {:?}", response.usage);
-# Ok(())
-# }
 ```
 
-### Tool use & structured outputs
+### Multi-turn tool replay (`to_assistant_message` + `Message::tool_results`)
+
+Use `turn1.to_assistant_message()` to preserve `Thinking`, `RedactedThinking`, and opaque `ToolUse.signature` fields verbatim across turns, and `Message::tool_results(results)` to bundle parallel tool results into one `user` turn.
 
 ```rust
 use descoped_llm_client::{
-    LlmRequest, Message, ResponseFormat, ToolChoice, ToolDefinition,
+    CancellationToken, ContentBlock, LlmRequest, Message, ToolChoice, ToolDefinition, gemini,
 };
-use serde_json::json;
+use serde_json::{Map, Value, json};
 
-let tool_req = LlmRequest::new("gpt-6.2-sol", vec![Message::user("Weather in Oslo?")], 256)
-    .with_tools(vec![ToolDefinition {
+async fn tool_roundtrip_example<F>(run_tool: F) -> Result<(), Box<dyn std::error::Error>>
+where
+    F: Fn(&str, &Map<String, Value>) -> String,
+{
+    let provider = gemini(std::env::var("GEMINI_API_KEY")?)?;
+    let cancel = CancellationToken::new();
+    let weather_tool = ToolDefinition {
         name: "get_weather".into(),
-        description: "Lookup current weather by city".into(),
+        description: "Return weather for a city.".into(),
         input_schema: json!({
             "type": "object",
             "additionalProperties": false,
             "required": ["city"],
             "properties": { "city": { "type": "string" } }
         }),
-    }])
+    };
+    let req1 = LlmRequest::new(
+        "gemini-3.5-flash-lite",
+        vec![Message::user("Weather in Oslo?")],
+        256,
+    )
+    .with_tools(vec![weather_tool.clone()])
     .with_tool_choice(ToolChoice::Auto);
 
-let json_req = LlmRequest::new("gpt-6.2-sol", vec![Message::user("Extract city")], 256)
-    .with_response_format(ResponseFormat::JsonSchema {
-        name: "city_result".into(),
-        schema: json!({
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["city"],
-            "properties": { "city": { "type": "string" } }
-        }),
-    });
+    let turn1 = provider.dispatch(req1.clone(), &cancel).await?;
+    let calls = turn1.tool_uses();
+    if !calls.is_empty() {
+        let results: Vec<ContentBlock> = calls
+            .iter()
+            .map(|call| ContentBlock::tool_result(call.id, run_tool(call.name, call.input)))
+            .collect();
+        let mut messages = req1.messages;
+        messages.push(turn1.to_assistant_message());
+        messages.push(Message::tool_results(results)?);
+
+        let turn2 = provider
+            .dispatch(
+                LlmRequest::new("gemini-3.5-flash-lite", messages, 256)
+                    .with_tools(vec![weather_tool]),
+                &cancel,
+            )
+            .await?;
+        println!("{}", turn2.text());
+    }
+    Ok(())
+}
+```
+
+### Structured outputs (`parse_json`)
+
+`reply.parse_json()` parses `reply.text()` strictly as JSON (no markdown-fence stripping) and fails closed with `LlmProviderError::Parse` on invalid output.
+
+```rust
+use descoped_llm_client::{CancellationToken, LlmProvider, LlmRequest, Message, ResponseFormat};
+use serde_json::{Value, json};
+
+async fn structured_output_example(
+    provider: &dyn LlmProvider,
+) -> Result<Value, Box<dyn std::error::Error>> {
+    let cancel = CancellationToken::new();
+    let req = LlmRequest::new("gpt-6-luna", vec![Message::user("Extract city")], 256)
+        .with_response_format(ResponseFormat::JsonSchema {
+            name: "city_result".into(),
+            schema: json!({
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["city"],
+                "properties": { "city": { "type": "string" } }
+            }),
+        });
+    let reply = provider.dispatch(req, &cancel).await?;
+    Ok(reply.parse_json()?)
+}
 ```
 
 ### Local Ollama / vLLM (`openai_compatible`)
 
-The `openai_compatible` adapter automatically appends `/v1/chat/completions` to `base_url`. Omit `/v1` when configuring local servers (for example `http://127.0.0.1:11434` for Ollama or `http://127.0.0.1:8000` for vLLM). Loopback `http://` profiles without Azure fields may omit `credential_ref` and pass `None` for the credential.
+The `openai_compatible` adapter automatically appends `/v1/chat/completions` and `/v1/models` to `base_url`. Omit `/v1` when configuring local servers (for example `http://127.0.0.1:11434` for Ollama or `http://127.0.0.1:8000` for vLLM). Loopback `http://` profiles without Azure fields may pass `None` for the API key.
+
+```rust
+use descoped_llm_client::{LlmProvider, openai_compatible};
+use std::sync::Arc;
+
+fn local_openai_compatible_example() -> Result<Arc<dyn LlmProvider>, Box<dyn std::error::Error>> {
+    let provider = openai_compatible("http://127.0.0.1:11434", None)?;
+    Ok(provider)
+}
+```
+
+### Multi-provider routing recipe
+
+For applications serving multiple providers, validate your profile table once at startup with `refuse_ambiguous_routes`, then resolve each model call deterministically via `resolve_model_route`:
 
 ```rust
 use descoped_llm_client::{
-    ClientOptions, ProviderKind, ProviderProfile, ProviderProfileParams, create_provider,
+    CancellationToken, ClientOptions, LlmProvider, LlmRequest, Message, ModelSpec,
+    ProviderCapability, ProviderCredential, ProviderKind, ProviderProfile, ProviderProfileParams,
+    create_provider, refuse_ambiguous_routes, resolve_model_route,
 };
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
-# fn example() -> Result<(), Box<dyn std::error::Error>> {
-let profile = ProviderProfile::new(
-    ProviderProfileParams::new("ollama-local", ProviderKind::OpenaiCompatible)
-        .with_base_url("http://127.0.0.1:11434"),
-)?;
-let provider = create_provider(profile, None, ClientOptions::default())?;
-# let _ = provider;
-# Ok(())
-# }
+async fn multi_provider_routing_example(
+    openai_key: String,
+    anthropic_key: String,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let catalog = vec![
+        ModelSpec {
+            provider: "openai".into(),
+            id: "gpt-6-luna".into(),
+            aliases: vec![],
+            display_name: None,
+            context_window: 200_000,
+            max_output: 16_384,
+            capabilities: BTreeSet::from([ProviderCapability::BasicCompletion]),
+            supported_reasoning: vec![],
+        },
+        ModelSpec {
+            provider: "anthropic".into(),
+            id: "claude-sonnet-4-6".into(),
+            aliases: vec![],
+            display_name: None,
+            context_window: 200_000,
+            max_output: 16_384,
+            capabilities: BTreeSet::from([ProviderCapability::BasicCompletion]),
+            supported_reasoning: vec![],
+        },
+    ];
+    let p_openai = ProviderProfile::new(
+        ProviderProfileParams::new("openai-main", ProviderKind::Openai)
+            .with_credential_ref("openai-key"),
+    )?;
+    let p_anthropic = ProviderProfile::new(
+        ProviderProfileParams::new("anthropic-main", ProviderKind::Anthropic)
+            .with_credential_ref("anthropic-key"),
+    )?;
+    let profiles = vec![p_openai.clone(), p_anthropic.clone()];
+    refuse_ambiguous_routes(&catalog, &profiles)?;
+
+    let mut providers: HashMap<String, Arc<dyn LlmProvider>> = HashMap::new();
+    providers.insert(
+        p_openai.id().to_string(),
+        create_provider(
+            p_openai,
+            Some(ProviderCredential::api_key(openai_key)?),
+            ClientOptions::default(),
+        )?,
+    );
+    providers.insert(
+        p_anthropic.id().to_string(),
+        create_provider(
+            p_anthropic,
+            Some(ProviderCredential::api_key(anthropic_key)?),
+            ClientOptions::default(),
+        )?,
+    );
+
+    let route = resolve_model_route("claude-sonnet-4-6", &catalog, &profiles)?;
+    let provider = &providers[&route.profile_id];
+    let req = LlmRequest::new(route.canonical_model, vec![Message::user("Hello!")], 256);
+    let _reply = provider.dispatch(req, &CancellationToken::new()).await?;
+    Ok(())
+}
 ```
 
 ### Deterministic cassette recording & replay
+
+Record real completions into a portable RFC 8785 (JCS) SHA-256 cassette with `RecordingProvider`, then replay them offline in tests with `ReplayProvider`:
 
 ```rust
 use descoped_llm_client::{
@@ -138,20 +244,20 @@ use descoped_llm_client::{
 };
 use std::sync::Arc;
 
-# async fn example(
-#     live: Arc<dyn LlmProvider>,
-#     request: LlmRequest,
-# ) -> Result<(), Box<dyn std::error::Error>> {
-let cancel = CancellationToken::new();
-let recorder = RecordingProvider::new(live);
-let live_resp = recorder.dispatch(request.clone(), &cancel).await?;
+async fn cassette_example(
+    live: Arc<dyn LlmProvider>,
+    request: LlmRequest,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let cancel = CancellationToken::new();
+    let recorder = RecordingProvider::new(live);
+    let live_resp = recorder.dispatch(request.clone(), &cancel).await?;
 
-let cassette = recorder.into_cassette("my-scenario");
-let replayer = ReplayProvider::from_cassette(ProviderKind::Openai, &cassette);
-let replay_resp = replayer.dispatch(request, &cancel).await?;
-assert_eq!(live_resp, replay_resp);
-# Ok(())
-# }
+    let cassette = recorder.into_cassette("my-scenario");
+    let replayer = ReplayProvider::from_cassette(ProviderKind::Openai, &cassette);
+    let replay_resp = replayer.dispatch(request, &cancel).await?;
+    assert_eq!(live_resp, replay_resp);
+    Ok(())
+}
 ```
 
 ## Live Smoke Test
