@@ -1,0 +1,230 @@
+"""The observer (`spec/v0.1.md` §6.5): one optional hook for what only the client sees, every HTTP
+attempt and how each call ended. Events carry closed, secret-free data and nothing else."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import time
+from contextvars import ContextVar, Token
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Any, Protocol, runtime_checkable
+
+from descoped_llm_client.error import LlmProviderError, UpstreamTimeoutErrorDetail
+from descoped_llm_client.types import ProviderKind
+
+
+class Operation(StrEnum):
+    DISPATCH = "dispatch"
+    DISPATCH_STREAM = "dispatch_stream"
+    LIST_MODELS = "list_models"
+
+
+class RetrySource(StrEnum):
+    RETRY_AFTER = "retry_after"
+    BACKOFF = "backoff"
+
+
+class CallOutcome(StrEnum):
+    OK = "ok"
+    ERROR = "error"
+    #: A stream closed or dropped before it ended.
+    ABANDONED = "abandoned"
+
+
+@dataclass(frozen=True, slots=True)
+class RetryWait:
+    """The wait that follows a `429` that will be retried."""
+
+    delay_ms: int
+    source: RetrySource
+
+
+@dataclass(frozen=True, slots=True)
+class AttemptEndEvent:
+    call_id: int
+    operation: Operation
+    attempt: int
+    #: None when no response head arrived (transport error, timeout, cancellation).
+    http_status: int | None
+    duration_ms: int
+    safe_headers: dict[str, str] = field(default_factory=dict)
+    retry: RetryWait | None = None
+
+    def to_json(self) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "call_id": self.call_id,
+            "operation": self.operation.value,
+            "attempt": self.attempt,
+            "duration_ms": self.duration_ms,
+            "safe_headers": dict(self.safe_headers),
+        }
+        if self.http_status is not None:
+            out["http_status"] = self.http_status
+        if self.retry is not None:
+            out["retry"] = {"delay_ms": self.retry.delay_ms, "source": self.retry.source.value}
+        return out
+
+
+@dataclass(frozen=True, slots=True)
+class CallEndEvent:
+    call_id: int
+    operation: Operation
+    #: The profile `id`.
+    provider: str
+    provider_kind: ProviderKind
+    #: The request's model; None for `list_models`.
+    model: str | None
+    outcome: CallOutcome
+    duration_ms: int
+    #: HTTP attempts made; 0 when the call was refused before any network call.
+    attempts: int
+    #: Streaming only: start of the call to the first output chunk.
+    ttft_ms: int | None = None
+    error_kind: str | None = None
+    timeout_phase: str | None = None
+
+    def to_json(self) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "call_id": self.call_id,
+            "operation": self.operation.value,
+            "provider": self.provider,
+            "provider_kind": self.provider_kind.value,
+            "outcome": self.outcome.value,
+            "duration_ms": self.duration_ms,
+            "attempts": self.attempts,
+        }
+        for key in ("model", "ttft_ms", "error_kind", "timeout_phase"):
+            value = getattr(self, key)
+            if value is not None:
+                out[key] = value
+        return out
+
+
+@runtime_checkable
+class LlmObserver(Protocol):
+    """Receives attempt and call events. Both methods are synchronous, must not block, and cannot
+    fail: an exception inside one is contained and never changes the call's result."""
+
+    def on_attempt_end(self, event: AttemptEndEvent) -> None:
+        """After every HTTP attempt."""
+
+    def on_call_end(self, event: CallEndEvent) -> None:
+        """Exactly once per call, after its last attempt event."""
+
+
+class _CallState:
+    __slots__ = ("attempts", "call_id", "observer", "operation")
+
+    def __init__(self, observer: LlmObserver, call_id: int, operation: Operation) -> None:
+        self.observer = observer
+        self.call_id = call_id
+        self.operation = operation
+        self.attempts = 0
+
+
+_CURRENT: ContextVar[_CallState | None] = ContextVar("descoped_llm_client_call", default=None)
+
+
+def _ms(seconds: float) -> int:
+    return round(seconds * 1000)
+
+
+def active() -> bool:
+    """True inside an observed call (so callers can skip building event data otherwise)."""
+    return _CURRENT.get() is not None
+
+
+def attempt_end(
+    status: int | None,
+    safe_headers: dict[str, str],
+    duration: float,
+    retry: RetryWait | None,
+) -> None:
+    """Reports one finished HTTP attempt of the call in scope; a no-op outside an observed call."""
+    call = _CURRENT.get()
+    if call is None:
+        return
+    call.attempts += 1
+    event = AttemptEndEvent(
+        call_id=call.call_id,
+        operation=call.operation,
+        attempt=call.attempts,
+        http_status=status,
+        duration_ms=_ms(duration),
+        safe_headers=safe_headers,
+        retry=retry,
+    )
+    # `Exception` only: a native `asyncio.CancelledError` must still propagate (spec §1.7).
+    with contextlib.suppress(Exception):
+        call.observer.on_attempt_end(event)
+
+
+class Call:
+    """One observed call: its state and clock, and how to report how it ended."""
+
+    def __init__(
+        self,
+        observer: LlmObserver,
+        call_id: int,
+        operation: Operation,
+        provider: str,
+        provider_kind: ProviderKind,
+        model: str | None,
+    ) -> None:
+        self._state = _CallState(observer, call_id, operation)
+        self._provider = provider
+        self._provider_kind = provider_kind
+        self._model = model
+        self._started = time.monotonic()
+        self._finished = False
+
+    @property
+    def started(self) -> float:
+        return self._started
+
+    def enter(self) -> Token[_CallState | None]:
+        """Makes this call current for the attempts made by the code that follows."""
+        return _CURRENT.set(self._state)
+
+    @staticmethod
+    def leave(token: Token[_CallState | None]) -> None:
+        _CURRENT.reset(token)
+
+    def finish(
+        self,
+        outcome: CallOutcome,
+        error: BaseException | None = None,
+        ttft: float | None = None,
+    ) -> None:
+        """Reports the call's end; only the first report of a call is delivered."""
+        if self._finished:
+            return
+        self._finished = True
+        error_kind: str | None = None
+        timeout_phase: str | None = None
+        if error is not None:
+            if isinstance(error, LlmProviderError):
+                error_kind = error.kind
+                if isinstance(error.detail, UpstreamTimeoutErrorDetail):
+                    timeout_phase = error.detail.phase.value
+            elif isinstance(error, asyncio.CancelledError):
+                error_kind = "cancelled"
+            else:
+                error_kind = "internal"
+        event = CallEndEvent(
+            call_id=self._state.call_id,
+            operation=self._state.operation,
+            provider=self._provider,
+            provider_kind=self._provider_kind,
+            model=self._model,
+            outcome=outcome,
+            duration_ms=_ms(time.monotonic() - self._started),
+            attempts=self._state.attempts,
+            ttft_ms=None if ttft is None else _ms(ttft),
+            error_kind=error_kind,
+            timeout_phase=timeout_phase,
+        )
+        with contextlib.suppress(Exception):
+            self._state.observer.on_call_end(event)

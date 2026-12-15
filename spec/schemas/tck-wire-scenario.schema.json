@@ -88,6 +88,15 @@
             }
           ]
         },
+        "faulty_observer": {
+          "type": "boolean",
+          "description": "Install an observer that throws from every callback; the expected outcome is unchanged (spec §6.5)."
+        },
+        "abandon_after_chunks": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Streaming only: close the stream after this many chunks instead of draining it (spec §6.5)."
+        },
         "client_options": {
           "type": "object",
           "additionalProperties": false,
@@ -136,7 +145,51 @@
               }
             },
             "error": { "type": "object" },
-            "min_chunks": { "type": "integer", "minimum": 0 }
+            "min_chunks": { "type": "integer", "minimum": 0 },
+            "observer": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Spec §6.5. `attempts`: exactly this many attempt events, each a subset match of the event (`duration_ms` is never compared). `call_end`: a subset match of the call event, with `has_ttft` (boolean) standing in for `ttft_ms`.",
+              "properties": {
+                "attempts": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "operation": { "enum": ["dispatch", "dispatch_stream", "list_models"] },
+                      "attempt": { "type": "integer", "minimum": 1 },
+                      "http_status": { "type": "integer" },
+                      "safe_headers": { "type": "object", "additionalProperties": { "type": "string" } },
+                      "retry": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["delay_ms", "source"],
+                        "properties": {
+                          "delay_ms": { "type": "integer", "minimum": 0 },
+                          "source": { "enum": ["retry_after", "backoff"] }
+                        }
+                      }
+                    }
+                  }
+                },
+                "call_end": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "operation": { "enum": ["dispatch", "dispatch_stream", "list_models"] },
+                    "provider": { "type": "string" },
+                    "provider_kind": { "type": "string" },
+                    "model": { "type": "string" },
+                    "outcome": { "enum": ["ok", "error", "abandoned"] },
+                    "attempts": { "type": "integer", "minimum": 0 },
+                    "has_ttft": { "type": "boolean" },
+                    "error_kind": { "type": "string" },
+                    "timeout_phase": { "type": "string" }
+                  }
+                }
+              }
+            }
           }
         }
       }

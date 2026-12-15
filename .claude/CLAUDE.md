@@ -83,7 +83,8 @@ disagrees with a TCK case, fix the language, not the fixture, unless `spec/v0.1.
   `stream_idle = 600 s` on raw wire bytes). `RateLimitRetry` retries only `429` (max 6 / 7 attempts, `Retry-After`
   delta-seconds or RFC 9110 HTTP-date capped at `60 s`, else deterministic `0.5 s`..`8 s` backoff, re-invoking the send
   closure, cancellable while sleeping). HTTP 3xx redirects are never followed (fail closed as `status`). Only the 6-item
-  safe diagnostic header allowlist is logged. Cooperative cancellation surfaces exclusively as
+  safe diagnostic header allowlist reaches the observer (`ClientOptions.observer`, the one telemetry hook, spec §6.5: closed,
+  secret-free events; no logging beyond it). Cooperative cancellation surfaces exclusively as
   `LlmProviderError.cancelled` (in Python 3.11+, native `asyncio.CancelledError` aborts in-flight I/O cleanly and
   re-raises `asyncio.CancelledError` so `asyncio.timeout`/`wait_for`/`TaskGroup` work properly).
 - **Latest stable & pinned CI:** use the latest stable versions of languages, dependencies, and toolchains; pin every

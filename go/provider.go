@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"iter"
-	"log/slog"
 	"reflect"
 	"strings"
 	"sync"
@@ -41,7 +40,8 @@ type ClientOptions struct {
 	OpenRouterReferer             *string
 	OpenRouterTitle               *string
 	OpenRouterProviderPreferences any
-	Logger                        *slog.Logger
+	// Observer, when set, receives every HTTP attempt and the end of every call (spec §6.5).
+	Observer LlmObserver
 }
 
 // DefaultClientOptions returns a ClientOptions populated with normative defaults.
@@ -64,6 +64,9 @@ func DefaultClientOptions() ClientOptions {
 // value of a duration or of MaxRateLimitRetries means "use the default" (see withDefaults), so only
 // negative values are refused; referer and title must be non-blank single-line printable ASCII.
 func (o ClientOptions) validate() *LlmProviderError {
+	if o.Observer != nil {
+		return NewConfigurationError("ClientOptions.Observer is honoured by CreateProvider and the direct factories, not by a concrete adapter constructor")
+	}
 	for _, d := range []struct {
 		name  string
 		value time.Duration
@@ -147,6 +150,7 @@ type ChunkStream struct {
 	ch        <-chan streamItem
 	closeOnce sync.Once
 	closeFn   func()
+	watch     *streamWatch // set only by an observed provider
 }
 
 func newChunkStream(ch <-chan streamItem, closeFn func()) *ChunkStream {
@@ -161,13 +165,30 @@ func newChunkStream(ch <-chan streamItem, closeFn func()) *ChunkStream {
 func (s *ChunkStream) Next() (StreamingChunk, bool, error) {
 	item, ok := <-s.ch
 	if !ok {
+		s.ended(CallOutcomeOK, nil)
 		return nil, false, nil
 	}
 	if item.err != nil {
+		s.ended(CallOutcomeError, item.err)
 		_ = s.Close()
 		return nil, false, item.err
 	}
+	s.sawChunk(item.chunk)
 	return item.chunk, true, nil
+}
+
+func (s *ChunkStream) sawChunk(chunk StreamingChunk) {
+	if s.watch != nil {
+		s.watch.chunk(chunk)
+	}
+}
+
+// ended reports the end of an observed stream's call; the first report wins, so a Close() after the
+// stream ended does not turn it into an abandoned one.
+func (s *ChunkStream) ended(outcome CallOutcome, err error) {
+	if s.watch != nil {
+		s.watch.finish(outcome, err)
+	}
 }
 
 // All returns an iter.Seq2[StreamingChunk, error] suitable for Go range-over-func iteration.
@@ -176,13 +197,16 @@ func (s *ChunkStream) All() iter.Seq2[StreamingChunk, error] {
 		defer func() { _ = s.Close() }()
 		for item := range s.ch {
 			if item.err != nil {
+				s.ended(CallOutcomeError, item.err)
 				yield(nil, item.err)
 				return
 			}
+			s.sawChunk(item.chunk)
 			if !yield(item.chunk, nil) {
 				return
 			}
 		}
+		s.ended(CallOutcomeOK, nil)
 	}
 }
 
@@ -193,6 +217,7 @@ func (s *ChunkStream) Close() error {
 			s.closeFn()
 		}
 	})
+	s.ended(CallOutcomeAbandoned, nil)
 	return nil
 }
 

@@ -89,6 +89,14 @@ export {
   type LlmProvider,
   type ResolvedClientOptions,
 } from "./provider.js";
+export type {
+  AttemptEndEvent,
+  CallEndEvent,
+  CallOutcome,
+  LlmObserver,
+  Operation,
+  RetryWait,
+} from "./observer.js";
 export {
   reconcileCatalog,
   refuseAmbiguousRoutes,

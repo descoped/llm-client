@@ -53,3 +53,28 @@ fn defaults_and_zero_backoff_are_accepted() {
     };
     assert!(HttpEgress::new(options).is_ok());
 }
+
+#[derive(Debug)]
+struct Silent;
+impl descoped_llm_client::LlmObserver for Silent {}
+
+#[test]
+fn a_concrete_adapter_refuses_an_observer_the_factory_would_attach() {
+    let options = ClientOptions {
+        observer: Some(std::sync::Arc::new(Silent)),
+        ..ClientOptions::default()
+    };
+    assert_configuration(options.clone());
+
+    // The factory strips it before building the adapter and wraps the result instead.
+    let profile = descoped_llm_client::ProviderProfile::new(
+        descoped_llm_client::ProviderProfileParams::new(
+            "loopback",
+            descoped_llm_client::ProviderKind::OpenaiCompatible,
+        )
+        .with_base_url("http://127.0.0.1:1"),
+    )
+    .unwrap();
+    let credential = descoped_llm_client::ProviderCredential::api_key("k").unwrap();
+    descoped_llm_client::create_provider(profile, Some(credential), options).unwrap();
+}

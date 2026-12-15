@@ -24,12 +24,15 @@ use descoped_llm_client::types::{
     ProviderCapability, ReasoningEffort, ResponseFormat, SafetyCategory, StreamingChunk,
     ToolChoice,
 };
+use descoped_llm_client::{AttemptEndEvent, CallEndEvent, LlmObserver};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
+use tokio_stream::StreamExt;
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -634,6 +637,105 @@ async fn run_wire_suites(
     }
 }
 
+/// Records every event for the `expected.observer` assertions (spec §6.5).
+#[derive(Debug, Default)]
+struct Recorder {
+    attempts: Mutex<Vec<AttemptEndEvent>>,
+    calls: Mutex<Vec<CallEndEvent>>,
+}
+
+impl LlmObserver for Recorder {
+    fn on_attempt_end(&self, event: &AttemptEndEvent) {
+        self.attempts.lock().unwrap().push(event.clone());
+    }
+    fn on_call_end(&self, event: &CallEndEvent) {
+        self.calls.lock().unwrap().push(event.clone());
+    }
+}
+
+/// Panics from every callback: the call must be unaffected.
+#[derive(Debug)]
+struct FaultyObserver;
+
+impl LlmObserver for FaultyObserver {
+    fn on_attempt_end(&self, _: &AttemptEndEvent) {
+        panic!("faulty observer");
+    }
+    fn on_call_end(&self, _: &CallEndEvent) {
+        panic!("faulty observer");
+    }
+}
+
+/// `expected` is satisfied by `actual` when every expected object key is present and satisfied;
+/// anything else must be equal.
+fn is_subset(expected: &Value, actual: &Value) -> bool {
+    match (expected, actual) {
+        (Value::Object(e), Value::Object(a)) => e
+            .iter()
+            .all(|(k, v)| a.get(k).is_some_and(|av| is_subset(v, av))),
+        _ => expected == actual,
+    }
+}
+
+fn check_observer(
+    recorder: &Recorder,
+    expected: &Value,
+    secret: Option<&str>,
+) -> Result<(), String> {
+    let Some(obs) = expected.get("observer") else {
+        return Ok(());
+    };
+    let attempts = recorder.attempts.lock().unwrap().clone();
+    let calls = recorder.calls.lock().unwrap().clone();
+    let exp_attempts = obs
+        .get("attempts")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    if attempts.len() != exp_attempts.len() {
+        return Err(format!(
+            "observer: expected {} attempt events, got {}: {attempts:?}",
+            exp_attempts.len(),
+            attempts.len()
+        ));
+    }
+    for (i, (exp, got)) in exp_attempts.iter().zip(&attempts).enumerate() {
+        let got = serde_json::to_value(got).unwrap();
+        if !is_subset(exp, &got) {
+            return Err(format!(
+                "observer: attempt[{i}] mismatch\ngot: {got}\nexp: {exp}"
+            ));
+        }
+    }
+    if calls.len() != 1 {
+        return Err(format!(
+            "observer: expected exactly one call event, got {}",
+            calls.len()
+        ));
+    }
+    if let Some(bad) = attempts.iter().find(|a| a.call_id != calls[0].call_id) {
+        return Err(format!(
+            "observer: attempt call_id {} differs from the call event's {}",
+            bad.call_id, calls[0].call_id
+        ));
+    }
+    let mut call = serde_json::to_value(&calls[0]).unwrap();
+    call["has_ttft"] = Value::Bool(calls[0].ttft_ms.is_some());
+    if let Some(exp) = obs.get("call_end")
+        && !is_subset(exp, &call)
+    {
+        return Err(format!(
+            "observer: call_end mismatch\ngot: {call}\nexp: {exp}"
+        ));
+    }
+    if let Some(secret) = secret {
+        let all = serde_json::to_string(&(&attempts, &calls)).unwrap();
+        if all.contains(secret) {
+            return Err("observer: an event carries the credential".to_string());
+        }
+    }
+    Ok(())
+}
+
 async fn execute_wire_scenario(
     http: &reqwest::Client,
     server_url: &str,
@@ -723,6 +825,18 @@ async fn execute_wire_scenario(
             opts.openrouter_provider_preferences = Some(v.clone());
         }
     }
+
+    let recorder = Arc::new(Recorder::default());
+    if sc.get("faulty_observer").and_then(Value::as_bool) == Some(true) {
+        opts.observer = Some(Arc::new(FaultyObserver));
+    } else if sc["expected"].get("observer").is_some() {
+        opts.observer = Some(recorder.clone());
+    }
+    let secret = sc
+        .get("credential")
+        .and_then(|c| c.get("key"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
 
     let provider = create_provider(profile, credential, opts)
         .map_err(|e| format!("create_provider failed: {e}"))?;
@@ -817,6 +931,8 @@ async fn execute_wire_scenario(
             other => return Err(format!("unknown expected outcome {other}")),
         }
 
+        check_observer(&recorder, &sc["expected"], secret.as_deref())?;
+
         let verify: Value = http
             .post(format!("{server_url}/__tck/session/{sid}/verify"))
             .send()
@@ -835,21 +951,41 @@ async fn execute_wire_scenario(
         .map_err(|e| format!("parse LlmRequest: {e}"))?;
 
     let mut chunk_count = 0usize;
+    let mut abandoned = false;
     let call_outcome: Result<LlmResponse, LlmProviderError> = match mode {
         "unary" => provider.dispatch(request, &cancel).await,
         "stream" => match provider.dispatch_stream(request, &cancel).await {
             Err(e) => Err(e),
-            Ok(stream) => {
-                collect_stream(stream, |_| {
-                    chunk_count += 1;
-                })
-                .await
+            Ok(mut stream) => {
+                if let Some(n) = sc.get("abandon_after_chunks").and_then(Value::as_u64) {
+                    for _ in 0..n {
+                        match stream.next().await {
+                            Some(Ok(_)) => {}
+                            other => {
+                                return Err(format!("stream ended before {n} chunks: {other:?}"));
+                            }
+                        }
+                    }
+                    drop(stream);
+                    abandoned = true;
+                    Err(LlmProviderError::Cancelled)
+                } else {
+                    collect_stream(stream, |_| {
+                        chunk_count += 1;
+                    })
+                    .await
+                }
             }
         },
         other => return Err(format!("unknown mode {other}")),
     };
 
-    match exp["outcome"].as_str().unwrap() {
+    match if abandoned {
+        "abandoned"
+    } else {
+        exp["outcome"].as_str().unwrap()
+    } {
+        "abandoned" => {}
         "ok" => {
             let resp = call_outcome.map_err(|e| format!("expected ok, got error: {e:?}"))?;
             let exp_resp: LlmResponse = serde_json::from_value(exp["response"].clone())
@@ -879,6 +1015,8 @@ async fn execute_wire_scenario(
     }
 
     // Verify server-side outbound wire expectations (headers, query, body, exchange count).
+    check_observer(&recorder, &sc["expected"], secret.as_deref())?;
+
     let verify: Value = http
         .post(format!("{server_url}/__tck/session/{sid}/verify"))
         .send()

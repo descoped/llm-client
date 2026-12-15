@@ -23,4 +23,5 @@ module io.descoped.llm.client {
     exports io.descoped.llm.client.schema;
     exports io.descoped.llm.client.cassette;
     exports io.descoped.llm.client.egress;
+    exports io.descoped.llm.client.observer;
 }

@@ -44,7 +44,12 @@
           },
           "response": {
             "status": 200,
-            "headers": { "content-type": "application/json" },
+            "headers": {
+              "content-type": "application/json",
+              "x-request-id": "req_tck_1",
+              "x-ratelimit-remaining-requests": "99",
+              "set-cookie": "sid=not-allowlisted"
+            },
             "body_json": {
               "id": "resp_001",
               "model": "gpt-6.2-sol-2026-11",
@@ -81,6 +86,27 @@
           "finish_reason": { "kind": "end_turn" },
           "usage": { "input_tokens": 15, "output_tokens": 42, "cached_tokens": 5 },
           "model_id": "gpt-6.2-sol-2026-11"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 200,
+              "safe_headers": {
+                "x-request-id": "req_tck_1",
+                "x-ratelimit-remaining-requests": "99"
+              }
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "ok",
+            "attempts": 1
+          }
         }
       }
     },
@@ -155,6 +181,24 @@
           "finish_reason": { "kind": "tool_use" },
           "usage": { "input_tokens": 20, "output_tokens": 14, "cached_tokens": 0 },
           "model_id": "gpt-6.2-sol"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch_stream",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "ok",
+            "attempts": 1,
+            "has_ttft": true
+          }
         }
       }
     },
@@ -206,6 +250,35 @@
           "finish_reason": { "kind": "end_turn" },
           "usage": { "input_tokens": 3, "output_tokens": 2, "cached_tokens": 0 },
           "model_id": "gpt-6.2-sol"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 429,
+              "safe_headers": {
+                "retry-after": "0"
+              },
+              "retry": {
+                "delay_ms": 0,
+                "source": "retry_after"
+              }
+            },
+            {
+              "operation": "dispatch",
+              "attempt": 2,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "ok",
+            "attempts": 2
+          }
         }
       }
     },
@@ -231,7 +304,7 @@
           "expect_request": { "method": "POST", "path": "/v1/responses" },
           "response": {
             "status": 400,
-            "headers": { "content-type": "application/json" },
+            "headers": { "content-type": "application/json", "x-request-id": "req_ctx_1" },
             "body_json": {
               "error": {
                 "code": "context_length_exceeded",
@@ -244,7 +317,28 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "context_exceeded", "model": "gpt-6.2-sol" }
+        "error": { "kind": "context_exceeded", "model": "gpt-6.2-sol" },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 400,
+              "safe_headers": {
+                "x-request-id": "req_ctx_1"
+              }
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "error",
+            "attempts": 1,
+            "error_kind": "context_exceeded"
+          }
+        }
       }
     },
     {
@@ -315,7 +409,27 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "upstream_timeout", "phase": "stream_idle" }
+        "error": { "kind": "upstream_timeout", "phase": "stream_idle" },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch_stream",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "error",
+            "attempts": 1,
+            "has_ttft": true,
+            "error_kind": "upstream_timeout",
+            "timeout_phase": "stream_idle"
+          }
+        }
       }
     },
     {
@@ -529,7 +643,82 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "rate_limited", "retry_after_seconds": 12 }
+        "error": { "kind": "rate_limited", "retry_after_seconds": 12 },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 429,
+              "retry": {
+                "delay_ms": 0,
+                "source": "retry_after"
+              }
+            },
+            {
+              "operation": "dispatch",
+              "attempt": 2,
+              "http_status": 429,
+              "retry": {
+                "delay_ms": 0,
+                "source": "retry_after"
+              }
+            },
+            {
+              "operation": "dispatch",
+              "attempt": 3,
+              "http_status": 429,
+              "retry": {
+                "delay_ms": 0,
+                "source": "retry_after"
+              }
+            },
+            {
+              "operation": "dispatch",
+              "attempt": 4,
+              "http_status": 429,
+              "retry": {
+                "delay_ms": 0,
+                "source": "retry_after"
+              }
+            },
+            {
+              "operation": "dispatch",
+              "attempt": 5,
+              "http_status": 429,
+              "retry": {
+                "delay_ms": 0,
+                "source": "retry_after"
+              }
+            },
+            {
+              "operation": "dispatch",
+              "attempt": 6,
+              "http_status": 429,
+              "retry": {
+                "delay_ms": 0,
+                "source": "retry_after"
+              }
+            },
+            {
+              "operation": "dispatch",
+              "attempt": 7,
+              "http_status": 429,
+              "safe_headers": {
+                "retry-after": "12"
+              }
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "error",
+            "attempts": 7,
+            "error_kind": "rate_limited"
+          }
+        }
       }
     },
     {
@@ -565,7 +754,29 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "cancelled" }
+        "error": { "kind": "cancelled" },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 429,
+              "retry": {
+                "delay_ms": 5000,
+                "source": "retry_after"
+              }
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "error",
+            "attempts": 1,
+            "error_kind": "cancelled"
+          }
+        }
       }
     },
     {
@@ -791,6 +1002,196 @@
       "expected": {
         "outcome": "error",
         "error": { "kind": "status" }
+      }
+    },
+    {
+      "id": "wire/openai-responses/faulty-observer-does-not-break-the-call",
+      "description": "An observer that throws from every callback changes nothing: the 429 is retried and the call succeeds (spec §6.5)",
+      "mode": "unary",
+      "faulty_observer": true,
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "retry_backoff_base_ms": 0
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after": "0"
+            },
+            "body_json": {
+              "error": {
+                "message": "Rate limit reached",
+                "type": "rate_limit_error"
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "model": "gpt-6.2-sol",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "Pong"
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 3,
+                "output_tokens": 2
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Pong"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 3,
+            "output_tokens": 2,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/stream-abandoned-after-first-output",
+      "description": "Closing a stream after its first output chunk reports one call event with outcome abandoned (spec §6.5)",
+      "mode": "stream",
+      "abandon_after_chunks": 2,
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: response.output_text.delta\ndata: {\"delta\":\"Hi\"}\n\n"
+              },
+              {
+                "data": "event: response.output_text.delta\ndata: {\"delta\":\" there\"}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"response\":{\"status\":\"completed\"}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch_stream",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "abandoned",
+            "attempts": 1,
+            "has_ttft": true
+          }
+        }
       }
     }
   ]

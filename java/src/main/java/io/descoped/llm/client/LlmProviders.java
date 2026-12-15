@@ -8,6 +8,7 @@ import io.descoped.llm.client.internal.adapters.AnthropicProvider;
 import io.descoped.llm.client.internal.adapters.GeminiProvider;
 import io.descoped.llm.client.internal.adapters.OpenAiChatProvider;
 import io.descoped.llm.client.internal.adapters.OpenAiResponsesProvider;
+import io.descoped.llm.client.internal.observer.ObservedProvider;
 import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -60,13 +61,17 @@ public final class LlmProviders {
             throw new LlmProviderError.Configuration("credential has been closed").toException();
         }
 
-        return switch (profile.kind()) {
-            case OPENAI -> createOpenAi(profile, credential, opts);
-            case OPENAI_COMPATIBLE -> createOpenAiCompatible(profile, credential, opts);
-            case OPENROUTER -> createOpenRouter(profile, credential, opts);
-            case GEMINI -> createGemini(profile, credential, opts);
-            case ANTHROPIC -> createAnthropic(profile, credential, opts);
-        };
+        LlmProvider provider =
+                switch (profile.kind()) {
+                    case OPENAI -> createOpenAi(profile, credential, opts);
+                    case OPENAI_COMPATIBLE -> createOpenAiCompatible(profile, credential, opts);
+                    case OPENROUTER -> createOpenRouter(profile, credential, opts);
+                    case GEMINI -> createGemini(profile, credential, opts);
+                    case ANTHROPIC -> createAnthropic(profile, credential, opts);
+                };
+        return opts.observer() == null
+                ? provider
+                : new ObservedProvider(provider, opts.observer(), profile.id(), profile.kind());
     }
 
     /**

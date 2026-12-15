@@ -17,6 +17,19 @@ use url::form_urlencoded;
 pub fn create_provider(
     profile: ProviderProfile,
     credential: Option<ProviderCredential>,
+    mut options: ClientOptions,
+) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
+    let observer = options.observer.take();
+    let provider = build_provider(profile, credential, options)?;
+    Ok(match observer {
+        Some(observer) => crate::observer::observed(provider, observer),
+        None => provider,
+    })
+}
+
+fn build_provider(
+    profile: ProviderProfile,
+    credential: Option<ProviderCredential>,
     options: ClientOptions,
 ) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
     match profile.kind() {

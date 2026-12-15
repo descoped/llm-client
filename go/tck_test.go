@@ -957,6 +957,17 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 		}
 	}
 
+	recorder := &recordingObserver{}
+	if faulty, _ := sc["faulty_observer"].(bool); faulty {
+		opts.Observer = panickingObserver{}
+	} else if _, observed := exp0(sc)["observer"]; observed {
+		opts.Observer = recorder
+	}
+	secret := ""
+	if credMap, ok := jsonMap(sc, "credential"); ok {
+		secret, _ = jsonString(credMap, "key")
+	}
+
 	provider, err := CreateProvider(profile, cred, opts)
 	if err != nil {
 		return fmt.Errorf("CreateProvider failed: %w", err)
@@ -1052,6 +1063,9 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 			return fmt.Errorf("unknown expected outcome %q", outcome)
 		}
 
+		if err := checkObserver(recorder, exp, secret); err != nil {
+			return err
+		}
 		verifyResp, err := httpClient.Post(serverURL+"/__tck/session/"+sid+"/verify", "application/json", nil)
 		if err != nil {
 			return fmt.Errorf("verify HTTP error: %w", err)
@@ -1074,6 +1088,7 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 	}
 
 	chunkCount := 0
+	abandoned := false
 	var callResp *LlmResponse
 	var callErr error
 
@@ -1084,6 +1099,14 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 		stream, err := provider.DispatchStream(ctx, req)
 		if err != nil {
 			callErr = err
+		} else if n, ok := jsonUint64(sc, "abandon_after_chunks"); ok {
+			for i := uint64(0); i < n; i++ {
+				if _, more, err := stream.Next(); err != nil || !more {
+					return fmt.Errorf("stream ended before %d chunks: %v", n, err)
+				}
+			}
+			_ = stream.Close()
+			abandoned = true
 		} else {
 			callResp, callErr = CollectStream(stream, func(StreamingChunk) {
 				chunkCount++
@@ -1093,7 +1116,11 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 		return fmt.Errorf("unknown mode %q", mode)
 	}
 
+	if abandoned {
+		outcome = "abandoned"
+	}
 	switch outcome {
+	case "abandoned":
 	case "ok":
 		if callErr != nil {
 			return fmt.Errorf("expected ok, got error: %v", callErr)
@@ -1123,6 +1150,10 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 		return fmt.Errorf("unknown expected outcome %q", outcome)
 	}
 
+	if err := checkObserver(recorder, exp, secret); err != nil {
+		return err
+	}
+
 	// Verify server-side outbound wire expectations (headers, query, body, exchange count).
 	verifyResp, err := httpClient.Post(serverURL+"/__tck/session/"+sid+"/verify", "application/json", nil)
 	if err != nil {
@@ -1135,6 +1166,98 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 	}
 	if okVal, _ := verify["ok"].(bool); !okVal {
 		return fmt.Errorf("tck/server wire verification failed: %v", verify)
+	}
+	return nil
+}
+
+func exp0(sc map[string]any) map[string]any {
+	exp, _ := jsonMap(sc, "expected")
+	return exp
+}
+
+// isSubset reports whether every key of expected is present in actual with a subset match; anything
+// that is not an object must be equal.
+func isSubset(expected, actual any) bool {
+	expObj, isObj := expected.(map[string]any)
+	if !isObj {
+		if n, isNumber := expected.(json.Number); isNumber {
+			f, err := n.Float64()
+			return err == nil && reflect.DeepEqual(f, actual)
+		}
+		return reflect.DeepEqual(expected, actual)
+	}
+	actObj, ok := actual.(map[string]any)
+	if !ok {
+		return false
+	}
+	for k, v := range expObj {
+		av, present := actObj[k]
+		if !present || !isSubset(v, av) {
+			return false
+		}
+	}
+	return true
+}
+
+func eventAsJSON(event any) (map[string]any, error) {
+	raw, err := json.Marshal(event)
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// checkObserver compares the events a recording observer saw with expected.observer (spec §6.5):
+// the attempt events exactly in count and each as a subset, exactly one call event as a subset with
+// has_ttft standing in for ttft_ms, and no event carrying the credential.
+func checkObserver(rec *recordingObserver, exp map[string]any, secret string) error {
+	obs, ok := jsonMap(exp, "observer")
+	if !ok {
+		return nil
+	}
+	rec.mu.Lock()
+	attempts := append([]AttemptEndEvent(nil), rec.attempts...)
+	calls := append([]CallEndEvent(nil), rec.calls...)
+	rec.mu.Unlock()
+
+	expAttempts, _ := jsonSlice(obs, "attempts")
+	if len(attempts) != len(expAttempts) {
+		return fmt.Errorf("observer: expected %d attempt events, got %d: %+v", len(expAttempts), len(attempts), attempts)
+	}
+	for i, expAttempt := range expAttempts {
+		got, err := eventAsJSON(attempts[i])
+		if err != nil {
+			return err
+		}
+		if !isSubset(expAttempt, got) {
+			return fmt.Errorf("observer: attempt[%d] mismatch\ngot: %v\nexp: %v", i, got, expAttempt)
+		}
+	}
+	if len(calls) != 1 {
+		return fmt.Errorf("observer: expected exactly one call event, got %d", len(calls))
+	}
+	for i, a := range attempts {
+		if a.CallID != calls[0].CallID {
+			return fmt.Errorf("observer: attempt[%d].call_id %d differs from call_end.call_id %d", i, a.CallID, calls[0].CallID)
+		}
+	}
+	call, err := eventAsJSON(calls[0])
+	if err != nil {
+		return err
+	}
+	call["has_ttft"] = calls[0].TTFTMs != nil
+	if expCall, ok := obs["call_end"]; ok && !isSubset(expCall, call) {
+		return fmt.Errorf("observer: call_end mismatch\ngot: %v\nexp: %v", call, expCall)
+	}
+	if secret != "" {
+		all, _ := json.Marshal([]any{attempts, calls})
+		if strings.Contains(string(all), secret) {
+			return fmt.Errorf("observer: an event carries the credential")
+		}
 	}
 	return nil
 }

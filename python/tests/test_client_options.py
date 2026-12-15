@@ -45,3 +45,26 @@ def test_defaults_and_zero_backoff_are_accepted() -> None:
         openrouter_referer="https://example.test/app",
         openrouter_title="My App",
     )
+
+
+class _NoopObserver:
+    def on_attempt_end(self, event: object) -> None:
+        pass
+
+    def on_call_end(self, event: object) -> None:
+        pass
+
+
+def test_concrete_adapter_refuses_an_observer_instead_of_dropping_it() -> None:
+    from descoped_llm_client import ApiKeyCredential, ProviderKind, ProviderProfile
+    from descoped_llm_client.adapters import OpenAiResponsesProvider
+    from descoped_llm_client.profile import ProviderProfileParams
+
+    profile = ProviderProfile.create(ProviderProfileParams(id="p", kind=ProviderKind.OPENAI))
+    with pytest.raises(LlmProviderError) as info:
+        OpenAiResponsesProvider(
+            profile=profile,
+            credential=ApiKeyCredential("sk-test"),
+            options=ClientOptions(observer=_NoopObserver()),
+        )
+    assert isinstance(info.value.detail, ConfigurationErrorDetail)

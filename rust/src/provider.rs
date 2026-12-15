@@ -1,6 +1,7 @@
 use crate::aggregator::StreamAggregator;
 use crate::credential::ProviderAuthMode;
 use crate::error::LlmProviderError;
+use crate::observer::LlmObserver;
 use crate::profile::ProviderKind;
 use crate::schema::validate_dialect;
 use crate::types::{
@@ -10,6 +11,7 @@ use futures_core::Stream;
 use serde_json::Value;
 use std::collections::{BTreeSet, HashSet};
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio_stream::StreamExt;
 use tokio_util::sync::CancellationToken;
@@ -40,6 +42,8 @@ pub struct ClientOptions {
     pub openrouter_referer: Option<String>,
     pub openrouter_title: Option<String>,
     pub openrouter_provider_preferences: Option<Value>,
+    /// Receives attempt and call events (`spec/v0.1.md` §6.5); `None` reports nothing.
+    pub observer: Option<Arc<dyn LlmObserver>>,
 }
 
 impl ClientOptions {
@@ -89,6 +93,7 @@ impl Default for ClientOptions {
             openrouter_referer: None,
             openrouter_title: None,
             openrouter_provider_preferences: None,
+            observer: None,
         }
     }
 }

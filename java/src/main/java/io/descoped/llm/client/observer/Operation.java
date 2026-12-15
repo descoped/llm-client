@@ -1,0 +1,26 @@
+package io.descoped.llm.client.observer;
+
+/** The provider operation an observer event belongs to ({@code spec/v0.1.md} §6.5). */
+public enum Operation {
+    /** {@code dispatch}. */
+    DISPATCH("dispatch"),
+    /** {@code dispatch_stream}. */
+    DISPATCH_STREAM("dispatch_stream"),
+    /** {@code list_models}. */
+    LIST_MODELS("list_models");
+
+    private final String wireValue;
+
+    Operation(String wireValue) {
+        this.wireValue = wireValue;
+    }
+
+    /**
+     * Returns the normative snake_case wire value.
+     *
+     * @return wire value
+     */
+    public String wireValue() {
+        return wireValue;
+    }
+}

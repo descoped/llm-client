@@ -1,4 +1,5 @@
 use crate::error::{LlmProviderError, UpstreamTimeoutPhase};
+use crate::observer::{self, RetrySource, RetryWait};
 use crate::provider::ClientOptions;
 use crate::sse::{SseEvent, SseParser};
 use crate::types::StreamingChunk;
@@ -174,6 +175,11 @@ pub struct HttpEgress {
 impl HttpEgress {
     pub fn new(options: ClientOptions) -> Result<Self, LlmProviderError> {
         options.validate()?;
+        if options.observer.is_some() {
+            return Err(LlmProviderError::configuration(
+                "an observer is attached by create_provider or a direct vendor factory, not by a concrete adapter",
+            ));
+        }
         let client = Client::builder()
             .connect_timeout(options.connect_timeout)
             .redirect(reqwest::redirect::Policy::none())
@@ -329,7 +335,8 @@ impl HttpEgress {
             };
 
             let req = build_req()?;
-            let resp = cancel_or(cancel, async {
+            let sent_at = std::time::Instant::now();
+            let sent = cancel_or(cancel, async {
                 match tokio::time::timeout(step_timeout, req.send()).await {
                     Ok(Ok(r)) => Ok(r),
                     Ok(Err(e)) => {
@@ -346,24 +353,46 @@ impl HttpEgress {
                     }),
                 }
             })
-            .await?;
+            .await;
+            let resp = match sent {
+                Ok(resp) => resp,
+                Err(e) => {
+                    observer::attempt_end(None, None, sent_at, None);
+                    return Err(e);
+                }
+            };
 
-            if resp.status().as_u16() != 429 || attempt >= self.options.max_rate_limit_retries {
+            let status = resp.status().as_u16();
+            if status != 429 || attempt >= self.options.max_rate_limit_retries {
+                observer::attempt_end(Some(status), Some(resp.headers()), sent_at, None);
                 return Ok(resp);
             }
 
-            let delay = resp
+            let (delay, source) = match resp
                 .headers()
                 .get("retry-after")
                 .and_then(|v| v.to_str().ok())
                 .and_then(|s| parse_retry_after(s, SystemTime::now(), self.options.max_retry_after))
-                .unwrap_or_else(|| {
+            {
+                Some(d) => (d, RetrySource::RetryAfter),
+                None => (
                     exponential_backoff(
                         attempt,
                         self.options.retry_backoff_base,
                         self.options.retry_backoff_ceiling,
-                    )
-                });
+                    ),
+                    RetrySource::Backoff,
+                ),
+            };
+            observer::attempt_end(
+                Some(status),
+                Some(resp.headers()),
+                sent_at,
+                Some(RetryWait {
+                    delay_ms: u64::try_from(delay.as_millis()).unwrap_or(u64::MAX),
+                    source,
+                }),
+            );
             // Release the 429 HTTP response/connection immediately before sleeping.
             drop(resp);
             attempt += 1;
@@ -600,8 +629,6 @@ pub fn classify_generic_status(
     message: String,
     max_retry_after: Duration,
 ) -> LlmProviderError {
-    let safe = capture_safe_headers(headers);
-    tracing::warn!(status, headers = ?safe, "upstream provider returned error status");
     if status == 429 {
         let retry_after_seconds = headers
             .get("retry-after")

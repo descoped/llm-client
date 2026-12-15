@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import pathlib
 import subprocess
 import sys
 import threading
-from typing import Any, assert_never
+from typing import Any, assert_never, cast
 
 import httpx
 import pytest
@@ -17,6 +18,8 @@ from descoped_llm_client import (
     AggregatorError,
     AmbiguousProviderErrorDetail,
     ApiKeyCredential,
+    AttemptEndEvent,
+    CallEndEvent,
     CancellationToken,
     CapabilityUnsupportedErrorDetail,
     ChunkStream,
@@ -33,6 +36,7 @@ from descoped_llm_client import (
     FinishReasonToolUse,
     GcpAdcCredential,
     LlmCassette,
+    LlmObserver,
     LlmProviderError,
     LlmRequest,
     LlmResponse,
@@ -596,6 +600,61 @@ def _verify_expected_error(call_err: LlmProviderError, exp_err: dict[str, Any]) 
             pass
 
 
+class _Recorder:
+    """Records observer events as their JSON projection."""
+
+    def __init__(self) -> None:
+        self.attempts: list[dict[str, Any]] = []
+        self.calls: list[dict[str, Any]] = []
+        self.ttft_seen: list[bool] = []
+
+    def on_attempt_end(self, event: AttemptEndEvent) -> None:
+        self.attempts.append(event.to_json())
+
+    def on_call_end(self, event: CallEndEvent) -> None:
+        self.calls.append(event.to_json())
+        self.ttft_seen.append(event.ttft_ms is not None)
+
+
+class _FaultyObserver:
+    def on_attempt_end(self, event: AttemptEndEvent) -> None:
+        raise RuntimeError("faulty observer")
+
+    def on_call_end(self, event: CallEndEvent) -> None:
+        raise RuntimeError("faulty observer")
+
+
+def _is_subset(expected: Any, actual: Any) -> bool:
+    if isinstance(expected, dict) and isinstance(actual, dict):
+        return all(k in actual and _is_subset(v, actual[k]) for k, v in expected.items())
+    return bool(expected == actual)
+
+
+def _check_observer(recorder: _Recorder, expected: dict[str, Any], secret: str | None) -> None:
+    obs = expected.get("observer")
+    if obs is None:
+        return
+    exp_attempts = obs.get("attempts", [])
+    assert len(recorder.attempts) == len(exp_attempts), (
+        f"observer: expected {len(exp_attempts)} attempt events, got {recorder.attempts}"
+    )
+    for i, (exp, got) in enumerate(zip(exp_attempts, recorder.attempts, strict=True)):
+        assert _is_subset(exp, got), f"observer: attempt[{i}] mismatch\ngot: {got}\nexp: {exp}"
+    assert len(recorder.calls) == 1, f"observer: expected one call event, got {recorder.calls}"
+    call = {**recorder.calls[0], "has_ttft": recorder.ttft_seen[0]}
+    for i, attempt in enumerate(recorder.attempts):
+        assert attempt["call_id"] == call["call_id"], f"observer: attempt[{i}] call_id differs"
+    exp_call = obs.get("call_end")
+    if exp_call is not None:
+        assert _is_subset(exp_call, call), (
+            f"observer: call_end mismatch\ngot: {call}\nexp: {exp_call}"
+        )
+    if secret is not None:
+        assert secret not in json.dumps([recorder.attempts, recorder.calls]), (
+            "observer: an event carries the credential"
+        )
+
+
 async def _execute_wire_scenario(
     http: httpx.AsyncClient,
     server_url: str,
@@ -657,6 +716,16 @@ async def _execute_wire_scenario(
         openrouter_title=co.get("openrouter_title"),
         openrouter_provider_preferences=co.get("openrouter_provider_preferences"),
     )
+
+    recorder = _Recorder()
+    observer: LlmObserver | None = None
+    if sc.get("faulty_observer") is True:
+        observer = _FaultyObserver()
+    elif "observer" in sc["expected"]:
+        observer = recorder
+    if observer is not None:
+        opts = dataclasses.replace(opts, observer=observer)
+    secret: str | None = (raw_cred or {}).get("key")
 
     provider = create_provider(profile, credential, opts)
 
@@ -725,6 +794,7 @@ async def _execute_wire_scenario(
             _verify_expected_error(list_err, exp["error"])
         else:
             raise AssertionError(f"unknown expected outcome {exp['outcome']!r}")
+        _check_observer(recorder, exp, secret)
 
         verify_resp = await http.post(f"{server_url}/__tck/session/{sid}/verify")
         verify = verify_resp.json()
@@ -736,6 +806,7 @@ async def _execute_wire_scenario(
     chunk_count = 0
     call_resp: LlmResponse | None = None
     call_err: LlmProviderError | None = None
+    abandoned = False
 
     try:
         async with provider:
@@ -747,6 +818,13 @@ async def _execute_wire_scenario(
             elif mode == "stream":
                 try:
                     stream = await provider.dispatch_stream(request, cancel=cancel)
+                    abandon_after: int | None = sc.get("abandon_after_chunks")
+                    if abandon_after is not None:
+                        for _ in range(abandon_after):
+                            await anext(stream)
+                        await cast("Any", stream).aclose()
+                        abandoned = True
+                        raise LlmProviderError.cancelled()
 
                     def _count_chunk(_chunk: StreamingChunk) -> None:
                         nonlocal chunk_count
@@ -761,7 +839,9 @@ async def _execute_wire_scenario(
         if cancel_task is not None and not cancel_task.done():
             cancel_task.cancel()
 
-    if exp["outcome"] == "ok":
+    if abandoned:
+        pass
+    elif exp["outcome"] == "ok":
         assert call_err is None, f"expected ok, got error: {call_err!r}"
         assert call_resp is not None
         exp_resp = LlmResponse.from_dict(exp["response"])
@@ -775,6 +855,8 @@ async def _execute_wire_scenario(
         _verify_expected_error(call_err, exp["error"])
     else:
         raise AssertionError(f"unknown expected outcome {exp['outcome']!r}")
+
+    _check_observer(recorder, exp, secret)
 
     verify_resp = await http.post(f"{server_url}/__tck/session/{sid}/verify")
     verify = verify_resp.json()

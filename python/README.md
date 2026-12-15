@@ -186,6 +186,10 @@ async with openai_compatible("http://127.0.0.1:11434") as local:
     print(resp.text)
 ```
 
+### Observing calls (`ClientOptions.observer`)
+
+Pass an object with `on_attempt_end(event)` and `on_call_end(event)` as `ClientOptions(observer=...)` (both synchronous). `on_attempt_end` fires after every HTTP attempt (status, safe headers, duration, the wait before a retried `429`); `on_call_end` fires once per `dispatch`, `dispatch_stream` and `list_models` call (outcome, attempts, time to first output chunk, error kind). An `Exception` inside a callback is contained and never changes the call; `asyncio.CancelledError` still propagates.
+
 ### Cassette recording and deterministic replay
 
 `RecordingProvider` and `ReplayProvider` key entries by RFC 8785 (JCS) SHA-256 request digests for deterministic offline tests across languages:

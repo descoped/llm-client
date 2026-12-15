@@ -1,0 +1,285 @@
+package llmclient
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// LlmObserver receives what only the client sees: every HTTP attempt and how each call ended
+// (spec §6.5). Both methods are synchronous, must not block, and cannot fail: a panic inside one is
+// recovered and never changes the call's result. Callbacks run on the goroutine performing the call, so
+// an observer shared by concurrent calls must be safe for concurrent use.
+type LlmObserver interface {
+	// OnAttemptEnd is called after every HTTP attempt.
+	OnAttemptEnd(AttemptEndEvent)
+	// OnCallEnd is called exactly once per call, after its last attempt event.
+	OnCallEnd(CallEndEvent)
+}
+
+// Operation names the provider call an event belongs to.
+type Operation string
+
+const (
+	OperationDispatch       Operation = "dispatch"
+	OperationDispatchStream Operation = "dispatch_stream"
+	OperationListModels     Operation = "list_models"
+)
+
+// RetrySource says whether a retry wait came from Retry-After or from the backoff curve.
+type RetrySource string
+
+const (
+	RetrySourceRetryAfter RetrySource = "retry_after"
+	RetrySourceBackoff    RetrySource = "backoff"
+)
+
+// RetryWait is the wait that follows a 429 that will be retried.
+type RetryWait struct {
+	DelayMs uint64      `json:"delay_ms"`
+	Source  RetrySource `json:"source"`
+}
+
+// AttemptEndEvent reports one finished HTTP attempt. A streaming attempt ends at the response head;
+// what happens in the body is reported by the call event.
+type AttemptEndEvent struct {
+	CallID    uint64    `json:"call_id"`
+	Operation Operation `json:"operation"`
+	Attempt   int       `json:"attempt"`
+	// HTTPStatus is nil when no response head arrived (transport error, timeout, cancellation).
+	HTTPStatus  *int              `json:"http_status,omitempty"`
+	DurationMs  uint64            `json:"duration_ms"`
+	SafeHeaders map[string]string `json:"safe_headers"`
+	Retry       *RetryWait        `json:"retry,omitempty"`
+}
+
+// CallOutcome is how a call ended.
+type CallOutcome string
+
+const (
+	CallOutcomeOK        CallOutcome = "ok"
+	CallOutcomeError     CallOutcome = "error"
+	CallOutcomeAbandoned CallOutcome = "abandoned" // a stream closed before it ended
+)
+
+// CallEndEvent reports how a call ended.
+type CallEndEvent struct {
+	CallID       uint64       `json:"call_id"`
+	Operation    Operation    `json:"operation"`
+	Provider     string       `json:"provider"`
+	ProviderKind ProviderKind `json:"provider_kind"`
+	// Model is empty for list_models.
+	Model      string      `json:"model,omitempty"`
+	Outcome    CallOutcome `json:"outcome"`
+	DurationMs uint64      `json:"duration_ms"`
+	// Attempts is the number of HTTP attempts made; 0 when the call was refused before any network call.
+	Attempts int `json:"attempts"`
+	// TTFTMs is streaming only: start of the call to the first output chunk.
+	TTFTMs       *uint64              `json:"ttft_ms,omitempty"`
+	ErrorKind    LlmProviderErrorKind `json:"error_kind,omitempty"`
+	TimeoutPhase UpstreamTimeoutPhase `json:"timeout_phase,omitempty"`
+}
+
+func contain(f func()) {
+	// A panicking observer must never change the call: swallow it.
+	defer func() { _ = recover() }()
+	f()
+}
+
+func millis(d time.Duration) uint64 {
+	if d < 0 {
+		return 0
+	}
+	return uint64(d / time.Millisecond)
+}
+
+// observedCall is one call in flight. It travels in the context so the shared retry loop can report
+// attempts without any signature change.
+type observedCall struct {
+	observer     LlmObserver
+	callID       uint64
+	operation    Operation
+	provider     string
+	providerKind ProviderKind
+	model        string
+	started      time.Time
+	attempts     atomic.Int64
+}
+
+type observedCallKey struct{}
+
+func callFromContext(ctx context.Context) *observedCall {
+	if ctx == nil {
+		return nil
+	}
+	call, _ := ctx.Value(observedCallKey{}).(*observedCall)
+	return call
+}
+
+// reportAttempt reports one finished HTTP attempt of the observed call in ctx; it does nothing outside
+// one. status is 0 when no response head arrived.
+func reportAttempt(ctx context.Context, status int, headers http.Header, sentAt time.Time, retry *RetryWait) {
+	call := callFromContext(ctx)
+	if call == nil {
+		return
+	}
+	event := AttemptEndEvent{
+		CallID:      call.callID,
+		Operation:   call.operation,
+		Attempt:     int(call.attempts.Add(1)),
+		DurationMs:  millis(time.Since(sentAt)),
+		SafeHeaders: map[string]string{},
+		Retry:       retry,
+	}
+	if status != 0 {
+		event.HTTPStatus = &status
+		event.SafeHeaders = CaptureSafeHeaders(headers)
+	}
+	contain(func() { call.observer.OnAttemptEnd(event) })
+}
+
+func (c *observedCall) finish(outcome CallOutcome, err error, ttft *time.Duration) {
+	event := CallEndEvent{
+		CallID:       c.callID,
+		Operation:    c.operation,
+		Provider:     c.provider,
+		ProviderKind: c.providerKind,
+		Model:        c.model,
+		Outcome:      outcome,
+		DurationMs:   millis(time.Since(c.started)),
+		Attempts:     int(c.attempts.Load()),
+	}
+	if ttft != nil {
+		ms := millis(*ttft)
+		event.TTFTMs = &ms
+	}
+	if err != nil {
+		var perr *LlmProviderError
+		if errors.As(err, &perr) {
+			event.ErrorKind = perr.Kind
+			if perr.Kind == ErrKindUpstreamTimeout {
+				event.TimeoutPhase = perr.Phase
+			}
+		} else {
+			event.ErrorKind = ErrKindInternal
+		}
+	}
+	contain(func() { c.observer.OnCallEnd(event) })
+}
+
+func (c *observedCall) finishResult(err error) {
+	if err != nil {
+		c.finish(CallOutcomeError, err, nil)
+		return
+	}
+	c.finish(CallOutcomeOK, nil, nil)
+}
+
+// streamWatch reports a stream's call exactly once: when it ends, fails, or is closed early.
+type streamWatch struct {
+	call        *observedCall
+	mu          sync.Mutex
+	finished    bool
+	firstOutput *time.Duration
+}
+
+func (w *streamWatch) chunk(chunk StreamingChunk) {
+	if !isOutputChunk(chunk) {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.firstOutput == nil && !w.finished {
+		elapsed := time.Since(w.call.started)
+		w.firstOutput = &elapsed
+	}
+}
+
+func (w *streamWatch) finish(outcome CallOutcome, err error) {
+	w.mu.Lock()
+	if w.finished {
+		w.mu.Unlock()
+		return
+	}
+	w.finished = true
+	ttft := w.firstOutput
+	w.mu.Unlock()
+	w.call.finish(outcome, err, ttft)
+}
+
+// isOutputChunk is true for the chunks a caller sees as output. The synthetic model_id chunk that every
+// stream starts with is not output.
+func isOutputChunk(chunk StreamingChunk) bool {
+	switch chunk.(type) {
+	case TextDeltaChunk, ThinkingDeltaChunk, ToolUseStartChunk, RedactedThinkingChunk:
+		return true
+	case ThinkingSignatureChunk, ThinkingEncryptedChunk, ToolUseDeltaChunk, ToolUseSignatureChunk,
+		ToolUseStopChunk, MessageDeltaChunk, ModelIDChunk, UpstreamRouteChunk:
+		return false
+	}
+	return false
+}
+
+// observedProvider reports its calls to an observer. CreateProvider installs it only when
+// ClientOptions.Observer is set, so an unobserved provider pays nothing.
+type observedProvider struct {
+	inner    LlmProvider
+	observer LlmObserver
+	nextCall atomic.Uint64
+}
+
+func observeProvider(inner LlmProvider, observer LlmObserver) LlmProvider {
+	return &observedProvider{inner: inner, observer: observer}
+}
+
+func (p *observedProvider) begin(ctx context.Context, op Operation, model string) (context.Context, *observedCall) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	call := &observedCall{
+		observer:     p.observer,
+		callID:       p.nextCall.Add(1),
+		operation:    op,
+		provider:     p.inner.Name(),
+		providerKind: p.inner.Kind(),
+		model:        model,
+		started:      time.Now(),
+	}
+	return context.WithValue(ctx, observedCallKey{}, call), call
+}
+
+func (p *observedProvider) Close() error                           { return p.inner.Close() }
+func (p *observedProvider) Name() string                           { return p.inner.Name() }
+func (p *observedProvider) Kind() ProviderKind                     { return p.inner.Kind() }
+func (p *observedProvider) AuthMode() ProviderAuthMode             { return p.inner.AuthMode() }
+func (p *observedProvider) Capabilities() CapabilitySet            { return p.inner.Capabilities() }
+func (p *observedProvider) MinOutputTokens() uint32                { return p.inner.MinOutputTokens() }
+func (p *observedProvider) CapabilitiesFor(m string) CapabilitySet { return p.inner.CapabilitiesFor(m) }
+
+func (p *observedProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
+	ctx, call := p.begin(ctx, OperationDispatch, req.Model)
+	resp, err := p.inner.Dispatch(ctx, req)
+	call.finishResult(err)
+	return resp, err
+}
+
+func (p *observedProvider) DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error) {
+	ctx, call := p.begin(ctx, OperationDispatchStream, req.Model)
+	stream, err := p.inner.DispatchStream(ctx, req)
+	if err != nil {
+		call.finish(CallOutcomeError, err, nil)
+		return stream, err
+	}
+	stream.watch = &streamWatch{call: call}
+	return stream, nil
+}
+
+func (p *observedProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
+	ctx, call := p.begin(ctx, OperationListModels, "")
+	models, err := p.inner.ListModels(ctx)
+	call.finishResult(err)
+	return models, err
+}

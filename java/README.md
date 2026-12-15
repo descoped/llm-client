@@ -183,6 +183,10 @@ try (LlmProvider provider = LlmProviders.gemini(System.getenv("GEMINI_API_KEY"))
 }
 ```
 
+### Observing calls (`ClientOptions.observer`)
+
+Implement `io.descoped.llm.client.observer.LlmObserver` (both methods default to no-ops) and pass it with `ClientOptions.builder().observer(...)`. `onAttemptEnd` fires after every HTTP attempt (status, safe headers, duration, the wait before a retried `429`); `onCallEnd` fires once per `dispatch`, `dispatchStream` and `listModels` call (outcome, attempts, time to first output chunk, error kind). A `Throwable` thrown by a callback is contained and never changes the call.
+
 ### 6. Deterministic Cassette Recording & Replay
 
 Record live unary responses into an RFC 8785 (JCS) SHA-256 keyed `LlmCassette` and replay them offline without network calls:

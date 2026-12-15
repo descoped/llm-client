@@ -177,6 +177,10 @@ const parsed = responseParseJson(response);
 console.log(parsed);
 ```
 
+## Observing Calls
+
+Pass `observer: { onAttemptEnd(event) {}, onCallEnd(event) {} }` in `ClientOptions`. `onAttemptEnd` fires after every HTTP attempt (status, safe headers, duration, the wait before a retried `429`); `onCallEnd` fires once per `dispatch`, `dispatchStream` and `listModels` call (outcome, attempts, time to first output chunk, error kind). A throw or a rejected promise inside a callback is swallowed and never changes the call.
+
 ## Cassette Recording & Deterministic Replay
 
 ```ts

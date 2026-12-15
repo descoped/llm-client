@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import assert_never
 
 from descoped_llm_client.adapters.anthropic import (
@@ -18,6 +19,7 @@ from descoped_llm_client.adapters.openai_responses import (
     OpenAiResponsesProvider,
 )
 from descoped_llm_client.credential import ProviderCredential
+from descoped_llm_client.observed import ObservedProvider
 from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import ClientOptions, LlmProvider
 from descoped_llm_client.types import ProviderKind
@@ -28,7 +30,21 @@ def create_provider(
     credential: ProviderCredential | None = None,
     options: ClientOptions | None = None,
 ) -> LlmProvider:
-    """Construct the concrete LlmProvider for any validated ProviderProfile and credential."""
+    """Construct the concrete LlmProvider for any validated ProviderProfile and credential.
+
+    With ``options.observer`` set, the provider reports every call to it (spec §6.5).
+    """
+    if options is None or options.observer is None:
+        return _build_provider(profile, credential, options)
+    provider = _build_provider(profile, credential, replace(options, observer=None))
+    return ObservedProvider(provider, options.observer)
+
+
+def _build_provider(
+    profile: ProviderProfile,
+    credential: ProviderCredential | None,
+    options: ClientOptions | None,
+) -> LlmProvider:
     kind = profile.kind
     match kind:
         case ProviderKind.OPENAI:

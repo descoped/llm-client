@@ -2,7 +2,8 @@ import { ProviderCredential } from "../credential.js";
 import { LlmClientError, ProfileValidationError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
 import { ProviderProfile, type ProviderProfileParams } from "../profile.js";
-import type { ClientOptions, LlmProvider } from "../provider.js";
+import { observed } from "../observer.js";
+import { type ClientOptions, type LlmProvider, resolveClientOptions } from "../provider.js";
 import { AnthropicProvider } from "./anthropic.js";
 import { GeminiProvider } from "./gemini.js";
 import { OpenAiChatProvider } from "./openai_chat.js";
@@ -25,6 +26,17 @@ export type DirectFactoryOptions = ClientOptions & { readonly base_url?: string 
  * `ProviderCredential`, failing closed on incompatible credential kinds.
  */
 export function createProvider(
+  profile: ProviderProfile,
+  credential?: ProviderCredential | null,
+  options: ClientOptions = {},
+): LlmProvider {
+  const observer = resolveClientOptions(options).observer;
+  const { observer: _wrapperOnly, ...adapterOptions } = options;
+  const provider = buildProvider(profile, credential, adapterOptions);
+  return observer === undefined ? provider : observed(provider, observer);
+}
+
+function buildProvider(
   profile: ProviderProfile,
   credential?: ProviderCredential | null,
   options: ClientOptions = {},

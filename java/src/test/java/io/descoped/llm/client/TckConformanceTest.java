@@ -16,12 +16,16 @@ import io.descoped.llm.client.error.ProfileException;
 import io.descoped.llm.client.error.SseParseException;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
+import io.descoped.llm.client.observer.AttemptEndEvent;
+import io.descoped.llm.client.observer.CallEndEvent;
+import io.descoped.llm.client.observer.LlmObserver;
 import io.descoped.llm.client.routing.CatalogReconciliation;
 import io.descoped.llm.client.routing.ModelRouter;
 import io.descoped.llm.client.routing.ResolvedModelRoute;
 import io.descoped.llm.client.schema.DialectViolation;
 import io.descoped.llm.client.schema.SchemaValidator;
 import io.descoped.llm.client.schema.ToolCoercion;
+import io.descoped.llm.client.streaming.ChunkStream;
 import io.descoped.llm.client.streaming.SseEvent;
 import io.descoped.llm.client.streaming.SseParser;
 import io.descoped.llm.client.streaming.StreamAggregator;
@@ -46,6 +50,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
@@ -950,6 +955,16 @@ final class TckConformanceTest {
         JsonValue.JsonObject exp = sc.getObject("expected").orElseThrow();
         String outcome = exp.getString("outcome").orElseThrow();
 
+        Optional<JsonValue.JsonObject> expObserver = exp.getObject("observer");
+        RecordingObserver recorder = expObserver.isPresent() ? new RecordingObserver() : null;
+        if (sc.getBoolean("faulty_observer").orElse(false)) {
+            optsBuilder.observer(new FaultyObserver());
+        } else if (recorder != null) {
+            optsBuilder.observer(recorder);
+        }
+        String secret = sc.getObject("credential").flatMap(c -> c.getString("key")).orElse(null);
+        Long abandonAfterChunks = sc.getLong("abandon_after_chunks").orElse(null);
+
         if ("list_models".equals(mode)) {
             List<ModelInfo> actualModels = null;
             LlmProviderError actualErr = null;
@@ -1049,6 +1064,7 @@ final class TckConformanceTest {
                 throw new IllegalStateException("Unknown expected outcome: " + outcome);
             }
 
+            verifyObserver(recorder, expObserver, secret);
             verifyServerSession(controlHttp, serverUrl, sid);
             return;
         }
@@ -1063,6 +1079,14 @@ final class TckConformanceTest {
                         LlmProviders.create(profile, credential, optsBuilder.build())) {
             if ("unary".equals(mode)) {
                 actualResp = provider.dispatch(request, cancel);
+            } else if ("stream".equals(mode) && abandonAfterChunks != null) {
+                try (ChunkStream stream = provider.dispatchStream(request, cancel)) {
+                    for (long i = 0; i < abandonAfterChunks; i++) {
+                        if (stream.next().isEmpty()) {
+                            throw new AssertionError("stream ended before the abandon point");
+                        }
+                    }
+                }
             } else if ("stream".equals(mode)) {
                 actualResp =
                         provider.dispatchStream(request, cancel)
@@ -1082,16 +1106,19 @@ final class TckConformanceTest {
             if (actualErr != null) {
                 throw new AssertionError("expected ok, got error: " + actualErr);
             }
-            LlmResponse expResp = LlmResponse.fromJson(exp.get("response"));
-            if (!expResp.equals(actualResp)) {
-                throw new AssertionError(
-                        "response mismatch\ngot: "
-                                + JsonCodec.stringifyPretty(actualResp.toJson())
-                                + "\nexp: "
-                                + JsonCodec.stringifyPretty(expResp.toJson()));
+            if (abandonAfterChunks == null) {
+                LlmResponse expResp = LlmResponse.fromJson(exp.get("response"));
+                if (!expResp.equals(actualResp)) {
+                    throw new AssertionError(
+                            "response mismatch\ngot: "
+                                    + JsonCodec.stringifyPretty(actualResp.toJson())
+                                    + "\nexp: "
+                                    + JsonCodec.stringifyPretty(expResp.toJson()));
+                }
             }
             Optional<Long> minC = exp.getLong("min_chunks");
-            if (minC.isPresent() && chunkCount.get() < minC.get()) {
+            if (abandonAfterChunks == null
+                    && minC.isPresent() && chunkCount.get() < minC.get()) {
                 throw new AssertionError(
                         "expected at least " + minC.get() + " stream chunks, got " + chunkCount.get());
             }
@@ -1104,7 +1131,102 @@ final class TckConformanceTest {
             throw new IllegalStateException("Unknown expected outcome: " + outcome);
         }
 
+        verifyObserver(recorder, expObserver, secret);
         verifyServerSession(controlHttp, serverUrl, sid);
+    }
+
+    /** Records every observer event as its JSON projection. */
+    private static final class RecordingObserver implements LlmObserver {
+        final List<JsonValue.JsonObject> attempts = new CopyOnWriteArrayList<>();
+        final List<JsonValue.JsonObject> calls = new CopyOnWriteArrayList<>();
+
+        @Override
+        public void onAttemptEnd(AttemptEndEvent event) {
+            attempts.add(event.toJson());
+        }
+
+        @Override
+        public void onCallEnd(CallEndEvent event) {
+            calls.add(event.toJson());
+        }
+    }
+
+    /** An observer that throws from every callback (spec section 6.5 containment). */
+    private static final class FaultyObserver implements LlmObserver {
+        @Override
+        public void onAttemptEnd(AttemptEndEvent event) {
+            throw new IllegalStateException("faulty observer: attempt");
+        }
+
+        @Override
+        public void onCallEnd(CallEndEvent event) {
+            throw new IllegalStateException("faulty observer: call");
+        }
+    }
+
+    private static void verifyObserver(
+            RecordingObserver recorder, Optional<JsonValue.JsonObject> expected, String secret) {
+        if (recorder == null) {
+            return;
+        }
+        JsonValue.JsonObject exp = expected.orElseThrow();
+        JsonValue.JsonArray expAttempts = exp.getArray("attempts").orElseThrow();
+        if (recorder.attempts.size() != expAttempts.size()) {
+            throw new AssertionError(
+                    "observer attempts: got "
+                            + recorder.attempts.size()
+                            + ", exp "
+                            + expAttempts.size()
+                            + " "
+                            + recorder.attempts);
+        }
+        for (int i = 0; i < expAttempts.size(); i++) {
+            JsonValue.JsonObject want = expAttempts.get(i).asObject().orElseThrow();
+            if (!isSubset(want, recorder.attempts.get(i))) {
+                throw new AssertionError(
+                        "observer attempts[" + i + "]: got " + recorder.attempts.get(i)
+                                + ", exp " + want);
+            }
+        }
+        if (recorder.calls.size() != 1) {
+            throw new AssertionError("expected exactly one call event, got " + recorder.calls);
+        }
+        JsonValue.JsonObject call = recorder.calls.getFirst();
+        for (int i = 0; i < recorder.attempts.size(); i++) {
+            if (!call.fields().get("call_id").equals(recorder.attempts.get(i).fields().get("call_id"))) {
+                throw new AssertionError(
+                        "observer attempts[" + i + "].call_id differs from call_end.call_id: "
+                                + recorder.attempts.get(i) + " vs " + call);
+            }
+        }
+        JsonValue.JsonObject.Builder withTtft = JsonValue.objectBuilder();
+        call.fields().forEach(withTtft::put);
+        withTtft.put("has_ttft", call.containsKey("ttft_ms"));
+        JsonValue.JsonObject want = exp.getObject("call_end").orElseThrow();
+        if (!isSubset(want, withTtft.build())) {
+            throw new AssertionError("observer call_end: got " + call + ", exp " + want);
+        }
+        if (secret != null) {
+            String all = recorder.attempts + " " + recorder.calls;
+            if (all.contains(secret)) {
+                throw new AssertionError("observer events carry the credential");
+            }
+        }
+    }
+
+    /** Objects: every expected key is present in {@code actual} and a subset; else equality. */
+    private static boolean isSubset(JsonValue expected, JsonValue actual) {
+        if (expected instanceof JsonValue.JsonObject eo
+                && actual instanceof JsonValue.JsonObject ao) {
+            for (Map.Entry<String, JsonValue> e : eo.fields().entrySet()) {
+                if (!ao.containsKey(e.getKey())
+                        || !isSubset(e.getValue(), ao.get(e.getKey()))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return expected.equals(actual);
     }
 
     private static void verifyExpectedError(

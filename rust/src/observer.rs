@@ -1,0 +1,360 @@
+//! The observer (`spec/v0.1.md` §6.5): one optional hook for what only the client sees, every HTTP
+//! attempt and how each call ended. Events carry closed, secret-free data and nothing else.
+
+use crate::credential::ProviderAuthMode;
+use crate::egress::capture_safe_headers;
+use crate::error::LlmProviderError;
+use crate::profile::ProviderKind;
+use crate::provider::{ChunkStream, LlmProvider};
+use crate::types::{LlmRequest, LlmResponse, ModelInfo, ProviderCapability, StreamingChunk};
+use futures_core::Stream;
+use reqwest::header::HeaderMap;
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::task::{Context, Poll};
+use std::time::{Duration, Instant};
+use tokio_util::sync::CancellationToken;
+
+/// Receives attempt and call events. Both methods are synchronous, must not block, and cannot fail:
+/// a panic inside one is contained and never changes the call's result.
+pub trait LlmObserver: Send + Sync + std::fmt::Debug {
+    /// After every HTTP attempt.
+    fn on_attempt_end(&self, _event: &AttemptEndEvent) {}
+    /// Exactly once per call, after its last attempt event.
+    fn on_call_end(&self, _event: &CallEndEvent) {}
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Operation {
+    Dispatch,
+    DispatchStream,
+    ListModels,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RetrySource {
+    RetryAfter,
+    Backoff,
+}
+
+/// The wait that follows a `429` that will be retried.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct RetryWait {
+    pub delay_ms: u64,
+    pub source: RetrySource,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AttemptEndEvent {
+    pub call_id: u64,
+    pub operation: Operation,
+    pub attempt: u32,
+    /// Absent when no response head arrived (transport error, timeout, cancellation).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub http_status: Option<u16>,
+    pub duration_ms: u64,
+    pub safe_headers: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry: Option<RetryWait>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CallOutcome {
+    Ok,
+    Error,
+    /// A stream closed or dropped before it ended.
+    Abandoned,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CallEndEvent {
+    pub call_id: u64,
+    pub operation: Operation,
+    /// The profile `id`.
+    pub provider: String,
+    pub provider_kind: ProviderKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    pub outcome: CallOutcome,
+    pub duration_ms: u64,
+    /// HTTP attempts made; 0 when the call was refused before any network call.
+    pub attempts: u32,
+    /// Streaming only: start of the call to the first output chunk.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ttft_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_kind: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeout_phase: Option<&'static str>,
+}
+
+struct CallState {
+    observer: Arc<dyn LlmObserver>,
+    call_id: u64,
+    operation: Operation,
+    attempts: AtomicU32,
+}
+
+tokio::task_local! {
+    static CALL: Arc<CallState>;
+}
+
+fn contain(f: impl FnOnce()) {
+    // A panicking observer must never change the call: swallow it.
+    let _ = catch_unwind(AssertUnwindSafe(f));
+}
+
+fn millis(d: Duration) -> u64 {
+    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// Reports one finished HTTP attempt of the call in scope; a no-op outside an observed call.
+pub(crate) fn attempt_end(
+    status: Option<u16>,
+    headers: Option<&HeaderMap>,
+    sent_at: Instant,
+    retry: Option<RetryWait>,
+) {
+    let _ = CALL.try_with(|call| {
+        let attempt = call.attempts.fetch_add(1, Ordering::Relaxed) + 1;
+        let event = AttemptEndEvent {
+            call_id: call.call_id,
+            operation: call.operation,
+            attempt,
+            http_status: status,
+            duration_ms: millis(sent_at.elapsed()),
+            safe_headers: headers.map(capture_safe_headers).unwrap_or_default(),
+            retry,
+        };
+        contain(|| call.observer.on_attempt_end(&event));
+    });
+}
+
+/// Wraps a provider so that its calls report to `observer`. Installed by `create_provider` only when
+/// `ClientOptions.observer` is set, so an unobserved provider pays nothing.
+pub(crate) fn observed(
+    inner: Arc<dyn LlmProvider>,
+    observer: Arc<dyn LlmObserver>,
+) -> Arc<dyn LlmProvider> {
+    Arc::new(ObservedProvider {
+        inner,
+        observer,
+        next_call_id: AtomicU64::new(1),
+    })
+}
+
+struct ObservedProvider {
+    inner: Arc<dyn LlmProvider>,
+    observer: Arc<dyn LlmObserver>,
+    next_call_id: AtomicU64,
+}
+
+/// One call in flight: its state, its clock, and what is needed to report how it ended.
+struct Call {
+    state: Arc<CallState>,
+    provider: String,
+    provider_kind: ProviderKind,
+    model: Option<String>,
+    started: Instant,
+}
+
+impl Call {
+    fn finish(
+        &self,
+        outcome: CallOutcome,
+        error: Option<&LlmProviderError>,
+        ttft: Option<Duration>,
+    ) {
+        let event = CallEndEvent {
+            call_id: self.state.call_id,
+            operation: self.state.operation,
+            provider: self.provider.clone(),
+            provider_kind: self.provider_kind,
+            model: self.model.clone(),
+            outcome,
+            duration_ms: millis(self.started.elapsed()),
+            attempts: self.state.attempts.load(Ordering::Relaxed),
+            ttft_ms: ttft.map(millis),
+            error_kind: error.map(LlmProviderError::kind_str),
+            timeout_phase: match error {
+                Some(LlmProviderError::UpstreamTimeout { phase }) => Some(phase.as_str()),
+                _ => None,
+            },
+        };
+        contain(|| self.state.observer.on_call_end(&event));
+    }
+
+    fn finish_result<T>(&self, result: &Result<T, LlmProviderError>) {
+        match result {
+            Ok(_) => self.finish(CallOutcome::Ok, None, None),
+            Err(e) => self.finish(CallOutcome::Error, Some(e), None),
+        }
+    }
+}
+
+impl ObservedProvider {
+    fn begin(&self, operation: Operation, model: Option<String>) -> Call {
+        let state = Arc::new(CallState {
+            observer: Arc::clone(&self.observer),
+            call_id: self.next_call_id.fetch_add(1, Ordering::Relaxed),
+            operation,
+            attempts: AtomicU32::new(0),
+        });
+        Call {
+            state,
+            provider: self.inner.name().to_owned(),
+            provider_kind: self.inner.kind(),
+            model,
+            started: Instant::now(),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl LlmProvider for ObservedProvider {
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+
+    fn kind(&self) -> ProviderKind {
+        self.inner.kind()
+    }
+
+    fn auth_mode(&self) -> ProviderAuthMode {
+        self.inner.auth_mode()
+    }
+
+    fn capabilities(&self) -> BTreeSet<ProviderCapability> {
+        self.inner.capabilities()
+    }
+
+    fn capabilities_for(&self, model: &str) -> BTreeSet<ProviderCapability> {
+        self.inner.capabilities_for(model)
+    }
+
+    fn min_output_tokens(&self) -> u32 {
+        self.inner.min_output_tokens()
+    }
+
+    async fn dispatch(
+        &self,
+        request: LlmRequest,
+        cancel: &CancellationToken,
+    ) -> Result<LlmResponse, LlmProviderError> {
+        let call = self.begin(Operation::Dispatch, Some(request.model.clone()));
+        let result = CALL
+            .scope(
+                Arc::clone(&call.state),
+                self.inner.dispatch(request, cancel),
+            )
+            .await;
+        call.finish_result(&result);
+        result
+    }
+
+    async fn dispatch_stream(
+        &self,
+        request: LlmRequest,
+        cancel: &CancellationToken,
+    ) -> Result<ChunkStream, LlmProviderError> {
+        let call = self.begin(Operation::DispatchStream, Some(request.model.clone()));
+        let result = CALL
+            .scope(
+                Arc::clone(&call.state),
+                self.inner.dispatch_stream(request, cancel),
+            )
+            .await;
+        match result {
+            Ok(inner) => Ok(Box::pin(ObservedStream {
+                inner,
+                call,
+                first_output: None,
+                finished: false,
+            })),
+            Err(e) => {
+                call.finish(CallOutcome::Error, Some(&e), None);
+                Err(e)
+            }
+        }
+    }
+
+    async fn list_models(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<ModelInfo>, LlmProviderError> {
+        let call = self.begin(Operation::ListModels, None);
+        let result = CALL
+            .scope(Arc::clone(&call.state), self.inner.list_models(cancel))
+            .await;
+        call.finish_result(&result);
+        result
+    }
+}
+
+/// Passes chunks through, notes the first output chunk, and reports the call exactly once: when the
+/// stream ends, fails, or is dropped early.
+struct ObservedStream {
+    inner: ChunkStream,
+    call: Call,
+    first_output: Option<Duration>,
+    finished: bool,
+}
+
+fn is_output(chunk: &StreamingChunk) -> bool {
+    match chunk {
+        StreamingChunk::TextDelta { .. }
+        | StreamingChunk::ThinkingDelta { .. }
+        | StreamingChunk::ToolUseStart { .. }
+        | StreamingChunk::RedactedThinking { .. } => true,
+        StreamingChunk::ThinkingSignature { .. }
+        | StreamingChunk::ThinkingEncrypted { .. }
+        | StreamingChunk::ToolUseDelta { .. }
+        | StreamingChunk::ToolUseSignature { .. }
+        | StreamingChunk::ToolUseStop
+        | StreamingChunk::MessageDelta { .. }
+        | StreamingChunk::ModelId { .. }
+        | StreamingChunk::UpstreamRoute { .. } => false,
+    }
+}
+
+impl Stream for ObservedStream {
+    type Item = Result<StreamingChunk, LlmProviderError>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let polled = self.inner.as_mut().poll_next(cx);
+        match &polled {
+            Poll::Ready(Some(Ok(chunk))) => {
+                if self.first_output.is_none() && is_output(chunk) {
+                    self.first_output = Some(self.call.started.elapsed());
+                }
+            }
+            Poll::Ready(Some(Err(e))) if !self.finished => {
+                self.finished = true;
+                self.call
+                    .finish(CallOutcome::Error, Some(e), self.first_output);
+            }
+            Poll::Ready(None) if !self.finished => {
+                self.finished = true;
+                self.call.finish(CallOutcome::Ok, None, self.first_output);
+            }
+            _ => {}
+        }
+        polled
+    }
+}
+
+impl Drop for ObservedStream {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.call
+                .finish(CallOutcome::Abandoned, None, self.first_output);
+        }
+    }
+}

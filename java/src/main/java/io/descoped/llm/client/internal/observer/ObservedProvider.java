@@ -1,0 +1,121 @@
+package io.descoped.llm.client.internal.observer;
+
+import io.descoped.llm.client.CancellationToken;
+import io.descoped.llm.client.LlmProvider;
+import io.descoped.llm.client.LlmRequest;
+import io.descoped.llm.client.LlmResponse;
+import io.descoped.llm.client.ModelInfo;
+import io.descoped.llm.client.ProviderAuthMode;
+import io.descoped.llm.client.ProviderCapability;
+import io.descoped.llm.client.ProviderKind;
+import io.descoped.llm.client.observer.LlmObserver;
+import io.descoped.llm.client.observer.Operation;
+import io.descoped.llm.client.streaming.ChunkStream;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
+
+/**
+ * Decorates a provider built with {@code ClientOptions.observer} so every {@code dispatch},
+ * {@code dispatchStream} and {@code listModels} call reports to the observer
+ * ({@code spec/v0.1.md} §6.5). Everything else delegates. A provider built without an observer is
+ * never wrapped.
+ */
+public final class ObservedProvider implements LlmProvider {
+    private final LlmProvider inner;
+    private final LlmObserver observer;
+    private final String id;
+    private final ProviderKind providerKind;
+    private final AtomicLong nextCallId = new AtomicLong(1L);
+
+    /**
+     * Wraps {@code inner}.
+     *
+     * @param inner the concrete provider
+     * @param observer the observer to report to
+     * @param id the profile id
+     * @param providerKind the profile kind
+     */
+    public ObservedProvider(
+            LlmProvider inner, LlmObserver observer, String id, ProviderKind providerKind) {
+        this.inner = Objects.requireNonNull(inner, "inner");
+        this.observer = Objects.requireNonNull(observer, "observer");
+        this.id = Objects.requireNonNull(id, "id");
+        this.providerKind = Objects.requireNonNull(providerKind, "providerKind");
+    }
+
+    @Override
+    public String name() {
+        return inner.name();
+    }
+
+    @Override
+    public ProviderKind kind() {
+        return inner.kind();
+    }
+
+    @Override
+    public ProviderAuthMode authMode() {
+        return inner.authMode();
+    }
+
+    @Override
+    public Set<ProviderCapability> capabilities() {
+        return inner.capabilities();
+    }
+
+    @Override
+    public Set<ProviderCapability> capabilitiesFor(String model) {
+        return inner.capabilitiesFor(model);
+    }
+
+    @Override
+    public int minOutputTokens() {
+        return inner.minOutputTokens();
+    }
+
+    @Override
+    public LlmResponse dispatch(LlmRequest request, CancellationToken cancel) {
+        CallObservation call = begin(Operation.DISPATCH, request.model());
+        LlmResponse response = run(call, () -> inner.dispatch(request, cancel));
+        call.endOk();
+        return response;
+    }
+
+    @Override
+    public ChunkStream dispatchStream(LlmRequest request, CancellationToken cancel) {
+        CallObservation call = begin(Operation.DISPATCH_STREAM, request.model());
+        ChunkStream stream = run(call, () -> inner.dispatchStream(request, cancel));
+        return new ObservedChunkStream(stream, call);
+    }
+
+    @Override
+    public List<ModelInfo> listModels(CancellationToken cancel) {
+        CallObservation call = begin(Operation.LIST_MODELS, null);
+        List<ModelInfo> models = run(call, () -> inner.listModels(cancel));
+        call.endOk();
+        return models;
+    }
+
+    @Override
+    public void close() {
+        inner.close();
+    }
+
+    private CallObservation begin(Operation operation, String model) {
+        return new CallObservation(
+                observer, nextCallId.getAndIncrement(), operation, id, providerKind, model);
+    }
+
+    /** Runs {@code body} with the call bound for the egress; a failure ends the call as error. */
+    private static <T> T run(CallObservation call, Supplier<T> body) {
+        try {
+            return ScopedValue.where(CallObservation.CURRENT, call).call(body::get);
+        } catch (RuntimeException | Error ex) {
+            call.endError(ex);
+            throw ex;
+        }
+    }
+}

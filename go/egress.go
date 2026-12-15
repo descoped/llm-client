@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"maps"
 	"math"
 	"net"
@@ -189,20 +188,6 @@ func newHTTPEgress(options ClientOptions) *httpEgress {
 	}
 }
 
-func (e *httpEgress) logSafeErrorHeaders(ctx context.Context, status int, headers http.Header) {
-	if e == nil || e.options.Logger == nil {
-		return
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if !e.options.Logger.Enabled(ctx, slog.LevelDebug) {
-		return
-	}
-	safe := CaptureSafeHeaders(headers)
-	e.options.Logger.DebugContext(ctx, "upstream provider returned error status", "status", status, "headers", safe)
-}
-
 func (e *httpEgress) Options() ClientOptions {
 	return e.options
 }
@@ -251,7 +236,6 @@ func (e *httpEgress) sendUnaryWithRetry(
 
 	reader := io.LimitReader(resp.Body, MaxResponseBodyBytes+1)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		e.logSafeErrorHeaders(ctx, resp.StatusCode, resp.Header)
 		reader = io.LimitReader(resp.Body, MaxErrorBodyBytes)
 	}
 	body, readErr := io.ReadAll(reader)
@@ -341,6 +325,7 @@ func (e *httpEgress) retry429(
 			cancelReq()
 		})
 
+		sentAt := time.Now()
 		resp, doErr := e.client.Do(req)
 		stoppedBeforeFire := timer.Stop()
 
@@ -349,10 +334,12 @@ func (e *httpEgress) retry429(
 				_ = resp.Body.Close()
 			}
 			cancelReq()
+			reportAttempt(ctx, 0, nil, sentAt, nil)
 			return nil, nil, NewCancelledError()
 		}
 		if doErr != nil {
 			cancelReq()
+			reportAttempt(ctx, 0, nil, sentAt, nil)
 			if !stoppedBeforeFire || timedOut.Load() || isTimeoutError(doErr) {
 				return nil, nil, NewUpstreamTimeoutError(timeoutPhase)
 			}
@@ -361,25 +348,25 @@ func (e *httpEgress) retry429(
 		if !stoppedBeforeFire {
 			_ = resp.Body.Close()
 			cancelReq()
+			reportAttempt(ctx, 0, nil, sentAt, nil)
 			return nil, nil, NewUpstreamTimeoutError(timeoutPhase)
 		}
 
 		if resp.StatusCode != http.StatusTooManyRequests || attempt >= e.options.MaxRateLimitRetries {
+			reportAttempt(ctx, resp.StatusCode, resp.Header, sentAt, nil)
 			return resp, cancelReq, nil
 		}
 
 		// Compute retry delay before closing this 429 response.
-		var delay time.Duration
+		delay := ExponentialBackoff(attempt, e.options.RetryBackoffBase, e.options.RetryBackoffCeiling)
+		source := RetrySourceBackoff
 		if ra := resp.Header.Get("Retry-After"); ra != "" {
 			if parsed, ok := ParseRetryAfter(ra, time.Now(), e.options.MaxRetryAfter); ok {
 				delay = parsed
-			} else {
-				delay = ExponentialBackoff(attempt, e.options.RetryBackoffBase, e.options.RetryBackoffCeiling)
+				source = RetrySourceRetryAfter
 			}
-		} else {
-			delay = ExponentialBackoff(attempt, e.options.RetryBackoffBase, e.options.RetryBackoffCeiling)
 		}
-		e.logSafeErrorHeaders(ctx, resp.StatusCode, resp.Header)
+		reportAttempt(ctx, resp.StatusCode, resp.Header, sentAt, &RetryWait{DelayMs: millis(delay), Source: source})
 		_ = resp.Body.Close()
 		cancelReq()
 		attempt++
@@ -432,7 +419,6 @@ func (e *httpEgress) readErrorBody(
 	if ctx.Err() != nil {
 		return nil, NewCancelledError()
 	}
-	e.logSafeErrorHeaders(ctx, resp.StatusCode, resp.Header)
 	var timedOut atomic.Bool
 	timer := time.AfterFunc(e.options.AwaitingResponse, func() {
 		timedOut.Store(true)
