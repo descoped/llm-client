@@ -237,6 +237,103 @@
         "outcome": "error",
         "error": { "kind": "transient", "status": 529 }
       }
+    },
+    {
+      "id": "wire/anthropic/reasoning-effort-not-sent",
+      "description": "request.reasoning is a hint the Anthropic dialect ignores: the request succeeds and the body carries no reasoning or thinking key",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic",
+        "credential_ref": "anth-key"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-sonnet-4-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Think hard"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 256,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "reasoning": "high"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-tck",
+              "anthropic-version": "2023-06-01"
+            },
+            "body_absent_keys": [
+              "reasoning",
+              "reasoning_effort",
+              "thinking",
+              "tools",
+              "stream"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_02",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-5-202610",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Done."
+                }
+              ],
+              "stop_reason": "end_turn",
+              "usage": {
+                "input_tokens": 4,
+                "output_tokens": 2
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Done."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 4,
+            "output_tokens": 2,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-sonnet-4-5-202610"
+        }
+      }
     }
   ]
 }
