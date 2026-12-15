@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -17,7 +18,8 @@ import tools.jackson.databind.node.ObjectNode;
  * Never exported from module {@code io.descoped.llm.client}.
  */
 public final class JacksonBridge {
-    private static final JsonMapper MAPPER = JsonMapper.builder().build();
+    private static final JsonMapper MAPPER =
+            JsonMapper.builder().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
 
     private JacksonBridge() {}
 
@@ -31,7 +33,7 @@ public final class JacksonBridge {
     public static JsonValue parse(String json) {
         try {
             JsonNode node = MAPPER.readTree(json);
-            if (node == null) {
+            if (node == null || node.isMissingNode()) {
                 throw new IllegalArgumentException("Empty JSON input");
             }
             return fromNode(node);
@@ -50,7 +52,7 @@ public final class JacksonBridge {
     public static JsonValue parse(byte[] bytes) {
         try {
             JsonNode node = MAPPER.readTree(bytes);
-            if (node == null) {
+            if (node == null || node.isMissingNode()) {
                 throw new IllegalArgumentException("Empty JSON input");
             }
             return fromNode(node);

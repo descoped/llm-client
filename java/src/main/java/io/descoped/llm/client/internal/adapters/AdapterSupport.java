@@ -1,13 +1,16 @@
 package io.descoped.llm.client.internal.adapters;
 
 import io.descoped.llm.client.ContentBlock;
+import io.descoped.llm.client.LlmProvider;
 import io.descoped.llm.client.Message;
+import io.descoped.llm.client.ModelInfo;
 import io.descoped.llm.client.Role;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
 import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -163,5 +166,72 @@ public final class AdapterSupport {
 
         String formatted = (code != null && !code.isEmpty()) ? code + ": " + message : message;
         return new OpenAiErrorParse(null, formatted);
+    }
+
+    /**
+     * Parses an OpenAI-family {@code { data: [{ id, ... }] }} models list response
+     * ({@code spec/v0.1.md} §7.1).
+     *
+     * @param provider provider supplying {@link LlmProvider#capabilitiesFor(String)}
+     * @param rawBody raw JSON response bytes
+     * @param includeOpenRouterFields whether to project OpenRouter {@code name} and
+     *     {@code context_length} fields
+     * @return immutable list of discovered models preserving wire order
+     */
+    public static List<ModelInfo> parseOpenAiModelsList(
+            LlmProvider provider, byte[] rawBody, boolean includeOpenRouterFields) {
+        JsonValue parsed;
+        try {
+            parsed = JsonCodec.parse(rawBody);
+        } catch (IllegalArgumentException ex) {
+            throw new LlmProviderError.Parse("invalid models list JSON: " + ex.getMessage())
+                    .toException();
+        }
+        JsonValue.JsonObject root =
+                parsed.asObject()
+                        .orElseThrow(
+                                () ->
+                                        new LlmProviderError.Parse(
+                                                        "models list response must be a JSON object")
+                                                .toException());
+        JsonValue.JsonArray data =
+                root.getArray("data")
+                        .orElseThrow(
+                                () ->
+                                        new LlmProviderError.Parse(
+                                                        "models list response missing 'data' array")
+                                                .toException());
+        List<ModelInfo> models = new ArrayList<>(data.size());
+        for (JsonValue item : data.elements()) {
+            JsonValue.JsonObject obj =
+                    item.asObject()
+                            .orElseThrow(
+                                    () ->
+                                            new LlmProviderError.Parse(
+                                                            "models list entry must be an object")
+                                                    .toException());
+            String id =
+                    obj.getString("id")
+                            .filter(s -> !s.isEmpty())
+                            .orElseThrow(
+                                    () ->
+                                            new LlmProviderError.Parse(
+                                                            "models list entry missing non-empty 'id'")
+                                                    .toException());
+            String displayName = null;
+            Long contextWindow = null;
+            if (includeOpenRouterFields) {
+                displayName = obj.getString("name").filter(s -> !s.isEmpty()).orElse(null);
+                contextWindow = obj.getLong("context_length").filter(v -> v >= 0L).orElse(null);
+            }
+            models.add(
+                    new ModelInfo(
+                            id,
+                            displayName,
+                            contextWindow,
+                            null,
+                            provider.capabilitiesFor(id)));
+        }
+        return List.copyOf(models);
     }
 }

@@ -11,111 +11,133 @@ Zero-dependency Go 1.26+ client implementing the `llm-client` v0.1 specification
 ### Unary completion
 
 ```go
-package main
-
-import (
-	"context"
-	"fmt"
-	"log"
-	"os"
-
-	llmclient "github.com/descoped/llm-client/go"
-)
-
-func main() {
-	credRef := "openai-key"
-	profile, err := llmclient.NewProviderProfile(llmclient.ProviderProfileParams{
-		ID:            "openai-prod",
-		Kind:          llmclient.ProviderKindOpenAI,
-		CredentialRef: &credRef,
-	})
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	cred, err := llmclient.NewAPIKeyCredential(os.Getenv("OPENAI_API_KEY"))
-	if err != nil {
-		log.Fatal(err)
-	}
-	defer cred.Close()
-
-	prov, err := llmclient.CreateProvider(profile, cred, llmclient.DefaultClientOptions())
-	if err != nil {
-		log.Fatal(err)
-	}
-	defer prov.Close()
-
-	resp, err := prov.Dispatch(context.Background(), llmclient.LlmRequest{
-		Model: "gpt-5.4",
-		Messages: []llmclient.Message{
-			llmclient.SystemMessage("Answer concisely."),
-			llmclient.UserMessage("What is the capital of Norway?"),
-		},
-		MaxTokens: 64,
-	})
-	if err != nil {
-		log.Fatal(err)
-	}
-	for _, block := range resp.Content {
-		if tb, ok := block.(llmclient.TextBlock); ok {
-			fmt.Println(tb.Text)
-		}
-	}
-}
-```
-
-### Streaming with `iter.Seq2` and `StreamAggregator`
-
-```go
-stream, err := prov.DispatchStream(ctx, req)
+prov, err := llmclient.OpenAI(os.Getenv("OPENAI_API_KEY"))
 if err != nil {
 	return err
 }
-defer stream.Close()
+defer prov.Close()
 
-agg := llmclient.NewStreamAggregator()
-for chunk, err := range stream.All() {
-	if err != nil {
-		return err
-	}
+resp, err := prov.Dispatch(ctx, llmclient.LlmRequest{
+	Model: "gpt-6-luna",
+	Messages: []llmclient.Message{
+		llmclient.SystemMessage("Answer concisely."),
+		llmclient.UserMessage("What is the capital of Norway?"),
+	},
+	MaxTokens: 64,
+})
+if err != nil {
+	return err
+}
+fmt.Println(resp.Text())
+```
+
+All seven direct vendor factories (`OpenAI`, `Gemini`, `GeminiVertex`, `Anthropic`, `OpenRouter`, `OpenAICompatible`, `AzureOpenAI`) validate a real `ProviderProfile` and `ProviderCredential` internally and accept optional `WithBaseURL(...)` and `WithClientOptions(...)` options:
+
+```go
+// Local Ollama / vLLM keyless loopback (pass "" as apiKey):
+local, err := llmclient.OpenAICompatible("http://127.0.0.1:11434", "")
+
+// Gemini Developer API or Anthropic:
+gemini, err := llmclient.Gemini(os.Getenv("GEMINI_API_KEY"))
+claude, err := llmclient.Anthropic(os.Getenv("ANTHROPIC_API_KEY"))
+```
+
+### Streaming with `CollectStream`
+
+`CollectStream` drains a `*ChunkStream` through the normative `StreamAggregator`, calls `onChunk` only for valid chunks, and always closes the stream on return or error:
+
+```go
+stream, err := prov.DispatchStream(ctx, llmclient.LlmRequest{
+	Model:     "gemini-3.5-flash-lite",
+	Messages:  []llmclient.Message{llmclient.UserMessage("Stream a haiku about Oslo.")},
+	MaxTokens: 128,
+})
+if err != nil {
+	return err
+}
+
+resp, err := llmclient.CollectStream(stream, func(chunk llmclient.StreamingChunk) {
 	if td, ok := chunk.(llmclient.TextDeltaChunk); ok {
 		fmt.Print(td.Text)
 	}
-	if err := agg.Push(chunk); err != nil {
-		return err
-	}
+})
+if err != nil {
+	return err
 }
-resp, err := agg.Finalize()
+fmt.Printf("\nusage: in=%d out=%d\n", resp.Usage.InputTokens, resp.Usage.OutputTokens)
 ```
 
-### Tool calling
+### Multi-turn tool calling & verbatim replay
+
+Use `resp.ToAssistantMessage()` to replay every assistant block verbatim (including opaque thinking signatures, redacted thinking, and tool call signatures), and `ToolResultMessage` / `ToolResultsMessage` to return results in a single `user` turn:
 
 ```go
-req := llmclient.LlmRequest{
-	Model:     "gpt-5.4",
-	Messages:  []llmclient.Message{llmclient.UserMessage("Weather in Oslo?")},
-	MaxTokens: 128,
-	Tools: []llmclient.ToolDefinition{
-		{
-			Name:        "get_weather",
-			Description: "Fetch current weather for a city",
-			InputSchema: map[string]any{
-				"type":                 "object",
-				"additionalProperties": false,
-				"required":             []string{"city"},
-				"properties": map[string]any{
-					"city": map[string]any{"type": "string"},
-				},
+messages := []llmclient.Message{
+	llmclient.UserMessage("Weather in Oslo and Bergen?"),
+}
+tools := []llmclient.ToolDefinition{
+	{
+		Name:        "get_weather",
+		Description: "Fetch current weather for a city",
+		InputSchema: map[string]any{
+			"type":                 "object",
+			"additionalProperties": false,
+			"required":             []string{"city"},
+			"properties": map[string]any{
+				"city": map[string]any{"type": "string"},
 			},
 		},
 	},
+}
+
+turn1, err := prov.Dispatch(ctx, llmclient.LlmRequest{
+	Model:      "claude-sonnet-4-6",
+	Messages:   messages,
+	MaxTokens:  256,
+	Tools:      tools,
 	ToolChoice: llmclient.ToolChoiceAuto{},
+})
+if err != nil {
+	return err
+}
+
+messages = append(messages, turn1.ToAssistantMessage())
+if uses := turn1.ToolUses(); len(uses) > 0 {
+	results := make([]llmclient.ToolResultBlock, 0, len(uses))
+	for _, call := range uses {
+		results = append(results, llmclient.ToolResultBlock{
+			ToolUseID: call.ID,
+			Output:    `{"temp_c":4}`,
+			IsError:   false,
+		})
+	}
+	toolTurn, err := llmclient.ToolResultsMessage(results...)
+	if err != nil {
+		return err
+	}
+	messages = append(messages, toolTurn)
+
+	turn2, err := prov.Dispatch(ctx, llmclient.LlmRequest{
+		Model:     "claude-sonnet-4-6",
+		Messages:  messages,
+		MaxTokens: 256,
+		Tools:     tools,
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Println(turn2.Text())
 }
 ```
 
-### Structured outputs (`json_schema`)
+### Structured outputs (`json_schema`) & strict `DecodeJSON`
 
 ```go
+type Location struct {
+	City    string `json:"city"`
+	Country string `json:"country"`
+}
+
 schema := map[string]any{
 	"type":                 "object",
 	"additionalProperties": false,
@@ -126,14 +148,35 @@ schema := map[string]any{
 	},
 }
 
-req := llmclient.LlmRequest{
-	Model:     "gpt-5.4",
+resp, err := prov.Dispatch(ctx, llmclient.LlmRequest{
+	Model:     "gpt-6-luna",
 	Messages:  []llmclient.Message{llmclient.UserMessage("Return Oslo as JSON.")},
 	MaxTokens: 128,
 	ResponseFormat: llmclient.ResponseFormatJSONSchema{
 		Name:   "location",
 		Schema: schema,
 	},
+})
+if err != nil {
+	return err
+}
+
+var loc Location
+if err := resp.DecodeJSON(&loc); err != nil {
+	return err
+}
+fmt.Printf("%s, %s\n", loc.City, loc.Country)
+```
+
+### Listing available models (`ListModels`)
+
+```go
+models, err := prov.ListModels(ctx)
+if err != nil {
+	return err
+}
+for _, m := range models {
+	fmt.Println(m.ID, m.Capabilities.Sorted())
 }
 ```
 
@@ -143,7 +186,7 @@ req := llmclient.LlmRequest{
 recorder := llmclient.NewRecordingProvider(prov)
 defer recorder.Close()
 
-resp, err := recorder.Dispatch(ctx, req)
+liveResp, err := recorder.Dispatch(ctx, req)
 if err != nil {
 	return err
 }
@@ -153,20 +196,90 @@ cassette := recorder.IntoCassette("weather-check")
 replayer := llmclient.NewReplayProvider(llmclient.ProviderKindOpenAI, cassette)
 defer replayer.Close()
 replayed, err := replayer.Dispatch(ctx, req)
+if err != nil {
+	return err
+}
+fmt.Println(liveResp.Text(), replayed.Text())
+```
+
+### Multi-provider routing (`ProviderProfile` + `ResolveModelRoute`)
+
+For applications with multiple provider profiles and a model catalog, use the canonical config-driven `ProviderProfile` + `ResolveModelRoute` + `CreateProvider` path:
+
+```go
+openaiRef := "openai-key"
+openaiProfile, err := llmclient.NewProviderProfile(llmclient.ProviderProfileParams{
+	ID:            "openai-prod",
+	Kind:          llmclient.ProviderKindOpenAI,
+	CredentialRef: &openaiRef,
+})
+if err != nil {
+	return err
+}
+
+anthropicRef := "anthropic-key"
+anthropicProfile, err := llmclient.NewProviderProfile(llmclient.ProviderProfileParams{
+	ID:            "anthropic-prod",
+	Kind:          llmclient.ProviderKindAnthropic,
+	CredentialRef: &anthropicRef,
+})
+if err != nil {
+	return err
+}
+
+catalog := []llmclient.ModelSpec{
+	{
+		Provider:      "openai",
+		ID:            "gpt-6-luna",
+		ContextWindow: 200000,
+		MaxOutput:     16384,
+		Capabilities:  llmclient.NewCapabilitySet(llmclient.CapabilityBasicCompletion, llmclient.CapabilityStreaming, llmclient.CapabilityToolUse),
+	},
+	{
+		Provider:      "anthropic",
+		ID:            "claude-sonnet-4-6",
+		ContextWindow: 200000,
+		MaxOutput:     16384,
+		Capabilities:  llmclient.NewCapabilitySet(llmclient.CapabilityBasicCompletion, llmclient.CapabilityStreaming, llmclient.CapabilityToolUse),
+	},
+}
+
+profiles := []*llmclient.ProviderProfile{openaiProfile, anthropicProfile}
+if err := llmclient.RefuseAmbiguousRoutes(catalog, profiles); err != nil {
+	return err
+}
+
+route, err := llmclient.ResolveModelRoute("claude-sonnet-4-6", catalog, profiles)
+if err != nil {
+	return err
+}
+
+cred, err := llmclient.NewAPIKeyCredential(os.Getenv("ANTHROPIC_API_KEY"))
+if err != nil {
+	return err
+}
+defer cred.Close()
+
+routedProv, err := llmclient.CreateProvider(anthropicProfile, cred, llmclient.DefaultClientOptions())
+if err != nil {
+	return err
+}
+defer routedProv.Close()
+fmt.Println(route.ProfileID, route.CanonicalModel, routedProv.Name())
 ```
 
 ### Base URLs and `openai_compatible`
 
-- `openai_compatible` (generic / local loopback) **appends `/v1/chat/completions`** to `base_url` (e.g., `base_url: "http://127.0.0.1:11434"` dispatches to `POST http://127.0.0.1:11434/v1/chat/completions`).
-- `openai_compatible` with `api_version` + `deployment` (Azure OpenAI) dispatches to `POST {base_url}/openai/deployments/{deployment}/chat/completions?api-version={api_version}`.
-- `openai` defaults to `https://api.openai.com` and appends `/v1/responses`.
-- `anthropic` defaults to `https://api.anthropic.com` and appends `/v1/messages`.
-- `gemini` defaults to `https://generativelanguage.googleapis.com` (or `https://{location}-aiplatform.googleapis.com` / `https://aiplatform.googleapis.com` for Vertex `location: "global"`).
-- `openrouter` defaults to `https://openrouter.ai/api/v1` and appends `/chat/completions`.
+- `openai_compatible` (generic / local loopback) **appends `/v1/chat/completions`** (and `/v1/models` for `ListModels`) to `base_url` (e.g., `base_url: "http://127.0.0.1:11434"` dispatches to `POST http://127.0.0.1:11434/v1/chat/completions`).
+- `openai_compatible` with `api_version` + `deployment` (Azure OpenAI) dispatches to `POST {base_url}/openai/deployments/{deployment}/chat/completions?api-version={api_version}` (and `GET {base_url}/openai/models?api-version={api_version}`).
+- `openai` defaults to `https://api.openai.com` and appends `/v1/responses` and `/v1/models`.
+- `anthropic` defaults to `https://api.anthropic.com` and appends `/v1/messages` and `/v1/models?limit=1000`.
+- `gemini` defaults to `https://generativelanguage.googleapis.com` (or `https://{location}-aiplatform.googleapis.com` / `https://aiplatform.googleapis.com` for Vertex `location: "global"`). `ListModels` uses `/v1beta/models?pageSize=1000` on Gemini Developer API and fails closed with `ErrKindConfiguration` on Gemini Vertex (`gcp_adc`).
+- `openrouter` defaults to `https://openrouter.ai/api/v1` and appends `/chat/completions` and `/models`.
 
 ### Lifecycle and logging
 
-- Always call `defer prov.Close()` and `defer cred.Close()` to wipe secret byte slices in-place and release idle connections.
+- Always call `defer prov.Close()` (and `defer cred.Close()` when constructing `ProviderCredential` directly) to wipe secret byte slices in-place and release idle connections.
 - Pass an optional `*slog.Logger` in `ClientOptions.Logger` to log safe diagnostic response headers (`retry-after`, `request-id`, `x-request-id`, `anthropic-request-id`, `x-ratelimit*`, `anthropic-ratelimit*`) at `slog.LevelDebug`. When `Logger` is `nil`, the client emits no logs and never accesses `slog.Default()`.
 
 ## Verification

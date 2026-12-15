@@ -36,6 +36,264 @@ func CreateProvider(
 	return nil, NewConfigurationError(fmt.Sprintf("unsupported provider kind %q", profile.Kind()))
 }
 
+// DirectOption configures optional settings for direct vendor factory functions.
+type DirectOption func(*directConfig)
+
+type directConfig struct {
+	baseURL    *string
+	baseURLSet bool
+	options    ClientOptions
+}
+
+// WithBaseURL overrides the provider's base URL on a direct vendor factory that uses a vendor default
+// (OpenAI, Gemini, GeminiVertex, Anthropic, OpenRouter). Passing WithBaseURL to OpenAICompatible
+// or AzureOpenAI fails closed with configuration error because those factories take the URL positionally.
+func WithBaseURL(baseURL string) DirectOption {
+	return func(c *directConfig) {
+		u := baseURL
+		c.baseURL = &u
+		c.baseURLSet = true
+	}
+}
+
+// WithClientOptions supplies custom ClientOptions to a direct vendor factory.
+func WithClientOptions(opts ClientOptions) DirectOption {
+	return func(c *directConfig) {
+		c.options = opts
+	}
+}
+
+func applyDirectOptions(baseURL *string, opts []DirectOption) directConfig {
+	cfg := directConfig{
+		baseURL: baseURL,
+		options: DefaultClientOptions(),
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	return cfg
+}
+
+// OpenAI constructs an OpenAI Responses API provider directly from an API key.
+func OpenAI(apiKey string, opts ...DirectOption) (LlmProvider, error) {
+	cfg := applyDirectOptions(nil, opts)
+	credRef := "openai"
+	profile, err := NewProviderProfile(ProviderProfileParams{
+		ID:            "openai",
+		Kind:          ProviderKindOpenAI,
+		CredentialRef: &credRef,
+		BaseURL:       cfg.baseURL,
+	})
+	if err != nil {
+		return nil, NewConfigurationError(err.Error())
+	}
+	cred, err := NewAPIKeyCredential(apiKey)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = cred.Close() }()
+	return CreateProvider(profile, cred, cfg.options)
+}
+
+// Gemini constructs a Google Gemini Developer API provider directly from an API key.
+func Gemini(apiKey string, opts ...DirectOption) (LlmProvider, error) {
+	cfg := applyDirectOptions(nil, opts)
+	credRef := "gemini"
+	profile, err := NewProviderProfile(ProviderProfileParams{
+		ID:            "gemini",
+		Kind:          ProviderKindGemini,
+		CredentialRef: &credRef,
+		BaseURL:       cfg.baseURL,
+	})
+	if err != nil {
+		return nil, NewConfigurationError(err.Error())
+	}
+	cred, err := NewAPIKeyCredential(apiKey)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = cred.Close() }()
+	return CreateProvider(profile, cred, cfg.options)
+}
+
+// GeminiVertex constructs a Google Gemini Vertex AI provider using gcp_adc credentials.
+// Requires a non-empty accessToken eagerly.
+func GeminiVertex(project, location, accessToken string, opts ...DirectOption) (LlmProvider, error) {
+	if strings.TrimSpace(accessToken) == "" {
+		return nil, NewConfigurationError("GeminiVertex requires a non-empty access_token")
+	}
+	cfg := applyDirectOptions(nil, opts)
+	credRef := "gemini-vertex"
+	profile, err := NewProviderProfile(ProviderProfileParams{
+		ID:            "gemini-vertex",
+		Kind:          ProviderKindGemini,
+		CredentialRef: &credRef,
+		BaseURL:       cfg.baseURL,
+	})
+	if err != nil {
+		return nil, NewConfigurationError(err.Error())
+	}
+	tok := accessToken
+	cred, err := NewGCPADCCredential(project, location, &tok)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = cred.Close() }()
+	return CreateProvider(profile, cred, cfg.options)
+}
+
+// Anthropic constructs an Anthropic Messages API provider directly from an API key.
+func Anthropic(apiKey string, opts ...DirectOption) (LlmProvider, error) {
+	cfg := applyDirectOptions(nil, opts)
+	credRef := "anthropic"
+	profile, err := NewProviderProfile(ProviderProfileParams{
+		ID:            "anthropic",
+		Kind:          ProviderKindAnthropic,
+		CredentialRef: &credRef,
+		BaseURL:       cfg.baseURL,
+	})
+	if err != nil {
+		return nil, NewConfigurationError(err.Error())
+	}
+	cred, err := NewAPIKeyCredential(apiKey)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = cred.Close() }()
+	return CreateProvider(profile, cred, cfg.options)
+}
+
+// OpenRouter constructs an OpenRouter Chat Completions provider directly from an API key.
+func OpenRouter(apiKey string, opts ...DirectOption) (LlmProvider, error) {
+	cfg := applyDirectOptions(nil, opts)
+	credRef := "openrouter"
+	profile, err := NewProviderProfile(ProviderProfileParams{
+		ID:            "openrouter",
+		Kind:          ProviderKindOpenRouter,
+		CredentialRef: &credRef,
+		BaseURL:       cfg.baseURL,
+	})
+	if err != nil {
+		return nil, NewConfigurationError(err.Error())
+	}
+	cred, err := NewAPIKeyCredential(apiKey)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = cred.Close() }()
+	return CreateProvider(profile, cred, cfg.options)
+}
+
+// OpenAICompatible constructs an OpenAI-compatible Chat Completions provider.
+// Pass apiKey == "" for keyless loopback servers; remote endpoints without an API key fail closed.
+func OpenAICompatible(baseURL string, apiKey string, opts ...DirectOption) (LlmProvider, error) {
+	u := baseURL
+	cfg := applyDirectOptions(&u, opts)
+	if cfg.baseURLSet {
+		return nil, NewConfigurationError("OpenAICompatible takes baseURL positionally and does not accept WithBaseURL")
+	}
+	params := ProviderProfileParams{
+		ID:      "openai-compatible",
+		Kind:    ProviderKindOpenAICompatible,
+		BaseURL: cfg.baseURL,
+	}
+	var cred *ProviderCredential
+	if apiKey != "" {
+		credRef := "openai-compatible"
+		params.CredentialRef = &credRef
+	}
+	profile, err := NewProviderProfile(params)
+	if err != nil {
+		return nil, NewConfigurationError(err.Error())
+	}
+	if apiKey != "" {
+		c, err := NewAPIKeyCredential(apiKey)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = c.Close() }()
+		cred = c
+	}
+	return CreateProvider(profile, cred, cfg.options)
+}
+
+// AzureOpenAI constructs an Azure OpenAI provider (Chat Completions + /openai/models).
+func AzureOpenAI(endpoint, deployment, apiVersion, apiKey string, opts ...DirectOption) (LlmProvider, error) {
+	u := endpoint
+	cfg := applyDirectOptions(&u, opts)
+	if cfg.baseURLSet {
+		return nil, NewConfigurationError("AzureOpenAI takes endpoint positionally and does not accept WithBaseURL")
+	}
+	credRef := "azure-openai"
+	dep := deployment
+	ver := apiVersion
+	profile, err := NewProviderProfile(ProviderProfileParams{
+		ID:            "azure-openai",
+		Kind:          ProviderKindOpenAICompatible,
+		CredentialRef: &credRef,
+		BaseURL:       cfg.baseURL,
+		Deployment:    &dep,
+		APIVersion:    &ver,
+	})
+	if err != nil {
+		return nil, NewConfigurationError(err.Error())
+	}
+	cred, err := NewAPIKeyCredential(apiKey)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = cred.Close() }()
+	return CreateProvider(profile, cred, cfg.options)
+}
+
+func parseOpenAIModelsList(
+	provider LlmProvider,
+	rawBody []byte,
+	includeOpenRouterFields bool,
+) ([]ModelInfo, error) {
+	val, err := decodeJSONMap(rawBody)
+	if err != nil {
+		return nil, NewParseError(fmt.Sprintf("invalid models list JSON: %v", err))
+	}
+	data, ok := jsonSlice(val, "data")
+	if !ok {
+		return nil, NewParseError("models list response missing 'data' array")
+	}
+	models := make([]ModelInfo, 0, len(data))
+	for _, item := range data {
+		obj, ok := item.(map[string]any)
+		if !ok {
+			return nil, NewParseError("models list entry must be an object")
+		}
+		id, ok := jsonString(obj, "id")
+		if !ok || id == "" {
+			return nil, NewParseError("models list entry missing non-empty 'id'")
+		}
+		var displayName *string
+		var contextWindow *uint64
+		if includeOpenRouterFields {
+			if name, ok := jsonString(obj, "name"); ok && name != "" {
+				n := name
+				displayName = &n
+			}
+			if cw, ok := jsonUint64(obj, "context_length"); ok {
+				c := cw
+				contextWindow = &c
+			}
+		}
+		models = append(models, ModelInfo{
+			ID:            id,
+			DisplayName:   displayName,
+			ContextWindow: contextWindow,
+			MaxOutput:     nil,
+			Capabilities:  provider.CapabilitiesFor(id),
+		})
+	}
+	return models, nil
+}
+
 // extractSingleSystemText extracts at most one text-only RoleSystem message (spec §7).
 func extractSingleSystemText(messages []Message) (*string, error) {
 	var found *string

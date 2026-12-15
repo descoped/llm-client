@@ -5,10 +5,12 @@ pub mod openai_responses;
 
 use crate::credential::ProviderCredential;
 use crate::error::LlmProviderError;
-use crate::profile::{ProviderKind, ProviderProfile};
+use crate::profile::{ProviderKind, ProviderProfile, ProviderProfileParams};
 use crate::provider::{ClientOptions, LlmProvider};
-use crate::types::{ContentBlock, Message, Role};
+use crate::types::{ContentBlock, Message, ModelInfo, Role};
+use serde_json::Value;
 use std::sync::Arc;
+use url::form_urlencoded;
 
 /// Constructs the concrete `LlmProvider` for any validated `ProviderProfile` and optional
 /// `ProviderCredential`, failing closed on incompatible credential kinds.
@@ -34,6 +36,247 @@ pub fn create_provider(
             profile, credential, options,
         )?)),
     }
+}
+
+/// Direct factory for OpenAI (Responses API) with default options.
+pub fn openai(api_key: impl Into<String>) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
+    openai_with(api_key, None, ClientOptions::default())
+}
+
+/// Direct factory for OpenAI (Responses API) with optional base URL override and client options.
+pub fn openai_with(
+    api_key: impl Into<String>,
+    base_url: Option<String>,
+    options: ClientOptions,
+) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
+    let mut params =
+        ProviderProfileParams::new("openai", ProviderKind::Openai).with_credential_ref("openai");
+    if let Some(url) = base_url {
+        params = params.with_base_url(url);
+    }
+    let profile =
+        ProviderProfile::new(params).map_err(|e| LlmProviderError::configuration(e.to_string()))?;
+    let cred = ProviderCredential::api_key(api_key)?;
+    create_provider(profile, Some(cred), options)
+}
+
+/// Direct factory for Google Gemini (Developer API) with default options.
+pub fn gemini(api_key: impl Into<String>) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
+    gemini_with(api_key, None, ClientOptions::default())
+}
+
+/// Direct factory for Google Gemini (Developer API) with optional base URL override and options.
+pub fn gemini_with(
+    api_key: impl Into<String>,
+    base_url: Option<String>,
+    options: ClientOptions,
+) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
+    let mut params =
+        ProviderProfileParams::new("gemini", ProviderKind::Gemini).with_credential_ref("gemini");
+    if let Some(url) = base_url {
+        params = params.with_base_url(url);
+    }
+    let profile =
+        ProviderProfile::new(params).map_err(|e| LlmProviderError::configuration(e.to_string()))?;
+    let cred = ProviderCredential::api_key(api_key)?;
+    create_provider(profile, Some(cred), options)
+}
+
+/// Direct factory for Google Gemini on Vertex AI (`gcp_adc`; requires non-empty `access_token`).
+pub fn gemini_vertex(
+    project: impl Into<String>,
+    location: impl Into<String>,
+    access_token: impl Into<String>,
+) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
+    gemini_vertex_with(
+        project,
+        location,
+        access_token,
+        None,
+        ClientOptions::default(),
+    )
+}
+
+/// Direct factory for Google Gemini on Vertex AI with optional base URL override and options.
+pub fn gemini_vertex_with(
+    project: impl Into<String>,
+    location: impl Into<String>,
+    access_token: impl Into<String>,
+    base_url: Option<String>,
+    options: ClientOptions,
+) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
+    let token = access_token.into();
+    if token.trim().is_empty() {
+        return Err(LlmProviderError::configuration(
+            "gemini_vertex requires a non-empty access_token",
+        ));
+    }
+    let mut params = ProviderProfileParams::new("gemini-vertex", ProviderKind::Gemini)
+        .with_credential_ref("gemini-vertex");
+    if let Some(url) = base_url {
+        params = params.with_base_url(url);
+    }
+    let profile =
+        ProviderProfile::new(params).map_err(|e| LlmProviderError::configuration(e.to_string()))?;
+    let cred = ProviderCredential::gcp_adc(project, location, Some(token))?;
+    create_provider(profile, Some(cred), options)
+}
+
+/// Direct factory for Anthropic (Messages API) with default options.
+pub fn anthropic(api_key: impl Into<String>) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
+    anthropic_with(api_key, None, ClientOptions::default())
+}
+
+/// Direct factory for Anthropic (Messages API) with optional base URL override and options.
+pub fn anthropic_with(
+    api_key: impl Into<String>,
+    base_url: Option<String>,
+    options: ClientOptions,
+) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
+    let mut params = ProviderProfileParams::new("anthropic", ProviderKind::Anthropic)
+        .with_credential_ref("anthropic");
+    if let Some(url) = base_url {
+        params = params.with_base_url(url);
+    }
+    let profile =
+        ProviderProfile::new(params).map_err(|e| LlmProviderError::configuration(e.to_string()))?;
+    let cred = ProviderCredential::api_key(api_key)?;
+    create_provider(profile, Some(cred), options)
+}
+
+/// Direct factory for OpenRouter with default options.
+pub fn openrouter(api_key: impl Into<String>) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
+    openrouter_with(api_key, None, ClientOptions::default())
+}
+
+/// Direct factory for OpenRouter with optional base URL override and options.
+pub fn openrouter_with(
+    api_key: impl Into<String>,
+    base_url: Option<String>,
+    options: ClientOptions,
+) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
+    let mut params = ProviderProfileParams::new("openrouter", ProviderKind::Openrouter)
+        .with_credential_ref("openrouter");
+    if let Some(url) = base_url {
+        params = params.with_base_url(url);
+    }
+    let profile =
+        ProviderProfile::new(params).map_err(|e| LlmProviderError::configuration(e.to_string()))?;
+    let cred = ProviderCredential::api_key(api_key)?;
+    create_provider(profile, Some(cred), options)
+}
+
+/// Direct factory for OpenAI-compatible endpoints (optional `api_key` allowed only on loopback).
+pub fn openai_compatible(
+    base_url: impl Into<String>,
+    api_key: Option<String>,
+) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
+    openai_compatible_with(base_url, api_key, ClientOptions::default())
+}
+
+/// Direct factory for OpenAI-compatible endpoints with custom client options.
+pub fn openai_compatible_with(
+    base_url: impl Into<String>,
+    api_key: Option<String>,
+    options: ClientOptions,
+) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
+    let mut params =
+        ProviderProfileParams::new("openai-compatible", ProviderKind::OpenaiCompatible)
+            .with_base_url(base_url);
+    let cred = match api_key {
+        Some(key) => {
+            params = params.with_credential_ref("openai-compatible");
+            Some(ProviderCredential::api_key(key)?)
+        }
+        None => None,
+    };
+    let profile =
+        ProviderProfile::new(params).map_err(|e| LlmProviderError::configuration(e.to_string()))?;
+    create_provider(profile, cred, options)
+}
+
+/// Direct factory for Azure OpenAI (Chat Completions + `/openai/models`).
+pub fn azure_openai(
+    endpoint: impl Into<String>,
+    deployment: impl Into<String>,
+    api_version: impl Into<String>,
+    api_key: impl Into<String>,
+) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
+    azure_openai_with(
+        endpoint,
+        deployment,
+        api_version,
+        api_key,
+        ClientOptions::default(),
+    )
+}
+
+/// Direct factory for Azure OpenAI with custom client options.
+pub fn azure_openai_with(
+    endpoint: impl Into<String>,
+    deployment: impl Into<String>,
+    api_version: impl Into<String>,
+    api_key: impl Into<String>,
+    options: ClientOptions,
+) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
+    let mut params = ProviderProfileParams::new("azure-openai", ProviderKind::OpenaiCompatible)
+        .with_base_url(endpoint)
+        .with_credential_ref("azure-openai");
+    params.deployment = Some(deployment.into());
+    params.api_version = Some(api_version.into());
+    let profile =
+        ProviderProfile::new(params).map_err(|e| LlmProviderError::configuration(e.to_string()))?;
+    let cred = ProviderCredential::api_key(api_key)?;
+    create_provider(profile, Some(cred), options)
+}
+
+pub(crate) fn encode_query_value(value: &str) -> String {
+    form_urlencoded::byte_serialize(value.as_bytes()).collect()
+}
+
+pub(crate) fn parse_openai_models_list(
+    provider: &dyn LlmProvider,
+    raw_body: &[u8],
+    include_openrouter_fields: bool,
+) -> Result<Vec<ModelInfo>, LlmProviderError> {
+    let val: Value = serde_json::from_slice(raw_body)
+        .map_err(|e| LlmProviderError::parse(format!("invalid models list JSON: {e}")))?;
+    let data = val
+        .get("data")
+        .and_then(Value::as_array)
+        .ok_or_else(|| LlmProviderError::parse("models list response missing 'data' array"))?;
+    let mut models = Vec::with_capacity(data.len());
+    for item in data {
+        let obj = item
+            .as_object()
+            .ok_or_else(|| LlmProviderError::parse("models list entry must be an object"))?;
+        let id = obj
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| LlmProviderError::parse("models list entry missing non-empty 'id'"))?;
+        let display_name = if include_openrouter_fields {
+            obj.get("name")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned)
+        } else {
+            None
+        };
+        let context_window = if include_openrouter_fields {
+            obj.get("context_length").and_then(Value::as_u64)
+        } else {
+            None
+        };
+        models.push(ModelInfo {
+            capabilities: provider.capabilities_for(id),
+            id: id.to_string(),
+            display_name,
+            context_window,
+            max_output: None,
+        });
+    }
+    Ok(models)
 }
 
 /// Extracts at most one text-only `Role::System` message (`spec/v0.1.md` §7).

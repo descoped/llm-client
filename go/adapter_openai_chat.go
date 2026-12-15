@@ -31,6 +31,7 @@ type OpenAIChatProvider struct {
 	mu           sync.RWMutex
 	authHeader   []byte
 	hasAuth      bool
+	closed       bool
 	dialect      chatDialect
 	egress       *httpEgress
 	capabilities CapabilitySet
@@ -147,6 +148,7 @@ func NewOpenRouterProvider(
 // Close zeroes secret header bytes held by this provider and closes idle connections.
 func (p *OpenAIChatProvider) Close() error {
 	p.mu.Lock()
+	p.closed = true
 	if p.authHeader != nil {
 		clear(p.authHeader)
 		p.authHeader = nil
@@ -222,24 +224,69 @@ func (p *OpenAIChatProvider) endpointURL() (string, error) {
 	}
 }
 
-func (p *OpenAIChatProvider) applyHeaders(req *http.Request, stream bool) error {
-	req.Header.Set("Content-Type", "application/json")
-	if stream {
-		req.Header.Set("Accept", "text/event-stream")
+func (p *OpenAIChatProvider) modelsURL() (string, error) {
+	switch p.dialect {
+	case chatDialectAzure:
+		if p.profile.BaseURL() == nil {
+			return "", NewConfigurationError("missing Azure base_url")
+		}
+		if p.profile.APIVersion() == nil {
+			return "", NewConfigurationError("missing Azure api_version")
+		}
+		base := *p.profile.BaseURL()
+		apiVersion := url.QueryEscape(*p.profile.APIVersion())
+		return fmt.Sprintf("%s/openai/models?api-version=%s", base, apiVersion), nil
+	case chatDialectGenericCompat:
+		if p.profile.BaseURL() == nil {
+			return "", NewConfigurationError("missing openai_compatible base_url")
+		}
+		return *p.profile.BaseURL() + "/v1/models", nil
+	case chatDialectOpenRouter:
+		base := OpenRouterDefaultBaseURL
+		if p.profile.BaseURL() != nil {
+			base = *p.profile.BaseURL()
+		}
+		return base + "/models", nil
+	default:
+		return "", NewConfigurationError("unknown chat dialect")
 	}
+}
+
+func (p *OpenAIChatProvider) checkOpen(ctx context.Context) error {
+	if ctx != nil && ctx.Err() != nil {
+		return NewCancelledError()
+	}
+	p.mu.RLock()
+	closed := p.closed
+	p.mu.RUnlock()
+	if closed {
+		return NewConfigurationError("provider has been closed")
+	}
+	return nil
+}
+
+func (p *OpenAIChatProvider) applyAuthAndVendorHeaders(req *http.Request) error {
+	p.mu.RLock()
+	if p.closed {
+		p.mu.RUnlock()
+		return NewConfigurationError("provider has been closed")
+	}
+	var authVal string
 	if p.hasAuth {
-		p.mu.RLock()
 		if p.authHeader == nil {
 			p.mu.RUnlock()
-			return NewConfigurationError("provider credential has been closed")
+			return NewConfigurationError("provider has been closed")
 		}
-		val := string(p.authHeader)
-		p.mu.RUnlock()
+		authVal = string(p.authHeader)
+	}
+	p.mu.RUnlock()
+
+	if p.hasAuth {
 		switch p.dialect {
 		case chatDialectAzure:
-			req.Header.Set("api-key", val)
+			req.Header.Set("api-key", authVal)
 		case chatDialectGenericCompat, chatDialectOpenRouter:
-			req.Header.Set("Authorization", val)
+			req.Header.Set("Authorization", authVal)
 		}
 	}
 	if p.dialect == chatDialectOpenRouter {
@@ -250,6 +297,17 @@ func (p *OpenAIChatProvider) applyHeaders(req *http.Request, stream bool) error 
 		if opts.OpenRouterTitle != nil {
 			req.Header.Set("X-Title", *opts.OpenRouterTitle)
 		}
+	}
+	return nil
+}
+
+func (p *OpenAIChatProvider) applyHeaders(req *http.Request, stream bool) error {
+	if err := p.applyAuthAndVendorHeaders(req); err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if stream {
+		req.Header.Set("Accept", "text/event-stream")
 	}
 	return nil
 }
@@ -268,6 +326,12 @@ func (p *OpenAIChatProvider) classifyError(status int, headers http.Header, rawB
 }
 
 func (p *OpenAIChatProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
+	if err := p.checkOpen(ctx); err != nil {
+		return nil, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := PreflightCheck(ctx, p, req, false); err != nil {
 		return nil, err
 	}
@@ -310,6 +374,12 @@ func (p *OpenAIChatProvider) Dispatch(ctx context.Context, req LlmRequest) (*Llm
 }
 
 func (p *OpenAIChatProvider) DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error) {
+	if err := p.checkOpen(ctx); err != nil {
+		return nil, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := PreflightCheck(ctx, p, req, true); err != nil {
 		return nil, err
 	}
@@ -358,10 +428,33 @@ func (p *OpenAIChatProvider) DispatchStream(ctx context.Context, req LlmRequest)
 }
 
 func (p *OpenAIChatProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
-	if ctx != nil && ctx.Err() != nil {
-		return nil, NewCancelledError()
+	if err := p.checkOpen(ctx); err != nil {
+		return nil, err
 	}
-	return []ModelInfo{}, nil
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	endpoint, err := p.modelsURL()
+	if err != nil {
+		return nil, err
+	}
+	status, headers, rawBody, err := p.egress.sendUnaryWithRetry(ctx, func(reqCtx context.Context) (*http.Request, error) {
+		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
+		}
+		if err := p.applyAuthAndVendorHeaders(httpReq); err != nil {
+			return nil, err
+		}
+		return httpReq, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if status < 200 || status >= 300 {
+		return nil, p.classifyError(status, headers, rawBody, "")
+	}
+	return parseOpenAIModelsList(p, rawBody, p.dialect == chatDialectOpenRouter)
 }
 
 func classifyOpenRouterError(status int, rawBody []byte) *LlmProviderError {

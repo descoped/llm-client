@@ -242,6 +242,21 @@ def _make_handler(state: _LoopbackState) -> type[http.server.BaseHTTPRequestHand
                 self.send_response(404)
                 self.end_headers()
 
+        def do_GET(self) -> None:
+            lower_headers = {k.lower(): v for k, v in self.headers.items()}
+            state.record("GET", self.path, lower_headers)
+            if self.path.startswith("/v1beta/models"):
+                self._send_json({"models": [{"name": "models/m-gem"}]})
+            elif (
+                self.path.startswith("/v1/models")
+                or self.path.startswith("/models")
+                or self.path.startswith("/openai/models")
+            ):
+                self._send_json({"data": [{"id": "m-1"}]})
+            else:
+                self.send_response(404)
+                self.end_headers()
+
         def _send_json(self, obj: dict[str, Any]) -> None:
             encoded = json.dumps(obj).encode("utf-8")
             self.send_response(200)
@@ -662,8 +677,25 @@ async def test_provider_owns_secret_and_wipes_on_aclose(
             if expected_header is not None:
                 assert last_stream.headers.get(expected_header[0]) == expected_header[1]
 
-            # 3. list_models works while open.
-            assert await provider.list_models() == []
+            # 3. list_models works while open (or refuses Vertex gcp_adc pre-flight).
+            if case_id == "gemini-adc":
+                count_before_lm = state.count()
+                with pytest.raises(LlmProviderError) as exc_lm:
+                    await provider.list_models()
+                assert isinstance(exc_lm.value.detail, ConfigurationErrorDetail)
+                assert state.count() == count_before_lm
+            else:
+                listed = await provider.list_models()
+                assert len(listed) == 1
+                last_lm = state.last()
+                assert last_lm.method == "GET"
+                if expected_header is not None:
+                    assert last_lm.headers.get(expected_header[0]) == expected_header[1]
+                    if case_id == "anthropic-oauth":
+                        assert last_lm.headers.get("anthropic-beta") == ANTHROPIC_OAUTH_BETA
+                else:
+                    assert "authorization" not in last_lm.headers
+                    assert "api-key" not in last_lm.headers
 
         # Exiting async with called aclose(); verify idempotent second aclose().
         await provider.aclose()

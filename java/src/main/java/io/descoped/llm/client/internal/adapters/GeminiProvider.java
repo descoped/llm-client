@@ -36,6 +36,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -43,6 +44,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Google Gemini Developer API and Vertex AI ({@code gcp_adc}) adapter ({@code spec/v0.1.md} §7).
@@ -76,6 +78,7 @@ public final class GeminiProvider implements LlmProvider {
     private final VertexTarget vertexTarget;
     private final HttpEgress egress;
     private final Set<ProviderCapability> capabilities;
+    private final AtomicBoolean closed = new AtomicBoolean(false);
 
     /**
      * Constructs a Gemini adapter.
@@ -127,6 +130,29 @@ public final class GeminiProvider implements LlmProvider {
         return URI.create(base + "/v1beta/models/" + encodedModel + ":" + action);
     }
 
+    private URI modelsUri(String pageToken) {
+        String base = profile.baseUrl().orElse(DEFAULT_BASE_URL);
+        if (pageToken == null) {
+            return URI.create(base + "/v1beta/models?pageSize=1000");
+        }
+        return URI.create(
+                base
+                        + "/v1beta/models?pageSize=1000&pageToken="
+                        + AdapterSupport.encodeQueryParam(pageToken));
+    }
+
+    private void checkNotClosed() {
+        if (closed.get()) {
+            throw new LlmProviderError.Configuration("provider has been closed").toException();
+        }
+    }
+
+    private HttpRequest buildGetRequest(URI uri) {
+        HttpRequest.Builder rb = HttpEgress.newRequestBuilder(uri).GET();
+        authApplier.apply(rb);
+        return rb.build();
+    }
+
     private HttpRequest buildHttpRequest(URI uri, byte[] payload, boolean stream) {
         HttpRequest.Builder rb =
                 HttpEgress.newRequestBuilder(uri)
@@ -161,6 +187,10 @@ public final class GeminiProvider implements LlmProvider {
 
     @Override
     public LlmResponse dispatch(LlmRequest request, CancellationToken cancel) {
+        Objects.requireNonNull(request, "request");
+        Objects.requireNonNull(cancel, "cancel");
+        cancel.throwIfCancelled();
+        checkNotClosed();
         Preflight.check(this, request, false, cancel);
         byte[] payload = JsonCodec.stringify(buildBody(request)).getBytes(StandardCharsets.UTF_8);
         URI uri = endpointUri(request.model(), false);
@@ -190,6 +220,10 @@ public final class GeminiProvider implements LlmProvider {
 
     @Override
     public ChunkStream dispatchStream(LlmRequest request, CancellationToken cancel) {
+        Objects.requireNonNull(request, "request");
+        Objects.requireNonNull(cancel, "cancel");
+        cancel.throwIfCancelled();
+        checkNotClosed();
         Preflight.check(this, request, true, cancel);
         byte[] payload = JsonCodec.stringify(buildBody(request)).getBytes(StandardCharsets.UTF_8);
         URI uri = endpointUri(request.model(), true);
@@ -214,16 +248,129 @@ public final class GeminiProvider implements LlmProvider {
 
     @Override
     public List<ModelInfo> listModels(CancellationToken cancel) {
+        Objects.requireNonNull(cancel, "cancel");
         cancel.throwIfCancelled();
-        return List.of();
+        checkNotClosed();
+        if (vertexTarget != null) {
+            throw new LlmProviderError.Configuration(
+                            "listModels is not supported for Gemini Vertex (gcp_adc)")
+                    .toException();
+        }
+
+        List<ModelInfo> models = new ArrayList<>();
+        Set<String> seenTokens = new HashSet<>();
+        String pageToken = null;
+
+        for (int page = 1; page <= LlmProvider.MAX_MODEL_LIST_PAGES; page++) {
+            URI uri = modelsUri(pageToken);
+            HttpEgress.UnaryResponse resp =
+                    egress.sendUnaryWithRetry(cancel, () -> buildGetRequest(uri));
+
+            if (resp.status() < 200 || resp.status() >= 300) {
+                throw classifyError(
+                                resp.status(),
+                                resp.headers(),
+                                resp.body(),
+                                "",
+                                egress.options().maxRetryAfter())
+                        .toException();
+            }
+
+            JsonValue parsed;
+            try {
+                parsed = JsonCodec.parse(resp.body());
+            } catch (IllegalArgumentException ex) {
+                throw new LlmProviderError.Parse("invalid Gemini models JSON: " + ex.getMessage())
+                        .toException();
+            }
+            JsonValue.JsonObject root =
+                    parsed.asObject()
+                            .orElseThrow(
+                                    () ->
+                                            new LlmProviderError.Parse(
+                                                            "Gemini models response must be a JSON object")
+                                                    .toException());
+            JsonValue.JsonArray items =
+                    root.getArray("models")
+                            .orElseThrow(
+                                    () ->
+                                            new LlmProviderError.Parse(
+                                                            "Gemini models response missing 'models' array")
+                                                    .toException());
+
+            for (JsonValue item : items.elements()) {
+                JsonValue.JsonObject obj =
+                        item.asObject()
+                                .orElseThrow(
+                                        () ->
+                                                new LlmProviderError.Parse(
+                                                                "Gemini models entry must be an object")
+                                                        .toException());
+                String rawName =
+                        obj.getString("name")
+                                .filter(s -> !s.isEmpty())
+                                .orElseThrow(
+                                        () ->
+                                                new LlmProviderError.Parse(
+                                                                "Gemini models entry missing non-empty 'name'")
+                                                        .toException());
+                String id =
+                        rawName.startsWith("models/")
+                                ? rawName.substring("models/".length())
+                                : rawName;
+                if (id.isEmpty()) {
+                    throw new LlmProviderError.Parse(
+                                    "Gemini models entry 'name' resolves to empty id")
+                            .toException();
+                }
+                String displayName =
+                        obj.getString("displayName").filter(s -> !s.isEmpty()).orElse(null);
+                Long contextWindow =
+                        obj.getLong("inputTokenLimit").filter(v -> v >= 0L).orElse(null);
+                Long maxOutput =
+                        obj.getLong("outputTokenLimit").filter(v -> v >= 0L).orElse(null);
+                models.add(
+                        new ModelInfo(
+                                id,
+                                displayName,
+                                contextWindow,
+                                maxOutput,
+                                capabilitiesFor(id)));
+            }
+
+            String next = root.getString("nextPageToken").filter(s -> !s.isEmpty()).orElse(null);
+            if (next == null) {
+                return List.copyOf(models);
+            }
+            if (!seenTokens.add(next)) {
+                throw new LlmProviderError.Parse("Gemini models list repeated nextPageToken")
+                        .toException();
+            }
+            if (page >= LlmProvider.MAX_MODEL_LIST_PAGES) {
+                throw new LlmProviderError.Parse(
+                                "Gemini models list exceeded maximum of "
+                                        + LlmProvider.MAX_MODEL_LIST_PAGES
+                                        + " pages")
+                        .toException();
+            }
+            pageToken = next;
+        }
+
+        throw new LlmProviderError.Parse(
+                        "Gemini models list exceeded maximum of "
+                                + LlmProvider.MAX_MODEL_LIST_PAGES
+                                + " pages")
+                .toException();
     }
 
     @Override
     public void close() {
-        try {
-            egress.close();
-        } finally {
-            authApplier.close();
+        if (closed.compareAndSet(false, true)) {
+            try {
+                egress.close();
+            } finally {
+                authApplier.close();
+            }
         }
     }
 

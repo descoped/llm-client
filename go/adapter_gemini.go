@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +22,7 @@ type GeminiProvider struct {
 	authHeaderName string
 	mu             sync.RWMutex
 	authHeaderVal  []byte
+	closed         bool
 	isVertex       bool
 	vertexProject  string
 	vertexLocation string
@@ -100,6 +102,7 @@ func NewGeminiProvider(
 // Close zeroes secret header bytes held by this provider and closes idle connections.
 func (p *GeminiProvider) Close() error {
 	p.mu.Lock()
+	p.closed = true
 	if p.authHeaderVal != nil {
 		clear(p.authHeaderVal)
 		p.authHeaderVal = nil
@@ -169,17 +172,47 @@ func (p *GeminiProvider) endpointURL(model string, stream bool) string {
 	return fmt.Sprintf("%s/v1beta/models/%s:%s", base, encodedModel, action)
 }
 
-func (p *GeminiProvider) applyHeaders(req *http.Request, stream bool) error {
+func (p *GeminiProvider) modelsURL(pageToken string) string {
+	base := GeminiDefaultBaseURL
+	if p.profile.BaseURL() != nil {
+		base = *p.profile.BaseURL()
+	}
+	if pageToken == "" {
+		return base + "/v1beta/models?pageSize=1000"
+	}
+	return fmt.Sprintf("%s/v1beta/models?pageSize=1000&pageToken=%s", base, url.QueryEscape(pageToken))
+}
+
+func (p *GeminiProvider) checkOpen(ctx context.Context) error {
+	if ctx != nil && ctx.Err() != nil {
+		return NewCancelledError()
+	}
 	p.mu.RLock()
-	if p.authHeaderVal == nil {
+	closed := p.closed
+	p.mu.RUnlock()
+	if closed {
+		return NewConfigurationError("provider has been closed")
+	}
+	return nil
+}
+
+func (p *GeminiProvider) applyAuthHeader(req *http.Request) error {
+	p.mu.RLock()
+	if p.closed || p.authHeaderVal == nil {
 		p.mu.RUnlock()
-		return NewConfigurationError("provider credential has been closed")
+		return NewConfigurationError("provider has been closed")
 	}
 	val := string(p.authHeaderVal)
 	p.mu.RUnlock()
-
-	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(p.authHeaderName, val)
+	return nil
+}
+
+func (p *GeminiProvider) applyHeaders(req *http.Request, stream bool) error {
+	if err := p.applyAuthHeader(req); err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
 	if stream {
 		req.Header.Set("Accept", "text/event-stream")
 	}
@@ -187,6 +220,12 @@ func (p *GeminiProvider) applyHeaders(req *http.Request, stream bool) error {
 }
 
 func (p *GeminiProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
+	if err := p.checkOpen(ctx); err != nil {
+		return nil, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := PreflightCheck(ctx, p, req, false); err != nil {
 		return nil, err
 	}
@@ -226,6 +265,12 @@ func (p *GeminiProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResp
 }
 
 func (p *GeminiProvider) DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error) {
+	if err := p.checkOpen(ctx); err != nil {
+		return nil, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := PreflightCheck(ctx, p, req, true); err != nil {
 		return nil, err
 	}
@@ -267,10 +312,100 @@ func (p *GeminiProvider) DispatchStream(ctx context.Context, req LlmRequest) (*C
 }
 
 func (p *GeminiProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
-	if ctx != nil && ctx.Err() != nil {
-		return nil, NewCancelledError()
+	if err := p.checkOpen(ctx); err != nil {
+		return nil, err
 	}
-	return []ModelInfo{}, nil
+	if p.isVertex {
+		return nil, NewConfigurationError("ListModels is not supported for Gemini Vertex (gcp_adc)")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	models := []ModelInfo{}
+	seenTokens := make(map[string]struct{})
+	pageToken := ""
+
+	for page := 1; page <= MaxModelListPages; page++ {
+		endpoint := p.modelsURL(pageToken)
+		status, headers, rawBody, err := p.egress.sendUnaryWithRetry(ctx, func(reqCtx context.Context) (*http.Request, error) {
+			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
+			if err != nil {
+				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
+			}
+			if err := p.applyAuthHeader(httpReq); err != nil {
+				return nil, err
+			}
+			return httpReq, nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		if status < 200 || status >= 300 {
+			return nil, classifyGeminiError(status, headers, rawBody, "", p.egress.Options().MaxRetryAfter)
+		}
+
+		val, err := decodeJSONMap(rawBody)
+		if err != nil {
+			return nil, NewParseError(fmt.Sprintf("invalid Gemini models JSON: %v", err))
+		}
+		items, ok := jsonSlice(val, "models")
+		if !ok {
+			return nil, NewParseError("Gemini models response missing 'models' array")
+		}
+
+		for _, item := range items {
+			obj, ok := item.(map[string]any)
+			if !ok {
+				return nil, NewParseError("Gemini models entry must be an object")
+			}
+			rawName, ok := jsonString(obj, "name")
+			if !ok || rawName == "" {
+				return nil, NewParseError("Gemini models entry missing non-empty 'name'")
+			}
+			id := strings.TrimPrefix(rawName, "models/")
+			if id == "" {
+				return nil, NewParseError("Gemini models entry 'name' resolves to empty id")
+			}
+			var displayName *string
+			if dn, ok := jsonString(obj, "displayName"); ok && dn != "" {
+				d := dn
+				displayName = &d
+			}
+			var contextWindow *uint64
+			if cw, ok := jsonUint64(obj, "inputTokenLimit"); ok {
+				c := cw
+				contextWindow = &c
+			}
+			var maxOutput *uint64
+			if mo, ok := jsonUint64(obj, "outputTokenLimit"); ok {
+				m := mo
+				maxOutput = &m
+			}
+			models = append(models, ModelInfo{
+				ID:            id,
+				DisplayName:   displayName,
+				ContextWindow: contextWindow,
+				MaxOutput:     maxOutput,
+				Capabilities:  p.CapabilitiesFor(id),
+			})
+		}
+
+		next, ok := jsonString(val, "nextPageToken")
+		if !ok || next == "" {
+			return models, nil
+		}
+		if _, dup := seenTokens[next]; dup {
+			return nil, NewParseError("Gemini models list repeated nextPageToken")
+		}
+		seenTokens[next] = struct{}{}
+		if page >= MaxModelListPages {
+			return nil, NewParseError(fmt.Sprintf("Gemini models list exceeded maximum of %d pages", MaxModelListPages))
+		}
+		pageToken = next
+	}
+
+	return nil, NewParseError(fmt.Sprintf("Gemini models list exceeded maximum of %d pages", MaxModelListPages))
 }
 
 func isMintedGeminiID(id string) bool {

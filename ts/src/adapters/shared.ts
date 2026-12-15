@@ -1,6 +1,7 @@
 import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
-import { isPlainObject, type Message } from "../types.js";
+import type { LlmProvider } from "../provider.js";
+import { isPlainObject, type Message, type ModelInfo } from "../types.js";
 
 const lossyDecoder = new TextDecoder("utf-8", { fatal: false });
 
@@ -25,6 +26,56 @@ export function asNonNegInt(val: unknown): number | undefined {
     return Math.trunc(val);
   }
   return undefined;
+}
+
+export function asNonNegSafeInt(val: unknown): number | undefined {
+  if (typeof val === "number" && Number.isSafeInteger(val) && val >= 0) {
+    return val;
+  }
+  return undefined;
+}
+
+/** Parses OpenAI / OpenAI-compatible / Azure / OpenRouter `{ data: [{ id, ... }] }` model lists. */
+export function parseOpenAiModelsList(
+  provider: LlmProvider,
+  rawBody: Uint8Array,
+  includeOpenRouterFields: boolean,
+): ModelInfo[] {
+  let val: unknown;
+  try {
+    val = JSON.parse(decodeUtf8Lossy(rawBody));
+  } catch (err) {
+    throw LlmClientError.parse(
+      `invalid models list JSON: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  const root = asRecord(val);
+  const data = root?.["data"];
+  if (!Array.isArray(data)) {
+    throw LlmClientError.parse("models list response missing 'data' array");
+  }
+  const models: ModelInfo[] = [];
+  for (const item of data) {
+    const obj = asRecord(item);
+    if (obj === undefined) {
+      throw LlmClientError.parse("models list entry must be an object");
+    }
+    const id = asNonEmptyString(obj["id"]);
+    if (id === undefined) {
+      throw LlmClientError.parse("models list entry missing non-empty 'id'");
+    }
+    const displayName = includeOpenRouterFields ? asNonEmptyString(obj["name"]) : undefined;
+    const contextWindow = includeOpenRouterFields
+      ? asNonNegSafeInt(obj["context_length"])
+      : undefined;
+    models.push({
+      id,
+      ...(displayName !== undefined ? { display_name: displayName } : {}),
+      ...(contextWindow !== undefined ? { context_window: contextWindow } : {}),
+      capabilities: provider.capabilitiesFor(id),
+    });
+  }
+  return models;
 }
 
 /** Extracts at most one text-only `system` message (`spec/v0.1.md` §7). */

@@ -831,3 +831,460 @@ func TestHardeningAdapterAndEgressEdgeCases(t *testing.T) {
 		t.Fatalf("expected Transient(500) on Responses mid-stream server_error, got %v", err)
 	}
 }
+
+func TestDirectVendorFactoriesAndSecretZeroing(t *testing.T) {
+	// 1. All 7 factories succeed with valid arguments and support WithBaseURL / WithClientOptions.
+	var customOpts ClientOptions = DefaultClientOptions()
+	customOpts.CapabilitiesOverride = NewCapabilitySet(CapabilityBasicCompletion)
+
+	openaiProv, err := OpenAI("sk-openai-direct-secret", WithBaseURL("http://127.0.0.1:9999"), WithClientOptions(customOpts))
+	if err != nil {
+		t.Fatalf("OpenAI factory failed: %v", err)
+	}
+	if openaiProv.Kind() != ProviderKindOpenAI || openaiProv.AuthMode() != AuthModeAPIKey || openaiProv.MinOutputTokens() != 16 {
+		t.Fatalf("unexpected OpenAI provider metadata: kind=%s auth=%s min=%d", openaiProv.Kind(), openaiProv.AuthMode(), openaiProv.MinOutputTokens())
+	}
+	if !openaiProv.Capabilities().Has(CapabilityBasicCompletion) || openaiProv.Capabilities().Has(CapabilityStreaming) {
+		t.Fatalf("expected CapabilitiesOverride to apply on OpenAI factory, got %v", openaiProv.Capabilities().Sorted())
+	}
+	openaiBacking := openaiProv.(*OpenAIResponsesProvider).authHeader
+	_ = openaiProv.Close()
+	for i, b := range openaiBacking {
+		if b != 0 {
+			t.Fatalf("expected OpenAI secret byte %d zeroed on Close(), got %d", i, b)
+		}
+	}
+
+	geminiProv, err := Gemini("AIza-direct-secret")
+	if err != nil {
+		t.Fatalf("Gemini factory failed: %v", err)
+	}
+	if geminiProv.Kind() != ProviderKindGemini || geminiProv.AuthMode() != AuthModeAPIKey {
+		t.Fatalf("unexpected Gemini metadata: kind=%s auth=%s", geminiProv.Kind(), geminiProv.AuthMode())
+	}
+	gemBacking := geminiProv.(*GeminiProvider).authHeaderVal
+	_ = geminiProv.Close()
+	for i, b := range gemBacking {
+		if b != 0 {
+			t.Fatalf("expected Gemini secret byte %d zeroed on Close(), got %d", i, b)
+		}
+	}
+
+	vertexProv, err := GeminiVertex("my-gcp-project", "europe-west4", "ya29.direct-vertex-token")
+	if err != nil {
+		t.Fatalf("GeminiVertex factory failed: %v", err)
+	}
+	if vertexProv.Kind() != ProviderKindGemini || vertexProv.AuthMode() != AuthModeGCPADC {
+		t.Fatalf("unexpected GeminiVertex metadata: kind=%s auth=%s", vertexProv.Kind(), vertexProv.AuthMode())
+	}
+	vertexBacking := vertexProv.(*GeminiProvider).authHeaderVal
+	_ = vertexProv.Close()
+	for i, b := range vertexBacking {
+		if b != 0 {
+			t.Fatalf("expected GeminiVertex secret byte %d zeroed on Close(), got %d", i, b)
+		}
+	}
+
+	anthProv, err := Anthropic("sk-ant-direct-secret")
+	if err != nil {
+		t.Fatalf("Anthropic factory failed: %v", err)
+	}
+	if anthProv.Kind() != ProviderKindAnthropic || anthProv.AuthMode() != AuthModeAPIKey {
+		t.Fatalf("unexpected Anthropic metadata: kind=%s auth=%s", anthProv.Kind(), anthProv.AuthMode())
+	}
+	anthBacking := anthProv.(*AnthropicProvider).authHeaderVal
+	_ = anthProv.Close()
+	for i, b := range anthBacking {
+		if b != 0 {
+			t.Fatalf("expected Anthropic secret byte %d zeroed on Close(), got %d", i, b)
+		}
+	}
+
+	orProv, err := OpenRouter("sk-or-direct-secret")
+	if err != nil {
+		t.Fatalf("OpenRouter factory failed: %v", err)
+	}
+	if orProv.Kind() != ProviderKindOpenRouter || orProv.AuthMode() != AuthModeAPIKey {
+		t.Fatalf("unexpected OpenRouter metadata: kind=%s auth=%s", orProv.Kind(), orProv.AuthMode())
+	}
+	orBacking := orProv.(*OpenAIChatProvider).authHeader
+	_ = orProv.Close()
+	for i, b := range orBacking {
+		if b != 0 {
+			t.Fatalf("expected OpenRouter secret byte %d zeroed on Close(), got %d", i, b)
+		}
+	}
+
+	// OpenAICompatible: keyless loopback succeeds, authenticated remote succeeds.
+	localProv, err := OpenAICompatible("http://127.0.0.1:11434", "")
+	if err != nil {
+		t.Fatalf("OpenAICompatible keyless loopback failed: %v", err)
+	}
+	if localProv.Kind() != ProviderKindOpenAICompatible || localProv.AuthMode() != AuthModeUnspecified {
+		t.Fatalf("unexpected keyless loopback metadata: kind=%s auth=%s", localProv.Kind(), localProv.AuthMode())
+	}
+	_ = localProv.Close()
+
+	remoteCompat, err := OpenAICompatible("https://inference.example.com", "sk-compat-secret")
+	if err != nil {
+		t.Fatalf("OpenAICompatible authenticated remote failed: %v", err)
+	}
+	if remoteCompat.AuthMode() != AuthModeAPIKey {
+		t.Fatalf("expected AuthModeAPIKey, got %s", remoteCompat.AuthMode())
+	}
+	compatBacking := remoteCompat.(*OpenAIChatProvider).authHeader
+	_ = remoteCompat.Close()
+	for i, b := range compatBacking {
+		if b != 0 {
+			t.Fatalf("expected OpenAICompatible secret byte %d zeroed on Close(), got %d", i, b)
+		}
+	}
+
+	azureProv, err := AzureOpenAI("https://my-res.openai.azure.com", "gpt-6-luna", "2024-10-21", "az-direct-secret")
+	if err != nil {
+		t.Fatalf("AzureOpenAI factory failed: %v", err)
+	}
+	if azureProv.Kind() != ProviderKindOpenAICompatible || azureProv.AuthMode() != AuthModeAPIKey {
+		t.Fatalf("unexpected AzureOpenAI metadata: kind=%s auth=%s", azureProv.Kind(), azureProv.AuthMode())
+	}
+	azureBacking := azureProv.(*OpenAIChatProvider).authHeader
+	_ = azureProv.Close()
+	for i, b := range azureBacking {
+		if b != 0 {
+			t.Fatalf("expected AzureOpenAI secret byte %d zeroed on Close(), got %d", i, b)
+		}
+	}
+
+	// 2. Fail-closed checks across direct factories.
+	assertConfigErr := func(name string, err error) {
+		t.Helper()
+		var pe *LlmProviderError
+		if !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration {
+			t.Fatalf("%s: expected ErrKindConfiguration, got %v", name, err)
+		}
+	}
+
+	_, err = OpenAI("")
+	assertConfigErr("OpenAI empty key", err)
+	_, err = OpenAI("sk-bad\r\nkey")
+	assertConfigErr("OpenAI CRLF key", err)
+	_, err = OpenAI("sk-ok", WithBaseURL("http://api.example.com"))
+	assertConfigErr("OpenAI insecure non-loopback http", err)
+	_, err = Gemini("   ")
+	assertConfigErr("Gemini blank key", err)
+	_, err = GeminiVertex("my-proj", "europe-west4", "")
+	assertConfigErr("GeminiVertex empty access_token", err)
+	_, err = GeminiVertex("my-proj", "europe-west4", "   ")
+	assertConfigErr("GeminiVertex whitespace access_token", err)
+	_, err = GeminiVertex("../evil", "europe-west4", "ya29.tok")
+	assertConfigErr("GeminiVertex invalid project", err)
+	_, err = Anthropic("")
+	assertConfigErr("Anthropic empty key", err)
+	_, err = OpenRouter("")
+	assertConfigErr("OpenRouter empty key", err)
+	_, err = OpenAICompatible("https://remote.example.com", "")
+	assertConfigErr("OpenAICompatible remote without key", err)
+	_, err = OpenAICompatible("http://127.0.0.1:11434", "   ")
+	assertConfigErr("OpenAICompatible whitespace key", err)
+	_, err = OpenAICompatible("http://remote.example.com", "sk-ok")
+	assertConfigErr("OpenAICompatible non-loopback http", err)
+	_, err = AzureOpenAI("https://my-res.openai.azure.com", "..", "2024-10-21", "az-key")
+	assertConfigErr("AzureOpenAI dot-segment deployment", err)
+	_, err = AzureOpenAI("https://my-res.openai.azure.com", "dep", "", "az-key")
+	assertConfigErr("AzureOpenAI empty api_version", err)
+}
+
+func TestClosedProviderOrderAcrossAllProviders(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	openaiProv, err := OpenAI("sk-closed-oai", WithBaseURL(srv.URL))
+	if err != nil {
+		t.Fatalf("OpenAI: %v", err)
+	}
+	chatKeyless, err := OpenAICompatible(srv.URL, "")
+	if err != nil {
+		t.Fatalf("OpenAICompatible: %v", err)
+	}
+	geminiProv, err := Gemini("gem-closed", WithBaseURL(srv.URL))
+	if err != nil {
+		t.Fatalf("Gemini: %v", err)
+	}
+	anthProv, err := Anthropic("ant-closed", WithBaseURL(srv.URL))
+	if err != nil {
+		t.Fatalf("Anthropic: %v", err)
+	}
+	replayProv := NewReplayProvider(ProviderKindOpenAI, LlmCassette{
+		Scenario:     "closed-test",
+		Capabilities: NewCapabilitySet(CapabilityBasicCompletion),
+		Entries:      []CassetteEntry{},
+	})
+
+	providers := []struct {
+		name string
+		prov LlmProvider
+	}{
+		{"openai", openaiProv},
+		{"openai_compatible_keyless", chatKeyless},
+		{"gemini", geminiProv},
+		{"anthropic", anthProv},
+		{"replay", replayProv},
+	}
+
+	// Request that would fail pre-flight (empty model, 0 max_tokens, streaming/tools) if pre-flight ran first.
+	invalidReq := LlmRequest{
+		Model:     "",
+		Messages:  []Message{UserMessage("hi")},
+		MaxTokens: 0,
+	}
+
+	cancelledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	for _, tc := range providers {
+		if err := tc.prov.Close(); err != nil {
+			t.Fatalf("%s Close: %v", tc.name, err)
+		}
+
+		// Cancelled beats closed on Dispatch, DispatchStream, ListModels.
+		var pe *LlmProviderError
+		if _, err := tc.prov.Dispatch(cancelledCtx, invalidReq); !errors.As(err, &pe) || pe.Kind != ErrKindCancelled {
+			t.Fatalf("%s Dispatch(cancelled after close): expected cancelled, got %v", tc.name, err)
+		}
+		if _, err := tc.prov.DispatchStream(cancelledCtx, invalidReq); !errors.As(err, &pe) || pe.Kind != ErrKindCancelled {
+			t.Fatalf("%s DispatchStream(cancelled after close): expected cancelled, got %v", tc.name, err)
+		}
+		if _, err := tc.prov.ListModels(cancelledCtx); !errors.As(err, &pe) || pe.Kind != ErrKindCancelled {
+			t.Fatalf("%s ListModels(cancelled after close): expected cancelled, got %v", tc.name, err)
+		}
+
+		// Closed beats pre-flight on Dispatch, DispatchStream, and fails closed on ListModels.
+		if _, err := tc.prov.Dispatch(context.Background(), invalidReq); !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration || !strings.Contains(pe.Message, "closed") {
+			t.Fatalf("%s Dispatch(closed): expected configuration('closed'), got %v", tc.name, err)
+		}
+		if _, err := tc.prov.DispatchStream(context.Background(), invalidReq); !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration || !strings.Contains(pe.Message, "closed") {
+			t.Fatalf("%s DispatchStream(closed): expected configuration('closed'), got %v", tc.name, err)
+		}
+		if _, err := tc.prov.ListModels(context.Background()); !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration || !strings.Contains(pe.Message, "closed") {
+			t.Fatalf("%s ListModels(closed): expected configuration('closed'), got %v", tc.name, err)
+		}
+	}
+
+	if hits.Load() != 0 {
+		t.Fatalf("expected 0 HTTP requests from closed providers, got %d", hits.Load())
+	}
+}
+
+func TestCollectStreamContract(t *testing.T) {
+	// 1. Nil stream fails closed with configuration error.
+	if _, err := CollectStream(nil, nil); err == nil {
+		t.Fatal("expected error for nil stream")
+	} else {
+		var pe *LlmProviderError
+		if !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration {
+			t.Fatalf("expected ErrKindConfiguration for nil stream, got %v", err)
+		}
+	}
+
+	// 2. Normal collection with nil callback closes stream and returns finalized response.
+	var closed atomic.Bool
+	ch1 := make(chan streamItem, 4)
+	ch1 <- streamItem{chunk: ModelIDChunk{Model: "gpt-6-luna"}}
+	ch1 <- streamItem{chunk: TextDeltaChunk{Text: "Hello "}}
+	ch1 <- streamItem{chunk: TextDeltaChunk{Text: "world"}}
+	ch1 <- streamItem{chunk: MessageDeltaChunk{FinishReason: FinishReasonEndTurn{}, Usage: &TokenUsage{InputTokens: 2, OutputTokens: 3}}}
+	close(ch1)
+	s1 := newChunkStream(ch1, func() { closed.Store(true) })
+
+	resp, err := CollectStream(s1, nil)
+	if err != nil {
+		t.Fatalf("CollectStream(nil callback): %v", err)
+	}
+	if !closed.Load() {
+		t.Fatal("expected stream.Close() to be called")
+	}
+	if resp.Text() != "Hello world" || resp.ModelID != "gpt-6-luna" {
+		t.Fatalf("unexpected CollectStream response: %+v", resp)
+	}
+
+	// 3. Push-before-callback: invalid chunk returns ErrKindParse, does NOT invoke onChunk for the bad chunk, and closes stream.
+	closed.Store(false)
+	ch2 := make(chan streamItem, 3)
+	ch2 <- streamItem{chunk: TextDeltaChunk{Text: "ok"}}
+	ch2 <- streamItem{chunk: ToolUseDeltaChunk{PartialArgs: "{}"}} // unstarted_tool_use_delta
+	ch2 <- streamItem{chunk: MessageDeltaChunk{FinishReason: FinishReasonEndTurn{}}}
+	close(ch2)
+	s2 := newChunkStream(ch2, func() { closed.Store(true) })
+
+	var seenKinds []string
+	_, err = CollectStream(s2, func(c StreamingChunk) {
+		seenKinds = append(seenKinds, c.StreamingChunkKind())
+	})
+	var pe *LlmProviderError
+	if !errors.As(err, &pe) || pe.Kind != ErrKindParse {
+		t.Fatalf("expected ErrKindParse on invalid chunk, got %v", err)
+	}
+	if !closed.Load() {
+		t.Fatal("expected stream.Close() on aggregator push error")
+	}
+	if len(seenKinds) != 1 || seenKinds[0] != "text_delta" {
+		t.Fatalf("expected onChunk only for valid chunk prior to push error, got %v", seenKinds)
+	}
+
+	// 4. Finalize error (missing_finish_reason) maps to ErrKindParse and closes stream.
+	closed.Store(false)
+	ch3 := make(chan streamItem, 1)
+	ch3 <- streamItem{chunk: TextDeltaChunk{Text: "no finish"}}
+	close(ch3)
+	s3 := newChunkStream(ch3, func() { closed.Store(true) })
+	_, err = CollectStream(s3, nil)
+	if !errors.As(err, &pe) || pe.Kind != ErrKindParse {
+		t.Fatalf("expected ErrKindParse on missing finish reason, got %v", err)
+	}
+	if !closed.Load() {
+		t.Fatal("expected stream.Close() on finalize error")
+	}
+
+	// 5. Stream error propagates and closes stream.
+	closed.Store(false)
+	ch4 := make(chan streamItem, 1)
+	ch4 <- streamItem{err: NewUpstreamTimeoutError(TimeoutPhaseStreamIdle)}
+	close(ch4)
+	s4 := newChunkStream(ch4, func() { closed.Store(true) })
+	_, err = CollectStream(s4, nil)
+	if !errors.As(err, &pe) || pe.Kind != ErrKindUpstreamTimeout || pe.Phase != TimeoutPhaseStreamIdle {
+		t.Fatalf("expected stream_idle timeout, got %v", err)
+	}
+	if !closed.Load() {
+		t.Fatal("expected stream.Close() on stream error")
+	}
+
+	// 6. Panic inside onChunk still guarantees stream.Close().
+	closed.Store(false)
+	ch5 := make(chan streamItem, 2)
+	ch5 <- streamItem{chunk: TextDeltaChunk{Text: "boom"}}
+	close(ch5)
+	s5 := newChunkStream(ch5, func() { closed.Store(true) })
+	var recovered any
+	func() {
+		defer func() { recovered = recover() }()
+		_, _ = CollectStream(s5, func(StreamingChunk) {
+			panic("callback panic")
+		})
+	}()
+	if recovered != "callback panic" {
+		t.Fatalf("expected panic to propagate, got %v", recovered)
+	}
+	if !closed.Load() {
+		t.Fatal("expected stream.Close() even when onChunk panics")
+	}
+}
+
+func TestListModelsMalformedAndRecordingDelegation(t *testing.T) {
+	// Malformed JSON / missing array / empty id fail closed with ErrKindParse.
+	bodies := []struct {
+		name string
+		kind ProviderKind
+		body string
+	}{
+		{"openai_not_json", ProviderKindOpenAI, "not-json"},
+		{"openai_missing_data", ProviderKindOpenAI, `{}`},
+		{"openai_empty_id", ProviderKindOpenAI, `{"data":[{"id":""}]}`},
+		{"gemini_missing_models", ProviderKindGemini, `{}`},
+		{"gemini_prefix_only_name", ProviderKindGemini, `{"models":[{"name":"models/"}]}`},
+		{"anthropic_missing_data", ProviderKindAnthropic, `{}`},
+		{"anthropic_empty_id", ProviderKindAnthropic, `{"data":[{"id":""}]}`},
+	}
+
+	for _, tc := range bodies {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(tc.body))
+		}))
+		var prov LlmProvider
+		var err error
+		switch tc.kind {
+		case ProviderKindOpenAI:
+			prov, err = OpenAI("sk-test", WithBaseURL(srv.URL))
+		case ProviderKindGemini:
+			prov, err = Gemini("gem-test", WithBaseURL(srv.URL))
+		case ProviderKindAnthropic:
+			prov, err = Anthropic("ant-test", WithBaseURL(srv.URL))
+		}
+		if err != nil {
+			srv.Close()
+			t.Fatalf("%s create provider: %v", tc.name, err)
+		}
+		_, listErr := prov.ListModels(context.Background())
+		_ = prov.Close()
+		srv.Close()
+		var pe *LlmProviderError
+		if !errors.As(listErr, &pe) || pe.Kind != ErrKindParse {
+			t.Fatalf("%s: expected ErrKindParse, got %v", tc.name, listErr)
+		}
+	}
+
+	// RecordingProvider delegates ListModels to inner.
+	okSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"gpt-6-luna"}]}`))
+	}))
+	defer okSrv.Close()
+
+	inner, err := OpenAI("sk-rec-test", WithBaseURL(okSrv.URL))
+	if err != nil {
+		t.Fatalf("OpenAI: %v", err)
+	}
+	rec := NewRecordingProvider(inner)
+	defer rec.Close()
+
+	models, err := rec.ListModels(context.Background())
+	if err != nil || len(models) != 1 || models[0].ID != "gpt-6-luna" {
+		t.Fatalf("expected RecordingProvider.ListModels delegation, got models=%+v err=%v", models, err)
+	}
+}
+
+func TestResponseAndMessageHelperEdgeCases(t *testing.T) {
+	// ToAssistantMessage returns a copy of Content slice (mutating it does not mutate resp.Content).
+	resp := LlmResponse{
+		Content:      []ContentBlock{TextBlock{Text: "hello"}},
+		FinishReason: FinishReasonEndTurn{},
+		ModelID:      "gpt-6-luna",
+	}
+	msg := resp.ToAssistantMessage()
+	msg.Content[0] = TextBlock{Text: "mutated"}
+	if resp.Text() != "hello" {
+		t.Fatalf("ToAssistantMessage aliased response content slice")
+	}
+
+	// ToolUses returns non-nil empty slice when none exist.
+	if uses := resp.ToolUses(); uses == nil || len(uses) != 0 {
+		t.Fatalf("expected non-nil empty slice from ToolUses(), got %#v", uses)
+	}
+
+	// DecodeJSON rejects trailing garbage with ErrKindParse.
+	trailing := LlmResponse{
+		Content:      []ContentBlock{TextBlock{Text: `{"ok":true} extra`}},
+		FinishReason: FinishReasonEndTurn{},
+		ModelID:      "gpt-6-luna",
+	}
+	var dst map[string]any
+	err := trailing.DecodeJSON(&dst)
+	var pe *LlmProviderError
+	if !errors.As(err, &pe) || pe.Kind != ErrKindParse {
+		t.Fatalf("expected ErrKindParse on trailing JSON tokens, got %v", err)
+	}
+
+	// OpenAICompatible and AzureOpenAI refuse WithBaseURL fail-closed.
+	if _, err := OpenAICompatible("http://127.0.0.1:11434", "", WithBaseURL("https://other.example.com")); !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration {
+		t.Fatalf("expected ErrKindConfiguration when WithBaseURL passed to OpenAICompatible, got %v", err)
+	}
+	if _, err := AzureOpenAI("https://example.openai.azure.com", "gpt-6-luna", "2024-10-21", "az-key", WithBaseURL("https://other.example.com")); !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration {
+		t.Fatalf("expected ErrKindConfiguration when WithBaseURL passed to AzureOpenAI, got %v", err)
+	}
+}

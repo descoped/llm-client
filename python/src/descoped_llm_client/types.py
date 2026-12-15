@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any, Literal, TypeAlias, assert_never
+from typing import Any, Literal, NoReturn, TypeAlias, assert_never
 
 
 class ProviderKind(StrEnum):
@@ -61,6 +62,16 @@ def _config_error(message: str) -> Exception:
     from descoped_llm_client.error import LlmProviderError
 
     return LlmProviderError.configuration(message)
+
+
+def _parse_error(detail: str) -> Exception:
+    from descoped_llm_client.error import LlmProviderError
+
+    return LlmProviderError.parse(detail)
+
+
+def _reject_non_finite_json_constant(token: str) -> NoReturn:
+    raise ValueError(f"non-standard JSON constant {token!r}")
 
 
 def _check_unknown_keys(data: Mapping[str, Any], allowed: frozenset[str], context: str) -> None:
@@ -473,6 +484,33 @@ class Message:
     def assistant(cls, text: str) -> Message:
         return cls(role=Role.ASSISTANT, content=(TextBlock(text=text),))
 
+    @classmethod
+    def tool_result(cls, id_or_call: str | ToolUseBlock, output: str) -> Message:
+        tool_use_id = id_or_call.id if isinstance(id_or_call, ToolUseBlock) else id_or_call
+        return cls(
+            role=Role.USER,
+            content=(ToolResultBlock(tool_use_id=tool_use_id, output=output, is_error=False),),
+        )
+
+    @classmethod
+    def tool_error(cls, id_or_call: str | ToolUseBlock, error: str) -> Message:
+        tool_use_id = id_or_call.id if isinstance(id_or_call, ToolUseBlock) else id_or_call
+        return cls(
+            role=Role.USER,
+            content=(ToolResultBlock(tool_use_id=tool_use_id, output=error, is_error=True),),
+        )
+
+    @classmethod
+    def tool_results(cls, blocks: Sequence[ToolResultBlock]) -> Message:
+        if isinstance(blocks, (str, bytes)) or not blocks:
+            raise _config_error("tool_results requires at least one ToolResultBlock")
+        validated: list[ToolResultBlock] = []
+        for block in blocks:
+            if not isinstance(block, ToolResultBlock):
+                raise _config_error("tool_results accepts only ToolResultBlock instances")
+            validated.append(block)
+        return cls(role=Role.USER, content=tuple(validated))
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "role": self.role.value,
@@ -824,6 +862,60 @@ class LlmResponse:
     usage: TokenUsage
     model_id: str
     upstream_route: UpstreamRoute | None = None
+
+    @property
+    def text(self) -> str:
+        """Concatenate all TextBlock.text values in wire order (empty string if none)."""
+        parts: list[str] = []
+        for block in self.content:
+            match block:
+                case TextBlock(text=text):
+                    parts.append(text)
+                case ToolUseBlock() | ToolResultBlock() | ThinkingBlock() | RedactedThinkingBlock():
+                    pass
+                case _:
+                    assert_never(block)
+        return "".join(parts)
+
+    @property
+    def thinking(self) -> str:
+        """Concatenate all ThinkingBlock.text values in wire order (excludes RedactedThinking)."""
+        parts: list[str] = []
+        for block in self.content:
+            match block:
+                case ThinkingBlock(text=text):
+                    parts.append(text)
+                case TextBlock() | ToolUseBlock() | ToolResultBlock() | RedactedThinkingBlock():
+                    pass
+                case _:
+                    assert_never(block)
+        return "".join(parts)
+
+    @property
+    def tool_uses(self) -> tuple[ToolUseBlock, ...]:
+        """Return all ToolUseBlock instances in wire order."""
+        found: list[ToolUseBlock] = []
+        for block in self.content:
+            match block:
+                case ToolUseBlock():
+                    found.append(block)
+                case TextBlock() | ToolResultBlock() | ThinkingBlock() | RedactedThinkingBlock():
+                    pass
+                case _:
+                    assert_never(block)
+        return tuple(found)
+
+    def to_assistant_message(self) -> Message:
+        """Wrap response content verbatim as an assistant Message for multi-turn replay."""
+        return Message(role=Role.ASSISTANT, content=self.content)
+
+    def parse_json(self) -> Any:
+        """Parse response text strictly as JSON (no markdown-fence stripping)."""
+        raw = self.text
+        try:
+            return json.loads(raw, parse_constant=_reject_non_finite_json_constant)
+        except (json.JSONDecodeError, ValueError) as exc:
+            raise _parse_error(f"response text is not valid JSON: {exc}") from exc
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {

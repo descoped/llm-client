@@ -1,0 +1,97 @@
+{
+  "suite": "message-helpers",
+  "spec_version": "0.1",
+  "cases": [
+    {
+      "id": "vectors/message-helpers/tool-result-from-id",
+      "description": "tool_result(id, output) constructs a user message with one non-error tool_result block",
+      "op": "tool_result",
+      "tool_use_id": "call_1",
+      "output": "{\"temp_c\":2}",
+      "expected": {
+        "outcome": "ok",
+        "message": {
+          "role": "user",
+          "content": [
+            {
+              "kind": "tool_result",
+              "tool_use_id": "call_1",
+              "output": "{\"temp_c\":2}",
+              "is_error": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "vectors/message-helpers/tool-error-from-id",
+      "description": "tool_error(id, error) constructs a user message with one is_error=true tool_result block",
+      "op": "tool_error",
+      "tool_use_id": "call_2",
+      "output": "permission denied",
+      "expected": {
+        "outcome": "ok",
+        "message": {
+          "role": "user",
+          "content": [
+            {
+              "kind": "tool_result",
+              "tool_use_id": "call_2",
+              "output": "permission denied",
+              "is_error": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "vectors/message-helpers/tool-results-multiple-in-one-turn",
+      "description": "tool_results(blocks) bundles parallel tool results in order inside a single user turn",
+      "op": "tool_results",
+      "blocks": [
+        {
+          "kind": "tool_result",
+          "tool_use_id": "call_a",
+          "output": "ok-a",
+          "is_error": false
+        },
+        {
+          "kind": "tool_result",
+          "tool_use_id": "call_b",
+          "output": "err-b",
+          "is_error": true
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "message": {
+          "role": "user",
+          "content": [
+            {
+              "kind": "tool_result",
+              "tool_use_id": "call_a",
+              "output": "ok-a",
+              "is_error": false
+            },
+            {
+              "kind": "tool_result",
+              "tool_use_id": "call_b",
+              "output": "err-b",
+              "is_error": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "vectors/message-helpers/tool-results-err-empty",
+      "description": "tool_results([]) fails closed with configuration error rather than producing an empty user turn",
+      "op": "tool_results",
+      "blocks": [],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "configuration" }
+      }
+    }
+  ]
+}

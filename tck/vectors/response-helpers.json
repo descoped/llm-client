@@ -1,0 +1,147 @@
+{
+  "suite": "response-helpers",
+  "spec_version": "0.1",
+  "cases": [
+    {
+      "id": "vectors/response-helpers/text-and-thinking-concat",
+      "description": "text() and thinking() concatenate matching blocks in wire order (excluding redacted_thinking); tool_uses() preserves tool_use order",
+      "response": {
+        "content": [
+          { "kind": "thinking", "text": "Plan step 1. ", "signature": "sig-t1" },
+          { "kind": "redacted_thinking", "data": "opaque-blob" },
+          { "kind": "text", "text": "Hello, " },
+          { "kind": "thinking", "text": "Plan step 2." },
+          { "kind": "tool_use", "id": "call_1", "name": "lookup", "input": { "q": "a" }, "signature": "sig-u1" },
+          { "kind": "text", "text": "world!" },
+          { "kind": "tool_use", "id": "call_2", "name": "fetch", "input": { "id": 2 } }
+        ],
+        "finish_reason": { "kind": "tool_use" },
+        "usage": { "input_tokens": 10, "output_tokens": 20, "cached_tokens": 0 },
+        "model_id": "test-model"
+      },
+      "expected": {
+        "text": "Hello, world!",
+        "thinking": "Plan step 1. Plan step 2.",
+        "tool_uses": [
+          { "kind": "tool_use", "id": "call_1", "name": "lookup", "input": { "q": "a" }, "signature": "sig-u1" },
+          { "kind": "tool_use", "id": "call_2", "name": "fetch", "input": { "id": 2 } }
+        ]
+      }
+    },
+    {
+      "id": "vectors/response-helpers/empty-content-projections",
+      "description": "Empty response content projects empty strings for text/thinking and empty list for tool_uses",
+      "response": {
+        "content": [],
+        "finish_reason": { "kind": "end_turn" },
+        "usage": { "input_tokens": 5, "output_tokens": 0, "cached_tokens": 0 },
+        "model_id": "test-model"
+      },
+      "expected": {
+        "text": "",
+        "thinking": "",
+        "tool_uses": []
+      }
+    },
+    {
+      "id": "vectors/response-helpers/to-assistant-message-verbatim",
+      "description": "to_assistant_message() preserves thinking signatures, encrypted payloads, empty-text signed thinking, redacted_thinking, and tool_use signatures verbatim",
+      "response": {
+        "content": [
+          { "kind": "thinking", "text": "", "signature": "thought-sig-empty", "encrypted": "enc-blob-1" },
+          { "kind": "redacted_thinking", "data": "redacted-xyz" },
+          { "kind": "tool_use", "id": "call_9", "name": "get_weather", "input": { "city": "Oslo" }, "signature": "tool-sig-9" },
+          { "kind": "text", "text": "Checking Oslo weather." }
+        ],
+        "finish_reason": { "kind": "tool_use" },
+        "usage": { "input_tokens": 12, "output_tokens": 18, "cached_tokens": 4 },
+        "model_id": "test-model"
+      },
+      "expected": {
+        "assistant_message": {
+          "role": "assistant",
+          "content": [
+            { "kind": "thinking", "text": "", "signature": "thought-sig-empty", "encrypted": "enc-blob-1" },
+            { "kind": "redacted_thinking", "data": "redacted-xyz" },
+            { "kind": "tool_use", "id": "call_9", "name": "get_weather", "input": { "city": "Oslo" }, "signature": "tool-sig-9" },
+            { "kind": "text", "text": "Checking Oslo weather." }
+          ]
+        }
+      }
+    },
+    {
+      "id": "vectors/response-helpers/parse-json-valid-object",
+      "description": "parse_json() parses concatenated Text blocks as strict JSON object",
+      "response": {
+        "content": [
+          { "kind": "thinking", "text": "not json at all" },
+          { "kind": "text", "text": "{\"city\":\"Oslo\"," },
+          { "kind": "text", "text": "\"temp_c\":2,\"tags\":[\"clear\"]}" }
+        ],
+        "finish_reason": { "kind": "end_turn" },
+        "usage": { "input_tokens": 8, "output_tokens": 9, "cached_tokens": 0 },
+        "model_id": "test-model"
+      },
+      "expected": {
+        "parse_json": {
+          "outcome": "ok",
+          "value": { "city": "Oslo", "temp_c": 2, "tags": ["clear"] }
+        }
+      }
+    },
+    {
+      "id": "vectors/response-helpers/parse-json-valid-array",
+      "description": "parse_json() accepts valid JSON arrays",
+      "response": {
+        "content": [
+          { "kind": "text", "text": "[1, \"two\", true, null]" }
+        ],
+        "finish_reason": { "kind": "end_turn" },
+        "usage": { "input_tokens": 3, "output_tokens": 4, "cached_tokens": 0 },
+        "model_id": "test-model"
+      },
+      "expected": {
+        "parse_json": {
+          "outcome": "ok",
+          "value": [1, "two", true, null]
+        }
+      }
+    },
+    {
+      "id": "vectors/response-helpers/parse-json-err-fenced-markdown",
+      "description": "parse_json() refuses markdown-fenced JSON fail-closed with LlmProviderError.parse (no fence stripping)",
+      "response": {
+        "content": [
+          { "kind": "text", "text": "```json\n{\"ok\": true}\n```" }
+        ],
+        "finish_reason": { "kind": "end_turn" },
+        "usage": { "input_tokens": 5, "output_tokens": 6, "cached_tokens": 0 },
+        "model_id": "test-model"
+      },
+      "expected": {
+        "parse_json": {
+          "outcome": "error",
+          "error_kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "vectors/response-helpers/parse-json-err-empty-or-invalid",
+      "description": "parse_json() refuses empty text (no Text blocks) fail-closed with LlmProviderError.parse",
+      "response": {
+        "content": [
+          { "kind": "thinking", "text": "{\"not_text\":true}" }
+        ],
+        "finish_reason": { "kind": "end_turn" },
+        "usage": { "input_tokens": 4, "output_tokens": 4, "cached_tokens": 0 },
+        "model_id": "test-model"
+      },
+      "expected": {
+        "parse_json": {
+          "outcome": "error",
+          "error_kind": "parse"
+        }
+      }
+    }
+  ]
+}

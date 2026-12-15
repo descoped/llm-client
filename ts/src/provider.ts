@@ -1,5 +1,6 @@
+import { StreamAggregator } from "./aggregator.js";
 import type { ProviderAuthMode } from "./credential.js";
-import { LlmClientError } from "./error.js";
+import { LlmClientError, StreamAggregatorError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
 import type { ProviderKind } from "./profile.js";
 import { SchemaDialectError, validateDialect } from "./schema.js";
@@ -22,6 +23,7 @@ export const DEFAULT_RETRY_BACKOFF_BASE_MS = 500;
 export const DEFAULT_RETRY_BACKOFF_CEILING_MS = 8_000;
 export const DEFAULT_MAX_RETRY_AFTER_MS = 60_000;
 export const MAX_RATE_LIMIT_RETRIES = 6;
+export const MAX_MODEL_LIST_PAGES = 20;
 
 export interface ClientOptions {
   readonly connectTimeoutMs?: number;
@@ -253,5 +255,61 @@ export function preflightCheck(
       break;
     default:
       assertNever(kind, "unhandled ProviderKind");
+  }
+}
+
+/**
+ * Drains a `ChunkStream` through the normative `StreamAggregator` and returns the final
+ * `LlmResponse` (`spec/v0.1.md` §4.3).
+ *
+ * Calls `StreamAggregator.push(chunk)` first and invokes `onChunk` only for chunks that
+ * pushed cleanly. Always closes the async iterator in `finally` even if the stream,
+ * aggregator, or `onChunk` throws.
+ */
+export async function collectStream(
+  stream: ChunkStream,
+  onChunk?: (chunk: StreamingChunk) => void,
+): Promise<LlmResponse> {
+  const agg = new StreamAggregator();
+  const iterator = stream[Symbol.asyncIterator]();
+  let hasError = false;
+  try {
+    while (true) {
+      const step = await iterator.next();
+      if (step.done) {
+        break;
+      }
+      const chunk = step.value;
+      try {
+        agg.push(chunk);
+      } catch (err) {
+        if (err instanceof StreamAggregatorError) {
+          throw err.toLlmClientError();
+        }
+        throw err;
+      }
+      onChunk?.(chunk);
+    }
+    try {
+      return agg.finalize();
+    } catch (err) {
+      if (err instanceof StreamAggregatorError) {
+        throw err.toLlmClientError();
+      }
+      throw err;
+    }
+  } catch (err) {
+    hasError = true;
+    throw err;
+  } finally {
+    if (typeof iterator.return === "function") {
+      try {
+        await iterator.return();
+      } catch (closeErr) {
+        if (!hasError) {
+          throw closeErr;
+        }
+      }
+    }
   }
 }

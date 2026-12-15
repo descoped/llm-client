@@ -11,6 +11,7 @@ from descoped_llm_client.adapters._common import (
     as_nonneg_int,
     extract_single_system_text,
     parse_openai_error,
+    parse_openai_models_list,
 )
 from descoped_llm_client.credential import (
     ApiKeyCredential,
@@ -125,11 +126,16 @@ class OpenAiResponsesProvider(LlmProvider):
         base = self._profile.base_url or OPENAI_DEFAULT_BASE_URL
         return f"{base}/v1/responses"
 
+    def _models_url(self) -> str:
+        base = self._profile.base_url or OPENAI_DEFAULT_BASE_URL
+        return f"{base}/v1/models"
+
+    def _auth_headers(self) -> dict[str, str]:
+        return {"authorization": f"Bearer {self._credential._expose_key()}"}
+
     def _headers(self, stream: bool) -> dict[str, str]:
-        headers = {
-            "authorization": f"Bearer {self._credential._expose_key()}",
-            "content-type": "application/json",
-        }
+        headers = self._auth_headers()
+        headers["content-type"] = "application/json"
         if stream:
             headers["accept"] = "text/event-stream"
         return headers
@@ -230,7 +236,19 @@ class OpenAiResponsesProvider(LlmProvider):
             raise LlmProviderError.cancelled()
         if self._closed:
             raise LlmProviderError.configuration("provider has been closed")
-        return []
+        url = self._models_url()
+        status, headers, raw_body = await self._egress.send_unary_with_retry(
+            cancel,
+            lambda client: client.build_request("GET", url, headers=self._auth_headers()),
+        )
+        if not (200 <= status < 300):
+            classified = parse_openai_error(status, raw_body, "")
+            if isinstance(classified, LlmProviderError):
+                raise classified
+            raise classify_generic_status(
+                status, headers, classified, self._egress.options.max_retry_after
+            )
+        return parse_openai_models_list(self, raw_body, include_openrouter_fields=False)
 
     async def aclose(self) -> None:
         self._closed = True

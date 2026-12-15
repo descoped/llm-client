@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from typing import Any, assert_never
+from urllib.parse import quote
 
 import httpx
 
@@ -21,6 +22,7 @@ from descoped_llm_client.egress import ChunkStream, HttpEgress, classify_generic
 from descoped_llm_client.error import LlmProviderError
 from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import (
+    MAX_MODEL_LIST_PAGES,
     CancellationToken,
     ClientOptions,
     LlmProvider,
@@ -136,11 +138,14 @@ class AnthropicProvider(LlmProvider):
         base = self._profile.base_url or ANTHROPIC_DEFAULT_BASE_URL
         return f"{base}/v1/messages"
 
-    def _headers(self, *, stream: bool) -> dict[str, str]:
-        headers: dict[str, str] = {
-            "content-type": "application/json",
-            "anthropic-version": ANTHROPIC_VERSION,
-        }
+    def _models_url(self, after_id: str | None) -> str:
+        base = self._profile.base_url or ANTHROPIC_DEFAULT_BASE_URL
+        if after_id is not None:
+            return f"{base}/v1/models?limit=1000&after_id={quote(after_id, safe='')}"
+        return f"{base}/v1/models?limit=1000"
+
+    def _auth_and_version_headers(self) -> dict[str, str]:
+        headers: dict[str, str] = {"anthropic-version": ANTHROPIC_VERSION}
         cred = self._credential
         match cred:
             case ApiKeyCredential():
@@ -150,6 +155,11 @@ class AnthropicProvider(LlmProvider):
                 headers["anthropic-beta"] = ANTHROPIC_OAUTH_BETA
             case _:
                 assert_never(cred)
+        return headers
+
+    def _headers(self, *, stream: bool) -> dict[str, str]:
+        headers = self._auth_and_version_headers()
+        headers["content-type"] = "application/json"
         if stream:
             headers["accept"] = "text/event-stream"
         return headers
@@ -244,7 +254,73 @@ class AnthropicProvider(LlmProvider):
             raise LlmProviderError.cancelled()
         if self._closed:
             raise LlmProviderError.configuration("provider has been closed")
-        return []
+
+        models: list[ModelInfo] = []
+        seen_cursors: set[str] = set()
+        after_id: str | None = None
+
+        for page in range(1, MAX_MODEL_LIST_PAGES + 1):
+            url = self._models_url(after_id)
+            status, headers, raw_body = await self._egress.send_unary_with_retry(
+                cancel,
+                lambda client, _url=url: client.build_request(
+                    "GET", _url, headers=self._auth_and_version_headers()
+                ),
+            )
+            if not (200 <= status < 300):
+                raise _classify_anthropic_error(
+                    status, headers, raw_body, "", self._egress.options.max_retry_after
+                )
+
+            try:
+                val = json.loads(raw_body)
+            except json.JSONDecodeError as exc:
+                raise LlmProviderError.parse(f"invalid Anthropic models JSON: {exc}") from exc
+            if not isinstance(val, dict):
+                raise LlmProviderError.parse("Anthropic models response missing 'data' array")
+            items = val.get("data")
+            if not isinstance(items, list):
+                raise LlmProviderError.parse("Anthropic models response missing 'data' array")
+
+            for item in items:
+                if not isinstance(item, dict):
+                    raise LlmProviderError.parse("Anthropic models entry must be an object")
+                raw_id = item.get("id")
+                if not isinstance(raw_id, str) or not raw_id:
+                    raise LlmProviderError.parse("Anthropic models entry missing non-empty 'id'")
+                raw_dn = item.get("display_name")
+                display_name = raw_dn if isinstance(raw_dn, str) and raw_dn else None
+                models.append(
+                    ModelInfo(
+                        id=raw_id,
+                        display_name=display_name,
+                        context_window=None,
+                        max_output=None,
+                        capabilities=self.capabilities_for(raw_id),
+                    )
+                )
+
+            has_more = val.get("has_more") is True
+            if not has_more:
+                return models
+
+            last_id = val.get("last_id")
+            if not isinstance(last_id, str) or not last_id:
+                raise LlmProviderError.parse(
+                    "Anthropic models response set has_more=true without non-empty last_id"
+                )
+            if last_id in seen_cursors:
+                raise LlmProviderError.parse("Anthropic models list repeated last_id cursor")
+            seen_cursors.add(last_id)
+            if page >= MAX_MODEL_LIST_PAGES:
+                raise LlmProviderError.parse(
+                    f"Anthropic models list exceeded maximum of {MAX_MODEL_LIST_PAGES} pages"
+                )
+            after_id = last_id
+
+        raise LlmProviderError.parse(
+            f"Anthropic models list exceeded maximum of {MAX_MODEL_LIST_PAGES} pages"
+        )
 
     async def aclose(self) -> None:
         self._closed = True

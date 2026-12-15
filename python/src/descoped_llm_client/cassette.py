@@ -283,7 +283,7 @@ class ReplayProvider(LlmProvider):
             raise LlmProviderError.cancelled()
         if self._closed:
             raise LlmProviderError.configuration("provider has been closed")
-        return []
+        raise LlmProviderError.configuration("ReplayProvider does not support list_models")
 
     async def aclose(self) -> None:
         self._closed = True

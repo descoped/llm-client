@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +26,7 @@ type AnthropicProvider struct {
 	authHeaderName string
 	mu             sync.RWMutex
 	authHeaderVal  []byte
+	closed         bool
 	sendOAuthBeta  bool
 	egress         *httpEgress
 	capabilities   CapabilitySet
@@ -91,6 +93,7 @@ func NewAnthropicProvider(
 // Close zeroes secret header bytes held by this provider and closes idle connections.
 func (p *AnthropicProvider) Close() error {
 	p.mu.Lock()
+	p.closed = true
 	if p.authHeaderVal != nil {
 		clear(p.authHeaderVal)
 		p.authHeaderVal = nil
@@ -142,21 +145,52 @@ func (p *AnthropicProvider) endpointURL() string {
 	return base + "/v1/messages"
 }
 
-func (p *AnthropicProvider) applyHeaders(req *http.Request, stream bool) error {
+func (p *AnthropicProvider) modelsURL(afterID string) string {
+	base := AnthropicDefaultBaseURL
+	if p.profile.BaseURL() != nil {
+		base = *p.profile.BaseURL()
+	}
+	if afterID == "" {
+		return base + "/v1/models?limit=1000"
+	}
+	return fmt.Sprintf("%s/v1/models?limit=1000&after_id=%s", base, url.QueryEscape(afterID))
+}
+
+func (p *AnthropicProvider) checkOpen(ctx context.Context) error {
+	if ctx != nil && ctx.Err() != nil {
+		return NewCancelledError()
+	}
 	p.mu.RLock()
-	if p.authHeaderVal == nil {
+	closed := p.closed
+	p.mu.RUnlock()
+	if closed {
+		return NewConfigurationError("provider has been closed")
+	}
+	return nil
+}
+
+func (p *AnthropicProvider) applyAuthAndVersionHeaders(req *http.Request) error {
+	p.mu.RLock()
+	if p.closed || p.authHeaderVal == nil {
 		p.mu.RUnlock()
-		return NewConfigurationError("provider credential has been closed")
+		return NewConfigurationError("provider has been closed")
 	}
 	val := string(p.authHeaderVal)
 	p.mu.RUnlock()
 
-	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("anthropic-version", AnthropicVersion)
 	req.Header.Set(p.authHeaderName, val)
 	if p.sendOAuthBeta {
 		req.Header.Set("anthropic-beta", AnthropicOAuthBeta)
 	}
+	return nil
+}
+
+func (p *AnthropicProvider) applyHeaders(req *http.Request, stream bool) error {
+	if err := p.applyAuthAndVersionHeaders(req); err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
 	if stream {
 		req.Header.Set("Accept", "text/event-stream")
 	}
@@ -164,6 +198,12 @@ func (p *AnthropicProvider) applyHeaders(req *http.Request, stream bool) error {
 }
 
 func (p *AnthropicProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
+	if err := p.checkOpen(ctx); err != nil {
+		return nil, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := PreflightCheck(ctx, p, req, false); err != nil {
 		return nil, err
 	}
@@ -203,6 +243,12 @@ func (p *AnthropicProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmR
 }
 
 func (p *AnthropicProvider) DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error) {
+	if err := p.checkOpen(ctx); err != nil {
+		return nil, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := PreflightCheck(ctx, p, req, true); err != nil {
 		return nil, err
 	}
@@ -248,10 +294,88 @@ func (p *AnthropicProvider) DispatchStream(ctx context.Context, req LlmRequest) 
 }
 
 func (p *AnthropicProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
-	if ctx != nil && ctx.Err() != nil {
-		return nil, NewCancelledError()
+	if err := p.checkOpen(ctx); err != nil {
+		return nil, err
 	}
-	return []ModelInfo{}, nil
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	models := []ModelInfo{}
+	seenCursors := make(map[string]struct{})
+	afterID := ""
+
+	for page := 1; page <= MaxModelListPages; page++ {
+		endpoint := p.modelsURL(afterID)
+		status, headers, rawBody, err := p.egress.sendUnaryWithRetry(ctx, func(reqCtx context.Context) (*http.Request, error) {
+			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
+			if err != nil {
+				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
+			}
+			if err := p.applyAuthAndVersionHeaders(httpReq); err != nil {
+				return nil, err
+			}
+			return httpReq, nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		if status < 200 || status >= 300 {
+			return nil, classifyAnthropicError(status, headers, rawBody, "", p.egress.Options().MaxRetryAfter)
+		}
+
+		val, err := decodeJSONMap(rawBody)
+		if err != nil {
+			return nil, NewParseError(fmt.Sprintf("invalid Anthropic models JSON: %v", err))
+		}
+		items, ok := jsonSlice(val, "data")
+		if !ok {
+			return nil, NewParseError("Anthropic models response missing 'data' array")
+		}
+
+		for _, item := range items {
+			obj, ok := item.(map[string]any)
+			if !ok {
+				return nil, NewParseError("Anthropic models entry must be an object")
+			}
+			id, ok := jsonString(obj, "id")
+			if !ok || id == "" {
+				return nil, NewParseError("Anthropic models entry missing non-empty 'id'")
+			}
+			var displayName *string
+			if dn, ok := jsonString(obj, "display_name"); ok && dn != "" {
+				d := dn
+				displayName = &d
+			}
+			models = append(models, ModelInfo{
+				ID:            id,
+				DisplayName:   displayName,
+				ContextWindow: nil,
+				MaxOutput:     nil,
+				Capabilities:  p.CapabilitiesFor(id),
+			})
+		}
+
+		hasMore, _ := jsonBool(val, "has_more")
+		if !hasMore {
+			return models, nil
+		}
+
+		nextCursor, ok := jsonString(val, "last_id")
+		if !ok || nextCursor == "" {
+			return nil, NewParseError("Anthropic models response set has_more=true without non-empty last_id")
+		}
+		if _, dup := seenCursors[nextCursor]; dup {
+			return nil, NewParseError("Anthropic models list repeated last_id cursor")
+		}
+		seenCursors[nextCursor] = struct{}{}
+		if page >= MaxModelListPages {
+			return nil, NewParseError(fmt.Sprintf("Anthropic models list exceeded maximum of %d pages", MaxModelListPages))
+		}
+		afterID = nextCursor
+	}
+
+	return nil, NewParseError(fmt.Sprintf("Anthropic models list exceeded maximum of %d pages", MaxModelListPages))
 }
 
 func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {

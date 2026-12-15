@@ -4,6 +4,7 @@ import json
 import uuid
 from collections.abc import Mapping
 from typing import Any, assert_never
+from urllib.parse import quote
 
 import httpx
 
@@ -23,6 +24,7 @@ from descoped_llm_client.egress import ChunkStream, HttpEgress, classify_generic
 from descoped_llm_client.error import LlmProviderError
 from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import (
+    MAX_MODEL_LIST_PAGES,
     CancellationToken,
     ClientOptions,
     LlmProvider,
@@ -152,8 +154,14 @@ class GeminiProvider(LlmProvider):
             case _:
                 assert_never(cred)
 
-    def _headers(self, *, stream: bool) -> dict[str, str]:
-        headers: dict[str, str] = {"content-type": "application/json"}
+    def _models_url(self, page_token: str | None) -> str:
+        base = self._profile.base_url or GEMINI_DEFAULT_BASE_URL
+        if page_token is not None:
+            return f"{base}/v1beta/models?pageSize=1000&pageToken={quote(page_token, safe='')}"
+        return f"{base}/v1beta/models?pageSize=1000"
+
+    def _auth_headers(self) -> dict[str, str]:
+        headers: dict[str, str] = {}
         cred = self._credential
         match cred:
             case ApiKeyCredential():
@@ -169,6 +177,11 @@ class GeminiProvider(LlmProvider):
                 headers["authorization"] = f"Bearer {tok}"
             case _:
                 assert_never(cred)
+        return headers
+
+    def _headers(self, *, stream: bool) -> dict[str, str]:
+        headers = self._auth_headers()
+        headers["content-type"] = "application/json"
         if stream:
             headers["accept"] = "text/event-stream"
         return headers
@@ -262,7 +275,87 @@ class GeminiProvider(LlmProvider):
             raise LlmProviderError.cancelled()
         if self._closed:
             raise LlmProviderError.configuration("provider has been closed")
-        return []
+        if isinstance(self._credential, GcpAdcCredential):
+            raise LlmProviderError.configuration(
+                "list_models is not supported for Gemini Vertex (gcp_adc)"
+            )
+
+        models: list[ModelInfo] = []
+        seen_tokens: set[str] = set()
+        page_token: str | None = None
+
+        for page in range(1, MAX_MODEL_LIST_PAGES + 1):
+            url = self._models_url(page_token)
+            status, headers, raw_body = await self._egress.send_unary_with_retry(
+                cancel,
+                lambda client, _url=url: client.build_request(
+                    "GET", _url, headers=self._auth_headers()
+                ),
+            )
+            if not (200 <= status < 300):
+                raise _classify_gemini_error(
+                    status, headers, raw_body, "", self._egress.options.max_retry_after
+                )
+
+            try:
+                val = json.loads(raw_body)
+            except json.JSONDecodeError as exc:
+                raise LlmProviderError.parse(f"invalid Gemini models JSON: {exc}") from exc
+            if not isinstance(val, dict):
+                raise LlmProviderError.parse("Gemini models response missing 'models' array")
+            items = val.get("models")
+            if not isinstance(items, list):
+                raise LlmProviderError.parse("Gemini models response missing 'models' array")
+
+            for item in items:
+                if not isinstance(item, dict):
+                    raise LlmProviderError.parse("Gemini models entry must be an object")
+                raw_name = item.get("name")
+                if not isinstance(raw_name, str) or not raw_name:
+                    raise LlmProviderError.parse("Gemini models entry missing non-empty 'name'")
+                model_id = raw_name.removeprefix("models/")
+                if not model_id:
+                    raise LlmProviderError.parse("Gemini models entry 'name' resolves to empty id")
+                raw_dn = item.get("displayName")
+                display_name = raw_dn if isinstance(raw_dn, str) and raw_dn else None
+                raw_in = item.get("inputTokenLimit")
+                context_window = (
+                    raw_in
+                    if isinstance(raw_in, int) and not isinstance(raw_in, bool) and raw_in >= 0
+                    else None
+                )
+                raw_out = item.get("outputTokenLimit")
+                max_output = (
+                    raw_out
+                    if isinstance(raw_out, int) and not isinstance(raw_out, bool) and raw_out >= 0
+                    else None
+                )
+                models.append(
+                    ModelInfo(
+                        id=model_id,
+                        display_name=display_name,
+                        context_window=context_window,
+                        max_output=max_output,
+                        capabilities=self.capabilities_for(model_id),
+                    )
+                )
+
+            raw_next = val.get("nextPageToken")
+            next_token = raw_next if isinstance(raw_next, str) and raw_next else None
+            if next_token is None:
+                return models
+            if next_token in seen_tokens:
+                raise LlmProviderError.parse("Gemini models list repeated nextPageToken")
+            seen_tokens.add(next_token)
+            if page >= MAX_MODEL_LIST_PAGES:
+                raise LlmProviderError.parse(
+                    f"Gemini models list exceeded maximum of {MAX_MODEL_LIST_PAGES} pages"
+                )
+            page_token = next_token
+
+        raise LlmProviderError.parse(
+            f"Gemini models list exceeded maximum of {MAX_MODEL_LIST_PAGES} pages"
+        )
 
     async def aclose(self) -> None:
         self._closed = True

@@ -6,8 +6,10 @@ from typing import Any, assert_never
 from urllib.parse import quote
 
 from descoped_llm_client.error import LlmProviderError
+from descoped_llm_client.provider import LlmProvider
 from descoped_llm_client.types import (
     Message,
+    ModelInfo,
     RedactedThinkingBlock,
     Role,
     TextBlock,
@@ -96,3 +98,50 @@ def parse_openai_error(status: int, body: bytes, model: str) -> LlmProviderError
     if code:
         return f"{code}: {message}"
     return message
+
+
+def parse_openai_models_list(
+    provider: LlmProvider,
+    raw_body: bytes,
+    *,
+    include_openrouter_fields: bool,
+) -> list[ModelInfo]:
+    """Parse an OpenAI-family `{ data: [{ id, ... }] }` model listing body (spec/v0.1.md §7.1)."""
+    try:
+        val = json.loads(raw_body)
+    except json.JSONDecodeError as exc:
+        raise LlmProviderError.parse(f"invalid models list JSON: {exc}") from exc
+    if not isinstance(val, dict):
+        raise LlmProviderError.parse("models list response missing 'data' array")
+    data = val.get("data")
+    if not isinstance(data, list):
+        raise LlmProviderError.parse("models list response missing 'data' array")
+
+    models: list[ModelInfo] = []
+    for item in data:
+        if not isinstance(item, dict):
+            raise LlmProviderError.parse("models list entry must be an object")
+        raw_id = item.get("id")
+        if not isinstance(raw_id, str) or not raw_id:
+            raise LlmProviderError.parse("models list entry missing non-empty 'id'")
+
+        display_name: str | None = None
+        context_window: int | None = None
+        if include_openrouter_fields:
+            raw_name = item.get("name")
+            if isinstance(raw_name, str) and raw_name:
+                display_name = raw_name
+            raw_cw = item.get("context_length")
+            if isinstance(raw_cw, int) and not isinstance(raw_cw, bool) and raw_cw >= 0:
+                context_window = raw_cw
+
+        models.append(
+            ModelInfo(
+                id=raw_id,
+                display_name=display_name,
+                context_window=context_window,
+                max_output=None,
+                capabilities=provider.capabilities_for(raw_id),
+            )
+        )
+    return models

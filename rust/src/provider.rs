@@ -1,3 +1,4 @@
+use crate::aggregator::StreamAggregator;
 use crate::credential::ProviderAuthMode;
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
@@ -10,6 +11,7 @@ use serde_json::Value;
 use std::collections::{BTreeSet, HashSet};
 use std::pin::Pin;
 use std::time::Duration;
+use tokio_stream::StreamExt;
 use tokio_util::sync::CancellationToken;
 
 pub type ChunkStream = Pin<Box<dyn Stream<Item = Result<StreamingChunk, LlmProviderError>> + Send>>;
@@ -22,6 +24,7 @@ pub const DEFAULT_RETRY_BACKOFF_BASE: Duration = Duration::from_millis(500);
 pub const DEFAULT_RETRY_BACKOFF_CEILING: Duration = Duration::from_secs(8);
 pub const DEFAULT_MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
 pub const MAX_RATE_LIMIT_RETRIES: usize = 6;
+pub const MAX_MODEL_LIST_PAGES: usize = 20;
 
 #[derive(Debug, Clone)]
 pub struct ClientOptions {
@@ -170,4 +173,27 @@ pub fn preflight_check(
         ProviderKind::Gemini | ProviderKind::Anthropic => {}
     }
     Ok(())
+}
+
+/// Drains a [`ChunkStream`] through the normative [`StreamAggregator`] and returns the final
+/// [`LlmResponse`], invoking `on_chunk` only for chunks that pushed cleanly (`spec/v0.1.md` §4.3).
+///
+/// The stream is always dropped on return or error. Callers without a live callback pass `|_| {}`.
+pub async fn collect_stream<F>(
+    mut stream: ChunkStream,
+    mut on_chunk: F,
+) -> Result<LlmResponse, LlmProviderError>
+where
+    F: FnMut(&StreamingChunk) + Send,
+{
+    let mut agg = StreamAggregator::new();
+    while let Some(item) = stream.next().await {
+        let chunk = item?;
+        agg.push(chunk.clone())
+            .map_err(|e| LlmProviderError::parse(e.to_string()))?;
+        on_chunk(&chunk);
+    }
+    drop(stream);
+    agg.finalize()
+        .map_err(|e| LlmProviderError::parse(e.to_string()))
 }

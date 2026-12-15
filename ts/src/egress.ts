@@ -258,7 +258,7 @@ export interface OutboundRequest {
   readonly url: string;
   readonly method: string;
   readonly headers: Record<string, string>;
-  readonly body: string;
+  readonly body?: string;
 }
 
 export interface UnaryResponse {
@@ -368,11 +368,13 @@ function sendNodeHttpRequest(
 
     const isHttps = parsedUrl.protocol === "https:";
     const transport = isHttps ? https : http;
-    const bodyBuf = Buffer.from(req.body, "utf8");
+    const bodyBuf = req.body !== undefined ? Buffer.from(req.body, "utf8") : undefined;
     const headers: Record<string, string> = {
       ...req.headers,
-      "content-length": String(bodyBuf.byteLength),
     };
+    if (bodyBuf !== undefined) {
+      headers["content-length"] = String(bodyBuf.byteLength);
+    }
     if (isStream && !Object.keys(headers).some((k) => k.toLowerCase() === "accept-encoding")) {
       headers["accept-encoding"] = "identity";
     }
@@ -548,7 +550,11 @@ function sendNodeHttpRequest(
     });
 
     try {
-      clientReq.end(bodyBuf);
+      if (bodyBuf !== undefined) {
+        clientReq.end(bodyBuf);
+      } else {
+        clientReq.end();
+      }
     } catch (err) {
       if (!settled) {
         settled = true;

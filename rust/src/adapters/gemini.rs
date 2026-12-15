@@ -1,16 +1,18 @@
-use crate::adapters::{encode_path_segment, extract_single_system_text};
+use crate::adapters::{encode_path_segment, encode_query_value, extract_single_system_text};
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::egress::{HttpEgress, classify_generic_status, sensitive_header_value};
 use crate::error::LlmProviderError;
 use crate::profile::{ProviderKind, ProviderProfile};
-use crate::provider::{ChunkStream, ClientOptions, LlmProvider, preflight_check};
+use crate::provider::{
+    ChunkStream, ClientOptions, LlmProvider, MAX_MODEL_LIST_PAGES, preflight_check,
+};
 use crate::sse::SseEvent;
 use crate::types::{
     ContentBlock, FinishReason, LlmRequest, LlmResponse, ModelInfo, ProviderCapability,
     ReasoningEffort, ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice,
 };
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
@@ -107,15 +109,33 @@ impl GeminiProvider {
         }
     }
 
+    fn models_url(&self, page_token: Option<&str>) -> String {
+        let base = self.profile.base_url().unwrap_or(GEMINI_DEFAULT_BASE_URL);
+        match page_token {
+            Some(tok) => format!(
+                "{base}/v1beta/models?pageSize=1000&pageToken={}",
+                encode_query_value(tok)
+            ),
+            None => format!("{base}/v1beta/models?pageSize=1000"),
+        }
+    }
+
+    fn apply_auth_header(
+        &self,
+        req: reqwest::RequestBuilder,
+    ) -> Result<reqwest::RequestBuilder, LlmProviderError> {
+        let (header_name, header_val) = Self::materialize_auth_header(&self.credential)?;
+        Ok(req.header(header_name, header_val))
+    }
+
     fn apply_headers(
         &self,
         mut req: reqwest::RequestBuilder,
         stream: bool,
     ) -> Result<reqwest::RequestBuilder, LlmProviderError> {
-        let (header_name, header_val) = Self::materialize_auth_header(&self.credential)?;
-        req = req
-            .header("content-type", "application/json")
-            .header(header_name, header_val);
+        req = self
+            .apply_auth_header(req)?
+            .header("content-type", "application/json");
         if stream {
             req = req.header("accept", "text/event-stream");
         }
@@ -220,7 +240,98 @@ impl LlmProvider for GeminiProvider {
         if cancel.is_cancelled() {
             return Err(LlmProviderError::Cancelled);
         }
-        Ok(Vec::new())
+        if self.credential.expose_gcp_adc().is_some() {
+            return Err(LlmProviderError::configuration(
+                "list_models is not supported for Gemini Vertex (gcp_adc)",
+            ));
+        }
+
+        let mut models = Vec::new();
+        let mut seen_tokens: HashSet<String> = HashSet::new();
+        let mut page_token: Option<String> = None;
+
+        for page in 1..=MAX_MODEL_LIST_PAGES {
+            let url = self.models_url(page_token.as_deref());
+            let (status, headers, raw_body) = self
+                .egress
+                .send_unary_with_retry(cancel, |client| self.apply_auth_header(client.get(&url)))
+                .await?;
+
+            if !(200..300).contains(&status) {
+                return Err(classify_gemini_error(
+                    status,
+                    &headers,
+                    &raw_body,
+                    "",
+                    self.egress.options().max_retry_after,
+                ));
+            }
+
+            let val: Value = serde_json::from_slice(&raw_body)
+                .map_err(|e| LlmProviderError::parse(format!("invalid Gemini models JSON: {e}")))?;
+            let items = val.get("models").and_then(Value::as_array).ok_or_else(|| {
+                LlmProviderError::parse("Gemini models response missing 'models' array")
+            })?;
+
+            for item in items {
+                let obj = item.as_object().ok_or_else(|| {
+                    LlmProviderError::parse("Gemini models entry must be an object")
+                })?;
+                let raw_name = obj
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        LlmProviderError::parse("Gemini models entry missing non-empty 'name'")
+                    })?;
+                let id = raw_name.strip_prefix("models/").unwrap_or(raw_name);
+                if id.is_empty() {
+                    return Err(LlmProviderError::parse(
+                        "Gemini models entry 'name' resolves to empty id",
+                    ));
+                }
+                let display_name = obj
+                    .get("displayName")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned);
+                let context_window = obj.get("inputTokenLimit").and_then(Value::as_u64);
+                let max_output = obj.get("outputTokenLimit").and_then(Value::as_u64);
+                models.push(ModelInfo {
+                    capabilities: self.capabilities_for(id),
+                    id: id.to_string(),
+                    display_name,
+                    context_window,
+                    max_output,
+                });
+            }
+
+            let next = val
+                .get("nextPageToken")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
+            match next {
+                None => return Ok(models),
+                Some(tok) => {
+                    if !seen_tokens.insert(tok.clone()) {
+                        return Err(LlmProviderError::parse(
+                            "Gemini models list repeated nextPageToken",
+                        ));
+                    }
+                    if page >= MAX_MODEL_LIST_PAGES {
+                        return Err(LlmProviderError::parse(format!(
+                            "Gemini models list exceeded maximum of {MAX_MODEL_LIST_PAGES} pages"
+                        )));
+                    }
+                    page_token = Some(tok);
+                }
+            }
+        }
+
+        Err(LlmProviderError::parse(format!(
+            "Gemini models list exceeded maximum of {MAX_MODEL_LIST_PAGES} pages"
+        )))
     }
 }
 

@@ -1,5 +1,8 @@
 use descoped_llm_client::CancellationToken;
-use descoped_llm_client::adapters::create_provider;
+use descoped_llm_client::adapters::{
+    anthropic, azure_openai, create_provider, gemini, gemini_vertex, openai, openai_compatible,
+    openrouter,
+};
 use descoped_llm_client::aggregator::StreamAggregator;
 use descoped_llm_client::cassette::{
     CassetteEntry, LlmCassette, RecordingProvider, ReplayProvider, jcs_canonicalize, request_digest,
@@ -10,7 +13,7 @@ use descoped_llm_client::error::{
     AggregatorError, LlmProviderError, ModelRouteError, ProfileError, UpstreamTimeoutPhase,
 };
 use descoped_llm_client::profile::{ProviderKind, ProviderProfile, ProviderProfileParams};
-use descoped_llm_client::provider::{ClientOptions, LlmProvider};
+use descoped_llm_client::provider::{ChunkStream, ClientOptions, LlmProvider, collect_stream};
 use descoped_llm_client::routing::resolve_model_route;
 use descoped_llm_client::schema::{
     coerce_via_tool_use, extract_coerced_response, is_strict_conformant, validate_dialect,
@@ -27,7 +30,6 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, UNIX_EPOCH};
-use tokio_stream::StreamExt;
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -645,8 +647,6 @@ async fn execute_wire_scenario(
 
     let provider = create_provider(profile, credential, opts)
         .map_err(|e| format!("create_provider failed: {e}"))?;
-    let request: LlmRequest = serde_json::from_value(sc["request"].clone())
-        .map_err(|e| format!("parse LlmRequest: {e}"))?;
 
     let cancel = CancellationToken::new();
     if let Some(ms) = cancel_after_ms {
@@ -662,39 +662,114 @@ async fn execute_wire_scenario(
     }
 
     let mode = sc["mode"].as_str().unwrap();
+    let exp = &sc["expected"];
+
+    if mode == "list_models" {
+        let list_outcome = provider.list_models(&cancel).await;
+        match exp["outcome"].as_str().unwrap() {
+            "ok" => {
+                let models = list_outcome.map_err(|e| format!("expected ok, got error: {e:?}"))?;
+                let exp_models = exp["models"]
+                    .as_array()
+                    .ok_or_else(|| "expected.models must be an array".to_string())?;
+                if models.len() != exp_models.len() {
+                    return Err(format!(
+                        "model count mismatch: got {}, exp {}",
+                        models.len(),
+                        exp_models.len()
+                    ));
+                }
+                for (i, (actual, expected)) in models.iter().zip(exp_models.iter()).enumerate() {
+                    let exp_id = expected["id"].as_str().unwrap();
+                    if actual.id != exp_id {
+                        return Err(format!(
+                            "models[{i}].id mismatch: got '{}', exp '{exp_id}'",
+                            actual.id
+                        ));
+                    }
+                    let exp_dn = expected
+                        .get("display_name")
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned);
+                    if actual.display_name != exp_dn {
+                        return Err(format!(
+                            "models[{i}].display_name mismatch: got {:?}, exp {exp_dn:?}",
+                            actual.display_name
+                        ));
+                    }
+                    let exp_cw = expected.get("context_window").and_then(Value::as_u64);
+                    if actual.context_window != exp_cw {
+                        return Err(format!(
+                            "models[{i}].context_window mismatch: got {:?}, exp {exp_cw:?}",
+                            actual.context_window
+                        ));
+                    }
+                    let exp_mo = expected.get("max_output").and_then(Value::as_u64);
+                    if actual.max_output != exp_mo {
+                        return Err(format!(
+                            "models[{i}].max_output mismatch: got {:?}, exp {exp_mo:?}",
+                            actual.max_output
+                        ));
+                    }
+                    let expected_caps =
+                        if let Some(arr) = expected.get("capabilities").and_then(Value::as_array) {
+                            arr.iter()
+                                .map(|c| {
+                                    serde_json::from_value::<ProviderCapability>(c.clone()).unwrap()
+                                })
+                                .collect::<BTreeSet<_>>()
+                        } else {
+                            provider.capabilities_for(&actual.id)
+                        };
+                    if actual.capabilities != expected_caps {
+                        return Err(format!(
+                            "models[{i}].capabilities mismatch: got {:?}, exp {expected_caps:?}",
+                            actual.capabilities
+                        ));
+                    }
+                }
+            }
+            "error" => {
+                let err = list_outcome
+                    .err()
+                    .ok_or_else(|| "expected error, got ok model list".to_string())?;
+                verify_expected_error(&err, &exp["error"])?;
+            }
+            other => return Err(format!("unknown expected outcome {other}")),
+        }
+
+        let verify: Value = http
+            .post(format!("{server_url}/__tck/session/{sid}/verify"))
+            .send()
+            .await
+            .map_err(|e| format!("verify HTTP error: {e}"))?
+            .json()
+            .await
+            .map_err(|e| format!("verify JSON error: {e}"))?;
+        if verify["ok"].as_bool() != Some(true) {
+            return Err(format!("tck/server wire verification failed: {verify}"));
+        }
+        return Ok(());
+    }
+
+    let request: LlmRequest = serde_json::from_value(sc["request"].clone())
+        .map_err(|e| format!("parse LlmRequest: {e}"))?;
+
     let mut chunk_count = 0usize;
     let call_outcome: Result<LlmResponse, LlmProviderError> = match mode {
         "unary" => provider.dispatch(request, &cancel).await,
         "stream" => match provider.dispatch_stream(request, &cancel).await {
             Err(e) => Err(e),
-            Ok(mut stream) => {
-                let mut agg = StreamAggregator::new();
-                let mut stream_err = None;
-                while let Some(item) = stream.next().await {
-                    match item {
-                        Ok(chunk) => {
-                            chunk_count += 1;
-                            if let Err(ae) = agg.push(chunk) {
-                                stream_err = Some(LlmProviderError::from(ae));
-                                break;
-                            }
-                        }
-                        Err(e) => {
-                            stream_err = Some(e);
-                            break;
-                        }
-                    }
-                }
-                match stream_err {
-                    Some(e) => Err(e),
-                    None => agg.finalize().map_err(LlmProviderError::from),
-                }
+            Ok(stream) => {
+                collect_stream(stream, |_| {
+                    chunk_count += 1;
+                })
+                .await
             }
         },
         other => return Err(format!("unknown mode {other}")),
     };
 
-    let exp = &sc["expected"];
     match exp["outcome"].as_str().unwrap() {
         "ok" => {
             let resp = call_outcome.map_err(|e| format!("expected ok, got error: {e:?}"))?;
@@ -719,63 +794,7 @@ async fn execute_wire_scenario(
             let err = call_outcome
                 .err()
                 .ok_or_else(|| "expected error, got ok response".to_string())?;
-            let exp_err = &exp["error"];
-            let exp_kind = exp_err["kind"].as_str().unwrap();
-            if err.kind_str() != exp_kind {
-                return Err(format!(
-                    "error kind mismatch: expected '{exp_kind}', got '{err:?}'"
-                ));
-            }
-            match &err {
-                LlmProviderError::CapabilityUnsupported { capability } => {
-                    let exp_cap: ProviderCapability =
-                        serde_json::from_value(exp_err["capability"].clone()).unwrap();
-                    if capability != &exp_cap {
-                        return Err(format!(
-                            "capability mismatch: got {capability:?}, exp {exp_cap:?}"
-                        ));
-                    }
-                }
-                LlmProviderError::ContextExceeded { model, .. } => {
-                    if let Some(m) = exp_err.get("model").and_then(Value::as_str)
-                        && model != m
-                    {
-                        return Err(format!("model mismatch: got {model}, exp {m}"));
-                    }
-                }
-                LlmProviderError::Transient { status, .. } => {
-                    if let Some(s) = exp_err.get("status").and_then(Value::as_u64)
-                        && (*status as u64) != s
-                    {
-                        return Err(format!("status mismatch: got {status}, exp {s}"));
-                    }
-                }
-                LlmProviderError::UpstreamTimeout { phase } => {
-                    if let Some(p) = exp_err.get("phase").and_then(Value::as_str)
-                        && phase.as_str() != p
-                    {
-                        return Err(format!("phase mismatch: got {}, exp {p}", phase.as_str()));
-                    }
-                }
-                LlmProviderError::RateLimited {
-                    retry_after_seconds,
-                } => {
-                    if let Some(s) = exp_err.get("retry_after_seconds").and_then(Value::as_u64)
-                        && *retry_after_seconds != Some(s)
-                    {
-                        return Err(format!(
-                            "retry_after_seconds mismatch: got {retry_after_seconds:?}, exp Some({s})"
-                        ));
-                    }
-                }
-                LlmProviderError::Cancelled
-                | LlmProviderError::Configuration { .. }
-                | LlmProviderError::Filtered { .. }
-                | LlmProviderError::Status { .. }
-                | LlmProviderError::Parse { .. }
-                | LlmProviderError::Http { .. }
-                | LlmProviderError::Internal { .. } => {}
-            }
+            verify_expected_error(&err, &exp["error"])?;
         }
         other => return Err(format!("unknown expected outcome {other}")),
     }
@@ -795,6 +814,182 @@ async fn execute_wire_scenario(
     Ok(())
 }
 
+fn verify_expected_error(err: &LlmProviderError, exp_err: &Value) -> Result<(), String> {
+    let exp_kind = exp_err["kind"].as_str().unwrap();
+    if err.kind_str() != exp_kind {
+        return Err(format!(
+            "error kind mismatch: expected '{exp_kind}', got '{err:?}'"
+        ));
+    }
+    match err {
+        LlmProviderError::CapabilityUnsupported { capability } => {
+            let exp_cap: ProviderCapability =
+                serde_json::from_value(exp_err["capability"].clone()).unwrap();
+            if capability != &exp_cap {
+                return Err(format!(
+                    "capability mismatch: got {capability:?}, exp {exp_cap:?}"
+                ));
+            }
+        }
+        LlmProviderError::ContextExceeded { model, .. } => {
+            if let Some(m) = exp_err.get("model").and_then(Value::as_str)
+                && model != m
+            {
+                return Err(format!("model mismatch: got {model}, exp {m}"));
+            }
+        }
+        LlmProviderError::Transient { status, .. } | LlmProviderError::Status { status, .. } => {
+            if let Some(s) = exp_err.get("status").and_then(Value::as_u64)
+                && (*status as u64) != s
+            {
+                return Err(format!("status mismatch: got {status}, exp {s}"));
+            }
+        }
+        LlmProviderError::UpstreamTimeout { phase } => {
+            if let Some(p) = exp_err.get("phase").and_then(Value::as_str)
+                && phase.as_str() != p
+            {
+                return Err(format!("phase mismatch: got {}, exp {p}", phase.as_str()));
+            }
+        }
+        LlmProviderError::RateLimited {
+            retry_after_seconds,
+        } => {
+            if let Some(s) = exp_err.get("retry_after_seconds").and_then(Value::as_u64)
+                && *retry_after_seconds != Some(s)
+            {
+                return Err(format!(
+                    "retry_after_seconds mismatch: got {retry_after_seconds:?}, exp Some({s})"
+                ));
+            }
+        }
+        LlmProviderError::Cancelled
+        | LlmProviderError::Configuration { .. }
+        | LlmProviderError::Filtered { .. }
+        | LlmProviderError::Parse { .. }
+        | LlmProviderError::Http { .. }
+        | LlmProviderError::Internal { .. } => {}
+    }
+    Ok(())
+}
+
+fn run_response_helper_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<String>) {
+    let doc = load_json(&root.join("tck/vectors/response-helpers.json"));
+    for case in doc["cases"].as_array().unwrap() {
+        let id = case["id"].as_str().unwrap().to_string();
+        let resp: LlmResponse = serde_json::from_value(case["response"].clone()).unwrap();
+        let exp = &case["expected"];
+        let mut ok = true;
+
+        if let Some(exp_text) = exp.get("text").and_then(Value::as_str)
+            && resp.text() != exp_text
+        {
+            ok = false;
+        }
+        if let Some(exp_thinking) = exp.get("thinking").and_then(Value::as_str)
+            && resp.thinking() != exp_thinking
+        {
+            ok = false;
+        }
+        if let Some(exp_tools) = exp.get("tool_uses").and_then(Value::as_array) {
+            let actual: Vec<Value> = resp
+                .tool_uses()
+                .into_iter()
+                .map(|t| {
+                    let mut m = serde_json::Map::new();
+                    m.insert("kind".into(), json!("tool_use"));
+                    m.insert("id".into(), json!(t.id));
+                    m.insert("name".into(), json!(t.name));
+                    m.insert("input".into(), Value::Object(t.input.clone()));
+                    if let Some(sig) = t.signature {
+                        m.insert("signature".into(), json!(sig));
+                    }
+                    Value::Object(m)
+                })
+                .collect();
+            if &actual != exp_tools {
+                ok = false;
+            }
+        }
+        if let Some(exp_msg_val) = exp.get("assistant_message") {
+            let exp_msg: Message = serde_json::from_value(exp_msg_val.clone()).unwrap();
+            if resp.to_assistant_message() != exp_msg {
+                ok = false;
+            }
+        }
+        if let Some(pj) = exp.get("parse_json") {
+            match pj["outcome"].as_str().unwrap() {
+                "ok" => {
+                    if resp.parse_json().ok().as_ref() != Some(&pj["value"]) {
+                        ok = false;
+                    }
+                }
+                "error" => {
+                    let exp_kind = pj["error_kind"].as_str().unwrap();
+                    match resp.parse_json() {
+                        Err(e) if e.kind_str() == exp_kind => {}
+                        _ => ok = false,
+                    }
+                }
+                _ => ok = false,
+            }
+        }
+
+        if ok {
+            passed.push(id);
+        } else {
+            failed.push(id);
+        }
+    }
+}
+
+fn run_message_helper_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<String>) {
+    let doc = load_json(&root.join("tck/vectors/message-helpers.json"));
+    for case in doc["cases"].as_array().unwrap() {
+        let id = case["id"].as_str().unwrap().to_string();
+        let op = case["op"].as_str().unwrap();
+        let exp = &case["expected"];
+        let res: Result<Message, LlmProviderError> = match op {
+            "tool_result" => Ok(Message::tool_result(
+                case["tool_use_id"].as_str().unwrap(),
+                case["output"].as_str().unwrap(),
+            )),
+            "tool_error" => Ok(Message::tool_error(
+                case["tool_use_id"].as_str().unwrap(),
+                case["output"].as_str().unwrap(),
+            )),
+            "tool_results" => {
+                let blocks: Vec<ContentBlock> =
+                    serde_json::from_value(case["blocks"].clone()).unwrap();
+                Message::tool_results(blocks)
+            }
+            _ => Err(LlmProviderError::internal("unknown message-helper op")),
+        };
+        let ok = match exp["outcome"].as_str().unwrap() {
+            "ok" => {
+                let exp_msg: Message = serde_json::from_value(exp["message"].clone()).unwrap();
+                res.ok() == Some(exp_msg)
+            }
+            "error" => match (
+                &res,
+                exp.get("error")
+                    .and_then(|e| e.get("kind"))
+                    .and_then(Value::as_str),
+            ) {
+                (Err(e), Some(exp_kind)) => e.kind_str() == exp_kind,
+                (Err(_), None) => true,
+                (Ok(_), _) => false,
+            },
+            _ => false,
+        };
+        if ok {
+            passed.push(id);
+        } else {
+            failed.push(id);
+        }
+    }
+}
+
 #[tokio::test]
 async fn tck_conformance_100_percent() {
     let root = repo_root();
@@ -811,6 +1006,8 @@ async fn tck_conformance_100_percent() {
     run_schema_vectors(&root, &mut passed, &mut failed);
     run_retry_vectors(&root, &mut passed, &mut failed);
     run_cassette_vectors(&root, &mut passed, &mut failed);
+    run_response_helper_vectors(&root, &mut passed, &mut failed);
+    run_message_helper_vectors(&root, &mut passed, &mut failed);
     run_wire_suites(&root, &server.base_url, &mut passed, &mut failed).await;
 
     let report = json!({
@@ -918,6 +1115,155 @@ async fn cassette_recording_and_replay_roundtrip() {
     // Exhausted FIFO queue fails closed with internal error.
     let miss = replayer.dispatch(req, &cancel).await.unwrap_err();
     assert_eq!(miss.kind_str(), "internal");
+
+    // ReplayProvider.list_models fails closed with configuration (and cancellation wins).
+    let lm_err = replayer.list_models(&cancel).await.unwrap_err();
+    assert_eq!(lm_err.kind_str(), "configuration");
+    let cancelled = CancellationToken::new();
+    cancelled.cancel();
+    let lm_cancel = replayer.list_models(&cancelled).await.unwrap_err();
+    assert_eq!(lm_cancel.kind_str(), "cancelled");
+}
+
+#[test]
+fn direct_vendor_factories_validate_and_fail_closed() {
+    assert_eq!(openai("sk-ok").unwrap().kind(), ProviderKind::Openai);
+    assert_eq!(gemini("gem-ok").unwrap().kind(), ProviderKind::Gemini);
+    assert_eq!(
+        gemini_vertex("demo-proj", "europe-west4", "ya29.tok")
+            .unwrap()
+            .auth_mode(),
+        ProviderAuthMode::GcpAdc
+    );
+    assert_eq!(anthropic("sk-ant").unwrap().kind(), ProviderKind::Anthropic);
+    assert_eq!(
+        openrouter("sk-or").unwrap().kind(),
+        ProviderKind::Openrouter
+    );
+    assert_eq!(
+        openai_compatible("http://127.0.0.1:11434", None)
+            .unwrap()
+            .auth_mode(),
+        ProviderAuthMode::Unspecified
+    );
+    assert_eq!(
+        azure_openai(
+            "https://example.openai.azure.com",
+            "gpt-6-luna",
+            "2024-10-21",
+            "az-key"
+        )
+        .unwrap()
+        .kind(),
+        ProviderKind::OpenaiCompatible
+    );
+
+    // Fail closed checks
+    assert_eq!(
+        openai("sk-non-ascii-\u{00E9}").err().unwrap().kind_str(),
+        "configuration"
+    );
+    assert_eq!(
+        gemini_vertex("demo-proj", "europe-west4", "   ")
+            .err()
+            .unwrap()
+            .kind_str(),
+        "configuration"
+    );
+    assert_eq!(
+        openai_compatible("http://remote.example.com", Some("sk-k".into()))
+            .err()
+            .unwrap()
+            .kind_str(),
+        "configuration"
+    );
+    assert_eq!(
+        openai_compatible("https://remote.example.com", None)
+            .err()
+            .unwrap()
+            .kind_str(),
+        "configuration"
+    );
+    assert_eq!(
+        azure_openai(
+            "https://example.openai.azure.com",
+            "..",
+            "2024-10-21",
+            "az-key"
+        )
+        .err()
+        .unwrap()
+        .kind_str(),
+        "configuration"
+    );
+
+    // ToolUseRef converts directly into String for Message::tool_result / tool_error.
+    let resp = LlmResponse {
+        content: vec![ContentBlock::ToolUse {
+            id: "call_ref_1".into(),
+            name: "lookup".into(),
+            input: serde_json::Map::new(),
+            signature: None,
+        }],
+        finish_reason: FinishReason::ToolUse,
+        usage: Default::default(),
+        model_id: "gpt-6-luna".into(),
+        upstream_route: None,
+    };
+    let calls = resp.tool_uses();
+    assert_eq!(
+        Message::tool_result(calls[0], "ok"),
+        Message::tool_result("call_ref_1", "ok")
+    );
+    assert_eq!(
+        Message::tool_error(calls[0], "boom"),
+        Message::tool_error("call_ref_1", "boom")
+    );
+}
+
+#[tokio::test]
+async fn collect_stream_pushes_before_callback_and_drops_stream() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    struct DropFlagStream {
+        items: std::collections::VecDeque<Result<StreamingChunk, LlmProviderError>>,
+        dropped: Arc<AtomicBool>,
+    }
+    impl Drop for DropFlagStream {
+        fn drop(&mut self) {
+            self.dropped.store(true, Ordering::SeqCst);
+        }
+    }
+    impl futures_core::Stream for DropFlagStream {
+        type Item = Result<StreamingChunk, LlmProviderError>;
+        fn poll_next(
+            mut self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Self::Item>> {
+            std::task::Poll::Ready(self.items.pop_front())
+        }
+    }
+
+    // Invalid chunk fails push() BEFORE on_chunk runs, and stream is dropped.
+    let dropped = Arc::new(AtomicBool::new(false));
+    let stream: ChunkStream = Box::pin(DropFlagStream {
+        items: std::collections::VecDeque::from([
+            Ok(StreamingChunk::TextDelta { text: "ok".into() }),
+            Ok(StreamingChunk::ToolUseStop), // invalid: no matching start
+        ]),
+        dropped: Arc::clone(&dropped),
+    });
+    let mut seen = Vec::new();
+    let err = collect_stream(stream, |c| seen.push(c.clone()))
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind_str(), "parse");
+    assert_eq!(seen.len(), 1);
+    assert!(matches!(seen[0], StreamingChunk::TextDelta { .. }));
+    assert!(dropped.load(Ordering::SeqCst));
 }
 
 #[test]

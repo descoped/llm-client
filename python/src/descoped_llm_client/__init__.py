@@ -84,6 +84,15 @@ from descoped_llm_client.error import (
     UpstreamTimeoutErrorDetail,
     UpstreamTimeoutPhase,
 )
+from descoped_llm_client.factories import (
+    anthropic,
+    azure_openai,
+    gemini,
+    gemini_vertex,
+    openai,
+    openai_compatible,
+    openrouter,
+)
 from descoped_llm_client.profile import ProviderProfile, ProviderProfileParams
 from descoped_llm_client.provider import (
     DEFAULT_AWAITING_RESPONSE,
@@ -93,10 +102,12 @@ from descoped_llm_client.provider import (
     DEFAULT_RETRY_BACKOFF_CEILING,
     DEFAULT_STREAM_IDLE,
     DEFAULT_UNARY_DEADLINE,
+    MAX_MODEL_LIST_PAGES,
     MAX_RATE_LIMIT_RETRIES,
     CancellationToken,
     ClientOptions,
     LlmProvider,
+    collect_stream,
     preflight_check,
 )
 from descoped_llm_client.routing import (
@@ -208,6 +219,7 @@ __all__ = [
     "DEFAULT_UNARY_DEADLINE",
     "GEMINI_DEFAULT_BASE_URL",
     "MAX_ERROR_BODY_BYTES",
+    "MAX_MODEL_LIST_PAGES",
     "MAX_RATE_LIMIT_RETRIES",
     "MAX_SSE_LINE_BYTES",
     "OPENAI_DEFAULT_BASE_URL",
@@ -345,8 +357,11 @@ __all__ = [
     "UpstreamRouteChunk",
     "UpstreamTimeoutErrorDetail",
     "UpstreamTimeoutPhase",
+    "anthropic",
+    "azure_openai",
     "capture_safe_headers",
     "coerce_via_tool_use",
+    "collect_stream",
     "content_block_from_dict",
     "content_block_to_dict",
     "create_provider",
@@ -356,8 +371,13 @@ __all__ = [
     "extract_coerced_response",
     "finish_reason_from_dict",
     "finish_reason_to_dict",
+    "gemini",
+    "gemini_vertex",
     "is_strict_conformant",
     "jcs_canonicalize",
+    "openai",
+    "openai_compatible",
+    "openrouter",
     "parse_retry_after",
     "preflight_check",
     "refuse_ambiguous_routes",

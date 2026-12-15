@@ -436,6 +436,33 @@ public sealed interface ProviderCredential extends AutoCloseable
             this.storage = Objects.requireNonNull(storage, "storage");
         }
 
+        static GcpAdc fromChars(String project, String location, char[] accessToken) {
+            try {
+                SecretStorage storage = SecretStorage.defaultStorage();
+                requireStorage(storage);
+                if (!isValidGcpLabel(project)) {
+                    throw new LlmProviderError.Configuration(
+                                    "gcp_adc project must match ^[a-z0-9][a-z0-9-]{0,62}$")
+                            .toException();
+                }
+                if (!isValidGcpLabel(location)) {
+                    throw new LlmProviderError.Configuration(
+                                    "gcp_adc location must match ^[a-z0-9][a-z0-9-]{0,62}$")
+                            .toException();
+                }
+                SecretBox secret = null;
+                if (accessToken != null) {
+                    validateHeaderSecretChars(accessToken, "gcp_adc.access_token");
+                    secret = SecretHolder.allocateChars(accessToken, storage);
+                }
+                return new GcpAdc(project, location, secret, storage);
+            } finally {
+                if (accessToken != null) {
+                    Arrays.fill(accessToken, '\0');
+                }
+            }
+        }
+
         /**
          * Returns the validated non-secret GCP project identifier.
          *

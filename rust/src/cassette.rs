@@ -305,6 +305,8 @@ impl LlmProvider for ReplayProvider {
         if cancel.is_cancelled() {
             return Err(LlmProviderError::Cancelled);
         }
-        Ok(Vec::new())
+        Err(LlmProviderError::configuration(
+            "ReplayProvider does not support list_models",
+        ))
     }
 }

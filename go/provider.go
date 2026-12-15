@@ -2,6 +2,7 @@ package llmclient
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"iter"
@@ -20,6 +21,7 @@ const (
 	DefaultRetryBackoffCeiling = 8 * time.Second
 	DefaultMaxRetryAfter       = 60 * time.Second
 	MaxRateLimitRetries        = 6
+	MaxModelListPages          = 20
 )
 
 // ClientOptions configures timeouts, retry budgets, and optional provider settings.
@@ -209,4 +211,45 @@ func PreflightCheck(ctx context.Context, provider LlmProvider, req LlmRequest, s
 	case ProviderKindGemini, ProviderKindAnthropic:
 	}
 	return nil
+}
+
+// CollectStream drains stream through the normative StreamAggregator and returns the finalized
+// LlmResponse (spec §4.3). It calls StreamAggregator.Push(chunk) before invoking onChunk(chunk),
+// skips onChunk when nil or when Push fails, always closes stream on return or panic, and maps
+// AggregatorError values to LlmProviderError (ErrKindParse).
+func CollectStream(stream *ChunkStream, onChunk func(StreamingChunk)) (*LlmResponse, error) {
+	if stream == nil {
+		return nil, NewConfigurationError("stream must not be nil")
+	}
+	defer func() { _ = stream.Close() }()
+
+	agg := NewStreamAggregator()
+	for {
+		chunk, ok, err := stream.Next()
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			break
+		}
+		if err := agg.Push(chunk); err != nil {
+			var ae *AggregatorError
+			if errors.As(err, &ae) {
+				return nil, ae.ToProviderError()
+			}
+			return nil, NewParseError(err.Error())
+		}
+		if onChunk != nil {
+			onChunk(chunk)
+		}
+	}
+	resp, err := agg.Finalize()
+	if err != nil {
+		var ae *AggregatorError
+		if errors.As(err, &ae) {
+			return nil, ae.ToProviderError()
+		}
+		return nil, NewParseError(err.Error())
+	}
+	return resp, nil
 }

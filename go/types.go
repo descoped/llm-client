@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"strings"
 )
 
 type unknownFieldError struct {
@@ -601,6 +602,50 @@ func UserMessage(text string) Message {
 
 func AssistantMessage(text string) Message {
 	return Message{Role: RoleAssistant, Content: []ContentBlock{TextBlock{Text: text}}}
+}
+
+// ToolResultMessage constructs a user message containing a single non-error ToolResultBlock.
+func ToolResultMessage(toolUseID, output string) Message {
+	return Message{
+		Role: RoleUser,
+		Content: []ContentBlock{
+			ToolResultBlock{
+				ToolUseID: toolUseID,
+				Output:    output,
+				IsError:   false,
+			},
+		},
+	}
+}
+
+// ToolErrorMessage constructs a user message containing a single is_error=true ToolResultBlock.
+func ToolErrorMessage(toolUseID, errText string) Message {
+	return Message{
+		Role: RoleUser,
+		Content: []ContentBlock{
+			ToolResultBlock{
+				ToolUseID: toolUseID,
+				Output:    errText,
+				IsError:   true,
+			},
+		},
+	}
+}
+
+// ToolResultsMessage constructs a user message bundling one or more ToolResultBlock values
+// in order for parallel tool execution. Fails closed with ErrKindConfiguration if blocks is empty.
+func ToolResultsMessage(blocks ...ToolResultBlock) (Message, error) {
+	if len(blocks) == 0 {
+		return Message{}, NewConfigurationError("ToolResultsMessage requires at least one ToolResultBlock")
+	}
+	content := make([]ContentBlock, len(blocks))
+	for i, b := range blocks {
+		content[i] = b
+	}
+	return Message{
+		Role:    RoleUser,
+		Content: content,
+	}, nil
 }
 
 func (m Message) MarshalJSON() ([]byte, error) {
@@ -1359,6 +1404,67 @@ type LlmResponse struct {
 	Usage         TokenUsage
 	ModelID       string
 	UpstreamRoute *UpstreamRoute
+}
+
+// Text concatenates all TextBlock entries in wire order ("" if none).
+func (r LlmResponse) Text() string {
+	var out strings.Builder
+	for _, block := range r.Content {
+		switch b := block.(type) {
+		case TextBlock:
+			out.WriteString(b.Text)
+		case ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock:
+		}
+	}
+	return out.String()
+}
+
+// Thinking concatenates all ThinkingBlock.Text entries in wire order ("" if none;
+// excludes RedactedThinkingBlock).
+func (r LlmResponse) Thinking() string {
+	var out strings.Builder
+	for _, block := range r.Content {
+		switch b := block.(type) {
+		case ThinkingBlock:
+			out.WriteString(b.Text)
+		case TextBlock, ToolUseBlock, ToolResultBlock, RedactedThinkingBlock:
+		}
+	}
+	return out.String()
+}
+
+// ToolUses returns all ToolUseBlock entries in wire order.
+func (r LlmResponse) ToolUses() []ToolUseBlock {
+	out := []ToolUseBlock{}
+	for _, block := range r.Content {
+		switch b := block.(type) {
+		case ToolUseBlock:
+			out = append(out, b)
+		case TextBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock:
+		}
+	}
+	return out
+}
+
+// ToAssistantMessage copies r.Content verbatim into an assistant Message, preserving
+// ThinkingBlock signatures/encrypted payloads, RedactedThinkingBlock, and ToolUseBlock signatures.
+func (r LlmResponse) ToAssistantMessage() Message {
+	content := make([]ContentBlock, len(r.Content))
+	copy(content, r.Content)
+	return Message{
+		Role:    RoleAssistant,
+		Content: content,
+	}
+}
+
+// DecodeJSON strictly decodes r.Text() into dst with json.Unmarshal (no markdown-fence stripping).
+// Fails closed with ErrKindParse on empty, fenced, or malformed JSON.
+func (r LlmResponse) DecodeJSON(dst any) error {
+	text := r.Text()
+	if err := json.Unmarshal([]byte(text), dst); err != nil {
+		return NewParseError(fmt.Sprintf("response text is not valid JSON: %v", err))
+	}
+	return nil
 }
 
 func (r LlmResponse) MarshalJSON() ([]byte, error) {
