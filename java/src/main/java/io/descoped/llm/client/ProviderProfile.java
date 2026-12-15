@@ -419,6 +419,9 @@ public final class ProviderProfile {
             throw new ProfileError.InvalidBaseUrl("base_url must not contain userinfo")
                     .toException();
         }
+        if (!hasValidPortSuffix(authority)) {
+            throw new ProfileError.InvalidBaseUrl("base_url has an invalid port").toException();
+        }
         boolean loopback = isLoopbackAuthority(authority);
         switch (lowerScheme) {
             case "https" -> {}
@@ -436,6 +439,27 @@ public final class ProviderProfile {
             end--;
         }
         return new ValidatedUrl(raw.substring(0, end), loopback);
+    }
+
+    /**
+     * The text after the host must be empty or {@code :} and up to five digits (at most 65535). The
+     * other languages' parsers refuse a malformed port, and {@code java.net.URI} would otherwise
+     * accept {@code example.com:abc} as a registry-based authority.
+     */
+    private static boolean hasValidPortSuffix(String authority) {
+        int hostEnd = authority.startsWith("[") ? authority.indexOf(']') + 1 : authority.indexOf(':');
+        if (hostEnd <= 0 || hostEnd >= authority.length()) {
+            return hostEnd != 0;
+        }
+        String rest = authority.substring(hostEnd);
+        if (rest.charAt(0) != ':') {
+            return false;
+        }
+        String port = rest.substring(1);
+        return port.isEmpty()
+                || (port.length() <= 5
+                        && port.chars().allMatch(c -> c >= '0' && c <= '9')
+                        && Integer.parseInt(port) <= 65535);
     }
 
     /**

@@ -105,6 +105,13 @@ function validateAndNormalizeBaseUrl(raw: string): { normalized: string; loopbac
     }
   }
 
+  if (!raw.includes("://")) {
+    throw new ProfileValidationError({
+      kind: "invalid_base_url",
+      detail: "base_url must be an absolute URL with scheme://authority",
+    });
+  }
+
   let parsed: URL;
   try {
     parsed = new URL(raw);

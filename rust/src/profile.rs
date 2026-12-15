@@ -373,11 +373,16 @@ fn validate_and_normalize_base_url(raw: &str) -> Result<(String, bool), ProfileE
             detail: "base_url must not contain leading or trailing whitespace".into(),
         });
     }
+    if !raw.contains("://") {
+        return Err(ProfileError::InvalidBaseUrl {
+            detail: "base_url must be an absolute URL with scheme://authority".into(),
+        });
+    }
     let parsed = Url::parse(raw).map_err(|e| ProfileError::InvalidBaseUrl {
         detail: format!("malformed URL '{raw}': {e}"),
     })?;
     let authority = raw_authority(raw);
-    if authority.contains('@') {
+    if !parsed.username().is_empty() || parsed.password().is_some() || authority.contains('@') {
         return Err(ProfileError::InvalidBaseUrl {
             detail: "base_url must not contain userinfo".into(),
         });
