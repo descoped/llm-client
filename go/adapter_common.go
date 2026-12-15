@@ -21,6 +21,21 @@ func CreateProvider(
 	if profile == nil {
 		return nil, NewConfigurationError("profile must not be nil")
 	}
+	provider, err := buildProvider(profile, cred, options)
+	if err != nil {
+		return nil, err
+	}
+	if options.Observer != nil {
+		return observeProvider(provider, options.Observer), nil
+	}
+	return provider, nil
+}
+
+func buildProvider(
+	profile *ProviderProfile,
+	cred *ProviderCredential,
+	options ClientOptions,
+) (LlmProvider, error) {
 	switch profile.Kind() {
 	case ProviderKindOpenAI:
 		return NewOpenAIResponsesProvider(profile, cred, options)

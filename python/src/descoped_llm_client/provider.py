@@ -12,6 +12,7 @@ from typing import Any, Self, assert_never
 
 from descoped_llm_client.aggregator import StreamAggregator
 from descoped_llm_client.error import AggregatorError, LlmProviderError
+from descoped_llm_client.observer import LlmObserver
 from descoped_llm_client.schema import DialectViolationError, validate_dialect
 from descoped_llm_client.types import (
     LlmRequest,
@@ -98,6 +99,7 @@ class ClientOptions:
     openrouter_referer: str | None = None
     openrouter_title: str | None = None
     openrouter_provider_preferences: dict[str, Any] | None = None
+    observer: LlmObserver | None = None
 
     def __post_init__(self) -> None:
         # Refuse unusable options before any provider or network exists (spec §6.1).
@@ -113,6 +115,10 @@ class ClientOptions:
                 raise LlmProviderError.configuration(f"ClientOptions.{name} must be a number")
             if not (math.isfinite(value) and value >= 0):
                 raise LlmProviderError.configuration(f"ClientOptions.{name} must not be negative")
+        if self.observer is not None and not isinstance(self.observer, LlmObserver):
+            raise LlmProviderError.configuration(
+                "ClientOptions.observer must implement on_attempt_end and on_call_end"
+            )
         retries = self.max_rate_limit_retries
         if isinstance(retries, bool) or not isinstance(retries, int) or retries < 0:
             raise LlmProviderError.configuration(

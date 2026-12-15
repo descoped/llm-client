@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import email.utils
-import logging
 import re
 import time
 from collections.abc import (
@@ -21,6 +20,7 @@ from typing import Any, Self, TypeVar
 import httpx
 
 from descoped_llm_client.error import LlmProviderError, UpstreamTimeoutPhase
+from descoped_llm_client.observer import RetrySource, RetryWait, active, attempt_end
 from descoped_llm_client.provider import CancellationToken, ClientOptions
 from descoped_llm_client.sse import SseEvent, SseParseError, SseParser
 from descoped_llm_client.types import StreamingChunk
@@ -41,8 +41,6 @@ _SAFE_EXACT_HEADERS: frozenset[str] = frozenset(
 _SAFE_PREFIX_HEADERS: tuple[str, ...] = ("x-ratelimit", "anthropic-ratelimit")
 # A value is reported verbatim only if every character is visible ASCII or HTAB (spec §6.3).
 _SAFE_VALUE = re.compile(r"[\x20-\x7e\t]*")
-
-_logger = logging.getLogger("descoped_llm_client.egress")
 
 T = TypeVar("T")
 
@@ -181,8 +179,6 @@ def classify_generic_status(
     max_retry_after: float,
 ) -> LlmProviderError:
     """Generic non-2xx HTTP status classification after provider-specific checks."""
-    safe = capture_safe_headers(headers)
-    _logger.warning("upstream provider returned error status %d (headers=%s)", status, safe)
     if status == 429:
         retry_after_seconds: int | None = None
         raw_ra = headers.get("retry-after")
@@ -380,13 +376,21 @@ class HttpEgress:
                 step_timeout = self._options.awaiting_response
 
             req = build_request(client)
-            resp = await cancel_or(
-                cancel,
-                self._send_once(client, req, step_timeout, timeout_phase),
-                on_discard=lambda r: r.aclose(),
-            )
+            sent_at = time.monotonic()
+            try:
+                resp = await cancel_or(
+                    cancel,
+                    self._send_once(client, req, step_timeout, timeout_phase),
+                    on_discard=lambda r: r.aclose(),
+                )
+            except BaseException:
+                attempt_end(None, {}, time.monotonic() - sent_at, None)
+                raise
+            head_seconds = time.monotonic() - sent_at
+            safe = capture_safe_headers(resp.headers) if active() else {}
 
             if resp.status_code != 429 or attempt >= self._options.max_rate_limit_retries:
+                attempt_end(resp.status_code, safe, head_seconds, None)
                 return resp
 
             try:
@@ -407,6 +411,15 @@ class HttpEgress:
                     self._options.retry_backoff_base,
                     self._options.retry_backoff_ceiling,
                 )
+            )
+            attempt_end(
+                429,
+                safe,
+                head_seconds,
+                RetryWait(
+                    round(delay * 1000),
+                    RetrySource.RETRY_AFTER if parsed_delay is not None else RetrySource.BACKOFF,
+                ),
             )
             attempt += 1
 

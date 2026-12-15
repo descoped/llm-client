@@ -23,7 +23,19 @@
       "exchanges": [],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "cancelled" }
+        "error": { "kind": "cancelled" },
+        "observer": {
+          "attempts": [],
+          "call_end": {
+            "operation": "dispatch",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "error",
+            "attempts": 0,
+            "error_kind": "cancelled"
+          }
+        }
       }
     },
     {
@@ -209,7 +221,19 @@
       "exchanges": [],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "capability_unsupported", "capability": "tool_use" }
+        "error": { "kind": "capability_unsupported", "capability": "tool_use" },
+        "observer": {
+          "attempts": [],
+          "call_end": {
+            "operation": "dispatch",
+            "provider": "openai-basic",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "error",
+            "attempts": 0,
+            "error_kind": "capability_unsupported"
+          }
+        }
       }
     },
     {
@@ -233,7 +257,19 @@
       "exchanges": [],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "capability_unsupported", "capability": "streaming" }
+        "error": { "kind": "capability_unsupported", "capability": "streaming" },
+        "observer": {
+          "attempts": [],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "provider": "openai-basic",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "error",
+            "attempts": 0,
+            "error_kind": "capability_unsupported"
+          }
+        }
       }
     },
     {

@@ -90,6 +90,15 @@ from descoped_llm_client.factories import (
     openai_compatible,
     openrouter,
 )
+from descoped_llm_client.observer import (
+    AttemptEndEvent,
+    CallEndEvent,
+    CallOutcome,
+    LlmObserver,
+    Operation,
+    RetrySource,
+    RetryWait,
+)
 from descoped_llm_client.profile import ProviderProfile, ProviderProfileParams
 from descoped_llm_client.provider import (
     DEFAULT_AWAITING_RESPONSE,
@@ -226,6 +235,9 @@ __all__ = [
     "AmbiguousProviderErrorDetail",
     "AnthropicProvider",
     "ApiKeyCredential",
+    "AttemptEndEvent",
+    "CallEndEvent",
+    "CallOutcome",
     "CancellationToken",
     "CancelledErrorDetail",
     "CapabilityUnsupportedErrorDetail",
@@ -259,6 +271,7 @@ __all__ = [
     "InvalidToolArgsDetail",
     "LineTooLongDetail",
     "LlmCassette",
+    "LlmObserver",
     "LlmProvider",
     "LlmProviderError",
     "LlmProviderErrorDetail",
@@ -279,6 +292,7 @@ __all__ = [
     "OauthBearerCredential",
     "OpenAiChatProvider",
     "OpenAiResponsesProvider",
+    "Operation",
     "OverlappingToolUseStartDetail",
     "ParseErrorDetail",
     "ProfileError",
@@ -299,6 +313,8 @@ __all__ = [
     "ResponseFormat",
     "ResponseFormatAuto",
     "ResponseFormatJsonSchema",
+    "RetrySource",
+    "RetryWait",
     "Role",
     "SafetyCategory",
     "SafetyCategoryBio",

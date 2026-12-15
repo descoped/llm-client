@@ -84,6 +84,10 @@ OpenAI recommends Responses for new projects and keeps Chat Completions supporte
 - `openai` speaks Responses, and its `base_url` can point at any Responses-compatible endpoint: Ollama and vLLM (stateless use only; this client never sends `previous_response_id`), or Azure OpenAI's v1 route with `https://<resource>.openai.azure.com/openai` and the model set to the deployment name (per Microsoft's documentation; only the Ollama route has been run live here). The client appends `/v1/responses` and `/v1/models` itself, so leave `/v1` off the base URL. `openai` always takes an `api_key`; a keyless local server gets any placeholder.
 - Against the same server and prompt, `openai` (Responses) surfaces reasoning text; `openai_compatible` does not read the `reasoning` and `reasoning_content` fields that some Chat Completions servers return.
 
+## Observing calls
+
+`ClientOptions.observer` takes one object with two callbacks (`spec/v0.1.md` §6.5). `on_attempt_end` fires after every HTTP attempt with the status, the safe response headers (the request id and the rate-limit headers, on success too), the duration and the retry wait that follows a `429`. `on_call_end` fires once per call with the outcome (`ok`, `error`, or `abandoned` for a stream closed early), the number of attempts, the time to the first output chunk of a stream, and the error kind. The events hold nothing else: no bodies, URLs, credentials or model output. An observer that throws never changes a call. Logging, metrics and tracing are built on top of it by the caller; none is built in.
+
 ## One credential, many models
 
 A `ProviderProfile` is an endpoint, a dialect and a `serves` list; you pass the credential when the provider is built. With

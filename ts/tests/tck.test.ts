@@ -69,7 +69,10 @@ import {
   userMessage,
   validateDialect,
   type ChunkStream,
+  type AttemptEndEvent,
+  type CallEndEvent,
   type ClientOptions,
+  type LlmObserver,
   type ContentBlock,
   type FinishReason,
   type JsonValue,
@@ -844,6 +847,81 @@ function runMessageHelperVectors(passed: string[], failed: string[]): void {
   }
 }
 
+/** Records every event for the `expected.observer` assertions (spec §6.5). */
+class Recorder implements LlmObserver {
+  readonly attempts: AttemptEndEvent[] = [];
+  readonly calls: CallEndEvent[] = [];
+  onAttemptEnd(event: AttemptEndEvent): void {
+    this.attempts.push(event);
+  }
+  onCallEnd(event: CallEndEvent): void {
+    this.calls.push(event);
+  }
+}
+
+/** An observer whose every callback fails: the call's result must not change. */
+const FAULTY_OBSERVER: LlmObserver = {
+  onAttemptEnd(): void {
+    throw new Error("faulty observer");
+  },
+  onCallEnd(): void {
+    throw new Error("faulty observer");
+  },
+};
+
+function isSubset(expected: unknown, actual: unknown): boolean {
+  if (
+    typeof expected === "object" &&
+    expected !== null &&
+    !Array.isArray(expected) &&
+    typeof actual === "object" &&
+    actual !== null &&
+    !Array.isArray(actual)
+  ) {
+    const a = actual as Record<string, unknown>;
+    return Object.entries(expected).every(([k, v]) => k in a && isSubset(v, a[k]));
+  }
+  return deepEqual(expected, actual);
+}
+
+function checkObserver(
+  recorder: Recorder,
+  expected: Record<string, unknown>,
+  secret: string | undefined,
+): void {
+  const obs = expected["observer"] as Record<string, unknown> | undefined;
+  if (obs === undefined) {
+    return;
+  }
+  const expAttempts = (obs["attempts"] as unknown[] | undefined) ?? [];
+  if (recorder.attempts.length !== expAttempts.length) {
+    throw new Error(
+      `observer: expected ${expAttempts.length} attempt events, got ${recorder.attempts.length}: ${JSON.stringify(recorder.attempts)}`,
+    );
+  }
+  expAttempts.forEach((exp, i) => {
+    const got = recorder.attempts[i];
+    if (!isSubset(exp, got)) {
+      throw new Error(
+        `observer: attempt[${i}] mismatch\ngot: ${JSON.stringify(got)}\nexp: ${JSON.stringify(exp)}`,
+      );
+    }
+  });
+  if (recorder.calls.length !== 1) {
+    throw new Error(`observer: expected exactly one call event, got ${recorder.calls.length}`);
+  }
+  const call = { ...recorder.calls[0]!, has_ttft: recorder.calls[0]!.ttft_ms !== undefined };
+  const expCall = obs["call_end"];
+  if (expCall !== undefined && !isSubset(expCall, call)) {
+    throw new Error(
+      `observer: call_end mismatch\ngot: ${JSON.stringify(call)}\nexp: ${JSON.stringify(expCall)}`,
+    );
+  }
+  if (secret !== undefined && JSON.stringify([recorder.attempts, recorder.calls]).includes(secret)) {
+    throw new Error("observer: an event carries the credential");
+  }
+}
+
 async function executeWireScenario(
   serverUrl: string,
   sc: Record<string, unknown>,
@@ -917,7 +995,22 @@ async function executeWireScenario(
     cancelAfterMs = co["cancel_after_ms"];
   }
 
-  const provider = createProvider(profile, credential, opts);
+  const recorder = new Recorder();
+  const expectedBlock = sc["expected"] as Record<string, unknown>;
+  const secret =
+    typeof (credRaw as Record<string, unknown> | null | undefined)?.["key"] === "string"
+      ? String((credRaw as Record<string, unknown>)["key"])
+      : undefined;
+  let observer: LlmObserver | undefined;
+  if (sc["faulty_observer"] === true) {
+    observer = FAULTY_OBSERVER;
+  } else if (expectedBlock["observer"] !== undefined) {
+    observer = recorder;
+  }
+  const provider = createProvider(profile, credential, {
+    ...opts,
+    ...(observer !== undefined ? { observer } : {}),
+  });
   const mode = String(sc["mode"]);
 
   const ac = new AbortController();
@@ -931,6 +1024,7 @@ async function executeWireScenario(
   }
 
   let chunkCount = 0;
+  let abandoned = false;
   let response: LlmResponse | undefined;
   let models: readonly ModelInfo[] | undefined;
   let caughtErr: LlmClientError | undefined;
@@ -944,9 +1038,21 @@ async function executeWireScenario(
     } else if (mode === "stream") {
       const request = parseLlmRequest(sc["request"]);
       const stream = await provider.dispatchStream(request, ac.signal);
-      response = await collectStream(stream, () => {
-        chunkCount += 1;
-      });
+      if (typeof sc["abandon_after_chunks"] === "number") {
+        const iterator = stream[Symbol.asyncIterator]();
+        for (let i = 0; i < sc["abandon_after_chunks"]; i++) {
+          const next = await iterator.next();
+          if (next.done === true) {
+            throw new Error(`stream ended before ${sc["abandon_after_chunks"]} chunks`);
+          }
+        }
+        await iterator.return?.();
+        abandoned = true;
+      } else {
+        response = await collectStream(stream, () => {
+          chunkCount += 1;
+        });
+      }
     } else {
       throw new Error(`unknown mode ${mode}`);
     }
@@ -965,8 +1071,10 @@ async function executeWireScenario(
   }
 
   const exp = sc["expected"] as Record<string, unknown>;
-  const outcome = String(exp["outcome"]);
-  if (outcome === "ok") {
+  const outcome = abandoned ? "abandoned" : String(exp["outcome"]);
+  if (outcome === "abandoned") {
+    // The stream was closed on purpose; there is no response to compare.
+  } else if (outcome === "ok") {
     if (caughtErr !== undefined) {
       throw new Error(
         `expected ok, got error: ${caughtErr.message} (${JSON.stringify(caughtErr.error)})`,
@@ -1098,6 +1206,8 @@ async function executeWireScenario(
   } else {
     throw new Error(`unknown expected outcome ${outcome}`);
   }
+
+  checkObserver(recorder, expectedBlock, secret);
 
   // Verify server-side outbound wire expectations (headers, query, body, exchange count).
   const verifyRes = await fetch(`${serverUrl}/__tck/session/${begin.session_id}/verify`, {

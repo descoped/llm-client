@@ -1,0 +1,304 @@
+// The observer (`spec/v0.1.md` §6.5): one optional hook for what only the client sees, every HTTP
+// attempt and how each call ended. Events carry closed, secret-free data and nothing else.
+
+import { AsyncLocalStorage } from "node:async_hooks";
+import type { ProviderAuthMode } from "./credential.js";
+import { LlmClientError } from "./error.js";
+import type { ProviderKind } from "./profile.js";
+import type { ChunkStream, LlmProvider } from "./provider.js";
+import type {
+  LlmRequest,
+  LlmResponse,
+  ModelInfo,
+  ProviderCapability,
+  StreamingChunk,
+} from "./types.js";
+
+export type Operation = "dispatch" | "dispatch_stream" | "list_models";
+
+/** The wait that follows a `429` that will be retried. */
+export interface RetryWait {
+  readonly delay_ms: number;
+  readonly source: "retry_after" | "backoff";
+}
+
+export interface AttemptEndEvent {
+  readonly call_id: number;
+  readonly operation: Operation;
+  readonly attempt: number;
+  /** Absent when no response head arrived (transport error, timeout, cancellation). */
+  readonly http_status?: number;
+  readonly duration_ms: number;
+  readonly safe_headers: Readonly<Record<string, string>>;
+  readonly retry?: RetryWait;
+}
+
+export type CallOutcome = "ok" | "error" | "abandoned";
+
+export interface CallEndEvent {
+  readonly call_id: number;
+  readonly operation: Operation;
+  /** The profile `id`. */
+  readonly provider: string;
+  readonly provider_kind: ProviderKind;
+  readonly model?: string;
+  readonly outcome: CallOutcome;
+  readonly duration_ms: number;
+  /** HTTP attempts made; 0 when the call was refused before any network call. */
+  readonly attempts: number;
+  /** Streaming only: start of the call to the first output chunk. */
+  readonly ttft_ms?: number;
+  readonly error_kind?: string;
+  readonly timeout_phase?: string;
+}
+
+/**
+ * Receives attempt and call events. Both methods are synchronous, must not block, and cannot fail:
+ * a throw (or a returned rejected promise) is contained and never changes the call's result.
+ */
+export interface LlmObserver {
+  /** After every HTTP attempt. */
+  onAttemptEnd(event: AttemptEndEvent): void;
+  /** Exactly once per call, after its last attempt event. */
+  onCallEnd(event: CallEndEvent): void;
+}
+
+interface CallState {
+  readonly observer: LlmObserver;
+  readonly callId: number;
+  readonly operation: Operation;
+  attempts: number;
+}
+
+const CALL = new AsyncLocalStorage<CallState>();
+
+function contain(f: () => unknown): void {
+  try {
+    const result = f();
+    if (result !== null && typeof result === "object" && "catch" in result) {
+      (result as Promise<unknown>).catch(() => {});
+    }
+  } catch {
+    // A faulty observer must never change the call: swallow it.
+  }
+}
+
+/** Reports one finished HTTP attempt of the call in scope; a no-op outside an observed call. */
+export function reportAttemptEnd(
+  status: number | undefined,
+  safeHeaders: () => Record<string, string>,
+  sentAtMs: number,
+  retry: RetryWait | undefined,
+): void {
+  const call = CALL.getStore();
+  if (call === undefined) {
+    return;
+  }
+  call.attempts += 1;
+  contain(() => {
+    const event: AttemptEndEvent = {
+      call_id: call.callId,
+      operation: call.operation,
+      attempt: call.attempts,
+      ...(status !== undefined ? { http_status: status } : {}),
+      duration_ms: Math.round(performance.now() - sentAtMs),
+      safe_headers: status !== undefined ? safeHeaders() : {},
+      ...(retry !== undefined ? { retry } : {}),
+    };
+    return call.observer.onAttemptEnd(event);
+  });
+}
+
+function isOutput(chunk: StreamingChunk): boolean {
+  switch (chunk.kind) {
+    case "text_delta":
+    case "thinking_delta":
+    case "tool_use_start":
+    case "redacted_thinking":
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** One call in flight: its state, its clock, and what is needed to report how it ended. */
+class Call {
+  readonly state: CallState;
+  readonly #provider: LlmProvider;
+  readonly #model: string | undefined;
+  readonly #startedMs = performance.now();
+
+  constructor(
+    observer: LlmObserver,
+    callId: number,
+    operation: Operation,
+    provider: LlmProvider,
+    model: string | undefined,
+  ) {
+    this.state = { observer, callId, operation, attempts: 0 };
+    this.#provider = provider;
+    this.#model = model;
+  }
+
+  elapsedMs(): number {
+    return performance.now() - this.#startedMs;
+  }
+
+  finish(outcome: CallOutcome, error: unknown, ttftMs: number | undefined): void {
+    const failure = error instanceof LlmClientError ? error.error : undefined;
+    const kind = error === undefined ? undefined : (failure?.kind ?? "internal");
+    contain(() => {
+      const event: CallEndEvent = {
+        call_id: this.state.callId,
+        operation: this.state.operation,
+        provider: this.#provider.name(),
+        provider_kind: this.#provider.kind(),
+        ...(this.#model !== undefined ? { model: this.#model } : {}),
+        outcome,
+        duration_ms: Math.round(this.elapsedMs()),
+        attempts: this.state.attempts,
+        ...(ttftMs !== undefined ? { ttft_ms: Math.round(ttftMs) } : {}),
+        ...(kind !== undefined ? { error_kind: kind } : {}),
+        ...(failure?.kind === "upstream_timeout" ? { timeout_phase: failure.phase } : {}),
+      };
+      return this.state.observer.onCallEnd(event);
+    });
+  }
+}
+
+/**
+ * Wraps a provider so that its calls report to `observer`. Installed by `createProvider` only when
+ * `ClientOptions.observer` is set, so an unobserved provider pays nothing.
+ */
+export function observed(inner: LlmProvider, observer: LlmObserver): LlmProvider {
+  return new ObservedProvider(inner, observer);
+}
+
+class ObservedProvider implements LlmProvider {
+  readonly #inner: LlmProvider;
+  readonly #observer: LlmObserver;
+  #nextCallId = 1;
+
+  constructor(inner: LlmProvider, observer: LlmObserver) {
+    this.#inner = inner;
+    this.#observer = observer;
+  }
+
+  name(): string {
+    return this.#inner.name();
+  }
+
+  kind(): ProviderKind {
+    return this.#inner.kind();
+  }
+
+  authMode(): ProviderAuthMode {
+    return this.#inner.authMode();
+  }
+
+  capabilities(): ReadonlySet<ProviderCapability> {
+    return this.#inner.capabilities();
+  }
+
+  capabilitiesFor(model: string): ReadonlySet<ProviderCapability> {
+    return this.#inner.capabilitiesFor(model);
+  }
+
+  minOutputTokens(): number {
+    return this.#inner.minOutputTokens();
+  }
+
+  #begin(operation: Operation, model: string | undefined): Call {
+    return new Call(this.#observer, this.#nextCallId++, operation, this.#inner, model);
+  }
+
+  async dispatch(request: LlmRequest, signal?: AbortSignal): Promise<LlmResponse> {
+    const call = this.#begin("dispatch", request.model);
+    try {
+      const response = await CALL.run(call.state, () => this.#inner.dispatch(request, signal));
+      call.finish("ok", undefined, undefined);
+      return response;
+    } catch (err) {
+      call.finish("error", err, undefined);
+      throw err;
+    }
+  }
+
+  async dispatchStream(request: LlmRequest, signal?: AbortSignal): Promise<ChunkStream> {
+    const call = this.#begin("dispatch_stream", request.model);
+    let inner: ChunkStream;
+    try {
+      inner = await CALL.run(call.state, () => this.#inner.dispatchStream(request, signal));
+    } catch (err) {
+      call.finish("error", err, undefined);
+      throw err;
+    }
+    return observedStream(inner, call);
+  }
+
+  async listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]> {
+    const call = this.#begin("list_models", undefined);
+    try {
+      const models = await CALL.run(call.state, () => this.#inner.listModels(signal));
+      call.finish("ok", undefined, undefined);
+      return models;
+    } catch (err) {
+      call.finish("error", err, undefined);
+      throw err;
+    }
+  }
+
+  close(): void {
+    this.#inner.close();
+  }
+
+  [Symbol.dispose](): void {
+    this.#inner[Symbol.dispose]();
+  }
+}
+
+/**
+ * Passes chunks through, notes the first output chunk, and reports the call exactly once: when the
+ * stream ends, fails, or is closed early (`return()`, which `for await` calls on `break`).
+ */
+function observedStream(inner: ChunkStream, call: Call): ChunkStream {
+  return {
+    [Symbol.asyncIterator](): AsyncIterator<StreamingChunk> {
+      const it = inner[Symbol.asyncIterator]();
+      let finished = false;
+      let firstOutputMs: number | undefined;
+      const settle = (outcome: CallOutcome, error: unknown): void => {
+        if (!finished) {
+          finished = true;
+          call.finish(outcome, error, firstOutputMs);
+        }
+      };
+      return {
+        async next(): Promise<IteratorResult<StreamingChunk>> {
+          try {
+            const result = await it.next();
+            if (result.done === true) {
+              settle("ok", undefined);
+            } else if (firstOutputMs === undefined && isOutput(result.value)) {
+              firstOutputMs = call.elapsedMs();
+            }
+            return result;
+          } catch (err) {
+            settle("error", err);
+            throw err;
+          }
+        },
+        async return(value?: unknown): Promise<IteratorResult<StreamingChunk>> {
+          try {
+            if (it.return !== undefined) {
+              return await it.return(value);
+            }
+            return { done: true, value: undefined };
+          } finally {
+            settle("abandoned", undefined);
+          }
+        },
+      };
+    },
+  };
+}

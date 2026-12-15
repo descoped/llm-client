@@ -2,6 +2,7 @@ package io.descoped.llm.client;
 
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.json.JsonValue;
+import io.descoped.llm.client.observer.LlmObserver;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -23,6 +24,8 @@ import java.util.Set;
  * @param openrouterReferer optional {@code HTTP-Referer} attribution header for OpenRouter
  * @param openrouterTitle optional {@code X-Title} attribution header for OpenRouter
  * @param openrouterProviderPreferences optional {@code provider} preferences object for OpenRouter
+ * @param observer optional hook reporting every HTTP attempt and how each call ended
+ *     ({@code spec/v0.1.md} §6.5); a provider without one pays nothing
  */
 public record ClientOptions(
         Duration connectTimeout,
@@ -36,7 +39,8 @@ public record ClientOptions(
         Set<ProviderCapability> capabilitiesOverride,
         String openrouterReferer,
         String openrouterTitle,
-        JsonValue openrouterProviderPreferences) {
+        JsonValue openrouterProviderPreferences,
+        LlmObserver observer) {
 
     /** Default connect timeout (30 s). */
     public static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.ofSeconds(30);
@@ -143,6 +147,7 @@ public record ClientOptions(
         private String openrouterReferer;
         private String openrouterTitle;
         private JsonValue openrouterProviderPreferences;
+        private LlmObserver observer;
 
         private Builder() {}
 
@@ -280,6 +285,19 @@ public record ClientOptions(
         }
 
         /**
+         * Sets the observer that reports every HTTP attempt and how each call ended. It must be
+         * thread-safe when the provider is shared by concurrent calls; a fault it throws is
+         * contained ({@code spec/v0.1.md} §6.5).
+         *
+         * @param observer the observer, or {@code null} for none
+         * @return this builder
+         */
+        public Builder observer(LlmObserver observer) {
+            this.observer = observer;
+            return this;
+        }
+
+        /**
          * Builds the immutable {@link ClientOptions}.
          *
          * @return options
@@ -297,7 +315,8 @@ public record ClientOptions(
                     capabilitiesOverride,
                     openrouterReferer,
                     openrouterTitle,
-                    openrouterProviderPreferences);
+                    openrouterProviderPreferences,
+                    observer);
         }
     }
 }

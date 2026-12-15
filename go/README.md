@@ -279,10 +279,10 @@ To keep the catalog in step with a platform, compare the output of `list_models(
 - `gemini` defaults to `https://generativelanguage.googleapis.com` (or `https://{location}-aiplatform.googleapis.com` / `https://aiplatform.googleapis.com` for Vertex `location: "global"`). `ListModels` uses `/v1beta/models?pageSize=1000` on Gemini Developer API and fails closed with `ErrKindConfiguration` on Gemini Vertex (`gcp_adc`).
 - `openrouter` defaults to `https://openrouter.ai/api/v1` and appends `/chat/completions` and `/models`.
 
-### Lifecycle and logging
+### Lifecycle and observability
 
 - Always call `defer prov.Close()` (and `defer cred.Close()` when constructing `ProviderCredential` directly) to wipe secret byte slices in-place and release idle connections.
-- Pass an optional `*slog.Logger` in `ClientOptions.Logger` to log safe diagnostic response headers (`retry-after`, `request-id`, `x-request-id`, `anthropic-request-id`, `x-ratelimit*`, `anthropic-ratelimit*`) at `slog.LevelDebug`. When `Logger` is `nil`, the client emits no logs and never accesses `slog.Default()`.
+- Set `ClientOptions.Observer` to an `LlmObserver` to see every HTTP attempt (status, duration, safe response headers, the wait before a retried `429`) and how each call ended (outcome, duration, attempts, time to first output chunk, error kind); both methods are synchronous, must not block, and a panic in one is recovered and never changes the call. With no observer the client emits nothing and never touches `slog.Default()`.
 
 ## Verification
 

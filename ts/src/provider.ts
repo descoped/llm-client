@@ -2,6 +2,7 @@ import { StreamAggregator } from "./aggregator.js";
 import type { ProviderAuthMode } from "./credential.js";
 import { LlmClientError, StreamAggregatorError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
+import type { LlmObserver } from "./observer.js";
 import type { ProviderKind } from "./profile.js";
 import { SchemaDialectError, validateDialect } from "./schema.js";
 import type {
@@ -38,6 +39,8 @@ export interface ClientOptions {
   readonly openrouterReferer?: string;
   readonly openrouterTitle?: string;
   readonly openrouterProviderPreferences?: JsonValue;
+  /** Receives attempt and call events (`spec/v0.1.md` §6.5); absent reports nothing. */
+  readonly observer?: LlmObserver;
 }
 
 export interface ResolvedClientOptions {
@@ -53,6 +56,7 @@ export interface ResolvedClientOptions {
   readonly openrouterReferer: string | undefined;
   readonly openrouterTitle: string | undefined;
   readonly openrouterProviderPreferences: JsonValue | undefined;
+  readonly observer: LlmObserver | undefined;
 }
 
 const KNOWN_CLIENT_OPTION_KEYS: ReadonlySet<string> = new Set([
@@ -68,6 +72,7 @@ const KNOWN_CLIENT_OPTION_KEYS: ReadonlySet<string> = new Set([
   "openrouterReferer",
   "openrouterTitle",
   "openrouterProviderPreferences",
+  "observer",
 ]);
 
 function validateNonNegFiniteNumber(
@@ -128,6 +133,24 @@ function validatePrintableAsciiHeader(
   return value;
 }
 
+function validateObserver(value: unknown): LlmObserver | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  const o = value as Partial<LlmObserver> | null;
+  if (
+    typeof o !== "object" ||
+    o === null ||
+    typeof o.onAttemptEnd !== "function" ||
+    typeof o.onCallEnd !== "function"
+  ) {
+    throw LlmClientError.configuration(
+      "ClientOptions.observer must have onAttemptEnd and onCallEnd functions",
+    );
+  }
+  return o as LlmObserver;
+}
+
 export function resolveClientOptions(options: ClientOptions = {}): ResolvedClientOptions {
   if (typeof options !== "object" || options === null || Array.isArray(options)) {
     throw LlmClientError.configuration("ClientOptions must be a plain object");
@@ -186,6 +209,7 @@ export function resolveClientOptions(options: ClientOptions = {}): ResolvedClien
     ),
     openrouterTitle: validatePrintableAsciiHeader(options.openrouterTitle, "openrouterTitle"),
     openrouterProviderPreferences: options.openrouterProviderPreferences,
+    observer: validateObserver(options.observer),
   };
 }
 

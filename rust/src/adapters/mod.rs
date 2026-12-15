@@ -19,6 +19,19 @@ pub fn create_provider(
     credential: Option<ProviderCredential>,
     options: ClientOptions,
 ) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
+    let observer = options.observer.clone();
+    let provider = build_provider(profile, credential, options)?;
+    Ok(match observer {
+        Some(observer) => crate::observer::observed(provider, observer),
+        None => provider,
+    })
+}
+
+fn build_provider(
+    profile: ProviderProfile,
+    credential: Option<ProviderCredential>,
+    options: ClientOptions,
+) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
     match profile.kind() {
         ProviderKind::Openai => Ok(Arc::new(openai_responses::OpenAiResponsesProvider::new(
             profile, credential, options,

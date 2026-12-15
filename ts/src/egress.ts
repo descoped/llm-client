@@ -5,6 +5,7 @@ import { Readable, type Transform } from "node:stream";
 import { urlToHttpOptions } from "node:url";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import { LlmClientError, type UpstreamTimeoutPhase } from "./error.js";
+import { reportAttemptEnd } from "./observer.js";
 import type { ChunkStream, ResolvedClientOptions } from "./provider.js";
 import { SseParser, SseParserError, type SseEvent } from "./sse.js";
 import type { StreamingChunk } from "./types.js";
@@ -868,22 +869,33 @@ export class HttpEgress {
       }
 
       const req = buildRequest();
-      const { response, controller } = await sendNodeHttpRequest(
-        req,
-        this.#options.connectTimeoutMs,
-        stepTimeoutMs,
-        timeoutPhase,
-        signal,
-        isStream,
-      );
+      const sentAtMs = performance.now();
+      let sent: Awaited<ReturnType<typeof sendNodeHttpRequest>>;
+      try {
+        sent = await sendNodeHttpRequest(
+          req,
+          this.#options.connectTimeoutMs,
+          stepTimeoutMs,
+          timeoutPhase,
+          signal,
+          isStream,
+        );
+      } catch (err) {
+        reportAttemptEnd(undefined, () => ({}), sentAtMs, undefined);
+        throw err;
+      }
+      const { response, controller } = sent;
+      const safeHeaders = (): Record<string, string> => captureSafeHeaders(response.headers);
 
       if (signal?.aborted) {
+        reportAttemptEnd(response.status, safeHeaders, sentAtMs, undefined);
         controller.abort(CANCEL_SENTINEL);
         await response.body?.cancel().catch(() => {});
         throw LlmClientError.cancelled();
       }
 
       if (response.status !== 429 || attempt >= this.#options.maxRateLimitRetries) {
+        reportAttemptEnd(response.status, safeHeaders, sentAtMs, undefined);
         return { response, controller };
       }
 
@@ -902,6 +914,10 @@ export class HttpEgress {
               this.#options.retryBackoffBaseMs,
               this.#options.retryBackoffCeilingMs,
             );
+      reportAttemptEnd(response.status, safeHeaders, sentAtMs, {
+        delay_ms: Math.round(delayMs),
+        source: parsedDelay !== null ? "retry_after" : "backoff",
+      });
       attempt += 1;
 
       if (delayMs > 0) {

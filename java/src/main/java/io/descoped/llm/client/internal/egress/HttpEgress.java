@@ -8,6 +8,8 @@ import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.error.SseParseException;
 import io.descoped.llm.client.error.UpstreamTimeoutPhase;
+import io.descoped.llm.client.internal.observer.CallObservation;
+import io.descoped.llm.client.observer.RetrySource;
 import io.descoped.llm.client.streaming.ChunkStream;
 import io.descoped.llm.client.streaming.SseEvent;
 import io.descoped.llm.client.streaming.SseParser;
@@ -52,8 +54,6 @@ public final class HttpEgress implements AutoCloseable {
 
     /** Largest unary response body that is buffered (spec section 6.1); a larger one fails as parse. */
     public static final int MAX_RESPONSE_BODY_BYTES = 33_554_432;
-
-    private static final System.Logger LOGGER = System.getLogger(HttpEgress.class.getName());
 
     private final HttpClient client;
     private final ClientOptions options;
@@ -261,12 +261,6 @@ public final class HttpEgress implements AutoCloseable {
      */
     public static LlmProviderError classifyGenericStatus(
             int status, HttpHeaders headers, String message, Duration maxRetryAfter) {
-        Map<String, String> safe = SafeHeaders.capture(headers.map());
-        LOGGER.log(
-                System.Logger.Level.WARNING,
-                "upstream provider returned error status={0} headers={1}",
-                status,
-                safe);
         if (status == 429) {
             Long retryAfterSeconds =
                     headers.firstValue("retry-after")
@@ -309,10 +303,28 @@ public final class HttpEgress implements AutoCloseable {
             }
 
             HttpRequest request = requestFactory.get();
-            HttpResponse<RawByteStream> resp =
-                    sendOnce(request, cancel, stepTimeoutNanos, timeoutPhase);
+            CallObservation observation =
+                    CallObservation.CURRENT.isBound() ? CallObservation.CURRENT.get() : null;
+            long sentNanos = System.nanoTime();
+            HttpResponse<RawByteStream> resp;
+            try {
+                resp = sendOnce(request, cancel, stepTimeoutNanos, timeoutPhase);
+            } catch (RuntimeException | Error ex) {
+                if (observation != null) {
+                    observation.attemptEnd(null, Map.of(), sentNanos, null, null);
+                }
+                throw ex;
+            }
 
             if (resp.statusCode() != 429 || attempt >= options.maxRateLimitRetries()) {
+                if (observation != null) {
+                    observation.attemptEnd(
+                            resp.statusCode(),
+                            SafeHeaders.capture(resp.headers().map()),
+                            sentNanos,
+                            null,
+                            null);
+                }
                 return resp;
             }
 
@@ -320,19 +332,28 @@ public final class HttpEgress implements AutoCloseable {
             resp.body().cancel();
 
             int currentAttempt = attempt;
-            Duration delay =
+            Optional<Duration> retryAfter =
                     resp.headers()
                             .firstValue("retry-after")
                             .flatMap(
                                     v ->
                                             RetryPolicy.parseRetryAfter(
-                                                    v, Instant.now(), options.maxRetryAfter()))
-                            .orElseGet(
-                                    () ->
-                                            RetryPolicy.exponentialBackoff(
-                                                    currentAttempt,
-                                                    options.retryBackoffBase(),
-                                                    options.retryBackoffCeiling()));
+                                                    v, Instant.now(), options.maxRetryAfter()));
+            Duration delay =
+                    retryAfter.orElseGet(
+                            () ->
+                                    RetryPolicy.exponentialBackoff(
+                                            currentAttempt,
+                                            options.retryBackoffBase(),
+                                            options.retryBackoffCeiling()));
+            if (observation != null) {
+                observation.attemptEnd(
+                        resp.statusCode(),
+                        SafeHeaders.capture(resp.headers().map()),
+                        sentNanos,
+                        delay,
+                        retryAfter.isPresent() ? RetrySource.RETRY_AFTER : RetrySource.BACKOFF);
+            }
             attempt++;
 
             if (!delay.isZero() && !delay.isNegative()) {

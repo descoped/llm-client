@@ -234,6 +234,10 @@ async fn multi_provider_routing_example(
 
 To keep the catalog in step with a platform, compare the output of `list_models()` with it: `reconcile_catalog(kind, &catalog, &listed)` is pure and returns `CatalogReconciliation { uncataloged, unlisted }`, the listed models your catalog lacks and the cataloged models the platform did not list.
 
+### Observing calls (`ClientOptions.observer`)
+
+Set `observer: Some(Arc::new(MyObserver))` on `ClientOptions`, with `MyObserver` implementing `LlmObserver`. `on_attempt_end` receives an `AttemptEndEvent` after every HTTP attempt (status, safe headers, duration, the wait before a retried `429`); `on_call_end` receives one `CallEndEvent` per `dispatch`, `dispatch_stream` and `list_models` (outcome, attempts, time to first output chunk, error kind). A panic inside a callback is contained and never changes the call.
+
 ### Deterministic cassette recording & replay
 
 Record real completions into a portable RFC 8785 (JCS) SHA-256 cassette with `RecordingProvider`, then replay them offline in tests with `ReplayProvider`:

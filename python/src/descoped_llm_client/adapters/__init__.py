@@ -18,6 +18,7 @@ from descoped_llm_client.adapters.openai_responses import (
     OpenAiResponsesProvider,
 )
 from descoped_llm_client.credential import ProviderCredential
+from descoped_llm_client.observed import ObservedProvider
 from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import ClientOptions, LlmProvider
 from descoped_llm_client.types import ProviderKind
@@ -28,7 +29,21 @@ def create_provider(
     credential: ProviderCredential | None = None,
     options: ClientOptions | None = None,
 ) -> LlmProvider:
-    """Construct the concrete LlmProvider for any validated ProviderProfile and credential."""
+    """Construct the concrete LlmProvider for any validated ProviderProfile and credential.
+
+    With ``options.observer`` set, the provider reports every call to it (spec §6.5).
+    """
+    provider = _build_provider(profile, credential, options)
+    if options is not None and options.observer is not None:
+        return ObservedProvider(provider, options.observer)
+    return provider
+
+
+def _build_provider(
+    profile: ProviderProfile,
+    credential: ProviderCredential | None,
+    options: ClientOptions | None,
+) -> LlmProvider:
     kind = profile.kind
     match kind:
         case ProviderKind.OPENAI:

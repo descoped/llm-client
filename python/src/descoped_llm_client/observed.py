@@ -1,0 +1,156 @@
+"""The provider wrapper that reports calls to a `ClientOptions.observer` (`spec/v0.1.md` §6.5)."""
+
+from __future__ import annotations
+
+import inspect
+import time
+from collections.abc import AsyncIterator, Mapping
+from typing import Any, Self
+
+from descoped_llm_client.observer import Call, CallOutcome, LlmObserver, Operation
+from descoped_llm_client.provider import CancellationToken, LlmProvider
+from descoped_llm_client.types import (
+    LlmRequest,
+    LlmResponse,
+    ModelInfo,
+    ProviderAuthMode,
+    ProviderCapability,
+    ProviderKind,
+    RedactedThinkingChunk,
+    StreamingChunk,
+    TextDeltaChunk,
+    ThinkingDeltaChunk,
+    ToolUseStartChunk,
+)
+
+_OUTPUT_CHUNKS = (TextDeltaChunk, ThinkingDeltaChunk, ToolUseStartChunk, RedactedThinkingChunk)
+
+
+def _model_of(request: LlmRequest | Mapping[str, Any]) -> str | None:
+    if isinstance(request, LlmRequest):
+        return request.model
+    model = request.get("model") if isinstance(request, Mapping) else None
+    return model if isinstance(model, str) else None
+
+
+class ObservedStream(AsyncIterator[StreamingChunk]):
+    """Reports the call when the stream ends, fails, or is closed early (`abandoned`)."""
+
+    def __init__(self, inner: AsyncIterator[StreamingChunk], call: Call) -> None:
+        self._inner = inner
+        self._call = call
+        self._ttft: float | None = None
+
+    def __aiter__(self) -> Self:
+        return self
+
+    async def __anext__(self) -> StreamingChunk:
+        try:
+            chunk = await self._inner.__anext__()
+        except StopAsyncIteration:
+            self._call.finish(CallOutcome.OK, ttft=self._ttft)
+            raise
+        except BaseException as exc:
+            self._call.finish(CallOutcome.ERROR, exc, self._ttft)
+            raise
+        if self._ttft is None and isinstance(chunk, _OUTPUT_CHUNKS):
+            self._ttft = time.monotonic() - self._call.started
+        return chunk
+
+    async def aclose(self) -> None:
+        try:
+            closed: Any = getattr(self._inner, "aclose", None)
+            if callable(closed):
+                result = closed()
+                if inspect.isawaitable(result):
+                    await result
+        finally:
+            self._call.finish(CallOutcome.ABANDONED, ttft=self._ttft)
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:
+        await self.aclose()
+
+
+class ObservedProvider(LlmProvider):
+    """Delegates to ``inner`` and reports every `dispatch`, `dispatch_stream` and `list_models`."""
+
+    def __init__(self, inner: LlmProvider, observer: LlmObserver) -> None:
+        self._inner = inner
+        self._observer = observer
+        self._calls = 0
+
+    def name(self) -> str:
+        return self._inner.name()
+
+    def kind(self) -> ProviderKind:
+        return self._inner.kind()
+
+    def auth_mode(self) -> ProviderAuthMode:
+        return self._inner.auth_mode()
+
+    def capabilities(self) -> frozenset[ProviderCapability]:
+        return self._inner.capabilities()
+
+    def capabilities_for(self, model: str) -> frozenset[ProviderCapability]:
+        return self._inner.capabilities_for(model)
+
+    def min_output_tokens(self) -> int:
+        return self._inner.min_output_tokens()
+
+    def _begin(self, operation: Operation, model: str | None) -> Call:
+        self._calls += 1
+        return Call(
+            self._observer, self._calls, operation, self._inner.name(), self._inner.kind(), model
+        )
+
+    async def dispatch(
+        self,
+        request: LlmRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> LlmResponse:
+        call = self._begin(Operation.DISPATCH, _model_of(request))
+        token = call.enter()
+        try:
+            response = await self._inner.dispatch(request, cancel)
+        except BaseException as exc:
+            call.leave(token)
+            call.finish(CallOutcome.ERROR, exc)
+            raise
+        call.leave(token)
+        call.finish(CallOutcome.OK)
+        return response
+
+    async def dispatch_stream(
+        self,
+        request: LlmRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> AsyncIterator[StreamingChunk]:
+        call = self._begin(Operation.DISPATCH_STREAM, _model_of(request))
+        token = call.enter()
+        try:
+            stream = await self._inner.dispatch_stream(request, cancel)
+        except BaseException as exc:
+            call.leave(token)
+            call.finish(CallOutcome.ERROR, exc)
+            raise
+        call.leave(token)
+        return ObservedStream(stream, call)
+
+    async def list_models(self, cancel: CancellationToken | None = None) -> list[ModelInfo]:
+        call = self._begin(Operation.LIST_MODELS, None)
+        token = call.enter()
+        try:
+            models = await self._inner.list_models(cancel)
+        except BaseException as exc:
+            call.leave(token)
+            call.finish(CallOutcome.ERROR, exc)
+            raise
+        call.leave(token)
+        call.finish(CallOutcome.OK)
+        return models
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()

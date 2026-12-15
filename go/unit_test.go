@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -649,10 +650,33 @@ func TestParseRetryAfterSubSecondAndZeroCaps(t *testing.T) {
 	}
 }
 
-func TestClientOptionsLoggerAndNoGlobalSlog(t *testing.T) {
+type recordingObserver struct {
+	mu       sync.Mutex
+	attempts []AttemptEndEvent
+	calls    []CallEndEvent
+}
+
+func (r *recordingObserver) OnAttemptEnd(e AttemptEndEvent) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.attempts = append(r.attempts, e)
+}
+
+func (r *recordingObserver) OnCallEnd(e CallEndEvent) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls = append(r.calls, e)
+}
+
+type panickingObserver struct{}
+
+func (panickingObserver) OnAttemptEnd(AttemptEndEvent) { panic("faulty observer") }
+func (panickingObserver) OnCallEnd(CallEndEvent)       { panic("faulty observer") }
+
+func TestObserverReportsSafeHeadersAndContainsFaults(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Request-Id", "req-log-42")
-		w.Header().Set("Authorization", "Bearer should-never-log")
+		w.Header().Set("Set-Cookie", "should-never-log")
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = w.Write([]byte(`{"error":{"message":"bad"}}`))
 	}))
@@ -666,46 +690,38 @@ func TestClientOptionsLoggerAndNoGlobalSlog(t *testing.T) {
 		Kind:    ProviderKindOpenAI,
 		BaseURL: &base,
 	})
+	req := LlmRequest{Model: "gpt-6.2-sol", Messages: []Message{UserMessage("hi")}, MaxTokens: 32}
 
-	// 1. Non-nil Logger receives safe diagnostic headers at Debug level.
-	var customBuf bytes.Buffer
+	rec := &recordingObserver{}
 	opts := DefaultClientOptions()
-	opts.Logger = slog.New(slog.NewTextHandler(&customBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	opts.Observer = rec
 	prov, err := CreateProvider(prof, cred, opts)
 	if err != nil {
 		t.Fatalf("CreateProvider: %v", err)
 	}
 	defer prov.Close()
-	_, _ = prov.Dispatch(context.Background(), LlmRequest{
-		Model:     "gpt-6.2-sol",
-		Messages:  []Message{UserMessage("hi")},
-		MaxTokens: 32,
-	})
-	logged := customBuf.String()
-	if !strings.Contains(logged, "req-log-42") {
-		t.Fatalf("expected safe header x-request-id in custom logger output, got: %s", logged)
+	_, wantErr := prov.Dispatch(context.Background(), req)
+	if wantErr == nil || len(rec.attempts) != 1 || len(rec.calls) != 1 {
+		t.Fatalf("want one error, one attempt, one call; got err=%v attempts=%d calls=%d", wantErr, len(rec.attempts), len(rec.calls))
 	}
-	if strings.Contains(logged, "should-never-log") || strings.Contains(logged, "sk-log-test") {
-		t.Fatalf("secret leaked in logger output: %s", logged)
+	if got := rec.attempts[0].SafeHeaders; got["x-request-id"] != "req-log-42" || len(got) != 1 {
+		t.Fatalf("safe headers = %v, want only x-request-id", got)
+	}
+	if call := rec.calls[0]; call.Outcome != CallOutcomeError || call.ErrorKind != ErrKindStatus || call.Attempts != 1 {
+		t.Fatalf("unexpected call event: %+v", call)
 	}
 
-	// 2. Nil Logger must NOT touch slog.Default().
-	var defaultBuf bytes.Buffer
-	origDefault := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&defaultBuf, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	defer slog.SetDefault(origDefault)
-
-	nilOpts := DefaultClientOptions()
-	nilOpts.Logger = nil
-	prov2, _ := CreateProvider(prof, cred, nilOpts)
+	// A panicking observer changes nothing about the result.
+	faulty := DefaultClientOptions()
+	faulty.Observer = panickingObserver{}
+	prov2, err := CreateProvider(prof, cred, faulty)
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
 	defer prov2.Close()
-	_, _ = prov2.Dispatch(context.Background(), LlmRequest{
-		Model:     "gpt-6.2-sol",
-		Messages:  []Message{UserMessage("hi")},
-		MaxTokens: 32,
-	})
-	if defaultBuf.Len() != 0 {
-		t.Fatalf("expected nil Logger not to write to slog.Default(), got: %s", defaultBuf.String())
+	_, gotErr := prov2.Dispatch(context.Background(), req)
+	if gotErr == nil || gotErr.Error() != wantErr.Error() {
+		t.Fatalf("faulty observer changed the result: got %v, want %v", gotErr, wantErr)
 	}
 }
 

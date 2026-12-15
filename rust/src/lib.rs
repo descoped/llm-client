@@ -4,6 +4,7 @@ pub mod cassette;
 pub mod credential;
 pub mod egress;
 pub mod error;
+pub mod observer;
 pub mod profile;
 pub mod provider;
 pub mod routing;
@@ -25,6 +26,9 @@ pub use egress::{capture_safe_headers, exponential_backoff, parse_retry_after};
 pub use error::{
     AggregatorError, CoercionError, LlmProviderError, ModelRouteError, ProfileError,
     UpstreamTimeoutPhase,
+};
+pub use observer::{
+    AttemptEndEvent, CallEndEvent, CallOutcome, LlmObserver, Operation, RetrySource, RetryWait,
 };
 pub use profile::{ProviderKind, ProviderProfile, ProviderProfileParams};
 pub use provider::{
