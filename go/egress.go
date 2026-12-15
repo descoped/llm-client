@@ -255,7 +255,31 @@ func (e *httpEgress) sendStreamWithRetry(
 	ctx context.Context,
 	build reqBuilder,
 ) (*http.Response, context.CancelFunc, error) {
-	return e.retry429(ctx, nil, TimeoutPhaseAwaitingResponse, build)
+	// Stream idle is measured on raw wire bytes, so the body must not be content-encoded: an explicit
+	// Accept-Encoding also stops net/http from transparently decompressing.
+	resp, cancelReq, err := e.retry429(ctx, nil, TimeoutPhaseAwaitingResponse, func(ctx context.Context) (*http.Request, error) {
+		req, err := build(ctx)
+		if err == nil && req.Header.Get("Accept-Encoding") == "" {
+			req.Header.Set("Accept-Encoding", "identity")
+		}
+		return req, err
+	})
+	if err != nil {
+		return resp, cancelReq, err
+	}
+	// A server that ignores identity would feed compressed bytes to the SSE parser: refuse.
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		for _, value := range resp.Header.Values("Content-Encoding") {
+			for _, token := range strings.Split(value, ",") {
+				if token = strings.TrimSpace(token); token != "" && !strings.EqualFold(token, "identity") {
+					_ = resp.Body.Close()
+					cancelReq()
+					return nil, nil, NewParseError("streaming response is content-encoded although identity was requested")
+				}
+			}
+		}
+	}
+	return resp, cancelReq, nil
 }
 
 func (e *httpEgress) retry429(

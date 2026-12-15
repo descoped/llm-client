@@ -310,13 +310,31 @@ class HttpEgress:
         build_request: Callable[[httpx.AsyncClient], httpx.Request],
     ) -> httpx.Response:
         """Execute a streaming request with 429 retry, awaiting_response timeout, and cancel."""
-        return await self._retry_429(
+
+        def identity_encoded(client: httpx.AsyncClient) -> httpx.Request:
+            # Stream idle is measured on raw wire bytes, so the body must not be content-encoded.
+            req = build_request(client)
+            req.headers["accept-encoding"] = "identity"  # replaces httpx's gzip/deflate default
+            return req
+
+        resp = await self._retry_429(
             cancel=cancel,
             overall_deadline=None,
             timeout_phase=UpstreamTimeoutPhase.AWAITING_RESPONSE,
             client=self._client,
-            build_request=build_request,
+            build_request=identity_encoded,
         )
+        # A server that ignores `identity` would feed compressed bytes to the SSE parser: refuse.
+        if resp.is_success and any(
+            token.strip() and token.strip().lower() != "identity"
+            for value in resp.headers.get_list("content-encoding")
+            for token in value.split(",")
+        ):
+            await resp.aclose()
+            raise LlmProviderError.parse(
+                "streaming response is content-encoded although identity was requested"
+            )
+        return resp
 
     async def _retry_429(
         self,
@@ -454,7 +472,7 @@ class HttpEgress:
                     raise LlmProviderError.cancelled()
                 yield chunk
 
-            byte_iter = resp.aiter_bytes().__aiter__()
+            byte_iter = resp.aiter_raw().__aiter__()
             while True:
                 raw_bytes = await cancel_or(cancel, self._next_chunk_with_idle(byte_iter, idle))
                 if raw_bytes is None:

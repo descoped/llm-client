@@ -193,7 +193,8 @@
         "wire/gemini/unary-thinking-and-usage-rollout",
         "wire/gemini/multiturn-thought-signature-and-tool-name-recovery",
         "wire/gemini/streaming-sse-empty-signed-thought-and-tool",
-        "wire/gemini/safety-finish-and-context-exceeded",
+        "wire/gemini/malformed-function-call-filtered",
+        "wire/gemini/err-context-exceeded-400",
         "wire/gemini/streaming-prompt-blocked-filtered"
       ]
     },
@@ -226,7 +227,8 @@
         "wire/openai-chat/azure-deployment-url-and-headers",
         "wire/openai-chat/streaming-usage-and-done",
         "wire/openai-chat/streaming-repeated-tool-name",
-        "wire/openai-chat/streaming-refusal-parity"
+        "wire/openai-chat/streaming-refusal-parity",
+        "wire/openai-chat/err-streaming-content-encoded"
       ]
     },
     {
