@@ -86,12 +86,8 @@ disagrees with a TCK case, fix the language, not the fixture, unless `spec/v0.1.
   `tck/wire/`, plus `tck/manifest.json`) → Rust North Star → TypeScript, Python, Java, Go. It is done when `just check`
   passes (111/111 in every language, or the new count), `CHANGELOG.md` has it under `Unreleased`, and the READMEs it
   touches say the same as the code.
-- **This file is the one source of rules.** An Antigravity (`agy`) co-worker works in the same checkout through a
-  local, untracked shim that points here instead of copying it. A rule changes here, and in the review prompt of
-  `.github/workflows/claude.yml` when that prompt lists it too.
-- **Sharing the checkout.** `.agents/` is the co-worker's local shim (listed in `.git/info/exclude`). Leave it, and
-  any other session's uncommitted or untracked files, alone. Plans, analyses, decisions and handoffs between the two
-  agents live in the owner's private dossier (see the user-level instructions), never in tracked files here.
+- **Sharing the checkout.** Leave other sessions' uncommitted or untracked files alone. Plans, analyses and
+  decisions live in the owner's private dossier (see the user-level instructions), never in tracked files here.
 
 ## Commands
 
