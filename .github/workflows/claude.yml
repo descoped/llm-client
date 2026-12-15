@@ -17,8 +17,8 @@ on:
     types: [created]
   pull_request_review_comment:
     types: [created]
-  # Reviews code, specs, conformance fixtures, and documentation: README.md,
-  # spec/ and docs/ are checked against behaviour. A pull request that touches
+  # Reviews code, specs, conformance fixtures, and documentation: README.md
+  # and spec/ are checked against behaviour. A pull request that touches
   # nothing but the ignored paths below is not reviewed. (Comment and issue
   # events cannot be filtered by path; `respond` acts on them only when someone
   # writes @claude.)
@@ -28,7 +28,6 @@ on:
       - 'LICENSE'
       - '.claude/**'
       - '.github/workflows/claude.yml'
-      - '.github/renovate.json'
       - '.gitignore'
   issues:
     types: [opened, assigned]
@@ -71,7 +70,7 @@ jobs:
         run: echo "REVIEW_STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
 
       - name: Run Claude Code
-        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f  # v1 (v1.0.293)
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f  # v1.0.296
         with:
           # The model is named, not inherited. `Agent` is denied so the review
           # is one pass: a subagent still running when the main turn ends never
@@ -88,15 +87,15 @@ jobs:
             Check:
             - Spec and TCK parity: changes in rust/, ts/, python/, java/, or go/ must obey spec/v0.1.md and pass 100% of tck/manifest.json (vectors + wire scenarios via tck/server) without weakening fixtures to match buggy code.
             - Standalone config-lib independence: no config-file parsers or config frameworks (YAML/TOML/dotenv/Spring/Viper/Pydantic/figment) in core libraries; callers pass plain typed params/maps and credentials directly.
-            - Closed vocabularies and fail-closed checks: exhaustive matching with no default/wildcard fallback; unknown parameter keys, incompatible credentials, duplicate tool names, unadvertised capabilities (before any network call), ambiguous routes (no hidden namesake tie-breaker), Azure fields on non-openai_compatible, and non-loopback http:// URLs are refused.
-            - Secret safety: secrets never appear in string, debug, repr, JSON, logs, errors, or health projections (<redacted:kind>); Rust wipes with zeroize, Java wipes private mutable byte buffers on close by default (no JVM flags) and offers opt-in guarded native memory via the optional io.descoped.safe:safe-buffers (requires static io.descoped.safe, failing closed when absent or native access is disabled), Go zeros secret byte slices on close.
+            - Closed vocabularies and fail-closed checks: exhaustive matching with no default/wildcard fallback; unknown parameter keys, incompatible credentials, credentials that are not printable ASCII, empty or duplicate tool names, unadvertised capabilities (before any network call), ambiguous routes (no hidden namesake tie-breaker), Azure fields on non-openai_compatible, and non-loopback http:// URLs are refused.
+            - Secret safety: secrets never appear in string, debug, repr, JSON, logs, errors, or health projections (<redacted:kind>); Rust wipes with zeroize, Java wipes private mutable byte buffers on close by default (no JVM flags) and offers opt-in guarded native memory via the optional io.descoped.safe:safe-buffers (requires static io.descoped.safe, failing closed when absent or native access is disabled), Go zeros secret byte slices on close; TypeScript zeros its owned Uint8Array on close()/[Symbol.dispose]() and Python its owned bytearray on aclose(); every concrete provider owns its own copy of the secret, wipes it on close/drop and fails closed with configuration afterwards, and closing the caller's credential right after creating a provider is safe.
+            - Facade and list_models: the facade stays thin and stateless (7 direct vendor factories that close their temporary credential; LlmResponse text/thinking/tool_uses/to_assistant_message verbatim/strict parse_json with no fence stripping; Message tool_result/tool_error/tool_results refusing an empty list; one collect_stream helper that pushes to the StreamAggregator before on_chunk and always closes the stream); no tool executors, routers or bound-model objects. list_models is live, follows Anthropic and Gemini pagination with MAX_MODEL_LIST_PAGES = 20 (repeated or missing cursor or exceeding the cap fails as parse), fills capabilities from capabilities_for(id), fails closed with configuration for Gemini Vertex (gcp_adc) and ReplayProvider, and never returns a silent empty list.
             - Requests, token accounting, streaming, egress, and errors: caller-supplied model and max_tokens (min_output_tokens 16 for OpenAI Responses, 1 otherwise), exact per-provider TokenUsage (no OpenAI reasoning double-counting), verbatim opaque signature/encrypted/redacted_thinking round-trip, bounded 1 MiB SSE parser, normative StreamAggregator with unary/streaming FinishReason parity, configurable 30s/120s/600s/600s timeouts, bounded 429-only retries honouring Retry-After (capped at 60s) and cancellable while sleeping, cancellation surfacing exclusively as cancelled.
             - Language discipline: Rust 2024 (no unwrap on untrusted input, clippy -D warnings); strict TypeScript (no any, ESM-only, zero runtime deps); Python 3.11+ asyncio.timeout/TaskGroup/assert_never with uv and httpx only (import descoped_llm_client); Java 25 sealed/record, JPMS module-info without transitive Jackson leakage, Javadoc on public API, -Xlint:all -Werror; Go 1.26 stdlib-only with zero external runtime deps.
             - Public-repo neutrality, pinned GitHub Actions (full commit SHA + version comment), hardcoded values, leaked secrets, tests for new behaviour, and docs/README parity.
 
             The tests are not run here; the CI workflow runs them. Distinguish CRITICAL (must fix before merge) from SUGGESTION (non-blocking). Post one concise PR review with file:line citations. If the PR is clean, say so plainly; do not manufacture issues. Complete the entire review within this run and post the consolidated review before ending; never end the turn while any review pass is deferred, backgrounded or promised for later.
           track_progress: true
-          allowed_bots: 'renovate[bot]'
 
       # The action reports success even when no review was posted: when it
       # skips itself (a pull request that changes this file; the file must
@@ -118,7 +117,7 @@ jobs:
             echo "::error::Claude posted no review in this run; it was skipped or failed (a pull request that changes claude.yml is never reviewed)"
             exit 1
           fi
-          if printf '%s' "$body" | grep -q -- '- \[ \]'; then
+          if grep -q -- '- \[ \]' <<<"$body"; then
             echo "::error::the review comment still has unchecked boxes; the review did not post"
             exit 1
           fi
@@ -150,8 +149,19 @@ jobs:
           fetch-depth: 1
 
       # The same toolchains as ci.yml, so a fix is checked before it is
-      # pushed. Rust comes from the runner's rustup and each crate's
-      # rust-toolchain.toml; python3 (for the parity gate) is on the runner.
+      # pushed. python3 (for the parity gate) is on the runner.
+      #
+      # cargo runs from the repository root with --manifest-path, where rustup
+      # would pick the runner's default toolchain and not rust-toolchain.toml.
+      # The pinned toolchain is installed and selected explicitly; rust/ and
+      # tck/server/ pin the same one.
+      - name: Setup Rust toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust/rust-toolchain.toml)
+          test -n "$channel"
+          rustup toolchain install "$channel" --profile minimal --component clippy --component rustfmt
+          echo "RUSTUP_TOOLCHAIN=$channel" >> "$GITHUB_ENV"
+
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115  # v6.1.1
         with:
@@ -184,7 +194,7 @@ jobs:
           cache-dependency-path: go/go.mod
 
       - name: Run Claude Code
-        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f  # v1 (v1.0.293)
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f  # v1.0.296
         with:
           # No prompt: the action answers the mention. The check commands are
           # the justfile's recipes spelled out (just is not on the runner).
@@ -192,6 +202,6 @@ jobs:
             --model opus
             --disallowedTools "Agent"
             --allowedTools "Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh issue view:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git status:*),Bash(cargo fmt:*),Bash(cargo clippy:*),Bash(cargo test:*),Bash(pnpm --dir ts:*),Bash(uv --directory python:*),Bash(./java/mvnw -B -f java/pom.xml:*),Bash(gofmt -l:*),Bash(go -C go:*),Bash(python3 tck/verify_parity.py:*)"
-            --append-system-prompt "Read .claude/CLAUDE.md before changing anything. When you change code, run the commands of the justfile's tck-server-* and tck-<language> recipes for every language you touched (spelled out, from the repository root; just is not installed here), and push only when they pass; say plainly when a check fails or cannot run here."
+            --append-system-prompt "Read .claude/CLAUDE.md before changing anything. When you change code, run the commands of the justfile's tck-server-* and tck-<language> recipes for every language you touched (spelled out, from the repository root; just is not installed here; check Go formatting with gofmt -l go and require empty output; the parity script runs here without Draft 2020-12 schema validation, which CI enforces), and push only when they pass; say plainly when a check fails or cannot run here."
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           track_progress: true
