@@ -258,6 +258,127 @@
       }
     },
     {
+      "id": "vectors/profile/err-loopback-short-ipv4-form",
+      "description": "http:// to the short IPv4 form 127.1 is not the exact loopback host and is refused",
+      "input": {
+        "id": "loopback-form",
+        "kind": "openai_compatible",
+        "credential_ref": "gw-key",
+        "base_url": "http://127.1"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "insecure_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-loopback-decimal-ipv4-form",
+      "description": "http:// to the decimal IPv4 form 2130706433 is not the exact loopback host and is refused",
+      "input": {
+        "id": "loopback-form",
+        "kind": "openai_compatible",
+        "credential_ref": "gw-key",
+        "base_url": "http://2130706433"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "insecure_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-loopback-hex-ipv4-form",
+      "description": "http:// to the hexadecimal IPv4 form 0x7f.0.0.1 is not the exact loopback host and is refused",
+      "input": {
+        "id": "loopback-form",
+        "kind": "openai_compatible",
+        "credential_ref": "gw-key",
+        "base_url": "http://0x7f.0.0.1"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "insecure_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-loopback-other-127-address",
+      "description": "http:// to 127.0.0.2 is not the exact loopback host and is refused",
+      "input": {
+        "id": "loopback-form",
+        "kind": "openai_compatible",
+        "credential_ref": "gw-key",
+        "base_url": "http://127.0.0.2"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "insecure_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-loopback-long-ipv6-form",
+      "description": "http:// to the long IPv6 form [0:0:0:0:0:0:0:1] is not the exact loopback host and is refused",
+      "input": {
+        "id": "loopback-form",
+        "kind": "openai_compatible",
+        "credential_ref": "gw-key",
+        "base_url": "http://[0:0:0:0:0:0:0:1]"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "insecure_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-loopback-trailing-dot-localhost",
+      "description": "http:// to localhost. (trailing dot) is not the exact loopback host and is refused",
+      "input": {
+        "id": "loopback-form",
+        "kind": "openai_compatible",
+        "credential_ref": "gw-key",
+        "base_url": "http://localhost."
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "insecure_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-empty-userinfo",
+      "description": "base_url with an empty userinfo (https://@host) is refused like any other userinfo",
+      "input": {
+        "id": "loopback-form",
+        "kind": "openai_compatible",
+        "credential_ref": "gw-key",
+        "base_url": "https://@api.example.com"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/valid-loopback-localhost-case-insensitive",
+      "description": "http://LOCALHOST is loopback: the host name is matched case-insensitively and kept as given",
+      "input": {
+        "id": "ollama-local",
+        "kind": "openai_compatible",
+        "base_url": "http://LOCALHOST:11434"
+      },
+      "expected": {
+        "ok": true,
+        "normalized": {
+          "id": "ollama-local",
+          "kind": "openai_compatible",
+          "credential_ref": null,
+          "base_url": "http://LOCALHOST:11434",
+          "api_version": null,
+          "deployment": null,
+          "serves": [],
+          "default_model": null,
+          "default_reasoning": null
+        }
+      }
+    },
+    {
       "id": "vectors/profile/err-partial-azure-config",
       "description": "Only api_version without deployment is refused",
       "input": {
