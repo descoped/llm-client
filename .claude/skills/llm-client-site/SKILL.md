@@ -48,8 +48,8 @@ the order of the contract.
 5. **No visit counting and no analytics code** until the owner decides, and nothing about it in the repository.
 6. **No closing call to action** beyond "Add it to your project", which is a real section. The hero keeps one primary
    action (Get started, filled) and one secondary (See how it works).
-7. **The mark** is drawn as shapes (a rounded square with an arrow in and an arrow out, one accent colour), in
-   `components/brand.tsx` and `app/icon.svg`. There is no raster logo.
+7. **The mark** is Descoped's, `|>o|`, drawn as shapes in the text colour (the same as the other Descoped sites), in
+   `components/brand.tsx` and `app/icon.svg`, with the name `llm-client` beside it. There is no raster logo.
 8. **The topology comes early** (owner, 2026-12-15): how it all works is the second section of the landing page, the
    first page after the index in the docs (`docs/how-it-works.md`) and the first picture in the root `README.md`.
 9. **AI assistants are readers**: every page has a one-sentence `description`, because `llms.txt` is built from them;
