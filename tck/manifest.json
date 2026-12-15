@@ -196,7 +196,9 @@
         "wire/gemini/streaming-sse-empty-signed-thought-and-tool",
         "wire/gemini/malformed-function-call-filtered",
         "wire/gemini/err-context-exceeded-400",
-        "wire/gemini/streaming-prompt-blocked-filtered"
+        "wire/gemini/streaming-prompt-blocked-filtered",
+        "wire/gemini/path-segment-dot-dot-percent-encoded",
+        "wire/gemini/path-segment-dot-percent-encoded"
       ]
     },
     {
@@ -216,7 +218,8 @@
         "wire/list-models/err-gemini-repeated-page-token",
         "wire/list-models/err-anthropic-pagination-cap",
         "wire/list-models/retry-429-then-ok",
-        "wire/list-models/err-redirect-302-not-followed"
+        "wire/list-models/err-redirect-302-not-followed",
+        "wire/list-models/err-gemini-pagination-cap"
       ]
     },
     {
