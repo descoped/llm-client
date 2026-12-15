@@ -50,6 +50,9 @@ public final class HttpEgress implements AutoCloseable {
     /** Maximum error body bytes read on non-2xx streaming responses (1 MiB). */
     public static final int MAX_ERROR_BODY_BYTES = 1_048_576;
 
+    /** Largest unary response body that is buffered (spec section 6.1); a larger one fails as parse. */
+    public static final int MAX_RESPONSE_BODY_BYTES = 33_554_432;
+
     private static final System.Logger LOGGER = System.getLogger(HttpEgress.class.getName());
 
     private final HttpClient client;
@@ -148,7 +151,12 @@ public final class HttpEgress implements AutoCloseable {
                             cancel,
                             deadlineNanos,
                             UpstreamTimeoutPhase.REQUEST_DEADLINE,
-                            Integer.MAX_VALUE);
+                            MAX_RESPONSE_BODY_BYTES + 1);
+            if (body.length > MAX_RESPONSE_BODY_BYTES) {
+                throw new LlmProviderError.Parse(
+                                "response body exceeds " + MAX_RESPONSE_BODY_BYTES + " bytes")
+                        .toException();
+            }
             return new UnaryResponse(status, headers, body);
         } finally {
             rawStream.cancel();

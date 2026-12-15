@@ -25,6 +25,9 @@ from descoped_llm_client.sse import SseEvent, SseParseError, SseParser
 from descoped_llm_client.types import StreamingChunk
 
 MAX_ERROR_BODY_BYTES: int = 1_048_576
+
+# Largest unary response body that is buffered (spec §6.1); a larger one fails closed as `parse`.
+MAX_RESPONSE_BODY_BYTES: int = 33_554_432
 _MAX_U64: int = (1 << 64) - 1
 
 _SAFE_EXACT_HEADERS: frozenset[str] = frozenset(
@@ -286,7 +289,14 @@ class HttpEgress:
     async def _read_unary_body(self, resp: httpx.Response, remaining: float) -> bytes:
         try:
             async with asyncio.timeout(remaining):
-                return await resp.aread()
+                buf = bytearray()
+                async for chunk in resp.aiter_bytes():
+                    if len(buf) + len(chunk) > MAX_RESPONSE_BODY_BYTES:
+                        raise LlmProviderError.parse(
+                            f"response body exceeds {MAX_RESPONSE_BODY_BYTES} bytes"
+                        )
+                    buf.extend(chunk)
+                return bytes(buf)
         except (TimeoutError, httpx.TimeoutException) as exc:
             raise LlmProviderError.upstream_timeout(UpstreamTimeoutPhase.REQUEST_DEADLINE) from exc
         except httpx.HTTPError as exc:

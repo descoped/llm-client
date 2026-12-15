@@ -18,6 +18,9 @@ import (
 // MaxErrorBodyBytes caps error response body reads (1 MiB) so oversized error bodies never exhaust memory.
 const MaxErrorBodyBytes = 1_048_576
 
+// MaxResponseBodyBytes caps a unary response body (32 MiB, spec §6.1); a larger one fails closed as parse.
+const MaxResponseBodyBytes = 33_554_432
+
 // ExponentialBackoff computes deterministic min(base * 2^attempt, ceiling) (spec §6.2).
 func ExponentialBackoff(attempt int, base, ceiling time.Duration) time.Duration {
 	if attempt < 0 {
@@ -228,7 +231,7 @@ func (e *httpEgress) sendUnaryWithRetry(
 	})
 	defer timer.Stop()
 
-	var reader io.Reader = resp.Body
+	reader := io.LimitReader(resp.Body, MaxResponseBodyBytes+1)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		e.logSafeErrorHeaders(ctx, resp.StatusCode, resp.Header)
 		reader = io.LimitReader(resp.Body, MaxErrorBodyBytes)
@@ -243,6 +246,9 @@ func (e *httpEgress) sendUnaryWithRetry(
 			return 0, nil, nil, NewUpstreamTimeoutError(TimeoutPhaseRequestDeadline)
 		}
 		return 0, nil, nil, NewHTTPError(readErr.Error())
+	}
+	if len(body) > MaxResponseBodyBytes {
+		return 0, nil, nil, NewParseError(fmt.Sprintf("response body exceeds %d bytes", MaxResponseBodyBytes))
 	}
 	return resp.StatusCode, resp.Header.Clone(), body, nil
 }
