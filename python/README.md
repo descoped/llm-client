@@ -350,7 +350,7 @@ just smoke-python
 | `azure` | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT` | `SMOKE_AZURE_API_VERSION` (default `2025-04-01-preview`), `SMOKE_AZURE_MODEL` (default deployment) |
 | `compat` | `SMOKE_COMPAT_BASE_URL`, `SMOKE_COMPAT_MODEL` | `SMOKE_COMPAT_API_KEY` |
 
-Set `SMOKE_REQUIRE_ANY=1` (or `true`) to fail when no target environment variables are configured.
+Set `SMOKE_REQUIRE_ANY=1` (or `true`) to fail when no target environment variables are configured; `just smoke-python` sets it for you.
 
 ## License
 
