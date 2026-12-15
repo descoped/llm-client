@@ -33,9 +33,7 @@ impl CredentialRef {
     pub fn new(raw: impl Into<String>) -> Result<Self, String> {
         let s = raw.into();
         if !is_valid_identifier(&s) {
-            return Err(format!(
-                "identifier '{s}' must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{{0,63}}$"
-            ));
+            return Err("identifier must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$".into());
         }
         Ok(Self(s))
     }
@@ -86,6 +84,11 @@ fn validate_header_secret(val: &str, label: &str) -> Result<(), LlmProviderError
     if val.bytes().any(|b| !(0x20..0x7f).contains(&b)) {
         return Err(LlmProviderError::configuration(format!(
             "{label} must contain only printable ASCII characters"
+        )));
+    }
+    if val.starts_with(' ') || val.ends_with(' ') {
+        return Err(LlmProviderError::configuration(format!(
+            "{label} must not start or end with a space"
         )));
     }
     Ok(())

@@ -657,7 +657,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
     }
   });
 
-  it("transparently decompresses gzip and brotli responses and sends accept-encoding: identity on streams", async () => {
+  it("decompresses gzip and brotli unary responses, sends accept-encoding: identity on streams, and refuses an encoded stream", async () => {
     let encodingMode: "gzip" | "br" | "stream-gzip" = "gzip";
     let capturedAcceptEncoding: string | string[] | undefined;
 
@@ -720,13 +720,9 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         expect(brResp.content).toEqual([{ kind: "text", text: "decoded-br" }]);
 
         encodingMode = "stream-gzip";
-        const stream = await provider.dispatchStream(req);
-        const agg = new StreamAggregator();
-        for await (const ch of stream) {
-          agg.push(ch);
-        }
-        const streamResp = agg.finalize();
-        expect(streamResp.content).toEqual([{ kind: "text", text: "compressed stream" }]);
+        await expect(provider.dispatchStream(req)).rejects.toSatisfy(
+          (e: unknown) => e instanceof LlmClientError && e.kind === "parse",
+        );
         expect(capturedAcceptEncoding).toBe("identity");
       },
     );

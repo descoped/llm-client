@@ -207,7 +207,7 @@ class AnthropicProvider(LlmProvider):
 
         try:
             val = json.loads(raw_body)
-        except json.JSONDecodeError as exc:
+        except (ValueError, RecursionError) as exc:
             raise LlmProviderError.parse(f"invalid Anthropic JSON: {exc}") from exc
         if not isinstance(val, dict):
             raise LlmProviderError.parse("invalid Anthropic JSON: root must be object")
@@ -274,7 +274,7 @@ class AnthropicProvider(LlmProvider):
 
             try:
                 val = json.loads(raw_body)
-            except json.JSONDecodeError as exc:
+            except (ValueError, RecursionError) as exc:
                 raise LlmProviderError.parse(f"invalid Anthropic models JSON: {exc}") from exc
             if not isinstance(val, dict):
                 raise LlmProviderError.parse("Anthropic models response missing 'data' array")
@@ -548,7 +548,7 @@ class _AnthropicStreamTranslator:
             return []
         try:
             val = json.loads(data)
-        except json.JSONDecodeError as exc:
+        except (ValueError, RecursionError) as exc:
             raise LlmProviderError.parse(f"invalid Anthropic SSE JSON: {exc}") from exc
         if not isinstance(val, dict):
             return []
@@ -659,7 +659,7 @@ def _classify_anthropic_error(
     raw = raw_body.decode("utf-8", errors="replace")
     try:
         val = json.loads(raw)
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         val = None
     if isinstance(val, dict) and isinstance(val.get("error"), dict):
         err = val["error"]

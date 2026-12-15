@@ -8,7 +8,8 @@
       "cases": [
         "vectors/cassette/jcs-minimal-request",
         "vectors/cassette/jcs-tool-and-reasoning-request",
-        "vectors/cassette/jcs-float-and-utf16-key-order"
+        "vectors/cassette/jcs-float-and-utf16-key-order",
+        "vectors/cassette/jcs-numbers-above-2-pow-53"
       ]
     },
     {
@@ -20,10 +21,16 @@
         "vectors/credential/oauth-bearer-redaction",
         "vectors/credential/gcp-adc-redaction",
         "vectors/credential/reject-blank-api-key",
+        "vectors/credential/reject-trailing-space-api-key",
+        "vectors/credential/reject-leading-space-oauth-bearer",
+        "vectors/credential/reject-trailing-space-gcp-adc-access-token",
         "vectors/credential/reject-crlf-injection",
         "vectors/credential/reject-non-ascii-api-key",
         "vectors/credential/reject-incompatible-openai-oauth",
-        "vectors/credential/reject-incompatible-anthropic-gcp-adc"
+        "vectors/credential/reject-incompatible-anthropic-gcp-adc",
+        "vectors/client-options/reject-blank-openrouter-referer",
+        "vectors/client-options/reject-multiline-openrouter-title",
+        "vectors/client-options/reject-non-ascii-openrouter-referer"
       ]
     },
     {
@@ -63,6 +70,7 @@
         "vectors/profile/valid-loopback-authless",
         "vectors/profile/valid-loopback-ipv6",
         "vectors/profile/valid-azure-pair",
+        "vectors/profile/valid-serves-duplicates-normalized",
         "vectors/profile/err-unknown-field",
         "vectors/profile/err-invalid-id",
         "vectors/profile/err-invalid-credential-ref",
@@ -73,6 +81,18 @@
         "vectors/profile/err-insecure-ipv4-mapped-ipv6-http",
         "vectors/profile/err-invalid-base-url-userinfo",
         "vectors/profile/err-invalid-base-url-query",
+        "vectors/profile/err-loopback-short-ipv4-form",
+        "vectors/profile/err-loopback-decimal-ipv4-form",
+        "vectors/profile/err-loopback-hex-ipv4-form",
+        "vectors/profile/err-loopback-other-127-address",
+        "vectors/profile/err-loopback-long-ipv6-form",
+        "vectors/profile/err-loopback-trailing-dot-localhost",
+        "vectors/profile/err-empty-userinfo",
+        "vectors/profile/valid-loopback-localhost-case-insensitive",
+        "vectors/profile/err-invalid-base-url-no-authority-slashes",
+        "vectors/profile/err-invalid-base-url-loopback-no-slashes",
+        "vectors/profile/err-invalid-base-url-port-not-numeric",
+        "vectors/profile/err-invalid-base-url-loopback-port-not-numeric",
         "vectors/profile/err-partial-azure-config",
         "vectors/profile/err-azure-dot-segment-deployment",
         "vectors/profile/err-azure-on-openai-not-honoured",
@@ -104,7 +124,9 @@
         "vectors/retry/retry-after-capped-at-max",
         "vectors/retry/retry-after-http-date-future",
         "vectors/retry/retry-after-http-date-past-zero",
-        "vectors/retry/retry-after-invalid-returns-null"
+        "vectors/retry/retry-after-invalid-returns-null",
+        "vectors/retry/retry-after-huge-integer-capped",
+        "vectors/retry/retry-after-non-ascii-whitespace-invalid"
       ]
     },
     {
@@ -130,7 +152,9 @@
         "vectors/sse/split-across-chunks-and-multiline-data",
         "vectors/sse/comments-and-unknown-fields-ignored",
         "vectors/sse/eof-flushes-unterminated-event",
-        "vectors/sse/err-line-exceeds-1mib"
+        "vectors/sse/err-line-exceeds-1mib",
+        "vectors/sse/leading-bom-discarded",
+        "vectors/sse/bom-only-at-stream-start"
       ]
     },
     {
@@ -161,7 +185,8 @@
         "wire/anthropic/unary-api-key-and-three-bucket-usage",
         "wire/anthropic/oauth-bearer-beta-and-refusal-category",
         "wire/anthropic/streaming-thinking-and-truncated-tool",
-        "wire/anthropic/streaming-midstream-overloaded-error"
+        "wire/anthropic/streaming-midstream-overloaded-error",
+        "wire/anthropic/reasoning-effort-not-sent"
       ]
     },
     {
@@ -172,8 +197,11 @@
         "wire/gemini/unary-thinking-and-usage-rollout",
         "wire/gemini/multiturn-thought-signature-and-tool-name-recovery",
         "wire/gemini/streaming-sse-empty-signed-thought-and-tool",
-        "wire/gemini/safety-finish-and-context-exceeded",
-        "wire/gemini/streaming-prompt-blocked-filtered"
+        "wire/gemini/malformed-function-call-filtered",
+        "wire/gemini/err-context-exceeded-400",
+        "wire/gemini/streaming-prompt-blocked-filtered",
+        "wire/gemini/path-segment-dot-dot-percent-encoded",
+        "wire/gemini/path-segment-dot-percent-encoded"
       ]
     },
     {
@@ -193,7 +221,8 @@
         "wire/list-models/err-gemini-repeated-page-token",
         "wire/list-models/err-anthropic-pagination-cap",
         "wire/list-models/retry-429-then-ok",
-        "wire/list-models/err-redirect-302-not-followed"
+        "wire/list-models/err-redirect-302-not-followed",
+        "wire/list-models/err-gemini-pagination-cap"
       ]
     },
     {
@@ -205,7 +234,10 @@
         "wire/openai-chat/azure-deployment-url-and-headers",
         "wire/openai-chat/streaming-usage-and-done",
         "wire/openai-chat/streaming-repeated-tool-name",
-        "wire/openai-chat/streaming-refusal-parity"
+        "wire/openai-chat/streaming-refusal-parity",
+        "wire/openai-chat/err-streaming-content-encoded",
+        "wire/openai-chat/err-unary-body-exceeds-cap",
+        "wire/openai-chat/err-unary-error-body-truncated"
       ]
     },
     {

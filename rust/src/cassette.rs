@@ -86,7 +86,10 @@ fn write_jcs_f64(val: f64, out: &mut String) -> Result<(), LlmProviderError> {
     }
     let sign = if val.is_sign_negative() { "-" } else { "" };
     let a = val.abs();
-    if a.fract() == 0.0 && a < 1e21 {
+    // Integers up to 2^53 are exact in a double and print as plain digits. Above that, ECMAScript
+    // Number::toString (and so RFC 8785) prints the shortest round-trip digits padded with zeros, which
+    // the ryu path below produces; printing the exact binary expansion would not match.
+    if a.fract() == 0.0 && a <= 9_007_199_254_740_992.0 {
         out.push_str(sign);
         out.push_str(&format!("{a:.0}"));
         return Ok(());
@@ -296,6 +299,20 @@ impl LlmProvider for ReplayProvider {
         Err(LlmProviderError::internal(format!(
             "cassette miss for request digest {digest}"
         )))
+    }
+
+    /// Cassettes record unary responses only, so replaying a stream is refused (after the cancel check).
+    async fn dispatch_stream(
+        &self,
+        _request: LlmRequest,
+        cancel: &CancellationToken,
+    ) -> Result<ChunkStream, LlmProviderError> {
+        if cancel.is_cancelled() {
+            return Err(LlmProviderError::Cancelled);
+        }
+        Err(LlmProviderError::CapabilityUnsupported {
+            capability: ProviderCapability::Streaming,
+        })
     }
 
     async fn list_models(

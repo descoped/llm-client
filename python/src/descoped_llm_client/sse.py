@@ -43,6 +43,7 @@ class SseParser:
 
     def __init__(self) -> None:
         self._line_buf: bytearray = bytearray()
+        self._started = False
         self._event: str | None = None
         self._data_lines: list[str] = []
 
@@ -105,6 +106,10 @@ class SseParser:
         return events
 
     def _process_line(self, line: str) -> SseEvent | None:
+        # A byte order mark is discarded at the very start of the stream, nowhere else (WHATWG).
+        if not self._started:
+            self._started = True
+            line = line.removeprefix("\ufeff")
         if not line:
             return self._flush_event()
         if line.startswith(":"):

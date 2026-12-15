@@ -18,6 +18,9 @@ import (
 // MaxErrorBodyBytes caps error response body reads (1 MiB) so oversized error bodies never exhaust memory.
 const MaxErrorBodyBytes = 1_048_576
 
+// MaxResponseBodyBytes caps a unary response body (32 MiB, spec §6.1); a larger one fails closed as parse.
+const MaxResponseBodyBytes = 33_554_432
+
 // ExponentialBackoff computes deterministic min(base * 2^attempt, ceiling) (spec §6.2).
 func ExponentialBackoff(attempt int, base, ceiling time.Duration) time.Duration {
 	if attempt < 0 {
@@ -48,7 +51,8 @@ func ExponentialBackoff(attempt int, base, ceiling time.Duration) time.Duration 
 // ParseRetryAfter parses Retry-After as trimmed unsigned integer delta-seconds or RFC 9110 HTTP-date,
 // capping at maxRetryAfter. Past HTTP-dates yield (0, true). Invalid values yield (0, false).
 func ParseRetryAfter(headerValue string, now time.Time, maxRetryAfter time.Duration) (time.Duration, bool) {
-	trimmed := strings.TrimSpace(headerValue)
+	// Only ASCII space and tab are trimmed (RFC 9110 OWS), never Unicode whitespace.
+	trimmed := strings.Trim(headerValue, " \t")
 	if trimmed == "" {
 		return 0, false
 	}
@@ -228,7 +232,7 @@ func (e *httpEgress) sendUnaryWithRetry(
 	})
 	defer timer.Stop()
 
-	var reader io.Reader = resp.Body
+	reader := io.LimitReader(resp.Body, MaxResponseBodyBytes+1)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		e.logSafeErrorHeaders(ctx, resp.StatusCode, resp.Header)
 		reader = io.LimitReader(resp.Body, MaxErrorBodyBytes)
@@ -244,6 +248,9 @@ func (e *httpEgress) sendUnaryWithRetry(
 		}
 		return 0, nil, nil, NewHTTPError(readErr.Error())
 	}
+	if len(body) > MaxResponseBodyBytes {
+		return 0, nil, nil, NewParseError(fmt.Sprintf("response body exceeds %d bytes", MaxResponseBodyBytes))
+	}
 	return resp.StatusCode, resp.Header.Clone(), body, nil
 }
 
@@ -254,7 +261,31 @@ func (e *httpEgress) sendStreamWithRetry(
 	ctx context.Context,
 	build reqBuilder,
 ) (*http.Response, context.CancelFunc, error) {
-	return e.retry429(ctx, nil, TimeoutPhaseAwaitingResponse, build)
+	// Stream idle is measured on raw wire bytes, so the body must not be content-encoded: an explicit
+	// Accept-Encoding also stops net/http from transparently decompressing.
+	resp, cancelReq, err := e.retry429(ctx, nil, TimeoutPhaseAwaitingResponse, func(ctx context.Context) (*http.Request, error) {
+		req, err := build(ctx)
+		if err == nil && req.Header.Get("Accept-Encoding") == "" {
+			req.Header.Set("Accept-Encoding", "identity")
+		}
+		return req, err
+	})
+	if err != nil {
+		return resp, cancelReq, err
+	}
+	// A server that ignores identity would feed compressed bytes to the SSE parser: refuse.
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		for _, value := range resp.Header.Values("Content-Encoding") {
+			for _, token := range strings.Split(value, ",") {
+				if token = strings.TrimSpace(token); token != "" && !strings.EqualFold(token, "identity") {
+					_ = resp.Body.Close()
+					cancelReq()
+					return nil, nil, NewParseError("streaming response is content-encoded although identity was requested")
+				}
+			}
+		}
+	}
+	return resp, cancelReq, nil
 }
 
 func (e *httpEgress) retry429(

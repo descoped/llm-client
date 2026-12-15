@@ -65,6 +65,24 @@
         "ok": false,
         "error_kind": "parse"
       }
+    },
+    {
+      "id": "vectors/sse/leading-bom-discarded",
+      "description": "A UTF-8 byte order mark (U+FEFF) at the very start of the stream is discarded, as WHATWG requires",
+      "chunks": ["\ufeffdata: hi\n\n"],
+      "expected": {
+        "ok": true,
+        "events": [{ "event": null, "data": "hi" }]
+      }
+    },
+    {
+      "id": "vectors/sse/bom-only-at-stream-start",
+      "description": "A U+FEFF after the first line is part of the field name, so that line is an unknown field and is ignored",
+      "chunks": ["data: a\n\n", "\ufeffdata: b\n\n"],
+      "expected": {
+        "ok": true,
+        "events": [{ "event": null, "data": "a" }]
+      }
     }
   ]
 }
