@@ -44,7 +44,6 @@
           "properties": {
             "id": { "type": "string" },
             "kind": { "$ref": "provider-profile.schema.json#/$defs/ProviderKind" },
-            "credential_ref": { "type": "string" },
             "api_version": { "type": "string" },
             "deployment": { "type": "string" },
             "base_url_suffix": { "type": "string" },

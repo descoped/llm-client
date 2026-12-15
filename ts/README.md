@@ -225,19 +225,16 @@ const profiles = [
   ProviderProfile.create({
     id: "openai-main",
     kind: "openai",
-    credential_ref: "openai-key",
     serves: ["gpt-6-luna"],
   }),
   ProviderProfile.create({
     id: "gemini-main",
     kind: "gemini",
-    credential_ref: "gemini-key",
     serves: ["gemini-3.5-flash-lite"],
   }),
   ProviderProfile.create({
     id: "anthropic-main",
     kind: "anthropic",
-    credential_ref: "anthropic-key",
     serves: ["claude-sonnet-4-6"],
   }),
 ];

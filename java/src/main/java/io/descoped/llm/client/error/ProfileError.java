@@ -4,13 +4,11 @@ import io.descoped.llm.client.ProviderKind;
 import java.util.Objects;
 
 /**
- * Closed 9-variant profile validation error sum type ({@code spec/v0.1.md} §2.3).
+ * Closed 7-variant profile validation error sum type ({@code spec/v0.1.md} §2.3).
  */
 public sealed interface ProfileError
         permits ProfileError.UnknownField,
                 ProfileError.InvalidId,
-                ProfileError.InvalidCredentialRef,
-                ProfileError.MissingCredentialRef,
                 ProfileError.MissingBaseUrl,
                 ProfileError.InvalidBaseUrl,
                 ProfileError.InsecureBaseUrl,
@@ -26,8 +24,6 @@ public sealed interface ProfileError
         return switch (this) {
             case UnknownField _ -> "unknown_field";
             case InvalidId _ -> "invalid_id";
-            case InvalidCredentialRef _ -> "invalid_credential_ref";
-            case MissingCredentialRef _ -> "missing_credential_ref";
             case MissingBaseUrl _ -> "missing_base_url";
             case InvalidBaseUrl _ -> "invalid_base_url";
             case InsecureBaseUrl _ -> "insecure_base_url";
@@ -45,9 +41,6 @@ public sealed interface ProfileError
         return switch (this) {
             case UnknownField(var field) -> "unknown profile field '" + field + "'";
             case InvalidId(var detail) -> "invalid profile id: " + detail;
-            case InvalidCredentialRef(var detail) -> "invalid credential_ref: " + detail;
-            case MissingCredentialRef(var pid) ->
-                    "profile '" + pid + "' requires credential_ref";
             case MissingBaseUrl(var pid) -> "profile '" + pid + "' requires base_url";
             case InvalidBaseUrl(var detail) -> "invalid base_url: " + detail;
             case InsecureBaseUrl(var url) -> "insecure non-loopback http base_url: " + url;
@@ -87,30 +80,6 @@ public sealed interface ProfileError
         /** Compact constructor checking non-null detail. */
         public InvalidId {
             Objects.requireNonNull(detail, "detail");
-        }
-    }
-
-    /**
-     * Invalid credential reference identifier.
-     *
-     * @param detail diagnostic detail
-     */
-    record InvalidCredentialRef(String detail) implements ProfileError {
-        /** Compact constructor checking non-null detail. */
-        public InvalidCredentialRef {
-            Objects.requireNonNull(detail, "detail");
-        }
-    }
-
-    /**
-     * Missing required {@code credential_ref}.
-     *
-     * @param profileId profile identifier
-     */
-    record MissingCredentialRef(String profileId) implements ProfileError {
-        /** Compact constructor checking non-null profileId. */
-        public MissingCredentialRef {
-            Objects.requireNonNull(profileId, "profileId");
         }
     }
 

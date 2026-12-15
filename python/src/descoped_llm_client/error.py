@@ -241,18 +241,6 @@ class InvalidIdErrorDetail:
 
 
 @dataclass(frozen=True, slots=True)
-class InvalidCredentialRefErrorDetail:
-    detail: str
-    kind: Literal["invalid_credential_ref"] = "invalid_credential_ref"
-
-
-@dataclass(frozen=True, slots=True)
-class MissingCredentialRefErrorDetail:
-    profile_id: str
-    kind: Literal["missing_credential_ref"] = "missing_credential_ref"
-
-
-@dataclass(frozen=True, slots=True)
 class MissingBaseUrlErrorDetail:
     profile_id: str
     kind: Literal["missing_base_url"] = "missing_base_url"
@@ -286,8 +274,6 @@ class FieldNotHonouredErrorDetail:
 ProfileErrorDetail: TypeAlias = (
     UnknownFieldErrorDetail
     | InvalidIdErrorDetail
-    | InvalidCredentialRefErrorDetail
-    | MissingCredentialRefErrorDetail
     | MissingBaseUrlErrorDetail
     | InvalidBaseUrlErrorDetail
     | InsecureBaseUrlErrorDetail
@@ -302,10 +288,6 @@ def _format_profile_error(detail: ProfileErrorDetail) -> str:
             return f"unknown profile field '{field}'"
         case InvalidIdErrorDetail(detail=msg):
             return f"invalid profile id: {msg}"
-        case InvalidCredentialRefErrorDetail(detail=msg):
-            return f"invalid credential_ref: {msg}"
-        case MissingCredentialRefErrorDetail(profile_id=pid):
-            return f"profile '{pid}' requires credential_ref"
         case MissingBaseUrlErrorDetail(profile_id=pid):
             return f"profile '{pid}' requires base_url"
         case InvalidBaseUrlErrorDetail(detail=msg):
@@ -333,8 +315,6 @@ class ProfileError(Exception):
             case (
                 UnknownFieldErrorDetail()
                 | InvalidIdErrorDetail()
-                | InvalidCredentialRefErrorDetail()
-                | MissingCredentialRefErrorDetail()
                 | MissingBaseUrlErrorDetail()
                 | InvalidBaseUrlErrorDetail()
                 | InsecureBaseUrlErrorDetail()
@@ -352,14 +332,6 @@ class ProfileError(Exception):
     @classmethod
     def invalid_id(cls, detail: str) -> ProfileError:
         return cls(InvalidIdErrorDetail(detail=detail))
-
-    @classmethod
-    def invalid_credential_ref(cls, detail: str) -> ProfileError:
-        return cls(InvalidCredentialRefErrorDetail(detail=detail))
-
-    @classmethod
-    def missing_credential_ref(cls, profile_id: str) -> ProfileError:
-        return cls(MissingCredentialRefErrorDetail(profile_id=profile_id))
 
     @classmethod
     def missing_base_url(cls, profile_id: str) -> ProfileError:

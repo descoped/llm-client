@@ -206,18 +206,22 @@ final class TckConformanceTest {
             JsonValue.JsonObject exp = c.getObject("expected").orElseThrow();
             boolean ok;
             if (c.containsKey("provider_kind")) {
+                boolean expectOk = exp.getBoolean("ok").orElseThrow();
                 ProviderKind kind =
                         ProviderKind.fromWireValue(c.getString("provider_kind").orElseThrow());
-                try (ProviderCredential cred =
-                        parseCredential(c.getObject("credential").orElseThrow())) {
+                String baseUrl =
+                        c.getString("base_url")
+                                .orElse(
+                                        kind == ProviderKind.OPENAI_COMPATIBLE
+                                                ? "https://example.com"
+                                                : null);
+                ProviderCredential cred =
+                        c.getObject("credential").map(TckConformanceTest::parseCredential).orElse(null);
+                try {
                     ProviderProfile profile =
                             ProviderProfile.of(
                                     ProviderProfileParams.builder("tck-cred-check", kind)
-                                            .credentialRef("cred-1")
-                                            .baseUrl(
-                                                    kind == ProviderKind.OPENAI_COMPATIBLE
-                                                            ? "https://example.com"
-                                                            : null)
+                                            .baseUrl(baseUrl)
                                             .build());
                     try {
                         ClientOptions.Builder options = ClientOptions.builder();
@@ -230,10 +234,18 @@ final class TckConformanceTest {
                                                     .ifPresent(options::openrouterTitle);
                                         });
                         try (LlmProvider _ = LlmProviders.create(profile, cred, options.build())) {
-                            ok = false;
+                            ok = expectOk;
                         }
                     } catch (LlmProviderException ex) {
-                        ok = ex.error().kind().equals(exp.getString("error_kind").orElseThrow());
+                        ok =
+                                !expectOk
+                                        && ex.error()
+                                                .kind()
+                                                .equals(exp.getString("error_kind").orElseThrow());
+                    }
+                } finally {
+                    if (cred != null) {
+                        cred.close();
                     }
                 }
             } else if (exp.getBoolean("ok").orElseThrow()) {
@@ -840,7 +852,6 @@ final class TckConformanceTest {
         ProviderProfile profile =
                 ProviderProfile.of(
                         ProviderProfileParams.builder(profV.getString("id").orElseThrow(), kind)
-                                .credentialRef(profV.getString("credential_ref").orElse(null))
                                 .baseUrl(baseUrl)
                                 .apiVersion(profV.getString("api_version").orElse(null))
                                 .deployment(profV.getString("deployment").orElse(null))

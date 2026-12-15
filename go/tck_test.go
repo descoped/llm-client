@@ -174,22 +174,28 @@ func runCredentialVectors(t *testing.T, root string, passed, failed *[]string) {
 		ok := false
 		if pkStr, hasPK := jsonString(c, "provider_kind"); hasPK {
 			kind := ProviderKind(pkStr)
-			cred, err := parseTCKCredential(credMap)
+			var cred *ProviderCredential
+			var err error
+			if credMap != nil {
+				cred, err = parseTCKCredential(credMap)
+			}
 			if err != nil {
 				t.Logf("%s: unexpected cred parse error: %v", id, err)
 			} else {
-				defer cred.Close()
-				credRef := "cred-1"
+				if cred != nil {
+					defer cred.Close()
+				}
 				var baseURL *string
-				if kind == ProviderKindOpenAICompatible {
+				if u, hasURL := jsonString(c, "base_url"); hasURL {
+					baseURL = &u
+				} else if kind == ProviderKindOpenAICompatible {
 					u := "https://example.com"
 					baseURL = &u
 				}
 				prof, perr := NewProviderProfile(ProviderProfileParams{
-					ID:            "tck-cred-check",
-					Kind:          kind,
-					CredentialRef: &credRef,
-					BaseURL:       baseURL,
+					ID:      "tck-cred-check",
+					Kind:    kind,
+					BaseURL: baseURL,
 				})
 				if perr != nil {
 					t.Fatalf("%s: NewProviderProfile failed: %v", id, perr)
@@ -203,10 +209,16 @@ func runCredentialVectors(t *testing.T, root string, passed, failed *[]string) {
 						opts.OpenRouterTitle = &v
 					}
 				}
-				_, cerr := CreateProvider(prof, cred, opts)
-				var pe *LlmProviderError
-				wantKind, _ := jsonString(exp, "error_kind")
-				ok = errors.As(cerr, &pe) && pe.KindStr() == wantKind
+				provider, cerr := CreateProvider(prof, cred, opts)
+				wantOK, _ := jsonBool(exp, "ok")
+				if cerr == nil {
+					_ = provider.Close()
+					ok = wantOK
+				} else {
+					var pe *LlmProviderError
+					wantKind, _ := jsonString(exp, "error_kind")
+					ok = !wantOK && errors.As(cerr, &pe) && pe.KindStr() == wantKind
+				}
 			}
 		} else if wantOK, _ := jsonBool(exp, "ok"); wantOK {
 			cred, err := parseTCKCredential(credMap)
@@ -839,10 +851,7 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 	}
 	profID, _ := jsonString(profV, "id")
 	kindStr, _ := jsonString(profV, "kind")
-	var credRef, apiVer, dep *string
-	if s, ok := jsonString(profV, "credential_ref"); ok {
-		credRef = &s
-	}
+	var apiVer, dep *string
 	if s, ok := jsonString(profV, "api_version"); ok {
 		apiVer = &s
 	}
@@ -850,12 +859,11 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 		dep = &s
 	}
 	profile, err := NewProviderProfile(ProviderProfileParams{
-		ID:            profID,
-		Kind:          ProviderKind(kindStr),
-		CredentialRef: credRef,
-		BaseURL:       &baseURL,
-		APIVersion:    apiVer,
-		Deployment:    dep,
+		ID:         profID,
+		Kind:       ProviderKind(kindStr),
+		BaseURL:    &baseURL,
+		APIVersion: apiVer,
+		Deployment: dep,
 	})
 	if err != nil {
 		return fmt.Errorf("NewProviderProfile failed: %w", err)
@@ -1367,8 +1375,8 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 	}
 	for _, pk := range AllProfileErrorKinds() {
 		switch pk {
-		case ProfileErrUnknownField, ProfileErrInvalidID, ProfileErrInvalidCredentialRef,
-			ProfileErrMissingCredentialRef, ProfileErrMissingBaseURL, ProfileErrInvalidBaseURL,
+		case ProfileErrUnknownField, ProfileErrInvalidID,
+			ProfileErrMissingBaseURL, ProfileErrInvalidBaseURL,
 			ProfileErrInsecureBaseURL, ProfileErrInvalidAzureConfig, ProfileErrFieldNotHonoured:
 		default:
 			t.Fatalf("unhandled ProfileErrorKind: %v", pk)
@@ -1510,7 +1518,7 @@ func TestReviewRegressionsFailClosed(t *testing.T) {
 	}
 
 	// Unknown field on LlmRequest itself.
-	if _, err := ParseProviderProfileJSON([]byte(`{"id":"dup","kind":"openai","kind":"gemini","credential_ref":"k"}`)); err == nil {
+	if _, err := ParseProviderProfileJSON([]byte(`{"id":"dup","kind":"openai","kind":"gemini"}`)); err == nil {
 		t.Fatalf("expected duplicate JSON key error in ParseProviderProfileJSON")
 	}
 	if _, err := ParseProviderProfileJSON([]byte(`{"id":"v4mapped","kind":"openai_compatible","base_url":"http://[::ffff:127.0.0.1]:8080"}`)); err == nil {
@@ -1587,11 +1595,9 @@ func TestReviewRegressionsFailClosed(t *testing.T) {
 	}
 
 	// 4. Conflicting canonical_model aliases on the same profile must fail closed as AmbiguousProvider.
-	credRef := "ref"
 	dupProfile, err := NewProviderProfile(ProviderProfileParams{
-		ID:            "dup",
-		Kind:          ProviderKindOpenAI,
-		CredentialRef: &credRef,
+		ID:   "dup",
+		Kind: ProviderKindOpenAI,
 	})
 	if err != nil {
 		t.Fatalf("NewProviderProfile: %v", err)

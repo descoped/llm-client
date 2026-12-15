@@ -829,10 +829,10 @@ mod tests {
 
     #[test]
     fn vertex_global_location_uses_global_host() {
-        let profile = ProviderProfile::new(
-            ProviderProfileParams::new("vertex-global", ProviderKind::Gemini)
-                .with_credential_ref("gcp-adc"),
-        )
+        let profile = ProviderProfile::new(ProviderProfileParams::new(
+            "vertex-global",
+            ProviderKind::Gemini,
+        ))
         .unwrap();
         let cred =
             ProviderCredential::gcp_adc("my-project", "global", Some("tok-123".into())).unwrap();
@@ -845,10 +845,10 @@ mod tests {
 
     #[test]
     fn vertex_regional_location_uses_regional_host() {
-        let profile = ProviderProfile::new(
-            ProviderProfileParams::new("vertex-region", ProviderKind::Gemini)
-                .with_credential_ref("gcp-adc"),
-        )
+        let profile = ProviderProfile::new(ProviderProfileParams::new(
+            "vertex-region",
+            ProviderKind::Gemini,
+        ))
         .unwrap();
         let cred = ProviderCredential::gcp_adc("my-project", "us-central1", Some("tok-123".into()))
             .unwrap();

@@ -370,7 +370,6 @@ def _build_live_targets() -> list[_LiveTarget]:
                     ProviderProfileParams(
                         id="live-openai",
                         kind=ProviderKind.OPENAI,
-                        credential_ref="live-openai",
                         base_url=_env("SMOKE_OPENAI_BASE_URL"),
                     )
                 ),
@@ -388,7 +387,6 @@ def _build_live_targets() -> list[_LiveTarget]:
                     ProviderProfileParams(
                         id="live-gemini",
                         kind=ProviderKind.GEMINI,
-                        credential_ref="live-gemini",
                         base_url=_env("SMOKE_GEMINI_BASE_URL"),
                     )
                 ),
@@ -406,7 +404,6 @@ def _build_live_targets() -> list[_LiveTarget]:
                     ProviderProfileParams(
                         id="live-anthropic",
                         kind=ProviderKind.ANTHROPIC,
-                        credential_ref="live-anthropic",
                         base_url=_env("SMOKE_ANTHROPIC_BASE_URL"),
                     )
                 ),
@@ -424,7 +421,6 @@ def _build_live_targets() -> list[_LiveTarget]:
                     ProviderProfileParams(
                         id="live-openrouter",
                         kind=ProviderKind.OPENROUTER,
-                        credential_ref="live-openrouter",
                         base_url=_env("SMOKE_OPENROUTER_BASE_URL"),
                     )
                 ),
@@ -444,7 +440,6 @@ def _build_live_targets() -> list[_LiveTarget]:
                     ProviderProfileParams(
                         id="live-azure",
                         kind=ProviderKind.OPENAI_COMPATIBLE,
-                        credential_ref="live-azure",
                         base_url=azure_endpoint,
                         api_version=_env("SMOKE_AZURE_API_VERSION") or "2025-04-01-preview",
                         deployment=azure_deployment,
@@ -466,7 +461,6 @@ def _build_live_targets() -> list[_LiveTarget]:
                     ProviderProfileParams(
                         id="live-compat",
                         kind=ProviderKind.OPENAI_COMPATIBLE,
-                        credential_ref="live-compat" if compat_key is not None else None,
                         base_url=compat_base_url,
                     )
                 ),
@@ -495,7 +489,6 @@ async def test_smoke_harness_loopback_selftest() -> None:
                     ProviderProfileParams(
                         id=spec.profile_id,
                         kind=spec.kind,
-                        credential_ref=spec.profile_id if spec.api_key is not None else None,
                         base_url=base_url,
                         api_version=spec.api_version,
                         deployment=spec.deployment,

@@ -272,21 +272,18 @@ async def multi_provider_routing_example() -> tuple[str, str]:
             ProviderProfileParams(
                 id="openai-main",
                 kind=ProviderKind.OPENAI,
-                credential_ref="openai-key",
             )
         ),
         ProviderProfile.create(
             ProviderProfileParams(
                 id="gemini-main",
                 kind=ProviderKind.GEMINI,
-                credential_ref="gemini-key",
             )
         ),
         ProviderProfile.create(
             ProviderProfileParams(
                 id="anthropic-main",
                 kind=ProviderKind.ANTHROPIC,
-                credential_ref="anthropic-key",
             )
         ),
     ]

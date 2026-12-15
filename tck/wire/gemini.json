@@ -8,8 +8,7 @@
       "mode": "unary",
       "profile": {
         "id": "gemini-tck",
-        "kind": "gemini",
-        "credential_ref": "gemini-key"
+        "kind": "gemini"
       },
       "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
       "request": {
@@ -93,8 +92,7 @@
       "mode": "unary",
       "profile": {
         "id": "gemini-tck",
-        "kind": "gemini",
-        "credential_ref": "gemini-key"
+        "kind": "gemini"
       },
       "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
       "request": {
@@ -202,8 +200,7 @@
       "mode": "stream",
       "profile": {
         "id": "gemini-tck",
-        "kind": "gemini",
-        "credential_ref": "gemini-key"
+        "kind": "gemini"
       },
       "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
       "request": {
@@ -263,8 +260,7 @@
       "mode": "unary",
       "profile": {
         "id": "gemini-tck",
-        "kind": "gemini",
-        "credential_ref": "gemini-key"
+        "kind": "gemini"
       },
       "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
       "request": {
@@ -313,8 +309,7 @@
       "mode": "unary",
       "profile": {
         "id": "gemini-tck",
-        "kind": "gemini",
-        "credential_ref": "gemini-key"
+        "kind": "gemini"
       },
       "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
       "request": {
@@ -355,8 +350,7 @@
       "mode": "stream",
       "profile": {
         "id": "gemini-tck",
-        "kind": "gemini",
-        "credential_ref": "gemini-key"
+        "kind": "gemini"
       },
       "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
       "request": {
@@ -400,8 +394,7 @@
       "mode": "unary",
       "profile": {
         "id": "gemini-tck",
-        "kind": "gemini",
-        "credential_ref": "gemini-key"
+        "kind": "gemini"
       },
       "credential": {
         "kind": "api_key",
@@ -488,8 +481,7 @@
       "mode": "unary",
       "profile": {
         "id": "gemini-tck",
-        "kind": "gemini",
-        "credential_ref": "gemini-key"
+        "kind": "gemini"
       },
       "credential": {
         "kind": "api_key",

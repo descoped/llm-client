@@ -7,7 +7,6 @@ import pytest
 
 from descoped_llm_client import (
     ApiKeyCredential,
-    CredentialRef,
     LlmProviderError,
     ProfileError,
     ProviderKind,
@@ -37,7 +36,6 @@ def test_malformed_base_url_error_does_not_echo_the_url(raw: str) -> None:
                 id="p",
                 kind=ProviderKind.OPENAI_COMPATIBLE,
                 base_url=raw,
-                credential_ref="key",
             )
         )
     assert CANARY not in f"{info.value} {info.value!r}"
@@ -48,9 +46,6 @@ def test_invalid_identifiers_are_not_echoed() -> None:
     with pytest.raises(ProfileError) as info:
         ProviderProfile.create(ProviderProfileParams(id=bad, kind=ProviderKind.OPENAI))
     assert CANARY not in f"{info.value} {info.value!r}"
-    with pytest.raises(ValueError) as ref_info:
-        CredentialRef(bad)
-    assert CANARY not in str(ref_info.value)
 
 
 @pytest.mark.parametrize("key", [f"sk-{CANARY} ", f" sk-{CANARY}"])

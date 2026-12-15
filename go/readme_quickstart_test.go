@@ -210,21 +210,17 @@ func readmeQuickstartCassette(ctx context.Context, prov llmclient.LlmProvider, r
 }
 
 func readmeQuickstartMultiProviderRouting(apiKey string) (string, string, error) {
-	openaiRef := "openai-key"
 	openaiProfile, err := llmclient.NewProviderProfile(llmclient.ProviderProfileParams{
-		ID:            "openai-prod",
-		Kind:          llmclient.ProviderKindOpenAI,
-		CredentialRef: &openaiRef,
+		ID:   "openai-prod",
+		Kind: llmclient.ProviderKindOpenAI,
 	})
 	if err != nil {
 		return "", "", err
 	}
 
-	anthropicRef := "anthropic-key"
 	anthropicProfile, err := llmclient.NewProviderProfile(llmclient.ProviderProfileParams{
-		ID:            "anthropic-prod",
-		Kind:          llmclient.ProviderKindAnthropic,
-		CredentialRef: &anthropicRef,
+		ID:   "anthropic-prod",
+		Kind: llmclient.ProviderKindAnthropic,
 	})
 	if err != nil {
 		return "", "", err

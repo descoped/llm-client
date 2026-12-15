@@ -62,8 +62,8 @@
       "description": "Exact canonical model ID routes to single matching wildcard profile",
       "model": "gpt-6.2-sol",
       "profiles": [
-        { "id": "openai-main", "kind": "openai", "credential_ref": "k1", "serves": [] },
-        { "id": "gemini-main", "kind": "gemini", "credential_ref": "k2", "serves": [] }
+        { "id": "openai-main", "kind": "openai", "serves": [] },
+        { "id": "gemini-main", "kind": "gemini", "serves": [] }
       ],
       "expected": {
         "ok": true,
@@ -76,8 +76,8 @@
       "description": "Alias matches catalog canonical ID and binds to explicit serves profile",
       "model": "sol-latest",
       "profiles": [
-        { "id": "openai-wild", "kind": "openai", "credential_ref": "k1", "serves": [] },
-        { "id": "azure-sol", "kind": "openai_compatible", "credential_ref": "k2", "base_url": "https://example.openai.azure.com", "api_version": "2025-04-01", "deployment": "sol", "serves": ["gpt-6.2-sol"] }
+        { "id": "openai-wild", "kind": "openai", "serves": [] },
+        { "id": "azure-sol", "kind": "openai_compatible", "base_url": "https://example.openai.azure.com", "api_version": "2025-04-01", "deployment": "sol", "serves": ["gpt-6.2-sol"] }
       ],
       "expected": {
         "ok": true,
@@ -90,7 +90,7 @@
       "description": "Unknown model ID fails closed with not_in_catalog",
       "model": "nonexistent-model-99",
       "profiles": [
-        { "id": "openai-main", "kind": "openai", "credential_ref": "k1", "serves": [] }
+        { "id": "openai-main", "kind": "openai", "serves": [] }
       ],
       "expected": {
         "ok": false,
@@ -103,7 +103,7 @@
       "description": "Model in catalog with no configured profile returns sorted listing providers",
       "model": "claude-sonnet-4-5",
       "profiles": [
-        { "id": "openai-main", "kind": "openai", "credential_ref": "k1", "serves": [] }
+        { "id": "openai-main", "kind": "openai", "serves": [] }
       ],
       "expected": {
         "ok": false,
@@ -117,8 +117,8 @@
       "description": "Two wildcard profiles (including id == provider namesake) MUST fail closed with sorted profiles",
       "model": "gpt-6.2-sol",
       "profiles": [
-        { "id": "openai-eu", "kind": "openai", "credential_ref": "k2", "serves": [] },
-        { "id": "openai", "kind": "openai", "credential_ref": "k1", "serves": [] }
+        { "id": "openai-eu", "kind": "openai", "serves": [] },
+        { "id": "openai", "kind": "openai", "serves": [] }
       ],
       "expected": {
         "ok": false,
@@ -132,8 +132,8 @@
       "description": "Two profiles explicitly serving the same canonical model fail closed",
       "model": "gemini-3.8-flash",
       "profiles": [
-        { "id": "gem-b", "kind": "gemini", "credential_ref": "k2", "serves": ["gemini-3.8-flash"] },
-        { "id": "gem-a", "kind": "gemini", "credential_ref": "k1", "serves": ["gemini-3.8-flash"] }
+        { "id": "gem-b", "kind": "gemini", "serves": ["gemini-3.8-flash"] },
+        { "id": "gem-a", "kind": "gemini", "serves": ["gemini-3.8-flash"] }
       ],
       "expected": {
         "ok": false,
@@ -147,10 +147,10 @@
       "description": "One wildcard openrouter profile and one credential route the Anthropic model on openrouter, next to native wildcard profiles that must not compete for it",
       "model": "anthropic/claude-sonnet-4-5",
       "profiles": [
-        { "id": "or-main", "kind": "openrouter", "credential_ref": "k3", "serves": [] },
-        { "id": "anthropic-main", "kind": "anthropic", "credential_ref": "k4", "serves": [] },
-        { "id": "openai-main", "kind": "openai", "credential_ref": "k1", "serves": [] },
-        { "id": "gemini-main", "kind": "gemini", "credential_ref": "k2", "serves": [] }
+        { "id": "or-main", "kind": "openrouter", "serves": [] },
+        { "id": "anthropic-main", "kind": "anthropic", "serves": [] },
+        { "id": "openai-main", "kind": "openai", "serves": [] },
+        { "id": "gemini-main", "kind": "gemini", "serves": [] }
       ],
       "expected": { "ok": true, "profile_id": "or-main", "canonical_model": "anthropic/claude-sonnet-4-5" }
     },
@@ -159,10 +159,10 @@
       "description": "One wildcard openrouter profile and one credential route the OpenAI model on openrouter, next to native wildcard profiles that must not compete for it",
       "model": "openai/gpt-6.2-sol",
       "profiles": [
-        { "id": "or-main", "kind": "openrouter", "credential_ref": "k3", "serves": [] },
-        { "id": "anthropic-main", "kind": "anthropic", "credential_ref": "k4", "serves": [] },
-        { "id": "openai-main", "kind": "openai", "credential_ref": "k1", "serves": [] },
-        { "id": "gemini-main", "kind": "gemini", "credential_ref": "k2", "serves": [] }
+        { "id": "or-main", "kind": "openrouter", "serves": [] },
+        { "id": "anthropic-main", "kind": "anthropic", "serves": [] },
+        { "id": "openai-main", "kind": "openai", "serves": [] },
+        { "id": "gemini-main", "kind": "gemini", "serves": [] }
       ],
       "expected": { "ok": true, "profile_id": "or-main", "canonical_model": "openai/gpt-6.2-sol" }
     },
@@ -171,10 +171,10 @@
       "description": "One wildcard openrouter profile and one credential route the Google model on openrouter, next to native wildcard profiles that must not compete for it",
       "model": "google/gemini-3.8-flash",
       "profiles": [
-        { "id": "or-main", "kind": "openrouter", "credential_ref": "k3", "serves": [] },
-        { "id": "anthropic-main", "kind": "anthropic", "credential_ref": "k4", "serves": [] },
-        { "id": "openai-main", "kind": "openai", "credential_ref": "k1", "serves": [] },
-        { "id": "gemini-main", "kind": "gemini", "credential_ref": "k2", "serves": [] }
+        { "id": "or-main", "kind": "openrouter", "serves": [] },
+        { "id": "anthropic-main", "kind": "anthropic", "serves": [] },
+        { "id": "openai-main", "kind": "openai", "serves": [] },
+        { "id": "gemini-main", "kind": "gemini", "serves": [] }
       ],
       "expected": { "ok": true, "profile_id": "or-main", "canonical_model": "google/gemini-3.8-flash" }
     }

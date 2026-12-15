@@ -114,10 +114,6 @@ pub enum ProfileError {
     UnknownField { field: String },
     #[error("invalid profile id: {detail}")]
     InvalidId { detail: String },
-    #[error("invalid credential_ref: {detail}")]
-    InvalidCredentialRef { detail: String },
-    #[error("profile '{profile_id}' requires credential_ref")]
-    MissingCredentialRef { profile_id: String },
     #[error("profile '{profile_id}' requires base_url")]
     MissingBaseUrl { profile_id: String },
     #[error("invalid base_url: {detail}")]
@@ -138,8 +134,6 @@ impl ProfileError {
         match self {
             Self::UnknownField { .. } => "unknown_field",
             Self::InvalidId { .. } => "invalid_id",
-            Self::InvalidCredentialRef { .. } => "invalid_credential_ref",
-            Self::MissingCredentialRef { .. } => "missing_credential_ref",
             Self::MissingBaseUrl { .. } => "missing_base_url",
             Self::InvalidBaseUrl { .. } => "invalid_base_url",
             Self::InsecureBaseUrl { .. } => "insecure_base_url",

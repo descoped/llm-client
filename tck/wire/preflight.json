@@ -8,8 +8,7 @@
       "mode": "unary",
       "profile": {
         "id": "openai-tck",
-        "kind": "openai",
-        "credential_ref": "openai-key"
+        "kind": "openai"
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "client_options": { "cancel_after_ms": 0 },
@@ -33,8 +32,7 @@
       "mode": "unary",
       "profile": {
         "id": "openai-tck",
-        "kind": "openai",
-        "credential_ref": "openai-key"
+        "kind": "openai"
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "request": {
@@ -57,8 +55,7 @@
       "mode": "unary",
       "profile": {
         "id": "openai-tck",
-        "kind": "openai",
-        "credential_ref": "openai-key"
+        "kind": "openai"
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "request": {
@@ -104,8 +101,7 @@
       "mode": "unary",
       "profile": {
         "id": "openai-tck",
-        "kind": "openai",
-        "credential_ref": "openai-key"
+        "kind": "openai"
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "request": {
@@ -139,8 +135,7 @@
       "mode": "unary",
       "profile": {
         "id": "openai-tck",
-        "kind": "openai",
-        "credential_ref": "openai-key"
+        "kind": "openai"
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "request": {
@@ -170,8 +165,7 @@
       "mode": "unary",
       "profile": {
         "id": "openai-tck",
-        "kind": "openai",
-        "credential_ref": "openai-key"
+        "kind": "openai"
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "request": {
@@ -195,7 +189,6 @@
       "profile": {
         "id": "openai-basic",
         "kind": "openai",
-        "credential_ref": "openai-key",
         "capabilities_override": ["basic_completion"]
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
@@ -226,7 +219,6 @@
       "profile": {
         "id": "openai-basic",
         "kind": "openai",
-        "credential_ref": "openai-key",
         "capabilities_override": ["basic_completion"]
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
@@ -251,7 +243,6 @@
       "profile": {
         "id": "openai-basic",
         "kind": "openai",
-        "credential_ref": "openai-key",
         "capabilities_override": ["basic_completion"]
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },

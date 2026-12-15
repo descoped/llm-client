@@ -1,4 +1,3 @@
-use crate::credential::{CredentialRef, is_valid_identifier};
 use crate::error::ProfileError;
 use crate::types::ReasoningEffort;
 use serde::{Deserialize, Serialize};
@@ -39,7 +38,6 @@ impl ProviderKind {
 pub struct ProviderProfileParams {
     pub id: String,
     pub kind: ProviderKind,
-    pub credential_ref: Option<String>,
     pub base_url: Option<String>,
     pub api_version: Option<String>,
     pub deployment: Option<String>,
@@ -53,7 +51,6 @@ impl ProviderProfileParams {
         Self {
             id: id.into(),
             kind,
-            credential_ref: None,
             base_url: None,
             api_version: None,
             deployment: None,
@@ -61,11 +58,6 @@ impl ProviderProfileParams {
             default_model: None,
             default_reasoning: None,
         }
-    }
-
-    pub fn with_credential_ref(mut self, credential_ref: impl Into<String>) -> Self {
-        self.credential_ref = Some(credential_ref.into());
-        self
     }
 
     pub fn with_base_url(mut self, base_url: impl Into<String>) -> Self {
@@ -104,13 +96,14 @@ impl ProviderProfileParams {
 pub struct ProviderProfile {
     id: String,
     kind: ProviderKind,
-    credential_ref: Option<CredentialRef>,
     base_url: Option<String>,
     api_version: Option<String>,
     deployment: Option<String>,
     serves: Vec<String>,
     default_model: Option<String>,
     default_reasoning: Option<ReasoningEffort>,
+    #[serde(skip)]
+    allows_authless: bool,
 }
 
 impl ProviderProfile {
@@ -120,14 +113,6 @@ impl ProviderProfile {
                 detail: "id must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$".into(),
             });
         }
-
-        let credential_ref = match params.credential_ref {
-            Some(raw) => Some(
-                CredentialRef::new(raw)
-                    .map_err(|detail| ProfileError::InvalidCredentialRef { detail })?,
-            ),
-            None => None,
-        };
 
         // Azure fields allowed ONLY on openai_compatible
         if params.kind != ProviderKind::OpenaiCompatible {
@@ -184,11 +169,6 @@ impl ProviderProfile {
 
         let allows_authless =
             params.kind == ProviderKind::OpenaiCompatible && is_loopback && api_version.is_none();
-        if credential_ref.is_none() && !allows_authless {
-            return Err(ProfileError::MissingCredentialRef {
-                profile_id: params.id,
-            });
-        }
 
         let mut seen_serves = HashSet::with_capacity(params.serves.len());
         let mut serves = Vec::with_capacity(params.serves.len());
@@ -201,13 +181,13 @@ impl ProviderProfile {
         Ok(Self {
             id: params.id,
             kind: params.kind,
-            credential_ref,
             base_url,
             api_version,
             deployment,
             serves,
             default_model: params.default_model,
             default_reasoning: params.default_reasoning,
+            allows_authless,
         })
     }
 
@@ -216,7 +196,6 @@ impl ProviderProfile {
         const KNOWN: &[&str] = &[
             "id",
             "kind",
-            "credential_ref",
             "base_url",
             "api_version",
             "deployment",
@@ -246,7 +225,6 @@ impl ProviderProfile {
             serde_json::from_value(kind_val.clone()).map_err(|_| ProfileError::InvalidId {
                 detail: "invalid kind".into(),
             })?;
-        let credential_ref = opt_string(obj.get("credential_ref"), "credential_ref")?;
         let base_url = opt_string(obj.get("base_url"), "base_url")?;
         let api_version = opt_string(obj.get("api_version"), "api_version")?;
         let deployment = opt_string(obj.get("deployment"), "deployment")?;
@@ -282,7 +260,6 @@ impl ProviderProfile {
         Self::new(ProviderProfileParams {
             id,
             kind,
-            credential_ref,
             base_url,
             api_version,
             deployment,
@@ -300,8 +277,9 @@ impl ProviderProfile {
         self.kind
     }
 
-    pub fn credential_ref(&self) -> Option<&CredentialRef> {
-        self.credential_ref.as_ref()
+    /// Whether a provider may be built without a credential: loopback `openai_compatible` only.
+    pub fn allows_authless(&self) -> bool {
+        self.allows_authless
     }
 
     pub fn base_url(&self) -> Option<&str> {
@@ -413,4 +391,18 @@ fn validate_and_normalize_base_url(raw: &str) -> Result<(String, bool), ProfileE
     }
     let normalized = raw.trim_end_matches('/').to_string();
     Ok((normalized, loopback))
+}
+
+/// Validated ASCII identifier matching `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`.
+fn is_valid_identifier(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() || bytes.len() > 64 {
+        return false;
+    }
+    if !bytes[0].is_ascii_alphanumeric() {
+        return false;
+    }
+    bytes[1..]
+        .iter()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }

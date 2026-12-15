@@ -93,7 +93,7 @@ export class OpenAiChatProvider implements LlmProvider {
       );
     }
     const dialect: ChatDialect = profile.isAzure() ? "azure" : "generic_compat";
-    if (profile.credentialRef !== undefined && (credential === null || credential === undefined)) {
+    if ((credential === null || credential === undefined) && !profile.allowsAuthless) {
       throw LlmClientError.configuration("profile requires a credential");
     }
     let authMode: ProviderAuthMode = "unspecified";

@@ -29,7 +29,6 @@ class ErrorTextTest {
                                     ProviderProfileParams.builder(
                                                     "p", ProviderKind.OPENAI_COMPATIBLE)
                                             .baseUrl(raw)
-                                            .credentialRef("key")
                                             .build()));
         }
     }
@@ -38,14 +37,7 @@ class ErrorTextTest {
     void invalidIdentifiersAreNotEchoed() {
         String bad = "sk-" + CANARY + " ";
         assertNoEcho(
-                () ->
-                        ProviderProfile.of(
-                                ProviderProfileParams.builder("p", ProviderKind.OPENAI)
-                                        .credentialRef(bad)
-                                        .build()));
-        assertNoEcho(
                 () -> ProviderProfile.of(ProviderProfileParams.builder(bad, ProviderKind.OPENAI).build()));
-        assertNoEcho(() -> new CredentialRef(bad));
     }
 
     @Test

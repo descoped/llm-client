@@ -287,8 +287,9 @@ function runCredentialVectors(passed: string[], failed: string[]): void {
     cases: Array<{
       id: string;
       provider_kind?: ProviderKind;
+      base_url?: string;
       client_options?: { openrouter_referer?: string; openrouter_title?: string };
-      credential: Record<string, unknown>;
+      credential: Record<string, unknown> | null;
       expected: {
         ok: boolean;
         auth_mode?: string;
@@ -302,12 +303,13 @@ function runCredentialVectors(passed: string[], failed: string[]): void {
   for (const c of doc.cases) {
     let ok = false;
     if (c.provider_kind !== undefined) {
-      const cred = parseCredentialFixture(c.credential);
+      const cred = c.credential === null ? undefined : parseCredentialFixture(c.credential);
+      const baseUrl =
+        c.base_url ?? (c.provider_kind === "openai_compatible" ? "https://example.com" : undefined);
       const profile = ProviderProfile.create({
         id: "tck-cred-check",
         kind: c.provider_kind,
-        credential_ref: "cred-1",
-        ...(c.provider_kind === "openai_compatible" ? { base_url: "https://example.com" } : {}),
+        ...(baseUrl === undefined ? {} : { base_url: baseUrl }),
       });
       try {
         using _p = createProvider(profile, cred, {
@@ -318,14 +320,15 @@ function runCredentialVectors(passed: string[], failed: string[]): void {
             ? { openrouterTitle: c.client_options.openrouter_title }
             : {}),
         });
-        ok = false;
+        ok = c.expected.ok;
       } catch (err) {
-        ok = err instanceof LlmClientError && err.kind === c.expected.error_kind;
+        ok =
+          !c.expected.ok && err instanceof LlmClientError && err.kind === c.expected.error_kind;
       }
-      cred.close();
+      cred?.close();
     } else if (c.expected.ok) {
       try {
-        const cred = parseCredentialFixture(c.credential);
+        const cred = parseCredentialFixture(c.credential as Record<string, unknown>);
         const strVal = String(cred);
         const inspectVal = inspect(cred);
         const jsonVal = JSON.stringify(cred);
@@ -345,7 +348,7 @@ function runCredentialVectors(passed: string[], failed: string[]): void {
       }
     } else {
       try {
-        parseCredentialFixture(c.credential);
+        parseCredentialFixture(c.credential as Record<string, unknown>);
         ok = false;
       } catch (err) {
         ok = err instanceof LlmClientError && err.kind === c.expected.error_kind;
@@ -829,9 +832,6 @@ async function executeWireScenario(
   const profile = ProviderProfile.create({
     id: String(profV["id"]),
     kind: profV["kind"] as ProviderKind,
-    ...(typeof profV["credential_ref"] === "string"
-      ? { credential_ref: profV["credential_ref"] }
-      : {}),
     base_url: baseUrl,
     ...(typeof profV["api_version"] === "string" ? { api_version: profV["api_version"] } : {}),
     ...(typeof profV["deployment"] === "string" ? { deployment: profV["deployment"] } : {}),
@@ -1648,7 +1648,6 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
     const gemProfile = ProviderProfile.create({
       id: "gem-closed",
       kind: "gemini",
-      credential_ref: "adc-ref",
     });
     expect(() => createProvider(gemProfile, validAdc)).toThrow(/closed/);
 
@@ -1674,7 +1673,6 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
     const dupProfile = ProviderProfile.create({
       id: "dup",
       kind: "openai",
-      credential_ref: "ref",
     });
     const dupCatalog: ModelSpec[] = [
       parseModelSpec({
@@ -1710,7 +1708,6 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
     const dupProfile2 = ProviderProfile.create({
       id: "dup2",
       kind: "openai",
-      credential_ref: "ref",
     });
     expect(() => refuseAmbiguousRoutes(dupCatalog, [dupProfile, dupProfile2])).toThrow(
       ModelRoutingError,

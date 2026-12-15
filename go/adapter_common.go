@@ -79,12 +79,10 @@ func applyDirectOptions(baseURL *string, opts []DirectOption) directConfig {
 // OpenAI constructs an OpenAI Responses API provider directly from an API key.
 func OpenAI(apiKey string, opts ...DirectOption) (LlmProvider, error) {
 	cfg := applyDirectOptions(nil, opts)
-	credRef := "openai"
 	profile, err := NewProviderProfile(ProviderProfileParams{
-		ID:            "openai",
-		Kind:          ProviderKindOpenAI,
-		CredentialRef: &credRef,
-		BaseURL:       cfg.baseURL,
+		ID:      "openai",
+		Kind:    ProviderKindOpenAI,
+		BaseURL: cfg.baseURL,
 	})
 	if err != nil {
 		return nil, NewConfigurationError(err.Error())
@@ -100,12 +98,10 @@ func OpenAI(apiKey string, opts ...DirectOption) (LlmProvider, error) {
 // Gemini constructs a Google Gemini Developer API provider directly from an API key.
 func Gemini(apiKey string, opts ...DirectOption) (LlmProvider, error) {
 	cfg := applyDirectOptions(nil, opts)
-	credRef := "gemini"
 	profile, err := NewProviderProfile(ProviderProfileParams{
-		ID:            "gemini",
-		Kind:          ProviderKindGemini,
-		CredentialRef: &credRef,
-		BaseURL:       cfg.baseURL,
+		ID:      "gemini",
+		Kind:    ProviderKindGemini,
+		BaseURL: cfg.baseURL,
 	})
 	if err != nil {
 		return nil, NewConfigurationError(err.Error())
@@ -125,12 +121,10 @@ func GeminiVertex(project, location, accessToken string, opts ...DirectOption) (
 		return nil, NewConfigurationError("GeminiVertex requires a non-empty access_token")
 	}
 	cfg := applyDirectOptions(nil, opts)
-	credRef := "gemini-vertex"
 	profile, err := NewProviderProfile(ProviderProfileParams{
-		ID:            "gemini-vertex",
-		Kind:          ProviderKindGemini,
-		CredentialRef: &credRef,
-		BaseURL:       cfg.baseURL,
+		ID:      "gemini-vertex",
+		Kind:    ProviderKindGemini,
+		BaseURL: cfg.baseURL,
 	})
 	if err != nil {
 		return nil, NewConfigurationError(err.Error())
@@ -147,12 +141,10 @@ func GeminiVertex(project, location, accessToken string, opts ...DirectOption) (
 // Anthropic constructs an Anthropic Messages API provider directly from an API key.
 func Anthropic(apiKey string, opts ...DirectOption) (LlmProvider, error) {
 	cfg := applyDirectOptions(nil, opts)
-	credRef := "anthropic"
 	profile, err := NewProviderProfile(ProviderProfileParams{
-		ID:            "anthropic",
-		Kind:          ProviderKindAnthropic,
-		CredentialRef: &credRef,
-		BaseURL:       cfg.baseURL,
+		ID:      "anthropic",
+		Kind:    ProviderKindAnthropic,
+		BaseURL: cfg.baseURL,
 	})
 	if err != nil {
 		return nil, NewConfigurationError(err.Error())
@@ -168,12 +160,10 @@ func Anthropic(apiKey string, opts ...DirectOption) (LlmProvider, error) {
 // OpenRouter constructs an OpenRouter Chat Completions provider directly from an API key.
 func OpenRouter(apiKey string, opts ...DirectOption) (LlmProvider, error) {
 	cfg := applyDirectOptions(nil, opts)
-	credRef := "openrouter"
 	profile, err := NewProviderProfile(ProviderProfileParams{
-		ID:            "openrouter",
-		Kind:          ProviderKindOpenRouter,
-		CredentialRef: &credRef,
-		BaseURL:       cfg.baseURL,
+		ID:      "openrouter",
+		Kind:    ProviderKindOpenRouter,
+		BaseURL: cfg.baseURL,
 	})
 	if err != nil {
 		return nil, NewConfigurationError(err.Error())
@@ -200,10 +190,6 @@ func OpenAICompatible(baseURL string, apiKey string, opts ...DirectOption) (LlmP
 		BaseURL: cfg.baseURL,
 	}
 	var cred *ProviderCredential
-	if apiKey != "" {
-		credRef := "openai-compatible"
-		params.CredentialRef = &credRef
-	}
 	profile, err := NewProviderProfile(params)
 	if err != nil {
 		return nil, NewConfigurationError(err.Error())
@@ -226,16 +212,14 @@ func AzureOpenAI(endpoint, deployment, apiVersion, apiKey string, opts ...Direct
 	if cfg.baseURLSet {
 		return nil, NewConfigurationError("AzureOpenAI takes endpoint positionally and does not accept WithBaseURL")
 	}
-	credRef := "azure-openai"
 	dep := deployment
 	ver := apiVersion
 	profile, err := NewProviderProfile(ProviderProfileParams{
-		ID:            "azure-openai",
-		Kind:          ProviderKindOpenAICompatible,
-		CredentialRef: &credRef,
-		BaseURL:       cfg.baseURL,
-		Deployment:    &dep,
-		APIVersion:    &ver,
+		ID:         "azure-openai",
+		Kind:       ProviderKindOpenAICompatible,
+		BaseURL:    cfg.baseURL,
+		Deployment: &dep,
+		APIVersion: &ver,
 	})
 	if err != nil {
 		return nil, NewConfigurationError(err.Error())

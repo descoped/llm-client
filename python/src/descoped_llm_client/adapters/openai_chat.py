@@ -105,7 +105,7 @@ class OpenAiChatProvider(LlmProvider):
         api_key_cred: ApiKeyCredential | None = None
         if profile.kind is ProviderKind.OPENAI_COMPATIBLE:
             dialect = _ChatDialect.AZURE if profile.is_azure else _ChatDialect.GENERIC_COMPAT
-            if profile.credential_ref is not None and credential is None:
+            if credential is None and not profile.allows_authless:
                 raise LlmProviderError.configuration("profile requires a credential")
             if credential is not None:
                 match credential:

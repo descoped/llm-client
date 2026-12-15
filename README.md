@@ -20,7 +20,7 @@ by one normative specification ([spec/v0.1.md](spec/v0.1.md)) and one shared exe
   libraries. Host applications own configuration loading and secret retrieval and pass plain typed parameters or plain
   maps directly into `llm-client`.
 - **Three-way separation.** `ProviderKind` (wire protocol adapter), `ProviderProfile` (validated, secret-free config),
-  and `ProviderCredential` (secret-bearing auth material held separately and referenced only by `CredentialRef`).
+  and `ProviderCredential` (secret-bearing auth material held separately and passed when a provider is built).
   `ProviderAuthMode` exposes a secret-free projection for health and status output.
 - **Closed vocabularies, fail closed.** Every core sum type is matched exhaustively with no wildcard/default branch.
   Unknown parameter keys, incompatible credentials, duplicate tool names, unadvertised capabilities (before any network
@@ -77,8 +77,8 @@ and run `tck/verify_parity.py` with `python3`, so a Rust toolchain and Python 3 
 
 ## One credential, many models
 
-A `ProviderProfile` holds one `credential_ref`. With `serves` empty it serves every catalog model of its provider, so one
-OpenRouter key, one profile and one catalog entry per model route `anthropic/…`, `openai/…` and `google/…` ids alike. The
+A `ProviderProfile` is an endpoint, a dialect and a `serves` list; you pass the credential when the provider is built. With
+`serves` empty it serves every catalog model of its provider, so one OpenRouter key, one profile and one catalog entry per model route `anthropic/…`, `openai/…` and `google/…` ids alike. The
 model is chosen per request; nothing is registered per model, and the credential is never repeated.
 
 ## Keeping the catalog in step with the platform

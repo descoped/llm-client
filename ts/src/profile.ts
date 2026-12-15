@@ -1,7 +1,12 @@
-import { CredentialRef, isValidIdentifier } from "./credential.js";
 import { ProfileValidationError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
 import { isPlainObject, isReasoningEffort, type ReasoningEffort } from "./types.js";
+
+const IDENTIFIER_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
+
+function isValidIdentifier(value: string): boolean {
+  return IDENTIFIER_RE.test(value);
+}
 
 export type ProviderKind =
   | "openai"
@@ -43,7 +48,6 @@ export function catalogProviderForKind(kind: ProviderKind): string {
 export interface ProviderProfileParams {
   readonly id: string;
   readonly kind: ProviderKind;
-  readonly credential_ref?: string | null;
   readonly base_url?: string | null;
   readonly api_version?: string | null;
   readonly deployment?: string | null;
@@ -55,7 +59,6 @@ export interface ProviderProfileParams {
 export interface NormalizedProviderProfileJson {
   readonly id: string;
   readonly kind: ProviderKind;
-  readonly credential_ref: string | null;
   readonly base_url: string | null;
   readonly api_version: string | null;
   readonly deployment: string | null;
@@ -67,7 +70,6 @@ export interface NormalizedProviderProfileJson {
 const KNOWN_PROFILE_FIELDS: ReadonlySet<string> = new Set([
   "id",
   "kind",
-  "credential_ref",
   "base_url",
   "api_version",
   "deployment",
@@ -193,34 +195,35 @@ function optString(value: unknown, field: string): string | undefined {
 export class ProviderProfile {
   readonly id: string;
   readonly kind: ProviderKind;
-  readonly credentialRef: CredentialRef | undefined;
   readonly baseUrl: string | undefined;
   readonly apiVersion: string | undefined;
   readonly deployment: string | undefined;
   readonly serves: readonly string[];
   readonly defaultModel: string | undefined;
   readonly defaultReasoning: ReasoningEffort | undefined;
+  /** Whether a provider may be built without a credential: loopback `openai_compatible` only. */
+  readonly allowsAuthless: boolean;
 
   private constructor(fields: {
     id: string;
     kind: ProviderKind;
-    credentialRef: CredentialRef | undefined;
     baseUrl: string | undefined;
     apiVersion: string | undefined;
     deployment: string | undefined;
     serves: readonly string[];
     defaultModel: string | undefined;
     defaultReasoning: ReasoningEffort | undefined;
+    allowsAuthless: boolean;
   }) {
     this.id = fields.id;
     this.kind = fields.kind;
-    this.credentialRef = fields.credentialRef;
     this.baseUrl = fields.baseUrl;
     this.apiVersion = fields.apiVersion;
     this.deployment = fields.deployment;
     this.serves = Object.freeze([...fields.serves]);
     this.defaultModel = fields.defaultModel;
     this.defaultReasoning = fields.defaultReasoning;
+    this.allowsAuthless = fields.allowsAuthless;
     Object.freeze(this);
   }
 
@@ -244,24 +247,6 @@ export class ProviderProfile {
         kind: "invalid_id",
         detail: "invalid kind",
       });
-    }
-
-    let credentialRef: CredentialRef | undefined;
-    if (params.credential_ref !== undefined && params.credential_ref !== null) {
-      if (typeof params.credential_ref !== "string") {
-        throw new ProfileValidationError({
-          kind: "invalid_credential_ref",
-          detail: "credential_ref must be a string",
-        });
-      }
-      try {
-        credentialRef = CredentialRef.create(params.credential_ref);
-      } catch (err) {
-        throw new ProfileValidationError({
-          kind: "invalid_credential_ref",
-          detail: err instanceof Error ? err.message : String(err),
-        });
-      }
     }
 
     const rawApiVersion =
@@ -328,12 +313,6 @@ export class ProviderProfile {
 
     const allowsAuthless =
       params.kind === "openai_compatible" && isLoopback && apiVersion === undefined;
-    if (credentialRef === undefined && !allowsAuthless) {
-      throw new ProfileValidationError({
-        kind: "missing_credential_ref",
-        profile_id: params.id,
-      });
-    }
 
     // Duplicates are dropped, keeping the first occurrence (spec: `serves` is normalized).
     const serves =
@@ -357,13 +336,13 @@ export class ProviderProfile {
     return new ProviderProfile({
       id: params.id,
       kind: params.kind,
-      credentialRef,
       baseUrl,
       apiVersion,
       deployment,
       serves,
       defaultModel,
       defaultReasoning,
+      allowsAuthless,
     });
   }
 
@@ -397,7 +376,6 @@ export class ProviderProfile {
       });
     }
 
-    const credential_ref = optString(value["credential_ref"], "credential_ref");
     const base_url = optString(value["base_url"], "base_url");
     const api_version = optString(value["api_version"], "api_version");
     const deployment = optString(value["deployment"], "deployment");
@@ -439,7 +417,6 @@ export class ProviderProfile {
     return ProviderProfile.create({
       id,
       kind: kindVal,
-      ...(credential_ref !== undefined ? { credential_ref } : {}),
       ...(base_url !== undefined ? { base_url } : {}),
       ...(api_version !== undefined ? { api_version } : {}),
       ...(deployment !== undefined ? { deployment } : {}),
@@ -457,7 +434,6 @@ export class ProviderProfile {
     return {
       id: this.id,
       kind: this.kind,
-      credential_ref: this.credentialRef !== undefined ? this.credentialRef.value : null,
       base_url: this.baseUrl ?? null,
       api_version: this.apiVersion ?? null,
       deployment: this.deployment ?? null,

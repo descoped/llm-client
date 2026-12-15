@@ -153,8 +153,6 @@ fn run_profile_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<S
                             ProfileError::UnknownField { field }
                             | ProfileError::FieldNotHonoured { field, .. } => field == f,
                             ProfileError::InvalidId { .. }
-                            | ProfileError::InvalidCredentialRef { .. }
-                            | ProfileError::MissingCredentialRef { .. }
                             | ProfileError::MissingBaseUrl { .. }
                             | ProfileError::InvalidBaseUrl { .. }
                             | ProfileError::InsecureBaseUrl { .. }
@@ -184,15 +182,20 @@ fn run_credential_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Ve
         let exp = &case["expected"];
         let ok = if let Some(pk_val) = case.get("provider_kind") {
             let kind: ProviderKind = serde_json::from_value(pk_val.clone()).unwrap();
-            let cred = parse_credential(&case["credential"]).unwrap();
+            let cred = if case["credential"].is_null() {
+                None
+            } else {
+                Some(parse_credential(&case["credential"]).unwrap())
+            };
             let profile = ProviderProfile::new(ProviderProfileParams {
                 id: "tck-cred-check".into(),
                 kind,
-                credential_ref: Some("cred-1".into()),
-                base_url: if kind == ProviderKind::OpenaiCompatible {
-                    Some("https://example.com".into())
-                } else {
-                    None
+                base_url: match case.get("base_url").and_then(Value::as_str) {
+                    Some(url) => Some(url.into()),
+                    None if kind == ProviderKind::OpenaiCompatible => {
+                        Some("https://example.com".into())
+                    }
+                    None => None,
                 },
                 api_version: None,
                 deployment: None,
@@ -206,9 +209,12 @@ fn run_credential_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Ve
                 options.openrouter_referer = co["openrouter_referer"].as_str().map(String::from);
                 options.openrouter_title = co["openrouter_title"].as_str().map(String::from);
             }
-            match create_provider(profile, Some(cred), options) {
-                Err(e) => e.kind_str() == exp["error_kind"].as_str().unwrap(),
-                Ok(_) => false,
+            match create_provider(profile, cred, options) {
+                Err(e) => {
+                    !exp["ok"].as_bool().unwrap()
+                        && e.kind_str() == exp["error_kind"].as_str().unwrap()
+                }
+                Ok(_) => exp["ok"].as_bool().unwrap(),
             }
         } else if exp["ok"].as_bool().unwrap() {
             match parse_credential(&case["credential"]) {
@@ -620,10 +626,6 @@ async fn execute_wire_scenario(
     let profile = ProviderProfile::new(ProviderProfileParams {
         id: prof_v["id"].as_str().unwrap().to_string(),
         kind,
-        credential_ref: prof_v
-            .get("credential_ref")
-            .and_then(Value::as_str)
-            .map(ToOwned::to_owned),
         base_url: Some(base_url),
         api_version: prof_v
             .get("api_version")
@@ -1120,7 +1122,6 @@ async fn cassette_recording_and_replay_roundtrip() {
     let profile = ProviderProfile::new(ProviderProfileParams {
         id: "ollama-local".into(),
         kind: ProviderKind::OpenaiCompatible,
-        credential_ref: None,
         base_url: Some(base_url),
         api_version: None,
         deployment: None,
@@ -1470,7 +1471,6 @@ fn review_regressions_fail_closed() {
         id: "dup".into(),
         kind: ProviderKind::Openai,
         base_url: None,
-        credential_ref: Some("ref".into()),
         deployment: None,
         api_version: None,
         serves: vec![],
@@ -1520,9 +1520,12 @@ fn review_regressions_fail_closed() {
 
     // 6. ProviderProfile::new deduplicates serves while preserving order.
     let dedup_profile = ProviderProfile::new(
-        ProviderProfileParams::new("dedup-serves", ProviderKind::Openai)
-            .with_credential_ref("openai-key")
-            .with_serves(["gpt-6.2-sol", "gpt-6-luna", "gpt-6.2-sol", "gpt-6-luna"]),
+        ProviderProfileParams::new("dedup-serves", ProviderKind::Openai).with_serves([
+            "gpt-6.2-sol",
+            "gpt-6-luna",
+            "gpt-6.2-sol",
+            "gpt-6-luna",
+        ]),
     )
     .unwrap();
     assert_eq!(dedup_profile.serves(), &["gpt-6.2-sol", "gpt-6-luna"]);
@@ -1530,8 +1533,7 @@ fn review_regressions_fail_closed() {
     // 7. Leading/trailing whitespace in base_url is rejected fail-closed.
     let ws_err = ProviderProfile::new(
         ProviderProfileParams::new("ws-url", ProviderKind::OpenaiCompatible)
-            .with_base_url(" https://api.example.com ")
-            .with_credential_ref("compat-key"),
+            .with_base_url(" https://api.example.com "),
     )
     .unwrap_err();
     assert_eq!(ws_err.kind_str(), "invalid_base_url");
@@ -1605,7 +1607,6 @@ async fn http_redirect_302_is_refused_without_following() {
 
     let profile = ProviderProfile::new(
         ProviderProfileParams::new("redirect-test", ProviderKind::Openai)
-            .with_credential_ref("openai-key")
             .with_base_url(format!("http://{addr}")),
     )
     .unwrap();
@@ -1618,4 +1619,47 @@ async fn http_redirect_302_is_refused_without_following() {
         .expect_err("302 redirect must fail closed");
     assert_eq!(err.kind_str(), "status");
     server.join().unwrap();
+}
+
+#[test]
+fn credential_is_required_except_for_loopback_openai_compatible() {
+    let err_kind =
+        |profile: ProviderProfile, cred: Option<ProviderCredential>| match create_provider(
+            profile,
+            cred,
+            ClientOptions::default(),
+        ) {
+            Err(e) => e.kind_str().to_string(),
+            Ok(_) => "ok".to_string(),
+        };
+    let hosted = ProviderProfile::new(ProviderProfileParams::new(
+        "hosted",
+        ProviderKind::Anthropic,
+    ))
+    .unwrap();
+    assert_eq!(err_kind(hosted, None), "configuration");
+
+    let remote = ProviderProfile::new(
+        ProviderProfileParams::new("remote", ProviderKind::OpenaiCompatible)
+            .with_base_url("https://llm.example.com"),
+    )
+    .unwrap();
+    assert_eq!(err_kind(remote, None), "configuration");
+
+    let loopback = ProviderProfile::new(
+        ProviderProfileParams::new("local", ProviderKind::OpenaiCompatible)
+            .with_base_url("http://127.0.0.1:11434"),
+    )
+    .unwrap();
+    assert_eq!(err_kind(loopback, None), "ok");
+}
+
+#[test]
+fn one_credential_builds_providers_for_several_profiles() {
+    let cred = ProviderCredential::api_key("sk-or-shared").unwrap();
+    for id in ["or-claude", "or-cheap"] {
+        let profile =
+            ProviderProfile::new(ProviderProfileParams::new(id, ProviderKind::Openrouter)).unwrap();
+        assert!(create_provider(profile, Some(cred.clone()), ClientOptions::default()).is_ok());
+    }
 }

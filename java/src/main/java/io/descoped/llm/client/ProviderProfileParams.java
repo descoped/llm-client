@@ -8,7 +8,6 @@ import java.util.Objects;
  *
  * @param id profile identifier
  * @param kind provider wire kind
- * @param credentialRef optional credential reference identifier
  * @param baseUrl optional base URL (required for {@link ProviderKind#OPENAI_COMPATIBLE})
  * @param apiVersion optional Azure API version (only on {@code openai_compatible})
  * @param deployment optional Azure deployment name (only on {@code openai_compatible})
@@ -19,7 +18,6 @@ import java.util.Objects;
 public record ProviderProfileParams(
         String id,
         ProviderKind kind,
-        String credentialRef,
         String baseUrl,
         String apiVersion,
         String deployment,
@@ -47,7 +45,6 @@ public record ProviderProfileParams(
     public static final class Builder {
         private final String id;
         private final ProviderKind kind;
-        private String credentialRef;
         private String baseUrl;
         private String apiVersion;
         private String deployment;
@@ -58,17 +55,6 @@ public record ProviderProfileParams(
         private Builder(String id, ProviderKind kind) {
             this.id = Objects.requireNonNull(id, "id");
             this.kind = Objects.requireNonNull(kind, "kind");
-        }
-
-        /**
-         * Sets the credential reference.
-         *
-         * @param credentialRef credential reference
-         * @return this builder
-         */
-        public Builder credentialRef(String credentialRef) {
-            this.credentialRef = credentialRef;
-            return this;
         }
 
         /**
@@ -146,7 +132,6 @@ public record ProviderProfileParams(
             return new ProviderProfileParams(
                     id,
                     kind,
-                    credentialRef,
                     baseUrl,
                     apiVersion,
                     deployment,

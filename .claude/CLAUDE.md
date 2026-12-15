@@ -48,7 +48,7 @@ disagrees with a TCK case, fix the language, not the fixture, unless `spec/v0.1.
   (both Layer 1 pure vectors and Layer 2 HTTP+SSE scenarios via `tck/server`).
 - **Three-way separation:** `ProviderKind` (`openai` → Responses API, `openai_compatible` → Chat Completions / Azure /
   local loopback, `gemini`, `anthropic`, `openrouter`), `ProviderProfile` (validated and **secret-free**), and
-  `ProviderCredential` (holds secrets, referenced via `CredentialRef` or passed explicitly). `ProviderAuthMode` is the
+  `ProviderCredential` (holds secrets, passed explicitly when a provider is built). `ProviderAuthMode` is the
   secret-free projection for health/status output.
 - **Closed vocabularies:** every sum type is matched exhaustively, with no default or wildcard branch (Rust `match`,
   TS `never`, Python `assert_never`, Java `sealed` + `switch` without `default`, Go exhaustive switch + canaries).

@@ -1,19 +1,19 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
-from descoped_llm_client.credential import CredentialRef, is_valid_identifier
 from descoped_llm_client.error import ProfileError
 from descoped_llm_client.types import ProviderKind, ReasoningEffort
 
+_IDENT_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$", re.ASCII)
 _KNOWN_PROFILE_FIELDS: frozenset[str] = frozenset(
     {
         "id",
         "kind",
-        "credential_ref",
         "base_url",
         "api_version",
         "deployment",
@@ -22,6 +22,10 @@ _KNOWN_PROFILE_FIELDS: frozenset[str] = frozenset(
         "default_reasoning",
     }
 )
+
+
+def is_valid_identifier(value: str) -> bool:
+    return bool(_IDENT_RE.fullmatch(value))
 
 
 def _is_loopback_authority(authority: str) -> bool:
@@ -78,7 +82,6 @@ def validate_and_normalize_base_url(raw: str) -> tuple[str, bool]:
 class ProviderProfileParams:
     id: str
     kind: ProviderKind
-    credential_ref: str | None = None
     base_url: str | None = None
     api_version: str | None = None
     deployment: str | None = None
@@ -99,13 +102,14 @@ class ProviderProfile:
 
     id: str
     kind: ProviderKind
-    credential_ref: CredentialRef | None
     base_url: str | None
     api_version: str | None
     deployment: str | None
     serves: tuple[str, ...]
     default_model: str | None
     default_reasoning: ReasoningEffort | None
+    allows_authless: bool
+    """Whether a provider may be built without a credential: loopback `openai_compatible` only."""
 
     @property
     def is_azure(self) -> bool:
@@ -115,13 +119,6 @@ class ProviderProfile:
     def create(cls, params: ProviderProfileParams) -> ProviderProfile:
         if not is_valid_identifier(params.id):
             raise ProfileError.invalid_id("id must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
-
-        cred_ref: CredentialRef | None = None
-        if params.credential_ref is not None:
-            try:
-                cred_ref = CredentialRef(params.credential_ref)
-            except ValueError as exc:
-                raise ProfileError.invalid_credential_ref(str(exc)) from exc
 
         # Azure fields allowed ONLY on openai_compatible
         if params.kind is not ProviderKind.OPENAI_COMPATIBLE:
@@ -161,19 +158,17 @@ class ProviderProfile:
         allows_authless = (
             params.kind is ProviderKind.OPENAI_COMPATIBLE and is_loopback and api_version is None
         )
-        if cred_ref is None and not allows_authless:
-            raise ProfileError.missing_credential_ref(params.id)
 
         return cls(
             id=params.id,
             kind=params.kind,
-            credential_ref=cred_ref,
             base_url=base_url,
             api_version=api_version,
             deployment=deployment,
             serves=tuple(dict.fromkeys(params.serves)),
             default_model=params.default_model,
             default_reasoning=params.default_reasoning,
+            allows_authless=allows_authless,
         )
 
     @classmethod
@@ -197,7 +192,6 @@ class ProviderProfile:
         except ValueError as exc:
             raise ProfileError.invalid_id("invalid kind") from exc
 
-        cred_ref = _opt_str(value, "credential_ref")
         base_url = _opt_str(value, "base_url")
         api_version = _opt_str(value, "api_version")
         deployment = _opt_str(value, "deployment")
@@ -232,7 +226,6 @@ class ProviderProfile:
             ProviderProfileParams(
                 id=raw_id,
                 kind=kind,
-                credential_ref=cred_ref,
                 base_url=base_url,
                 api_version=api_version,
                 deployment=deployment,
@@ -246,7 +239,6 @@ class ProviderProfile:
         return {
             "id": self.id,
             "kind": self.kind.value,
-            "credential_ref": None if self.credential_ref is None else self.credential_ref.value,
             "base_url": self.base_url,
             "api_version": self.api_version,
             "deployment": self.deployment,

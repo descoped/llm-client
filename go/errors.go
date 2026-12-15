@@ -215,15 +215,13 @@ func (e *LlmProviderError) MarshalJSON() ([]byte, error) {
 type ProfileErrorKind string
 
 const (
-	ProfileErrUnknownField         ProfileErrorKind = "unknown_field"
-	ProfileErrInvalidID            ProfileErrorKind = "invalid_id"
-	ProfileErrInvalidCredentialRef ProfileErrorKind = "invalid_credential_ref"
-	ProfileErrMissingCredentialRef ProfileErrorKind = "missing_credential_ref"
-	ProfileErrMissingBaseURL       ProfileErrorKind = "missing_base_url"
-	ProfileErrInvalidBaseURL       ProfileErrorKind = "invalid_base_url"
-	ProfileErrInsecureBaseURL      ProfileErrorKind = "insecure_base_url"
-	ProfileErrInvalidAzureConfig   ProfileErrorKind = "invalid_azure_config"
-	ProfileErrFieldNotHonoured     ProfileErrorKind = "field_not_honoured"
+	ProfileErrUnknownField       ProfileErrorKind = "unknown_field"
+	ProfileErrInvalidID          ProfileErrorKind = "invalid_id"
+	ProfileErrMissingBaseURL     ProfileErrorKind = "missing_base_url"
+	ProfileErrInvalidBaseURL     ProfileErrorKind = "invalid_base_url"
+	ProfileErrInsecureBaseURL    ProfileErrorKind = "insecure_base_url"
+	ProfileErrInvalidAzureConfig ProfileErrorKind = "invalid_azure_config"
+	ProfileErrFieldNotHonoured   ProfileErrorKind = "field_not_honoured"
 )
 
 // AllProfileErrorKinds returns all 9 closed ProfileErrorKind variants.
@@ -231,8 +229,6 @@ func AllProfileErrorKinds() []ProfileErrorKind {
 	return []ProfileErrorKind{
 		ProfileErrUnknownField,
 		ProfileErrInvalidID,
-		ProfileErrInvalidCredentialRef,
-		ProfileErrMissingCredentialRef,
 		ProfileErrMissingBaseURL,
 		ProfileErrInvalidBaseURL,
 		ProfileErrInsecureBaseURL,
@@ -261,10 +257,6 @@ func (e *ProfileError) Error() string {
 		return fmt.Sprintf("unknown profile field %q", e.Field)
 	case ProfileErrInvalidID:
 		return fmt.Sprintf("invalid profile id: %s", e.Detail)
-	case ProfileErrInvalidCredentialRef:
-		return fmt.Sprintf("invalid credential_ref: %s", e.Detail)
-	case ProfileErrMissingCredentialRef:
-		return fmt.Sprintf("profile %q requires credential_ref", e.ProfileID)
 	case ProfileErrMissingBaseURL:
 		return fmt.Sprintf("profile %q requires base_url", e.ProfileID)
 	case ProfileErrInvalidBaseURL:

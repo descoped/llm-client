@@ -220,12 +220,10 @@ import java.util.Set;
 
 ProviderProfile openaiProfile = ProviderProfile.of(
         ProviderProfileParams.builder("openai-main", ProviderKind.OPENAI)
-                .credentialRef("openai-key")
                 .serves(List.of("gpt-6-luna"))
                 .build());
 ProviderProfile geminiProfile = ProviderProfile.of(
         ProviderProfileParams.builder("gemini-main", ProviderKind.GEMINI)
-                .credentialRef("gemini-key")
                 .serves(List.of("gemini-3.5-flash-lite"))
                 .build());
 

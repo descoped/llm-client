@@ -30,7 +30,13 @@
         "vectors/credential/reject-incompatible-anthropic-gcp-adc",
         "vectors/client-options/reject-blank-openrouter-referer",
         "vectors/client-options/reject-multiline-openrouter-title",
-        "vectors/client-options/reject-non-ascii-openrouter-referer"
+        "vectors/client-options/reject-non-ascii-openrouter-referer",
+        "vectors/credential/reject-absent-openai",
+        "vectors/credential/reject-absent-gemini",
+        "vectors/credential/reject-absent-anthropic",
+        "vectors/credential/reject-absent-openrouter",
+        "vectors/credential/reject-absent-remote-compat",
+        "vectors/credential/accept-absent-loopback-compat"
       ]
     },
     {
@@ -87,9 +93,6 @@
         "vectors/profile/valid-serves-duplicates-normalized",
         "vectors/profile/err-unknown-field",
         "vectors/profile/err-invalid-id",
-        "vectors/profile/err-invalid-credential-ref",
-        "vectors/profile/err-missing-credential-ref-hosted",
-        "vectors/profile/err-missing-credential-ref-remote-compat",
         "vectors/profile/err-missing-base-url",
         "vectors/profile/err-insecure-non-loopback-http",
         "vectors/profile/err-insecure-ipv4-mapped-ipv6-http",

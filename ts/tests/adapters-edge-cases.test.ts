@@ -158,7 +158,6 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         const azProfile = ProviderProfile.create({
           id: "azure-enc",
           kind: "openai_compatible",
-          credential_ref: "az-key",
           base_url: baseUrl,
           deployment: "dept/with space",
           api_version: "2025-04-01+preview",
@@ -276,7 +275,6 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         const profile = ProviderProfile.create({
           id: "vertex-gem",
           kind: "gemini",
-          credential_ref: "adc",
           base_url: baseUrl,
         });
         const cred = ProviderCredential.gcpAdc("my-proj-1", "europe-west1", "ya29.tok");
@@ -396,7 +394,6 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         const profile = ProviderProfile.create({
           id: "anth-edge",
           kind: "anthropic",
-          credential_ref: "k",
           base_url: baseUrl,
         });
         const cred = ProviderCredential.apiKey("sk-ant-edge");
@@ -466,7 +463,6 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         const profile = ProviderProfile.create({
           id: "or-edge",
           kind: "openrouter",
-          credential_ref: "or-k",
           base_url: baseUrl,
         });
         const cred = ProviderCredential.apiKey("sk-or-edge");
@@ -886,7 +882,6 @@ describe("adapter, egress, schema, and credential edge cases", () => {
             ProviderProfile.create({
               id: "az-dot",
               kind: "openai_compatible",
-              credential_ref: "az-k",
               base_url: baseUrl,
               deployment: dep,
               api_version: "2025-04-01",
@@ -896,7 +891,6 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         const azProfile = ProviderProfile.create({
           id: "az-enc",
           kind: "openai_compatible",
-          credential_ref: "az-k",
           base_url: baseUrl,
           deployment: "gpt/v1",
           api_version: "2025-04-01",
@@ -1029,7 +1023,6 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         profile: ProviderProfile.create({
           id: "closed-openai",
           kind: "openai",
-          credential_ref: "k",
         }),
         cred: ProviderCredential.apiKey("sk-closed-openai-secret-111"),
         secret: "sk-closed-openai-secret-111",
@@ -1038,7 +1031,6 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         profile: ProviderProfile.create({
           id: "closed-compat",
           kind: "openai_compatible",
-          credential_ref: "k",
           base_url: "https://example.com",
         }),
         cred: ProviderCredential.apiKey("sk-closed-compat-secret-222"),
@@ -1048,7 +1040,6 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         profile: ProviderProfile.create({
           id: "closed-or",
           kind: "openrouter",
-          credential_ref: "k",
         }),
         cred: ProviderCredential.apiKey("sk-closed-or-secret-333"),
         secret: "sk-closed-or-secret-333",
@@ -1057,7 +1048,6 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         profile: ProviderProfile.create({
           id: "closed-gem-key",
           kind: "gemini",
-          credential_ref: "k",
         }),
         cred: ProviderCredential.apiKey("AIza-closed-gem-secret-444"),
         secret: "AIza-closed-gem-secret-444",
@@ -1066,7 +1056,6 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         profile: ProviderProfile.create({
           id: "closed-gem-adc",
           kind: "gemini",
-          credential_ref: "k",
         }),
         cred: ProviderCredential.gcpAdc("proj-1", "us-central1", "ya29.closed-adc-555"),
         secret: "ya29.closed-adc-555",
@@ -1075,7 +1064,6 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         profile: ProviderProfile.create({
           id: "closed-anth-key",
           kind: "anthropic",
-          credential_ref: "k",
         }),
         cred: ProviderCredential.apiKey("sk-ant-closed-secret-666"),
         secret: "sk-ant-closed-secret-666",
@@ -1084,7 +1072,6 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         profile: ProviderProfile.create({
           id: "closed-anth-oauth",
           kind: "anthropic",
-          credential_ref: "k",
         }),
         cred: ProviderCredential.oauthBearer("oauth-ant-closed-secret-777"),
         secret: "oauth-ant-closed-secret-777",
@@ -1263,7 +1250,6 @@ describe("adapter, egress, schema, and credential edge cases", () => {
             profile: ProviderProfile.create({
               id: "own-openai",
               kind: "openai",
-              credential_ref: "k",
               base_url: baseUrl,
             }),
             makeCred: () => ProviderCredential.apiKey("sk-own-openai-canary-1"),
@@ -1276,7 +1262,6 @@ describe("adapter, egress, schema, and credential edge cases", () => {
             profile: ProviderProfile.create({
               id: "own-compat",
               kind: "openai_compatible",
-              credential_ref: "k",
               base_url: baseUrl,
             }),
             makeCred: () => ProviderCredential.apiKey("sk-own-compat-canary-2"),
@@ -1301,7 +1286,6 @@ describe("adapter, egress, schema, and credential edge cases", () => {
             profile: ProviderProfile.create({
               id: "own-or",
               kind: "openrouter",
-              credential_ref: "k",
               base_url: baseUrl,
             }),
             makeCred: () => ProviderCredential.apiKey("sk-own-or-canary-3"),
@@ -1314,7 +1298,6 @@ describe("adapter, egress, schema, and credential edge cases", () => {
             profile: ProviderProfile.create({
               id: "own-gem",
               kind: "gemini",
-              credential_ref: "k",
               base_url: baseUrl,
             }),
             makeCred: () => ProviderCredential.apiKey("AIza-own-gem-canary-4"),
@@ -1327,7 +1310,6 @@ describe("adapter, egress, schema, and credential edge cases", () => {
             profile: ProviderProfile.create({
               id: "own-vertex",
               kind: "gemini",
-              credential_ref: "k",
               base_url: baseUrl,
             }),
             makeCred: () => ProviderCredential.gcpAdc("proj-own", "us-central1", "ya29.own-adc-5"),
@@ -1340,7 +1322,6 @@ describe("adapter, egress, schema, and credential edge cases", () => {
             profile: ProviderProfile.create({
               id: "own-anth",
               kind: "anthropic",
-              credential_ref: "k",
               base_url: baseUrl,
             }),
             makeCred: () => ProviderCredential.apiKey("sk-ant-own-canary-6"),
@@ -1353,7 +1334,6 @@ describe("adapter, egress, schema, and credential edge cases", () => {
             profile: ProviderProfile.create({
               id: "own-anth-oauth",
               kind: "anthropic",
-              credential_ref: "k",
               base_url: baseUrl,
             }),
             makeCred: () => ProviderCredential.oauthBearer("oauth-ant-own-canary-7"),
@@ -1479,7 +1459,6 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         const profile = ProviderProfile.create({
           id: "rec-close",
           kind: "openai_compatible",
-          credential_ref: "k",
           base_url: baseUrl,
         });
         const req = createRequest({
@@ -1531,5 +1510,58 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         );
       },
     );
+  });
+});
+
+describe("credentials are passed at provider construction", () => {
+  const isConfiguration = (e: unknown): boolean =>
+    e instanceof LlmClientError && e.kind === "configuration";
+
+  it("refuses a hosted kind without a credential", () => {
+    for (const kind of ["openai", "gemini", "anthropic", "openrouter"] as const) {
+      const profile = ProviderProfile.create({ id: "hosted", kind });
+      expect(profile.allowsAuthless).toBe(false);
+      let caught: unknown;
+      try {
+        createProvider(profile);
+      } catch (e) {
+        caught = e;
+      }
+      expect(isConfiguration(caught)).toBe(true);
+    }
+  });
+
+  it("refuses a remote openai_compatible profile without a credential", () => {
+    const profile = ProviderProfile.create({
+      id: "remote",
+      kind: "openai_compatible",
+      base_url: "https://example.com",
+    });
+    expect(profile.allowsAuthless).toBe(false);
+    expect(() => createProvider(profile)).toThrow(/requires a credential/);
+  });
+
+  it("builds a loopback openai_compatible provider without a credential", () => {
+    const profile = ProviderProfile.create({
+      id: "local",
+      kind: "openai_compatible",
+      base_url: "http://127.0.0.1:11434",
+    });
+    expect(profile.allowsAuthless).toBe(true);
+    const provider = createProvider(profile);
+    expect(provider.authMode()).toBe("unspecified");
+    provider.close();
+  });
+
+  it("builds two providers from one profile and one credential", () => {
+    const profile = ProviderProfile.create({ id: "or", kind: "openrouter" });
+    const credential = ProviderCredential.apiKey("sk-one-key-two-providers");
+    const first = createProvider(profile, credential);
+    const second = createProvider(profile, credential);
+    expect(first.authMode()).toBe("api_key");
+    expect(second.authMode()).toBe("api_key");
+    first.close();
+    second.close();
+    credential.close();
   });
 });

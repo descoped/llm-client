@@ -52,7 +52,7 @@ func NewOpenAICompatibleProvider(
 	if profile.IsAzure() {
 		dialect = chatDialectAzure
 	}
-	if profile.CredentialRef() != nil && cred == nil {
+	if cred == nil && !profile.AllowsAuthless() {
 		return nil, NewConfigurationError("profile requires a credential")
 	}
 

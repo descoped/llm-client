@@ -20,7 +20,6 @@ public final class ProviderProfile {
             Set.of(
                     "id",
                     "kind",
-                    "credential_ref",
                     "base_url",
                     "api_version",
                     "deployment",
@@ -30,7 +29,7 @@ public final class ProviderProfile {
 
     private final String id;
     private final ProviderKind kind;
-    private final CredentialRef credentialRef;
+    private final boolean allowsAuthless;
     private final String baseUrl;
     private final String apiVersion;
     private final String deployment;
@@ -41,22 +40,22 @@ public final class ProviderProfile {
     private ProviderProfile(
             String id,
             ProviderKind kind,
-            CredentialRef credentialRef,
             String baseUrl,
             String apiVersion,
             String deployment,
             List<String> serves,
             String defaultModel,
-            ReasoningEffort defaultReasoning) {
+            ReasoningEffort defaultReasoning,
+            boolean allowsAuthless) {
         this.id = id;
         this.kind = kind;
-        this.credentialRef = credentialRef;
         this.baseUrl = baseUrl;
         this.apiVersion = apiVersion;
         this.deployment = deployment;
         this.serves = List.copyOf(serves);
         this.defaultModel = defaultModel;
         this.defaultReasoning = defaultReasoning;
+        this.allowsAuthless = allowsAuthless;
     }
 
     /**
@@ -68,21 +67,12 @@ public final class ProviderProfile {
      */
     public static ProviderProfile of(ProviderProfileParams params) {
         Objects.requireNonNull(params, "params");
-        if (params.id() == null || !CredentialRef.isValidIdentifier(params.id())) {
+        if (params.id() == null || !isValidIdentifier(params.id())) {
             throw new ProfileError.InvalidId("id must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
                     .toException();
         }
         if (params.kind() == null) {
             throw new ProfileError.InvalidId("missing field 'kind'").toException();
-        }
-
-        CredentialRef credRef = null;
-        if (params.credentialRef() != null) {
-            try {
-                credRef = new CredentialRef(params.credentialRef());
-            } catch (IllegalArgumentException ex) {
-                throw new ProfileError.InvalidCredentialRef(ex.getMessage()).toException();
-            }
         }
 
         if (params.kind() != ProviderKind.OPENAI_COMPATIBLE) {
@@ -127,20 +117,17 @@ public final class ProviderProfile {
 
         boolean allowsAuthless =
                 params.kind() == ProviderKind.OPENAI_COMPATIBLE && loopback && apiVersion == null;
-        if (credRef == null && !allowsAuthless) {
-            throw new ProfileError.MissingCredentialRef(params.id()).toException();
-        }
 
         return new ProviderProfile(
                 params.id(),
                 params.kind(),
-                credRef,
                 normalizedBaseUrl,
                 apiVersion,
                 deployment,
                 params.serves().stream().distinct().toList(),
                 params.defaultModel(),
-                params.defaultReasoning());
+                params.defaultReasoning(),
+                allowsAuthless);
     }
 
     /**
@@ -194,7 +181,6 @@ public final class ProviderProfile {
             throw new ProfileError.InvalidId("invalid kind").toException();
         }
 
-        String credentialRef = optString(obj.get("credential_ref"), "credential_ref");
         String baseUrl = optString(obj.get("base_url"), "base_url");
         String apiVersion = optString(obj.get("api_version"), "api_version");
         String deployment = optString(obj.get("deployment"), "deployment");
@@ -245,7 +231,6 @@ public final class ProviderProfile {
                 new ProviderProfileParams(
                         id,
                         kind,
-                        credentialRef,
                         baseUrl,
                         apiVersion,
                         deployment,
@@ -263,7 +248,6 @@ public final class ProviderProfile {
         JsonValue.JsonObject.Builder b = JsonValue.objectBuilder();
         b.put("id", id);
         b.put("kind", kind.wireValue());
-        b.put("credential_ref", credentialRef == null ? null : credentialRef.value());
         b.put("base_url", baseUrl);
         b.put("api_version", apiVersion);
         b.put("deployment", deployment);
@@ -296,12 +280,13 @@ public final class ProviderProfile {
     }
 
     /**
-     * Returns the optional credential reference.
+     * Returns whether a provider may be built without a credential: loopback
+     * {@code openai_compatible} only.
      *
-     * @return optional credential reference
+     * @return {@code true} if the credential may be omitted
      */
-    public Optional<CredentialRef> credentialRef() {
-        return Optional.ofNullable(credentialRef);
+    public boolean allowsAuthless() {
+        return allowsAuthless;
     }
 
     /**
@@ -470,6 +455,26 @@ public final class ProviderProfile {
         return host.equalsIgnoreCase("localhost") || host.equals("127.0.0.1") || host.equals("[::1]");
     }
 
+    private static boolean isValidIdentifier(String s) {
+        if (s == null || s.isEmpty() || s.length() > 64) {
+            return false;
+        }
+        if (!isAsciiAlphanumeric(s.charAt(0))) {
+            return false;
+        }
+        for (int i = 1; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (!isAsciiAlphanumeric(c) && c != '.' && c != '_' && c != '-') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isAsciiAlphanumeric(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
@@ -480,7 +485,6 @@ public final class ProviderProfile {
         }
         return Objects.equals(id, other.id)
                 && kind == other.kind
-                && Objects.equals(credentialRef, other.credentialRef)
                 && Objects.equals(baseUrl, other.baseUrl)
                 && Objects.equals(apiVersion, other.apiVersion)
                 && Objects.equals(deployment, other.deployment)
@@ -494,7 +498,6 @@ public final class ProviderProfile {
         return Objects.hash(
                 id,
                 kind,
-                credentialRef,
                 baseUrl,
                 apiVersion,
                 deployment,

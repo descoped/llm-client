@@ -75,7 +75,6 @@ func TestStrictNullAndServesValidation(t *testing.T) {
 	if _, err := ParseProviderProfileJSON([]byte(`{
 		"id": "p1",
 		"kind": "openai",
-		"credential_ref": "c1",
 		"serves": ["gpt-6.2-sol", null]
 	}`)); err == nil {
 		t.Fatal("expected error for null entry in serves")
@@ -85,7 +84,6 @@ func TestStrictNullAndServesValidation(t *testing.T) {
 	prof, err := ParseProviderProfileJSON([]byte(`{
 		"id": "p1",
 		"kind": "openai",
-		"credential_ref": "c1",
 		"serves": ["b", "a", "b"]
 	}`))
 	if err != nil {
@@ -110,13 +108,11 @@ func TestStreamingErrorBodyCapAndTimeout(t *testing.T) {
 
 	cred, _ := NewAPIKeyCredential("sk-test")
 	defer cred.Close()
-	credRef := "k"
 	baseURL := bigSrv.URL
 	prof, err := NewProviderProfile(ProviderProfileParams{
-		ID:            "openai-err-cap",
-		Kind:          ProviderKindOpenAI,
-		CredentialRef: &credRef,
-		BaseURL:       &baseURL,
+		ID:      "openai-err-cap",
+		Kind:    ProviderKindOpenAI,
+		BaseURL: &baseURL,
 	})
 	if err != nil {
 		t.Fatalf("NewProviderProfile: %v", err)
@@ -159,10 +155,9 @@ func TestStreamingErrorBodyCapAndTimeout(t *testing.T) {
 
 	stallURL := stallSrv.URL
 	stallProf, _ := NewProviderProfile(ProviderProfileParams{
-		ID:            "openai-err-stall",
-		Kind:          ProviderKindOpenAI,
-		CredentialRef: &credRef,
-		BaseURL:       &stallURL,
+		ID:      "openai-err-stall",
+		Kind:    ProviderKindOpenAI,
+		BaseURL: &stallURL,
 	})
 	opts := DefaultClientOptions()
 	opts.AwaitingResponse = 120 * time.Millisecond
@@ -222,11 +217,9 @@ func TestGeminiVertexAndMintedIDHandling(t *testing.T) {
 		t.Fatalf("NewGCPADCCredential: %v", err)
 	}
 	defer cred.Close()
-	credRef := "vertex-adc"
 	prof, err := NewProviderProfile(ProviderProfileParams{
-		ID:            "vertex-eu",
-		Kind:          ProviderKindGemini,
-		CredentialRef: &credRef,
+		ID:   "vertex-eu",
+		Kind: ProviderKindGemini,
 	})
 	if err != nil {
 		t.Fatalf("NewProviderProfile: %v", err)
@@ -406,12 +399,11 @@ func TestSpawnSSEStreamEarlyParseErrorNoDeadlock(t *testing.T) {
 }
 
 func TestProviderRedactionCanary(t *testing.T) {
-	ref := "cred-canary"
 	compatURL := "https://example.com"
 
 	openaiCred, _ := NewAPIKeyCredential("sk-canary-openai-secret-999")
 	defer openaiCred.Close()
-	openaiProf, _ := NewProviderProfile(ProviderProfileParams{ID: "p-openai", Kind: ProviderKindOpenAI, CredentialRef: &ref})
+	openaiProf, _ := NewProviderProfile(ProviderProfileParams{ID: "p-openai", Kind: ProviderKindOpenAI})
 	openaiProv, err := NewOpenAIResponsesProvider(openaiProf, openaiCred, DefaultClientOptions())
 	if err != nil {
 		t.Fatalf("NewOpenAIResponsesProvider: %v", err)
@@ -420,7 +412,7 @@ func TestProviderRedactionCanary(t *testing.T) {
 
 	chatCred, _ := NewAPIKeyCredential("sk-canary-chat-secret-888")
 	defer chatCred.Close()
-	chatProf, _ := NewProviderProfile(ProviderProfileParams{ID: "p-chat", Kind: ProviderKindOpenAICompatible, CredentialRef: &ref, BaseURL: &compatURL})
+	chatProf, _ := NewProviderProfile(ProviderProfileParams{ID: "p-chat", Kind: ProviderKindOpenAICompatible, BaseURL: &compatURL})
 	chatProv, err := NewOpenAICompatibleProvider(chatProf, chatCred, DefaultClientOptions())
 	if err != nil {
 		t.Fatalf("NewOpenAICompatibleProvider: %v", err)
@@ -429,7 +421,7 @@ func TestProviderRedactionCanary(t *testing.T) {
 
 	gemCred, _ := NewAPIKeyCredential("AIza-canary-gemini-secret-777")
 	defer gemCred.Close()
-	gemProf, _ := NewProviderProfile(ProviderProfileParams{ID: "p-gemini", Kind: ProviderKindGemini, CredentialRef: &ref})
+	gemProf, _ := NewProviderProfile(ProviderProfileParams{ID: "p-gemini", Kind: ProviderKindGemini})
 	gemProv, err := NewGeminiProvider(gemProf, gemCred, DefaultClientOptions())
 	if err != nil {
 		t.Fatalf("NewGeminiProvider: %v", err)
@@ -438,7 +430,7 @@ func TestProviderRedactionCanary(t *testing.T) {
 
 	anthCred, _ := NewAPIKeyCredential("sk-ant-canary-secret-666")
 	defer anthCred.Close()
-	anthProf, _ := NewProviderProfile(ProviderProfileParams{ID: "p-anth", Kind: ProviderKindAnthropic, CredentialRef: &ref})
+	anthProf, _ := NewProviderProfile(ProviderProfileParams{ID: "p-anth", Kind: ProviderKindAnthropic})
 	anthProv, err := NewAnthropicProvider(anthProf, anthCred, DefaultClientOptions())
 	if err != nil {
 		t.Fatalf("NewAnthropicProvider: %v", err)
@@ -491,14 +483,14 @@ func TestProviderRedactionCanary(t *testing.T) {
 func TestStrictJSONProfileCassetteAndDuplicateKeys(t *testing.T) {
 	// 1. ProviderProfile implements json.Unmarshaler strictly.
 	var prof ProviderProfile
-	if err := json.Unmarshal([]byte(`{"id":"p1","kind":"openai","credential_ref":"k1","base_url":"https://api.openai.com/"}`), &prof); err != nil {
+	if err := json.Unmarshal([]byte(`{"id":"p1","kind":"openai","base_url":"https://api.openai.com/"}`), &prof); err != nil {
 		t.Fatalf("ProviderProfile json.Unmarshal: %v", err)
 	}
 	if prof.ID() != "p1" || prof.Kind() != ProviderKindOpenAI || prof.BaseURL() == nil || *prof.BaseURL() != "https://api.openai.com" {
 		t.Fatalf("unexpected unmarshaled profile: id=%q kind=%q base=%v", prof.ID(), prof.Kind(), prof.BaseURL())
 	}
 	var badProf ProviderProfile
-	if err := json.Unmarshal([]byte(`{"id":"p1","kind":"openai","credential_ref":"k1","extra":1}`), &badProf); err == nil {
+	if err := json.Unmarshal([]byte(`{"id":"p1","kind":"openai","extra":1}`), &badProf); err == nil {
 		t.Fatal("expected error for unknown field on ProviderProfile json.Unmarshal")
 	}
 
@@ -668,13 +660,11 @@ func TestClientOptionsLoggerAndNoGlobalSlog(t *testing.T) {
 
 	cred, _ := NewAPIKeyCredential("sk-log-test")
 	defer cred.Close()
-	ref := "k"
 	base := srv.URL
 	prof, _ := NewProviderProfile(ProviderProfileParams{
-		ID:            "openai-log",
-		Kind:          ProviderKindOpenAI,
-		CredentialRef: &ref,
-		BaseURL:       &base,
+		ID:      "openai-log",
+		Kind:    ProviderKindOpenAI,
+		BaseURL: &base,
 	})
 
 	// 1. Non-nil Logger receives safe diagnostic headers at Debug level.
@@ -735,8 +725,7 @@ func TestHardeningAdapterAndEgressEdgeCases(t *testing.T) {
 		t.Fatalf("NewGCPADCCredential: %v", err)
 	}
 	defer cred.Close()
-	ref := "adc"
-	prof, _ := NewProviderProfile(ProviderProfileParams{ID: "vertex-global", Kind: ProviderKindGemini, CredentialRef: &ref})
+	prof, _ := NewProviderProfile(ProviderProfileParams{ID: "vertex-global", Kind: ProviderKindGemini})
 	gp, err := NewGeminiProvider(prof, cred, DefaultClientOptions())
 	if err != nil {
 		t.Fatalf("NewGeminiProvider: %v", err)
@@ -768,7 +757,7 @@ func TestHardeningAdapterAndEgressEdgeCases(t *testing.T) {
 	oCred, _ := NewAPIKeyCredential("sk-close-during-retry")
 	defer oCred.Close()
 	rBase := retrySrv.URL
-	rProf, _ := NewProviderProfile(ProviderProfileParams{ID: "o-retry", Kind: ProviderKindOpenAI, CredentialRef: &ref, BaseURL: &rBase})
+	rProf, _ := NewProviderProfile(ProviderProfileParams{ID: "o-retry", Kind: ProviderKindOpenAI, BaseURL: &rBase})
 	rOpts := DefaultClientOptions()
 	rOpts.RetryBackoffBase = 5 * time.Millisecond
 	rOpts.RetryBackoffBaseSet = true
@@ -1289,18 +1278,72 @@ func TestResponseAndMessageHelperEdgeCases(t *testing.T) {
 	}
 }
 
+func TestProviderCredentialRequirement(t *testing.T) {
+	str := func(s string) *string { return &s }
+	cases := []struct {
+		name    string
+		params  ProviderProfileParams
+		wantErr bool
+	}{
+		{"hosted openai", ProviderProfileParams{ID: "a", Kind: ProviderKindOpenAI}, true},
+		{"hosted gemini", ProviderProfileParams{ID: "a", Kind: ProviderKindGemini}, true},
+		{"hosted anthropic", ProviderProfileParams{ID: "a", Kind: ProviderKindAnthropic}, true},
+		{"hosted openrouter", ProviderProfileParams{ID: "a", Kind: ProviderKindOpenRouter}, true},
+		{"remote compatible", ProviderProfileParams{ID: "a", Kind: ProviderKindOpenAICompatible, BaseURL: str("https://llm.example.com")}, true},
+		{"loopback compatible", ProviderProfileParams{ID: "a", Kind: ProviderKindOpenAICompatible, BaseURL: str("http://127.0.0.1:11434")}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			prof, err := NewProviderProfile(c.params)
+			if err != nil {
+				t.Fatalf("NewProviderProfile: %v", err)
+			}
+			prov, err := CreateProvider(prof, nil, DefaultClientOptions())
+			if !c.wantErr {
+				if err != nil {
+					t.Fatalf("expected a keyless provider, got %v", err)
+				}
+				_ = prov.Close()
+				return
+			}
+			var pe *LlmProviderError
+			if !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration {
+				t.Fatalf("expected configuration error, got %v", err)
+			}
+		})
+	}
+}
+
+func TestOneCredentialBuildsManyProviders(t *testing.T) {
+	cred, err := NewAPIKeyCredential("sk-shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cred.Close() }()
+	for _, id := range []string{"or-claude", "or-cheap"} {
+		prof, err := NewProviderProfile(ProviderProfileParams{ID: id, Kind: ProviderKindOpenRouter})
+		if err != nil {
+			t.Fatal(err)
+		}
+		prov, err := CreateProvider(prof, cred, DefaultClientOptions())
+		if err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+		_ = prov.Close()
+	}
+}
+
 // A pointer to a variant of a closed type satisfies its interface but matches no adapter case, so it
 // would be silently ignored (&ToolChoiceNone{} would not forbid tools). Requests that carry one, or a
 // nil content block, fail closed before any network call; a stream that carries one is a parse error,
 // not a panic.
 func TestPointerVariantsOfClosedTypesFailClosed(t *testing.T) {
-	ref := "cred-ptr"
 	cred, err := NewAPIKeyCredential("sk-ant-pointer-variants-1")
 	if err != nil {
 		t.Fatalf("NewAPIKeyCredential: %v", err)
 	}
 	defer cred.Close()
-	prof, err := NewProviderProfile(ProviderProfileParams{ID: "p-ptr", Kind: ProviderKindAnthropic, CredentialRef: &ref})
+	prof, err := NewProviderProfile(ProviderProfileParams{ID: "p-ptr", Kind: ProviderKindAnthropic})
 	if err != nil {
 		t.Fatalf("NewProviderProfile: %v", err)
 	}
@@ -1398,13 +1441,11 @@ func TestErrorTextNeverEchoesCallerInput(t *testing.T) {
 		"https://user:" + canary + "@",
 		"https://user:" + canary + "@exa mple.com",
 	} {
-		credRef := "key"
 		baseURL := raw
 		_, err := NewProviderProfile(ProviderProfileParams{
-			ID:            "p",
-			Kind:          ProviderKindOpenAICompatible,
-			CredentialRef: &credRef,
-			BaseURL:       &baseURL,
+			ID:      "p",
+			Kind:    ProviderKindOpenAICompatible,
+			BaseURL: &baseURL,
 		})
 		if err == nil {
 			t.Fatalf("expected %q to be refused", raw)
@@ -1418,9 +1459,6 @@ func TestErrorTextNeverEchoesCallerInput(t *testing.T) {
 	if _, err := NewProviderProfile(ProviderProfileParams{ID: bad, Kind: ProviderKindOpenAI}); err == nil ||
 		strings.Contains(err.Error(), canary) {
 		t.Fatalf("invalid id must be refused without echo, got %v", err)
-	}
-	if _, err := NewCredentialRef(bad); err == nil || strings.Contains(err.Error(), canary) {
-		t.Fatalf("invalid credential_ref must be refused without echo, got %v", err)
 	}
 	for _, key := range []string{"sk-" + canary + " ", " sk-" + canary} {
 		_, err := NewAPIKeyCredential(key)

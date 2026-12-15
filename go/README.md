@@ -211,21 +211,17 @@ fmt.Println(liveResp.Text(), replayed.Text())
 For applications with multiple provider profiles and a model catalog, use the canonical config-driven `ProviderProfile` + `ResolveModelRoute` + `CreateProvider` path:
 
 ```go
-openaiRef := "openai-key"
 openaiProfile, err := llmclient.NewProviderProfile(llmclient.ProviderProfileParams{
-	ID:            "openai-prod",
-	Kind:          llmclient.ProviderKindOpenAI,
-	CredentialRef: &openaiRef,
+	ID:   "openai-prod",
+	Kind: llmclient.ProviderKindOpenAI,
 })
 if err != nil {
 	return err
 }
 
-anthropicRef := "anthropic-key"
 anthropicProfile, err := llmclient.NewProviderProfile(llmclient.ProviderProfileParams{
-	ID:            "anthropic-prod",
-	Kind:          llmclient.ProviderKindAnthropic,
-	CredentialRef: &anthropicRef,
+	ID:   "anthropic-prod",
+	Kind: llmclient.ProviderKindAnthropic,
 })
 if err != nil {
 	return err

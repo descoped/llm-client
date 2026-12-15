@@ -2,18 +2,12 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
 from typing import Any, Literal, NoReturn, Self, TypeAlias, assert_never, overload
 
 from descoped_llm_client.error import LlmProviderError
 from descoped_llm_client.types import ProviderAuthMode
 
-_IDENT_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$", re.ASCII)
 _GCP_LABEL_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$", re.ASCII)
-
-
-def is_valid_identifier(value: str) -> bool:
-    return bool(_IDENT_RE.fullmatch(value))
 
 
 def is_valid_gcp_label(value: str) -> bool:
@@ -40,20 +34,6 @@ def _wipe_bytearray(buf: bytearray | None) -> None:
     for i in range(len(buf)):
         buf[i] = 0
     buf.clear()
-
-
-@dataclass(frozen=True, slots=True)
-class CredentialRef:
-    """Validated ASCII identifier matching `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`."""
-
-    value: str
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.value, str) or not is_valid_identifier(self.value):
-            raise ValueError("identifier must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
-
-    def __str__(self) -> str:
-        return self.value
 
 
 class ApiKeyCredential:

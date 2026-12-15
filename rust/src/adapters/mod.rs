@@ -49,8 +49,7 @@ pub fn openai_with(
     base_url: Option<String>,
     options: ClientOptions,
 ) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
-    let mut params =
-        ProviderProfileParams::new("openai", ProviderKind::Openai).with_credential_ref("openai");
+    let mut params = ProviderProfileParams::new("openai", ProviderKind::Openai);
     if let Some(url) = base_url {
         params = params.with_base_url(url);
     }
@@ -71,8 +70,7 @@ pub fn gemini_with(
     base_url: Option<String>,
     options: ClientOptions,
 ) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
-    let mut params =
-        ProviderProfileParams::new("gemini", ProviderKind::Gemini).with_credential_ref("gemini");
+    let mut params = ProviderProfileParams::new("gemini", ProviderKind::Gemini);
     if let Some(url) = base_url {
         params = params.with_base_url(url);
     }
@@ -111,8 +109,7 @@ pub fn gemini_vertex_with(
             "gemini_vertex requires a non-empty access_token",
         ));
     }
-    let mut params = ProviderProfileParams::new("gemini-vertex", ProviderKind::Gemini)
-        .with_credential_ref("gemini-vertex");
+    let mut params = ProviderProfileParams::new("gemini-vertex", ProviderKind::Gemini);
     if let Some(url) = base_url {
         params = params.with_base_url(url);
     }
@@ -133,8 +130,7 @@ pub fn anthropic_with(
     base_url: Option<String>,
     options: ClientOptions,
 ) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
-    let mut params = ProviderProfileParams::new("anthropic", ProviderKind::Anthropic)
-        .with_credential_ref("anthropic");
+    let mut params = ProviderProfileParams::new("anthropic", ProviderKind::Anthropic);
     if let Some(url) = base_url {
         params = params.with_base_url(url);
     }
@@ -155,8 +151,7 @@ pub fn openrouter_with(
     base_url: Option<String>,
     options: ClientOptions,
 ) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
-    let mut params = ProviderProfileParams::new("openrouter", ProviderKind::Openrouter)
-        .with_credential_ref("openrouter");
+    let mut params = ProviderProfileParams::new("openrouter", ProviderKind::Openrouter);
     if let Some(url) = base_url {
         params = params.with_base_url(url);
     }
@@ -180,14 +175,10 @@ pub fn openai_compatible_with(
     api_key: Option<String>,
     options: ClientOptions,
 ) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
-    let mut params =
-        ProviderProfileParams::new("openai-compatible", ProviderKind::OpenaiCompatible)
-            .with_base_url(base_url);
+    let params = ProviderProfileParams::new("openai-compatible", ProviderKind::OpenaiCompatible)
+        .with_base_url(base_url);
     let cred = match api_key {
-        Some(key) => {
-            params = params.with_credential_ref("openai-compatible");
-            Some(ProviderCredential::api_key(key)?)
-        }
+        Some(key) => Some(ProviderCredential::api_key(key)?),
         None => None,
     };
     let profile =
@@ -220,8 +211,7 @@ pub fn azure_openai_with(
     options: ClientOptions,
 ) -> Result<Arc<dyn LlmProvider>, LlmProviderError> {
     let mut params = ProviderProfileParams::new("azure-openai", ProviderKind::OpenaiCompatible)
-        .with_base_url(endpoint)
-        .with_credential_ref("azure-openai");
+        .with_base_url(endpoint);
     params.deployment = Some(deployment.into());
     params.api_version = Some(api_version.into());
     let profile =

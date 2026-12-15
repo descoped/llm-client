@@ -20,7 +20,7 @@ pub use aggregator::StreamAggregator;
 pub use cassette::{
     CassetteEntry, LlmCassette, RecordingProvider, ReplayProvider, jcs_canonicalize, request_digest,
 };
-pub use credential::{CredentialRef, ProviderAuthMode, ProviderCredential};
+pub use credential::{ProviderAuthMode, ProviderCredential};
 pub use egress::{capture_safe_headers, exponential_backoff, parse_retry_after};
 pub use error::{
     AggregatorError, CoercionError, LlmProviderError, ModelRouteError, ProfileError,
