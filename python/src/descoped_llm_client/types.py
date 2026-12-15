@@ -914,7 +914,7 @@ class LlmResponse:
         raw = self.text
         try:
             return json.loads(raw, parse_constant=_reject_non_finite_json_constant)
-        except (json.JSONDecodeError, ValueError) as exc:
+        except (ValueError, RecursionError) as exc:
             raise _parse_error(f"response text is not valid JSON: {exc}") from exc
 
     def to_dict(self) -> dict[str, Any]:
@@ -954,7 +954,7 @@ class LlmResponse:
         )
 
 
-# --- ModelSpec, ModelInfo, ModelRequirements, MissingCapabilities ---
+# --- ModelSpec, ModelInfo ---
 
 
 @dataclass(frozen=True, slots=True)
@@ -1044,31 +1044,6 @@ class ModelInfo:
     context_window: int | None = None
     max_output: int | None = None
     capabilities: frozenset[ProviderCapability] = frozenset()
-
-
-@dataclass(frozen=True, slots=True)
-class ModelRequirements:
-    capabilities: frozenset[ProviderCapability] = frozenset()
-    min_context_window: int | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class MissingCapabilities:
-    unstated: frozenset[ProviderCapability]
-    unhonoured: frozenset[ProviderCapability]
-
-    @classmethod
-    def of(
-        cls,
-        required: frozenset[ProviderCapability],
-        stated: frozenset[ProviderCapability],
-        honoured: frozenset[ProviderCapability],
-    ) -> MissingCapabilities | None:
-        unstated = frozenset(cap for cap in required if cap not in stated)
-        unhonoured = frozenset(cap for cap in required if cap in stated and cap not in honoured)
-        if not unstated and not unhonoured:
-            return None
-        return cls(unstated=unstated, unhonoured=unhonoured)
 
 
 # --- StreamingChunk (closed 12-variant union) ---

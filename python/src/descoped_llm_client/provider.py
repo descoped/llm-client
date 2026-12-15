@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import inspect
+import math
 import threading
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Callable, Mapping
@@ -97,6 +98,36 @@ class ClientOptions:
     openrouter_referer: str | None = None
     openrouter_title: str | None = None
     openrouter_provider_preferences: dict[str, Any] | None = None
+
+    def __post_init__(self) -> None:
+        # Refuse unusable options before any provider or network exists (spec §6.1).
+        for name in ("connect_timeout", "unary_deadline", "awaiting_response", "stream_idle"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise LlmProviderError.configuration(f"ClientOptions.{name} must be a number")
+            if not (math.isfinite(value) and value > 0):
+                raise LlmProviderError.configuration(f"ClientOptions.{name} must be positive")
+        for name in ("retry_backoff_base", "retry_backoff_ceiling", "max_retry_after"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise LlmProviderError.configuration(f"ClientOptions.{name} must be a number")
+            if not (math.isfinite(value) and value >= 0):
+                raise LlmProviderError.configuration(f"ClientOptions.{name} must not be negative")
+        retries = self.max_rate_limit_retries
+        if isinstance(retries, bool) or not isinstance(retries, int) or retries < 0:
+            raise LlmProviderError.configuration(
+                "ClientOptions.max_rate_limit_retries must be an integer >= 0"
+            )
+        for name in ("openrouter_referer", "openrouter_title"):
+            text = getattr(self, name)
+            if text is not None and (
+                not isinstance(text, str)
+                or not text.strip()
+                or any(ord(ch) < 0x20 or ord(ch) >= 0x7F for ch in text)
+            ):
+                raise LlmProviderError.configuration(
+                    f"ClientOptions.{name} must be non-blank single-line printable ASCII"
+                )
 
 
 def coerce_request(request: LlmRequest | Mapping[str, Any]) -> LlmRequest:

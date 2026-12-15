@@ -240,7 +240,15 @@ def _run_credential_vectors(root: pathlib.Path, passed: list[str], failed: list[
                 )
             )
             try:
-                create_provider(profile, cred, ClientOptions())
+                co = case.get("client_options", {})
+                create_provider(
+                    profile,
+                    cred,
+                    ClientOptions(
+                        openrouter_referer=co.get("openrouter_referer"),
+                        openrouter_title=co.get("openrouter_title"),
+                    ),
+                )
                 failed.append(cid)
             except LlmProviderError as err:
                 if err.kind == exp["error_kind"]:

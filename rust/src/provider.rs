@@ -42,6 +42,38 @@ pub struct ClientOptions {
     pub openrouter_provider_preferences: Option<Value>,
 }
 
+impl ClientOptions {
+    /// Refuses unusable options before any provider or network exists (spec §6.1): the four timeouts
+    /// must be positive, referer and title must be non-blank single-line printable ASCII.
+    pub fn validate(&self) -> Result<(), LlmProviderError> {
+        for (name, value) in [
+            ("connect_timeout", self.connect_timeout),
+            ("unary_deadline", self.unary_deadline),
+            ("awaiting_response", self.awaiting_response),
+            ("stream_idle", self.stream_idle),
+        ] {
+            if value.is_zero() {
+                return Err(LlmProviderError::configuration(format!(
+                    "ClientOptions.{name} must be positive"
+                )));
+            }
+        }
+        for (name, value) in [
+            ("openrouter_referer", &self.openrouter_referer),
+            ("openrouter_title", &self.openrouter_title),
+        ] {
+            if let Some(v) = value
+                && (v.trim().is_empty() || v.bytes().any(|b| !(0x20..0x7f).contains(&b)))
+            {
+                return Err(LlmProviderError::configuration(format!(
+                    "ClientOptions.{name} must be non-blank single-line printable ASCII"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Default for ClientOptions {
     fn default() -> Self {
         Self {

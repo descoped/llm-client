@@ -41,6 +41,10 @@ function encodeAndValidateHeaderSecret(value: string, label: string): Uint8Array
       );
     }
   }
+  if (value.startsWith(" ") || value.endsWith(" ")) {
+    bytes.fill(0);
+    throw LlmClientError.configuration(`${label} must not start or end with a space`);
+  }
   return bytes;
 }
 
@@ -56,7 +60,7 @@ export class CredentialRef {
     if (!isValidIdentifier(raw)) {
       throw new ProfileValidationError({
         kind: "invalid_credential_ref",
-        detail: `identifier '${raw}' must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`,
+        detail: "identifier must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$",
       });
     }
     return new CredentialRef(raw);

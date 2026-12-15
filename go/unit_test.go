@@ -833,7 +833,7 @@ func TestHardeningAdapterAndEgressEdgeCases(t *testing.T) {
 }
 
 func TestDirectVendorFactoriesAndSecretZeroing(t *testing.T) {
-	// 1. All 7 factories succeed with valid arguments and support WithBaseURL / WithClientOptions.
+	// 1. All 7 factories succeed with valid arguments and support WithClientOptions (WithBaseURL on the five with a vendor default).
 	var customOpts ClientOptions = DefaultClientOptions()
 	customOpts.CapabilitiesOverride = NewCapabilitySet(CapabilityBasicCompletion)
 
@@ -1286,5 +1286,80 @@ func TestResponseAndMessageHelperEdgeCases(t *testing.T) {
 	}
 	if _, err := AzureOpenAI("https://example.openai.azure.com", "gpt-6-luna", "2024-10-21", "az-key", WithBaseURL("https://other.example.com")); !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration {
 		t.Fatalf("expected ErrKindConfiguration when WithBaseURL passed to AzureOpenAI, got %v", err)
+	}
+}
+
+// ClientOptions validation (spec §6.1): negative values and bad OpenRouter headers fail closed before any
+// provider exists; the zero value of a duration means "use the default".
+func TestClientOptionsValidation(t *testing.T) {
+	blank, multiline, nonASCII := "   ", "a\nb", "café"
+	for name, mutate := range map[string]func(*ClientOptions){
+		"negative connect":  func(o *ClientOptions) { o.ConnectTimeout = -time.Second },
+		"negative unary":    func(o *ClientOptions) { o.UnaryDeadline = -time.Second },
+		"negative awaiting": func(o *ClientOptions) { o.AwaitingResponse = -time.Second },
+		"negative idle":     func(o *ClientOptions) { o.StreamIdle = -time.Second },
+		"negative backoff":  func(o *ClientOptions) { o.RetryBackoffBase = -time.Millisecond },
+		"negative ceiling":  func(o *ClientOptions) { o.RetryBackoffCeiling = -time.Millisecond },
+		"negative max wait": func(o *ClientOptions) { o.MaxRetryAfter = -time.Second },
+		"negative retries":  func(o *ClientOptions) { o.MaxRateLimitRetries = -1 },
+		"blank referer":     func(o *ClientOptions) { o.OpenRouterReferer = &blank },
+		"multiline title":   func(o *ClientOptions) { o.OpenRouterTitle = &multiline },
+		"non-ascii title":   func(o *ClientOptions) { o.OpenRouterTitle = &nonASCII },
+	} {
+		opts := DefaultClientOptions()
+		mutate(&opts)
+		if err := opts.validate(); err == nil || err.KindStr() != "configuration" {
+			t.Errorf("%s: expected a configuration error, got %v", name, err)
+		}
+	}
+	okReferer := "https://example.test/app"
+	opts := DefaultClientOptions()
+	opts.OpenRouterReferer = &okReferer
+	if err := opts.validate(); err != nil {
+		t.Errorf("valid options refused: %v", err)
+	}
+	if err := (ClientOptions{}).validate(); err != nil {
+		t.Errorf("zero ClientOptions must be accepted (it selects defaults): %v", err)
+	}
+}
+
+// Error text must never echo caller-supplied URLs or identifiers (user:password@ userinfo, a key pasted into a
+// reference field) and must refuse header secrets with an edge space.
+func TestErrorTextNeverEchoesCallerInput(t *testing.T) {
+	const canary = "pw-canary-4711"
+	for _, raw := range []string{
+		"https://user:" + canary + "@host:99999",
+		"https://user:" + canary + "@",
+		"https://user:" + canary + "@exa mple.com",
+	} {
+		credRef := "key"
+		baseURL := raw
+		_, err := NewProviderProfile(ProviderProfileParams{
+			ID:            "p",
+			Kind:          ProviderKindOpenAICompatible,
+			CredentialRef: &credRef,
+			BaseURL:       &baseURL,
+		})
+		if err == nil {
+			t.Fatalf("expected %q to be refused", raw)
+		}
+		if strings.Contains(err.Error(), canary) || strings.Contains(fmt.Sprintf("%#v %+v", err, err), canary) {
+			t.Fatalf("error leaked the URL: %v", err)
+		}
+	}
+
+	bad := "sk-" + canary + " "
+	if _, err := NewProviderProfile(ProviderProfileParams{ID: bad, Kind: ProviderKindOpenAI}); err == nil ||
+		strings.Contains(err.Error(), canary) {
+		t.Fatalf("invalid id must be refused without echo, got %v", err)
+	}
+	if _, err := NewCredentialRef(bad); err == nil || strings.Contains(err.Error(), canary) {
+		t.Fatalf("invalid credential_ref must be refused without echo, got %v", err)
+	}
+	for _, key := range []string{"sk-" + canary + " ", " sk-" + canary} {
+		_, err := NewAPIKeyCredential(key)
+		if err == nil || strings.Contains(err.Error(), canary) {
+			t.Fatalf("edge-space key must be refused without echo, got %v", err)
+		}
 	}
 }

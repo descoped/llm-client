@@ -1671,38 +1671,6 @@ type ModelInfo struct {
 	Capabilities  CapabilitySet
 }
 
-// ModelRequirements captures caller capability and context-window requirements.
-type ModelRequirements struct {
-	Capabilities     CapabilitySet
-	MinContextWindow *uint64
-}
-
-// MissingCapabilities distinguishes capabilities not advertised by a model from
-// those not honoured by an adapter.
-type MissingCapabilities struct {
-	Unstated   CapabilitySet
-	Unhonoured CapabilitySet
-}
-
-func ComputeMissingCapabilities(required, stated, honoured CapabilitySet) *MissingCapabilities {
-	unstated := NewCapabilitySet()
-	unhonoured := NewCapabilitySet()
-	for cap := range required {
-		if !stated.Has(cap) {
-			unstated[cap] = struct{}{}
-		} else if !honoured.Has(cap) {
-			unhonoured[cap] = struct{}{}
-		}
-	}
-	if len(unstated) == 0 && len(unhonoured) == 0 {
-		return nil
-	}
-	return &MissingCapabilities{
-		Unstated:   unstated,
-		Unhonoured: unhonoured,
-	}
-}
-
 // StreamingChunk is a closed sum type (12 variants) sealed by an unexported marker method.
 type StreamingChunk interface {
 	isStreamingChunk()
