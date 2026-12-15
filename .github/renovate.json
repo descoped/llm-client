@@ -1,0 +1,67 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Dependency updates for all five languages. GitHub Actions stay pinned by commit SHA (the version is kept as a comment). Non-major updates arrive as one pull request, because every pull request costs one full CI run across the five languages. Every update waits three days after its release. Transitive updates in the lockfiles arrive once a month. Language floors (go.mod, engines.node, requires-python, the Java release) are decisions, not dependencies: Renovate does not bump them.",
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests",
+    "security:minimumReleaseAgeNpm",
+    ":semanticCommits"
+  ],
+  "timezone": "Europe/Oslo",
+  "schedule": [
+    "before 6am on monday"
+  ],
+  "labels": [
+    "dependencies"
+  ],
+  "packageRules": [
+    {
+      "description": "Digest and pin updates carry no release timestamp, so the soak does not apply.",
+      "matchUpdateTypes": [
+        "digest",
+        "pin"
+      ],
+      "minimumReleaseAge": null
+    },
+    {
+      "description": "Stay on TypeScript 6 until 7.1 is ready.",
+      "matchPackageNames": [
+        "typescript"
+      ],
+      "allowedVersions": "<7"
+    },
+    {
+      "description": "Java 25 is the build target (an LTS), a decision and not a dependency. CI also runs the latest JDK on its own.",
+      "matchPackageNames": [
+        "java-jdk"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Non-major updates of every language's dependencies in one pull request.",
+      "matchManagers": [
+        "!github-actions"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "non-major dependencies"
+    },
+    {
+      "description": "GitHub Actions run with the workflows' tokens, so their updates stay apart from library dependencies.",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "groupName": "GitHub Actions"
+    }
+  ],
+  "minimumReleaseAge": "3 days",
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": [
+      "before 6am on the first day of the month"
+    ],
+    "groupName": "lockfile maintenance"
+  }
+}
