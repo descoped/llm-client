@@ -60,7 +60,7 @@ by one normative specification ([spec/v0.1.md](spec/v0.1.md)) and one shared exe
 | [`spec/`](spec/v0.1.md) | Normative v0.1 specification & Draft 2020-12 JSON schemas | Language-agnostic |
 | [`tck/`](tck/README.md) | Executable two-layer Conformance TCK (`vectors/`, `wire/`, `server/`, `verify_parity.py`) | Rust stdlib server + Python 3 parity gate |
 | [`rust/`](rust/README.md) | `descoped-llm-client` (crates.io, lib `descoped_llm_client`) — **North Star** | Rust 2024, `reqwest` + `rustls`, `tokio`, `zeroize` |
-| [`ts/`](ts/README.md) | `@descoped/llm-client` (npm) | TypeScript (strict ESM), Node >=24 (CI runs 24), pnpm, Vitest, zero runtime deps |
+| [`ts/`](ts/README.md) | `@descoped/llm-client` (npm) | TypeScript (strict ESM), Node >=24 (CI runs 24 and 26), pnpm, Vitest, zero runtime deps |
 | [`python/`](python/README.md) | `descoped-llm-client` (PyPI, import `descoped_llm_client`) | Python ≥3.11, Astral `uv`, `httpx` only, `asyncio`, `pytest`, `ruff`, `ty` |
 | [`java/`](java/README.md) | `io.descoped.llm:llm-client` (JPMS `io.descoped.llm.client`) | Java 25, Maven (`./mvnw`), JDK `HttpClient`, optional `safe-buffers`, JUnit 6 |
 | [`go/`](go/README.md) | `github.com/descoped/llm-client/go` (`go/v0.x.y`) | Go 1.26, stdlib-only (zero external runtime deps) |

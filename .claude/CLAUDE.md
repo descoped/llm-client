@@ -22,10 +22,10 @@ tck/vectors/*.json                         # Layer 1 pure conformance vectors
 tck/wire/*.json, tck/server/               # Layer 2 declarative HTTP+SSE scenarios + loopback Rust server
 tck/smoke-selftest/                        # loopback scenarios that self-test the opt-in live smoke runners
 rust/     descoped-llm-client (crates.io)  # Rust 2024 North Star
-ts/       @descoped/llm-client (npm)       # Node >=24 (CI runs 24), pnpm, Vitest, strict ESM TS, zero runtime deps
+ts/       @descoped/llm-client (npm)       # Node >=24 (CI runs 24 and 26), pnpm, Vitest, strict ESM TS, zero runtime deps
 python/   descoped-llm-client (PyPI)       # Python >=3.11, uv, httpx only, pytest, ruff + ty (import descoped_llm_client)
-java/     io.descoped.llm:llm-client       # Java 25, ./mvnw, JPMS, JUnit 6, optional safe-buffers (Maven Central)
-go/       github.com/descoped/llm-client/go # Go 1.26, stdlib-only (zero external runtime deps)
+java/     io.descoped.llm:llm-client       # Java 25 (CI runs 25 and 27), ./mvnw, JPMS, JUnit 6, optional safe-buffers (Maven Central)
+go/       github.com/descoped/llm-client/go # Go 1.26 (CI runs 1.26 and the latest), stdlib-only (zero external runtime deps)
 ```
 
 The registry names are publishing targets; none is published yet. Every language's tests build `tck/server` with `cargo`
