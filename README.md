@@ -44,7 +44,7 @@ Clone the repository, then depend on the language's directory. Each language nee
 | Language | Add it to your project |
 |---|---|
 | Rust | `cargo add --path ../llm-client/rust` |
-| TypeScript | `pnpm --dir ../llm-client/ts build`, then `pnpm add file:../llm-client/ts` |
+| TypeScript | `pnpm --dir ../llm-client/ts install --frozen-lockfile && pnpm --dir ../llm-client/ts build`, then `pnpm add file:../llm-client/ts` |
 | Python | `uv add ../llm-client/python` |
 | Java | `./mvnw -f ../llm-client/java/pom.xml install -DskipTests`, then depend on `io.descoped.llm:llm-client:0.1.0-SNAPSHOT` |
 | Go | `go mod edit -require github.com/descoped/llm-client/go@v0.0.0 -replace github.com/descoped/llm-client/go=../llm-client/go` |

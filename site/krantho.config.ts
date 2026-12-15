@@ -36,7 +36,6 @@ export default defineKranthoConfig({
             name: 'llm-client',
             description,
             applicationCategory: 'DeveloperApplication',
-            softwareVersion: '0.1.0',
             programmingLanguage: ['Rust', 'TypeScript', 'Python', 'Java', 'Go'],
             license: 'https://github.com/descoped/llm-client/blob/main/LICENSE',
             author: { '@type': 'Organization', name: 'Descoped', url: 'https://descoped.io' },

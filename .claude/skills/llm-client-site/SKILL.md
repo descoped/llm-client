@@ -25,9 +25,11 @@ its checking scripts) and the craft skills it names (`krantho:start`, `krantho:c
 before designing or writing. Where they differ from this page, this page holds the owner's decisions for this
 project and wins; the repository's `.claude/CLAUDE.md` wins over both.
 
-The plan, the product inventory and the state of each section are kept outside the repository with the owner's private
-notes for this project (`site-plan-*.md`, `product-inventory-*.md`). Read them first: they say which section is being
-worked on and what was agreed. If you cannot find them, say so and stop; do not rebuild a plan from this page.
+The plan, the product inventory and the state of each section are the owner's working notes and are kept outside the
+repository (`site-plan-*.md`, `product-inventory-*.md`). When you have them, read them first: they say which section is
+being worked on and what was agreed. Without them, this page and `references/landing-sections.md` hold the decisions
+and the briefs; rebuild the inventory from the code (one row per feature, with its file) and take the next section in
+the order of the contract.
 
 ## The owner's decisions
 
@@ -134,9 +136,11 @@ page to a file outside `docs/` (the spec, a README, source) goes to that file on
 
 `pages.yml` builds on pushes to `main` that touch `docs/**`, `site/**` or the workflow, and on demand. A pull request
 that touches them builds the site and checks its links without publishing. Actions are pinned by full commit SHA with
-the version in a comment. pnpm refuses a package younger than a day, so Renovate waits the same day for everything but
-`@krantho/*` (`site/pnpm-workspace.yaml`, `.github/renovate.json`). Nothing is published until the repository variable `PAGES_PUBLISH` is `true`: until then every run only builds the
-site and checks its links, so merging site changes publishes nothing. When the owner says to publish: set the Pages
+the version in a comment. pnpm refuses a package younger than a day (`site/pnpm-workspace.yaml`); Renovate's three days
+(`.github/renovate.json`) are stricter and apply to everything but `@krantho/*`, which both let through the day it is
+released. Nothing is published until the repository variable `PAGES_PUBLISH` is `true`: until then every run only builds
+the site and checks its links, so merging site changes publishes nothing. Do not turn it on while a page says
+`Not finished` or a landing section holds `<!-- draft pending -->`. When the owner says to publish: set the Pages
 source to Actions with `gh api`, set the custom domain, check `build_type` again (setting the domain can reset it),
 `gh variable set PAGES_PUBLISH --body true`, run the workflow, wait for the certificate, enforce HTTPS, and check the
 live page. After each release, a follow-up change updates the install
