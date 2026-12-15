@@ -318,8 +318,3 @@ func (c *ProviderCredential) exposeGCPADC() (project, location string, token []b
 	}
 	return c.project, c.location, nil, false, true
 }
-
-// CredentialStore resolves a CredentialRef to a ProviderCredential.
-type CredentialStore interface {
-	Resolve(ref CredentialRef) (*ProviderCredential, error)
-}
