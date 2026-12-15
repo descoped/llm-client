@@ -272,6 +272,8 @@ defer routedProv.Close()
 fmt.Println(route.ProfileID, route.CanonicalModel, routedProv.Name())
 ```
 
+To keep the catalog in step with a platform, compare the output of `list_models()` with it: `llmclient.ReconcileCatalog(kind, catalog, listed)` is pure and returns `CatalogReconciliation{Uncataloged, Unlisted}`, the listed models your catalog lacks and the cataloged models the platform did not list.
+
 ### Base URLs and `openai_compatible`
 
 - `openai_compatible` (generic / local loopback) **appends `/v1/chat/completions`** (and `/v1/models` for `ListModels`) to `base_url` (e.g., `base_url: "http://127.0.0.1:11434"` dispatches to `POST http://127.0.0.1:11434/v1/chat/completions`).

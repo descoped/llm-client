@@ -176,6 +176,25 @@
           "claude-sonnet-4-5"
         ]
       }
+    },
+    {
+      "id": "vectors/reconcile/sorted-by-code-point",
+      "description": "Sort order is by code point: U+E000 sorts before U+10000, which UTF-16 code unit order would reverse",
+      "kind": "anthropic",
+      "listed": [
+        "claude-opus-4-5",
+        "claude-sonnet-4-5",
+        "claude-haiku-4-5",
+        "𐀀",
+        ""
+      ],
+      "expected": {
+        "uncataloged": [
+          "",
+          "𐀀"
+        ],
+        "unlisted": []
+      }
     }
   ]
 }

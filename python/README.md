@@ -301,6 +301,8 @@ async def multi_provider_routing_example() -> tuple[str, str]:
     return route.profile_id, route.canonical_model
 ```
 
+To keep the catalog in step with a platform, compare the output of `list_models()` with it: `reconcile_catalog(kind, catalog, listed)` is pure and returns `CatalogReconciliation(uncataloged, unlisted)`, the listed models your catalog lacks and the cataloged models the platform did not list.
+
 ### Timeouts and structured concurrency (`asyncio.timeout` & `CancellationToken`)
 
 `descoped-llm-client` separates Python 3.11+ structured concurrency from cooperative cancellation:

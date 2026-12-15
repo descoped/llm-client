@@ -279,6 +279,8 @@ const models = await provider.listModels();
 console.log(route.canonical_model, models.map((m) => m.id));
 ```
 
+To keep the catalog in step with a platform, compare the output of `list_models()` with it: `reconcileCatalog(kind, catalog, listed)` is pure and returns `{ uncataloged, unlisted }`, the listed models your catalog lacks and the cataloged models the platform did not list.
+
 ## Live Smoke Test
 
 The test suite includes a deterministic loopback self-test (`tests/live-smoke.test.ts`) that exercises all five smoke checks (`unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`, `list_models`) across all six provider configurations against `tck/server` during every `pnpm test` run.
