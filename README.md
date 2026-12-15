@@ -8,11 +8,9 @@ loaders, or proxy/gateway servers. Every language implementation is a standalone
 by one normative specification ([spec/v0.1.md](spec/v0.1.md)) and one shared executable Conformance TCK
 ([tck/](tck/README.md)).
 
-> **Status:** M0 (normative v0.1 spec + executable 111-case Conformance TCK), M1 (Rust North Star
-> `descoped-llm-client`), and M2 (TypeScript `@descoped/llm-client`, Python `descoped-llm-client`, Java 25
-> `io.descoped.llm:llm-client`, and Go `github.com/descoped/llm-client/go`) are all implemented and hardened at **100%
-> parity** against `tck/manifest.json`. Java SNAPSHOTs (`0.1.0-SNAPSHOT`) publish from `main` CI to
-> `https://maven.descoped.io/`; no public releases have been published yet.
+> **Status:** pre-release. All five implementations pass **100%** of the Conformance TCK (`tck/manifest.json`).
+> Java `0.1.0-SNAPSHOT` builds are available from `https://maven.descoped.io/`; nothing has been published to
+> crates.io, npm, PyPI or Maven Central, and no Go module version is tagged yet.
 
 ## Design principles
 

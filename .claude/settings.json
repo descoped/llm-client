@@ -103,7 +103,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "s=\"${CLAUDE_PROJECT_DIR:-.}/scripts/claude/finish-worktree-removal.sh\"; [ -r \"$s\" ] || exit 0; exec sh \"$s\"",
+            "command": "s=\"${CLAUDE_PROJECT_DIR:-.}/.claude/scripts/finish-worktree-removal.sh\"; [ -r \"$s\" ] || exit 0; exec sh \"$s\"",
             "timeout": 120
           }
         ]
@@ -115,7 +115,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "jq -r '.tool_input.command // empty' | grep -Eq 'git[[:space:]]+worktree[[:space:]]+(remove|prune)' || exit 0; s=\"${CLAUDE_PROJECT_DIR:-.}/scripts/claude/finish-worktree-removal.sh\"; [ -r \"$s\" ] || exit 0; exec sh \"$s\"",
+            "command": "jq -r '.tool_input.command // empty' | grep -Eq 'git[[:space:]]+worktree[[:space:]]+(remove|prune)' || exit 0; s=\"${CLAUDE_PROJECT_DIR:-.}/.claude/scripts/finish-worktree-removal.sh\"; [ -r \"$s\" ] || exit 0; exec sh \"$s\"",
             "timeout": 120,
             "if": "Bash(git worktree *)"
           }
@@ -126,7 +126,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "s=\"${CLAUDE_PROJECT_DIR:-.}/scripts/claude/finish-worktree-removal.sh\"; [ -r \"$s\" ] || exit 0; exec sh \"$s\"",
+            "command": "s=\"${CLAUDE_PROJECT_DIR:-.}/.claude/scripts/finish-worktree-removal.sh\"; [ -r \"$s\" ] || exit 0; exec sh \"$s\"",
             "timeout": 120
           }
         ]
@@ -138,7 +138,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "jq -r '.tool_input.command // empty' | grep -Eq 'git[[:space:]]+worktree[[:space:]]+(remove|prune)' || exit 0; s=\"${CLAUDE_PROJECT_DIR:-.}/scripts/claude/finish-worktree-removal.sh\"; [ -r \"$s\" ] || exit 0; exec sh \"$s\"",
+            "command": "jq -r '.tool_input.command // empty' | grep -Eq 'git[[:space:]]+worktree[[:space:]]+(remove|prune)' || exit 0; s=\"${CLAUDE_PROJECT_DIR:-.}/.claude/scripts/finish-worktree-removal.sh\"; [ -r \"$s\" ] || exit 0; exec sh \"$s\"",
             "timeout": 120,
             "if": "Bash(git worktree *)"
           }
@@ -149,7 +149,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "s=\"${CLAUDE_PROJECT_DIR:-.}/scripts/claude/finish-worktree-removal.sh\"; [ -r \"$s\" ] || exit 0; exec sh \"$s\"",
+            "command": "s=\"${CLAUDE_PROJECT_DIR:-.}/.claude/scripts/finish-worktree-removal.sh\"; [ -r \"$s\" ] || exit 0; exec sh \"$s\"",
             "timeout": 120
           }
         ]
@@ -160,7 +160,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "s=\"${CLAUDE_PROJECT_DIR:-.}/scripts/claude/finish-worktree-removal.sh\"; [ -r \"$s\" ] || exit 0; exec sh \"$s\"",
+            "command": "s=\"${CLAUDE_PROJECT_DIR:-.}/.claude/scripts/finish-worktree-removal.sh\"; [ -r \"$s\" ] || exit 0; exec sh \"$s\"",
             "timeout": 120
           }
         ]

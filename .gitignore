@@ -9,10 +9,6 @@
 .env.*
 secrets/
 
-# Claude Code local/transient state
-.claude/settings.local.json
-.claude/worktrees/
-
 # TypeScript (ts/)
 node_modules/
 dist/
