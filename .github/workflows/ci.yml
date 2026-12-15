@@ -77,10 +77,15 @@ jobs:
           "$RUNNER_TEMP/tck-venv/bin/python" tck/verify_parity.py --manifest tck/manifest.json --repo-root . --require-jsonschema --reports tck-report-rust.json
 
   ts:
-    name: TypeScript (100% TCK)
+    name: TypeScript, Node ${{ matrix.node-version }} (100% TCK)
     needs: tck
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # The floor `engines` claims, and the latest LTS.
+        node-version: ["24", "26"]
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -95,7 +100,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
-          node-version: "24"
+          node-version: ${{ matrix.node-version }}
           cache: pnpm
           cache-dependency-path: ts/pnpm-lock.yaml
 
@@ -125,7 +130,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -160,21 +165,26 @@ jobs:
           "$RUNNER_TEMP/tck-venv/bin/python" tck/verify_parity.py --manifest tck/manifest.json --repo-root . --require-jsonschema --reports tck-report-python.json
 
   java:
-    name: Java 25 (100% TCK)
+    name: Java ${{ matrix.java-version }} (100% TCK)
     needs: tck
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # The release the library is built for (an LTS), and the latest JDK.
+        java-version: ["25", "27"]
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Setup JDK 25
+      - name: Setup JDK ${{ matrix.java-version }}
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
         with:
           distribution: temurin
-          java-version: "25"
+          java-version: ${{ matrix.java-version }}
           cache: maven
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
@@ -194,10 +204,21 @@ jobs:
           "$RUNNER_TEMP/tck-venv/bin/python" tck/verify_parity.py --manifest tck/manifest.json --repo-root . --require-jsonschema --reports tck-report-java.json
 
   go:
-    name: Go (100% TCK)
+    name: Go ${{ matrix.label }} (100% TCK)
     needs: tck
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The floor go.mod claims, and the latest stable release.
+          - label: floor
+            go-version: ""
+            go-version-file: go/go.mod
+          - label: latest
+            go-version: stable
+            go-version-file: ""
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -207,7 +228,8 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
-          go-version-file: go/go.mod
+          go-version: ${{ matrix.go-version }}
+          go-version-file: ${{ matrix.go-version-file }}
           cache-dependency-path: go/go.mod
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
@@ -270,7 +292,7 @@ jobs:
       # the job's environment: only the deploy step gets them, for at most 15 minutes.
       - id: aws
         if: steps.version.outputs.snapshot == 'true'
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e  # v6.3.2
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739  # v6.3.3
         with:
           role-to-assume: ${{ secrets.CODEARTIFACT_SNAPSHOTS_ROLE_ARN }}
           aws-region: eu-north-1
