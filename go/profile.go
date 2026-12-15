@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -407,21 +406,17 @@ func (p *ProviderProfile) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-func isLoopbackHost(host string) bool {
-	if strings.EqualFold(host, "localhost") {
-		return true
+// isLoopbackAuthority accepts exact loopback hosts only (spec §2.1), judged on the host as written:
+// localhost (case-insensitive), 127.0.0.1 and [::1]. The parser's normal forms (127.1, 2130706433,
+// 0x7f.0.0.1, [0:0:0:0:0:0:0:1]) are refused.
+func isLoopbackAuthority(authority string) bool {
+	host, _, _ := strings.Cut(authority, ":")
+	if strings.HasPrefix(authority, "[") {
+		if end := strings.Index(authority, "]"); end >= 0 {
+			host = authority[:end+1]
+		}
 	}
-	addr, err := netip.ParseAddr(host)
-	if err != nil {
-		return false
-	}
-	if addr.Is4() {
-		return addr == netip.AddrFrom4([4]byte{127, 0, 0, 1})
-	}
-	if addr.Is6() {
-		return !addr.Is4In6() && addr.IsLoopback()
-	}
-	return false
+	return strings.EqualFold(host, "localhost") || host == "127.0.0.1" || host == "[::1]"
 }
 
 func validateAndNormalizeBaseURL(raw string) (string, bool, error) {
@@ -473,7 +468,7 @@ func validateAndNormalizeBaseURL(raw string) (string, bool, error) {
 			}
 		}
 	}
-	loopback := isLoopbackHost(host)
+	loopback := isLoopbackAuthority(parsed.Host)
 	switch parsed.Scheme {
 	case "https":
 	case "http":

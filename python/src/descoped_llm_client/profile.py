@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ipaddress
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -25,16 +24,18 @@ _KNOWN_PROFILE_FIELDS: frozenset[str] = frozenset(
 )
 
 
-def _is_loopback_host(hostname: str) -> bool:
-    if hostname.lower() == "localhost":
-        return True
-    try:
-        ip = ipaddress.ip_address(hostname)
-    except ValueError:
-        return False
-    if isinstance(ip, ipaddress.IPv4Address):
-        return ip == ipaddress.IPv4Address("127.0.0.1")
-    return ip == ipaddress.IPv6Address("::1")
+def _is_loopback_authority(authority: str) -> bool:
+    """Exact loopback hosts only (spec §2.1), judged on the host as written.
+
+    `localhost` (case-insensitive), `127.0.0.1` and `[::1]`; the parser's normal forms (`127.1`,
+    `2130706433`, `0x7f.0.0.1`, `[0:0:0:0:0:0:0:1]`) are refused.
+    """
+    host = (
+        authority[: authority.find("]") + 1]
+        if authority.startswith("[")
+        else authority.split(":")[0]
+    )
+    return host.lower() == "localhost" or host in ("127.0.0.1", "[::1]")
 
 
 def validate_and_normalize_base_url(raw: str) -> tuple[str, bool]:
@@ -59,7 +60,7 @@ def validate_and_normalize_base_url(raw: str) -> tuple[str, bool]:
     if not hostname:
         raise ProfileError.invalid_base_url("base_url must have a host")
 
-    loopback = _is_loopback_host(hostname)
+    loopback = _is_loopback_authority(parsed.netloc)
     scheme = parsed.scheme.lower()
     if scheme == "https":
         pass

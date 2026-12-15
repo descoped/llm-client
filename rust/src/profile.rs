@@ -4,7 +4,7 @@ use crate::types::ReasoningEffort;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
-use url::{Host, Url};
+use url::Url;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -343,12 +343,25 @@ fn opt_string(val: Option<&Value>, field: &str) -> Result<Option<String>, Profil
     }
 }
 
-fn is_loopback_host(host: &Host<&str>) -> bool {
-    match host {
-        Host::Domain(d) => d.eq_ignore_ascii_case("localhost"),
-        Host::Ipv4(ip) => ip.octets() == [127, 0, 0, 1],
-        Host::Ipv6(ip) => ip.is_loopback(),
-    }
+/// The authority of `raw` (between `://` and the first `/`, `?` or `#`), exactly as written.
+fn raw_authority(raw: &str) -> &str {
+    let after_scheme = raw.split_once("://").map_or("", |(_, rest)| rest);
+    let end = after_scheme
+        .find(['/', '?', '#'])
+        .unwrap_or(after_scheme.len());
+    &after_scheme[..end]
+}
+
+/// Exact loopback hosts only (spec §2.1), judged on the host as written: `localhost`
+/// (case-insensitive), `127.0.0.1` and `[::1]`. The URL parser's normal forms (`127.1`,
+/// `2130706433`, `0x7f.0.0.1`, `[0:0:0:0:0:0:0:1]`) are refused.
+fn is_loopback_authority(authority: &str) -> bool {
+    let host = if authority.starts_with('[') {
+        authority.split_inclusive(']').next().unwrap_or("")
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "[::1]"
 }
 
 fn validate_and_normalize_base_url(raw: &str) -> Result<(String, bool), ProfileError> {
@@ -357,11 +370,17 @@ fn validate_and_normalize_base_url(raw: &str) -> Result<(String, bool), ProfileE
             detail: "base_url must not contain leading or trailing whitespace".into(),
         });
     }
+    if !raw.contains("://") {
+        return Err(ProfileError::InvalidBaseUrl {
+            detail: "base_url must be an absolute URL with scheme://authority".into(),
+        });
+    }
     // The message never echoes `raw`: it may carry `user:password@` userinfo.
     let parsed = Url::parse(raw).map_err(|_| ProfileError::InvalidBaseUrl {
         detail: "malformed URL".into(),
     })?;
-    if !parsed.username().is_empty() || parsed.password().is_some() {
+    let authority = raw_authority(raw);
+    if !parsed.username().is_empty() || parsed.password().is_some() || authority.contains('@') {
         return Err(ProfileError::InvalidBaseUrl {
             detail: "base_url must not contain userinfo".into(),
         });
@@ -371,10 +390,12 @@ fn validate_and_normalize_base_url(raw: &str) -> Result<(String, bool), ProfileE
             detail: "base_url must not contain query or fragment".into(),
         });
     }
-    let host = parsed.host().ok_or_else(|| ProfileError::InvalidBaseUrl {
-        detail: "base_url must have a host".into(),
-    })?;
-    let loopback = is_loopback_host(&host);
+    if parsed.host().is_none() {
+        return Err(ProfileError::InvalidBaseUrl {
+            detail: "base_url must have a host".into(),
+        });
+    }
+    let loopback = is_loopback_authority(authority);
     match parsed.scheme() {
         "https" => {}
         "http" => {
