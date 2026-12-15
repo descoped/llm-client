@@ -9,7 +9,7 @@ use crate::provider::{
 use crate::sse::SseEvent;
 use crate::types::{
     ContentBlock, FinishReason, LlmRequest, LlmResponse, ModelInfo, ProviderCapability,
-    ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice,
+    ReasoningEffort, ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -443,14 +443,31 @@ fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
         };
         body.insert("tool_choice".into(), wire_tc);
     }
+    let mut output_config = Map::new();
     match &request.response_format {
         ResponseFormat::Auto => {}
         ResponseFormat::JsonSchema { schema, .. } => {
-            body.insert(
-                "output_config".into(),
-                json!({ "format": { "type": "json_schema", "schema": schema } }),
+            output_config.insert(
+                "format".into(),
+                json!({ "type": "json_schema", "schema": schema }),
             );
         }
+    }
+    if let Some(effort) = request.reasoning {
+        // Budget-free controls: `budget_tokens` is deprecated on Claude 4.6 and rejected from 4.7.
+        let (thinking, level) = match effort {
+            ReasoningEffort::None => ("disabled", None),
+            ReasoningEffort::Minimal | ReasoningEffort::Low => ("adaptive", Some("low")),
+            ReasoningEffort::Medium => ("adaptive", Some("medium")),
+            ReasoningEffort::High => ("adaptive", Some("high")),
+        };
+        body.insert("thinking".into(), json!({ "type": thinking }));
+        if let Some(level) = level {
+            output_config.insert("effort".into(), json!(level));
+        }
+    }
+    if !output_config.is_empty() {
+        body.insert("output_config".into(), Value::Object(output_config));
     }
     if let Some(t) = request.sampling.temperature {
         body.insert("temperature".into(), json!(t));

@@ -451,16 +451,41 @@ function buildAnthropicBody(request: LlmRequest, stream: boolean): Record<string
         assertNever(tc, "unhandled ToolChoice");
     }
   }
+  const outputConfig: Record<string, unknown> = {};
   switch (request.response_format.kind) {
     case "auto":
       break;
     case "json_schema":
-      body["output_config"] = {
-        format: { type: "json_schema", schema: request.response_format.schema },
-      };
+      outputConfig["format"] = { type: "json_schema", schema: request.response_format.schema };
       break;
     default:
       assertNever(request.response_format, "unhandled ResponseFormat");
+  }
+  if (request.reasoning !== undefined) {
+    // Budget-free controls: `budget_tokens` is deprecated on Claude 4.6 and rejected from 4.7.
+    switch (request.reasoning) {
+      case "none":
+        body["thinking"] = { type: "disabled" };
+        break;
+      case "minimal":
+      case "low":
+        body["thinking"] = { type: "adaptive" };
+        outputConfig["effort"] = "low";
+        break;
+      case "medium":
+        body["thinking"] = { type: "adaptive" };
+        outputConfig["effort"] = "medium";
+        break;
+      case "high":
+        body["thinking"] = { type: "adaptive" };
+        outputConfig["effort"] = "high";
+        break;
+      default:
+        assertNever(request.reasoning, "unhandled ReasoningEffort");
+    }
+  }
+  if (Object.keys(outputConfig).length > 0) {
+    body["output_config"] = outputConfig;
   }
   if (request.sampling.temperature !== undefined) {
     body["temperature"] = request.sampling.temperature;

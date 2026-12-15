@@ -203,7 +203,11 @@
         "wire/anthropic/oauth-bearer-beta-and-refusal-category",
         "wire/anthropic/streaming-thinking-and-truncated-tool",
         "wire/anthropic/streaming-midstream-overloaded-error",
-        "wire/anthropic/reasoning-effort-not-sent"
+        "wire/anthropic/reasoning-high-sends-adaptive-effort",
+        "wire/anthropic/reasoning-minimal-clamps-to-low",
+        "wire/anthropic/reasoning-none-disables-thinking",
+        "wire/anthropic/reasoning-merges-with-json-schema",
+        "wire/anthropic/err-reasoning-rejected-by-legacy-model"
       ]
     },
     {

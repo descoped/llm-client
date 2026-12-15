@@ -455,19 +455,41 @@ public final class AnthropicProvider implements LlmProvider {
                     };
             body.put("tool_choice", wireTc);
         }
+        var outputConfig = JsonValue.objectBuilder();
+        boolean hasOutputConfig = false;
         switch (request.responseFormat()) {
             case ResponseFormat.Auto _ -> {}
-            case ResponseFormat.JsonSchema(_, var schema) ->
-                    body.put(
-                            "output_config",
-                            JsonValue.objectBuilder()
-                                    .put(
-                                            "format",
-                                            JsonValue.objectBuilder()
-                                                    .put("type", "json_schema")
-                                                    .put("schema", schema)
-                                                    .build())
-                                    .build());
+            case ResponseFormat.JsonSchema(_, var schema) -> {
+                outputConfig.put(
+                        "format",
+                        JsonValue.objectBuilder()
+                                .put("type", "json_schema")
+                                .put("schema", schema)
+                                .build());
+                hasOutputConfig = true;
+            }
+        }
+        if (request.reasoning() != null) {
+            // Budget-free controls: budget_tokens is deprecated on Claude 4.6 and rejected from 4.7.
+            String effort =
+                    switch (request.reasoning()) {
+                        case NONE -> null;
+                        case MINIMAL, LOW -> "low";
+                        case MEDIUM -> "medium";
+                        case HIGH -> "high";
+                    };
+            body.put(
+                    "thinking",
+                    JsonValue.objectBuilder()
+                            .put("type", effort == null ? "disabled" : "adaptive")
+                            .build());
+            if (effort != null) {
+                outputConfig.put("effort", effort);
+                hasOutputConfig = true;
+            }
+        }
+        if (hasOutputConfig) {
+            body.put("output_config", outputConfig.build());
         }
         if (request.sampling().temperature() != null) {
             body.put("temperature", request.sampling().temperature());
