@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Dependency updates for all five languages. GitHub Actions stay pinned by commit SHA (the version is kept as a comment). Non-major updates arrive as one pull request, because every pull request costs one full CI run across the five languages. Every update waits three days after its release. Transitive updates in the lockfiles arrive once a month. Language floors (go.mod, engines.node, requires-python, the Java release) are decisions, not dependencies: Renovate does not bump them.",
+  "description": "Dependency updates for all five languages. GitHub Actions stay pinned by commit SHA (the version is kept as a comment). Non-major updates arrive as one pull request, because every pull request costs one full CI run across the five languages. Every update waits three days after its release. Transitive updates in the lockfiles arrive once a month and merge themselves once every status, the full CI and the soak included, is green (main has no branch protection, so Renovate does the waiting, not GitHub's native auto-merge). Language floors (go.mod, engines.node, requires-python, the Java release) are decisions, not dependencies: Renovate does not bump them.",
   "extends": [
     "config:recommended",
     "helpers:pinGitHubActionDigests",
@@ -54,14 +54,6 @@
         "github-actions"
       ],
       "groupName": "GitHub Actions"
-    },
-    {
-      "description": "Lockfile maintenance merges itself once the full CI and the release-age soak have passed: it changes transitive versions only, and every language's tests ran on it.",
-      "matchUpdateTypes": [
-        "lockFileMaintenance"
-      ],
-      "automerge": true,
-      "automergeType": "pr"
     }
   ],
   "minimumReleaseAge": "3 days",
@@ -70,6 +62,9 @@
     "schedule": [
       "before 6am on the first day of the month"
     ],
-    "groupName": "lockfile maintenance"
+    "groupName": "lockfile maintenance",
+    "automerge": true,
+    "automergeType": "pr",
+    "platformAutomerge": false
   }
 }
