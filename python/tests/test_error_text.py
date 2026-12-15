@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import httpx
 import pytest
 
 from descoped_llm_client import (
@@ -15,6 +16,7 @@ from descoped_llm_client import (
     openai_compatible,
 )
 from descoped_llm_client.adapters._common import parse_openai_models_list
+from descoped_llm_client.egress import _transport_error_text
 from descoped_llm_client.error import ParseErrorDetail
 
 CANARY = "pw-canary-4711"
@@ -67,3 +69,11 @@ async def test_undecodable_success_body_maps_to_parse(body: bytes) -> None:
         assert isinstance(info.value.detail, ParseErrorDetail)
     finally:
         await provider.aclose()
+
+
+def test_local_protocol_error_text_does_not_echo_the_request() -> None:
+    exc = httpx.LocalProtocolError(f"Illegal header value b'Bearer sk-{CANARY} '")
+    assert CANARY not in _transport_error_text(exc)
+    assert _transport_error_text(httpx.ConnectError("All connection attempts failed")) == (
+        "All connection attempts failed"
+    )

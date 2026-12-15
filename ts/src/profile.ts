@@ -234,7 +234,7 @@ export class ProviderProfile {
     if (!isProviderKind(params.kind)) {
       throw new ProfileValidationError({
         kind: "invalid_id",
-        detail: `invalid kind: ${String(params.kind)}`,
+        detail: "invalid kind",
       });
     }
 
@@ -340,7 +340,7 @@ export class ProviderProfile {
     if (defaultReasoning !== undefined && !isReasoningEffort(defaultReasoning)) {
       throw new ProfileValidationError({
         kind: "invalid_id",
-        detail: `invalid default_reasoning: ${String(defaultReasoning)}`,
+        detail: "invalid default_reasoning",
       });
     }
 
@@ -383,7 +383,7 @@ export class ProviderProfile {
     if (!isProviderKind(kindVal)) {
       throw new ProfileValidationError({
         kind: "invalid_id",
-        detail: `invalid kind: ${String(kindVal)}`,
+        detail: "invalid kind",
       });
     }
 
@@ -420,7 +420,7 @@ export class ProviderProfile {
       if (!isReasoningEffort(rawReasoning)) {
         throw new ProfileValidationError({
           kind: "invalid_id",
-          detail: `invalid default_reasoning: ${String(rawReasoning)}`,
+          detail: "invalid default_reasoning",
         });
       }
       default_reasoning = rawReasoning;

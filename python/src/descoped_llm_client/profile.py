@@ -194,7 +194,7 @@ class ProviderProfile:
         try:
             kind = ProviderKind(raw_kind)
         except ValueError as exc:
-            raise ProfileError.invalid_id(f"invalid kind '{raw_kind}'") from exc
+            raise ProfileError.invalid_id("invalid kind") from exc
 
         cred_ref = _opt_str(value, "credential_ref")
         base_url = _opt_str(value, "base_url")
@@ -223,9 +223,7 @@ class ProviderProfile:
             try:
                 default_reasoning = ReasoningEffort(raw_reasoning)
             except ValueError as exc:
-                raise ProfileError.invalid_id(
-                    f"invalid default_reasoning '{raw_reasoning}'"
-                ) from exc
+                raise ProfileError.invalid_id("invalid default_reasoning") from exc
         else:
             raise ProfileError.invalid_id("field 'default_reasoning' must be a string")
 

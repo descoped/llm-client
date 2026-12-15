@@ -243,8 +243,8 @@ impl ProviderProfile {
             detail: "missing field 'kind'".into(),
         })?;
         let kind: ProviderKind =
-            serde_json::from_value(kind_val.clone()).map_err(|e| ProfileError::InvalidId {
-                detail: format!("invalid kind: {e}"),
+            serde_json::from_value(kind_val.clone()).map_err(|_| ProfileError::InvalidId {
+                detail: "invalid kind".into(),
             })?;
         let credential_ref = opt_string(obj.get("credential_ref"), "credential_ref")?;
         let base_url = opt_string(obj.get("base_url"), "base_url")?;
@@ -272,9 +272,9 @@ impl ProviderProfile {
         let default_reasoning =
             match obj.get("default_reasoning") {
                 None | Some(Value::Null) => None,
-                Some(v) => Some(serde_json::from_value(v.clone()).map_err(|e| {
+                Some(v) => Some(serde_json::from_value(v.clone()).map_err(|_| {
                     ProfileError::InvalidId {
-                        detail: format!("invalid default_reasoning: {e}"),
+                        detail: "invalid default_reasoning".into(),
                     }
                 })?),
             };

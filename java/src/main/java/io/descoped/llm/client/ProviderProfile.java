@@ -193,7 +193,7 @@ public final class ProviderProfile {
         try {
             kind = ProviderKind.fromWireValue(kindStr);
         } catch (IllegalArgumentException ex) {
-            throw new ProfileError.InvalidId("invalid kind: " + ex.getMessage()).toException();
+            throw new ProfileError.InvalidId("invalid kind").toException();
         }
 
         String credentialRef = optString(obj.get("credential_ref"), "credential_ref");
@@ -239,9 +239,7 @@ public final class ProviderProfile {
             try {
                 defaultReasoning = ReasoningEffort.fromWireValue(drStr);
             } catch (IllegalArgumentException ex) {
-                throw new ProfileError.InvalidId(
-                                "invalid default_reasoning: " + ex.getMessage())
-                        .toException();
+                throw new ProfileError.InvalidId("invalid default_reasoning").toException();
             }
         }
 

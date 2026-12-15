@@ -109,7 +109,7 @@ func NewProviderProfile(params ProviderProfileParams) (*ProviderProfile, error) 
 	if !params.Kind.IsValid() {
 		return nil, &ProfileError{
 			Kind:   ProfileErrInvalidID,
-			Detail: fmt.Sprintf("invalid provider kind %q", params.Kind),
+			Detail: "invalid provider kind",
 		}
 	}
 
@@ -213,7 +213,7 @@ func NewProviderProfile(params ProviderProfileParams) (*ProviderProfile, error) 
 		if !params.DefaultReasoning.IsValid() {
 			return nil, &ProfileError{
 				Kind:   ProfileErrInvalidID,
-				Detail: fmt.Sprintf("invalid default_reasoning %q", *params.DefaultReasoning),
+				Detail: "invalid default_reasoning",
 			}
 		}
 		r := *params.DefaultReasoning
@@ -277,7 +277,7 @@ func ParseProviderProfileJSON(data []byte) (*ProviderProfile, error) {
 	}
 	var kind ProviderKind
 	if err := json.Unmarshal(kindRaw, &kind); err != nil {
-		return nil, &ProfileError{Kind: ProfileErrInvalidID, Detail: fmt.Sprintf("invalid kind: %v", err)}
+		return nil, &ProfileError{Kind: ProfileErrInvalidID, Detail: "invalid kind"}
 	}
 
 	credRef, err := parseOptProfileString(raw, "credential_ref")
@@ -321,7 +321,7 @@ func ParseProviderProfileJSON(data []byte) (*ProviderProfile, error) {
 	if rRaw, ok := raw["default_reasoning"]; ok && !isJSONNull(rRaw) {
 		var re ReasoningEffort
 		if err := json.Unmarshal(rRaw, &re); err != nil {
-			return nil, &ProfileError{Kind: ProfileErrInvalidID, Detail: fmt.Sprintf("invalid default_reasoning: %v", err)}
+			return nil, &ProfileError{Kind: ProfileErrInvalidID, Detail: "invalid default_reasoning"}
 		}
 		defReasoning = &re
 	}
