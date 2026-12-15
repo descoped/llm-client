@@ -833,7 +833,7 @@ func TestHardeningAdapterAndEgressEdgeCases(t *testing.T) {
 }
 
 func TestDirectVendorFactoriesAndSecretZeroing(t *testing.T) {
-	// 1. All 7 factories succeed with valid arguments and support WithBaseURL / WithClientOptions.
+	// 1. All 7 factories succeed with valid arguments and support WithClientOptions (WithBaseURL on the five with a vendor default).
 	var customOpts ClientOptions = DefaultClientOptions()
 	customOpts.CapabilitiesOverride = NewCapabilitySet(CapabilityBasicCompletion)
 
@@ -1286,5 +1286,46 @@ func TestResponseAndMessageHelperEdgeCases(t *testing.T) {
 	}
 	if _, err := AzureOpenAI("https://example.openai.azure.com", "gpt-6-luna", "2024-10-21", "az-key", WithBaseURL("https://other.example.com")); !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration {
 		t.Fatalf("expected ErrKindConfiguration when WithBaseURL passed to AzureOpenAI, got %v", err)
+	}
+}
+
+// Error text must never echo caller-supplied URLs or identifiers (user:password@ userinfo, a key pasted into a
+// reference field) and must refuse header secrets with an edge space.
+func TestErrorTextNeverEchoesCallerInput(t *testing.T) {
+	const canary = "pw-canary-4711"
+	for _, raw := range []string{
+		"https://user:" + canary + "@host:99999",
+		"https://user:" + canary + "@",
+		"https://user:" + canary + "@exa mple.com",
+	} {
+		credRef := "key"
+		baseURL := raw
+		_, err := NewProviderProfile(ProviderProfileParams{
+			ID:            "p",
+			Kind:          ProviderKindOpenAICompatible,
+			CredentialRef: &credRef,
+			BaseURL:       &baseURL,
+		})
+		if err == nil {
+			t.Fatalf("expected %q to be refused", raw)
+		}
+		if strings.Contains(err.Error(), canary) || strings.Contains(fmt.Sprintf("%#v %+v", err, err), canary) {
+			t.Fatalf("error leaked the URL: %v", err)
+		}
+	}
+
+	bad := "sk-" + canary + " "
+	if _, err := NewProviderProfile(ProviderProfileParams{ID: bad, Kind: ProviderKindOpenAI}); err == nil ||
+		strings.Contains(err.Error(), canary) {
+		t.Fatalf("invalid id must be refused without echo, got %v", err)
+	}
+	if _, err := NewCredentialRef(bad); err == nil || strings.Contains(err.Error(), canary) {
+		t.Fatalf("invalid credential_ref must be refused without echo, got %v", err)
+	}
+	for _, key := range []string{"sk-" + canary + " ", " sk-" + canary} {
+		_, err := NewAPIKeyCredential(key)
+		if err == nil || strings.Contains(err.Error(), canary) {
+			t.Fatalf("edge-space key must be refused without echo, got %v", err)
+		}
 	}
 }

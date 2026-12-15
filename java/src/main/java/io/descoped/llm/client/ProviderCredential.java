@@ -296,6 +296,10 @@ public sealed interface ProviderCredential extends AutoCloseable
                         .toException();
             }
         }
+        if (val.charAt(0) == ' ' || val.charAt(val.length() - 1) == ' ') {
+            throw new LlmProviderError.Configuration(label + " must not start or end with a space")
+                    .toException();
+        }
     }
 
     private static void validateHeaderSecretChars(char[] val, String label) {
@@ -313,6 +317,10 @@ public sealed interface ProviderCredential extends AutoCloseable
         if (val.length == 0 || allWhitespace) {
             throw new LlmProviderError.Configuration(
                             label + " must not be empty or whitespace")
+                    .toException();
+        }
+        if (val[0] == ' ' || val[val.length - 1] == ' ') {
+            throw new LlmProviderError.Configuration(label + " must not start or end with a space")
                     .toException();
         }
     }

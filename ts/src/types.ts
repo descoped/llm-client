@@ -338,36 +338,6 @@ export interface ModelInfo {
   readonly capabilities: ReadonlySet<ProviderCapability>;
 }
 
-export interface ModelRequirements {
-  readonly capabilities: ReadonlySet<ProviderCapability>;
-  readonly min_context_window?: number;
-}
-
-export interface MissingCapabilities {
-  readonly unstated: ReadonlySet<ProviderCapability>;
-  readonly unhonoured: ReadonlySet<ProviderCapability>;
-}
-
-export function computeMissingCapabilities(
-  required: ReadonlySet<ProviderCapability>,
-  stated: ReadonlySet<ProviderCapability>,
-  honoured: ReadonlySet<ProviderCapability>,
-): MissingCapabilities | null {
-  const unstated = new Set<ProviderCapability>();
-  const unhonoured = new Set<ProviderCapability>();
-  for (const cap of required) {
-    if (!stated.has(cap)) {
-      unstated.add(cap);
-    } else if (!honoured.has(cap)) {
-      unhonoured.add(cap);
-    }
-  }
-  if (unstated.size === 0 && unhonoured.size === 0) {
-    return null;
-  }
-  return { unstated, unhonoured };
-}
-
 export type StreamingChunk =
   | { readonly kind: "text_delta"; readonly text: string }
   | { readonly kind: "thinking_delta"; readonly text: string }
