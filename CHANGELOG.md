@@ -5,6 +5,7 @@ All notable changes to `descoped/llm-client` are documented here.
 ## Unreleased
 
 ### Fixed
+- Rewrote `spec/v0.1.md` into human-readable normative prose aligned with `tck/` and all five implementations, fixing stale spec text: `ProfileError` count (7 variants, not 9), `UpstreamRoute` field sources (`usage.cost` and response `id`), cancel-before-closed-before-preflight ordering, `ClientOptions.capabilities_override` and full `ClientOptions`/`ModelSpec` field tables, Chat Completions inline `system` message handling, and the complete list of Layer 1 vector files (`catalog-reconciliation.json` and `safe-headers.json` added).
 - Safe diagnostic header capture (`spec/v0.1.md` §6.3) is one rule in all five languages, pinned by `tck/vectors/safe-headers.json`: a value is reported verbatim only if every character is `0x20..=0x7E` or HTAB, and a header sent more than once is reported once, its values joined with `", "`. Python let CR, LF and NUL through (a hostile response header could inject log lines), Java rejected HTAB, Go reported only the first of several values and Rust, Python and Java only the last.
 - Rust and Go: a transport error no longer carries the request URL (`reqwest` and `net/http` put the endpoint path and, on `list_models`, the page token into the message). TypeScript, Python and Java never did; a test in each of the five pins it.
 - `just smoke` and `just smoke-<language>` now fail when no vendor is configured (they set `SMOKE_REQUIRE_ANY=1`); before, a run without keys passed in all 5 languages without making a single live call.
