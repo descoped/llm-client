@@ -78,11 +78,11 @@ and run `tck/verify_parity.py` with `python3`, so a Rust toolchain and Python 3 
 
 ### Chat Completions or Responses
 
-OpenAI recommends Responses for new projects and keeps Chat Completions supported. The newest OpenAI models need Responses once tools are involved (OpenAI documents this for GPT-5.4 and later with reasoning, and for GPT-6 Astra and GPT-6.1 Sol outright), so both wires stay:
+OpenAI recommends Responses for new projects and keeps Chat Completions supported. Its newest models serve tool calls on Responses only (see [OpenAI's migration guide](https://developers.openai.com/api/docs/guides/migrate-to-responses) for which), so both wires stay:
 
 - `openai_compatible` speaks Chat Completions: local servers, gateways, and Azure OpenAI deployments (`azure_openai`).
-- `openai` speaks Responses, and its `base_url` can point at any Responses-compatible endpoint: Ollama and vLLM (stateless use only; this client never sends `previous_response_id`), or Azure OpenAI's v1 route with `https://<resource>.openai.azure.com/openai` and the model set to the deployment name. The client appends `/v1/responses` and `/v1/models` itself, so leave `/v1` off the base URL. `openai` always takes an `api_key`; a keyless local server gets any placeholder.
-- One server, one prompt: the Responses route returns reasoning text where Chat Completions servers (`reasoning`, `reasoning_content`) return none to this client.
+- `openai` speaks Responses, and its `base_url` can point at any Responses-compatible endpoint: Ollama and vLLM (stateless use only; this client never sends `previous_response_id`), or Azure OpenAI's v1 route with `https://<resource>.openai.azure.com/openai` and the model set to the deployment name (per Microsoft's documentation; only the Ollama route has been run live here). The client appends `/v1/responses` and `/v1/models` itself, so leave `/v1` off the base URL. `openai` always takes an `api_key`; a keyless local server gets any placeholder.
+- Against the same server and prompt, `openai` (Responses) surfaces reasoning text; `openai_compatible` does not read the `reasoning` and `reasoning_content` fields that some Chat Completions servers return.
 
 ## One credential, many models
 
