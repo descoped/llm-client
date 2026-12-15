@@ -48,7 +48,8 @@ func ExponentialBackoff(attempt int, base, ceiling time.Duration) time.Duration 
 // ParseRetryAfter parses Retry-After as trimmed unsigned integer delta-seconds or RFC 9110 HTTP-date,
 // capping at maxRetryAfter. Past HTTP-dates yield (0, true). Invalid values yield (0, false).
 func ParseRetryAfter(headerValue string, now time.Time, maxRetryAfter time.Duration) (time.Duration, bool) {
-	trimmed := strings.TrimSpace(headerValue)
+	// Only ASCII space and tab are trimmed (RFC 9110 OWS), never Unicode whitespace.
+	trimmed := strings.Trim(headerValue, " \t")
 	if trimmed == "" {
 		return 0, false
 	}

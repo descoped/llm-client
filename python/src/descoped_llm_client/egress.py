@@ -25,7 +25,6 @@ from descoped_llm_client.sse import SseEvent, SseParseError, SseParser
 from descoped_llm_client.types import StreamingChunk
 
 MAX_ERROR_BODY_BYTES: int = 1_048_576
-_MAX_U64: int = (1 << 64) - 1
 
 _SAFE_EXACT_HEADERS: frozenset[str] = frozenset(
     {
@@ -124,16 +123,17 @@ def parse_retry_after(
 
     Caps the result at `max_retry_after`. Past HTTP-dates return `0.0`.
     """
-    trimmed = header_value.strip()
+    # Only ASCII space and tab are trimmed (RFC 9110 OWS), never Unicode whitespace.
+    trimmed = header_value.strip(" \t")
     if not trimmed or not trimmed.isascii():
         return None
     if all("0" <= ch <= "9" for ch in trimmed):
-        if len(trimmed) > 20:
-            return None
-        secs = int(trimmed)
-        if secs > _MAX_U64:
-            return None
-        return min(float(secs), max_retry_after)
+        # A huge delta-seconds is capped like any other. Digit strings past 20 significant digits
+        # exceed any cap, and int() refuses very long ones, so they are not converted.
+        significant = trimmed.lstrip("0")
+        if len(significant) > 20:
+            return max_retry_after
+        return float(min(int(significant or "0"), max_retry_after))
     try:
         dt = email.utils.parsedate_to_datetime(trimmed)
     except (TypeError, ValueError, IndexError, OverflowError):

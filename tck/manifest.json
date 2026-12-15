@@ -101,7 +101,9 @@
         "vectors/retry/retry-after-capped-at-max",
         "vectors/retry/retry-after-http-date-future",
         "vectors/retry/retry-after-http-date-past-zero",
-        "vectors/retry/retry-after-invalid-returns-null"
+        "vectors/retry/retry-after-invalid-returns-null",
+        "vectors/retry/retry-after-huge-integer-capped",
+        "vectors/retry/retry-after-non-ascii-whitespace-invalid"
       ]
     },
     {
