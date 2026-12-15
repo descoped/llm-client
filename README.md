@@ -40,8 +40,9 @@ by one normative specification ([spec/v0.1.md](spec/v0.1.md)) and one shared exe
   `tool_uses`, `to_assistant_message`, strict `parse_json`) and `Message` tool-result constructors preserve opaque
   vendor reasoning signatures and encrypted reasoning tokens verbatim across turns. One normative `StreamAggregator`
   state machine (and `collect_stream` / `ChunkStream.collect`) turns `StreamingChunk`s into the exact `LlmResponse`
-  returned by `dispatch()`. `request.reasoning` is mapped by OpenAI, OpenAI-compatible, OpenRouter and Gemini; the
-  Anthropic dialect ignores it (extended thinking needs a token budget, which `ReasoningEffort` does not carry).
+  returned by `dispatch()`. `request.reasoning` is mapped by every dialect; on Anthropic it
+  becomes adaptive thinking plus `output_config.effort` (`none` becomes `thinking: disabled`), and a model that does not
+  accept it answers `400`, which surfaces as `status`.
   Every concrete provider implements live paginated `list_models()` (with Gemini Vertex
   `gcp_adc` and `ReplayProvider` failing closed with `configuration`).
 - **Production egress.** Configurable connect (`30 s`), unary deadline (`120 s`), streaming header (`600 s`), and

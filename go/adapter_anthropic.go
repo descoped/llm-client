@@ -478,15 +478,33 @@ func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
 			body["tool_choice"] = map[string]any{"type": "tool", "name": tc.Name}
 		}
 	}
+	outputConfig := map[string]any{}
 	switch rf := req.ResponseFormat.(type) {
 	case nil, ResponseFormatAuto:
 	case ResponseFormatJSONSchema:
-		body["output_config"] = map[string]any{
-			"format": map[string]any{
-				"type":   "json_schema",
-				"schema": rf.Schema,
-			},
+		outputConfig["format"] = map[string]any{
+			"type":   "json_schema",
+			"schema": rf.Schema,
 		}
+	}
+	if req.Reasoning != nil {
+		// Budget-free controls: budget_tokens is deprecated on Claude 4.6 and rejected from 4.7.
+		switch *req.Reasoning {
+		case ReasoningNone:
+			body["thinking"] = map[string]any{"type": "disabled"}
+		case ReasoningMinimal, ReasoningLow:
+			body["thinking"] = map[string]any{"type": "adaptive"}
+			outputConfig["effort"] = "low"
+		case ReasoningMedium:
+			body["thinking"] = map[string]any{"type": "adaptive"}
+			outputConfig["effort"] = "medium"
+		case ReasoningHigh:
+			body["thinking"] = map[string]any{"type": "adaptive"}
+			outputConfig["effort"] = "high"
+		}
+	}
+	if len(outputConfig) > 0 {
+		body["output_config"] = outputConfig
 	}
 	if req.Sampling.Temperature != nil {
 		body["temperature"] = *req.Sampling.Temperature

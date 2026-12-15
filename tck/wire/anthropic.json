@@ -237,8 +237,8 @@
       }
     },
     {
-      "id": "wire/anthropic/reasoning-effort-not-sent",
-      "description": "request.reasoning is a hint the Anthropic dialect ignores: the request succeeds and the body carries no reasoning or thinking key",
+      "id": "wire/anthropic/reasoning-high-sends-adaptive-effort",
+      "description": "reasoning high is sent as adaptive thinking with output_config.effort high; no budget_tokens, no reasoning key",
       "mode": "unary",
       "profile": {
         "id": "anthropic-tck",
@@ -249,19 +249,19 @@
         "key": "sk-ant-tck"
       },
       "request": {
-        "model": "claude-sonnet-4-5",
+        "model": "claude-opus-4-8",
         "messages": [
           {
             "role": "user",
             "content": [
               {
                 "kind": "text",
-                "text": "Think hard"
+                "text": "Think about it"
               }
             ]
           }
         ],
-        "max_tokens": 256,
+        "max_tokens": 4096,
         "tools": [],
         "response_format": {
           "kind": "auto"
@@ -278,10 +278,17 @@
               "x-api-key": "sk-ant-tck",
               "anthropic-version": "2023-06-01"
             },
+            "body_contains": {
+              "thinking": {
+                "type": "adaptive"
+              },
+              "output_config": {
+                "effort": "high"
+              }
+            },
             "body_absent_keys": [
               "reasoning",
               "reasoning_effort",
-              "thinking",
               "tools",
               "stream"
             ]
@@ -292,10 +299,10 @@
               "content-type": "application/json"
             },
             "body_json": {
-              "id": "msg_02",
+              "id": "msg_r",
               "type": "message",
               "role": "assistant",
-              "model": "claude-sonnet-4-5-202610",
+              "model": "claude-opus-4-8-202610",
               "content": [
                 {
                   "type": "text",
@@ -328,7 +335,401 @@
             "output_tokens": 2,
             "cached_tokens": 0
           },
-          "model_id": "claude-sonnet-4-5-202610"
+          "model_id": "claude-opus-4-8-202610"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/reasoning-minimal-clamps-to-low",
+      "description": "reasoning minimal has no Anthropic level below low, so it is sent as adaptive thinking at effort low",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-opus-4-8",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Think about it"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 4096,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "reasoning": "minimal"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-tck",
+              "anthropic-version": "2023-06-01"
+            },
+            "body_contains": {
+              "thinking": {
+                "type": "adaptive"
+              },
+              "output_config": {
+                "effort": "low"
+              }
+            },
+            "body_absent_keys": [
+              "reasoning",
+              "reasoning_effort",
+              "tools",
+              "stream"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_r",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-opus-4-8-202610",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Done."
+                }
+              ],
+              "stop_reason": "end_turn",
+              "usage": {
+                "input_tokens": 4,
+                "output_tokens": 2
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Done."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 4,
+            "output_tokens": 2,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-opus-4-8-202610"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/reasoning-none-disables-thinking",
+      "description": "reasoning none is sent as thinking disabled, with no effort",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-opus-4-8",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Think about it"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 4096,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "reasoning": "none"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-tck",
+              "anthropic-version": "2023-06-01"
+            },
+            "body_contains": {
+              "thinking": {
+                "type": "disabled"
+              }
+            },
+            "body_absent_keys": [
+              "reasoning",
+              "reasoning_effort",
+              "tools",
+              "stream",
+              "output_config"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_r",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-opus-4-8-202610",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Done."
+                }
+              ],
+              "stop_reason": "end_turn",
+              "usage": {
+                "input_tokens": 4,
+                "output_tokens": 2
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Done."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 4,
+            "output_tokens": 2,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-opus-4-8-202610"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/reasoning-merges-with-json-schema",
+      "description": "reasoning medium and a json_schema response format share one output_config",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-opus-4-8",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Think about it"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 4096,
+        "tools": [],
+        "response_format": {
+          "kind": "json_schema",
+          "name": "Ok",
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "ok"
+            ],
+            "properties": {
+              "ok": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "sampling": {},
+        "reasoning": "medium"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-tck",
+              "anthropic-version": "2023-06-01"
+            },
+            "body_contains": {
+              "thinking": {
+                "type": "adaptive"
+              },
+              "output_config": {
+                "effort": "medium",
+                "format": {
+                  "type": "json_schema"
+                }
+              }
+            },
+            "body_absent_keys": [
+              "reasoning",
+              "reasoning_effort",
+              "tools",
+              "stream"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_r",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-opus-4-8-202610",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"ok\":true}"
+                }
+              ],
+              "stop_reason": "end_turn",
+              "usage": {
+                "input_tokens": 4,
+                "output_tokens": 2
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "{\"ok\":true}"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 4,
+            "output_tokens": 2,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-opus-4-8-202610"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/err-reasoning-rejected-by-legacy-model",
+      "description": "a model that predates adaptive thinking answers 400; the adapter does not retry or second-guess it and surfaces status 400",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-sonnet-4-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Think about it"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 4096,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "reasoning": "high"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-tck",
+              "anthropic-version": "2023-06-01"
+            },
+            "body_contains": {
+              "thinking": {
+                "type": "adaptive"
+              }
+            }
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "type": "error",
+              "error": {
+                "type": "invalid_request_error",
+                "message": "\"thinking.type.adaptive\" is not supported for this model."
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400
         }
       }
     }

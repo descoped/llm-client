@@ -46,6 +46,7 @@ from descoped_llm_client.types import (
     ProviderAuthMode,
     ProviderCapability,
     ProviderKind,
+    ReasoningEffort,
     RedactedThinkingBlock,
     RedactedThinkingChunk,
     ResponseFormatAuto,
@@ -420,14 +421,34 @@ def _build_anthropic_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
                 body["tool_choice"] = {"type": "tool", "name": name}
             case _:
                 assert_never(tc)
+    output_config: dict[str, Any] = {}
     rf = request.response_format
     match rf:
         case ResponseFormatAuto():
             pass
         case ResponseFormatJsonSchema(schema=schema):
-            body["output_config"] = {"format": {"type": "json_schema", "schema": schema}}
+            output_config["format"] = {"type": "json_schema", "schema": schema}
         case _:
             assert_never(rf)
+    if request.reasoning is not None:
+        # Budget-free controls: `budget_tokens` is deprecated on Claude 4.6 and rejected from 4.7.
+        effort = request.reasoning
+        match effort:
+            case ReasoningEffort.NONE:
+                body["thinking"] = {"type": "disabled"}
+            case ReasoningEffort.MINIMAL | ReasoningEffort.LOW:
+                body["thinking"] = {"type": "adaptive"}
+                output_config["effort"] = "low"
+            case ReasoningEffort.MEDIUM:
+                body["thinking"] = {"type": "adaptive"}
+                output_config["effort"] = "medium"
+            case ReasoningEffort.HIGH:
+                body["thinking"] = {"type": "adaptive"}
+                output_config["effort"] = "high"
+            case _:
+                assert_never(effort)
+    if output_config:
+        body["output_config"] = output_config
     if request.sampling.temperature is not None:
         body["temperature"] = request.sampling.temperature
     if request.sampling.top_p is not None:
