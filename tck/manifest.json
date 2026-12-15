@@ -38,7 +38,8 @@
         "vectors/credential/reject-absent-remote-compat",
         "vectors/credential/accept-absent-loopback-compat",
         "vectors/credential/reject-absent-azure-loopback",
-        "vectors/credential/accept-azure-loopback-with-credential"
+        "vectors/credential/accept-azure-loopback-with-credential",
+        "vectors/credential/reject-azure-oauth-bearer"
       ]
     },
     {
