@@ -286,7 +286,8 @@ function runCredentialVectors(passed: string[], failed: string[]): void {
     cases: Array<{
       id: string;
       provider_kind?: ProviderKind;
-      credential: Record<string, unknown>;
+      base_url?: string;
+      credential: Record<string, unknown> | null;
       expected: {
         ok: boolean;
         auth_mode?: string;
@@ -300,22 +301,25 @@ function runCredentialVectors(passed: string[], failed: string[]): void {
   for (const c of doc.cases) {
     let ok = false;
     if (c.provider_kind !== undefined) {
-      const cred = parseCredentialFixture(c.credential);
+      const cred = c.credential === null ? undefined : parseCredentialFixture(c.credential);
+      const baseUrl =
+        c.base_url ?? (c.provider_kind === "openai_compatible" ? "https://example.com" : undefined);
       const profile = ProviderProfile.create({
         id: "tck-cred-check",
         kind: c.provider_kind,
-        ...(c.provider_kind === "openai_compatible" ? { base_url: "https://example.com" } : {}),
+        ...(baseUrl === undefined ? {} : { base_url: baseUrl }),
       });
       try {
         using _p = createProvider(profile, cred);
-        ok = false;
+        ok = c.expected.ok;
       } catch (err) {
-        ok = err instanceof LlmClientError && err.kind === c.expected.error_kind;
+        ok =
+          !c.expected.ok && err instanceof LlmClientError && err.kind === c.expected.error_kind;
       }
-      cred.close();
+      cred?.close();
     } else if (c.expected.ok) {
       try {
-        const cred = parseCredentialFixture(c.credential);
+        const cred = parseCredentialFixture(c.credential as Record<string, unknown>);
         const strVal = String(cred);
         const inspectVal = inspect(cred);
         const jsonVal = JSON.stringify(cred);
@@ -335,7 +339,7 @@ function runCredentialVectors(passed: string[], failed: string[]): void {
       }
     } else {
       try {
-        parseCredentialFixture(c.credential);
+        parseCredentialFixture(c.credential as Record<string, unknown>);
         ok = false;
       } catch (err) {
         ok = err instanceof LlmClientError && err.kind === c.expected.error_kind;

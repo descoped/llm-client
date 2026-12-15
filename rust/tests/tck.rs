@@ -182,14 +182,20 @@ fn run_credential_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Ve
         let exp = &case["expected"];
         let ok = if let Some(pk_val) = case.get("provider_kind") {
             let kind: ProviderKind = serde_json::from_value(pk_val.clone()).unwrap();
-            let cred = parse_credential(&case["credential"]).unwrap();
+            let cred = if case["credential"].is_null() {
+                None
+            } else {
+                Some(parse_credential(&case["credential"]).unwrap())
+            };
             let profile = ProviderProfile::new(ProviderProfileParams {
                 id: "tck-cred-check".into(),
                 kind,
-                base_url: if kind == ProviderKind::OpenaiCompatible {
-                    Some("https://example.com".into())
-                } else {
-                    None
+                base_url: match case.get("base_url").and_then(Value::as_str) {
+                    Some(url) => Some(url.into()),
+                    None if kind == ProviderKind::OpenaiCompatible => {
+                        Some("https://example.com".into())
+                    }
+                    None => None,
                 },
                 api_version: None,
                 deployment: None,
@@ -198,9 +204,12 @@ fn run_credential_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Ve
                 default_reasoning: None,
             })
             .unwrap();
-            match create_provider(profile, Some(cred), ClientOptions::default()) {
-                Err(e) => e.kind_str() == exp["error_kind"].as_str().unwrap(),
-                Ok(_) => false,
+            match create_provider(profile, cred, ClientOptions::default()) {
+                Err(e) => {
+                    !exp["ok"].as_bool().unwrap()
+                        && e.kind_str() == exp["error_kind"].as_str().unwrap()
+                }
+                Ok(_) => exp["ok"].as_bool().unwrap(),
             }
         } else if exp["ok"].as_bool().unwrap() {
             match parse_credential(&case["credential"]) {

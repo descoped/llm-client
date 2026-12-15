@@ -228,21 +228,20 @@ def _run_credential_vectors(root: pathlib.Path, passed: list[str], failed: list[
         exp = case["expected"]
         if "provider_kind" in case:
             kind = ProviderKind(case["provider_kind"])
-            cred = credential_from_dict(case["credential"])
+            cred = None if case["credential"] is None else credential_from_dict(case["credential"])
+            default_url = "https://example.com" if kind is ProviderKind.OPENAI_COMPATIBLE else None
             profile = ProviderProfile.create(
                 ProviderProfileParams(
                     id="tck-cred-check",
                     kind=kind,
-                    base_url=(
-                        "https://example.com" if kind is ProviderKind.OPENAI_COMPATIBLE else None
-                    ),
+                    base_url=case.get("base_url", default_url),
                 )
             )
             try:
                 create_provider(profile, cred, ClientOptions())
-                failed.append(cid)
+                (passed if exp["ok"] else failed).append(cid)
             except LlmProviderError as err:
-                if err.kind == exp["error_kind"]:
+                if not exp["ok"] and err.kind == exp["error_kind"]:
                     passed.append(cid)
                 else:
                     failed.append(cid)

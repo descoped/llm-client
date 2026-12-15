@@ -204,22 +204,35 @@ final class TckConformanceTest {
             JsonValue.JsonObject exp = c.getObject("expected").orElseThrow();
             boolean ok;
             if (c.containsKey("provider_kind")) {
+                boolean expectOk = exp.getBoolean("ok").orElseThrow();
                 ProviderKind kind =
                         ProviderKind.fromWireValue(c.getString("provider_kind").orElseThrow());
-                try (ProviderCredential cred =
-                        parseCredential(c.getObject("credential").orElseThrow())) {
+                String baseUrl =
+                        c.getString("base_url")
+                                .orElse(
+                                        kind == ProviderKind.OPENAI_COMPATIBLE
+                                                ? "https://example.com"
+                                                : null);
+                ProviderCredential cred =
+                        c.getObject("credential").map(TckConformanceTest::parseCredential).orElse(null);
+                try {
                     ProviderProfile profile =
                             ProviderProfile.of(
                                     ProviderProfileParams.builder("tck-cred-check", kind)
-                                            .baseUrl(
-                                                    kind == ProviderKind.OPENAI_COMPATIBLE
-                                                            ? "https://example.com"
-                                                            : null)
+                                            .baseUrl(baseUrl)
                                             .build());
                     try (LlmProvider _ = LlmProviders.create(profile, cred)) {
-                        ok = false;
+                        ok = expectOk;
                     } catch (LlmProviderException ex) {
-                        ok = ex.error().kind().equals(exp.getString("error_kind").orElseThrow());
+                        ok =
+                                !expectOk
+                                        && ex.error()
+                                                .kind()
+                                                .equals(exp.getString("error_kind").orElseThrow());
+                    }
+                } finally {
+                    if (cred != null) {
+                        cred.close();
                     }
                 }
             } else if (exp.getBoolean("ok").orElseThrow()) {

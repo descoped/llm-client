@@ -174,13 +174,21 @@ func runCredentialVectors(t *testing.T, root string, passed, failed *[]string) {
 		ok := false
 		if pkStr, hasPK := jsonString(c, "provider_kind"); hasPK {
 			kind := ProviderKind(pkStr)
-			cred, err := parseTCKCredential(credMap)
+			var cred *ProviderCredential
+			var err error
+			if credMap != nil {
+				cred, err = parseTCKCredential(credMap)
+			}
 			if err != nil {
 				t.Logf("%s: unexpected cred parse error: %v", id, err)
 			} else {
-				defer cred.Close()
+				if cred != nil {
+					defer cred.Close()
+				}
 				var baseURL *string
-				if kind == ProviderKindOpenAICompatible {
+				if u, hasURL := jsonString(c, "base_url"); hasURL {
+					baseURL = &u
+				} else if kind == ProviderKindOpenAICompatible {
 					u := "https://example.com"
 					baseURL = &u
 				}
@@ -192,10 +200,16 @@ func runCredentialVectors(t *testing.T, root string, passed, failed *[]string) {
 				if perr != nil {
 					t.Fatalf("%s: NewProviderProfile failed: %v", id, perr)
 				}
-				_, cerr := CreateProvider(prof, cred, DefaultClientOptions())
-				var pe *LlmProviderError
-				wantKind, _ := jsonString(exp, "error_kind")
-				ok = errors.As(cerr, &pe) && pe.KindStr() == wantKind
+				provider, cerr := CreateProvider(prof, cred, DefaultClientOptions())
+				wantOK, _ := jsonBool(exp, "ok")
+				if cerr == nil {
+					_ = provider.Close()
+					ok = wantOK
+				} else {
+					var pe *LlmProviderError
+					wantKind, _ := jsonString(exp, "error_kind")
+					ok = !wantOK && errors.As(cerr, &pe) && pe.KindStr() == wantKind
+				}
 			}
 		} else if wantOK, _ := jsonBool(exp, "ok"); wantOK {
 			cred, err := parseTCKCredential(credMap)
