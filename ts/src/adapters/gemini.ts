@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  cloneCredential,
   exposeCredential,
   hasGcpAccessToken,
   type ProviderAuthMode,
@@ -57,6 +58,7 @@ export class GeminiProvider implements LlmProvider {
   readonly #credential: ProviderCredential;
   readonly #egress: HttpEgress;
   readonly #capabilities: ReadonlySet<ProviderCapability>;
+  #closed = false;
 
   constructor(
     profile: ProviderProfile,
@@ -88,7 +90,7 @@ export class GeminiProvider implements LlmProvider {
 
     const resolved = resolveClientOptions(options);
     this.#profile = profile;
-    this.#credential = credential;
+    this.#credential = cloneCredential(credential);
     this.#capabilities =
       resolved.capabilitiesOverride !== undefined
         ? new Set(resolved.capabilitiesOverride)
@@ -121,6 +123,12 @@ export class GeminiProvider implements LlmProvider {
   }
 
   async dispatch(request: LlmRequest, signal?: AbortSignal): Promise<LlmResponse> {
+    if (signal?.aborted) {
+      throw LlmClientError.cancelled();
+    }
+    if (this.#closed) {
+      throw LlmClientError.configuration("provider has been closed");
+    }
     preflightCheck(this, request, false, signal);
     const body = JSON.stringify(buildGeminiBody(request));
     const url = this.#endpointUrl(request.model, false);
@@ -154,6 +162,12 @@ export class GeminiProvider implements LlmProvider {
   }
 
   async dispatchStream(request: LlmRequest, signal?: AbortSignal): Promise<ChunkStream> {
+    if (signal?.aborted) {
+      throw LlmClientError.cancelled();
+    }
+    if (this.#closed) {
+      throw LlmClientError.configuration("provider has been closed");
+    }
     preflightCheck(this, request, true, signal);
     const body = JSON.stringify(buildGeminiBody(request));
     const url = this.#endpointUrl(request.model, true);
@@ -185,7 +199,19 @@ export class GeminiProvider implements LlmProvider {
     if (signal?.aborted) {
       throw LlmClientError.cancelled();
     }
+    if (this.#closed) {
+      throw LlmClientError.configuration("provider has been closed");
+    }
     return [];
+  }
+
+  close(): void {
+    this.#closed = true;
+    this.#credential.close();
+  }
+
+  [Symbol.dispose](): void {
+    this.close();
   }
 
   #endpointUrl(model: string, stream: boolean): string {
@@ -206,6 +232,9 @@ export class GeminiProvider implements LlmProvider {
   }
 
   #buildHeaders(stream: boolean): Record<string, string> {
+    if (this.#closed) {
+      throw LlmClientError.configuration("provider has been closed");
+    }
     const headers: Record<string, string> = {
       "content-type": "application/json",
     };

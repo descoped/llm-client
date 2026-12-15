@@ -1,4 +1,5 @@
 import {
+  cloneCredential,
   exposeCredential,
   type ProviderAuthMode,
   type ProviderCredential,
@@ -56,6 +57,7 @@ export class AnthropicProvider implements LlmProvider {
   readonly #authMode: ProviderAuthMode;
   readonly #egress: HttpEgress;
   readonly #capabilities: ReadonlySet<ProviderCapability>;
+  #closed = false;
 
   constructor(
     profile: ProviderProfile,
@@ -87,7 +89,7 @@ export class AnthropicProvider implements LlmProvider {
 
     const resolved = resolveClientOptions(options);
     this.#profile = profile;
-    this.#credential = credential;
+    this.#credential = cloneCredential(credential);
     this.#authMode = authMode;
     this.#capabilities =
       resolved.capabilitiesOverride !== undefined
@@ -121,6 +123,12 @@ export class AnthropicProvider implements LlmProvider {
   }
 
   async dispatch(request: LlmRequest, signal?: AbortSignal): Promise<LlmResponse> {
+    if (signal?.aborted) {
+      throw LlmClientError.cancelled();
+    }
+    if (this.#closed) {
+      throw LlmClientError.configuration("provider has been closed");
+    }
     preflightCheck(this, request, false, signal);
     const body = JSON.stringify(buildAnthropicBody(request, false));
     const url = this.#endpointUrl();
@@ -154,6 +162,12 @@ export class AnthropicProvider implements LlmProvider {
   }
 
   async dispatchStream(request: LlmRequest, signal?: AbortSignal): Promise<ChunkStream> {
+    if (signal?.aborted) {
+      throw LlmClientError.cancelled();
+    }
+    if (this.#closed) {
+      throw LlmClientError.configuration("provider has been closed");
+    }
     preflightCheck(this, request, true, signal);
     const body = JSON.stringify(buildAnthropicBody(request, true));
     const url = this.#endpointUrl();
@@ -186,7 +200,19 @@ export class AnthropicProvider implements LlmProvider {
     if (signal?.aborted) {
       throw LlmClientError.cancelled();
     }
+    if (this.#closed) {
+      throw LlmClientError.configuration("provider has been closed");
+    }
     return [];
+  }
+
+  close(): void {
+    this.#closed = true;
+    this.#credential.close();
+  }
+
+  [Symbol.dispose](): void {
+    this.close();
   }
 
   #endpointUrl(): string {
@@ -195,6 +221,9 @@ export class AnthropicProvider implements LlmProvider {
   }
 
   #buildHeaders(stream: boolean): Record<string, string> {
+    if (this.#closed) {
+      throw LlmClientError.configuration("provider has been closed");
+    }
     const headers: Record<string, string> = {
       "content-type": "application/json",
       "anthropic-version": ANTHROPIC_VERSION,

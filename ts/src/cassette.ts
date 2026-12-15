@@ -213,6 +213,14 @@ export class RecordingProvider implements LlmProvider {
     return this.#inner.listModels(signal);
   }
 
+  close(): void {
+    this.#inner.close();
+  }
+
+  [Symbol.dispose](): void {
+    this.close();
+  }
+
   toCassette(scenario: string): LlmCassette {
     return {
       scenario,
@@ -229,6 +237,7 @@ export class ReplayProvider implements LlmProvider {
   readonly #kind: ProviderKind;
   readonly #capabilities: ReadonlySet<ProviderCapability>;
   readonly #queues: Map<string, LlmResponse[]>;
+  #closed = false;
 
   private constructor(
     kind: ProviderKind,
@@ -281,6 +290,9 @@ export class ReplayProvider implements LlmProvider {
     if (signal?.aborted) {
       throw LlmClientError.cancelled();
     }
+    if (this.#closed) {
+      throw LlmClientError.configuration("provider has been closed");
+    }
     const digest = requestDigest(request);
     const queue = this.#queues.get(digest);
     if (queue !== undefined && queue.length > 0) {
@@ -289,7 +301,13 @@ export class ReplayProvider implements LlmProvider {
     throw LlmClientError.internal(`cassette miss for request digest ${digest}`);
   }
 
-  async dispatchStream(_request: LlmRequest, _signal?: AbortSignal): Promise<ChunkStream> {
+  async dispatchStream(_request: LlmRequest, signal?: AbortSignal): Promise<ChunkStream> {
+    if (signal?.aborted) {
+      throw LlmClientError.cancelled();
+    }
+    if (this.#closed) {
+      throw LlmClientError.configuration("provider has been closed");
+    }
     throw LlmClientError.capabilityUnsupported("streaming");
   }
 
@@ -297,6 +315,17 @@ export class ReplayProvider implements LlmProvider {
     if (signal?.aborted) {
       throw LlmClientError.cancelled();
     }
+    if (this.#closed) {
+      throw LlmClientError.configuration("provider has been closed");
+    }
     return [];
+  }
+
+  close(): void {
+    this.#closed = true;
+  }
+
+  [Symbol.dispose](): void {
+    this.close();
   }
 }

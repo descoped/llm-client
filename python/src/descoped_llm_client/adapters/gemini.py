@@ -17,6 +17,7 @@ from descoped_llm_client.credential import (
     GcpAdcCredential,
     OauthBearerCredential,
     ProviderCredential,
+    _clone_credential,
 )
 from descoped_llm_client.egress import ChunkStream, HttpEgress, classify_generic_status
 from descoped_llm_client.error import LlmProviderError
@@ -102,26 +103,32 @@ class GeminiProvider(LlmProvider):
             raise LlmProviderError.configuration("GeminiProvider requires ProviderKind.GEMINI")
         if credential is None:
             raise LlmProviderError.configuration("gemini provider requires a credential")
+        cloned: ProviderCredential
         match credential:
             case ApiKeyCredential() | OauthBearerCredential():
-                pass
+                cloned = _clone_credential(credential)
             case GcpAdcCredential():
-                if credential._expose_access_token() is None:
+                cloned_gcp = _clone_credential(credential)
+                if cloned_gcp._access_token_buf is None:
+                    cloned_gcp.close()
                     raise LlmProviderError.configuration(
                         "gcp_adc credential requires an access_token"
                     )
+                cloned = cloned_gcp
             case _:
                 assert_never(credential)
 
         opts = options if options is not None else ClientOptions()
         self._profile = profile
-        self._credential: ProviderCredential = credential
+        self._credential: ProviderCredential = cloned
+        self._auth_mode = cloned.auth_mode()
         self._capabilities = (
             opts.capabilities_override
             if opts.capabilities_override is not None
             else _DEFAULT_CAPABILITIES
         )
         self._egress = HttpEgress(opts)
+        self._closed: bool = False
 
     def _endpoint_url(self, model: str, *, stream: bool) -> str:
         action = "streamGenerateContent?alt=sse" if stream else "generateContent"
@@ -173,7 +180,7 @@ class GeminiProvider(LlmProvider):
         return ProviderKind.GEMINI
 
     def auth_mode(self) -> ProviderAuthMode:
-        return self._credential.auth_mode()
+        return self._auth_mode
 
     def capabilities(self) -> frozenset[ProviderCapability]:
         return self._capabilities
@@ -186,6 +193,10 @@ class GeminiProvider(LlmProvider):
         request: LlmRequest | Mapping[str, Any],
         cancel: CancellationToken | None = None,
     ) -> LlmResponse:
+        if cancel is not None and cancel.is_cancelled:
+            raise LlmProviderError.cancelled()
+        if self._closed:
+            raise LlmProviderError.configuration("provider has been closed")
         req = coerce_request(request)
         preflight_check(self, req, False, cancel)
         body = _build_gemini_body(req)
@@ -216,6 +227,10 @@ class GeminiProvider(LlmProvider):
         request: LlmRequest | Mapping[str, Any],
         cancel: CancellationToken | None = None,
     ) -> ChunkStream:
+        if cancel is not None and cancel.is_cancelled:
+            raise LlmProviderError.cancelled()
+        if self._closed:
+            raise LlmProviderError.configuration("provider has been closed")
         req = coerce_request(request)
         preflight_check(self, req, True, cancel)
         body = _build_gemini_body(req)
@@ -245,10 +260,16 @@ class GeminiProvider(LlmProvider):
     ) -> list[ModelInfo]:
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
+        if self._closed:
+            raise LlmProviderError.configuration("provider has been closed")
         return []
 
     async def aclose(self) -> None:
-        await self._egress.aclose()
+        self._closed = True
+        try:
+            self._credential.close()
+        finally:
+            await self._egress.aclose()
 
 
 def _is_minted_gemini_id(id_: str) -> bool:

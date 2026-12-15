@@ -20,6 +20,7 @@ from descoped_llm_client.credential import (
     GcpAdcCredential,
     OauthBearerCredential,
     ProviderCredential,
+    _clone_credential,
 )
 from descoped_llm_client.egress import ChunkStream, HttpEgress, classify_generic_status
 from descoped_llm_client.error import LlmProviderError
@@ -108,7 +109,7 @@ class OpenAiChatProvider(LlmProvider):
             if credential is not None:
                 match credential:
                     case ApiKeyCredential():
-                        api_key_cred = credential
+                        api_key_cred = _clone_credential(credential)
                     case OauthBearerCredential() | GcpAdcCredential():
                         raise LlmProviderError.configuration(
                             f"openai_compatible requires api_key credential, got "
@@ -122,7 +123,7 @@ class OpenAiChatProvider(LlmProvider):
                 raise LlmProviderError.configuration("openrouter requires an api_key credential")
             match credential:
                 case ApiKeyCredential():
-                    api_key_cred = credential
+                    api_key_cred = _clone_credential(credential)
                 case OauthBearerCredential() | GcpAdcCredential():
                     raise LlmProviderError.configuration(
                         f"openrouter requires api_key credential, got "
@@ -149,6 +150,7 @@ class OpenAiChatProvider(LlmProvider):
             else _DEFAULT_CAPABILITIES
         )
         self._egress = HttpEgress(opts)
+        self._closed: bool = False
 
     @classmethod
     def new_compatible(
@@ -257,6 +259,10 @@ class OpenAiChatProvider(LlmProvider):
         request: LlmRequest | Mapping[str, Any],
         cancel: CancellationToken | None = None,
     ) -> LlmResponse:
+        if cancel is not None and cancel.is_cancelled:
+            raise LlmProviderError.cancelled()
+        if self._closed:
+            raise LlmProviderError.configuration("provider has been closed")
         req = coerce_request(request)
         preflight_check(self, req, False, cancel)
         body = _build_chat_body(
@@ -289,6 +295,10 @@ class OpenAiChatProvider(LlmProvider):
         request: LlmRequest | Mapping[str, Any],
         cancel: CancellationToken | None = None,
     ) -> ChunkStream:
+        if cancel is not None and cancel.is_cancelled:
+            raise LlmProviderError.cancelled()
+        if self._closed:
+            raise LlmProviderError.configuration("provider has been closed")
         req = coerce_request(request)
         preflight_check(self, req, True, cancel)
         body = _build_chat_body(
@@ -322,10 +332,17 @@ class OpenAiChatProvider(LlmProvider):
     ) -> list[ModelInfo]:
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
+        if self._closed:
+            raise LlmProviderError.configuration("provider has been closed")
         return []
 
     async def aclose(self) -> None:
-        await self._egress.aclose()
+        self._closed = True
+        try:
+            if self._credential is not None:
+                self._credential.close()
+        finally:
+            await self._egress.aclose()
 
 
 def _classify_openrouter_error(status: int, raw_body: bytes) -> LlmProviderError | None:

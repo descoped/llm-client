@@ -15,6 +15,7 @@ from descoped_llm_client.credential import (
     GcpAdcCredential,
     OauthBearerCredential,
     ProviderCredential,
+    _clone_credential,
 )
 from descoped_llm_client.egress import ChunkStream, HttpEgress, classify_generic_status
 from descoped_llm_client.error import LlmProviderError
@@ -104,9 +105,12 @@ class AnthropicProvider(LlmProvider):
             )
         if credential is None:
             raise LlmProviderError.configuration("anthropic provider requires a credential")
+        cloned: ApiKeyCredential | OauthBearerCredential
         match credential:
-            case ApiKeyCredential() | OauthBearerCredential():
-                self._credential: ApiKeyCredential | OauthBearerCredential = credential
+            case ApiKeyCredential():
+                cloned = _clone_credential(credential)
+            case OauthBearerCredential():
+                cloned = _clone_credential(credential)
             case GcpAdcCredential():
                 raise LlmProviderError.configuration(
                     f"anthropic provider rejects credential auth mode "
@@ -117,13 +121,15 @@ class AnthropicProvider(LlmProvider):
 
         opts = options if options is not None else ClientOptions()
         self._profile = profile
-        self._auth_mode = credential.auth_mode()
+        self._credential: ApiKeyCredential | OauthBearerCredential = cloned
+        self._auth_mode = cloned.auth_mode()
         self._capabilities = (
             opts.capabilities_override
             if opts.capabilities_override is not None
             else _DEFAULT_CAPABILITIES
         )
         self._egress = HttpEgress(opts)
+        self._closed: bool = False
 
     def _endpoint_url(self) -> str:
         base = self._profile.base_url or ANTHROPIC_DEFAULT_BASE_URL
@@ -167,6 +173,10 @@ class AnthropicProvider(LlmProvider):
         request: LlmRequest | Mapping[str, Any],
         cancel: CancellationToken | None = None,
     ) -> LlmResponse:
+        if cancel is not None and cancel.is_cancelled:
+            raise LlmProviderError.cancelled()
+        if self._closed:
+            raise LlmProviderError.configuration("provider has been closed")
         req = coerce_request(request)
         preflight_check(self, req, False, cancel)
         body = _build_anthropic_body(req, stream=False)
@@ -197,6 +207,10 @@ class AnthropicProvider(LlmProvider):
         request: LlmRequest | Mapping[str, Any],
         cancel: CancellationToken | None = None,
     ) -> ChunkStream:
+        if cancel is not None and cancel.is_cancelled:
+            raise LlmProviderError.cancelled()
+        if self._closed:
+            raise LlmProviderError.configuration("provider has been closed")
         req = coerce_request(request)
         preflight_check(self, req, True, cancel)
         body = _build_anthropic_body(req, stream=True)
@@ -227,10 +241,16 @@ class AnthropicProvider(LlmProvider):
     ) -> list[ModelInfo]:
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
+        if self._closed:
+            raise LlmProviderError.configuration("provider has been closed")
         return []
 
     async def aclose(self) -> None:
-        await self._egress.aclose()
+        self._closed = True
+        try:
+            self._credential.close()
+        finally:
+            await self._egress.aclose()
 
 
 def _build_anthropic_body(request: LlmRequest, *, stream: bool) -> dict[str, Any]:

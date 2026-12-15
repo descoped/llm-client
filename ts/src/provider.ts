@@ -182,6 +182,8 @@ export interface LlmProvider {
   dispatch(request: LlmRequest, signal?: AbortSignal): Promise<LlmResponse>;
   dispatchStream(request: LlmRequest, signal?: AbortSignal): Promise<ChunkStream>;
   listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]>;
+  close(): void;
+  [Symbol.dispose](): void;
 }
 
 /**

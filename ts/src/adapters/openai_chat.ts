@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  cloneCredential,
   exposeCredential,
   type ProviderAuthMode,
   type ProviderCredential,
@@ -60,6 +61,7 @@ export class OpenAiChatProvider implements LlmProvider {
   readonly #dialect: ChatDialect;
   readonly #egress: HttpEgress;
   readonly #capabilities: ReadonlySet<ProviderCapability>;
+  #closed = false;
 
   private constructor(
     profile: ProviderProfile,
@@ -94,7 +96,6 @@ export class OpenAiChatProvider implements LlmProvider {
       throw LlmClientError.configuration("profile requires a credential");
     }
     let authMode: ProviderAuthMode = "unspecified";
-    let cred: ProviderCredential | undefined;
     if (credential !== null && credential !== undefined) {
       if (credential.isClosed) {
         throw LlmClientError.configuration("credential has been closed");
@@ -105,15 +106,11 @@ export class OpenAiChatProvider implements LlmProvider {
         );
       }
       authMode = credential.authMode();
-      cred = credential;
     }
-    return new OpenAiChatProvider(
-      profile,
-      cred,
-      authMode,
-      dialect,
-      resolveClientOptions(options),
-    );
+    const resolved = resolveClientOptions(options);
+    const ownedCred =
+      credential !== null && credential !== undefined ? cloneCredential(credential) : undefined;
+    return new OpenAiChatProvider(profile, ownedCred, authMode, dialect, resolved);
   }
 
   static newOpenRouter(
@@ -135,12 +132,14 @@ export class OpenAiChatProvider implements LlmProvider {
         `openrouter requires api_key credential, got ${credential.authMode()}`,
       );
     }
+    const resolved = resolveClientOptions(options);
+    const ownedCred = cloneCredential(credential);
     return new OpenAiChatProvider(
       profile,
-      credential,
-      credential.authMode(),
+      ownedCred,
+      ownedCred.authMode(),
       "openrouter",
-      resolveClientOptions(options),
+      resolved,
     );
   }
 
@@ -169,6 +168,12 @@ export class OpenAiChatProvider implements LlmProvider {
   }
 
   async dispatch(request: LlmRequest, signal?: AbortSignal): Promise<LlmResponse> {
+    if (signal?.aborted) {
+      throw LlmClientError.cancelled();
+    }
+    if (this.#closed) {
+      throw LlmClientError.configuration("provider has been closed");
+    }
     preflightCheck(this, request, false, signal);
     const body = JSON.stringify(
       buildChatBody(request, false, this.#dialect, this.#egress.options),
@@ -198,6 +203,12 @@ export class OpenAiChatProvider implements LlmProvider {
   }
 
   async dispatchStream(request: LlmRequest, signal?: AbortSignal): Promise<ChunkStream> {
+    if (signal?.aborted) {
+      throw LlmClientError.cancelled();
+    }
+    if (this.#closed) {
+      throw LlmClientError.configuration("provider has been closed");
+    }
     preflightCheck(this, request, true, signal);
     const body = JSON.stringify(
       buildChatBody(request, true, this.#dialect, this.#egress.options),
@@ -226,7 +237,19 @@ export class OpenAiChatProvider implements LlmProvider {
     if (signal?.aborted) {
       throw LlmClientError.cancelled();
     }
+    if (this.#closed) {
+      throw LlmClientError.configuration("provider has been closed");
+    }
     return [];
+  }
+
+  close(): void {
+    this.#closed = true;
+    this.#credential?.close();
+  }
+
+  [Symbol.dispose](): void {
+    this.close();
   }
 
   #endpointUrl(): string {
@@ -265,6 +288,9 @@ export class OpenAiChatProvider implements LlmProvider {
   }
 
   #buildHeaders(stream: boolean): Record<string, string> {
+    if (this.#closed) {
+      throw LlmClientError.configuration("provider has been closed");
+    }
     const headers: Record<string, string> = {
       "content-type": "application/json",
     };
