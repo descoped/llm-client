@@ -327,7 +327,9 @@ export class ProviderProfile {
       });
     }
 
-    const serves = params.serves !== undefined && params.serves !== null ? [...params.serves] : [];
+    // Duplicates are dropped, keeping the first occurrence (spec: `serves` is normalized).
+    const serves =
+      params.serves !== undefined && params.serves !== null ? [...new Set(params.serves)] : [];
     const defaultModel =
       params.default_model !== undefined && params.default_model !== null
         ? params.default_model

@@ -124,6 +124,30 @@
       }
     },
     {
+      "id": "vectors/profile/valid-serves-duplicates-normalized",
+      "description": "Duplicate serves entries are removed, keeping the first occurrence and the original order",
+      "input": {
+        "id": "openai-main",
+        "kind": "openai",
+        "credential_ref": "openai-key",
+        "serves": ["gpt-6-luna", "gpt-6.2-sol", "gpt-6-luna"]
+      },
+      "expected": {
+        "ok": true,
+        "normalized": {
+          "id": "openai-main",
+          "kind": "openai",
+          "credential_ref": "openai-key",
+          "base_url": null,
+          "api_version": null,
+          "deployment": null,
+          "serves": ["gpt-6-luna", "gpt-6.2-sol"],
+          "default_model": null,
+          "default_reasoning": null
+        }
+      }
+    },
+    {
       "id": "vectors/profile/err-unknown-field",
       "description": "Unknown parameter key refused fail-closed",
       "input": {
