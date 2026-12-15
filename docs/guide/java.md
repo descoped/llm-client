@@ -1,0 +1,325 @@
+---
+title: Java
+description: Java 25 JPMS idioms and runnable examples for providers, requests, streaming, errors, cancellation and observers.
+order: 21
+section: Languages
+---
+
+# Java
+
+The Java implementation targets Java 25 as the named JPMS module `io.descoped.llm.client`. Core types live in
+`io.descoped.llm.client`, with subpackages for JSON, errors, streaming, routing, schema, cassettes, egress, and observer
+hooks.
+
+## Installation and module setup
+
+`llm-client` is pre-release and not yet published to Maven Central. Clone the repository beside your project and
+install the artifact into your local Maven repository with Java 25 or newer.
+
+```sh
+./mvnw -f ../llm-client/java/pom.xml install -DskipTests
+```
+
+If your project does not ship its own Maven Wrapper, run `../llm-client/java/mvnw` in place of `./mvnw`. Add
+`io.descoped.llm:llm-client` to your `pom.xml`, matching the `<version>` declared in `../llm-client/java/pom.xml`.
+
+```xml
+<dependency>
+    <groupId>io.descoped.llm</groupId>
+    <artifactId>llm-client</artifactId>
+    <!-- Use the <version> from ../llm-client/java/pom.xml -->
+    <version>...</version>
+</dependency>
+```
+
+Require the module in `module-info.java`.
+
+```java
+module com.example.app {
+    requires io.descoped.llm.client;
+}
+```
+
+The library requires `tools.jackson.core:jackson-databind` 3.x at runtime, pulled transitively by Maven, and does not
+expose Jackson types in its public API. Secret bytes rest in private heap `byte[]` buffers by default with no optional
+dependencies or JVM flags. For opt-in off-heap guarded memory via optional `io.descoped.safe:safe-buffers`
+(`requires static io.descoped.safe;`), see [Java optional off-heap storage](secrets.md#java-optional-off-heap-storage).
+
+## Providers and closing
+
+See [Providers](providers.md), [Credentials](credentials.md), and [Secrets](secrets.md) for wire kinds, credential
+compatibility, and secret handling rules.
+
+`LlmProvider` and `ProviderCredential` implement `AutoCloseable`. Static factories on `LlmProviders` (`openai`,
+`gemini`, `geminiVertex`, `anthropic`, `openrouter`, `openaiCompatible`, and `azureOpenai`) accept either `String` or
+`char[]` secrets. Every `char[]` overload wipes the caller array in place with `'\0'` before returning, including on
+error.
+
+```java
+import io.descoped.llm.client.*;
+import java.util.List;
+
+char[] key = System.getenv("OPENAI_API_KEY").toCharArray();
+try (var provider = LlmProviders.openai(key)) {
+    var request = LlmRequest.builder(
+                    "gpt-6-luna",
+                    List.of(Message.user("Reply with PONG.")),
+                    64)
+            .build();
+    var reply = provider.dispatch(request);
+    System.out.println(reply.text());
+}
+```
+
+For explicit profiles and transport settings, build `ProviderProfile` and `ClientOptions.builder()` separately and pass
+them to `LlmProviders.create(...)`. Close the credential right after construction because the provider owns an
+independent copy of the secret bytes.
+
+```java
+import java.time.Duration;
+
+var profile = ProviderProfile.of(
+        ProviderProfileParams.builder("openai-main", ProviderKind.OPENAI)
+                .baseUrl(baseUrl)
+                .build());
+var options = ClientOptions.builder()
+        .connectTimeout(Duration.ofSeconds(10))
+        .unaryDeadline(Duration.ofSeconds(60))
+        .build();
+
+LlmProvider provider;
+try (var cred = ProviderCredential.apiKey(keyChars)) {
+    provider = LlmProviders.create(profile, cred, options);
+}
+try (provider) {
+    System.out.println("provider=" + provider.name()
+            + " auth=" + provider.authMode().wireValue());
+}
+```
+
+## Requests and responses
+
+See [Requests](requests.md), [Responses](responses.md), and [Structured output](structured-output.md) for request
+fields, response projections, and strict JSON rules.
+
+Build immutable `LlmRequest` records with `LlmRequest.builder(model, messages, maxTokens)`. Every `LlmProvider`
+operation provides a 1-arg overload using `CancellationToken.none()` and a 2-arg overload taking an explicit
+`CancellationToken`. `LlmResponse` exposes `text()`, `thinking()`, `toolUses()`, `parseJson()`, and
+`toAssistantMessage()`.
+
+```java
+import io.descoped.llm.client.*;
+import io.descoped.llm.client.json.JsonCodec;
+import java.util.List;
+
+var schema = JsonCodec.parse("""
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ok", "answer"],
+          "properties": {
+            "ok": { "type": "boolean" },
+            "answer": { "type": "integer" }
+          }
+        }
+        """);
+
+var request = LlmRequest.builder(
+                "gpt-6-luna",
+                List.of(
+                        Message.system("Be concise."),
+                        Message.user("Return ok=true and answer=42.")),
+                128)
+        .responseFormat(ResponseFormat.jsonSchema("smoke_answer", schema))
+        .build();
+
+var reply = provider.dispatch(request);
+var parsed = reply.parseJson().asObject().orElseThrow();
+System.out.println("text=" + reply.text());
+System.out.println("answer=" + parsed.getLong("answer").orElseThrow());
+
+Message replayTurn = reply.toAssistantMessage();
+System.out.println("assistantRole=" + replayTurn.role()
+        + " blocks=" + replayTurn.content().size());
+```
+
+Running against a recorded `ReplayProvider` prints the following output.
+
+```text
+text={"ok":true,"answer":42}
+answer=42
+assistantRole=ASSISTANT blocks=1
+```
+
+## Streaming
+
+See [Streaming](streaming.md) for chunk kinds and unary parity rules.
+
+Streaming types live in `io.descoped.llm.client.streaming`. Wrap `dispatchStream` in `try-with-resources` and call
+`stream.collect(chunk -> ...)` to process chunks as they arrive and receive the assembled `LlmResponse`.
+
+```java
+import io.descoped.llm.client.streaming.*;
+
+try (var stream = provider.dispatchStream(request)) {
+    var reply = stream.collect(chunk -> {
+        if (chunk instanceof StreamingChunk.TextDelta(var delta)) {
+            System.out.print(delta);
+        }
+    });
+    System.out.println();
+    System.out.println("assembled=" + reply.text()
+            + " out=" + reply.usage().outputTokens());
+}
+```
+
+Output recorded against the local loopback test server (`tck/server`).
+
+```text
+PONG
+assembled=PONG out=2
+```
+
+When pulling frames manually with `stream.next()`, feed each frame into `StreamAggregator` and finish with
+`finalizeResponse()`. Java uses `finalizeResponse()` so the method does not collide with `Object.finalize()`.
+
+```java
+import java.util.Optional;
+
+var aggregator = new StreamAggregator();
+try (var stream = provider.dispatchStream(request)) {
+    Optional<StreamingChunk> next;
+    while ((next = stream.next()).isPresent()) {
+        aggregator.push(next.get());
+    }
+}
+LlmResponse reply = aggregator.finalizeResponse();
+```
+
+## Errors
+
+See [Errors](errors.md) for the closed error variants and retry classification.
+
+Error types live in `io.descoped.llm.client.error`. Provider operations throw unchecked `LlmProviderException`, which
+wraps the sealed interface `LlmProviderError`. Switch on `e.error()` without a `default` branch so the compiler checks
+every variant.
+
+```java
+import io.descoped.llm.client.error.*;
+
+try {
+    provider.dispatch(request);
+} catch (LlmProviderException e) {
+    String summary = switch (e.error()) {
+        case LlmProviderError.Cancelled _ -> "cancelled";
+        case LlmProviderError.Configuration(var msg) -> "configuration: " + msg;
+        case LlmProviderError.CapabilityUnsupported(var cap) -> "unsupported: " + cap;
+        case LlmProviderError.ContextExceeded(var model, _, _) -> "context exceeded: " + model;
+        case LlmProviderError.Filtered(var reason) -> "filtered: " + reason;
+        case LlmProviderError.RateLimited(var after) -> "rate limited: " + after;
+        case LlmProviderError.Transient(var status, var detail) ->
+                "transient " + status + ": " + detail;
+        case LlmProviderError.UpstreamTimeout(var phase) -> "timeout: " + phase;
+        case LlmProviderError.Status(var status, var msg) -> "status " + status + ": " + msg;
+        case LlmProviderError.Parse(var detail) -> "parse: " + detail;
+        case LlmProviderError.Http(var detail) -> "http: " + detail;
+        case LlmProviderError.Internal(var detail) -> "internal: " + detail;
+    };
+    System.out.println(summary);
+}
+```
+
+## Cancellation
+
+See [Cancellation](cancellation.md) for cancellation semantics across connect, stream, and retry sleep phases.
+
+Create a cooperative handle with `CancellationToken.create()` and pass it to the 2-arg `dispatch`, `dispatchStream`, or
+`listModels` overload. The 1-arg overloads pass `CancellationToken.none()`.
+
+`CancellationToken.isCancelled()` also checks `Thread.currentThread().isInterrupted()`. Interrupting a thread inside
+HTTP I/O, stream reads, or retry sleep restores the interrupt flag and throws `LlmProviderException` carrying
+`LlmProviderError.Cancelled`.
+
+```java
+var cancel = CancellationToken.create();
+cancel.cancel();
+try {
+    provider.dispatch(request, cancel);
+} catch (LlmProviderException e) {
+    System.out.println("token cancel -> " + e.error().kind());
+}
+
+Thread.currentThread().interrupt();
+try {
+    provider.dispatch(request);
+} catch (LlmProviderException e) {
+    boolean interrupted = Thread.interrupted();
+    System.out.println("thread interrupt -> " + e.error().kind()
+            + " flag=" + interrupted);
+}
+```
+
+Running both paths prints the following output.
+
+```text
+token cancel -> cancelled
+thread interrupt -> cancelled flag=true
+```
+
+## Observer and cassettes
+
+See [Observer](observer.md) and [Cassettes](cassettes.md) for event schemas, fault containment, and JCS request digests.
+
+Implement `LlmObserver` (`io.descoped.llm.client.observer`), where both `onAttemptEnd` and `onCallEnd` default to
+no-ops, and attach it with `ClientOptions.builder().observer(...)`. Both `AttemptEndEvent` and `CallEndEvent` provide
+`toJson()` for canonical snake_case serialization through `JsonCodec.stringify(...)`.
+
+Wrap a live provider with `RecordingProvider` (`io.descoped.llm.client.cassette`), export recorded unary calls via
+`toCassette(scenario)`, and replay offline with `ReplayProvider.fromCassette(kind, cassette)`.
+
+```java
+import io.descoped.llm.client.*;
+import io.descoped.llm.client.cassette.*;
+import io.descoped.llm.client.json.JsonCodec;
+import io.descoped.llm.client.observer.*;
+
+LlmObserver observer = new LlmObserver() {
+    @Override
+    public void onAttemptEnd(AttemptEndEvent event) {
+        System.out.println("attempt=" + JsonCodec.stringify(event.toJson()));
+    }
+
+    @Override
+    public void onCallEnd(CallEndEvent event) {
+        System.out.println("call=" + JsonCodec.stringify(event.toJson()));
+    }
+};
+
+var options = ClientOptions.builder().observer(observer).build();
+LlmCassette cassette;
+try (var live = LlmProviders.openai(apiKey, baseUrl, options);
+     var recorder = new RecordingProvider(live)) {
+    recorder.dispatch(request);
+    cassette = recorder.toCassette("java-guide-demo");
+}
+
+String serialized = JsonCodec.stringifyPretty(cassette.toJson());
+LlmCassette loaded = LlmCassette.fromJson(JsonCodec.parse(serialized));
+try (var replayer = ReplayProvider.fromCassette(ProviderKind.OPENAI, loaded)) {
+    System.out.println("replayed=" + replayer.dispatch(request).text());
+}
+```
+
+Output recorded against the local loopback test server (`tck/server`).
+
+```text
+attempt={"call_id":1,"operation":"dispatch","attempt":1,"http_status":200,"duration_ms":1,"safe_headers":{}}
+call={"call_id":1,"operation":"dispatch","provider":"openai","provider_kind":"openai","model":"gpt-6-luna","outcome":"ok","duration_ms":2,"attempts":1}
+replayed=PONG
+```
+
+## Next
+
+- [Names across languages](names.md) maps every Java type, package, and method across all five implementations.
+- [Getting started](getting-started.md) lists source installation commands for every language.
+- [Secrets](secrets.md#java-optional-off-heap-storage) covers opt-in `SecretStorage.SAFE_BUFFERS` setup on JDK 25+.

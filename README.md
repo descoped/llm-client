@@ -127,10 +127,12 @@ that write code against the library. The index lists every page.
 
 | Where | What |
 |---|---|
+| [llmc.descoped.io](https://llmc.descoped.io) | The published documentation site |
 | [`docs/README.md`](docs/README.md) | The index of all pages |
 | [`docs/how-it-works.md`](docs/how-it-works.md) | The topology: the parts a call passes through, and how the repository is built and tested |
-| [`docs/guide/`](docs/README.md#using-llm-client) | Using llm-client: providers, requests, responses, streaming, errors, and one page per language |
-| [`docs/developer/`](docs/README.md#working-on-llm-client) | Working on llm-client: architecture, the specification, the test suite, releases |
+| [`docs/design.md`](docs/design.md) | Design principles and the wire boundary llm-client owns |
+| [`docs/guide/`](docs/README.md#using-llm-client) | Using llm-client: providers, credentials, requests, responses, tool use, reasoning, structured output, streaming, models and routing, errors, retries, cancellation, secrets, cassettes, observer, cross-language names, and one page per language |
+| [`docs/developer/`](docs/README.md#working-on-llm-client) | Working on llm-client: architecture, specification, conformance suite, wire adapters, changing behaviour, CI and releases |
 | [`docs/glossary.md`](docs/glossary.md) | Each term, defined once |
 | [`spec/v0.1.md`](spec/v0.1.md) | The normative specification, with JSON schemas in [`spec/schemas/`](spec/schemas) |
 | [`tck/README.md`](tck/README.md) | The shared test suite: vectors, wire scenarios and the loopback server |

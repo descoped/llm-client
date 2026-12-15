@@ -7,7 +7,7 @@ as pages. It is a static site made with [krantho](https://krantho.com) and Next.
 cd site
 pnpm install
 pnpm dev       # http://localhost:3000, read again when a file changes
-pnpm build     # the whole site, as static files in out/
+pnpm build     # the whole site as static files in out/, plus the Pagefind search index
 pnpm check-links   # every link of out/ leads to a page, a heading or a file of the repository that exists
 ```
 
@@ -56,5 +56,5 @@ group) and `section` (the sidebar's subgroup it is indented under). The `# Title
 
 The tokens of colour, type and space are in `app/globals.css`, once for light and once for dark. The theme follows
 the system until the reader picks light or dark with the button in the header; the choice is kept in the browser
-and set before the page is painted. The mark in the header and the tab icon (`app/icon.svg`) is a rounded square with an arrow going in and one going out, drawn as shapes in
-`components/brand.tsx`.
+and set before the page is painted. The mark in the header and the tab icon (`app/icon.svg`) is Descoped's `|>o|` mark,
+drawn as shapes in `components/brand.tsx`.

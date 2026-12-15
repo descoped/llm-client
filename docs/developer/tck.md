@@ -1,0 +1,103 @@
+---
+title: Conformance suite
+description: Layer 1 vectors, Layer 2 wire scenarios, the loopback server and the parity gate that hold all five languages alike.
+order: 3
+---
+
+# Conformance suite
+
+The shared [TCK](../glossary.md#tck) under `tck/` turns the [specification](specification.md) into executable checks.
+Rust, TypeScript, Python, Java, and Go each run the same fixtures and must pass every case listed in
+`tck/manifest.json`.
+
+![Architecture of the shared conformance suite](images/tck-architecture.svg)
+
+## Layer 1 pure JSON vectors
+
+Files under `tck/vectors/` hold deterministic test cases that each language executes in process with no network I/O.
+
+| File | What it verifies |
+| --- | --- |
+| `cassette-digest.json` | RFC 8785 (JCS) canonical JSON serialization, UTF-16 key sorting, and SHA-256 request digests. |
+| `catalog-reconciliation.json` | `reconcile_catalog` diffing against live model lists, code-point sorting, deduplication, and alias exclusion. |
+| `credential-redaction.json` | `<redacted:kind>` formatting, `auth_mode`, header-injection refusal, incompatible or absent credentials, and OpenRouter header checks. |
+| `message-helpers.json` | `tool_result`, `tool_error`, and `tool_results` user-message builders, including refusal of empty tool-result lists. |
+| `model-routing.json` | `resolve_model_route` canonical and alias matching, explicit `serves` precedence, and fail-closed ambiguity errors. |
+| `profile-validation.json` | `ProviderProfile` normalization, loopback `http://` rules, Azure field pairing, and `ProfileError` rejections. |
+| `response-helpers.json` | `text`, `thinking`, `tool_uses`, verbatim `to_assistant_message` signature preservation, and strict `parse_json`. |
+| `retry-policy.json` | Exponential backoff delays and `Retry-After` parsing for integer seconds, RFC 9110 HTTP-dates, caps, and invalid values. |
+| `safe-headers.json` | `capture_safe_headers` allowlist matching, secret omission, duplicate value joining, and `<non-ascii>` rendering. |
+| `schema-dialect.json` | `validate_dialect`, OpenAI `is_strict_conformant`, and `coerce_via_tool_use` / `extract_coerced_response` round-trips. |
+| `sse-parser.json` | LF and CRLF framing, split chunks, multi-line `data:`, comments, BOM handling, EOF flush, and `>1 MiB` line refusal. |
+| `stream-aggregator.json` | `StreamAggregator` state machine, split deltas, signed thinking, tool-use promotion, and `AggregatorError` variants. |
+
+## Layer 2 wire scenarios and loopback server
+
+Files under `tck/wire/` script real HTTP and SSE exchanges against a standalone Rust loopback server in `tck/server/`.
+
+| File | What it verifies |
+| --- | --- |
+| `anthropic.json` | Messages API unary and SSE calls, API-key and OAuth-bearer auth, three-bucket usage, adaptive reasoning, signed thinking, and mid-stream errors. |
+| `gemini.json` | `generateContent` unary and `?alt=sse` streaming, `thoughtSignature` echo, tool-name recovery, safety filtering, and encoded path segments. |
+| `list-models.json` | `list_models` across all five adapters, pagination, Vertex refusal, `429` retry, `302` refusal, and pagination cycle or page-cap errors. |
+| `openai-chat.json` | Chat Completions over loopback and Azure deployment URLs, streaming usage, tool-name deduplication, refusal parity, and body size caps. |
+| `openai-responses.json` | Responses API unary and SSE calls, `429` retry and exhaustion, timeouts, keep-alives, cancellation, `302` refusal, observer events, and stream abandonment. |
+| `openrouter.json` | Attribution headers, provider preferences, `upstream_route` cost and receipt projection, `402` configuration errors, and `502` transient errors. |
+| `preflight.json` | Zero-network (`exchanges: []`) preflight refusals for cancellation, empty models, `min_output_tokens`, duplicate tools, schema dialect, `top_k`, and capabilities. |
+
+Each language runner starts `llm-client-tck-server --wire-dir tck/wire --port 0`, reads `TCK_SERVER_URL` from stdout,
+and runs every scenario through an isolated HTTP session.
+
+1. The runner calls `POST /__tck/session` with `{"scenario_id": "..."}` and receives a `session_id` and a `base_url`
+   pointing to `/s/<session_id>`.
+2. The client under test sends real requests to `/s/<session_id>/...`. The server checks method, path, query
+   parameters, `required_headers`, `forbidden_headers`, `body_contains` JSON subsets, and `body_absent_keys` paths. It
+   then replies with scripted statuses, header delays, bodies, or timed chunked SSE frames.
+3. The runner calls `POST /__tck/session/<session_id>/verify` to assert that the completed exchange count matches the
+   scenario and that the server recorded zero request mismatches.
+4. The runner checks client-side assertions on the typed response, model list, error variant, minimum chunk count, and
+   observer `attempts` and `call_end` events.
+
+## Manifest and parity gate
+
+`tck/manifest.json` is the authoritative index of every required Layer 1 and Layer 2 case ID. When a language runner
+finishes, it writes `tck-report-<lang>.json` at the repository root in the `TckReport` format defined in
+`spec/schemas/tck-manifest.schema.json`.
+
+`tck/verify_parity.py` validates `spec/schemas/*.schema.json`, checks that every file under `tck/vectors/` and
+`tck/wire/` is registered with matching IDs, and recomputes all JCS cassette digests. Passing `--require-jsonschema`
+also validates `tck/manifest.json` and every `tck/wire/*.json` file against the Draft 2020-12 schemas. When invoked
+with `--reports`, any failed, skipped, missing, or unknown case ID exits non-zero.
+
+## Running the suite
+
+Use `just` recipes at the repository root to validate fixtures, test the loopback server, or run full language gates.
+
+```sh
+just check            # validate fixtures, test tck/server, run all five languages and parity gate
+just tck-validate     # run tck/verify_parity.py on schemas, manifest, vectors, and wire files
+just tck-server-test  # run unit tests for llm-client-tck-server
+just tck-rust         # lint, test, and verify parity for Rust (also tck-ts, tck-python, tck-java, tck-go)
+```
+
+During local iteration, run a single language conformance entry point directly.
+
+```sh
+cargo test --manifest-path rust/Cargo.toml --test tck tck_conformance_100_percent
+pnpm --dir ts exec vitest run tests/tck.test.ts -t "passes 100% of tck/manifest.json"
+uv --directory python run pytest tests/test_tck.py -k test_tck_conformance_100_percent
+./java/mvnw -B -f java/pom.xml -Dtest=TckConformanceTest#tckConformance100Percent test
+go -C go test -race -count=1 -run TestTCKConformance100Percent ./...
+```
+
+## Adding a vector or wire scenario
+
+Follow the cross-language workflow in [Changing behaviour](changing-behaviour.md) whenever adding or editing fixtures.
+
+1. Add the case to the matching suite in `tck/vectors/*.json` or `tck/wire/*.json` using a unique case ID.
+2. Register the case ID in the same suite entry in `tck/manifest.json`.
+3. Run `python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --require-jsonschema` to check manifest
+   alignment and Draft 2020-12 schema conformance.
+4. Implement the behaviour and runner support in Rust first, then TypeScript, Python, Java, and Go. Run `just check` to
+   confirm full parity before opening a pull request. See [CI and releases](ci-and-releases.md) for how CI runs these
+   checks.

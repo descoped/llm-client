@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation'
 import { getCMSContent, resolveSeoContent, SeoJsonLd } from '@krantho/ui-react/server'
 import { collections } from '../krantho.collections'
 import { CodeCopy } from '../components/code-copy'
+import { ObserverFigure, ParityFigure, StreamingFigure, TopologyFigure } from '../components/figures'
 import { SectionHash } from '../components/section-hash'
 import { highlightCode } from '../lib/html'
 import { site } from '../lib/krantho'
@@ -15,12 +16,26 @@ export async function generateMetadata(): Promise<Metadata> {
 
 const idOf = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]+/g, '-')
 
-/** A section's HTML cut in two: its text, and its code blocks (as `highlightCode` makes them) */
-function codeOf(html: string): { text: string; code: string } {
+/**
+ * A section's HTML cut in two: its prose text, and its side blocks (code blocks, or a table when the section has
+ * neither a figure nor code blocks).
+ */
+function sideOf(html: string, hasFigure: boolean): { text: string; side: string } {
   const blocks = html.match(/<div class="code-block[^"]*">[\s\S]*?<\/pre><\/div>/g) ?? []
-  let text = html
-  for (const block of blocks) text = text.replace(block, '')
-  return { text, code: blocks.join('') }
+  if (blocks.length > 0) {
+    let text = html
+    for (const block of blocks) text = text.replace(block, '')
+    return { text, side: blocks.join('') }
+  }
+  if (!hasFigure) {
+    const tables = html.match(/<table>[\s\S]*?<\/table>/g) ?? []
+    if (tables.length > 0) {
+      let text = html
+      for (const table of tables) text = text.replace(table, '')
+      return { text, side: tables.join('') }
+    }
+  }
+  return { text: html, side: '' }
 }
 
 /** A section's HTML cut at its `###` headings: the text before the first, and a column for each */
@@ -34,10 +49,15 @@ function columnsOf(html: string): { intro: string; columns: { title: string; htm
   return { intro, columns }
 }
 
-/** The figure a section shows beside its text, by the section's name; none yet */
-const figureOf: Record<string, () => React.ReactElement> = {}
+/** The living figure a section shows beside its text, by the section's name */
+const figureOf: Record<string, () => React.ReactElement> = {
+  'How a call travels from your code to the vendor': () => <TopologyFigure />,
+  'Streaming ends in the same response as a plain call': () => <StreamingFigure />,
+  'Watch every attempt with one hook': () => <ObserverFigure />,
+  'One specification and one test suite for five implementations': () => <ParityFigure />,
+}
 
-/** Sections shown side by side in one row, half and half: the first names the second; none yet */
+/** Sections shown side by side in one row, half and half: the first names the second; none */
 const pairOf: Record<string, string> = {}
 
 /** A section's heading and its text */
@@ -56,7 +76,7 @@ function Part({ name, html, children }: { name: string; html: string; children?:
  * (`collections.landing.sections`), in that order, each a row of one of three kinds (globals.css, "The landing
  * page"):
  *
- * - 40/60: a section's heading and text, beside its figure or its code;
+ * - 40/60: a section's heading and text, beside its figure, table or code;
  * - 50/50: two sections of a pair, side by side;
  * - thirds: a section whose `###` headings are columns, under its heading and text.
  *
@@ -103,13 +123,14 @@ export default async function Home(): Promise<React.ReactElement> {
         </section>
       )
     }
-    const { text, code } = codeOf(html)
     const figure = figureOf[name]
+    const { text, side } = sideOf(html, Boolean(figure))
     return (
       <section key={name} className="row row-wide">
         <Part name={name} html={text} />
         <div className="row-side">
-          {figure ? figure() : <div className="prose" dangerouslySetInnerHTML={{ __html: code }} />}
+          {figure && figure()}
+          {side.trim() && <div className="prose" dangerouslySetInnerHTML={{ __html: side }} />}
         </div>
       </section>
     )

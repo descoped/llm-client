@@ -49,6 +49,7 @@ const languages: Record<string, string> = {
   python: 'Python',
   ts: 'TypeScript',
   go: 'Go',
+  json: 'JSON',
 }
 
 // Shiki's name of a language, where it differs
@@ -85,7 +86,7 @@ async function highlight(lang: string, escaped: string, title?: string): Promise
   // An answer can be long: the page shows it in an area of its own height that scrolls. An answer and a block of text
   // (a message, a log) wrap their long lines; code keeps its lines and scrolls sideways.
   const kind = lang === 'http' ? ' code-answer code-wrap' : label ? '' : ' code-wrap'
-  return `<div class="code-block${kind}"><div class="code-head"><span class="code-lang">${title ? escape(decode(title)) : (label ?? 'Text')}</span></div>${pre}</div>`
+  return `<div class="code-block${kind}"><div class="code-head" data-pagefind-ignore><span class="code-lang">${title ? escape(decode(title)) : (label ?? 'Text')}</span></div>${pre}</div>`
 }
 
 /** Replaces each match of a pattern by what an async function makes of it */
@@ -157,12 +158,12 @@ export async function prepareHtml(
     const text = decode(stripTags(inner))
     const id = slugger.slug(text)
     if (level === '2' || level === '3') toc.push({ id, text, level: Number(level) as 2 | 3 })
-    return `<h${level} id="${id}"><a class="anchor" href="#${id}" aria-hidden="true" tabindex="-1">#</a>${inner}</h${level}>`
+    return `<h${level} id="${id}"><a class="anchor" href="#${id}" aria-hidden="true" tabindex="-1" data-pagefind-ignore>#</a>${inner}</h${level}>`
   })
   let hasFigures = false
   html = html.replace(/<pre><code class="language-mermaid">([\s\S]*?)<\/code><\/pre>/g, (_, code: string) => {
     hasFigures = true
-    return `<pre class="mermaid">${code}</pre>`
+    return `<pre class="mermaid" data-pagefind-ignore>${code}</pre>`
   })
   html = html.replace(/href="([^"]*)"/g, (whole, href: string) =>
     /^([a-z][a-z0-9+.-]*:|\/|#)/i.test(href) ? whole : `href="${REPOSITORY}${posix.normalize(posix.join(folder, href))}"`,

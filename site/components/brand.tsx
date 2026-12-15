@@ -1,20 +1,18 @@
-// The logo and the GitHub link of the site's header. The mark is drawn as shapes so it does not depend on a font:
-// a rounded square with an arrow going in and an arrow going out, the boundary the library owns. The square follows
-// the text colour, the arrows the accent colour, so both follow the light and dark theme.
+// The logo and the GitHub link of the site's header, drawn in the text colour so they follow the light and dark
+// theme. The mark is Descoped's, |>o|, drawn as shapes so it does not depend on a font; the name of the product
+// follows it.
 
-/** The mark: one boundary, a request in and a response out */
+/** Descoped's mark, |>o|, in the text colour */
 export function Mark({ className }: { className?: string }): React.ReactElement {
   return (
-    <svg className={className} viewBox="0 0 64 64" aria-hidden="true">
-      <rect x="14" y="6" width="36" height="52" rx="9" fill="none" stroke="currentColor" strokeWidth="5" />
+    <svg className={className} viewBox="120 282 877 483" fill="currentColor" aria-hidden="true">
+      <rect x="140" y="302" width="37" height="443" />
+      <path d="M302 394L530 484V520L302 610V571L486 502L302 433Z" />
       <path
-        d="M2 24h26M20 16l8 8-8 8M36 42h26M54 34l8 8-8 8"
-        fill="none"
-        stroke="var(--color-accent)"
-        strokeWidth="5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
+        fillRule="evenodd"
+        d="M579 520a104 127 0 1 0 208 0a104 127 0 1 0-208 0ZM622 520a61 93 0 1 0 122 0a61 93 0 1 0-122 0Z"
       />
+      <rect x="940" y="302" width="37" height="443" />
     </svg>
   )
 }
@@ -24,7 +22,7 @@ export function Logo(): React.ReactElement {
   return (
     <span className="logo">
       <Mark className="logo-mark" />
-      <span className="logo-name">llm-client</span>
+      <span className="logo-name">LLM Clients</span>
     </span>
   )
 }

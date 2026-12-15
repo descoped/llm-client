@@ -1,9 +1,141 @@
 ---
 title: Glossary
-description: The terms llm-client uses, each defined once.
-order: 2
+description: The terms llm-client uses, each defined once in plain language.
+order: 3
 ---
 
 # Glossary
 
-Not finished: this page is being written.
+Each term used across the llm-client documentation is defined once here, in alphabetical order.
+
+## Adapter
+
+The vendor translation layer that turns an `LlmRequest` into a vendor's HTTP payload and maps replies back into typed
+values. Each `ProviderKind` binds to one adapter through `create_provider` or a direct vendor factory. See
+[Wire adapters](developer/wire-adapters.md).
+
+## Aggregator
+
+The deterministic `StreamAggregator` state machine that folds `StreamingChunk` items into a single `LlmResponse`. It
+validates tool-call framing, normalizes the finish reason, and matches the output of unary `dispatch`. See
+[Streaming](guide/streaming.md).
+
+## Auth mode
+
+The secret-free `ProviderAuthMode` value reporting how a provider authenticates (`api_key`, `oauth_bearer`, `gcp_adc`,
+or `unspecified`). It is safe for health checks, logs, and status output because it carries no secret material. See
+[Credentials](guide/credentials.md).
+
+## Capability
+
+A closed `ProviderCapability` value (`basic_completion`, `streaming`, `tool_use`, `structured_outputs`,
+`multi_turn_reasoning`, or `prompt_caching`) advertised by a provider or model. Preflight rejects requests that need an
+unadvertised capability with `capability_unsupported` before any network call. See [Providers](guide/providers.md).
+
+## Cassette
+
+A portable JSON file (`LlmCassette`) that maps each `request_digest` to a recorded unary `LlmResponse`.
+`RecordingProvider` writes successful `dispatch` exchanges to a cassette, and `ReplayProvider` replays them offline in
+any of the five languages. See [Cassettes](guide/cassettes.md).
+
+## Catalog
+
+A caller-supplied list of `ModelSpec` entries defining canonical model IDs, aliases, provider keys, limits, and
+capabilities. `resolve_model_route` matches requests against the catalog, and `reconcile_catalog` compares it with live
+`list_models` results. See [Models and routing](guide/models-and-routing.md).
+
+## Credential
+
+A closed `ProviderCredential` holding authentication material (`api_key`, `oauth_bearer`, or `gcp_adc`) separately from
+`ProviderProfile`. It always formats as `<redacted:kind>`, never serializes raw secrets, and copies bytes into each
+provider so the provider wipes them on close. See [Credentials](guide/credentials.md).
+
+## Dialect
+
+The cross-provider JSON Schema subset checked by `validate_dialect` before sending a `json_schema` response format. It
+requires `additionalProperties: false` on every object, rejects external or cyclic `$ref` links, and caps optional
+properties and `anyOf` branches. See [Structured output](guide/structured-output.md).
+
+## Egress
+
+The shared HTTP transport layer (`HttpEgress`) beneath every adapter. It enforces timeouts, retries only HTTP `429`,
+refuses `3xx` redirects, bounds response bodies and SSE lines, and honours cooperative cancellation. See
+[Architecture](developer/architecture.md).
+
+## Finish reason
+
+The closed `FinishReason` value on `LlmResponse` stating why generation stopped (`end_turn`, `max_tokens`,
+`stop_sequence`, `tool_use`, or `filtered` with a `SafetyCategory`). Both unary and streaming paths normalize `end_turn`
+to `tool_use` when the response contains tool calls. See [Responses](guide/responses.md).
+
+## Loopback exemption
+
+The rule allowing plain `http://` base URLs only when the host as written is `localhost` (case-insensitive),
+`127.0.0.1`, or `[::1]`. An `openai_compatible` profile on a loopback host with no Azure fields may also omit a
+credential. See [Providers](guide/providers.md).
+
+## North Star
+
+The Rust implementation (`rust/`), built first after any change to the specification and conformance fixtures.
+TypeScript, Python, Java, and Go follow it and match its behaviour through the shared conformance suite. See
+[Architecture](developer/architecture.md).
+
+## Observer
+
+An optional synchronous `LlmObserver` hook set on `ClientOptions` to receive `AttemptEndEvent` per HTTP attempt and
+`CallEndEvent` once per call. Events carry only closed, secret-free metadata, and observer failures are contained
+without affecting the call. See [Observer](guide/observer.md).
+
+## Parity
+
+The requirement that Rust, TypeScript, Python, Java, and Go pass every scenario in `tck/manifest.json` with zero
+failures and zero skips. `tck/verify_parity.py` checks each language's report file against the manifest in CI. See
+[TCK](developer/tck.md).
+
+## Preflight
+
+The local validation pass (`preflight_check`) that runs before any HTTP request leaves the client. It checks
+cancellation, `model`, `max_tokens`, unique non-empty tool names, advertised capabilities, JSON Schema dialect rules,
+and `sampling.top_k`. See [Requests](guide/requests.md).
+
+## Profile
+
+A validated, immutable, secret-free `ProviderProfile` describing one configured endpoint (`id`, `kind`, optional
+`base_url`, Azure fields, `serves`, and defaults). Construction refuses unknown fields and invalid or non-loopback
+`http://` URLs with `ProfileError`. See [Providers](guide/providers.md).
+
+## Provider kind
+
+The closed `ProviderKind` enum (`openai`, `openai_compatible`, `gemini`, `anthropic`, or `openrouter`) selecting a
+profile's wire protocol adapter. Multiple profiles may share the same provider kind with distinct endpoints or
+credentials. See [Providers](guide/providers.md).
+
+## Reasoning signature
+
+An opaque vendor token carried on `thinking`, `tool_use`, or `redacted_thinking` blocks (`signature`, `encrypted`, or
+`data`). llm-client preserves these tokens verbatim across multi-turn conversations via `to_assistant_message` without
+decoding or altering them. See [Reasoning](guide/reasoning.md).
+
+## Request digest
+
+The lowercase hex SHA-256 hash of an `LlmRequest` serialized as RFC 8785 (JCS) canonical JSON. Identical key sorting
+and number formatting make `request_digest` match cassettes across all five languages. See
+[Cassettes](guide/cassettes.md).
+
+## Safe header
+
+A response header on the diagnostic allowlist (`retry-after`, `request-id`, `anthropic-request-id`, `x-request-id`, and
+prefixes `x-ratelimit` and `anthropic-ratelimit`). `capture_safe_headers` omits all other headers and renders
+non-printable or non-ASCII values as `"<non-ascii>"`. See [Secrets](guide/secrets.md).
+
+## TCK
+
+The shared Technology Compatibility Kit under `tck/` that verifies every implementation against the specification. It
+combines pure JSON vectors (`tck/vectors/`), loopback HTTP and SSE scenarios (`tck/wire/` against `tck/server/`), and
+`tck/verify_parity.py`. See [TCK](developer/tck.md).
+
+## Tool coercion
+
+An explicit opt-in fallback (`coerce_via_tool_use` and `extract_coerced_response`) that obtains structured JSON by
+forcing one tool call (`ToolChoice.tool`). It deliberately bypasses `validate_dialect` and is never invoked
+automatically. See [Structured output](guide/structured-output.md).

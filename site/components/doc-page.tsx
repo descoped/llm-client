@@ -38,18 +38,21 @@ export async function DocPage({
   const at = links.findIndex((link) => link.collection === collection && link.slug === slug)
   const previous = at > 0 ? links[at - 1] : undefined
   const next = at >= 0 ? links[at + 1] : undefined
+  const group = links[at]?.group
   const folder = collection === 'docs' ? 'docs' : `docs/${collection}`
   const { html, toc, hasFigures } = await prepareHtml((await getCMSContent(collection, slug)).html, folder)
   return (
     <div className="doc-layout">
-      <article className="doc">
+      {/* The search index (Pagefind, after the build) reads the article alone, and files it under its sidebar group;
+          the landing page has no such article and is not indexed */}
+      <article className="doc" data-pagefind-body {...(group ? { 'data-pagefind-filter': `group:${group}` } : {})}>
         <SeoJsonLd collection={collection} slug={slug} />
         <div className="cms-markdown prose" dangerouslySetInnerHTML={{ __html: html }} />
         {hasFigures && <Mermaid />}
         <CodeCopy />
         <FigureZoom />
         <SectionHash selector=".doc .prose :is(h2, h3)[id]" />
-        <nav className="pager" aria-label="Pages">
+        <nav className="pager" aria-label="Pages" data-pagefind-ignore>
           {previous && (
             <Link href={previous.href} rel="prev">
               ← {previous.title}
