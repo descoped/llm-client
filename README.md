@@ -72,11 +72,11 @@ by one normative specification ([spec/v0.1.md](spec/v0.1.md)) and one shared exe
 
 ```sh
 just check       # validates JSON schemas, TCK vectors/wire scenarios, tck/server tests, and all 5 languages at 100% parity
-just tck-rust    # runs fmt, clippy, 135-case TCK suite, and parity verification for rust/
-just tck-ts      # runs typecheck, build, 135-case TCK suite, and parity verification for ts/
-just tck-python  # runs ruff, ty, 135-case TCK suite, and parity verification for python/
-just tck-java    # runs Maven build, javadoc check, 135-case TCK suite, and parity verification for java/
-just tck-go      # runs gofmt, vet, race tests, 135-case TCK suite, and parity verification for go/
+just tck-rust    # runs fmt, clippy, TCK suite, and parity verification for rust/
+just tck-ts      # runs typecheck, build, TCK suite, and parity verification for ts/
+just tck-python  # runs ruff, ty, TCK suite, and parity verification for python/
+just tck-java    # runs Maven build, javadoc check, TCK suite, and parity verification for java/
+just tck-go      # runs gofmt, vet, race tests, TCK suite, and parity verification for go/
 ```
 
 Note for Java 25+ callers: default secret storage (`SecretStorage.HEAP`) requires no optional dependencies or JVM

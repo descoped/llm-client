@@ -272,7 +272,7 @@ try (provider) {
 
 ## Build & Verify
 
-Run compilation (with `-Xlint:all -Werror`), Javadoc validation (`-Xdoclint:all`), unit/security/quickstart tests, the loopback smoke self-test, both default heap (`--illegal-native-access=deny`) and opt-in `-Psafe-buffers` profiles, and the full 135-case TCK conformance suite:
+Run compilation (with `-Xlint:all -Werror`), Javadoc validation (`-Xdoclint:all`), unit/security/quickstart tests, the loopback smoke self-test, both default heap (`--illegal-native-access=deny`) and opt-in `-Psafe-buffers` profiles, and the full TCK conformance suite:
 
 ```bash
 just tck-java
