@@ -308,13 +308,20 @@ struct ObservedStream {
 }
 
 fn is_output(chunk: &StreamingChunk) -> bool {
-    matches!(
-        chunk,
+    match chunk {
         StreamingChunk::TextDelta { .. }
-            | StreamingChunk::ThinkingDelta { .. }
-            | StreamingChunk::ToolUseStart { .. }
-            | StreamingChunk::RedactedThinking { .. }
-    )
+        | StreamingChunk::ThinkingDelta { .. }
+        | StreamingChunk::ToolUseStart { .. }
+        | StreamingChunk::RedactedThinking { .. } => true,
+        StreamingChunk::ThinkingSignature { .. }
+        | StreamingChunk::ThinkingEncrypted { .. }
+        | StreamingChunk::ToolUseDelta { .. }
+        | StreamingChunk::ToolUseSignature { .. }
+        | StreamingChunk::ToolUseStop
+        | StreamingChunk::MessageDelta { .. }
+        | StreamingChunk::ModelId { .. }
+        | StreamingChunk::UpstreamRoute { .. } => false,
+    }
 }
 
 impl Stream for ObservedStream {

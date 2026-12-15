@@ -4,6 +4,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { ProviderAuthMode } from "./credential.js";
 import { LlmClientError } from "./error.js";
+import { assertNever } from "./exhaustive.js";
 import type { ProviderKind } from "./profile.js";
 import type { ChunkStream, LlmProvider } from "./provider.js";
 import type {
@@ -116,8 +117,17 @@ function isOutput(chunk: StreamingChunk): boolean {
     case "tool_use_start":
     case "redacted_thinking":
       return true;
-    default:
+    case "thinking_signature":
+    case "thinking_encrypted":
+    case "tool_use_delta":
+    case "tool_use_signature":
+    case "tool_use_stop":
+    case "message_delta":
+    case "model_id":
+    case "upstream_route":
       return false;
+    default:
+      return assertNever(chunk, "unhandled StreamingChunk kind");
   }
 }
 

@@ -255,6 +255,12 @@ class HttpEgress:
     """Shared async HTTP transport with configured timeouts, 429 retry, and SSE streaming."""
 
     def __init__(self, options: ClientOptions) -> None:
+        if options.observer is not None:
+            # Only `create_provider` attaches an observer (spec §6.5); a concrete adapter built
+            # directly would silently drop it.
+            raise LlmProviderError.configuration(
+                "ClientOptions.observer is honoured by create_provider only"
+            )
         self._options = options
         timeout = httpx.Timeout(
             connect=options.connect_timeout,

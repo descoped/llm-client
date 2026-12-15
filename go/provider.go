@@ -64,6 +64,9 @@ func DefaultClientOptions() ClientOptions {
 // value of a duration or of MaxRateLimitRetries means "use the default" (see withDefaults), so only
 // negative values are refused; referer and title must be non-blank single-line printable ASCII.
 func (o ClientOptions) validate() *LlmProviderError {
+	if o.Observer != nil {
+		return NewConfigurationError("ClientOptions.Observer is honoured by CreateProvider and the direct factories, not by a concrete adapter constructor")
+	}
 	for _, d := range []struct {
 		name  string
 		value time.Duration

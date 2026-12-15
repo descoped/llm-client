@@ -725,6 +725,29 @@ func TestObserverReportsSafeHeadersAndContainsFaults(t *testing.T) {
 	}
 }
 
+func TestConcreteConstructorRefusesAnObserver(t *testing.T) {
+	cred, _ := NewAPIKeyCredential("sk-observer-refusal")
+	defer cred.Close()
+	base := "http://127.0.0.1:1"
+	prof, _ := NewProviderProfile(ProviderProfileParams{
+		ID:      "openai-refusal",
+		Kind:    ProviderKindOpenAI,
+		BaseURL: &base,
+	})
+	opts := DefaultClientOptions()
+	opts.Observer = &recordingObserver{}
+	prov, err := NewOpenAIResponsesProvider(prof, cred, opts)
+	var le *LlmProviderError
+	if !errors.As(err, &le) || le.KindStr() != "configuration" || prov != nil {
+		t.Fatalf("concrete constructor must refuse an observer with configuration, got %v", err)
+	}
+	viaFactory, ferr := CreateProvider(prof, cred, opts)
+	if ferr != nil {
+		t.Fatalf("CreateProvider with an observer must work: %v", ferr)
+	}
+	viaFactory.Close()
+}
+
 func TestHardeningAdapterAndEgressEdgeCases(t *testing.T) {
 	// 1. encodePathSegment encodes dot segments.
 	if got := encodePathSegment("."); got != "%2E" {

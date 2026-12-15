@@ -21,12 +21,14 @@ func CreateProvider(
 	if profile == nil {
 		return nil, NewConfigurationError("profile must not be nil")
 	}
+	observer := options.Observer
+	options.Observer = nil
 	provider, err := buildProvider(profile, cred, options)
 	if err != nil {
 		return nil, err
 	}
-	if options.Observer != nil {
-		return observeProvider(provider, options.Observer), nil
+	if observer != nil {
+		return observeProvider(provider, observer), nil
 	}
 	return provider, nil
 }

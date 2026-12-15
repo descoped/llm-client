@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { LlmClientError, resolveClientOptions } from "../src/index.js";
+import {
+  AnthropicProvider,
+  LlmClientError,
+  ProviderCredential,
+  ProviderProfile,
+  createProvider,
+  resolveClientOptions,
+} from "../src/index.js";
 
 // ClientOptions validation (spec §6.1): unusable options fail closed before any provider exists.
 describe("resolveClientOptions", () => {
@@ -30,5 +37,29 @@ describe("resolveClientOptions", () => {
       openrouterReferer: "https://example.test/app",
       openrouterTitle: "My App",
     });
+  });
+});
+
+// Spec §6.5: only the provider factory attaches an observer; a concrete adapter refuses one.
+describe("observer on a concrete adapter", () => {
+  it("fails closed with configuration", () => {
+    const profile = ProviderProfile.create({ id: "a", kind: "anthropic" });
+    const observer = { onAttemptEnd() {}, onCallEnd() {} };
+    let error: unknown;
+    try {
+      new AnthropicProvider(profile, ProviderCredential.apiKey("sk-test-key"), { observer });
+    } catch (e) {
+      error = e;
+    }
+    expect(error).toBeInstanceOf(LlmClientError);
+    expect((error as LlmClientError).error.kind).toBe("configuration");
+  });
+
+  it("is accepted by createProvider", () => {
+    const profile = ProviderProfile.create({ id: "a", kind: "anthropic" });
+    const observer = { onAttemptEnd() {}, onCallEnd() {} };
+    expect(() =>
+      createProvider(profile, ProviderCredential.apiKey("sk-test-key"), { observer }),
+    ).not.toThrow();
   });
 });

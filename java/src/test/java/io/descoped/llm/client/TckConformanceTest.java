@@ -1192,6 +1192,13 @@ final class TckConformanceTest {
             throw new AssertionError("expected exactly one call event, got " + recorder.calls);
         }
         JsonValue.JsonObject call = recorder.calls.getFirst();
+        for (int i = 0; i < recorder.attempts.size(); i++) {
+            if (!call.fields().get("call_id").equals(recorder.attempts.get(i).fields().get("call_id"))) {
+                throw new AssertionError(
+                        "observer attempts[" + i + "].call_id differs from call_end.call_id: "
+                                + recorder.attempts.get(i) + " vs " + call);
+            }
+        }
         JsonValue.JsonObject.Builder withTtft = JsonValue.objectBuilder();
         call.fields().forEach(withTtft::put);
         withTtft.put("has_ttft", call.containsKey("ttft_ms"));

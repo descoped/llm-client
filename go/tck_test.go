@@ -1240,6 +1240,11 @@ func checkObserver(rec *recordingObserver, exp map[string]any, secret string) er
 	if len(calls) != 1 {
 		return fmt.Errorf("observer: expected exactly one call event, got %d", len(calls))
 	}
+	for i, a := range attempts {
+		if a.CallID != calls[0].CallID {
+			return fmt.Errorf("observer: attempt[%d].call_id %d differs from call_end.call_id %d", i, a.CallID, calls[0].CallID)
+		}
+	}
 	call, err := eventAsJSON(calls[0])
 	if err != nil {
 		return err

@@ -712,6 +712,12 @@ fn check_observer(
             calls.len()
         ));
     }
+    if let Some(bad) = attempts.iter().find(|a| a.call_id != calls[0].call_id) {
+        return Err(format!(
+            "observer: attempt call_id {} differs from the call event's {}",
+            bad.call_id, calls[0].call_id
+        ));
+    }
     let mut call = serde_json::to_value(&calls[0]).unwrap();
     call["has_ttft"] = Value::Bool(calls[0].ttft_ms.is_some());
     if let Some(exp) = obs.get("call_end")

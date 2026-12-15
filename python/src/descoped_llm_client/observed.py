@@ -5,13 +5,15 @@ from __future__ import annotations
 import inspect
 import time
 from collections.abc import AsyncIterator, Mapping
-from typing import Any, Self
+from typing import Any, Self, assert_never
 
 from descoped_llm_client.observer import Call, CallOutcome, LlmObserver, Operation
 from descoped_llm_client.provider import CancellationToken, LlmProvider
 from descoped_llm_client.types import (
     LlmRequest,
     LlmResponse,
+    MessageDeltaChunk,
+    ModelIdChunk,
     ModelInfo,
     ProviderAuthMode,
     ProviderCapability,
@@ -20,10 +22,36 @@ from descoped_llm_client.types import (
     StreamingChunk,
     TextDeltaChunk,
     ThinkingDeltaChunk,
+    ThinkingEncryptedChunk,
+    ThinkingSignatureChunk,
+    ToolUseDeltaChunk,
+    ToolUseSignatureChunk,
     ToolUseStartChunk,
+    ToolUseStopChunk,
+    UpstreamRouteChunk,
 )
 
-_OUTPUT_CHUNKS = (TextDeltaChunk, ThinkingDeltaChunk, ToolUseStartChunk, RedactedThinkingChunk)
+
+def _is_output(chunk: StreamingChunk) -> bool:
+    """True for the chunks that count as first output (spec §6.5 `ttft_ms`)."""
+    match chunk:
+        case (
+            TextDeltaChunk() | ThinkingDeltaChunk() | ToolUseStartChunk() | RedactedThinkingChunk()
+        ):
+            return True
+        case (
+            ThinkingSignatureChunk()
+            | ThinkingEncryptedChunk()
+            | ToolUseDeltaChunk()
+            | ToolUseSignatureChunk()
+            | ToolUseStopChunk()
+            | MessageDeltaChunk()
+            | ModelIdChunk()
+            | UpstreamRouteChunk()
+        ):
+            return False
+        case _:
+            assert_never(chunk)
 
 
 def _model_of(request: LlmRequest | Mapping[str, Any]) -> str | None:
@@ -53,7 +81,7 @@ class ObservedStream(AsyncIterator[StreamingChunk]):
         except BaseException as exc:
             self._call.finish(CallOutcome.ERROR, exc, self._ttft)
             raise
-        if self._ttft is None and isinstance(chunk, _OUTPUT_CHUNKS):
+        if self._ttft is None and _is_output(chunk):
             self._ttft = time.monotonic() - self._call.started
         return chunk
 

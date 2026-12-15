@@ -30,8 +30,9 @@ export function createProvider(
   credential?: ProviderCredential | null,
   options: ClientOptions = {},
 ): LlmProvider {
-  const provider = buildProvider(profile, credential, options);
   const observer = resolveClientOptions(options).observer;
+  const { observer: _wrapperOnly, ...adapterOptions } = options;
+  const provider = buildProvider(profile, credential, adapterOptions);
   return observer === undefined ? provider : observed(provider, observer);
 }
 

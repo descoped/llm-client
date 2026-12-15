@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import assert_never
 
 from descoped_llm_client.adapters.anthropic import (
@@ -33,10 +34,10 @@ def create_provider(
 
     With ``options.observer`` set, the provider reports every call to it (spec §6.5).
     """
-    provider = _build_provider(profile, credential, options)
-    if options is not None and options.observer is not None:
-        return ObservedProvider(provider, options.observer)
-    return provider
+    if options is None or options.observer is None:
+        return _build_provider(profile, credential, options)
+    provider = _build_provider(profile, credential, replace(options, observer=None))
+    return ObservedProvider(provider, options.observer)
 
 
 def _build_provider(

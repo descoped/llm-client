@@ -910,6 +910,11 @@ function checkObserver(
   if (recorder.calls.length !== 1) {
     throw new Error(`observer: expected exactly one call event, got ${recorder.calls.length}`);
   }
+  for (const attempt of recorder.attempts) {
+    if (attempt.call_id !== recorder.calls[0]!.call_id) {
+      throw new Error("observer: an attempt event's call_id differs from the call event's");
+    }
+  }
   const call = { ...recorder.calls[0]!, has_ttft: recorder.calls[0]!.ttft_ms !== undefined };
   const expCall = obs["call_end"];
   if (expCall !== undefined && !isSubset(expCall, call)) {

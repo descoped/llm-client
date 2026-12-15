@@ -175,6 +175,11 @@ pub struct HttpEgress {
 impl HttpEgress {
     pub fn new(options: ClientOptions) -> Result<Self, LlmProviderError> {
         options.validate()?;
+        if options.observer.is_some() {
+            return Err(LlmProviderError::configuration(
+                "an observer is attached by create_provider or a direct vendor factory, not by a concrete adapter",
+            ));
+        }
         let client = Client::builder()
             .connect_timeout(options.connect_timeout)
             .redirect(reqwest::redirect::Policy::none())

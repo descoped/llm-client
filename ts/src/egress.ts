@@ -594,6 +594,11 @@ export class HttpEgress {
   readonly #options: ResolvedClientOptions;
 
   constructor(options: ResolvedClientOptions) {
+    if (options.observer !== undefined) {
+      throw LlmClientError.configuration(
+        "ClientOptions.observer is honoured by createProvider and the direct factories only",
+      );
+    }
     this.#options = options;
   }
 
