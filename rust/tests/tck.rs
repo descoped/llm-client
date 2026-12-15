@@ -197,8 +197,14 @@ fn run_credential_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Ve
                     }
                     None => None,
                 },
-                api_version: None,
-                deployment: None,
+                api_version: case
+                    .get("api_version")
+                    .and_then(Value::as_str)
+                    .map(String::from),
+                deployment: case
+                    .get("deployment")
+                    .and_then(Value::as_str)
+                    .map(String::from),
                 serves: vec![],
                 default_model: None,
                 default_reasoning: None,

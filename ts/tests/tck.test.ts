@@ -288,6 +288,8 @@ function runCredentialVectors(passed: string[], failed: string[]): void {
       id: string;
       provider_kind?: ProviderKind;
       base_url?: string;
+      api_version?: string;
+      deployment?: string;
       client_options?: { openrouter_referer?: string; openrouter_title?: string };
       credential: Record<string, unknown> | null;
       expected: {
@@ -310,6 +312,8 @@ function runCredentialVectors(passed: string[], failed: string[]): void {
         id: "tck-cred-check",
         kind: c.provider_kind,
         ...(baseUrl === undefined ? {} : { base_url: baseUrl }),
+        ...(c.api_version === undefined ? {} : { api_version: c.api_version }),
+        ...(c.deployment === undefined ? {} : { deployment: c.deployment }),
       });
       try {
         using _p = createProvider(profile, cred, {

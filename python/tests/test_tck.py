@@ -236,6 +236,8 @@ def _run_credential_vectors(root: pathlib.Path, passed: list[str], failed: list[
                     id="tck-cred-check",
                     kind=kind,
                     base_url=case.get("base_url", default_url),
+                    api_version=case.get("api_version"),
+                    deployment=case.get("deployment"),
                 )
             )
             try:

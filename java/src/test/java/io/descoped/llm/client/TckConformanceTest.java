@@ -222,6 +222,8 @@ final class TckConformanceTest {
                             ProviderProfile.of(
                                     ProviderProfileParams.builder("tck-cred-check", kind)
                                             .baseUrl(baseUrl)
+                                            .apiVersion(c.getString("api_version").orElse(null))
+                                            .deployment(c.getString("deployment").orElse(null))
                                             .build());
                     try {
                         ClientOptions.Builder options = ClientOptions.builder();

@@ -8,6 +8,7 @@ All notable changes to `descoped/llm-client` are documented here.
 - The Anthropic dialect now maps `request.reasoning` (`spec/v0.1.md` §7) instead of silently ignoring it: `none` is `thinking: disabled`, the other levels are adaptive thinking plus `output_config.effort` (`minimal` is sent as `low`), merged with the structured-output `format`. A model that predates adaptive thinking answers `400`, surfaced as `status`. The old premise (a token budget `ReasoningEffort` cannot carry) no longer holds: `budget_tokens` is rejected from Claude 4.7. All 5 languages, pinned by wire scenarios; `body_absent_keys` in the TCK server now also takes dotted paths, so the scenarios forbid `thinking.budget_tokens` and `thinking.display`.
 
 ### Added
+- Credential vectors that pin the Azure exemption rule: an Azure `openai_compatible` provider on a loopback `base_url` still requires a credential (`configuration` without one), in all 5 languages.
 - `reconcile_catalog` (`spec/v0.1.md` §5.1.1): compares a platform's `list_models()` output with the caller's catalog and reports models to add and models not available to the credential, in all 5 languages.
 - Routing vectors that pin one wildcard `openrouter` profile and one credential serving models of several vendors (`spec/v0.1.md` §5.1).
 - Normative v0.1 specification (`spec/v0.1.md`) covering the standalone config-lib-free library boundary across Rust, TypeScript, Python, Java, and Go, and 5 HTTP/SSE providers (`openai`, `openai_compatible`, `gemini`, `anthropic`, `openrouter`).

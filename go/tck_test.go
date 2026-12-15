@@ -193,9 +193,11 @@ func runCredentialVectors(t *testing.T, root string, passed, failed *[]string) {
 					baseURL = &u
 				}
 				prof, perr := NewProviderProfile(ProviderProfileParams{
-					ID:      "tck-cred-check",
-					Kind:    kind,
-					BaseURL: baseURL,
+					ID:         "tck-cred-check",
+					Kind:       kind,
+					BaseURL:    baseURL,
+					APIVersion: optJSONString(c, "api_version"),
+					Deployment: optJSONString(c, "deployment"),
 				})
 				if perr != nil {
 					t.Fatalf("%s: NewProviderProfile failed: %v", id, perr)
@@ -1708,4 +1710,12 @@ func TestReviewRegressionsFailClosed(t *testing.T) {
 	}, false, chatDialectGenericCompat, DefaultClientOptions()); err == nil {
 		t.Fatal("expected error for tool_use in user message")
 	}
+}
+
+// optJSONString returns a pointer to the string at key, or nil when the key is absent.
+func optJSONString(m map[string]any, key string) *string {
+	if v, ok := jsonString(m, key); ok {
+		return &v
+	}
+	return nil
 }
