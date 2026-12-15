@@ -89,7 +89,7 @@ jobs:
             - Spec and TCK parity: changes in rust/, ts/, python/, java/, or go/ must obey spec/v0.1.md and pass 100% of tck/manifest.json (vectors + wire scenarios via tck/server) without weakening fixtures to match buggy code.
             - Standalone config-lib independence: no config-file parsers or config frameworks (YAML/TOML/dotenv/Spring/Viper/Pydantic/figment) in core libraries; callers pass plain typed params/maps and credentials directly.
             - Closed vocabularies and fail-closed checks: exhaustive matching with no default/wildcard fallback; unknown parameter keys, incompatible credentials, duplicate tool names, unadvertised capabilities (before any network call), ambiguous routes (no hidden namesake tie-breaker), Azure fields on non-openai_compatible, and non-loopback http:// URLs are refused.
-            - Secret safety: secrets never appear in string, debug, repr, JSON, logs, errors, or health projections (<redacted:kind>); Rust wipes with zeroize, Java holds secret bytes in guarded native memory via io.descoped.safe:safe-buffers and wipes on close, Go zeros secret byte slices on close.
+            - Secret safety: secrets never appear in string, debug, repr, JSON, logs, errors, or health projections (<redacted:kind>); Rust wipes with zeroize, Java wipes private mutable byte buffers on close by default (no JVM flags) and offers opt-in guarded native memory via the optional io.descoped.safe:safe-buffers (requires static io.descoped.safe, failing closed when absent or native access is disabled), Go zeros secret byte slices on close.
             - Requests, token accounting, streaming, egress, and errors: caller-supplied model and max_tokens (min_output_tokens 16 for OpenAI Responses, 1 otherwise), exact per-provider TokenUsage (no OpenAI reasoning double-counting), verbatim opaque signature/encrypted/redacted_thinking round-trip, bounded 1 MiB SSE parser, normative StreamAggregator with unary/streaming FinishReason parity, configurable 30s/120s/600s/600s timeouts, bounded 429-only retries honouring Retry-After (capped at 60s) and cancellable while sleeping, cancellation surfacing exclusively as cancelled.
             - Language discipline: Rust 2024 (no unwrap on untrusted input, clippy -D warnings); strict TypeScript (no any, ESM-only, zero runtime deps); Python 3.11+ asyncio.timeout/TaskGroup/assert_never with uv and httpx only (import descoped_llm_client); Java 25 sealed/record, JPMS module-info without transitive Jackson leakage, Javadoc on public API, -Xlint:all -Werror; Go 1.26 stdlib-only with zero external runtime deps.
             - Public-repo neutrality, pinned GitHub Actions (full commit SHA + version comment), hardcoded values, leaked secrets, tests for new behaviour, and docs/README parity.
@@ -149,16 +149,49 @@ jobs:
         with:
           fetch-depth: 1
 
-      # Add language toolchain setup steps (Rust, Node/pnpm, uv, Temurin JDK 25,
-      # Go) as rust/, ts/, python/, java/, and go/ land in M1-M2.
+      # The same toolchains as ci.yml, so a fix is checked before it is
+      # pushed. Rust comes from the runner's rustup and each crate's
+      # rust-toolchain.toml; python3 (for the parity gate) is on the runner.
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115  # v6.1.1
+        with:
+          version: "12"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: ts/pnpm-lock.yaml
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: python/uv.lock
+
+      - name: Setup JDK 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.mod
+
       - name: Run Claude Code
         uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f  # v1 (v1.0.293)
         with:
-          # No prompt: the action answers the mention.
+          # No prompt: the action answers the mention. The check commands are
+          # the justfile's recipes spelled out (just is not on the runner).
           claude_args: >-
             --model opus
             --disallowedTools "Agent"
-            --allowedTools "Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh issue view:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git status:*)"
-            --append-system-prompt "Read .claude/CLAUDE.md before changing anything. Run the relevant language and TCK checks once rust/, ts/, python/, java/, or go/ exist, and push only when they pass; say plainly when a check cannot run here."
+            --allowedTools "Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh issue view:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git status:*),Bash(cargo fmt:*),Bash(cargo clippy:*),Bash(cargo test:*),Bash(pnpm --dir ts:*),Bash(uv --directory python:*),Bash(./java/mvnw -B -f java/pom.xml:*),Bash(gofmt -l:*),Bash(go -C go:*),Bash(python3 tck/verify_parity.py:*)"
+            --append-system-prompt "Read .claude/CLAUDE.md before changing anything. When you change code, run the commands of the justfile's tck-server-* and tck-<language> recipes for every language you touched (spelled out, from the repository root; just is not installed here), and push only when they pass; say plainly when a check fails or cannot run here."
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           track_progress: true
