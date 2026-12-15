@@ -20,7 +20,7 @@ public record CredentialRef(String value) implements Comparable<CredentialRef> {
         Objects.requireNonNull(value, "value");
         if (!isValidIdentifier(value)) {
             throw new IllegalArgumentException(
-                    "identifier '" + value + "' must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$");
+                    "identifier must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$");
         }
     }
 

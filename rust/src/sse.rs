@@ -27,6 +27,7 @@ impl From<SseParseError> for LlmProviderError {
 #[derive(Debug, Default)]
 pub struct SseParser {
     line_buf: Vec<u8>,
+    started: bool,
     event: Option<String>,
     data_lines: Vec<String>,
 }
@@ -91,6 +92,13 @@ impl SseParser {
     }
 
     fn process_line(&mut self, line: &str) -> Option<SseEvent> {
+        // A byte order mark is discarded at the very start of the stream, nowhere else (WHATWG).
+        let line = if self.started {
+            line
+        } else {
+            self.started = true;
+            line.strip_prefix('\u{feff}').unwrap_or(line)
+        };
         if line.is_empty() {
             return self.flush_event();
         }

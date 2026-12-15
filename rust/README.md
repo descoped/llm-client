@@ -268,8 +268,8 @@ To exercise real vendor endpoints with the exact same 4-check harness (`unary_te
 
 ```sh
 just smoke-rust
-# or directly:
-cargo test --manifest-path rust/Cargo.toml --test live_smoke -- --ignored --nocapture
+# or directly (the smoke test does nothing unless the opt-in variable is set):
+LLM_CLIENT_LIVE_SMOKE=1 cargo test --manifest-path rust/Cargo.toml --test live_smoke -- --ignored --nocapture
 ```
 
 | Target | Required env vars | Optional overrides (defaults) |

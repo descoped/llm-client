@@ -1,0 +1,79 @@
+"""Error text must never echo caller-supplied URLs, identifiers, or response bytes."""
+
+from __future__ import annotations
+
+import httpx
+import pytest
+
+from descoped_llm_client import (
+    ApiKeyCredential,
+    CredentialRef,
+    LlmProviderError,
+    ProfileError,
+    ProviderKind,
+    ProviderProfile,
+    ProviderProfileParams,
+    openai_compatible,
+)
+from descoped_llm_client.adapters._common import parse_openai_models_list
+from descoped_llm_client.egress import _transport_error_text
+from descoped_llm_client.error import ParseErrorDetail
+
+CANARY = "pw-canary-4711"
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        f"https://user:{CANARY}@host:99999",
+        f"https://user:{CANARY}@",
+        f"https://user:{CANARY}@exa mple.com",
+    ],
+)
+def test_malformed_base_url_error_does_not_echo_the_url(raw: str) -> None:
+    with pytest.raises(ProfileError) as info:
+        ProviderProfile.create(
+            ProviderProfileParams(
+                id="p",
+                kind=ProviderKind.OPENAI_COMPATIBLE,
+                base_url=raw,
+                credential_ref="key",
+            )
+        )
+    assert CANARY not in f"{info.value} {info.value!r}"
+
+
+def test_invalid_identifiers_are_not_echoed() -> None:
+    bad = f"sk-{CANARY} "
+    with pytest.raises(ProfileError) as info:
+        ProviderProfile.create(ProviderProfileParams(id=bad, kind=ProviderKind.OPENAI))
+    assert CANARY not in f"{info.value} {info.value!r}"
+    with pytest.raises(ValueError) as ref_info:
+        CredentialRef(bad)
+    assert CANARY not in str(ref_info.value)
+
+
+@pytest.mark.parametrize("key", [f"sk-{CANARY} ", f" sk-{CANARY}"])
+def test_header_secret_with_edge_space_is_refused_without_echo(key: str) -> None:
+    with pytest.raises(LlmProviderError) as info:
+        ApiKeyCredential(key)
+    assert CANARY not in f"{info.value} {info.value!r}"
+
+
+@pytest.mark.parametrize("body", [b"\xff\xfe\x00not-utf8", b"[" * 100_000])
+async def test_undecodable_success_body_maps_to_parse(body: bytes) -> None:
+    provider = openai_compatible("http://127.0.0.1:9")
+    try:
+        with pytest.raises(LlmProviderError) as info:
+            parse_openai_models_list(provider, body, include_openrouter_fields=False)
+        assert isinstance(info.value.detail, ParseErrorDetail)
+    finally:
+        await provider.aclose()
+
+
+def test_local_protocol_error_text_does_not_echo_the_request() -> None:
+    exc = httpx.LocalProtocolError(f"Illegal header value b'Bearer sk-{CANARY} '")
+    assert CANARY not in _transport_error_text(exc)
+    assert _transport_error_text(httpx.ConnectError("All connection attempts failed")) == (
+        "All connection attempts failed"
+    )

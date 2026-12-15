@@ -7,6 +7,7 @@ import (
 	"io"
 	"iter"
 	"log/slog"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -57,6 +58,55 @@ func DefaultClientOptions() ClientOptions {
 		MaxRateLimitRetries:    MaxRateLimitRetries,
 		MaxRateLimitRetriesSet: true,
 	}
+}
+
+// validate refuses unusable options before any provider or network exists (spec §6.1). In Go the zero
+// value of a duration or of MaxRateLimitRetries means "use the default" (see withDefaults), so only
+// negative values are refused; referer and title must be non-blank single-line printable ASCII.
+func (o ClientOptions) validate() *LlmProviderError {
+	for _, d := range []struct {
+		name  string
+		value time.Duration
+	}{
+		{"ConnectTimeout", o.ConnectTimeout},
+		{"UnaryDeadline", o.UnaryDeadline},
+		{"AwaitingResponse", o.AwaitingResponse},
+		{"StreamIdle", o.StreamIdle},
+		{"RetryBackoffBase", o.RetryBackoffBase},
+		{"RetryBackoffCeiling", o.RetryBackoffCeiling},
+		{"MaxRetryAfter", o.MaxRetryAfter},
+	} {
+		if d.value < 0 {
+			return NewConfigurationError("ClientOptions." + d.name + " must not be negative")
+		}
+	}
+	if o.MaxRateLimitRetries < 0 {
+		return NewConfigurationError("ClientOptions.MaxRateLimitRetries must not be negative")
+	}
+	for _, h := range []struct {
+		name  string
+		value *string
+	}{
+		{"OpenRouterReferer", o.OpenRouterReferer},
+		{"OpenRouterTitle", o.OpenRouterTitle},
+	} {
+		if h.value == nil {
+			continue
+		}
+		v := *h.value
+		blank := strings.TrimSpace(v) == ""
+		bad := false
+		for i := 0; i < len(v); i++ {
+			if v[i] < 0x20 || v[i] >= 0x7f {
+				bad = true
+				break
+			}
+		}
+		if blank || bad {
+			return NewConfigurationError("ClientOptions." + h.name + " must be non-blank single-line printable ASCII")
+		}
+	}
+	return nil
 }
 
 func (o ClientOptions) withDefaults() ClientOptions {
@@ -210,7 +260,32 @@ func PreflightCheck(ctx context.Context, provider LlmProvider, req LlmRequest, s
 		}
 	case ProviderKindGemini, ProviderKindAnthropic:
 	}
+	return refuseNonValueVariants(req)
+}
+
+// refuseNonValueVariants fails closed on request values that satisfy a closed interface but that no
+// adapter matches. The sum types (ToolChoice, ResponseFormat, ContentBlock) are matched as values, so
+// &ToolChoiceNone{} would satisfy ToolChoice, match no case, and be silently ignored. Go-only, so it
+// runs after the normative guards and changes none of their order.
+func refuseNonValueVariants(req LlmRequest) error {
+	if isPointerVariant(req.ToolChoice) {
+		return NewConfigurationError("request.tool_choice must be a ToolChoice value, not a pointer")
+	}
+	if isPointerVariant(req.ResponseFormat) {
+		return NewConfigurationError("request.response_format must be a ResponseFormat value, not a pointer")
+	}
+	for _, msg := range req.Messages {
+		for _, block := range msg.Content {
+			if block == nil || isPointerVariant(block) {
+				return NewConfigurationError("message content must be ContentBlock values, not nil or pointers")
+			}
+		}
+	}
 	return nil
+}
+
+func isPointerVariant(v any) bool {
+	return v != nil && reflect.TypeOf(v).Kind() == reflect.Pointer
 }
 
 // CollectStream drains stream through the normative StreamAggregator and returns the finalized

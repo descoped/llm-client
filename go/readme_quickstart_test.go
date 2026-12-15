@@ -11,7 +11,7 @@ import (
 	llmclient "github.com/descoped/llm-client/go"
 )
 
-// Compile-checked snippets matching go/README.md verbatim.
+// Compile-checked versions of the go/README.md snippets (the README shortens them: no imports, no main).
 
 func readmeQuickstartUnary(ctx context.Context) error {
 	prov, err := llmclient.OpenAI(os.Getenv("OPENAI_API_KEY"))

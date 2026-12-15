@@ -41,7 +41,9 @@ func NewStreamAggregator() *StreamAggregator {
 	}
 }
 
-// Push feeds a single StreamingChunk into the aggregator state machine.
+// Push feeds a single StreamingChunk into the aggregator state machine. A structural violation is an
+// *AggregatorError; a nil chunk, or a pointer to a variant, is a plain error (CollectStream maps both
+// to a parse LlmProviderError).
 func (a *StreamAggregator) Push(chunk StreamingChunk) error {
 	switch c := chunk.(type) {
 	case TextDeltaChunk:
@@ -156,10 +158,10 @@ func (a *StreamAggregator) Push(chunk StreamingChunk) error {
 		a.upstreamRoute = &r
 		return nil
 	}
-	if chunk == nil {
-		return &AggregatorError{Kind: AggErrInvalidToolArgs, Detail: "nil streaming chunk"}
-	}
-	panic(fmt.Sprintf("unreachable StreamingChunk %T", chunk))
+	// Not one of the closed set of chunk values: nil, or a pointer to a variant (an interface holding
+	// *TextDeltaChunk satisfies StreamingChunk but matches no case above). The caller's stream is
+	// wrong, not the library's invariant, so it is a parse error, never a panic.
+	return fmt.Errorf("unsupported streaming chunk %T", chunk)
 }
 
 // Finalize completes aggregation in the exact normative spec §4.2 check order.
