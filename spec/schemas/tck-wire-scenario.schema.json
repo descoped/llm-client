@@ -168,7 +168,7 @@
             "body_contains": { "type": "object" },
             "body_absent_keys": {
               "type": "array",
-              "description": "Top-level JSON object keys that must be absent from the outbound request body.",
+              "description": "Keys that must be absent from the outbound request body: a top-level key (`tools`) or a dotted path through nested objects (`thinking.budget_tokens`).",
               "items": { "type": "string" }
             }
           }

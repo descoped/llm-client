@@ -449,13 +449,11 @@ fn verify_request_against_expectation(
                         &mut errs,
                     );
                 }
-                if let Some(obj) = actual_json.as_object() {
-                    for absent in &expected.body_absent_keys {
-                        if obj.contains_key(absent) {
-                            errs.push(format!(
-                                "exchange[{idx}]: forbidden body key '{absent}' was present"
-                            ));
-                        }
+                for absent in &expected.body_absent_keys {
+                    if body_has_path(&actual_json, absent) {
+                        errs.push(format!(
+                            "exchange[{idx}]: forbidden body key '{absent}' was present"
+                        ));
                     }
                 }
             }
@@ -465,6 +463,19 @@ fn verify_request_against_expectation(
         }
     }
     errs
+}
+
+/// True when `path` names a key present in `body`: a top-level key (`tools`) or a dotted path through nested
+/// objects (`thinking.budget_tokens`).
+fn body_has_path(body: &JsonValue, path: &str) -> bool {
+    let mut current = body;
+    for key in path.split('.') {
+        match current.get(key) {
+            Some(next) => current = next,
+            None => return false,
+        }
+    }
+    true
 }
 
 fn handle_connection(mut stream: TcpStream, state: Arc<ServerState>) {
@@ -904,6 +915,16 @@ mod tests {
             pf_v_json.get("exchanges_completed"),
             Some(&JsonValue::Number(0.0))
         );
+    }
+
+    #[test]
+    fn absent_keys_match_top_level_keys_and_dotted_paths() {
+        let body = json::parse(r#"{"tools":[],"thinking":{"type":"adaptive"}}"#).expect("parse");
+        assert!(body_has_path(&body, "tools"));
+        assert!(body_has_path(&body, "thinking.type"));
+        assert!(!body_has_path(&body, "thinking.budget_tokens"));
+        assert!(!body_has_path(&body, "stream"));
+        assert!(!body_has_path(&body, "tools.length"));
     }
 
     #[test]

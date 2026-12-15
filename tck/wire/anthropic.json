@@ -290,7 +290,9 @@
               "reasoning",
               "reasoning_effort",
               "tools",
-              "stream"
+              "stream",
+              "thinking.budget_tokens",
+              "thinking.display"
             ]
           },
           "response": {
@@ -393,7 +395,9 @@
               "reasoning",
               "reasoning_effort",
               "tools",
-              "stream"
+              "stream",
+              "thinking.budget_tokens",
+              "thinking.display"
             ]
           },
           "response": {
@@ -494,7 +498,9 @@
               "reasoning_effort",
               "tools",
               "stream",
-              "output_config"
+              "output_config",
+              "thinking.budget_tokens",
+              "thinking.display"
             ]
           },
           "response": {
@@ -613,7 +619,9 @@
               "reasoning",
               "reasoning_effort",
               "tools",
-              "stream"
+              "stream",
+              "thinking.budget_tokens",
+              "thinking.display"
             ]
           },
           "response": {
