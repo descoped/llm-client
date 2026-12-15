@@ -63,7 +63,7 @@ jobs:
         with:
           workspaces: rust -> target
 
-      - name: Format, clippy, and 100-case TCK suite
+      - name: Format, clippy, and TCK suite
         working-directory: rust
         run: |
           cargo fmt --check
@@ -103,7 +103,7 @@ jobs:
         with:
           workspaces: tck/server -> target
 
-      - name: Install, typecheck, build, and run 100-case TCK suite
+      - name: Install, typecheck, build, and run TCK suite
         working-directory: ts
         run: |
           pnpm install --frozen-lockfile
@@ -138,7 +138,7 @@ jobs:
         with:
           workspaces: tck/server -> target
 
-      - name: Sync, lint, typecheck, and run 100-case TCK suite
+      - name: Sync, lint, typecheck, and run TCK suite
         working-directory: python
         run: |
           uv sync --frozen
@@ -175,7 +175,7 @@ jobs:
         with:
           workspaces: tck/server -> target
 
-      - name: Build, javadoc-check, and run 100-case TCK suite
+      - name: Build, javadoc-check, and run TCK suite
         working-directory: java
         run: ./mvnw -B test javadoc:javadoc
 
@@ -206,7 +206,7 @@ jobs:
         with:
           workspaces: tck/server -> target
 
-      - name: Format-check, vet, race-test, and run 100-case TCK suite
+      - name: Format-check, vet, race-test, and run TCK suite
         run: |
           test -z "$(gofmt -l go)"
           go -C go vet ./...
@@ -222,7 +222,7 @@ jobs:
   # request. Should a release version still be built on main, the job skips the deploy and takes no credentials.
   snapshot:
     name: Publish Java SNAPSHOTs
-    needs: [tck, java]
+    needs: [tck, rust, ts, python, go, java]
     if: >-
       github.ref == 'refs/heads/main'
       && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
