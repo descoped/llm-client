@@ -6,9 +6,17 @@ Direct, zero-framework Java 25 client library implementing the [`descoped/llm-cl
 
 - **Java:** JDK 25+
 - **JPMS module:** `io.descoped.llm.client`
-- **Coordinates:** `io.descoped.llm:llm-client:0.1.0-SNAPSHOT` (publishing is configured separately once released; build locally with `./java/mvnw -f java/pom.xml install`)
+- **Coordinates:** `io.descoped.llm:llm-client:0.1.0-SNAPSHOT` (SNAPSHOTs are published from `main` CI to `https://maven.descoped.io/`, or build locally with `./java/mvnw -f java/pom.xml install`)
 
 ```xml
+<repositories>
+    <repository>
+        <id>descoped-snapshots-public</id>
+        <url>https://maven.descoped.io/</url>
+        <releases><enabled>false</enabled></releases>
+    </repository>
+</repositories>
+
 <dependency>
     <groupId>io.descoped.llm</groupId>
     <artifactId>llm-client</artifactId>
@@ -181,7 +189,7 @@ try (ReplayProvider replayer = ReplayProvider.fromCassette(ProviderKind.OPENAI, 
 
 ## Build & Verify
 
-Run compilation (with `-Xlint:all -Werror`), Javadoc validation (`-Xdoclint:all`), unit/security tests, and the full 110-case TCK conformance suite:
+Run compilation (with `-Xlint:all -Werror`), Javadoc validation (`-Xdoclint:all`), unit/security tests, and the full 111-case TCK conformance suite:
 
 ```bash
 ./java/mvnw -B -f java/pom.xml clean package javadoc:javadoc
