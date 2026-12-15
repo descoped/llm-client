@@ -1022,7 +1022,7 @@ html:has(.figure-dialog[open]) {
   }
 }
 
-/* The smallest phones (320 px, and larger ones zoomed): the logo, the name and the three buttons need 357 px at the
+/* The smallest phones (320 px, and larger ones zoomed): the logo, the name and the three buttons need about 378 px at the
    usual sizes, so the gaps close up and the buttons take 36 px, still a comfortable target */
 @media (max-width: 22.5rem) {
   .site-header-inner {
