@@ -19,7 +19,7 @@ import java.util.Optional;
 public final class AdapterSupport {
     private AdapterSupport() {}
 
-    /** Scoped outbound auth header applier backed by provider-owned guarded off-heap secret memory. */
+    /** Scoped outbound auth header applier backed by the provider-owned secret copy (heap by default, guarded native memory when opted in). */
     public interface AuthHeaderApplier extends AutoCloseable {
         /**
          * Applies authentication header(s) to an outbound HTTP request builder.
@@ -28,7 +28,7 @@ public final class AdapterSupport {
          */
         void apply(HttpRequest.Builder builder);
 
-        /** Wipes and releases any provider-owned guarded secret memory held by this applier. */
+        /** Wipes and releases the provider-owned secret memory held by this applier. */
         @Override
         default void close() {}
 
