@@ -759,7 +759,34 @@ mod tests {
         let wire_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../wire");
         let (listener, state) = start_server(&wire_dir, 0).expect("start server");
         let addr = state.addr;
-        assert!(state.scenarios.len() >= 15);
+        // Every wire scenario the manifest lists must have been loaded, and nothing else.
+        let manifest_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../manifest.json");
+        let manifest = json::parse(&fs::read_to_string(manifest_path).expect("read manifest"))
+            .expect("parse manifest");
+        let mut manifest_wire_ids = Vec::new();
+        for suite in manifest
+            .get("suites")
+            .and_then(JsonValue::as_array)
+            .expect("manifest suites")
+        {
+            if suite.get("layer").and_then(JsonValue::as_str) == Some("wire") {
+                for id in suite
+                    .get("cases")
+                    .and_then(JsonValue::as_array)
+                    .expect("suite cases")
+                {
+                    manifest_wire_ids.push(id.as_str().expect("case id").to_string());
+                }
+            }
+        }
+        assert!(!manifest_wire_ids.is_empty());
+        for id in &manifest_wire_ids {
+            assert!(
+                state.scenarios.contains_key(id),
+                "manifest lists unloaded scenario {id}"
+            );
+        }
+        assert_eq!(state.scenarios.len(), manifest_wire_ids.len());
 
         let st = Arc::clone(&state);
         thread::spawn(move || {

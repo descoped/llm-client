@@ -307,7 +307,7 @@ class OpenAiChatProvider(LlmProvider):
 
         try:
             val = json.loads(raw_body)
-        except json.JSONDecodeError as exc:
+        except (ValueError, RecursionError) as exc:
             raise LlmProviderError.parse(f"invalid Chat Completions JSON: {exc}") from exc
         if not isinstance(val, dict):
             raise LlmProviderError.parse("invalid Chat Completions JSON: root must be object")
@@ -385,7 +385,7 @@ def _classify_openrouter_error(status: int, raw_body: bytes) -> LlmProviderError
     raw = raw_body.decode("utf-8", errors="replace")
     try:
         val = json.loads(raw)
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         val = None
     err_obj = val.get("error") if isinstance(val, dict) else None
     err_dict = err_obj if isinstance(err_obj, dict) else {}
@@ -671,7 +671,7 @@ def _parse_chat_body(
                         else:
                             try:
                                 parsed = json.loads(args_str)
-                            except json.JSONDecodeError as exc:
+                            except (ValueError, RecursionError) as exc:
                                 if is_length:
                                     continue
                                 raise LlmProviderError.parse(
@@ -738,7 +738,7 @@ class _ChatStreamTranslator:
 
         try:
             val = json.loads(data)
-        except json.JSONDecodeError as exc:
+        except (ValueError, RecursionError) as exc:
             raise LlmProviderError.parse(f"invalid Chat SSE JSON: {exc}") from exc
         if not isinstance(val, dict):
             return []

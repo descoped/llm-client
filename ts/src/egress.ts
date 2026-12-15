@@ -281,6 +281,15 @@ export interface StreamResponseHandle {
   readonly controller: AbortController;
 }
 
+function isContentEncoded(res: http.IncomingMessage): boolean {
+  const rawEnc = res.headers["content-encoding"];
+  const encStr = Array.isArray(rawEnc) ? rawEnc.join(",") : (rawEnc ?? "");
+  return encStr
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .some((s) => s.length > 0 && s !== "identity");
+}
+
 function createDecompressionPipeline(res: http.IncomingMessage): {
   stream: Readable;
   decompressors: Transform[];
@@ -533,6 +542,17 @@ function sendNodeHttpRequest(
           res.resume();
           webBody = null;
         } else {
+          // A server that ignores `identity` would feed compressed bytes to the SSE parser: refuse.
+          if (isStream && status >= 200 && status < 300 && isContentEncoded(res)) {
+            res.on("error", () => {});
+            res.destroy();
+            reject(
+              LlmClientError.parse(
+                "streaming response is content-encoded although identity was requested",
+              ),
+            );
+            return;
+          }
           const { stream, decompressors } = createDecompressionPipeline(res);
           activeDecompressors = decompressors;
           webBody = Readable.toWeb(stream) as ReadableStream<Uint8Array>;

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -103,13 +102,13 @@ func NewProviderProfile(params ProviderProfileParams) (*ProviderProfile, error) 
 	if !isValidIdentifier(params.ID) {
 		return nil, &ProfileError{
 			Kind:   ProfileErrInvalidID,
-			Detail: fmt.Sprintf("id %q must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$", params.ID),
+			Detail: "id must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$",
 		}
 	}
 	if !params.Kind.IsValid() {
 		return nil, &ProfileError{
 			Kind:   ProfileErrInvalidID,
-			Detail: fmt.Sprintf("invalid provider kind %q", params.Kind),
+			Detail: "invalid provider kind",
 		}
 	}
 
@@ -213,7 +212,7 @@ func NewProviderProfile(params ProviderProfileParams) (*ProviderProfile, error) 
 		if !params.DefaultReasoning.IsValid() {
 			return nil, &ProfileError{
 				Kind:   ProfileErrInvalidID,
-				Detail: fmt.Sprintf("invalid default_reasoning %q", *params.DefaultReasoning),
+				Detail: "invalid default_reasoning",
 			}
 		}
 		r := *params.DefaultReasoning
@@ -277,7 +276,7 @@ func ParseProviderProfileJSON(data []byte) (*ProviderProfile, error) {
 	}
 	var kind ProviderKind
 	if err := json.Unmarshal(kindRaw, &kind); err != nil {
-		return nil, &ProfileError{Kind: ProfileErrInvalidID, Detail: fmt.Sprintf("invalid kind: %v", err)}
+		return nil, &ProfileError{Kind: ProfileErrInvalidID, Detail: "invalid kind"}
 	}
 
 	credRef, err := parseOptProfileString(raw, "credential_ref")
@@ -321,7 +320,7 @@ func ParseProviderProfileJSON(data []byte) (*ProviderProfile, error) {
 	if rRaw, ok := raw["default_reasoning"]; ok && !isJSONNull(rRaw) {
 		var re ReasoningEffort
 		if err := json.Unmarshal(rRaw, &re); err != nil {
-			return nil, &ProfileError{Kind: ProfileErrInvalidID, Detail: fmt.Sprintf("invalid default_reasoning: %v", err)}
+			return nil, &ProfileError{Kind: ProfileErrInvalidID, Detail: "invalid default_reasoning"}
 		}
 		defReasoning = &re
 	}
@@ -407,21 +406,17 @@ func (p *ProviderProfile) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-func isLoopbackHost(host string) bool {
-	if strings.EqualFold(host, "localhost") {
-		return true
+// isLoopbackAuthority accepts exact loopback hosts only (spec §2.1), judged on the host as written:
+// localhost (case-insensitive), 127.0.0.1 and [::1]. The parser's normal forms (127.1, 2130706433,
+// 0x7f.0.0.1, [0:0:0:0:0:0:0:1]) are refused.
+func isLoopbackAuthority(authority string) bool {
+	host, _, _ := strings.Cut(authority, ":")
+	if strings.HasPrefix(authority, "[") {
+		if end := strings.Index(authority, "]"); end >= 0 {
+			host = authority[:end+1]
+		}
 	}
-	addr, err := netip.ParseAddr(host)
-	if err != nil {
-		return false
-	}
-	if addr.Is4() {
-		return addr == netip.AddrFrom4([4]byte{127, 0, 0, 1})
-	}
-	if addr.Is6() {
-		return !addr.Is4In6() && addr.IsLoopback()
-	}
-	return false
+	return strings.EqualFold(host, "localhost") || host == "127.0.0.1" || host == "[::1]"
 }
 
 func validateAndNormalizeBaseURL(raw string) (string, bool, error) {
@@ -440,8 +435,9 @@ func validateAndNormalizeBaseURL(raw string) (string, bool, error) {
 	parsed, err := url.Parse(raw)
 	if err != nil {
 		return "", false, &ProfileError{
-			Kind:   ProfileErrInvalidBaseURL,
-			Detail: fmt.Sprintf("malformed URL %q: %v", raw, err),
+			Kind: ProfileErrInvalidBaseURL,
+			// Never echo raw or err: both carry the URL, which may hold user:password@ userinfo.
+			Detail: "malformed URL",
 		}
 	}
 	if parsed.User != nil {
@@ -472,7 +468,7 @@ func validateAndNormalizeBaseURL(raw string) (string, bool, error) {
 			}
 		}
 	}
-	loopback := isLoopbackHost(host)
+	loopback := isLoopbackAuthority(parsed.Host)
 	switch parsed.Scheme {
 	case "https":
 	case "http":

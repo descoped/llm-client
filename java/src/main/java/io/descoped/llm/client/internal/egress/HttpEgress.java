@@ -177,8 +177,28 @@ public final class HttpEgress implements AutoCloseable {
         Objects.requireNonNull(cancel, "cancel");
         Objects.requireNonNull(requestFactory, "requestFactory");
 
+        // Stream idle is measured on raw wire bytes, so the body must not be content-encoded.
         HttpResponse<RawByteStream> resp =
-                retry429(cancel, null, UpstreamTimeoutPhase.AWAITING_RESPONSE, requestFactory);
+                retry429(
+                        cancel,
+                        null,
+                        UpstreamTimeoutPhase.AWAITING_RESPONSE,
+                        () ->
+                                HttpRequest.newBuilder(requestFactory.get(), (name, value) -> true)
+                                        .setHeader("Accept-Encoding", "identity")
+                                        .build());
+        // A server that ignores identity would feed compressed bytes to the SSE parser: refuse.
+        if (resp.statusCode() >= 200
+                && resp.statusCode() < 300
+                && resp.headers().allValues("content-encoding").stream()
+                        .flatMap(value -> java.util.Arrays.stream(value.split(",")))
+                        .map(String::trim)
+                        .anyMatch(token -> !token.isEmpty() && !token.equalsIgnoreCase("identity"))) {
+            resp.body().cancel();
+            throw new LlmProviderError.Parse(
+                            "streaming response is content-encoded although identity was requested")
+                    .toException();
+        }
         return new StreamResponse(resp.statusCode(), resp.headers(), resp.body());
     }
 

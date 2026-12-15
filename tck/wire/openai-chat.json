@@ -150,7 +150,8 @@
             "path": "/v1/chat/completions",
             "required_headers": {
               "authorization": "Bearer sk-compat",
-              "accept": "text/event-stream"
+              "accept": "text/event-stream",
+              "accept-encoding": "identity"
             },
             "body_contains": {
               "stream": true,
@@ -280,6 +281,60 @@
           "finish_reason": { "kind": "filtered", "reason": { "kind": "safety" } },
           "usage": { "input_tokens": 5, "output_tokens": 3, "cached_tokens": 0 },
           "model_id": "gpt-6-luna"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-streaming-content-encoded",
+      "description": "A 200 streaming response with Content-Encoding: gzip, although identity was requested, fails closed with parse instead of feeding compressed bytes to the SSE parser",
+      "mode": "stream",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "required_headers": {
+              "accept-encoding": "identity"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream",
+              "content-encoding": "gzip"
+            },
+            "body_text": "data: [DONE]\n\n"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
         }
       }
     },

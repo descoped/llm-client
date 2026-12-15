@@ -186,7 +186,7 @@ class OpenAiResponsesProvider(LlmProvider):
 
         try:
             val = json.loads(raw_body)
-        except json.JSONDecodeError as exc:
+        except (ValueError, RecursionError) as exc:
             raise LlmProviderError.parse(f"invalid Responses JSON: {exc}") from exc
         if not isinstance(val, dict):
             raise LlmProviderError.parse("invalid Responses JSON: root must be object")
@@ -473,7 +473,7 @@ def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
                 else:
                     try:
                         parsed = json.loads(args_str)
-                    except json.JSONDecodeError as exc:
+                    except (ValueError, RecursionError) as exc:
                         if is_incomplete:
                             continue
                         raise LlmProviderError.parse(
@@ -531,7 +531,7 @@ class _ResponsesStreamTranslator:
             return []
         try:
             val = json.loads(data)
-        except json.JSONDecodeError as exc:
+        except (ValueError, RecursionError) as exc:
             raise LlmProviderError.parse(f"invalid Responses SSE JSON: {exc}") from exc
         if not isinstance(val, dict):
             return []
