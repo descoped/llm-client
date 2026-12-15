@@ -261,7 +261,15 @@ async fn run_smoke_target(
                     ));
                 }
                 if name == WEATHER_TOOL_NAME {
-                    let _input_obj: &serde_json::Map<String, Value> = input;
+                    let has_city = input
+                        .get("city")
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| !s.trim().is_empty());
+                    if !has_city {
+                        return Err(format!(
+                            "{target_name}/tool_roundtrip turn 1 get_weather input missing non-empty string 'city'"
+                        ));
+                    }
                     matched_weather_call = true;
                 }
                 tool_results.push(ContentBlock::ToolResult {
@@ -628,6 +636,12 @@ fn collect_live_targets() -> Vec<LiveTarget> {
 #[tokio::test]
 #[ignore = "opt-in live vendor smoke test (run via `just smoke-rust`)"]
 async fn live_vendor_smoke() {
+    if std::env::var("LLM_CLIENT_LIVE_SMOKE").as_deref() != Ok("1") {
+        println!(
+            "Skipping live_vendor_smoke: set LLM_CLIENT_LIVE_SMOKE=1 (or run `just smoke-rust`) to invoke real vendor APIs."
+        );
+        return;
+    }
     let targets = collect_live_targets();
     if targets.is_empty() {
         println!("No live vendor smoke targets configured. Set one or more of:");

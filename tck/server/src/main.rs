@@ -872,4 +872,29 @@ mod tests {
             Some(&JsonValue::Number(0.0))
         );
     }
+
+    #[test]
+    fn loads_repo_smoke_selftest_scenarios() {
+        let smoke_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("smoke-selftest");
+        let scenarios = load_scenarios(&smoke_dir).expect("load smoke-selftest scenarios");
+        for id in [
+            "smoke/openai",
+            "smoke/gemini",
+            "smoke/anthropic",
+            "smoke/openrouter",
+            "smoke/azure",
+            "smoke/compat",
+        ] {
+            let sc = scenarios
+                .get(id)
+                .unwrap_or_else(|| panic!("missing smoke selftest scenario {id}"));
+            assert_eq!(
+                sc.exchanges.len(),
+                5,
+                "smoke selftest scenario {id} must define 5 exchanges"
+            );
+        }
+    }
 }

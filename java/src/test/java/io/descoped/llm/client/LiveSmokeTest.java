@@ -417,15 +417,28 @@ final class LiveSmokeTest {
             return;
         }
 
+        List<String> failures = new ArrayList<>();
         for (SmokeTarget target : targets) {
             System.out.println(
                     "[live-smoke] running target=" + target.name() + " model=" + target.model());
             try (ProviderCredential credential = target.openCredential();
                     LlmProvider provider = LlmProviders.create(target.profile(), credential)) {
                 runSmokeTarget(provider, target.name(), target.model());
+                System.out.println(
+                        "[live-smoke] PASS target=" + target.name() + " model=" + target.model());
+            } catch (RuntimeException | AssertionError e) {
+                String msg =
+                        target.name()
+                                + " (model="
+                                + target.model()
+                                + "): "
+                                + (e.getMessage() != null ? e.getMessage() : e.toString());
+                System.err.println("[live-smoke] FAIL " + msg);
+                failures.add(msg);
             }
-            System.out.println(
-                    "[live-smoke] PASS target=" + target.name() + " model=" + target.model());
+        }
+        if (!failures.isEmpty()) {
+            fail("live vendor smoke failures:\n" + String.join("\n", failures));
         }
     }
 

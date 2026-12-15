@@ -539,10 +539,19 @@ async def test_live_vendor_smoke() -> None:
             )
         return
 
+    failures: list[str] = []
     for target in targets:
         cred_ctx = target.credential if target.credential is not None else contextlib.nullcontext()
-        with cred_ctx:
-            async with create_provider(
-                target.profile, target.credential, ClientOptions()
-            ) as provider:
-                await run_smoke_target(provider, target.name, target.model)
+        try:
+            with cred_ctx:
+                async with create_provider(
+                    target.profile, target.credential, ClientOptions()
+                ) as provider:
+                    await run_smoke_target(provider, target.name, target.model)
+        except (Exception, pytest.fail.Exception) as exc:
+            msg = f"{target.name} ({target.model}): {exc}"
+            print(f"[smoke] FAIL {msg}")
+            failures.append(msg)
+
+    if failures:
+        pytest.fail("live vendor smoke failures:\n" + "\n".join(failures))

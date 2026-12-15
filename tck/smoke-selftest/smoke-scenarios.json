@@ -113,7 +113,23 @@
             "body_contains": {
               "model": "gpt-6-luna",
               "max_output_tokens": 128,
-              "tool_choice": "none"
+              "tool_choice": "none",
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user"
+                },
+                {
+                  "type": "function_call",
+                  "call_id": "call_smoke_1",
+                  "name": "get_weather"
+                },
+                {
+                  "type": "function_call_output",
+                  "call_id": "call_smoke_1",
+                  "output": "{\"city\":\"Oslo\",\"temp_c\":2,\"condition\":\"clear\"}"
+                }
+              ]
             }
           },
           "response": {
@@ -479,7 +495,35 @@
             "body_contains": {
               "model": "claude-sonnet-4-6",
               "max_tokens": 128,
-              "tool_choice": { "type": "none" }
+              "tool_choice": { "type": "none" },
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [{ "type": "text", "text": "Use the get_weather tool to check the weather in Oslo." }]
+                },
+                {
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "tool_use",
+                      "id": "toolu_smoke_1",
+                      "name": "get_weather",
+                      "input": { "city": "Oslo" }
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "tool_result",
+                      "tool_use_id": "toolu_smoke_1",
+                      "content": "{\"city\":\"Oslo\",\"temp_c\":2,\"condition\":\"clear\"}",
+                      "is_error": false
+                    }
+                  ]
+                }
+              ]
             }
           },
           "response": {
@@ -642,7 +686,26 @@
             "body_contains": {
               "model": "openai/gpt-6-luna",
               "max_tokens": 128,
-              "tool_choice": "none"
+              "tool_choice": "none",
+              "messages": [
+                { "role": "system", "content": "You are a concise test assistant." },
+                { "role": "user", "content": "Use the get_weather tool to check the weather in Oslo." },
+                {
+                  "role": "assistant",
+                  "tool_calls": [
+                    {
+                      "id": "call_or_1",
+                      "type": "function",
+                      "function": { "name": "get_weather" }
+                    }
+                  ]
+                },
+                {
+                  "role": "tool",
+                  "tool_call_id": "call_or_1",
+                  "content": "{\"city\":\"Oslo\",\"temp_c\":2,\"condition\":\"clear\"}"
+                }
+              ]
             }
           },
           "response": {
@@ -807,7 +870,26 @@
             "body_contains": {
               "model": "gpt-6-luna",
               "max_completion_tokens": 128,
-              "tool_choice": "none"
+              "tool_choice": "none",
+              "messages": [
+                { "role": "system", "content": "You are a concise test assistant." },
+                { "role": "user", "content": "Use the get_weather tool to check the weather in Oslo." },
+                {
+                  "role": "assistant",
+                  "tool_calls": [
+                    {
+                      "id": "call_az_1",
+                      "type": "function",
+                      "function": { "name": "get_weather" }
+                    }
+                  ]
+                },
+                {
+                  "role": "tool",
+                  "tool_call_id": "call_az_1",
+                  "content": "{\"city\":\"Oslo\",\"temp_c\":2,\"condition\":\"clear\"}"
+                }
+              ]
             }
           },
           "response": {
@@ -965,7 +1047,26 @@
             "body_contains": {
               "model": "llama3.3",
               "max_tokens": 128,
-              "tool_choice": "none"
+              "tool_choice": "none",
+              "messages": [
+                { "role": "system", "content": "You are a concise test assistant." },
+                { "role": "user", "content": "Use the get_weather tool to check the weather in Oslo." },
+                {
+                  "role": "assistant",
+                  "tool_calls": [
+                    {
+                      "id": "call_compat_1",
+                      "type": "function",
+                      "function": { "name": "get_weather" }
+                    }
+                  ]
+                },
+                {
+                  "role": "tool",
+                  "tool_call_id": "call_compat_1",
+                  "content": "{\"city\":\"Oslo\",\"temp_c\":2,\"condition\":\"clear\"}"
+                }
+              ]
             }
           },
           "response": {

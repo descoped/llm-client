@@ -599,17 +599,25 @@ describe("@descoped/llm-client live smoke harness", () => {
         return;
       }
 
+      const failures: string[] = [];
       for (const target of targets) {
         const { profile, credential } = target.build();
         try {
           const provider = createProvider(profile, credential);
           await runSmokeTarget(provider, target.targetName, target.model);
           console.info(`PASS ${target.targetName} (model=${target.model})`);
+        } catch (err) {
+          const msg = `${target.targetName} (model=${target.model}): ${err instanceof Error ? err.message : String(err)}`;
+          console.error(`FAIL ${msg}`);
+          failures.push(msg);
         } finally {
           credential?.close();
         }
       }
+      if (failures.length > 0) {
+        throw new Error(`live vendor smoke failures:\n${failures.join("\n")}`);
+      }
     },
-    120_000,
+    600_000,
   );
 });
