@@ -8,7 +8,8 @@
       "cases": [
         "vectors/cassette/jcs-minimal-request",
         "vectors/cassette/jcs-tool-and-reasoning-request",
-        "vectors/cassette/jcs-float-and-utf16-key-order"
+        "vectors/cassette/jcs-float-and-utf16-key-order",
+        "vectors/cassette/jcs-numbers-above-2-pow-53"
       ]
     },
     {
@@ -60,6 +61,7 @@
         "vectors/profile/valid-loopback-authless",
         "vectors/profile/valid-loopback-ipv6",
         "vectors/profile/valid-azure-pair",
+        "vectors/profile/valid-serves-duplicates-normalized",
         "vectors/profile/err-unknown-field",
         "vectors/profile/err-invalid-id",
         "vectors/profile/err-invalid-credential-ref",

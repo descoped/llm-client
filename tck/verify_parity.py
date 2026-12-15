@@ -47,7 +47,8 @@ def _jcs_number(val: int | float) -> str:
         return "0"
     sign = "-" if math.copysign(1.0, val) < 0 else ""
     a = abs(val)
-    if a == math.trunc(a) and a < 1e21:
+    # Exact up to 2^53; above it ES prints shortest round-trip digits padded with zeros (repr path).
+    if a == math.trunc(a) and a <= 2**53:
         return f"{sign}{int(a)}"
     # Python's shortest-roundtrip repr matches ECMAScript Ryu for finite floats;
     # normalize exponent thresholds (1e-6 <= a < 1e21 uses fixed notation in ES/JCS).
@@ -65,7 +66,7 @@ def _jcs_number(val: int | float) -> str:
             return f"{sign}0.{'0' * (-exp - 1)}{digits}"
         exp_sign = "+" if exp >= 0 else "-"
         return f"{sign}{mant}e{exp_sign}{abs(exp)}"
-    return f"{sign}{s}"
+    return f"{sign}{s.removesuffix('.0')}"
 
 
 def jcs_dumps(value: Any) -> str:

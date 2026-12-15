@@ -171,7 +171,7 @@ class ProviderProfile:
             base_url=base_url,
             api_version=api_version,
             deployment=deployment,
-            serves=tuple(params.serves),
+            serves=tuple(dict.fromkeys(params.serves)),
             default_model=params.default_model,
             default_reasoning=params.default_reasoning,
         )

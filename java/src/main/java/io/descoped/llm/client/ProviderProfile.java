@@ -143,7 +143,7 @@ public final class ProviderProfile {
                 normalizedBaseUrl,
                 apiVersion,
                 deployment,
-                params.serves(),
+                params.serves().stream().distinct().toList(),
                 params.defaultModel(),
                 params.defaultReasoning());
     }

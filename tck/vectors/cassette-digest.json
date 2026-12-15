@@ -134,6 +134,53 @@
       },
       "expected_canonical_json": "{\"max_tokens\":64,\"messages\":[{\"content\":[{\"kind\":\"text\",\"text\":\"JCS edge\"}],\"role\":\"user\"}],\"model\":\"gpt-6.2-sol\",\"response_format\":{\"kind\":\"auto\"},\"sampling\":{\"temperature\":1,\"top_p\":0},\"tools\":[{\"description\":\"Tests UTF-16 key ordering and JCS number normalization\",\"input_schema\":{\"additionalProperties\":false,\"properties\":{\"😀\":{\"type\":\"string\"},\"！\":{\"type\":\"string\"}},\"required\":[\"！\",\"😀\"],\"type\":\"object\"},\"name\":\"unicode_keys\"}]}",
       "expected_sha256_hex": "660846b8203eca07d19bffcf303b1a6b3e8964ef7cca9f8711bce0ffedc58d05"
+    },
+    {
+      "id": "vectors/cassette/jcs-numbers-above-2-pow-53",
+      "description": "RFC 8785 JCS formats every number as an IEEE 754 double with ECMAScript Number::toString: 2^60 -> 1152921504606847000, -(2^53+1) -> -9007199254740992, 1e21 -> 1e+21",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "JCS big numbers"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "big_numbers",
+            "description": "Tests ECMAScript number formatting above 2^53",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "n"
+              ],
+              "properties": {
+                "n": {
+                  "type": "integer",
+                  "maximum": 1152921504606846976,
+                  "minimum": -9007199254740993,
+                  "exclusiveMaximum": 1e+21,
+                  "multipleOf": 123456789012345680000
+                }
+              }
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "expected_canonical_json": "{\"max_tokens\":64,\"messages\":[{\"content\":[{\"kind\":\"text\",\"text\":\"JCS big numbers\"}],\"role\":\"user\"}],\"model\":\"gpt-6.2-sol\",\"response_format\":{\"kind\":\"auto\"},\"sampling\":{},\"tools\":[{\"description\":\"Tests ECMAScript number formatting above 2^53\",\"input_schema\":{\"additionalProperties\":false,\"properties\":{\"n\":{\"exclusiveMaximum\":1e+21,\"maximum\":1152921504606847000,\"minimum\":-9007199254740992,\"multipleOf\":123456789012345680000,\"type\":\"integer\"}},\"required\":[\"n\"],\"type\":\"object\"},\"name\":\"big_numbers\"}]}",
+      "expected_sha256_hex": "7bba4438f83e31fd1f48e0f8cc3c7cfe6bded903ab1e3f9695ec36f2f9d6c715"
     }
   ]
 }
