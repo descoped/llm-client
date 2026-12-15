@@ -7,22 +7,46 @@
     <groupId>io.descoped.llm</groupId>
     <artifactId>llm-client</artifactId>
     <version>0.1.0-SNAPSHOT</version>
-    <packaging>jar</packaging>
 
     <name>Descoped LLM Client</name>
     <description>Direct, zero-framework Java 25 LLM client library implementing the descoped/llm-client v0.1 specification.</description>
     <url>https://github.com/descoped/llm-client</url>
 
+    <organization>
+        <name>Descoped</name>
+        <url>https://descoped.io</url>
+    </organization>
+
     <licenses>
         <license>
-            <name>Apache-2.0</name>
+            <name>The Apache License, Version 2.0</name>
             <url>https://www.apache.org/licenses/LICENSE-2.0.txt</url>
         </license>
     </licenses>
 
+    <scm>
+        <connection>scm:git:git://github.com/descoped/llm-client.git</connection>
+        <developerConnection>scm:git:git@github.com:descoped/llm-client.git</developerConnection>
+        <url>https://github.com/descoped/llm-client</url>
+        <tag>HEAD</tag>
+    </scm>
+
+    <!-- SNAPSHOTs are read from Descoped's public SNAPSHOT repository; Maven Central stays the implicit default for
+         releases. Never the id `descoped-snapshots` here: that server holds the publishing token. -->
+    <repositories>
+        <repository>
+            <id>descoped-snapshots-public</id>
+            <url>https://maven.descoped.io/</url>
+            <releases>
+                <enabled>false</enabled>
+            </releases>
+        </repository>
+    </repositories>
+
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+        <project.build.outputTimestamp>2026-12-15T00:10:00Z</project.build.outputTimestamp>
         <maven.compiler.release>25</maven.compiler.release>
         <safe-buffers.version>0.3.0</safe-buffers.version>
         <jackson.version>3.3.0</jackson.version>
@@ -50,7 +74,50 @@
     </dependencies>
 
     <build>
+        <pluginManagement>
+            <plugins>
+                <!-- Plugins called from the command line by CI's snapshot job. -->
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-source-plugin</artifactId>
+                    <version>3.4.0</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-help-plugin</artifactId>
+                    <version>3.6.0</version>
+                </plugin>
+            </plugins>
+        </pluginManagement>
+
         <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-enforcer-plugin</artifactId>
+                <version>3.7.0</version>
+                <executions>
+                    <execution>
+                        <id>enforce</id>
+                        <goals>
+                            <goal>enforce</goal>
+                        </goals>
+                        <configuration>
+                            <rules>
+                                <requireMavenVersion>
+                                    <version>[3.9.0,4.0.0-alpha)</version>
+                                </requireMavenVersion>
+                            </rules>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-deploy-plugin</artifactId>
+                <version>3.2.0</version>
+            </plugin>
+
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-compiler-plugin</artifactId>

@@ -71,9 +71,12 @@ disagrees with a TCK case, fix the language, not the fixture, unless `spec/v0.1.
 - **Latest stable & pinned CI:** use the latest stable versions of languages, dependencies, and toolchains; pin every
   GitHub Action by full commit SHA with a `# vX.Y.Z` comment.
 - **PR workflow & owner-gated releases:** changes land on `main` through pull requests (never force-push `main`).
-  Package publishing (crates.io, npm, PyPI, Maven Central, Go tags) happens only on the owner's explicit word. Java
-  SNAPSHOTs go only from CI on `main` to `https://maven.descoped.io/` (never add `<distributionManagement>`). Ask the
-  owner before making product or packaging decisions.
+  Package publishing (crates.io, npm, PyPI, Maven Central, Go tags) happens only on the owner's explicit word.
+  SNAPSHOTs go only to `maven.descoped.io` (Descoped's AWS CodeArtifact), from CI's `snapshot` job, on `main` only:
+  a push, or a `workflow_dispatch` there. The job names the target on its command line
+  (`-DaltSnapshotDeploymentRepository`), and `java/pom.xml` has no `<distributionManagement>` at all: that is what
+  makes a release version fail to deploy there. Never add one. No AWS account ID or CodeArtifact endpoint in any
+  public file (POM, workflow, deployed POM, CI log). Ask the owner before making product or packaging decisions.
 
 ## Commands
 

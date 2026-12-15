@@ -11,7 +11,8 @@ by one normative specification ([spec/v0.1.md](spec/v0.1.md)) and one shared exe
 > **Status:** M0 (normative v0.1 spec + executable 111-case Conformance TCK), M1 (Rust North Star
 > `descoped-llm-client`), and M2 (TypeScript `@descoped/llm-client`, Python `descoped-llm-client`, Java 25
 > `io.descoped.llm:llm-client`, and Go `github.com/descoped/llm-client/go`) are all implemented and hardened at **100%
-> parity** against `tck/manifest.json`. No public releases have been published yet.
+> parity** against `tck/manifest.json`. Java SNAPSHOTs (`0.1.0-SNAPSHOT`) publish from `main` CI to
+> `https://maven.descoped.io/`; no public releases have been published yet.
 
 ## Design principles
 
