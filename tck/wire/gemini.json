@@ -353,7 +353,7 @@
     },
     {
       "id": "wire/gemini/path-segment-dot-dot-percent-encoded",
-      "description": "A model id of \"..\" is a dot-segment and is percent-encoded as %2E%2E so it cannot traverse the request path",
+      "description": "A model id of \"..\" is a dot-segment and is percent-encoded as %2E%2E in the request path (spec §6.1 path-segment encoding)",
       "mode": "unary",
       "profile": {
         "id": "gemini-tck",
@@ -441,7 +441,7 @@
     },
     {
       "id": "wire/gemini/path-segment-dot-percent-encoded",
-      "description": "A model id of \".\" is a dot-segment and is percent-encoded as %2E so it cannot traverse the request path",
+      "description": "A model id of \".\" is a dot-segment and is percent-encoded as %2E in the request path (spec §6.1 path-segment encoding)",
       "mode": "unary",
       "profile": {
         "id": "gemini-tck",
