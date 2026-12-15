@@ -201,7 +201,12 @@ fn run_credential_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Ve
                 default_reasoning: None,
             })
             .unwrap();
-            match create_provider(profile, Some(cred), ClientOptions::default()) {
+            let mut options = ClientOptions::default();
+            if let Some(co) = case.get("client_options") {
+                options.openrouter_referer = co["openrouter_referer"].as_str().map(String::from);
+                options.openrouter_title = co["openrouter_title"].as_str().map(String::from);
+            }
+            match create_provider(profile, Some(cred), options) {
                 Err(e) => e.kind_str() == exp["error_kind"].as_str().unwrap(),
                 Ok(_) => false,
             }

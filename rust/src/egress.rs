@@ -164,6 +164,7 @@ pub struct HttpEgress {
 
 impl HttpEgress {
     pub fn new(options: ClientOptions) -> Result<Self, LlmProviderError> {
+        options.validate()?;
         let client = Client::builder()
             .connect_timeout(options.connect_timeout)
             .redirect(reqwest::redirect::Policy::none())

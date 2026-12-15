@@ -1288,3 +1288,35 @@ func TestResponseAndMessageHelperEdgeCases(t *testing.T) {
 		t.Fatalf("expected ErrKindConfiguration when WithBaseURL passed to AzureOpenAI, got %v", err)
 	}
 }
+
+// ClientOptions validation (spec §6.1): negative values and bad OpenRouter headers fail closed before any
+// provider exists; the zero value of a duration means "use the default".
+func TestClientOptionsValidation(t *testing.T) {
+	blank, multiline, nonASCII := "   ", "a\nb", "café"
+	for name, mutate := range map[string]func(*ClientOptions){
+		"negative connect":  func(o *ClientOptions) { o.ConnectTimeout = -time.Second },
+		"negative unary":    func(o *ClientOptions) { o.UnaryDeadline = -time.Second },
+		"negative awaiting": func(o *ClientOptions) { o.AwaitingResponse = -time.Second },
+		"negative idle":     func(o *ClientOptions) { o.StreamIdle = -time.Second },
+		"negative backoff":  func(o *ClientOptions) { o.RetryBackoffBase = -time.Millisecond },
+		"negative retries":  func(o *ClientOptions) { o.MaxRateLimitRetries = -1 },
+		"blank referer":     func(o *ClientOptions) { o.OpenRouterReferer = &blank },
+		"multiline title":   func(o *ClientOptions) { o.OpenRouterTitle = &multiline },
+		"non-ascii title":   func(o *ClientOptions) { o.OpenRouterTitle = &nonASCII },
+	} {
+		opts := DefaultClientOptions()
+		mutate(&opts)
+		if err := opts.validate(); err == nil || err.KindStr() != "configuration" {
+			t.Errorf("%s: expected a configuration error, got %v", name, err)
+		}
+	}
+	okReferer := "https://example.test/app"
+	opts := DefaultClientOptions()
+	opts.OpenRouterReferer = &okReferer
+	if err := opts.validate(); err != nil {
+		t.Errorf("valid options refused: %v", err)
+	}
+	if err := (ClientOptions{}).validate(); err != nil {
+		t.Errorf("zero ClientOptions must be accepted (it selects defaults): %v", err)
+	}
+}

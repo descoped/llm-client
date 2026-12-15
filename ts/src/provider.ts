@@ -75,6 +75,7 @@ function validateNonNegFiniteNumber(
   defaultValue: number,
   field: string,
   requireInteger = false,
+  requirePositive = false,
 ): number {
   if (value === undefined) {
     return defaultValue;
@@ -83,10 +84,11 @@ function validateNonNegFiniteNumber(
     typeof value !== "number" ||
     !Number.isFinite(value) ||
     value < 0 ||
+    (requirePositive && value === 0) ||
     (requireInteger && !Number.isInteger(value))
   ) {
     throw LlmClientError.configuration(
-      `ClientOptions.${field} must be a finite non-negative ${requireInteger ? "integer" : "number"}`,
+      `ClientOptions.${field} must be a finite ${requirePositive ? "positive" : "non-negative"} ${requireInteger ? "integer" : "number"}`,
     );
   }
   return value;
@@ -101,6 +103,9 @@ function validatePrintableAsciiHeader(
   }
   if (typeof value !== "string") {
     throw LlmClientError.configuration(`ClientOptions.${field} must be a string`);
+  }
+  if (value.trim().length === 0) {
+    throw LlmClientError.configuration(`ClientOptions.${field} must not be blank`);
   }
   for (let i = 0; i < value.length; i++) {
     const code = value.charCodeAt(i);
@@ -127,21 +132,29 @@ export function resolveClientOptions(options: ClientOptions = {}): ResolvedClien
       options.connectTimeoutMs,
       DEFAULT_CONNECT_TIMEOUT_MS,
       "connectTimeoutMs",
+      false,
+      true,
     ),
     unaryDeadlineMs: validateNonNegFiniteNumber(
       options.unaryDeadlineMs,
       DEFAULT_UNARY_DEADLINE_MS,
       "unaryDeadlineMs",
+      false,
+      true,
     ),
     awaitingResponseMs: validateNonNegFiniteNumber(
       options.awaitingResponseMs,
       DEFAULT_AWAITING_RESPONSE_MS,
       "awaitingResponseMs",
+      false,
+      true,
     ),
     streamIdleMs: validateNonNegFiniteNumber(
       options.streamIdleMs,
       DEFAULT_STREAM_IDLE_MS,
       "streamIdleMs",
+      false,
+      true,
     ),
     retryBackoffBaseMs: validateNonNegFiniteNumber(
       options.retryBackoffBaseMs,
