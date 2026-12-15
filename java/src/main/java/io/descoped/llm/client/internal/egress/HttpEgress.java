@@ -178,6 +178,18 @@ public final class HttpEgress implements AutoCloseable {
                                 HttpRequest.newBuilder(requestFactory.get(), (name, value) -> true)
                                         .setHeader("Accept-Encoding", "identity")
                                         .build());
+        // A server that ignores identity would feed compressed bytes to the SSE parser: refuse.
+        if (resp.statusCode() >= 200
+                && resp.statusCode() < 300
+                && resp.headers().allValues("content-encoding").stream()
+                        .flatMap(value -> java.util.Arrays.stream(value.split(",")))
+                        .map(String::trim)
+                        .anyMatch(token -> !token.isEmpty() && !token.equalsIgnoreCase("identity"))) {
+            resp.body().cancel();
+            throw new LlmProviderError.Parse(
+                            "streaming response is content-encoded although identity was requested")
+                    .toException();
+        }
         return new StreamResponse(resp.statusCode(), resp.headers(), resp.body());
     }
 

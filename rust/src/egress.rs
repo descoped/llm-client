@@ -241,11 +241,29 @@ impl HttpEgress {
         F: FnMut(&Client) -> Result<reqwest::RequestBuilder, LlmProviderError>,
     {
         // Stream idle is measured on raw wire bytes, so the body must not be content-encoded.
-        self.retry_429(cancel, None, UpstreamTimeoutPhase::AwaitingResponse, || {
-            build_req(&self.client)
-                .map(|req| req.header(reqwest::header::ACCEPT_ENCODING, "identity"))
-        })
-        .await
+        let resp = self
+            .retry_429(cancel, None, UpstreamTimeoutPhase::AwaitingResponse, || {
+                build_req(&self.client)
+                    .map(|req| req.header(reqwest::header::ACCEPT_ENCODING, "identity"))
+            })
+            .await?;
+        // A server that ignores `identity` would feed compressed bytes to the SSE parser: refuse.
+        if resp.status().is_success() {
+            let encoded = resp
+                .headers()
+                .get_all(reqwest::header::CONTENT_ENCODING)
+                .iter()
+                .filter_map(|v| v.to_str().ok())
+                .flat_map(|v| v.split(','))
+                .map(str::trim)
+                .any(|v| !v.is_empty() && !v.eq_ignore_ascii_case("identity"));
+            if encoded {
+                return Err(LlmProviderError::parse(
+                    "streaming response is content-encoded although identity was requested",
+                ));
+            }
+        }
+        Ok(resp)
     }
 
     async fn retry_429<F>(
