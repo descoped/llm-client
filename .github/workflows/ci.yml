@@ -212,7 +212,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The floor go.mod claims, and the latest stable release.
+          # The floor go.mod claims, and the latest stable release. A red "latest" leg can also mean a
+          # new Go release added a vet or gofmt rule, not that the code broke.
           - label: floor
             go-version: ""
             go-version-file: go/go.mod
