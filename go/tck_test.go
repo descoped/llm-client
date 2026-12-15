@@ -1753,3 +1753,34 @@ func TestCaptureSafeHeadersCombinesSpellings(t *testing.T) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 }
+
+// A transport failure (nothing listens on the port) must not carry the request URL: its path holds the
+// endpoint and, on list_models, a page token.
+func TestTransportErrorDoesNotEchoTheRequestURL(t *testing.T) {
+	provider, err := OpenAICompatible("http://127.0.0.1:1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer provider.Close()
+	_, err = provider.Dispatch(context.Background(), LlmRequest{
+		Model:     "m",
+		Messages:  []Message{UserMessage("hi")},
+		MaxTokens: 16,
+	})
+	if err == nil {
+		t.Fatal("nothing listens on port 1")
+	}
+	text := fmt.Sprintf("%v %+v", err, err)
+	if strings.Contains(text, "/v1/chat/completions") {
+		t.Fatalf("error leaked the request URL: %s", text)
+	}
+}
+
+// One name in two spellings combines before the value is judged: an unsafe first value makes the whole
+// header "<non-ascii>", as in the other languages.
+func TestCaptureSafeHeadersJudgesTheJoinedValue(t *testing.T) {
+	got := CaptureSafeHeaders(http.Header{"X-Request-Id": {"café"}, "x-request-id": {"b"}})
+	if want := map[string]string{"x-request-id": "<non-ascii>"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
