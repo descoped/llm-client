@@ -234,6 +234,18 @@ class ChunkStream(AsyncIterator[StreamingChunk]):
         await self.aclose()
 
 
+def _transport_error_text(exc: httpx.HTTPError) -> str:
+    """Message for a transport failure.
+
+    h11 puts a rejected header value (which can be the API key) into its exception text, and httpx
+    re-raises it as `LocalProtocolError`, so that class gets a fixed message. Other transport
+    messages carry no request data.
+    """
+    if isinstance(exc, httpx.LocalProtocolError):
+        return "invalid HTTP request (local protocol error)"
+    return str(exc)
+
+
 class HttpEgress:
     """Shared async HTTP transport with configured timeouts, 429 retry, and SSE streaming."""
 
@@ -290,7 +302,7 @@ class HttpEgress:
         except (TimeoutError, httpx.TimeoutException) as exc:
             raise LlmProviderError.upstream_timeout(UpstreamTimeoutPhase.REQUEST_DEADLINE) from exc
         except httpx.HTTPError as exc:
-            raise LlmProviderError.http(str(exc)) from exc
+            raise LlmProviderError.http(_transport_error_text(exc)) from exc
 
     async def send_stream_with_retry(
         self,
@@ -381,7 +393,7 @@ class HttpEgress:
         except (TimeoutError, httpx.TimeoutException) as exc:
             raise LlmProviderError.upstream_timeout(timeout_phase) from exc
         except httpx.HTTPError as exc:
-            raise LlmProviderError.http(str(exc)) from exc
+            raise LlmProviderError.http(_transport_error_text(exc)) from exc
 
     async def read_error_body(
         self,
@@ -412,7 +424,7 @@ class HttpEgress:
         except (TimeoutError, httpx.TimeoutException) as exc:
             raise LlmProviderError.upstream_timeout(UpstreamTimeoutPhase.AWAITING_RESPONSE) from exc
         except httpx.HTTPError as exc:
-            raise LlmProviderError.http(str(exc)) from exc
+            raise LlmProviderError.http(_transport_error_text(exc)) from exc
 
     def iter_sse_stream(
         self,
@@ -482,4 +494,4 @@ class HttpEgress:
         except (TimeoutError, httpx.TimeoutException) as exc:
             raise LlmProviderError.upstream_timeout(UpstreamTimeoutPhase.STREAM_IDLE) from exc
         except httpx.HTTPError as exc:
-            raise LlmProviderError.http(str(exc)) from exc
+            raise LlmProviderError.http(_transport_error_text(exc)) from exc

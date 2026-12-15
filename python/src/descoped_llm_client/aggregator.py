@@ -132,7 +132,7 @@ class StreamAggregator:
                 else:
                     try:
                         parsed = json.loads(raw_args)
-                    except json.JSONDecodeError as exc:
+                    except (ValueError, RecursionError) as exc:
                         raise AggregatorError(InvalidToolArgsDetail(str(exc))) from exc
                     if not isinstance(parsed, dict):
                         raise AggregatorError(

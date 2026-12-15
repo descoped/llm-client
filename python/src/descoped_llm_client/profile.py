@@ -39,7 +39,8 @@ def _is_loopback_host(hostname: str) -> bool:
 
 def validate_and_normalize_base_url(raw: str) -> tuple[str, bool]:
     if not raw or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in raw):
-        raise ProfileError.invalid_base_url(f"malformed URL '{raw}'")
+        # Messages never echo `raw`: it may carry `user:password@` userinfo.
+        raise ProfileError.invalid_base_url("malformed URL")
     if "?" in raw or "#" in raw:
         raise ProfileError.invalid_base_url("base_url must not contain query or fragment")
     try:
@@ -47,7 +48,7 @@ def validate_and_normalize_base_url(raw: str) -> tuple[str, bool]:
         # Validate port eagerly (raises ValueError on malformed or out-of-range port).
         _ = parsed.port
     except ValueError as exc:
-        raise ProfileError.invalid_base_url(f"malformed URL '{raw}': {exc}") from exc
+        raise ProfileError.invalid_base_url("malformed URL") from exc
 
     if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
         raise ProfileError.invalid_base_url("base_url must not contain userinfo")
@@ -112,9 +113,7 @@ class ProviderProfile:
     @classmethod
     def create(cls, params: ProviderProfileParams) -> ProviderProfile:
         if not is_valid_identifier(params.id):
-            raise ProfileError.invalid_id(
-                f"id '{params.id}' must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{{0,63}}$"
-            )
+            raise ProfileError.invalid_id("id must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
 
         cred_ref: CredentialRef | None = None
         if params.credential_ref is not None:
@@ -195,7 +194,7 @@ class ProviderProfile:
         try:
             kind = ProviderKind(raw_kind)
         except ValueError as exc:
-            raise ProfileError.invalid_id(f"invalid kind '{raw_kind}'") from exc
+            raise ProfileError.invalid_id("invalid kind") from exc
 
         cred_ref = _opt_str(value, "credential_ref")
         base_url = _opt_str(value, "base_url")
@@ -224,9 +223,7 @@ class ProviderProfile:
             try:
                 default_reasoning = ReasoningEffort(raw_reasoning)
             except ValueError as exc:
-                raise ProfileError.invalid_id(
-                    f"invalid default_reasoning '{raw_reasoning}'"
-                ) from exc
+                raise ProfileError.invalid_id("invalid default_reasoning") from exc
         else:
             raise ProfileError.invalid_id("field 'default_reasoning' must be a string")
 

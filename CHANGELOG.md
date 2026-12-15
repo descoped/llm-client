@@ -18,6 +18,9 @@ All notable changes to `descoped/llm-client` are documented here.
 - Opt-in live vendor smoke test harness (`just smoke` / `just smoke-{rust,ts,python,java,go}`) across all 5 languages covering unary text, streaming + `StreamAggregator`, multi-turn `tool_use` → `tool_result` round-trip with opaque signature preservation, and `ResponseFormat.json_schema` structured output, backed by shared loopback self-test scenarios (`tck/smoke-selftest/`) verified on every `just check` and CI run.
 
 ### Changed
+- Profile and credential errors no longer echo caller input: a malformed `base_url` (which may carry `user:password@`), an invalid `id` or an invalid `credential_ref` is reported without its text (all five languages).
+- Header secrets (`api_key`, `oauth_bearer`, `gcp_adc` access token) must not start or end with a space; HTTP stacks reject such a value and some echo it in their errors (all five languages; two new Layer 1 vectors).
+- Python: a success body that is not valid UTF-8, or that nests deeper than the recursion limit, now fails as `parse` like in the other languages (it raised `UnicodeDecodeError` or `RecursionError`).
 - Removed public API that nothing used, in all five languages: `ModelRequirements` and `MissingCapabilities` (with `computeMissingCapabilities` / `ComputeMissingCapabilities`), and Go's `CredentialStore` interface (credential retrieval belongs to the host application). The spec only named `ModelRequirements` in a section heading.
 - Rust: `ProviderCredential` is now an opaque struct sealing internal `Zeroizing<String>` fields (construct via `api_key`/`oauth_bearer`/`gcp_adc`, inspect via `auth_mode()`/`redacted_string()`/`gcp_project()`/`gcp_location()`).
 - Java: encapsulated `HttpEgress` under `io.descoped.llm.client.internal.egress` and changed `module-info.java` to non-transitive `requires java.net.http`.
