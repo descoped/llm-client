@@ -20,6 +20,7 @@ type SSEEvent struct {
 // SSEParser is an incremental bounded WHATWG-subset SSE parser (spec §3).
 type SSEParser struct {
 	lineBuf   []byte
+	started   bool
 	event     *string
 	dataLines []string
 }
@@ -83,6 +84,11 @@ func (p *SSEParser) Finish() ([]SSEEvent, error) {
 }
 
 func (p *SSEParser) processLine(line string) (SSEEvent, bool) {
+	// A byte order mark is discarded at the very start of the stream, nowhere else (WHATWG).
+	if !p.started {
+		p.started = true
+		line = strings.TrimPrefix(line, "\ufeff")
+	}
 	if line == "" {
 		return p.flushEvent()
 	}

@@ -137,7 +137,9 @@
         "vectors/sse/split-across-chunks-and-multiline-data",
         "vectors/sse/comments-and-unknown-fields-ignored",
         "vectors/sse/eof-flushes-unterminated-event",
-        "vectors/sse/err-line-exceeds-1mib"
+        "vectors/sse/err-line-exceeds-1mib",
+        "vectors/sse/leading-bom-discarded",
+        "vectors/sse/bom-only-at-stream-start"
       ]
     },
     {
