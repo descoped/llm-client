@@ -64,6 +64,12 @@ const utf8Encoder = new TextEncoder();
  * caller-controlled model/deployment names cannot inject path traversal or query delimiters.
  */
 export function encodePathSegment(segment: string): string {
+  if (segment === ".") {
+    return "%2E";
+  }
+  if (segment === "..") {
+    return "%2E%2E";
+  }
   const bytes = utf8Encoder.encode(segment);
   let out = "";
   for (const byte of bytes) {

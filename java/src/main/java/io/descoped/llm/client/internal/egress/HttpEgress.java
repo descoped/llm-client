@@ -1,7 +1,9 @@
-package io.descoped.llm.client.egress;
+package io.descoped.llm.client.internal.egress;
 
 import io.descoped.llm.client.CancellationToken;
 import io.descoped.llm.client.ClientOptions;
+import io.descoped.llm.client.egress.RetryPolicy;
+import io.descoped.llm.client.egress.SafeHeaders;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.error.SseParseException;
@@ -40,9 +42,9 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
- * Shared HTTP egress engine implementing configurable timeouts, bounded {@code 429}-only
- * {@code RateLimitRetry}, cancel-biased waiting, capped error-body reads, and raw-byte
- * {@code stream_idle} SSE streaming ({@code spec/v0.1.md} §6).
+ * Shared internal HTTP egress engine implementing configurable timeouts, no automatic redirects,
+ * bounded {@code 429}-only {@code RateLimitRetry}, cancel-biased waiting, capped error-body reads,
+ * and raw-byte {@code stream_idle} SSE streaming ({@code spec/v0.1.md} §6).
  */
 public final class HttpEgress implements AutoCloseable {
     /** Maximum error body bytes read on non-2xx streaming responses (1 MiB). */
@@ -60,7 +62,11 @@ public final class HttpEgress implements AutoCloseable {
      */
     public HttpEgress(ClientOptions options) {
         this.options = Objects.requireNonNull(options, "options");
-        this.client = HttpClient.newBuilder().connectTimeout(options.connectTimeout()).build();
+        this.client =
+                HttpClient.newBuilder()
+                        .connectTimeout(options.connectTimeout())
+                        .followRedirects(HttpClient.Redirect.NEVER)
+                        .build();
     }
 
     /**
@@ -226,7 +232,7 @@ public final class HttpEgress implements AutoCloseable {
      */
     public static LlmProviderError classifyGenericStatus(
             int status, HttpHeaders headers, String message, Duration maxRetryAfter) {
-        Map<String, String> safe = SafeHeaders.capture(headers);
+        Map<String, String> safe = SafeHeaders.capture(headers.map());
         LOGGER.log(
                 System.Logger.Level.WARNING,
                 "upstream provider returned error status={0} headers={1}",
@@ -324,43 +330,74 @@ public final class HttpEgress implements AutoCloseable {
         cancel.throwIfCancelled();
         CompletableFuture<HttpResponse<RawByteStream>> future =
                 client.sendAsync(request, RawByteStream.bodyHandler());
+        AtomicBoolean aborted = new AtomicBoolean(false);
+        future.whenComplete(
+                (r, _) -> {
+                    if (aborted.get() && r != null) {
+                        r.body().cancel();
+                    }
+                });
 
-        try (CancellationToken.Registration _ = cancel.onCancel(() -> future.cancel(true))) {
+        Runnable abortFuture =
+                () -> {
+                    aborted.set(true);
+                    future.cancel(true);
+                    if (future.isDone()
+                            && !future.isCancelled()
+                            && !future.isCompletedExceptionally()) {
+                        HttpResponse<RawByteStream> completed = future.join();
+                        if (completed != null) {
+                            completed.body().cancel();
+                        }
+                    }
+                };
+
+        try (CancellationToken.Registration _ = cancel.onCancel(abortFuture)) {
             cancel.throwIfCancelled();
             HttpResponse<RawByteStream> resp = future.get(stepTimeoutNanos, TimeUnit.NANOSECONDS);
             if (cancel.isCancelled()) {
+                aborted.set(true);
                 resp.body().cancel();
                 throw new LlmProviderError.Cancelled().toException();
             }
             return resp;
         } catch (LlmProviderException ex) {
-            future.cancel(true);
+            abortFuture.run();
             throw ex;
         } catch (TimeoutException ex) {
-            future.cancel(true);
+            abortFuture.run();
             if (cancel.isCancelled()) {
                 throw new LlmProviderError.Cancelled().toException();
             }
             throw new LlmProviderError.UpstreamTimeout(timeoutPhase).toException();
         } catch (CancellationException ex) {
+            abortFuture.run();
             if (cancel.isCancelled()) {
                 throw new LlmProviderError.Cancelled().toException();
             }
             throw new LlmProviderError.Http("HTTP request cancelled unexpectedly").toException();
         } catch (InterruptedException ex) {
-            future.cancel(true);
+            abortFuture.run();
             Thread.currentThread().interrupt();
             throw new LlmProviderError.Cancelled().toException();
         } catch (ExecutionException ex) {
+            abortFuture.run();
             if (cancel.isCancelled()) {
                 throw new LlmProviderError.Cancelled().toException();
             }
             Throwable cause = ex.getCause() == null ? ex : ex.getCause();
-            if (cause instanceof HttpConnectTimeoutException || cause instanceof HttpTimeoutException) {
+            if (cause instanceof HttpConnectTimeoutException
+                    || cause instanceof HttpTimeoutException) {
                 throw new LlmProviderError.UpstreamTimeout(timeoutPhase).toException();
             }
-            String detail = cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage();
+            String detail =
+                    cause.getMessage() == null
+                            ? cause.getClass().getSimpleName()
+                            : cause.getMessage();
             throw new LlmProviderError.Http(detail).toException();
+        } catch (RuntimeException | Error ex) {
+            abortFuture.run();
+            throw ex;
         }
     }
 
@@ -436,7 +473,8 @@ public final class HttpEgress implements AutoCloseable {
         private final AtomicBoolean cancelled = new AtomicBoolean(false);
         private volatile Flow.Subscription subscription;
 
-        RawByteStream() {}
+        /** Creates an empty raw byte stream. */
+        public RawByteStream() {}
 
         static HttpResponse.BodyHandler<RawByteStream> bodyHandler() {
             return _ -> new RawByteSubscriber(new RawByteStream());
@@ -656,6 +694,7 @@ public final class HttpEgress implements AutoCloseable {
         @Override
         public void close() {
             finished = true;
+            pending.clear();
             rawStream.cancel();
         }
     }

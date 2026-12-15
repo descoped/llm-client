@@ -217,6 +217,19 @@
       }
     },
     {
+      "id": "vectors/profile/err-insecure-ipv4-mapped-ipv6-http",
+      "description": "Plain http:// to IPv4-mapped IPv6 address [::ffff:127.0.0.1] is refused as insecure_base_url",
+      "input": {
+        "id": "insecure-v4mapped",
+        "kind": "openai_compatible",
+        "base_url": "http://[::ffff:127.0.0.1]:8080"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "insecure_base_url"
+      }
+    },
+    {
       "id": "vectors/profile/err-invalid-base-url-userinfo",
       "description": "base_url containing userinfo credentials is refused",
       "input": {
@@ -253,6 +266,22 @@
         "credential_ref": "azure-key",
         "base_url": "https://example.openai.azure.com",
         "api_version": "2025-04-01-preview"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_azure_config"
+      }
+    },
+    {
+      "id": "vectors/profile/err-azure-dot-segment-deployment",
+      "description": "Azure deployment '..' dot-segment is refused as invalid_azure_config",
+      "input": {
+        "id": "azure-dot",
+        "kind": "openai_compatible",
+        "credential_ref": "azure-key",
+        "base_url": "https://example.openai.azure.com",
+        "api_version": "2025-04-01-preview",
+        "deployment": ".."
       },
       "expected": {
         "ok": false,

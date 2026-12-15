@@ -12,10 +12,10 @@ import java.util.function.Function;
  *
  * <p>Secret bytes at rest are stored off-heap in guarded native memory via
  * {@link io.descoped.safe.Secret} ({@code io.descoped.safe:safe-buffers}) and wiped on
- * {@link #close()}. Because {@link java.net.http.HttpRequest.Builder#header(String, String)}
- * requires a {@code String}, each outbound HTTP request briefly materializes a header string on
- * the JVM heap inside a scoped callback. {@link Object#toString()} always returns
- * {@code <redacted:kind>} and never reveals secret bytes.
+ * {@link #close()}. Because {@code HttpRequest.Builder#header(String, String)} requires a
+ * {@code String}, each outbound HTTP request briefly materializes a header string on the JVM heap
+ * inside a scoped callback. {@link Object#toString()} always returns {@code <redacted:kind>} and
+ * never reveals secret bytes.
  */
 public sealed interface ProviderCredential extends AutoCloseable
         permits ProviderCredential.ApiKey,
@@ -64,17 +64,24 @@ public sealed interface ProviderCredential extends AutoCloseable
     }
 
     /**
-     * Creates a validated {@code api_key} credential from a char array (which is NOT retained).
+     * Creates a validated {@code api_key} credential from a char array.
      *
-     * @param key API key characters
+     * <p>The supplied {@code key} array is wiped in-place (filled with {@code '\0'}) before this
+     * method returns, including when validation fails.
+     *
+     * @param key API key characters (wiped in-place before returning)
      * @return validated API key credential
      */
     static ApiKey apiKey(char[] key) {
         if (key == null) {
             throw new LlmProviderError.Configuration("api_key must not be null").toException();
         }
-        validateHeaderSecretChars(key, "api_key");
-        return new ApiKey(SecretHolder.allocateChars(key));
+        try {
+            validateHeaderSecretChars(key, "api_key");
+            return new ApiKey(SecretHolder.allocateChars(key));
+        } finally {
+            Arrays.fill(key, '\0');
+        }
     }
 
     /**
@@ -96,15 +103,22 @@ public sealed interface ProviderCredential extends AutoCloseable
     /**
      * Creates a validated {@code oauth_bearer} credential from a char array.
      *
-     * @param token OAuth bearer token characters
+     * <p>The supplied {@code token} array is wiped in-place (filled with {@code '\0'}) before this
+     * method returns, including when validation fails.
+     *
+     * @param token OAuth bearer token characters (wiped in-place before returning)
      * @return validated OAuth bearer credential
      */
     static OauthBearer oauthBearer(char[] token) {
         if (token == null) {
             throw new LlmProviderError.Configuration("oauth_bearer must not be null").toException();
         }
-        validateHeaderSecretChars(token, "oauth_bearer");
-        return new OauthBearer(SecretHolder.allocateChars(token));
+        try {
+            validateHeaderSecretChars(token, "oauth_bearer");
+            return new OauthBearer(SecretHolder.allocateChars(token));
+        } finally {
+            Arrays.fill(token, '\0');
+        }
     }
 
     /**
@@ -170,9 +184,9 @@ public sealed interface ProviderCredential extends AutoCloseable
         }
         for (int i = 0; i < val.length(); i++) {
             char c = val.charAt(i);
-            if (c == '\r' || c == '\n' || c == 0 || c < 0x20 || c == 0x7f) {
+            if (c < 0x20 || c >= 0x7f) {
                 throw new LlmProviderError.Configuration(
-                                label + " contains forbidden control characters")
+                                label + " must contain only printable ASCII characters")
                         .toException();
             }
         }
@@ -181,9 +195,9 @@ public sealed interface ProviderCredential extends AutoCloseable
     private static void validateHeaderSecretChars(char[] val, String label) {
         boolean allWhitespace = true;
         for (char c : val) {
-            if (c == '\r' || c == '\n' || c == 0 || c < 0x20 || c == 0x7f) {
+            if (c < 0x20 || c >= 0x7f) {
                 throw new LlmProviderError.Configuration(
-                                label + " contains forbidden control characters")
+                                label + " must contain only printable ASCII characters")
                         .toException();
             }
             if (!Character.isWhitespace(c)) {

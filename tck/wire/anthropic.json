@@ -193,6 +193,50 @@
           "model_id": "claude-sonnet-4-5"
         }
       }
+    },
+    {
+      "id": "wire/anthropic/streaming-midstream-overloaded-error",
+      "description": "Anthropic mid-stream event: error overloaded_error surfaces as transient(529) rather than parse",
+      "mode": "stream",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic",
+        "credential_ref": "anth-key"
+      },
+      "credential": { "kind": "api_key", "key": "sk-ant-tck" },
+      "request": {
+        "model": "claude-sonnet-4-5",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Overload" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-tck",
+              "anthropic-version": "2023-06-01",
+              "accept": "text/event-stream"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              { "data": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_ov\",\"model\":\"claude-sonnet-4-5\",\"usage\":{\"input_tokens\":5,\"output_tokens\":0}}}\n\n" },
+              { "data": "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "transient", "status": 529 }
+      }
     }
   ]
 }

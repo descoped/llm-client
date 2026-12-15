@@ -1,16 +1,25 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import net, { type AddressInfo } from "node:net";
+import { inspect } from "node:util";
+import { brotliCompressSync, gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import {
   createProvider,
+  createRequest,
   LlmClientError,
   MAX_ERROR_BODY_BYTES,
   parseLlmRequest,
+  parseRetryAfter,
+  ProfileValidationError,
   ProviderCredential,
   ProviderProfile,
+  resolveClientOptions,
   SchemaDialectError,
   StreamAggregator,
+  toolResultMessage,
+  userMessage,
   validateDialect,
+  type ClientOptions,
   type JsonValue,
 } from "../src/index.js";
 
@@ -642,5 +651,311 @@ describe("adapter, egress, schema, and credential edge cases", () => {
       }
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  it("transparently decompresses gzip and brotli responses and sends accept-encoding: identity on streams", async () => {
+    let encodingMode: "gzip" | "br" | "stream-gzip" = "gzip";
+    let capturedAcceptEncoding: string | string[] | undefined;
+
+    await withMockServer(
+      (req, res) => {
+        capturedAcceptEncoding = req.headers["accept-encoding"];
+        if (encodingMode === "stream-gzip") {
+          const ssePayload =
+            'data: {"model":"m","choices":[{"index":0,"delta":{"content":"compressed stream"}}]}\n\n' +
+            'data: {"model":"m","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2}}\n\n' +
+            "data: [DONE]\n\n";
+          const compressed = gzipSync(Buffer.from(ssePayload, "utf8"));
+          res.writeHead(200, {
+            "content-type": "text/event-stream",
+            "content-encoding": "gzip",
+          });
+          res.end(compressed);
+          return;
+        }
+        const jsonPayload = JSON.stringify({
+          model: "m",
+          choices: [
+            {
+              index: 0,
+              message: { role: "assistant", content: `decoded-${encodingMode}` },
+              finish_reason: "stop",
+            },
+          ],
+          usage: { prompt_tokens: 4, completion_tokens: 3 },
+        });
+        const buf =
+          encodingMode === "gzip"
+            ? gzipSync(Buffer.from(jsonPayload, "utf8"))
+            : brotliCompressSync(Buffer.from(jsonPayload, "utf8"));
+        res.writeHead(200, {
+          "content-type": "application/json",
+          "content-encoding": encodingMode,
+        });
+        res.end(buf);
+      },
+      async (baseUrl) => {
+        const profile = ProviderProfile.create({
+          id: "compat-zlib",
+          kind: "openai_compatible",
+          base_url: baseUrl,
+        });
+        const provider = createProvider(profile, null);
+        const req = createRequest({
+          model: "m",
+          max_tokens: 32,
+          messages: [userMessage("hi")],
+        });
+
+        encodingMode = "gzip";
+        const gzResp = await provider.dispatch(req);
+        expect(gzResp.content).toEqual([{ kind: "text", text: "decoded-gzip" }]);
+
+        encodingMode = "br";
+        const brResp = await provider.dispatch(req);
+        expect(brResp.content).toEqual([{ kind: "text", text: "decoded-br" }]);
+
+        encodingMode = "stream-gzip";
+        const stream = await provider.dispatchStream(req);
+        const agg = new StreamAggregator();
+        for await (const ch of stream) {
+          agg.push(ch);
+        }
+        const streamResp = agg.finalize();
+        expect(streamResp.content).toEqual([{ kind: "text", text: "compressed stream" }]);
+        expect(capturedAcceptEncoding).toBe("identity");
+      },
+    );
+  });
+
+  it("handles HTTP 205 Reset Content without uncaught Response TypeError", async () => {
+    await withMockServer(
+      (_req, res) => {
+        res.writeHead(205);
+        res.end();
+      },
+      async (baseUrl) => {
+        const profile = ProviderProfile.create({
+          id: "compat-205",
+          kind: "openai_compatible",
+          base_url: baseUrl,
+        });
+        const provider = createProvider(profile, null);
+        const req = createRequest({
+          model: "m",
+          max_tokens: 32,
+          messages: [userMessage("reset")],
+        });
+
+        // Unary 205 yields empty body -> typed parse error, never uncaught TypeError.
+        await expect(provider.dispatch(req)).rejects.toSatisfy(
+          (e: unknown) => e instanceof LlmClientError && e.kind === "parse",
+        );
+
+        // Stream 205 resolves cleanly with null body (yields only initial model_id chunk).
+        const stream = await provider.dispatchStream(req);
+        const chunks = [];
+        for await (const ch of stream) {
+          chunks.push(ch);
+        }
+        expect(chunks).toEqual([{ kind: "model_id", model: "m" }]);
+      },
+    );
+  });
+
+  it("tears down SSE socket on chunk-0 break and on unstarted iterator return()", async () => {
+    let serverSocketClosed!: Promise<void>;
+    let markClosed!: () => void;
+    const openResponses = new Set<ServerResponse>();
+
+    const server = createServer((_req: IncomingMessage, res: ServerResponse) => {
+      openResponses.add(res);
+      res.socket?.once("close", () => {
+        openResponses.delete(res);
+        markClosed();
+      });
+      res.writeHead(200, { "content-type": "text/event-stream", connection: "close" });
+      res.flushHeaders();
+      // Intentionally keep stream open indefinitely without sending SSE events.
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address() as AddressInfo;
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+    try {
+      const profile = ProviderProfile.create({
+        id: "sse-teardown",
+        kind: "openai_compatible",
+        base_url: baseUrl,
+      });
+      const provider = createProvider(profile, null, { streamIdleMs: 30_000 });
+      const req = createRequest({
+        model: "m",
+        max_tokens: 32,
+        messages: [userMessage("open stream")],
+      });
+
+      // 1. Break on chunk 0 (initial model_id chunk) tears down socket immediately.
+      serverSocketClosed = new Promise<void>((resolve) => {
+        markClosed = resolve;
+      });
+      const stream1 = await provider.dispatchStream(req);
+      let seen = 0;
+      for await (const _chunk of stream1) {
+        seen += 1;
+        break;
+      }
+      expect(seen).toBe(1);
+      await Promise.race([
+        serverSocketClosed,
+        new Promise<never>((_, rej) =>
+          setTimeout(() => rej(new Error("chunk-0 break leaked SSE socket")), 1_500),
+        ),
+      ]);
+
+      // 2. Calling return() before first next() tears down socket and removes abort listener.
+      serverSocketClosed = new Promise<void>((resolve) => {
+        markClosed = resolve;
+      });
+      const ac = new AbortController();
+      const stream2 = await provider.dispatchStream(req, ac.signal);
+      const it = stream2[Symbol.asyncIterator]();
+      const ret = await it.return?.();
+      expect(ret?.done).toBe(true);
+      await Promise.race([
+        serverSocketClosed,
+        new Promise<never>((_, rej) =>
+          setTimeout(() => rej(new Error("unstarted return() leaked SSE socket")), 1_500),
+        ),
+      ]);
+    } finally {
+      for (const r of openResponses) {
+        r.socket?.destroy();
+      }
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("exposes no secret-access Symbol on ProviderCredential.prototype or instances", () => {
+    const secret = "sk-reflection-canary-987654";
+    using cred = ProviderCredential.apiKey(secret);
+
+    const protoSyms = Object.getOwnPropertySymbols(ProviderCredential.prototype);
+    const nonStandardProtoSyms = protoSyms.filter(
+      (s) => s !== Symbol.dispose && s !== inspect.custom,
+    );
+    expect(nonStandardProtoSyms).toEqual([]);
+    expect(Object.getOwnPropertySymbols(cred)).toEqual([]);
+
+    // Invoking every non-dispose symbol on cred must never leak the secret.
+    for (const sym of protoSyms) {
+      if (sym === Symbol.dispose) {
+        continue;
+      }
+      const fn = (cred as unknown as Record<symbol, unknown>)[sym];
+      if (typeof fn === "function") {
+        const out = String(fn.call(cred));
+        expect(out).not.toContain(secret);
+      }
+    }
+  });
+
+  it("encodes Azure dot-segment deployments '.' and '..' to prevent path traversal", async () => {
+    const urls: string[] = [];
+    await withMockServer(
+      (req, res) => {
+        urls.push(req.url);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            model: "gpt",
+            choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+            usage: { prompt_tokens: 1, completion_tokens: 1 },
+          }),
+        );
+      },
+      async (baseUrl) => {
+        const req = createRequest({
+          model: "gpt",
+          max_tokens: 16,
+          messages: [userMessage("hi")],
+        });
+        for (const dep of ["..", "."] as const) {
+          expect(() =>
+            ProviderProfile.create({
+              id: "az-dot",
+              kind: "openai_compatible",
+              credential_ref: "az-k",
+              base_url: baseUrl,
+              deployment: dep,
+              api_version: "2025-04-01",
+            }),
+          ).toThrow(ProfileValidationError);
+        }
+        const azProfile = ProviderProfile.create({
+          id: "az-enc",
+          kind: "openai_compatible",
+          credential_ref: "az-k",
+          base_url: baseUrl,
+          deployment: "gpt/v1",
+          api_version: "2025-04-01",
+        });
+        using cred = ProviderCredential.apiKey("az-secret");
+        const provider = createProvider(azProfile, cred);
+        await provider.dispatch(req);
+        expect(urls[urls.length - 1]).toBe(
+          "/openai/deployments/gpt%2Fv1/chat/completions?api-version=2025-04-01",
+        );
+      },
+    );
+  });
+
+  it("refuses unknown keys, invalid timeouts, and hostile headers in resolveClientOptions, plus whitespace/control base_url and non-ASCII Retry-After", () => {
+    expect(() =>
+      resolveClientOptions({ bogusTimeoutMs: 500 } as unknown as ClientOptions),
+    ).toThrow(LlmClientError);
+    expect(() => resolveClientOptions({ unaryDeadlineMs: -1 })).toThrow(LlmClientError);
+    expect(() => resolveClientOptions({ connectTimeoutMs: Number.NaN })).toThrow(LlmClientError);
+    expect(() => resolveClientOptions({ maxRateLimitRetries: 1.5 })).toThrow(LlmClientError);
+    expect(() =>
+      resolveClientOptions({ openrouterReferer: "https://example.com\r\nX-Inject: 1" }),
+    ).toThrow(LlmClientError);
+    expect(() => resolveClientOptions({ openrouterTitle: "App-café" })).toThrow(LlmClientError);
+
+    expect(() =>
+      ProviderProfile.create({
+        id: "ws-url",
+        kind: "openai_compatible",
+        base_url: " http://localhost:8080",
+      }),
+    ).toThrow(ProfileValidationError);
+    expect(() =>
+      ProviderProfile.create({
+        id: "ctrl-url",
+        kind: "openai_compatible",
+        base_url: "http://localhost:8080/\tpath",
+      }),
+    ).toThrow(ProfileValidationError);
+
+    // Non-ASCII Retry-After (e.g. NBSP) must be rejected fail-closed.
+    expect(parseRetryAfter("\u00a05", 0, 60_000)).toBeNull();
+    expect(parseRetryAfter("\t 5 \t", 0, 60_000)).toBe(5_000);
+    expect(parseRetryAfter("5\n", 0, 60_000)).toBeNull();
+
+    // Ergonomic helpers createRequest + toolResultMessage
+    const tr = toolResultMessage("call_1", '{"ok":true}');
+    expect(tr).toEqual({
+      role: "user",
+      content: [{ kind: "tool_result", tool_use_id: "call_1", output: '{"ok":true}', is_error: false }],
+    });
+    const req = createRequest({
+      model: "gpt-6.2-sol",
+      max_tokens: 64,
+      messages: [userMessage("hi"), tr],
+    });
+    expect(req.tools).toEqual([]);
+    expect(req.response_format).toEqual({ kind: "auto" });
+    expect(req.sampling).toEqual({});
   });
 });

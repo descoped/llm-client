@@ -3,6 +3,26 @@
   "version": "0.1.0",
   "description": "Direct, zero-framework TypeScript LLM client library for OpenAI, OpenAI-compatible/Azure, Gemini, Anthropic, and OpenRouter",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/descoped/llm-client.git",
+    "directory": "ts"
+  },
+  "homepage": "https://github.com/descoped/llm-client/tree/main/ts#readme",
+  "bugs": {
+    "url": "https://github.com/descoped/llm-client/issues"
+  },
+  "keywords": [
+    "llm",
+    "openai",
+    "anthropic",
+    "gemini",
+    "openrouter",
+    "azure-openai",
+    "streaming",
+    "sse",
+    "typescript"
+  ],
   "type": "module",
   "engines": {
     "node": ">=24.0.0"
@@ -21,7 +41,8 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "node -e \"import('node:fs').then(f=>f.rmSync('dist',{recursive:true,force:true}))\" && tsc -p tsconfig.build.json",
+    "prepack": "pnpm run build",
     "test": "vitest run"
   },
   "devDependencies": {

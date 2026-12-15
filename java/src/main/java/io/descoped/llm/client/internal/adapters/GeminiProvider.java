@@ -20,7 +20,7 @@ import io.descoped.llm.client.SafetyCategory;
 import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.ToolChoice;
 import io.descoped.llm.client.ToolDefinition;
-import io.descoped.llm.client.egress.HttpEgress;
+import io.descoped.llm.client.internal.egress.HttpEgress;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
@@ -108,7 +108,9 @@ public final class GeminiProvider implements LlmProvider {
         String encodedModel = AdapterSupport.encodePathSegment(model);
         if (vertexTarget != null) {
             String defaultVertex =
-                    "https://" + vertexTarget.location() + "-aiplatform.googleapis.com";
+                    "global".equals(vertexTarget.location())
+                            ? "https://aiplatform.googleapis.com"
+                            : "https://" + vertexTarget.location() + "-aiplatform.googleapis.com";
             String base = profile.baseUrl().orElse(defaultVertex);
             return URI.create(
                     base
@@ -218,7 +220,11 @@ public final class GeminiProvider implements LlmProvider {
 
     @Override
     public void close() {
-        egress.close();
+        try {
+            egress.close();
+        } finally {
+            authApplier.close();
+        }
     }
 
     private static boolean isMintedGeminiId(String id) {
@@ -640,6 +646,12 @@ public final class GeminiProvider implements LlmProvider {
             if (frOpt.isPresent()) {
                 finishReason = mapFinishReason(frOpt.get());
             }
+        } else {
+            finishReason =
+                    val.getObject("promptFeedback")
+                            .flatMap(p -> p.getString("blockReason"))
+                            .map(GeminiProvider::mapFinishReason)
+                            .orElse(null);
         }
 
         TokenUsage usage =

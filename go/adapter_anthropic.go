@@ -3,7 +3,9 @@ package llmclient
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -104,6 +106,33 @@ func (p *AnthropicProvider) AuthMode() ProviderAuthMode             { return p.a
 func (p *AnthropicProvider) Capabilities() CapabilitySet            { return p.capabilities.Clone() }
 func (p *AnthropicProvider) CapabilitiesFor(_ string) CapabilitySet { return p.capabilities.Clone() }
 func (p *AnthropicProvider) MinOutputTokens() uint32                { return 1 }
+
+func (p *AnthropicProvider) String() string {
+	if p == nil {
+		return "<provider nil>"
+	}
+	return formatProviderSummary(p.profile, ProviderKindAnthropic, p.authMode)
+}
+
+func (p *AnthropicProvider) GoString() string {
+	return p.String()
+}
+
+func (p *AnthropicProvider) Format(f fmt.State, _ rune) {
+	_, _ = f.Write([]byte(p.String()))
+}
+
+func (p *AnthropicProvider) LogValue() slog.Value {
+	return slog.StringValue(p.String())
+}
+
+func (p *AnthropicProvider) MarshalJSON() ([]byte, error) {
+	return nil, errors.New("AnthropicProvider cannot be serialized to JSON")
+}
+
+func (p *AnthropicProvider) MarshalText() ([]byte, error) {
+	return nil, errors.New("AnthropicProvider cannot be serialized to text")
+}
 
 func (p *AnthropicProvider) endpointURL() string {
 	base := AnthropicDefaultBaseURL
@@ -211,7 +240,10 @@ func (p *AnthropicProvider) DispatchStream(ctx context.Context, req LlmRequest) 
 	}
 
 	initial := []StreamingChunk{ModelIDChunk{Model: req.Model}}
-	translator := &anthropicStreamTranslator{blockKinds: make(map[uint64]string)}
+	translator := &anthropicStreamTranslator{
+		model:      req.Model,
+		blockKinds: make(map[uint64]string),
+	}
 	return p.egress.spawnSSEStream(ctx, resp, cancelReq, initial, translator.translate), nil
 }
 
@@ -456,6 +488,7 @@ func parseAnthropicBody(val map[string]any, fallbackModel string) (*LlmResponse,
 }
 
 type anthropicStreamTranslator struct {
+	model      string
 	baseUsage  TokenUsage
 	blockKinds map[uint64]string
 }
@@ -549,8 +582,40 @@ func (t *anthropicStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 			FinishReason: finishReason,
 			Usage:        usage,
 		})
+	case "error":
+		errObj, _ := jsonMap(val, "error")
+		errType, _ := jsonString(errObj, "type")
+		msg, _ := jsonString(errObj, "message")
+		if msg == "" {
+			msg = data
+		}
+		switch errType {
+		case "overloaded_error":
+			return nil, NewTransientError(529, fmt.Sprintf("529: %s", msg))
+		case "api_error":
+			return nil, NewTransientError(500, fmt.Sprintf("500: %s", msg))
+		case "rate_limit_error":
+			return nil, NewRateLimitedError(nil)
+		case "invalid_request_error":
+			if isAnthropicContextOverflow(msg) {
+				return nil, NewContextExceededError(t.model, nil, nil)
+			}
+			return nil, NewStatusError(400, fmt.Sprintf("%s: %s", errType, msg))
+		default:
+			if errType != "" {
+				return nil, NewStatusError(400, fmt.Sprintf("%s: %s", errType, msg))
+			}
+			return nil, NewStatusError(400, msg)
+		}
 	}
 	return chunks, nil
+}
+
+func isAnthropicContextOverflow(msg string) bool {
+	lower := strings.ToLower(msg)
+	return strings.HasPrefix(lower, "prompt is too long") ||
+		strings.HasPrefix(lower, "input is too long") ||
+		strings.HasPrefix(lower, "input length and `max_tokens` exceed context limit")
 }
 
 func classifyAnthropicError(
@@ -568,12 +633,9 @@ func classifyAnthropicError(
 			if !hasMsg {
 				msg = raw
 			}
-			lower := strings.ToLower(msg)
 			if status == 400 &&
 				ty == "invalid_request_error" &&
-				(strings.HasPrefix(lower, "prompt is too long") ||
-					strings.HasPrefix(lower, "input is too long") ||
-					strings.HasPrefix(lower, "input length and `max_tokens` exceed context limit")) {
+				isAnthropicContextOverflow(msg) {
 				return NewContextExceededError(model, nil, nil)
 			}
 			if ty != "" {

@@ -155,6 +155,46 @@ pub struct LlmRequest {
     pub reasoning: Option<ReasoningEffort>,
 }
 
+impl LlmRequest {
+    pub fn new(model: impl Into<String>, messages: Vec<Message>, max_tokens: u32) -> Self {
+        Self {
+            model: model.into(),
+            messages,
+            max_tokens,
+            tools: Vec::new(),
+            tool_choice: None,
+            response_format: ResponseFormat::Auto,
+            sampling: Sampling::default(),
+            reasoning: None,
+        }
+    }
+
+    pub fn with_tools(mut self, tools: Vec<ToolDefinition>) -> Self {
+        self.tools = tools;
+        self
+    }
+
+    pub fn with_tool_choice(mut self, tool_choice: ToolChoice) -> Self {
+        self.tool_choice = Some(tool_choice);
+        self
+    }
+
+    pub fn with_response_format(mut self, response_format: ResponseFormat) -> Self {
+        self.response_format = response_format;
+        self
+    }
+
+    pub fn with_sampling(mut self, sampling: Sampling) -> Self {
+        self.sampling = sampling;
+        self
+    }
+
+    pub fn with_reasoning(mut self, reasoning: ReasoningEffort) -> Self {
+        self.reasoning = Some(reasoning);
+        self
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SafetyCategory {
@@ -237,6 +277,7 @@ pub struct ModelSpec {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ModelInfo {
     pub id: String,
     pub display_name: Option<String>,
@@ -246,6 +287,7 @@ pub struct ModelInfo {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ModelRequirements {
     pub capabilities: BTreeSet<ProviderCapability>,
     pub min_context_window: Option<u64>,

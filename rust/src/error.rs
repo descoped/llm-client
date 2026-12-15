@@ -28,7 +28,7 @@ impl UpstreamTimeoutPhase {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Error, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum LlmProviderError {
     #[error("request cancelled")]
     Cancelled,

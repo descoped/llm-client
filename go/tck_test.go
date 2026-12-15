@@ -900,6 +900,21 @@ func TestTCKConformance100Percent(t *testing.T) {
 		t.Fatalf("TCK failed %d case(s): %v", len(failed), failed)
 	}
 
+	manifestDoc := loadJSONFile(t, filepath.Join(root, "tck", "manifest.json"))
+	suites, _ := jsonSlice(manifestDoc, "suites")
+	expectedCount := 0
+	for _, rawSuite := range suites {
+		suite, _ := rawSuite.(map[string]any)
+		cases, _ := jsonSlice(suite, "cases")
+		expectedCount += len(cases)
+	}
+	if expectedCount == 0 {
+		t.Fatalf("manifest.json reported 0 expected cases")
+	}
+	if len(passed) != expectedCount {
+		t.Fatalf("expected %d passed TCK cases from manifest.json, got %d", expectedCount, len(passed))
+	}
+
 	cmd := exec.Command(
 		"python3",
 		filepath.Join(root, "tck", "verify_parity.py"),
@@ -1093,6 +1108,22 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 			SafetyCategoryGeneralHarms, SafetyCategoryOther:
 		default:
 			t.Fatalf("unhandled SafetyCategory: %T", s)
+		}
+	}
+
+	finishReasons := []FinishReason{
+		FinishReasonEndTurn{},
+		FinishReasonMaxTokens{},
+		FinishReasonStopSequence{},
+		FinishReasonToolUse{},
+		FinishReasonFiltered{Reason: SafetyCategorySafety{}},
+	}
+	for _, fr := range finishReasons {
+		switch fr.(type) {
+		case FinishReasonEndTurn, FinishReasonMaxTokens, FinishReasonStopSequence,
+			FinishReasonToolUse, FinishReasonFiltered:
+		default:
+			t.Fatalf("unhandled FinishReason: %T", fr)
 		}
 	}
 

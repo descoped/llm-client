@@ -10,8 +10,9 @@ North Star), TypeScript (`@descoped/llm-client`), Python (`descoped-llm-client` 
 boundary: **validated parameters & credentials → vendor wire request → typed response or chunk stream**. There are no
 chains, prompt templates, agent loops, memory stores, RAG pipelines, config-file loaders, or proxy/gateway servers.
 
-**Status:** M0 (normative spec + 100-case executable Conformance TCK), M1 (Rust North Star `rust/`), and M2 (TypeScript
-`ts/`, Python `python/`, Java 25 `java/`, and Go `go/`) are all implemented at 100% parity against `tck/manifest.json`.
+**Status:** M0 (normative spec + 111-case executable Conformance TCK), M1 (Rust North Star `rust/`), and M2 (TypeScript
+`ts/`, Python `python/`, Java 25 `java/`, and Go `go/`) are all implemented and hardened at 100% parity against
+`tck/manifest.json`.
 
 ## Repository layout
 
@@ -63,8 +64,10 @@ disagrees with a TCK case, fix the language, not the fixture, unless `spec/v0.1.
 - **Egress & errors:** configurable timeouts (`connect = 30 s`, `unary_deadline = 120 s`, `awaiting_response = 600 s`,
   `stream_idle = 600 s` on raw wire bytes). `RateLimitRetry` retries only `429` (max 6 / 7 attempts, `Retry-After`
   delta-seconds or RFC 9110 HTTP-date capped at `60 s`, else deterministic `0.5 s`..`8 s` backoff, re-invoking the send
-  closure, cancellable while sleeping). Only the 6-item safe diagnostic header allowlist is logged. Cancellation surfaces
-  exclusively as `LlmProviderError.cancelled`.
+  closure, cancellable while sleeping). HTTP 3xx redirects are never followed (fail closed as `status`). Only the 6-item
+  safe diagnostic header allowlist is logged. Cooperative cancellation surfaces exclusively as
+  `LlmProviderError.cancelled` (in Python 3.11+, native `asyncio.CancelledError` aborts in-flight I/O cleanly and
+  re-raises `asyncio.CancelledError` so `asyncio.timeout`/`wait_for`/`TaskGroup` work properly).
 - **Latest stable & pinned CI:** use the latest stable versions of languages, dependencies, and toolchains; pin every
   GitHub Action by full commit SHA with a `# vX.Y.Z` comment.
 - **PR workflow & owner-gated releases:** changes land on `main` through pull requests (never force-push `main`).
@@ -75,7 +78,7 @@ disagrees with a TCK case, fix the language, not the fixture, unless `spec/v0.1.
 ## Commands
 
 ```sh
-just check           # validate JSON schemas, TCK vectors/wire scenarios, tck/server tests, and Rust 100% TCK
+just check           # validate JSON schemas, TCK vectors/wire scenarios, tck/server tests, and all 5 languages (111/111 parity)
 just tck-validate    # run python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root .
 just tck-server-test # cargo test --manifest-path tck/server/Cargo.toml --locked
 just tck-rust        # cargo fmt/clippy/test on rust/ + 100% parity gate

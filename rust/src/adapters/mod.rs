@@ -72,6 +72,12 @@ pub(crate) fn extract_single_system_text(
 /// Percent-encodes a single URL path segment per RFC 3986 unreserved characters so
 /// caller-controlled model/deployment names cannot inject path traversal or query delimiters.
 pub(crate) fn encode_path_segment(segment: &str) -> String {
+    if segment == "." {
+        return "%2E".to_string();
+    }
+    if segment == ".." {
+        return "%2E%2E".to_string();
+    }
     let mut out = String::with_capacity(segment.len());
     for byte in segment.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
@@ -130,4 +136,18 @@ pub(crate) fn parse_openai_error(
         _ => message.to_string(),
     };
     Err(formatted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::encode_path_segment;
+
+    #[test]
+    fn encode_path_segment_handles_dot_segments_and_reserved_bytes() {
+        assert_eq!(encode_path_segment("."), "%2E");
+        assert_eq!(encode_path_segment(".."), "%2E%2E");
+        assert_eq!(encode_path_segment("gemini-3.8-flash"), "gemini-3.8-flash");
+        assert_eq!(encode_path_segment("gpt-6.2-sol"), "gpt-6.2-sol");
+        assert_eq!(encode_path_segment("../secret?x=1"), "..%2Fsecret%3Fx%3D1");
+    }
 }

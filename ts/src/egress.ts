@@ -1,6 +1,9 @@
 import http from "node:http";
 import https from "node:https";
-import { Readable } from "node:stream";
+import { performance } from "node:perf_hooks";
+import { Readable, type Transform } from "node:stream";
+import { urlToHttpOptions } from "node:url";
+import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import { LlmClientError, type UpstreamTimeoutPhase } from "./error.js";
 import type { ChunkStream, ResolvedClientOptions } from "./provider.js";
 import { SseParser, SseParserError, type SseEvent } from "./sse.js";
@@ -120,13 +123,37 @@ function parseHttpDateMs(trimmed: string): number | null {
 /**
  * Parses `Retry-After` as trimmed unsigned integer delta-seconds or RFC 9110 HTTP-date,
  * capping at `maxRetryAfterMs`. Past HTTP-dates return `0`.
+ * Rejects any non-ASCII code units (> 0x7F) and trims only ASCII OWS (SP / HTAB).
  */
 export function parseRetryAfter(
   headerValue: string,
   nowEpochMs: number,
   maxRetryAfterMs: number,
 ): number | null {
-  const trimmed = headerValue.trim();
+  for (let i = 0; i < headerValue.length; i++) {
+    if (headerValue.charCodeAt(i) > 0x7f) {
+      return null;
+    }
+  }
+  let start = 0;
+  let end = headerValue.length;
+  while (start < end) {
+    const c = headerValue.charCodeAt(start);
+    if (c === 0x20 || c === 0x09) {
+      start += 1;
+    } else {
+      break;
+    }
+  }
+  while (end > start) {
+    const c = headerValue.charCodeAt(end - 1);
+    if (c === 0x20 || c === 0x09) {
+      end -= 1;
+    } else {
+      break;
+    }
+  }
+  const trimmed = headerValue.slice(start, end);
   if (trimmed.length === 0) {
     return null;
   }
@@ -240,14 +267,81 @@ export interface UnaryResponse {
   readonly body: Uint8Array;
 }
 
+export interface RawHttpResponse {
+  readonly status: number;
+  readonly headers: Headers;
+  readonly body: ReadableStream<Uint8Array> | null;
+}
+
 export interface StreamResponseHandle {
-  readonly response: Response;
+  readonly response: RawHttpResponse;
   readonly controller: AbortController;
 }
 
-interface NodeHttpTransportResult {
-  readonly response: Response;
-  readonly controller: AbortController;
+function createDecompressionPipeline(res: http.IncomingMessage): {
+  stream: Readable;
+  decompressors: Transform[];
+} {
+  const rawEnc = res.headers["content-encoding"];
+  const encStr = Array.isArray(rawEnc) ? rawEnc.join(",") : (rawEnc ?? "");
+  const tokens = encStr
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter((s) => s.length > 0 && s !== "identity");
+
+  if (tokens.length === 0) {
+    return { stream: res, decompressors: [] };
+  }
+
+  const decompressors: Transform[] = [];
+  for (let i = tokens.length - 1; i >= 0; i--) {
+    const enc = tokens[i];
+    if (enc === "gzip" || enc === "x-gzip") {
+      decompressors.push(createGunzip());
+    } else if (enc === "deflate") {
+      decompressors.push(createInflate());
+    } else if (enc === "br") {
+      decompressors.push(createBrotliDecompress());
+    } else {
+      for (const d of decompressors) {
+        d.destroy();
+      }
+      return { stream: res, decompressors: [] };
+    }
+  }
+
+  let current: Readable = res;
+  for (const d of decompressors) {
+    const upstream = current;
+    upstream.on("error", (err) => {
+      if (!d.destroyed) {
+        d.destroy(err);
+      }
+    });
+    d.once("close", () => {
+      if (!upstream.destroyed && !upstream.readableEnded) {
+        upstream.destroy();
+      }
+    });
+    current = upstream.pipe(d);
+  }
+
+  return { stream: current, decompressors };
+}
+
+function extractRawRequestTarget(rawUrl: string, parsedUrl: URL): string {
+  const schemeEnd = rawUrl.indexOf("://");
+  if (schemeEnd === -1) {
+    return `${parsedUrl.pathname}${parsedUrl.search}`;
+  }
+  const afterScheme = rawUrl.slice(schemeEnd + 3);
+  const pathIdx = afterScheme.indexOf("/");
+  if (pathIdx === -1) {
+    return `${parsedUrl.pathname}${parsedUrl.search}`;
+  }
+  const target = afterScheme.slice(pathIdx);
+  const hashIdx = target.indexOf("#");
+  return hashIdx === -1 ? target : target.slice(0, hashIdx);
 }
 
 function sendNodeHttpRequest(
@@ -256,14 +350,22 @@ function sendNodeHttpRequest(
   stepTimeoutMs: number,
   timeoutPhase: UpstreamTimeoutPhase,
   signal: AbortSignal | undefined,
-): Promise<NodeHttpTransportResult> {
-  return new Promise<NodeHttpTransportResult>((resolve, reject) => {
+  isStream: boolean,
+): Promise<StreamResponseHandle> {
+  return new Promise<StreamResponseHandle>((resolve, reject) => {
     if (signal?.aborted) {
       reject(LlmClientError.cancelled());
       return;
     }
 
-    const parsedUrl = new URL(req.url);
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(req.url);
+    } catch (err) {
+      reject(LlmClientError.http(err instanceof Error ? err.message : String(err)));
+      return;
+    }
+
     const isHttps = parsedUrl.protocol === "https:";
     const transport = isHttps ? https : http;
     const bodyBuf = Buffer.from(req.body, "utf8");
@@ -271,6 +373,9 @@ function sendNodeHttpRequest(
       ...req.headers,
       "content-length": String(bodyBuf.byteLength),
     };
+    if (isStream && !Object.keys(headers).some((k) => k.toLowerCase() === "accept-encoding")) {
+      headers["accept-encoding"] = "identity";
+    }
 
     const controller = new AbortController();
     let settled = false;
@@ -278,6 +383,7 @@ function sendNodeHttpRequest(
     let connectTimer: ReturnType<typeof setTimeout> | undefined;
     let stepTimer: ReturnType<typeof setTimeout> | undefined;
     let activeRes: http.IncomingMessage | undefined;
+    let activeDecompressors: Transform[] = [];
 
     const clearTimers = (): void => {
       if (connectTimer !== undefined) {
@@ -290,20 +396,36 @@ function sendNodeHttpRequest(
       }
     };
 
+    const destroyActiveStreams = (): void => {
+      activeRes?.destroy();
+      for (const d of activeDecompressors) {
+        d.destroy();
+      }
+    };
+
     const cleanupPreResponse = (): void => {
       clearTimers();
       signal?.removeEventListener("abort", onExternalAbort);
     };
 
-    const clientReq = transport.request(parsedUrl, {
-      method: req.method,
-      headers,
-    });
+    let clientReq: http.ClientRequest;
+    try {
+      const httpOpts = urlToHttpOptions(parsedUrl);
+      clientReq = transport.request({
+        ...httpOpts,
+        path: extractRawRequestTarget(req.url, parsedUrl),
+        method: req.method,
+        headers,
+      });
+    } catch (err) {
+      reject(LlmClientError.http(err instanceof Error ? err.message : String(err)));
+      return;
+    }
 
     const onExternalAbort = (): void => {
       controller.abort(CANCEL_SENTINEL);
       clientReq.destroy(new Error("cancelled"));
-      activeRes?.destroy();
+      destroyActiveStreams();
     };
     signal?.addEventListener("abort", onExternalAbort, { once: true });
 
@@ -311,7 +433,7 @@ function sendNodeHttpRequest(
       "abort",
       () => {
         clientReq.destroy();
-        activeRes?.destroy();
+        destroyActiveStreams();
       },
       { once: true },
     );
@@ -365,43 +487,76 @@ function sendNodeHttpRequest(
 
     clientReq.on("response", (res) => {
       if (settled) {
-        res.resume();
+        res.on("error", () => {});
+        res.destroy();
         return;
       }
       settled = true;
       activeRes = res;
       cleanupPreResponse();
 
-      if (signal?.aborted) {
+      if (signal?.aborted || controller.signal.aborted) {
+        res.on("error", () => {});
         res.destroy();
-        reject(LlmClientError.cancelled());
+        reject(
+          signal?.aborted
+            ? LlmClientError.cancelled()
+            : LlmClientError.upstreamTimeout(timeoutPhase),
+        );
         return;
       }
 
-      const webHeaders = new Headers();
-      for (const [k, v] of Object.entries(res.headers)) {
-        if (v === undefined) {
-          continue;
-        }
-        if (Array.isArray(v)) {
-          for (const item of v) {
-            webHeaders.append(k, item);
+      try {
+        const webHeaders = new Headers();
+        for (const [k, v] of Object.entries(res.headers)) {
+          if (v === undefined) {
+            continue;
           }
-        } else {
-          webHeaders.set(k, v);
+          if (Array.isArray(v)) {
+            for (const item of v) {
+              webHeaders.append(k, item);
+            }
+          } else {
+            webHeaders.set(k, v);
+          }
         }
-      }
 
-      const status = res.statusCode ?? 500;
-      const webBody =
-        status === 204 || status === 304
-          ? null
-          : (Readable.toWeb(res) as ReadableStream<Uint8Array>);
-      const response = new Response(webBody, { status, headers: webHeaders });
-      resolve({ response, controller });
+        const status = res.statusCode ?? 500;
+        let webBody: ReadableStream<Uint8Array> | null;
+        if (status === 204 || status === 205 || status === 304) {
+          res.on("error", () => {});
+          res.resume();
+          webBody = null;
+        } else {
+          const { stream, decompressors } = createDecompressionPipeline(res);
+          activeDecompressors = decompressors;
+          webBody = Readable.toWeb(stream) as ReadableStream<Uint8Array>;
+        }
+        resolve({
+          response: { status, headers: webHeaders, body: webBody },
+          controller,
+        });
+      } catch (err) {
+        res.on("error", () => {});
+        res.destroy();
+        for (const d of activeDecompressors) {
+          d.on("error", () => {});
+          d.destroy();
+        }
+        reject(LlmClientError.http(err instanceof Error ? err.message : String(err)));
+      }
     });
 
-    clientReq.end(bodyBuf);
+    try {
+      clientReq.end(bodyBuf);
+    } catch (err) {
+      if (!settled) {
+        settled = true;
+        cleanupPreResponse();
+        clientReq.destroy();
+        reject(LlmClientError.http(err instanceof Error ? err.message : String(err)));
+      }
+    }
   });
 }
 
@@ -424,12 +579,13 @@ export class HttpEgress {
     signal: AbortSignal | undefined,
     buildRequest: () => OutboundRequest,
   ): Promise<UnaryResponse> {
-    const deadlineMs = Date.now() + this.#options.unaryDeadlineMs;
+    const deadlineMs = performance.now() + this.#options.unaryDeadlineMs;
     const { response, controller } = await this.#retry429(
       signal,
       deadlineMs,
       "request_deadline",
       buildRequest,
+      false,
     );
 
     if (signal?.aborted) {
@@ -438,7 +594,7 @@ export class HttpEgress {
       throw LlmClientError.cancelled();
     }
 
-    const remaining = deadlineMs - Date.now();
+    const remaining = deadlineMs - performance.now();
     if (remaining <= 0) {
       controller.abort(TIMEOUT_SENTINEL);
       await response.body?.cancel().catch(() => {});
@@ -469,7 +625,7 @@ export class HttpEgress {
     signal: AbortSignal | undefined,
     buildRequest: () => OutboundRequest,
   ): Promise<StreamResponseHandle> {
-    return this.#retry429(signal, undefined, "awaiting_response", buildRequest);
+    return this.#retry429(signal, undefined, "awaiting_response", buildRequest, true);
   }
 
   /**
@@ -503,38 +659,76 @@ export class HttpEgress {
     const idleMs = this.#options.streamIdleMs;
     const { response, controller } = handle;
 
-    async function* generate(): AsyncGenerator<StreamingChunk, void, void> {
-      if (signal?.aborted) {
-        controller.abort(CANCEL_SENTINEL);
-        await response.body?.cancel().catch(() => {});
-        throw LlmClientError.cancelled();
-      }
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    let readerDone = false;
+    let teardownPromise: Promise<void> | undefined;
 
-      for (const chunk of initialChunks) {
-        if (signal?.aborted) {
+    const onAbort = (): void => {
+      void teardown();
+    };
+
+    const teardown = (): Promise<void> => {
+      if (teardownPromise !== undefined) {
+        return teardownPromise;
+      }
+      signal?.removeEventListener("abort", onAbort);
+      teardownPromise = (async () => {
+        if (!readerDone) {
           controller.abort(CANCEL_SENTINEL);
-          await response.body?.cancel().catch(() => {});
-          throw LlmClientError.cancelled();
-        }
-        yield chunk;
-      }
-
-      const body = response.body;
-      const parser = new SseParser();
-      if (body === null) {
-        const finalEvents = parser.finish();
-        for (const ev of finalEvents) {
-          for (const c of translate(ev)) {
-            yield c;
+          if (reader !== undefined) {
+            await reader.cancel().catch(() => {});
+          } else {
+            await response.body?.cancel().catch(() => {});
           }
         }
-        return;
-      }
+        if (reader !== undefined) {
+          try {
+            reader.releaseLock();
+          } catch {
+            // Already released.
+          }
+          reader = undefined;
+        }
+      })();
+      return teardownPromise;
+    };
 
-      const reader = body.getReader();
-      let readerDone = false;
+    if (signal?.aborted) {
+      void teardown();
+    } else {
+      signal?.addEventListener("abort", onAbort, { once: true });
+    }
 
+    async function* generate(): AsyncGenerator<StreamingChunk, void, void> {
       try {
+        if (signal?.aborted) {
+          throw LlmClientError.cancelled();
+        }
+
+        for (const chunk of initialChunks) {
+          if (signal?.aborted) {
+            throw LlmClientError.cancelled();
+          }
+          yield chunk;
+        }
+
+        const body = response.body;
+        const parser = new SseParser();
+        if (body === null) {
+          const finalEvents = parser.finish();
+          for (const ev of finalEvents) {
+            for (const c of translate(ev)) {
+              if (signal?.aborted) {
+                throw LlmClientError.cancelled();
+              }
+              yield c;
+            }
+          }
+          return;
+        }
+
+        reader = body.getReader();
+
         while (true) {
           if (signal?.aborted) {
             throw LlmClientError.cancelled();
@@ -585,15 +779,36 @@ export class HttpEgress {
           }
         }
       } finally {
-        if (!readerDone) {
-          controller.abort(CANCEL_SENTINEL);
-          await reader.cancel().catch(() => {});
-        }
-        reader.releaseLock();
+        await teardown();
       }
     }
 
-    return generate();
+    return {
+      [Symbol.asyncIterator](): AsyncIterator<StreamingChunk> {
+        const inner = generate();
+        let started = false;
+        return {
+          next(): Promise<IteratorResult<StreamingChunk>> {
+            started = true;
+            return inner.next();
+          },
+          async return(value?: unknown): Promise<IteratorResult<StreamingChunk>> {
+            if (!started) {
+              await teardown();
+              return inner.return(value as undefined);
+            }
+            return inner.return(value as undefined);
+          },
+          async throw(err?: unknown): Promise<IteratorResult<StreamingChunk>> {
+            if (!started) {
+              await teardown();
+              return inner.throw(err);
+            }
+            return inner.throw(err);
+          },
+        };
+      },
+    };
   }
 
   async #retry429(
@@ -601,6 +816,7 @@ export class HttpEgress {
     overallDeadlineMs: number | undefined,
     timeoutPhase: UpstreamTimeoutPhase,
     buildRequest: () => OutboundRequest,
+    isStream: boolean,
   ): Promise<StreamResponseHandle> {
     let attempt = 0;
     while (true) {
@@ -610,7 +826,7 @@ export class HttpEgress {
 
       let stepTimeoutMs: number;
       if (overallDeadlineMs !== undefined) {
-        stepTimeoutMs = overallDeadlineMs - Date.now();
+        stepTimeoutMs = overallDeadlineMs - performance.now();
         if (stepTimeoutMs <= 0) {
           throw LlmClientError.upstreamTimeout(timeoutPhase);
         }
@@ -625,6 +841,7 @@ export class HttpEgress {
         stepTimeoutMs,
         timeoutPhase,
         signal,
+        isStream,
       );
 
       if (signal?.aborted) {
@@ -656,7 +873,7 @@ export class HttpEgress {
 
       if (delayMs > 0) {
         if (overallDeadlineMs !== undefined) {
-          const remaining = overallDeadlineMs - Date.now();
+          const remaining = overallDeadlineMs - performance.now();
           if (delayMs >= remaining) {
             await sleepCancellable(Math.max(0, remaining), signal);
             throw LlmClientError.upstreamTimeout(timeoutPhase);
@@ -668,7 +885,7 @@ export class HttpEgress {
   }
 
   async #readBodyBounded(
-    response: Response,
+    response: RawHttpResponse,
     controller: AbortController,
     signal: AbortSignal | undefined,
     timeoutMs: number,
@@ -697,14 +914,14 @@ export class HttpEgress {
     };
     signal?.addEventListener("abort", onAbort, { once: true });
 
-    const deadlineMs = Date.now() + timeoutMs;
+    const deadlineMs = performance.now() + timeoutMs;
 
     try {
       while (true) {
         if (signal?.aborted) {
           throw LlmClientError.cancelled();
         }
-        const remaining = deadlineMs - Date.now();
+        const remaining = deadlineMs - performance.now();
         if (remaining <= 0) {
           timedOut = true;
           throw LlmClientError.upstreamTimeout(timeoutPhase);

@@ -5,8 +5,9 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.DateTimeParseException;
-import java.util.List;
+import java.time.temporal.ChronoField;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
@@ -15,14 +16,12 @@ import java.util.Optional;
  * Deterministic {@code 429}-only retry delay calculations ({@code spec/v0.1.md} §6.2).
  */
 public final class RetryPolicy {
-    private static final List<DateTimeFormatter> HTTP_DATE_FORMATTERS =
-            List.of(
-                    DateTimeFormatter.ofPattern("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US)
-                            .withZone(ZoneOffset.UTC),
-                    DateTimeFormatter.ofPattern("EEEE, dd-MMM-yy HH:mm:ss 'GMT'", Locale.US)
-                            .withZone(ZoneOffset.UTC),
-                    DateTimeFormatter.ofPattern("EEE MMM ppd HH:mm:ss yyyy", Locale.US)
-                            .withZone(ZoneOffset.UTC));
+    private static final DateTimeFormatter IMF_FIXDATE_FORMATTER =
+            DateTimeFormatter.ofPattern("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US)
+                    .withZone(ZoneOffset.UTC);
+    private static final DateTimeFormatter ASCTIME_FORMATTER =
+            DateTimeFormatter.ofPattern("EEE MMM ppd HH:mm:ss yyyy", Locale.US)
+                    .withZone(ZoneOffset.UTC);
 
     private RetryPolicy() {}
 
@@ -89,7 +88,18 @@ public final class RetryPolicy {
             Duration d = Duration.ofSeconds(secs);
             return Optional.of(d.compareTo(maxRetryAfter) > 0 ? maxRetryAfter : d);
         }
-        for (DateTimeFormatter fmt : HTTP_DATE_FORMATTERS) {
+        DateTimeFormatter rfc850Formatter =
+                new DateTimeFormatterBuilder()
+                        .appendPattern("EEEE, dd-MMM-")
+                        .appendValueReduced(
+                                ChronoField.YEAR, 2, 2, now.atZone(ZoneOffset.UTC).getYear() - 49)
+                        .appendPattern(" HH:mm:ss 'GMT'")
+                        .toFormatter(Locale.US)
+                        .withZone(ZoneOffset.UTC);
+        for (DateTimeFormatter fmt :
+                new DateTimeFormatter[] {
+                    IMF_FIXDATE_FORMATTER, rfc850Formatter, ASCTIME_FORMATTER
+                }) {
             try {
                 Instant target = ZonedDateTime.parse(trimmed, fmt).toInstant();
                 Duration delta = Duration.between(now, target);

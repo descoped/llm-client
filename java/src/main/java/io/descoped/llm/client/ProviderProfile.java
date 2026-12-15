@@ -107,6 +107,11 @@ public final class ProviderProfile {
                                 "api_version and deployment must be non-empty")
                         .toException();
             }
+            String trimmedDeployment = params.deployment().trim();
+            if (trimmedDeployment.equals(".") || trimmedDeployment.equals("..")) {
+                throw new ProfileError.InvalidAzureConfig("deployment must not be '.' or '..'")
+                        .toException();
+            }
             apiVersion = params.apiVersion();
             deployment = params.deployment();
         } else if (params.apiVersion() != null || params.deployment() != null) {

@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 )
@@ -62,9 +63,23 @@ func extractSingleSystemText(messages []Message) (*string, error) {
 	return found, nil
 }
 
+func formatProviderSummary(profile *ProviderProfile, kind ProviderKind, authMode ProviderAuthMode) string {
+	id := "<nil>"
+	if profile != nil {
+		id = profile.ID()
+	}
+	return fmt.Sprintf("<provider id=%s kind=%s auth_mode=%s>", id, kind, authMode)
+}
+
 // encodePathSegment percent-encodes a single URL path segment per RFC 3986 unreserved characters
 // so caller-controlled model/deployment names cannot inject path traversal or query delimiters.
 func encodePathSegment(segment string) string {
+	if segment == "." {
+		return "%2E"
+	}
+	if segment == ".." {
+		return "%2E%2E"
+	}
 	var out strings.Builder
 	out.Grow(len(segment))
 	for i := 0; i < len(segment); i++ {
@@ -141,6 +156,10 @@ func decodeJSONMap(data []byte) (map[string]any, error) {
 	}
 	if m == nil {
 		return nil, fmt.Errorf("expected JSON object")
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		return nil, fmt.Errorf("unexpected trailing JSON content")
 	}
 	return m, nil
 }

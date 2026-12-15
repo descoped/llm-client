@@ -55,6 +55,17 @@ export function assistantMessage(text: string): Message {
   return { role: "assistant", content: [textBlock(text)] };
 }
 
+export function toolResultMessage(
+  toolUseId: string,
+  output: string,
+  isError = false,
+): Message {
+  return {
+    role: "user",
+    content: [{ kind: "tool_result", tool_use_id: toolUseId, output, is_error: isError }],
+  };
+}
+
 export interface ToolDefinition {
   readonly name: string;
   readonly description: string;
@@ -96,6 +107,30 @@ export interface LlmRequest {
   readonly response_format: ResponseFormat;
   readonly sampling: Sampling;
   readonly reasoning?: ReasoningEffort;
+}
+
+export interface LlmRequestInput {
+  readonly model: string;
+  readonly messages: readonly Message[];
+  readonly max_tokens: number;
+  readonly tools?: readonly ToolDefinition[];
+  readonly tool_choice?: ToolChoice;
+  readonly response_format?: ResponseFormat;
+  readonly sampling?: Sampling;
+  readonly reasoning?: ReasoningEffort;
+}
+
+export function createRequest(input: LlmRequestInput): LlmRequest {
+  return {
+    model: input.model,
+    messages: input.messages,
+    max_tokens: input.max_tokens,
+    tools: input.tools ?? [],
+    ...(input.tool_choice !== undefined ? { tool_choice: input.tool_choice } : {}),
+    response_format: input.response_format ?? { kind: "auto" },
+    sampling: input.sampling ?? {},
+    ...(input.reasoning !== undefined ? { reasoning: input.reasoning } : {}),
+  };
 }
 
 export type SafetyCategory =

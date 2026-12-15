@@ -28,16 +28,20 @@ function isValidGcpLabel(value: string): boolean {
   return GCP_LABEL_RE.test(value);
 }
 
-function validateHeaderSecret(value: string, label: string): void {
+function encodeAndValidateHeaderSecret(value: string, label: string): Uint8Array {
   if (value.trim().length === 0) {
     throw LlmClientError.configuration(`${label} must not be empty or whitespace`);
   }
   const bytes = textEncoder.encode(value);
   for (const b of bytes) {
-    if (b === 0x0d || b === 0x0a || b === 0x00 || b < 0x20 || b === 0x7f) {
-      throw LlmClientError.configuration(`${label} contains forbidden control characters`);
+    if (b < 0x20 || b >= 0x7f) {
+      bytes.fill(0);
+      throw LlmClientError.configuration(
+        `${label} must contain only printable ASCII characters (0x20..=0x7E)`,
+      );
     }
   }
+  return bytes;
 }
 
 /** Validated ASCII identifier matching `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`. */
@@ -67,9 +71,6 @@ export class CredentialRef {
   }
 }
 
-/** Internal symbol to access secret bytes strictly within the package. Not exported publicly. */
-export const EXPOSE_CREDENTIAL = Symbol("descoped.llm_client.expose_credential");
-
 export type ExposedCredential =
   | { readonly kind: "api_key"; readonly key: string }
   | { readonly kind: "oauth_bearer"; readonly token: string }
@@ -79,6 +80,35 @@ export type ExposedCredential =
       readonly location: string;
       readonly accessToken?: string;
     };
+
+interface CredentialInternals {
+  readonly expose: () => ExposedCredential;
+  readonly hasGcpAccessToken: () => boolean;
+}
+
+/** Module-private registry so no Symbol property ever appears on ProviderCredential.prototype. */
+const CREDENTIAL_INTERNALS = new WeakMap<ProviderCredential, CredentialInternals>();
+
+/** @internal Package-only accessor for outbound HTTP adapters. Not re-exported from index.ts. */
+export function exposeCredential(cred: ProviderCredential): ExposedCredential {
+  const entry = CREDENTIAL_INTERNALS.get(cred);
+  if (entry === undefined) {
+    throw LlmClientError.configuration("invalid ProviderCredential instance");
+  }
+  return entry.expose();
+}
+
+/**
+ * @internal Package-only check for `gcp_adc` access token presence without decoding secret bytes.
+ * Not re-exported from index.ts.
+ */
+export function hasGcpAccessToken(cred: ProviderCredential): boolean {
+  const entry = CREDENTIAL_INTERNALS.get(cred);
+  if (entry === undefined) {
+    return false;
+  }
+  return entry.hasGcpAccessToken();
+}
 
 /**
  * Closed, redacting credential holding outbound provider auth material.
@@ -105,22 +135,28 @@ export class ProviderCredential {
     this.#secretBytes = secretBytes;
     this.#project = project;
     this.#location = location;
+
+    CREDENTIAL_INTERNALS.set(this, {
+      expose: () => this.#expose(),
+      hasGcpAccessToken: () =>
+        !this.#closed && this.#kind === "gcp_adc" && this.#secretBytes !== null,
+    });
   }
 
   static apiKey(key: string): ProviderCredential {
     if (typeof key !== "string") {
       throw LlmClientError.configuration("api_key must be a string");
     }
-    validateHeaderSecret(key, "api_key");
-    return new ProviderCredential("api_key", textEncoder.encode(key));
+    const bytes = encodeAndValidateHeaderSecret(key, "api_key");
+    return new ProviderCredential("api_key", bytes);
   }
 
   static oauthBearer(token: string): ProviderCredential {
     if (typeof token !== "string") {
       throw LlmClientError.configuration("oauth_bearer must be a string");
     }
-    validateHeaderSecret(token, "oauth_bearer");
-    return new ProviderCredential("oauth_bearer", textEncoder.encode(token));
+    const bytes = encodeAndValidateHeaderSecret(token, "oauth_bearer");
+    return new ProviderCredential("oauth_bearer", bytes);
   }
 
   static gcpAdc(
@@ -143,8 +179,7 @@ export class ProviderCredential {
       if (typeof accessToken !== "string") {
         throw LlmClientError.configuration("gcp_adc.access_token must be a string");
       }
-      validateHeaderSecret(accessToken, "gcp_adc.access_token");
-      secretBytes = textEncoder.encode(accessToken);
+      secretBytes = encodeAndValidateHeaderSecret(accessToken, "gcp_adc.access_token");
     }
     return new ProviderCredential("gcp_adc", secretBytes, project, location);
   }
@@ -218,8 +253,7 @@ export class ProviderCredential {
     return this.redactedString();
   }
 
-  /** @internal Package-only accessor for outbound HTTP adapters. */
-  [EXPOSE_CREDENTIAL](): ExposedCredential {
+  #expose(): ExposedCredential {
     if (this.#closed) {
       throw LlmClientError.configuration("credential has been closed");
     }

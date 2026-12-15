@@ -9,18 +9,17 @@ use crate::types::{
     ContentBlock, FinishReason, LlmRequest, LlmResponse, ModelInfo, ProviderCapability,
     ReasoningEffort, ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice,
 };
-use reqwest::header::HeaderValue;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeSet, HashMap};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
 pub const GEMINI_DEFAULT_BASE_URL: &str = "https://generativelanguage.googleapis.com";
+pub const VERTEX_GLOBAL_DEFAULT_BASE_URL: &str = "https://aiplatform.googleapis.com";
 
 pub struct GeminiProvider {
     profile: ProviderProfile,
     credential: ProviderCredential,
-    auth_header: (&'static str, HeaderValue),
     egress: HttpEgress,
     capabilities: BTreeSet<ProviderCapability>,
 }
@@ -39,26 +38,8 @@ impl GeminiProvider {
         let cred = credential.ok_or_else(|| {
             LlmProviderError::configuration("gemini provider requires a credential")
         })?;
-        let auth_header = if let Some(key) = cred.expose_api_key() {
-            (
-                "x-goog-api-key",
-                sensitive_header_value(Zeroizing::new(key.to_string()))?,
-            )
-        } else if let Some(tok) = cred.expose_oauth_bearer() {
-            (
-                "authorization",
-                sensitive_header_value(Zeroizing::new(format!("Bearer {tok}")))?,
-            )
-        } else if let Some((_, _, Some(tok))) = cred.expose_gcp_adc() {
-            (
-                "authorization",
-                sensitive_header_value(Zeroizing::new(format!("Bearer {tok}")))?,
-            )
-        } else {
-            return Err(LlmProviderError::configuration(
-                "gcp_adc credential requires an access_token",
-            ));
-        };
+        // Validate credential compatibility and header syntax eagerly without caching secret bytes.
+        Self::materialize_auth_header(&cred)?;
         let capabilities = options.capabilities_override.clone().unwrap_or_else(|| {
             BTreeSet::from([
                 ProviderCapability::BasicCompletion,
@@ -73,10 +54,34 @@ impl GeminiProvider {
         Ok(Self {
             profile,
             credential: cred,
-            auth_header,
             egress,
             capabilities,
         })
+    }
+
+    fn materialize_auth_header(
+        cred: &ProviderCredential,
+    ) -> Result<(&'static str, reqwest::header::HeaderValue), LlmProviderError> {
+        if let Some(key) = cred.expose_api_key() {
+            Ok((
+                "x-goog-api-key",
+                sensitive_header_value(Zeroizing::new(key.to_string()))?,
+            ))
+        } else if let Some(tok) = cred.expose_oauth_bearer() {
+            Ok((
+                "authorization",
+                sensitive_header_value(Zeroizing::new(format!("Bearer {tok}")))?,
+            ))
+        } else if let Some((_, _, Some(tok))) = cred.expose_gcp_adc() {
+            Ok((
+                "authorization",
+                sensitive_header_value(Zeroizing::new(format!("Bearer {tok}")))?,
+            ))
+        } else {
+            Err(LlmProviderError::configuration(
+                "gcp_adc credential requires an access_token",
+            ))
+        }
     }
 
     fn endpoint_url(&self, model: &str, stream: bool) -> String {
@@ -87,7 +92,11 @@ impl GeminiProvider {
         };
         let encoded_model = encode_path_segment(model);
         if let Some((project, location, _)) = self.credential.expose_gcp_adc() {
-            let default_vertex = format!("https://{location}-aiplatform.googleapis.com");
+            let default_vertex = if location == "global" {
+                VERTEX_GLOBAL_DEFAULT_BASE_URL.to_string()
+            } else {
+                format!("https://{location}-aiplatform.googleapis.com")
+            };
             let base = self.profile.base_url().unwrap_or(&default_vertex);
             format!(
                 "{base}/v1/projects/{project}/locations/{location}/publishers/google/models/{encoded_model}:{action}"
@@ -102,14 +111,15 @@ impl GeminiProvider {
         &self,
         mut req: reqwest::RequestBuilder,
         stream: bool,
-    ) -> reqwest::RequestBuilder {
+    ) -> Result<reqwest::RequestBuilder, LlmProviderError> {
+        let (header_name, header_val) = Self::materialize_auth_header(&self.credential)?;
         req = req
             .header("content-type", "application/json")
-            .header(self.auth_header.0, self.auth_header.1.clone());
+            .header(header_name, header_val);
         if stream {
             req = req.header("accept", "text/event-stream");
         }
-        req
+        Ok(req)
     }
 }
 
@@ -147,9 +157,7 @@ impl LlmProvider for GeminiProvider {
         let (status, headers, raw_body) = self
             .egress
             .send_unary_with_retry(cancel, |client| {
-                self.apply_headers(client.post(&url), false)
-                    .json(&body)
-                    .send()
+                Ok(self.apply_headers(client.post(&url), false)?.json(&body))
             })
             .await?;
 
@@ -180,9 +188,7 @@ impl LlmProvider for GeminiProvider {
         let resp = self
             .egress
             .send_stream_with_retry(cancel, |client| {
-                self.apply_headers(client.post(&url), true)
-                    .json(&body)
-                    .send()
+                Ok(self.apply_headers(client.post(&url), true)?.json(&body))
             })
             .await?;
 
@@ -646,6 +652,12 @@ fn translate_gemini_sse(ev: SseEvent) -> Result<Vec<StreamingChunk>, LlmProvider
         if let Some(fr) = cand.get("finishReason").and_then(Value::as_str) {
             finish_reason = Some(map_gemini_finish_reason(Some(fr)));
         }
+    } else if let Some(reason) = val
+        .get("promptFeedback")
+        .and_then(|p| p.get("blockReason"))
+        .and_then(Value::as_str)
+    {
+        finish_reason = Some(map_gemini_finish_reason(Some(reason)));
     }
 
     let usage = val
@@ -695,4 +707,44 @@ fn classify_gemini_error(
         return classify_generic_status(status, headers, code_str, max_retry_after);
     }
     classify_generic_status(status, headers, raw.into_owned(), max_retry_after)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GeminiProvider;
+    use crate::credential::ProviderCredential;
+    use crate::profile::{ProviderKind, ProviderProfile, ProviderProfileParams};
+    use crate::provider::ClientOptions;
+
+    #[test]
+    fn vertex_global_location_uses_global_host() {
+        let profile = ProviderProfile::new(
+            ProviderProfileParams::new("vertex-global", ProviderKind::Gemini)
+                .with_credential_ref("gcp-adc"),
+        )
+        .unwrap();
+        let cred =
+            ProviderCredential::gcp_adc("my-project", "global", Some("tok-123".into())).unwrap();
+        let provider = GeminiProvider::new(profile, Some(cred), ClientOptions::default()).unwrap();
+        assert_eq!(
+            provider.endpoint_url("gemini-3.8-flash", false),
+            "https://aiplatform.googleapis.com/v1/projects/my-project/locations/global/publishers/google/models/gemini-3.8-flash:generateContent"
+        );
+    }
+
+    #[test]
+    fn vertex_regional_location_uses_regional_host() {
+        let profile = ProviderProfile::new(
+            ProviderProfileParams::new("vertex-region", ProviderKind::Gemini)
+                .with_credential_ref("gcp-adc"),
+        )
+        .unwrap();
+        let cred = ProviderCredential::gcp_adc("my-project", "us-central1", Some("tok-123".into()))
+            .unwrap();
+        let provider = GeminiProvider::new(profile, Some(cred), ClientOptions::default()).unwrap();
+        assert_eq!(
+            provider.endpoint_url("gemini-3.8-flash", true),
+            "https://us-central1-aiplatform.googleapis.com/v1/projects/my-project/locations/us-central1/publishers/google/models/gemini-3.8-flash:streamGenerateContent?alt=sse"
+        );
+    }
 }

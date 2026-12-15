@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import Mapping
 from typing import Any, assert_never
 
 import httpx
@@ -18,7 +18,7 @@ from descoped_llm_client.credential import (
     OauthBearerCredential,
     ProviderCredential,
 )
-from descoped_llm_client.egress import HttpEgress, classify_generic_status
+from descoped_llm_client.egress import ChunkStream, HttpEgress, classify_generic_status
 from descoped_llm_client.error import LlmProviderError
 from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import (
@@ -129,7 +129,12 @@ class GeminiProvider(LlmProvider):
         cred = self._credential
         match cred:
             case GcpAdcCredential(project=project, location=location):
-                base = self._profile.base_url or f"https://{location}-aiplatform.googleapis.com"
+                default_base = (
+                    "https://aiplatform.googleapis.com"
+                    if location == "global"
+                    else f"https://{location}-aiplatform.googleapis.com"
+                )
+                base = self._profile.base_url or default_base
                 return (
                     f"{base}/v1/projects/{project}/locations/{location}"
                     f"/publishers/google/models/{encoded_model}:{action}"
@@ -210,7 +215,7 @@ class GeminiProvider(LlmProvider):
         self,
         request: LlmRequest | Mapping[str, Any],
         cancel: CancellationToken | None = None,
-    ) -> AsyncIterator[StreamingChunk]:
+    ) -> ChunkStream:
         req = coerce_request(request)
         preflight_check(self, req, True, cancel)
         body = _build_gemini_body(req)
@@ -576,6 +581,11 @@ def _translate_gemini_sse(ev: SseEvent) -> list[StreamingChunk]:
         raw_fr = cand.get("finishReason")
         if isinstance(raw_fr, str):
             finish_reason = _map_gemini_finish_reason(raw_fr)
+    else:
+        pf = val.get("promptFeedback")
+        block_reason = pf.get("blockReason") if isinstance(pf, dict) else None
+        if isinstance(block_reason, str) and block_reason:
+            finish_reason = _map_gemini_finish_reason(block_reason)
 
     usage_val = val.get("usageMetadata")
     usage = _parse_gemini_usage(usage_val) if usage_val is not None else None

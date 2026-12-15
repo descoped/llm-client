@@ -3,6 +3,7 @@ use crate::error::ProfileError;
 use crate::types::ReasoningEffort;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashSet;
 use url::{Host, Url};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -45,6 +46,57 @@ pub struct ProviderProfileParams {
     pub serves: Vec<String>,
     pub default_model: Option<String>,
     pub default_reasoning: Option<ReasoningEffort>,
+}
+
+impl ProviderProfileParams {
+    pub fn new(id: impl Into<String>, kind: ProviderKind) -> Self {
+        Self {
+            id: id.into(),
+            kind,
+            credential_ref: None,
+            base_url: None,
+            api_version: None,
+            deployment: None,
+            serves: Vec::new(),
+            default_model: None,
+            default_reasoning: None,
+        }
+    }
+
+    pub fn with_credential_ref(mut self, credential_ref: impl Into<String>) -> Self {
+        self.credential_ref = Some(credential_ref.into());
+        self
+    }
+
+    pub fn with_base_url(mut self, base_url: impl Into<String>) -> Self {
+        self.base_url = Some(base_url.into());
+        self
+    }
+
+    pub fn with_azure(
+        mut self,
+        deployment: impl Into<String>,
+        api_version: impl Into<String>,
+    ) -> Self {
+        self.deployment = Some(deployment.into());
+        self.api_version = Some(api_version.into());
+        self
+    }
+
+    pub fn with_serves(mut self, serves: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.serves = serves.into_iter().map(Into::into).collect();
+        self
+    }
+
+    pub fn with_default_model(mut self, model: impl Into<String>) -> Self {
+        self.default_model = Some(model.into());
+        self
+    }
+
+    pub fn with_default_reasoning(mut self, reasoning: ReasoningEffort) -> Self {
+        self.default_reasoning = Some(reasoning);
+        self
+    }
 }
 
 /// Validated, immutable, secret-free provider profile.
@@ -103,6 +155,11 @@ impl ProviderProfile {
                         detail: "api_version and deployment must be non-empty".into(),
                     });
                 }
+                if matches!(d.trim(), "." | "..") {
+                    return Err(ProfileError::InvalidAzureConfig {
+                        detail: "deployment must not be '.' or '..'".into(),
+                    });
+                }
                 (Some(v), Some(d))
             }
             (None, None) => (None, None),
@@ -136,6 +193,14 @@ impl ProviderProfile {
             });
         }
 
+        let mut seen_serves = HashSet::with_capacity(params.serves.len());
+        let mut serves = Vec::with_capacity(params.serves.len());
+        for model in params.serves {
+            if seen_serves.insert(model.clone()) {
+                serves.push(model);
+            }
+        }
+
         Ok(Self {
             id: params.id,
             kind: params.kind,
@@ -143,7 +208,7 @@ impl ProviderProfile {
             base_url,
             api_version,
             deployment,
-            serves: params.serves,
+            serves,
             default_model: params.default_model,
             default_reasoning: params.default_reasoning,
         })
@@ -290,6 +355,11 @@ fn is_loopback_host(host: &Host<&str>) -> bool {
 }
 
 fn validate_and_normalize_base_url(raw: &str) -> Result<(String, bool), ProfileError> {
+    if raw.trim() != raw {
+        return Err(ProfileError::InvalidBaseUrl {
+            detail: "base_url must not contain leading or trailing whitespace".into(),
+        });
+    }
     let parsed = Url::parse(raw).map_err(|e| ProfileError::InvalidBaseUrl {
         detail: format!("malformed URL '{raw}': {e}"),
     })?;

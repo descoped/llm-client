@@ -21,6 +21,7 @@
         "vectors/credential/gcp-adc-redaction",
         "vectors/credential/reject-blank-api-key",
         "vectors/credential/reject-crlf-injection",
+        "vectors/credential/reject-non-ascii-api-key",
         "vectors/credential/reject-incompatible-openai-oauth",
         "vectors/credential/reject-incompatible-anthropic-gcp-adc"
       ]
@@ -55,9 +56,11 @@
         "vectors/profile/err-missing-credential-ref-remote-compat",
         "vectors/profile/err-missing-base-url",
         "vectors/profile/err-insecure-non-loopback-http",
+        "vectors/profile/err-insecure-ipv4-mapped-ipv6-http",
         "vectors/profile/err-invalid-base-url-userinfo",
         "vectors/profile/err-invalid-base-url-query",
         "vectors/profile/err-partial-azure-config",
+        "vectors/profile/err-azure-dot-segment-deployment",
         "vectors/profile/err-azure-on-openai-not-honoured",
         "vectors/profile/err-azure-on-gemini-not-honoured"
       ]
@@ -129,7 +132,8 @@
       "cases": [
         "wire/anthropic/unary-api-key-and-three-bucket-usage",
         "wire/anthropic/oauth-bearer-beta-and-refusal-category",
-        "wire/anthropic/streaming-thinking-and-truncated-tool"
+        "wire/anthropic/streaming-thinking-and-truncated-tool",
+        "wire/anthropic/streaming-midstream-overloaded-error"
       ]
     },
     {
@@ -140,7 +144,8 @@
         "wire/gemini/unary-thinking-and-usage-rollout",
         "wire/gemini/multiturn-thought-signature-and-tool-name-recovery",
         "wire/gemini/streaming-sse-empty-signed-thought-and-tool",
-        "wire/gemini/safety-finish-and-context-exceeded"
+        "wire/gemini/safety-finish-and-context-exceeded",
+        "wire/gemini/streaming-prompt-blocked-filtered"
       ]
     },
     {
@@ -150,7 +155,9 @@
       "cases": [
         "wire/openai-chat/loopback-authless-unary",
         "wire/openai-chat/azure-deployment-url-and-headers",
-        "wire/openai-chat/streaming-usage-and-done"
+        "wire/openai-chat/streaming-usage-and-done",
+        "wire/openai-chat/streaming-repeated-tool-name",
+        "wire/openai-chat/streaming-refusal-parity"
       ]
     },
     {
@@ -169,7 +176,11 @@
         "wire/openai-responses/err-awaiting-response-timeout",
         "wire/openai-responses/err-request-deadline-timeout",
         "wire/openai-responses/err-retry-429-exhausted-7-attempts",
-        "wire/openai-responses/err-cancel-during-retry-sleep"
+        "wire/openai-responses/err-cancel-during-retry-sleep",
+        "wire/openai-responses/unary-incomplete-truncated-tool",
+        "wire/openai-responses/streaming-incomplete-truncated-tool",
+        "wire/openai-responses/replay-empty-thinking-summary-array",
+        "wire/openai-responses/err-redirect-302-not-followed"
       ]
     },
     {

@@ -3,7 +3,9 @@ package llmclient
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -114,6 +116,33 @@ func (p *GeminiProvider) Capabilities() CapabilitySet            { return p.capa
 func (p *GeminiProvider) CapabilitiesFor(_ string) CapabilitySet { return p.capabilities.Clone() }
 func (p *GeminiProvider) MinOutputTokens() uint32                { return 1 }
 
+func (p *GeminiProvider) String() string {
+	if p == nil {
+		return "<provider nil>"
+	}
+	return formatProviderSummary(p.profile, ProviderKindGemini, p.authMode)
+}
+
+func (p *GeminiProvider) GoString() string {
+	return p.String()
+}
+
+func (p *GeminiProvider) Format(f fmt.State, _ rune) {
+	_, _ = f.Write([]byte(p.String()))
+}
+
+func (p *GeminiProvider) LogValue() slog.Value {
+	return slog.StringValue(p.String())
+}
+
+func (p *GeminiProvider) MarshalJSON() ([]byte, error) {
+	return nil, errors.New("GeminiProvider cannot be serialized to JSON")
+}
+
+func (p *GeminiProvider) MarshalText() ([]byte, error) {
+	return nil, errors.New("GeminiProvider cannot be serialized to text")
+}
+
 func (p *GeminiProvider) endpointURL(model string, stream bool) string {
 	action := "generateContent"
 	if stream {
@@ -122,6 +151,9 @@ func (p *GeminiProvider) endpointURL(model string, stream bool) string {
 	encodedModel := encodePathSegment(model)
 	if p.isVertex {
 		base := fmt.Sprintf("https://%s-aiplatform.googleapis.com", p.vertexLocation)
+		if p.vertexLocation == "global" {
+			base = "https://aiplatform.googleapis.com"
+		}
 		if p.profile.BaseURL() != nil {
 			base = *p.profile.BaseURL()
 		}
@@ -596,6 +628,10 @@ func translateGeminiSSE(ev SSEEvent) ([]StreamingChunk, error) {
 			if frStr, ok := jsonString(cand, "finishReason"); ok && frStr != "" {
 				finishReason = mapGeminiFinishReason(frStr, true)
 			}
+		}
+	} else if pf, ok := jsonMap(val, "promptFeedback"); ok {
+		if reason, ok := jsonString(pf, "blockReason"); ok && reason != "" {
+			finishReason = mapGeminiFinishReason(reason, true)
 		}
 	}
 

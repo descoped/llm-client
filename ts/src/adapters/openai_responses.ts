@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
-  EXPOSE_CREDENTIAL,
+  exposeCredential,
   type ProviderAuthMode,
   type ProviderCredential,
 } from "../credential.js";
@@ -68,8 +68,10 @@ export class OpenAiResponsesProvider implements LlmProvider {
     if (credential === null || credential === undefined) {
       throw LlmClientError.configuration("openai provider requires an api_key credential");
     }
-    const exposed = credential[EXPOSE_CREDENTIAL]();
-    if (exposed.kind !== "api_key") {
+    if (credential.isClosed) {
+      throw LlmClientError.configuration("credential has been closed");
+    }
+    if (credential.kind !== "api_key") {
       throw LlmClientError.configuration(
         `openai provider requires api_key credential, got ${credential.authMode()}`,
       );
@@ -180,7 +182,7 @@ export class OpenAiResponsesProvider implements LlmProvider {
     }
 
     const initial: StreamingChunk[] = [{ kind: "model_id", model: request.model }];
-    const translator = new ResponsesStreamTranslator();
+    const translator = new ResponsesStreamTranslator(request.model);
     return this.#egress.createSseStream(handle, initial, signal, (ev) => translator.translate(ev));
   }
 
@@ -197,7 +199,7 @@ export class OpenAiResponsesProvider implements LlmProvider {
   }
 
   #buildAuthHeader(): string {
-    const exposed = this.#credential[EXPOSE_CREDENTIAL]();
+    const exposed = exposeCredential(this.#credential);
     if (exposed.kind !== "api_key") {
       throw LlmClientError.configuration("openai provider requires api_key credential");
     }
@@ -228,7 +230,7 @@ function buildResponsesBody(request: LlmRequest, stream: boolean): Record<string
     let pendingParts: unknown[] = [];
     const flushParts = (): void => {
       if (pendingParts.length > 0) {
-        inputItems.push({ role: roleStr, content: pendingParts });
+        inputItems.push({ type: "message", role: roleStr, content: pendingParts });
         pendingParts = [];
       }
     };
@@ -259,10 +261,11 @@ function buildResponsesBody(request: LlmRequest, stream: boolean): Record<string
         }
         case "thinking": {
           flushParts();
-          const item: Record<string, unknown> = { type: "reasoning" };
-          if (block.text.length > 0) {
-            item["summary"] = [{ type: "summary_text", text: block.text }];
-          }
+          const item: Record<string, unknown> = {
+            type: "reasoning",
+            summary:
+              block.text.length > 0 ? [{ type: "summary_text", text: block.text }] : [],
+          };
           if (block.encrypted !== undefined) {
             item["encrypted_content"] = block.encrypted;
           }
@@ -373,7 +376,7 @@ function mapIncompleteReason(reason: string | undefined): FinishReason {
   if (reason !== undefined && reason.length > 0) {
     return { kind: "filtered", reason: { kind: "other", reason } };
   }
-  return { kind: "end_turn" };
+  return { kind: "max_tokens" };
 }
 
 function parseResponsesBody(val: unknown, fallbackModel: string): LlmResponse {
@@ -382,6 +385,7 @@ function parseResponsesBody(val: unknown, fallbackModel: string): LlmResponse {
     throw LlmClientError.parse("OpenAI Responses body must be a JSON object");
   }
 
+  const respStatus = asString(root["status"]);
   const content: ContentBlock[] = [];
   let sawRefusal = false;
   let sawToolCall = false;
@@ -439,7 +443,10 @@ function parseResponsesBody(val: unknown, fallbackModel: string): LlmResponse {
           });
         }
       } else if (ty === "function_call") {
-        sawToolCall = true;
+        const itemStatus = asString(item["status"]);
+        if (itemStatus === "incomplete") {
+          continue;
+        }
         const id = asString(item["call_id"]) ?? asString(item["id"]) ?? "";
         const name = asString(item["name"]) ?? "";
         const argsStr = asString(item["arguments"]) ?? "";
@@ -451,15 +458,22 @@ function parseResponsesBody(val: unknown, fallbackModel: string): LlmResponse {
           try {
             parsed = JSON.parse(argsStr);
           } catch (err) {
+            if (respStatus === "incomplete") {
+              continue;
+            }
             throw LlmClientError.parse(
               `invalid OpenAI function_call arguments JSON: ${err instanceof Error ? err.message : String(err)}`,
             );
           }
           if (!isPlainObject(parsed)) {
+            if (respStatus === "incomplete") {
+              continue;
+            }
             throw LlmClientError.parse("OpenAI function_call arguments must be a JSON object");
           }
           input = parsed as JsonObject;
         }
+        sawToolCall = true;
         content.push({ kind: "tool_use", id, name, input });
       } else if (ty === "refusal") {
         sawRefusal = true;
@@ -474,11 +488,11 @@ function parseResponsesBody(val: unknown, fallbackModel: string): LlmResponse {
   let finishReason: FinishReason;
   if (sawRefusal) {
     finishReason = { kind: "filtered", reason: { kind: "safety" } };
-  } else if (sawToolCall) {
-    finishReason = { kind: "tool_use" };
-  } else if (asString(root["status"]) === "incomplete") {
+  } else if (respStatus === "incomplete") {
     const details = asRecord(root["incomplete_details"]);
     finishReason = mapIncompleteReason(asString(details?.["reason"]));
+  } else if (sawToolCall) {
+    finishReason = { kind: "tool_use" };
   } else {
     finishReason = { kind: "end_turn" };
   }
@@ -493,22 +507,35 @@ function parseResponsesBody(val: unknown, fallbackModel: string): LlmResponse {
   };
 }
 
+function isCompleteJsonObject(raw: string): boolean {
+  if (raw === "") {
+    return true;
+  }
+  try {
+    return isPlainObject(JSON.parse(raw));
+  } catch {
+    return false;
+  }
+}
+
 class ResponsesStreamTranslator {
-  #openItems = new Map<number, string>();
+  readonly #model: string;
+  #openItems = new Map<number, { kind: string; args: string }>();
   #sawRefusal = false;
   #sawToolCall = false;
 
+  constructor(model: string) {
+    this.#model = model;
+  }
+
   translate(ev: SseEvent): StreamingChunk[] {
-    const eventName = ev.event;
-    if (eventName === undefined) {
-      return [];
-    }
-    if (ev.data.trim().length === 0) {
+    const data = ev.data.trim();
+    if (data.length === 0 || data === "[DONE]") {
       return [];
     }
     let val: unknown;
     try {
-      val = JSON.parse(ev.data);
+      val = JSON.parse(data);
     } catch (err) {
       throw LlmClientError.parse(
         `invalid Responses SSE JSON: ${err instanceof Error ? err.message : String(err)}`,
@@ -516,6 +543,11 @@ class ResponsesStreamTranslator {
     }
     const root = asRecord(val);
     if (root === undefined) {
+      return [];
+    }
+
+    const eventName = ev.event ?? asString(root["type"]);
+    if (eventName === undefined) {
       return [];
     }
 
@@ -533,9 +565,8 @@ class ResponsesStreamTranslator {
         const item = asRecord(root["item"]);
         if (item !== undefined) {
           const ty = asString(item["type"]) ?? "";
-          this.#openItems.set(idx, ty);
+          this.#openItems.set(idx, { kind: ty, args: "" });
           if (ty === "function_call") {
-            this.#sawToolCall = true;
             const id =
               asNonEmptyString(item["call_id"]) ??
               asNonEmptyString(item["id"]) ??
@@ -548,12 +579,19 @@ class ResponsesStreamTranslator {
       }
       case "response.output_item.done": {
         const idx = asNonNegInt(root["output_index"]) ?? 0;
-        const ty = this.#openItems.get(idx);
+        const open = this.#openItems.get(idx);
         this.#openItems.delete(idx);
-        if (ty === "function_call") {
-          chunks.push({ kind: "tool_use_stop" });
-        } else if (ty === "reasoning") {
-          const enc = asNonEmptyString(asRecord(root["item"])?.["encrypted_content"]);
+        const item = asRecord(root["item"]);
+        const itemStatus = asString(item?.["status"]);
+        if (open?.kind === "function_call") {
+          const doneArgs = asString(item?.["arguments"]);
+          const effectiveArgs = doneArgs !== undefined ? doneArgs : open.args;
+          if (itemStatus !== "incomplete" && isCompleteJsonObject(effectiveArgs)) {
+            this.#sawToolCall = true;
+            chunks.push({ kind: "tool_use_stop" });
+          }
+        } else if (open?.kind === "reasoning") {
+          const enc = asNonEmptyString(item?.["encrypted_content"]);
           if (enc !== undefined) {
             chunks.push({ kind: "thinking_encrypted", encrypted: enc });
           }
@@ -576,8 +614,13 @@ class ResponsesStreamTranslator {
         break;
       }
       case "response.function_call_arguments.delta": {
+        const idx = asNonNegInt(root["output_index"]) ?? 0;
         const delta = asNonEmptyString(root["delta"]);
         if (delta !== undefined) {
+          const open = this.#openItems.get(idx);
+          if (open !== undefined && open.kind === "function_call") {
+            open.args += delta;
+          }
           chunks.push({ kind: "tool_use_delta", partial_args: delta });
         }
         break;
@@ -601,11 +644,11 @@ class ResponsesStreamTranslator {
         let finishReason: FinishReason;
         if (this.#sawRefusal) {
           finishReason = { kind: "filtered", reason: { kind: "safety" } };
-        } else if (this.#sawToolCall && status === "completed") {
-          finishReason = { kind: "tool_use" };
         } else if (status === "incomplete" || eventName === "response.incomplete") {
           const details = asRecord(resp["incomplete_details"]);
           finishReason = mapIncompleteReason(asString(details?.["reason"]));
+        } else if (this.#sawToolCall && status === "completed") {
+          finishReason = { kind: "tool_use" };
         } else if (eventName === "response.failed") {
           finishReason = {
             kind: "filtered",
@@ -624,6 +667,33 @@ class ResponsesStreamTranslator {
           ...(usage !== undefined ? { usage } : {}),
         });
         break;
+      }
+      case "error": {
+        const errObj = asRecord(root["error"]) ?? root;
+        const code = asString(errObj["code"]);
+        const ty = asString(errObj["type"]);
+        const msg = asString(errObj["message"]) ?? "upstream stream error";
+        const lower = msg.toLowerCase();
+        if (
+          code === "context_length_exceeded" ||
+          ty === "exceed_context_size_error" ||
+          (code === undefined &&
+            (ty === undefined || ty === "error") &&
+            (lower.includes("exceeds the available context size") ||
+              lower.includes("maximum context length") ||
+              lower.includes("context window") ||
+              lower.includes("n_ctx")))
+        ) {
+          throw LlmClientError.contextExceeded(this.#model);
+        }
+        if (code === "rate_limit_exceeded" || ty === "rate_limit_error") {
+          throw LlmClientError.rateLimited();
+        }
+        if (ty === "server_error" || code === "server_error" || ty === "overloaded_error") {
+          throw LlmClientError.transient(500, `500: ${msg}`);
+        }
+        const formatted = code !== undefined && code.length > 0 ? `${code}: ${msg}` : msg;
+        throw LlmClientError.status(400, formatted);
       }
       default:
         break;

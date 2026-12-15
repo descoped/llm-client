@@ -46,10 +46,19 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 /**
- * Full 100-case executable TCK conformance runner ({@code tck/manifest.json}) verifying 100% parity
- * against Layer 1 pure vectors and Layer 2 HTTP+SSE wire scenarios via {@code tck/server}.
+ * Full executable TCK conformance runner ({@code tck/manifest.json}) verifying 100% parity against
+ * Layer 1 pure vectors and Layer 2 HTTP+SSE wire scenarios via {@code tck/server}.
  */
 final class TckConformanceTest {
+
+    private static int countManifestCases(Path root) throws IOException {
+        JsonValue.JsonObject manifest = loadJsonObject(root.resolve("tck/manifest.json"));
+        int total = 0;
+        for (JsonValue suiteVal : manifest.getArray("suites").orElseThrow().elements()) {
+            total += suiteVal.asObject().orElseThrow().getArray("cases").orElseThrow().size();
+        }
+        return total;
+    }
 
     private static JsonValue.JsonObject loadJsonObject(Path path) throws IOException {
         String raw = Files.readString(path, StandardCharsets.UTF_8);
@@ -106,8 +115,12 @@ final class TckConformanceTest {
         Files.writeString(
                 reportPath, JsonCodec.stringifyPretty(report) + "\n", StandardCharsets.UTF_8);
 
+        int expectedCases = countManifestCases(root);
         assertTrue(failed.isEmpty(), () -> "TCK failed " + failed.size() + " case(s): " + failed);
-        assertEquals(100, passed.size(), "Expected all 100 TCK cases to pass");
+        assertEquals(
+                expectedCases,
+                passed.size(),
+                () -> "Expected all " + expectedCases + " TCK cases to pass");
 
         Process parity =
                 new ProcessBuilder(
@@ -125,7 +138,7 @@ final class TckConformanceTest {
         int exit = parity.waitFor();
         assertEquals(0, exit, () -> "verify_parity.py failed:\n" + output);
         assertTrue(
-                output.contains("100 required cases verified")
+                output.contains(expectedCases + " required cases verified")
                         && output.contains("1 language report(s) at 100% parity"),
                 () -> "Unexpected verify_parity.py output:\n" + output);
     }

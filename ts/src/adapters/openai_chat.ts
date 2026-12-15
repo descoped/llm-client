@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
-  EXPOSE_CREDENTIAL,
+  exposeCredential,
   type ProviderAuthMode,
   type ProviderCredential,
 } from "../credential.js";
@@ -96,8 +96,10 @@ export class OpenAiChatProvider implements LlmProvider {
     let authMode: ProviderAuthMode = "unspecified";
     let cred: ProviderCredential | undefined;
     if (credential !== null && credential !== undefined) {
-      const exposed = credential[EXPOSE_CREDENTIAL]();
-      if (exposed.kind !== "api_key") {
+      if (credential.isClosed) {
+        throw LlmClientError.configuration("credential has been closed");
+      }
+      if (credential.kind !== "api_key") {
         throw LlmClientError.configuration(
           `openai_compatible requires api_key credential, got ${credential.authMode()}`,
         );
@@ -125,8 +127,10 @@ export class OpenAiChatProvider implements LlmProvider {
     if (credential === null || credential === undefined) {
       throw LlmClientError.configuration("openrouter requires an api_key credential");
     }
-    const exposed = credential[EXPOSE_CREDENTIAL]();
-    if (exposed.kind !== "api_key") {
+    if (credential.isClosed) {
+      throw LlmClientError.configuration("credential has been closed");
+    }
+    if (credential.kind !== "api_key") {
       throw LlmClientError.configuration(
         `openrouter requires api_key credential, got ${credential.authMode()}`,
       );
@@ -214,7 +218,7 @@ export class OpenAiChatProvider implements LlmProvider {
     }
 
     const initial: StreamingChunk[] = [{ kind: "model_id", model: request.model }];
-    const translator = new ChatStreamTranslator(this.#dialect === "openrouter");
+    const translator = new ChatStreamTranslator(this.#dialect === "openrouter", request.model);
     return this.#egress.createSseStream(handle, initial, signal, (ev) => translator.translate(ev));
   }
 
@@ -268,7 +272,7 @@ export class OpenAiChatProvider implements LlmProvider {
       headers["accept"] = "text/event-stream";
     }
     if (this.#credential !== undefined) {
-      const exposed = this.#credential[EXPOSE_CREDENTIAL]();
+      const exposed = exposeCredential(this.#credential);
       if (exposed.kind !== "api_key") {
         throw LlmClientError.configuration("chat completions provider requires api_key credential");
       }
@@ -607,6 +611,17 @@ function mapChatFinishReason(raw: string | undefined): FinishReason {
   }
 }
 
+function isCompleteJsonObject(raw: string): boolean {
+  if (raw === "") {
+    return true;
+  }
+  try {
+    return isPlainObject(JSON.parse(raw));
+  } catch {
+    return false;
+  }
+}
+
 function parseChatBody(val: unknown, fallbackModel: string, isOpenRouter: boolean): LlmResponse {
   const root = asRecord(val);
   if (root === undefined) {
@@ -619,6 +634,7 @@ function parseChatBody(val: unknown, fallbackModel: string, isOpenRouter: boolea
 
   const choices = root["choices"];
   const choice = Array.isArray(choices) ? asRecord(choices[0]) : undefined;
+  const rawFinishReason = asString(choice?.["finish_reason"]);
   const msg = asRecord(choice?.["message"]);
 
   if (msg !== undefined) {
@@ -638,7 +654,6 @@ function parseChatBody(val: unknown, fallbackModel: string, isOpenRouter: boolea
           if (tc === undefined) {
             continue;
           }
-          sawToolCall = true;
           const id = asString(tc["id"]) ?? "";
           const func = asRecord(tc["function"]);
           const name = asString(func?.["name"]) ?? "";
@@ -651,13 +666,20 @@ function parseChatBody(val: unknown, fallbackModel: string, isOpenRouter: boolea
             try {
               parsed = JSON.parse(argsStr);
             } catch {
+              if (rawFinishReason === "length") {
+                continue;
+              }
               throw LlmClientError.parse("Chat Completions tool arguments must be a JSON object");
             }
             if (!isPlainObject(parsed)) {
+              if (rawFinishReason === "length") {
+                continue;
+              }
               throw LlmClientError.parse("Chat Completions tool arguments must be a JSON object");
             }
             input = parsed as JsonObject;
           }
+          sawToolCall = true;
           content.push({ kind: "tool_use", id, name, input });
         }
       }
@@ -667,10 +689,12 @@ function parseChatBody(val: unknown, fallbackModel: string, isOpenRouter: boolea
   let finishReason: FinishReason;
   if (sawRefusal) {
     finishReason = { kind: "filtered", reason: { kind: "safety" } };
+  } else if (rawFinishReason === "length") {
+    finishReason = { kind: "max_tokens" };
   } else if (sawToolCall) {
     finishReason = { kind: "tool_use" };
   } else {
-    finishReason = mapChatFinishReason(asString(choice?.["finish_reason"]));
+    finishReason = mapChatFinishReason(rawFinishReason);
   }
 
   const modelId = asNonEmptyString(root["model"]) ?? fallbackModel;
@@ -687,11 +711,14 @@ function parseChatBody(val: unknown, fallbackModel: string, isOpenRouter: boolea
 
 class ChatStreamTranslator {
   readonly #isOpenRouter: boolean;
-  #openToolIndex: number | undefined;
+  readonly #model: string;
+  #openTool: { index: number; id: string; args: string } | undefined;
+  #sawRefusal = false;
   #finishEmitted = false;
 
-  constructor(isOpenRouter: boolean) {
+  constructor(isOpenRouter: boolean, model: string) {
     this.#isOpenRouter = isOpenRouter;
+    this.#model = model;
   }
 
   translate(ev: SseEvent): StreamingChunk[] {
@@ -701,15 +728,17 @@ class ChatStreamTranslator {
     }
     const chunks: StreamingChunk[] = [];
     if (data === "[DONE]") {
-      if (this.#openToolIndex !== undefined) {
-        this.#openToolIndex = undefined;
+      if (this.#openTool !== undefined) {
+        this.#openTool = undefined;
         chunks.push({ kind: "tool_use_stop" });
       }
       if (!this.#finishEmitted) {
         this.#finishEmitted = true;
         chunks.push({
           kind: "message_delta",
-          finish_reason: { kind: "end_turn" },
+          finish_reason: this.#sawRefusal
+            ? { kind: "filtered", reason: { kind: "safety" } }
+            : { kind: "end_turn" },
         });
       }
       return chunks;
@@ -728,6 +757,40 @@ class ChatStreamTranslator {
       return [];
     }
 
+    const errObj = asRecord(root["error"]);
+    if (errObj !== undefined) {
+      const code = asString(errObj["code"]);
+      const ty = asString(errObj["type"]);
+      const msg = asString(errObj["message"]) ?? "upstream stream error";
+      const statusNum = asNonNegInt(errObj["code"]) ?? asNonNegInt(errObj["status"]);
+      const lower = msg.toLowerCase();
+      if (
+        code === "context_length_exceeded" ||
+        ty === "exceed_context_size_error" ||
+        (code === undefined &&
+          ty === undefined &&
+          (lower.includes("exceeds the available context size") ||
+            lower.includes("maximum context length") ||
+            lower.includes("context window") ||
+            lower.includes("n_ctx")))
+      ) {
+        throw LlmClientError.contextExceeded(this.#model);
+      }
+      if (ty === "rate_limit_error" || code === "rate_limit_exceeded" || statusNum === 429) {
+        throw LlmClientError.rateLimited();
+      }
+      if (
+        ty === "server_error" ||
+        ty === "overloaded_error" ||
+        (statusNum !== undefined && statusNum >= 500 && statusNum <= 599)
+      ) {
+        const st = statusNum ?? 500;
+        throw LlmClientError.transient(st, `${st}: ${msg}`);
+      }
+      const formatted = code !== undefined && code.length > 0 ? `${code}: ${msg}` : msg;
+      throw LlmClientError.status(statusNum ?? 400, formatted);
+    }
+
     const m = asNonEmptyString(root["model"]);
     if (m !== undefined) {
       chunks.push({ kind: "model_id", model: m });
@@ -744,6 +807,11 @@ class ChatStreamTranslator {
     if (choice !== undefined) {
       const delta = asRecord(choice["delta"]);
       if (delta !== undefined) {
+        const refusal = asNonEmptyString(delta["refusal"]);
+        if (refusal !== undefined) {
+          this.#sawRefusal = true;
+          chunks.push({ kind: "text_delta", text: refusal });
+        }
         const text = asNonEmptyString(delta["content"]);
         if (text !== undefined) {
           chunks.push({ kind: "text_delta", text });
@@ -756,19 +824,27 @@ class ChatStreamTranslator {
               continue;
             }
             const idx = asNonNegInt(tc["index"]) ?? 0;
+            const rawId = asNonEmptyString(tc["id"]);
             const func = asRecord(tc["function"]);
             const name = asNonEmptyString(func?.["name"]);
-            if (name !== undefined) {
-              if (this.#openToolIndex !== undefined && this.#openToolIndex !== idx) {
+            const isSameOpenTool =
+              this.#openTool !== undefined &&
+              this.#openTool.index === idx &&
+              (rawId === undefined || rawId === this.#openTool.id);
+
+            if (!isSameOpenTool && name !== undefined) {
+              if (this.#openTool !== undefined) {
                 chunks.push({ kind: "tool_use_stop" });
+                this.#openTool = undefined;
               }
-              const id = asNonEmptyString(tc["id"]) ?? `chat-call:${randomUUID()}`;
-              this.#openToolIndex = idx;
+              const id = rawId ?? `chat-call:${randomUUID()}`;
+              this.#openTool = { index: idx, id, args: "" };
               chunks.push({ kind: "tool_use_start", id, name });
             }
-            if (this.#openToolIndex === idx) {
+            if (this.#openTool !== undefined && this.#openTool.index === idx) {
               const args = asNonEmptyString(func?.["arguments"]);
               if (args !== undefined) {
+                this.#openTool.args += args;
                 chunks.push({ kind: "tool_use_delta", partial_args: args });
               }
             }
@@ -778,14 +854,20 @@ class ChatStreamTranslator {
 
       const frStr = asString(choice["finish_reason"]);
       if (frStr !== undefined) {
-        if (this.#openToolIndex !== undefined) {
-          this.#openToolIndex = undefined;
-          chunks.push({ kind: "tool_use_stop" });
+        if (this.#openTool !== undefined) {
+          const truncatedOnLength =
+            frStr === "length" && !isCompleteJsonObject(this.#openTool.args);
+          this.#openTool = undefined;
+          if (!truncatedOnLength) {
+            chunks.push({ kind: "tool_use_stop" });
+          }
         }
         this.#finishEmitted = true;
         chunks.push({
           kind: "message_delta",
-          finish_reason: mapChatFinishReason(frStr),
+          finish_reason: this.#sawRefusal
+            ? { kind: "filtered", reason: { kind: "safety" } }
+            : mapChatFinishReason(frStr),
         });
       }
     }

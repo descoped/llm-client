@@ -9,27 +9,100 @@ import (
 	"slices"
 )
 
-// decodeStrictObject parses a JSON object strictly: rejects non-objects,
-// rejects trailing tokens, and rejects any key not in allowed (case-sensitive).
-func decodeStrictObject(data []byte, allowed map[string]struct{}) (map[string]json.RawMessage, error) {
+type unknownFieldError struct {
+	field string
+}
+
+func (e *unknownFieldError) Error() string {
+	return fmt.Sprintf("unknown field %q", e.field)
+}
+
+// decodeStrictObjectRaw parses a JSON object strictly using a dec.Token() loop:
+// rejects non-objects, duplicate keys, malformed tokens, and trailing tokens.
+func decodeStrictObjectRaw(data []byte) (map[string]json.RawMessage, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
-	var raw map[string]json.RawMessage
-	if err := dec.Decode(&raw); err != nil {
-		return nil, err
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, fmt.Errorf("expected JSON object: %w", err)
 	}
-	if raw == nil {
-		return nil, fmt.Errorf("expected JSON object, got null")
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return nil, fmt.Errorf("expected JSON object, got %v", tok)
+	}
+	raw := make(map[string]json.RawMessage)
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return nil, fmt.Errorf("malformed JSON object key: %w", err)
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return nil, fmt.Errorf("JSON object keys must be strings")
+		}
+		if _, dup := raw[key]; dup {
+			return nil, fmt.Errorf("duplicate field %q", key)
+		}
+		var val json.RawMessage
+		if err := dec.Decode(&val); err != nil {
+			return nil, fmt.Errorf("malformed JSON object value for %q: %w", key, err)
+		}
+		raw[key] = val
+	}
+	endTok, err := dec.Token()
+	if err != nil {
+		return nil, fmt.Errorf("unterminated JSON object: %w", err)
+	}
+	if delim, ok := endTok.(json.Delim); !ok || delim != '}' {
+		return nil, fmt.Errorf("expected '}' closing JSON object, got %v", endTok)
 	}
 	var trailing any
 	if err := dec.Decode(&trailing); err != io.EOF {
 		return nil, fmt.Errorf("unexpected trailing JSON content")
 	}
+	return raw, nil
+}
+
+func checkAllowedKeys(raw map[string]json.RawMessage, allowed map[string]struct{}) error {
+	keys := make([]string, 0, len(raw))
 	for k := range raw {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
 		if _, ok := allowed[k]; !ok {
-			return nil, fmt.Errorf("unknown field %q", k)
+			return &unknownFieldError{field: k}
 		}
 	}
+	return nil
+}
+
+// decodeStrictObject parses a JSON object strictly: rejects non-objects,
+// rejects duplicate keys, rejects trailing tokens, and rejects any key not in allowed
+// (case-sensitive, sorted deterministically).
+func decodeStrictObject(data []byte, allowed map[string]struct{}) (map[string]json.RawMessage, error) {
+	raw, err := decodeStrictObjectRaw(data)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkAllowedKeys(raw, allowed); err != nil {
+		return nil, err
+	}
 	return raw, nil
+}
+
+func decodeTaggedObject(data []byte) (string, map[string]json.RawMessage, error) {
+	raw, err := decodeStrictObjectRaw(data)
+	if err != nil {
+		return "", nil, err
+	}
+	kindRaw, ok := raw["kind"]
+	if !ok {
+		return "", nil, fmt.Errorf("missing required field \"kind\"")
+	}
+	kind, err := decodeExactString(kindRaw)
+	if err != nil {
+		return "", nil, fmt.Errorf("field \"kind\" must be a string: %w", err)
+	}
+	return kind, raw, nil
 }
 
 func decodeExactString(raw json.RawMessage) (string, error) {
@@ -57,6 +130,10 @@ func decodeJSONObjectMap(raw json.RawMessage) (map[string]any, error) {
 	if m == nil {
 		return nil, fmt.Errorf("expected JSON object")
 	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		return nil, fmt.Errorf("unexpected trailing JSON content")
+	}
 	return m, nil
 }
 
@@ -66,6 +143,10 @@ func decodeAnyPreserveNumbers(raw json.RawMessage) (any, error) {
 	var v any
 	if err := dec.Decode(&v); err != nil {
 		return nil, err
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		return nil, fmt.Errorf("unexpected trailing JSON content")
 	}
 	return v, nil
 }
@@ -100,8 +181,8 @@ func (r Role) IsValid() bool {
 }
 
 func (r *Role) UnmarshalJSON(data []byte) error {
-	var s string
-	if err := json.Unmarshal(data, &s); err != nil {
+	s, err := decodeExactString(data)
+	if err != nil {
 		return err
 	}
 	v := Role(s)
@@ -142,8 +223,8 @@ func (e ReasoningEffort) IsValid() bool {
 }
 
 func (e *ReasoningEffort) UnmarshalJSON(data []byte) error {
-	var s string
-	if err := json.Unmarshal(data, &s); err != nil {
+	s, err := decodeExactString(data)
+	if err != nil {
 		return err
 	}
 	v := ReasoningEffort(s)
@@ -191,8 +272,8 @@ func (c ProviderCapability) IsValid() bool {
 }
 
 func (c *ProviderCapability) UnmarshalJSON(data []byte) error {
-	var s string
-	if err := json.Unmarshal(data, &s); err != nil {
+	s, err := decodeExactString(data)
+	if err != nil {
 		return err
 	}
 	v := ProviderCapability(s)
@@ -240,11 +321,25 @@ func (s CapabilitySet) MarshalJSON() ([]byte, error) {
 }
 
 func (s *CapabilitySet) UnmarshalJSON(data []byte) error {
-	var arr []ProviderCapability
-	if err := json.Unmarshal(data, &arr); err != nil {
+	if isJSONNull(data) {
+		return fmt.Errorf("capabilities must be an array, got null")
+	}
+	var rawItems []json.RawMessage
+	if err := json.Unmarshal(data, &rawItems); err != nil {
 		return err
 	}
-	*s = NewCapabilitySet(arr...)
+	if rawItems == nil {
+		return fmt.Errorf("capabilities must be an array")
+	}
+	set := make(CapabilitySet, len(rawItems))
+	for _, item := range rawItems {
+		var c ProviderCapability
+		if err := json.Unmarshal(item, &c); err != nil {
+			return err
+		}
+		set[c] = struct{}{}
+	}
+	*s = set
 	return nil
 }
 
@@ -360,16 +455,13 @@ func (b RedactedThinkingBlock) MarshalJSON() ([]byte, error) {
 
 // UnmarshalContentBlock strictly decodes a tagged ContentBlock JSON object.
 func UnmarshalContentBlock(data []byte) (ContentBlock, error) {
-	var peek struct {
-		Kind string `json:"kind"`
-	}
-	if err := json.Unmarshal(data, &peek); err != nil {
+	kind, raw, err := decodeTaggedObject(data)
+	if err != nil {
 		return nil, err
 	}
-	switch peek.Kind {
+	switch kind {
 	case "text":
-		raw, err := decodeStrictObject(data, allowedKeys("kind", "text"))
-		if err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "text")); err != nil {
 			return nil, err
 		}
 		textRaw, ok := raw["text"]
@@ -382,8 +474,7 @@ func UnmarshalContentBlock(data []byte) (ContentBlock, error) {
 		}
 		return TextBlock{Text: text}, nil
 	case "tool_use":
-		raw, err := decodeStrictObject(data, allowedKeys("kind", "id", "name", "input", "signature"))
-		if err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "id", "name", "input", "signature")); err != nil {
 			return nil, err
 		}
 		idRaw, ok := raw["id"]
@@ -411,7 +502,7 @@ func UnmarshalContentBlock(data []byte) (ContentBlock, error) {
 			return nil, err
 		}
 		var sig *string
-		if sigRaw, ok := raw["signature"]; ok && string(bytes.TrimSpace(sigRaw)) != "null" {
+		if sigRaw, ok := raw["signature"]; ok && !isJSONNull(sigRaw) {
 			s, err := decodeExactString(sigRaw)
 			if err != nil {
 				return nil, err
@@ -420,8 +511,7 @@ func UnmarshalContentBlock(data []byte) (ContentBlock, error) {
 		}
 		return ToolUseBlock{ID: id, Name: name, Input: input, Signature: sig}, nil
 	case "tool_result":
-		raw, err := decodeStrictObject(data, allowedKeys("kind", "tool_use_id", "output", "is_error"))
-		if err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "tool_use_id", "output", "is_error")); err != nil {
 			return nil, err
 		}
 		tidRaw, ok := raw["tool_use_id"]
@@ -450,8 +540,7 @@ func UnmarshalContentBlock(data []byte) (ContentBlock, error) {
 		}
 		return ToolResultBlock{ToolUseID: tid, Output: out, IsError: isErr}, nil
 	case "thinking":
-		raw, err := decodeStrictObject(data, allowedKeys("kind", "text", "signature", "encrypted"))
-		if err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "text", "signature", "encrypted")); err != nil {
 			return nil, err
 		}
 		textRaw, ok := raw["text"]
@@ -463,14 +552,14 @@ func UnmarshalContentBlock(data []byte) (ContentBlock, error) {
 			return nil, err
 		}
 		var sig, enc *string
-		if sigRaw, ok := raw["signature"]; ok && string(bytes.TrimSpace(sigRaw)) != "null" {
+		if sigRaw, ok := raw["signature"]; ok && !isJSONNull(sigRaw) {
 			s, err := decodeExactString(sigRaw)
 			if err != nil {
 				return nil, err
 			}
 			sig = &s
 		}
-		if encRaw, ok := raw["encrypted"]; ok && string(bytes.TrimSpace(encRaw)) != "null" {
+		if encRaw, ok := raw["encrypted"]; ok && !isJSONNull(encRaw) {
 			s, err := decodeExactString(encRaw)
 			if err != nil {
 				return nil, err
@@ -479,8 +568,7 @@ func UnmarshalContentBlock(data []byte) (ContentBlock, error) {
 		}
 		return ThinkingBlock{Text: text, Signature: sig, Encrypted: enc}, nil
 	case "redacted_thinking":
-		raw, err := decodeStrictObject(data, allowedKeys("kind", "data"))
-		if err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "data")); err != nil {
 			return nil, err
 		}
 		dataRaw, ok := raw["data"]
@@ -493,7 +581,7 @@ func UnmarshalContentBlock(data []byte) (ContentBlock, error) {
 		}
 		return RedactedThinkingBlock{Data: d}, nil
 	default:
-		return nil, fmt.Errorf("unknown content block kind %q", peek.Kind)
+		return nil, fmt.Errorf("unknown content block kind %q", kind)
 	}
 }
 
@@ -651,31 +739,28 @@ func (t ToolChoiceTool) MarshalJSON() ([]byte, error) {
 }
 
 func UnmarshalToolChoice(data []byte) (ToolChoice, error) {
-	var peek struct {
-		Kind string `json:"kind"`
-	}
-	if err := json.Unmarshal(data, &peek); err != nil {
+	kind, raw, err := decodeTaggedObject(data)
+	if err != nil {
 		return nil, err
 	}
-	switch peek.Kind {
+	switch kind {
 	case "auto":
-		if _, err := decodeStrictObject(data, allowedKeys("kind")); err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind")); err != nil {
 			return nil, err
 		}
 		return ToolChoiceAuto{}, nil
 	case "none":
-		if _, err := decodeStrictObject(data, allowedKeys("kind")); err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind")); err != nil {
 			return nil, err
 		}
 		return ToolChoiceNone{}, nil
 	case "required":
-		if _, err := decodeStrictObject(data, allowedKeys("kind")); err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind")); err != nil {
 			return nil, err
 		}
 		return ToolChoiceRequired{}, nil
 	case "tool":
-		raw, err := decodeStrictObject(data, allowedKeys("kind", "name"))
-		if err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "name")); err != nil {
 			return nil, err
 		}
 		nameRaw, ok := raw["name"]
@@ -688,7 +773,7 @@ func UnmarshalToolChoice(data []byte) (ToolChoice, error) {
 		}
 		return ToolChoiceTool{Name: name}, nil
 	default:
-		return nil, fmt.Errorf("unknown tool_choice kind %q", peek.Kind)
+		return nil, fmt.Errorf("unknown tool_choice kind %q", kind)
 	}
 }
 
@@ -723,21 +808,18 @@ func (r ResponseFormatJSONSchema) MarshalJSON() ([]byte, error) {
 }
 
 func UnmarshalResponseFormat(data []byte) (ResponseFormat, error) {
-	var peek struct {
-		Kind string `json:"kind"`
-	}
-	if err := json.Unmarshal(data, &peek); err != nil {
+	kind, raw, err := decodeTaggedObject(data)
+	if err != nil {
 		return nil, err
 	}
-	switch peek.Kind {
+	switch kind {
 	case "auto":
-		if _, err := decodeStrictObject(data, allowedKeys("kind")); err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind")); err != nil {
 			return nil, err
 		}
 		return ResponseFormatAuto{}, nil
 	case "json_schema":
-		raw, err := decodeStrictObject(data, allowedKeys("kind", "name", "schema"))
-		if err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "name", "schema")); err != nil {
 			return nil, err
 		}
 		nameRaw, ok := raw["name"]
@@ -758,7 +840,7 @@ func UnmarshalResponseFormat(data []byte) (ResponseFormat, error) {
 		}
 		return ResponseFormatJSONSchema{Name: name, Schema: schema}, nil
 	default:
-		return nil, fmt.Errorf("unknown response_format kind %q", peek.Kind)
+		return nil, fmt.Errorf("unknown response_format kind %q", kind)
 	}
 }
 
@@ -1022,66 +1104,63 @@ func (o SafetyCategoryOther) MarshalJSON() ([]byte, error) {
 }
 
 func UnmarshalSafetyCategory(data []byte) (SafetyCategory, error) {
-	var peek struct {
-		Kind string `json:"kind"`
-	}
-	if err := json.Unmarshal(data, &peek); err != nil {
+	kind, raw, err := decodeTaggedObject(data)
+	if err != nil {
 		return nil, err
 	}
-	switch peek.Kind {
+	switch kind {
 	case "safety":
-		if _, err := decodeStrictObject(data, allowedKeys("kind")); err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind")); err != nil {
 			return nil, err
 		}
 		return SafetyCategorySafety{}, nil
 	case "recitation":
-		if _, err := decodeStrictObject(data, allowedKeys("kind")); err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind")); err != nil {
 			return nil, err
 		}
 		return SafetyCategoryRecitation{}, nil
 	case "blocklist":
-		if _, err := decodeStrictObject(data, allowedKeys("kind")); err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind")); err != nil {
 			return nil, err
 		}
 		return SafetyCategoryBlocklist{}, nil
 	case "prohibited_content":
-		if _, err := decodeStrictObject(data, allowedKeys("kind")); err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind")); err != nil {
 			return nil, err
 		}
 		return SafetyCategoryProhibitedContent{}, nil
 	case "sensitive_pii":
-		if _, err := decodeStrictObject(data, allowedKeys("kind")); err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind")); err != nil {
 			return nil, err
 		}
 		return SafetyCategorySensitivePII{}, nil
 	case "malformed_tool_call":
-		if _, err := decodeStrictObject(data, allowedKeys("kind")); err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind")); err != nil {
 			return nil, err
 		}
 		return SafetyCategoryMalformedToolCall{}, nil
 	case "cyber":
-		if _, err := decodeStrictObject(data, allowedKeys("kind")); err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind")); err != nil {
 			return nil, err
 		}
 		return SafetyCategoryCyber{}, nil
 	case "bio":
-		if _, err := decodeStrictObject(data, allowedKeys("kind")); err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind")); err != nil {
 			return nil, err
 		}
 		return SafetyCategoryBio{}, nil
 	case "frontier_llm":
-		if _, err := decodeStrictObject(data, allowedKeys("kind")); err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind")); err != nil {
 			return nil, err
 		}
 		return SafetyCategoryFrontierLLM{}, nil
 	case "general_harms":
-		if _, err := decodeStrictObject(data, allowedKeys("kind")); err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind")); err != nil {
 			return nil, err
 		}
 		return SafetyCategoryGeneralHarms{}, nil
 	case "other":
-		raw, err := decodeStrictObject(data, allowedKeys("kind", "reason"))
-		if err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "reason")); err != nil {
 			return nil, err
 		}
 		rRaw, ok := raw["reason"]
@@ -1094,7 +1173,7 @@ func UnmarshalSafetyCategory(data []byte) (SafetyCategory, error) {
 		}
 		return SafetyCategoryOther{Reason: reason}, nil
 	default:
-		return nil, fmt.Errorf("unknown safety category kind %q", peek.Kind)
+		return nil, fmt.Errorf("unknown safety category kind %q", kind)
 	}
 }
 
@@ -1140,36 +1219,33 @@ func (f FinishReasonFiltered) MarshalJSON() ([]byte, error) {
 }
 
 func UnmarshalFinishReason(data []byte) (FinishReason, error) {
-	var peek struct {
-		Kind string `json:"kind"`
-	}
-	if err := json.Unmarshal(data, &peek); err != nil {
+	kind, raw, err := decodeTaggedObject(data)
+	if err != nil {
 		return nil, err
 	}
-	switch peek.Kind {
+	switch kind {
 	case "end_turn":
-		if _, err := decodeStrictObject(data, allowedKeys("kind")); err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind")); err != nil {
 			return nil, err
 		}
 		return FinishReasonEndTurn{}, nil
 	case "max_tokens":
-		if _, err := decodeStrictObject(data, allowedKeys("kind")); err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind")); err != nil {
 			return nil, err
 		}
 		return FinishReasonMaxTokens{}, nil
 	case "stop_sequence":
-		if _, err := decodeStrictObject(data, allowedKeys("kind")); err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind")); err != nil {
 			return nil, err
 		}
 		return FinishReasonStopSequence{}, nil
 	case "tool_use":
-		if _, err := decodeStrictObject(data, allowedKeys("kind")); err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind")); err != nil {
 			return nil, err
 		}
 		return FinishReasonToolUse{}, nil
 	case "filtered":
-		raw, err := decodeStrictObject(data, allowedKeys("kind", "reason"))
-		if err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "reason")); err != nil {
 			return nil, err
 		}
 		rRaw, ok := raw["reason"]
@@ -1182,7 +1258,7 @@ func UnmarshalFinishReason(data []byte) (FinishReason, error) {
 		}
 		return FinishReasonFiltered{Reason: cat}, nil
 	default:
-		return nil, fmt.Errorf("unknown finish_reason kind %q", peek.Kind)
+		return nil, fmt.Errorf("unknown finish_reason kind %q", kind)
 	}
 }
 
@@ -1211,20 +1287,26 @@ func (u *TokenUsage) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	var out TokenUsage
-	if v, ok := raw["input_tokens"]; ok {
-		if err := json.Unmarshal(v, &out.InputTokens); err != nil {
-			return err
-		}
+	inRaw, ok := raw["input_tokens"]
+	if !ok || isJSONNull(inRaw) {
+		return fmt.Errorf("token usage missing required field \"input_tokens\"")
 	}
-	if v, ok := raw["output_tokens"]; ok {
-		if err := json.Unmarshal(v, &out.OutputTokens); err != nil {
-			return err
-		}
+	if err := json.Unmarshal(inRaw, &out.InputTokens); err != nil {
+		return err
 	}
-	if v, ok := raw["cached_tokens"]; ok {
-		if err := json.Unmarshal(v, &out.CachedTokens); err != nil {
-			return err
-		}
+	outRaw, ok := raw["output_tokens"]
+	if !ok || isJSONNull(outRaw) {
+		return fmt.Errorf("token usage missing required field \"output_tokens\"")
+	}
+	if err := json.Unmarshal(outRaw, &out.OutputTokens); err != nil {
+		return err
+	}
+	cachedRaw, ok := raw["cached_tokens"]
+	if !ok || isJSONNull(cachedRaw) {
+		return fmt.Errorf("token usage missing required field \"cached_tokens\"")
+	}
+	if err := json.Unmarshal(cachedRaw, &out.CachedTokens); err != nil {
+		return err
 	}
 	*u = out
 	return nil
@@ -1311,12 +1393,15 @@ func (r *LlmResponse) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	contentRaw, ok := raw["content"]
-	if !ok {
+	if !ok || isJSONNull(contentRaw) {
 		return fmt.Errorf("response missing required field \"content\"")
 	}
 	var rawBlocks []json.RawMessage
 	if err := json.Unmarshal(contentRaw, &rawBlocks); err != nil {
 		return err
+	}
+	if rawBlocks == nil {
+		return fmt.Errorf("response content must be an array")
 	}
 	blocks := make([]ContentBlock, 0, len(rawBlocks))
 	for _, rb := range rawBlocks {
@@ -1409,12 +1494,22 @@ func (m *ModelSpec) UnmarshalJSON(data []byte) error {
 	} else {
 		return fmt.Errorf("model_spec missing required field \"id\"")
 	}
-	if v, ok := raw["aliases"]; ok && string(bytes.TrimSpace(v)) != "null" {
-		if err := json.Unmarshal(v, &out.Aliases); err != nil {
+	if v, ok := raw["aliases"]; ok && !isJSONNull(v) {
+		var rawItems []json.RawMessage
+		if err := json.Unmarshal(v, &rawItems); err != nil {
 			return err
 		}
+		aliases := make([]string, 0, len(rawItems))
+		for _, item := range rawItems {
+			s, err := decodeExactString(item)
+			if err != nil {
+				return fmt.Errorf("model_spec aliases entries must be strings: %w", err)
+			}
+			aliases = append(aliases, s)
+		}
+		out.Aliases = aliases
 	}
-	if v, ok := raw["display_name"]; ok && string(bytes.TrimSpace(v)) != "null" {
+	if v, ok := raw["display_name"]; ok && !isJSONNull(v) {
 		s, err := decodeExactString(v)
 		if err != nil {
 			return err
@@ -1442,10 +1537,20 @@ func (m *ModelSpec) UnmarshalJSON(data []byte) error {
 	} else {
 		return fmt.Errorf("model_spec missing required field \"capabilities\"")
 	}
-	if v, ok := raw["supported_reasoning"]; ok && string(bytes.TrimSpace(v)) != "null" {
-		if err := json.Unmarshal(v, &out.SupportedReasoning); err != nil {
+	if v, ok := raw["supported_reasoning"]; ok && !isJSONNull(v) {
+		var rawItems []json.RawMessage
+		if err := json.Unmarshal(v, &rawItems); err != nil {
 			return err
 		}
+		efforts := make([]ReasoningEffort, 0, len(rawItems))
+		for _, item := range rawItems {
+			var re ReasoningEffort
+			if err := json.Unmarshal(item, &re); err != nil {
+				return err
+			}
+			efforts = append(efforts, re)
+		}
+		out.SupportedReasoning = efforts
 	}
 	*m = out
 	return nil
@@ -1646,16 +1751,13 @@ func (c UpstreamRouteChunk) MarshalJSON() ([]byte, error) {
 
 // UnmarshalStreamingChunk strictly decodes any of the 12 StreamingChunk variants.
 func UnmarshalStreamingChunk(data []byte) (StreamingChunk, error) {
-	var peek struct {
-		Kind string `json:"kind"`
-	}
-	if err := json.Unmarshal(data, &peek); err != nil {
+	kind, raw, err := decodeTaggedObject(data)
+	if err != nil {
 		return nil, err
 	}
-	switch peek.Kind {
+	switch kind {
 	case "text_delta":
-		raw, err := decodeStrictObject(data, allowedKeys("kind", "text"))
-		if err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "text")); err != nil {
 			return nil, err
 		}
 		v, ok := raw["text"]
@@ -1668,8 +1770,7 @@ func UnmarshalStreamingChunk(data []byte) (StreamingChunk, error) {
 		}
 		return TextDeltaChunk{Text: s}, nil
 	case "thinking_delta":
-		raw, err := decodeStrictObject(data, allowedKeys("kind", "text"))
-		if err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "text")); err != nil {
 			return nil, err
 		}
 		v, ok := raw["text"]
@@ -1682,8 +1783,7 @@ func UnmarshalStreamingChunk(data []byte) (StreamingChunk, error) {
 		}
 		return ThinkingDeltaChunk{Text: s}, nil
 	case "thinking_signature":
-		raw, err := decodeStrictObject(data, allowedKeys("kind", "signature"))
-		if err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "signature")); err != nil {
 			return nil, err
 		}
 		v, ok := raw["signature"]
@@ -1696,8 +1796,7 @@ func UnmarshalStreamingChunk(data []byte) (StreamingChunk, error) {
 		}
 		return ThinkingSignatureChunk{Signature: s}, nil
 	case "thinking_encrypted":
-		raw, err := decodeStrictObject(data, allowedKeys("kind", "encrypted"))
-		if err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "encrypted")); err != nil {
 			return nil, err
 		}
 		v, ok := raw["encrypted"]
@@ -1710,8 +1809,7 @@ func UnmarshalStreamingChunk(data []byte) (StreamingChunk, error) {
 		}
 		return ThinkingEncryptedChunk{Encrypted: s}, nil
 	case "redacted_thinking":
-		raw, err := decodeStrictObject(data, allowedKeys("kind", "data"))
-		if err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "data")); err != nil {
 			return nil, err
 		}
 		v, ok := raw["data"]
@@ -1724,8 +1822,7 @@ func UnmarshalStreamingChunk(data []byte) (StreamingChunk, error) {
 		}
 		return RedactedThinkingChunk{Data: s}, nil
 	case "tool_use_start":
-		raw, err := decodeStrictObject(data, allowedKeys("kind", "id", "name"))
-		if err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "id", "name")); err != nil {
 			return nil, err
 		}
 		idRaw, ok := raw["id"]
@@ -1746,8 +1843,7 @@ func UnmarshalStreamingChunk(data []byte) (StreamingChunk, error) {
 		}
 		return ToolUseStartChunk{ID: id, Name: name}, nil
 	case "tool_use_delta":
-		raw, err := decodeStrictObject(data, allowedKeys("kind", "partial_args"))
-		if err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "partial_args")); err != nil {
 			return nil, err
 		}
 		v, ok := raw["partial_args"]
@@ -1760,8 +1856,7 @@ func UnmarshalStreamingChunk(data []byte) (StreamingChunk, error) {
 		}
 		return ToolUseDeltaChunk{PartialArgs: s}, nil
 	case "tool_use_signature":
-		raw, err := decodeStrictObject(data, allowedKeys("kind", "signature"))
-		if err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "signature")); err != nil {
 			return nil, err
 		}
 		v, ok := raw["signature"]
@@ -1774,24 +1869,23 @@ func UnmarshalStreamingChunk(data []byte) (StreamingChunk, error) {
 		}
 		return ToolUseSignatureChunk{Signature: s}, nil
 	case "tool_use_stop":
-		if _, err := decodeStrictObject(data, allowedKeys("kind")); err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind")); err != nil {
 			return nil, err
 		}
 		return ToolUseStopChunk{}, nil
 	case "message_delta":
-		raw, err := decodeStrictObject(data, allowedKeys("kind", "finish_reason", "usage"))
-		if err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "finish_reason", "usage")); err != nil {
 			return nil, err
 		}
 		var fr FinishReason
-		if v, ok := raw["finish_reason"]; ok && string(bytes.TrimSpace(v)) != "null" {
+		if v, ok := raw["finish_reason"]; ok && !isJSONNull(v) {
 			fr, err = UnmarshalFinishReason(v)
 			if err != nil {
 				return nil, err
 			}
 		}
 		var usage *TokenUsage
-		if v, ok := raw["usage"]; ok && string(bytes.TrimSpace(v)) != "null" {
+		if v, ok := raw["usage"]; ok && !isJSONNull(v) {
 			var u TokenUsage
 			if err := json.Unmarshal(v, &u); err != nil {
 				return nil, err
@@ -1800,8 +1894,7 @@ func UnmarshalStreamingChunk(data []byte) (StreamingChunk, error) {
 		}
 		return MessageDeltaChunk{FinishReason: fr, Usage: usage}, nil
 	case "model_id":
-		raw, err := decodeStrictObject(data, allowedKeys("kind", "model"))
-		if err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "model")); err != nil {
 			return nil, err
 		}
 		v, ok := raw["model"]
@@ -1814,8 +1907,7 @@ func UnmarshalStreamingChunk(data []byte) (StreamingChunk, error) {
 		}
 		return ModelIDChunk{Model: s}, nil
 	case "upstream_route":
-		raw, err := decodeStrictObject(data, allowedKeys("kind", "route"))
-		if err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "route")); err != nil {
 			return nil, err
 		}
 		v, ok := raw["route"]
@@ -1828,6 +1920,6 @@ func UnmarshalStreamingChunk(data []byte) (StreamingChunk, error) {
 		}
 		return UpstreamRouteChunk{Route: ur}, nil
 	default:
-		return nil, fmt.Errorf("unknown streaming chunk kind %q", peek.Kind)
+		return nil, fmt.Errorf("unknown streaming chunk kind %q", kind)
 	}
 }

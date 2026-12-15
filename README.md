@@ -8,10 +8,10 @@ loaders, or proxy/gateway servers. Every language implementation is a standalone
 by one normative specification ([spec/v0.1.md](spec/v0.1.md)) and one shared executable Conformance TCK
 ([tck/](tck/README.md)).
 
-> **Status:** M0 (normative v0.1 spec + executable 100-case Conformance TCK), M1 (Rust North Star
+> **Status:** M0 (normative v0.1 spec + executable 111-case Conformance TCK), M1 (Rust North Star
 > `descoped-llm-client`), and M2 (TypeScript `@descoped/llm-client`, Python `descoped-llm-client`, Java 25
-> `io.descoped.llm:llm-client`, and Go `github.com/descoped/llm-client/go`) are all implemented at **100% parity**
-> against `tck/manifest.json`. No packages have been published yet.
+> `io.descoped.llm:llm-client`, and Go `github.com/descoped/llm-client/go`) are all implemented and hardened at **100%
+> parity** against `tck/manifest.json`. No public releases have been published yet.
 
 ## Design principles
 
@@ -45,11 +45,11 @@ by one normative specification ([spec/v0.1.md](spec/v0.1.md)) and one shared exe
 |---|---|---|
 | [`spec/`](spec/v0.1.md) | Normative v0.1 specification & Draft 2020-12 JSON schemas | Language-agnostic |
 | [`tck/`](tck/README.md) | Executable two-layer Conformance TCK (`vectors/`, `wire/`, `server/`, `verify_parity.py`) | Rust stdlib server + Python 3 parity gate |
-| `rust/` | `descoped-llm-client` (crates.io, lib `descoped_llm_client`) — **North Star** | Rust 2024, `reqwest` + `rustls`, `tokio`, `zeroize` |
-| `ts/` | `@descoped/llm-client` (npm) | TypeScript (strict ESM), Node 24/26, pnpm, Vitest, zero runtime deps |
-| `python/` | `descoped-llm-client` (PyPI, import `descoped_llm_client`) | Python ≥3.11, Astral `uv`, `httpx` only, `asyncio`, `pytest`, `ruff`, `ty` |
-| `java/` | `io.descoped.llm:llm-client` (Maven Central, JPMS `io.descoped.llm.client`) | Java 25, Maven (`./mvnw`), JDK `HttpClient`, `safe-buffers`, JUnit 6 |
-| `go/` | `github.com/descoped/llm-client/go` (`go/v0.x.y`) | Go 1.26, stdlib-only (zero external runtime deps) |
+| [`rust/`](rust/README.md) | `descoped-llm-client` (crates.io, lib `descoped_llm_client`) — **North Star** | Rust 2024, `reqwest` + `rustls`, `tokio`, `zeroize` |
+| [`ts/`](ts/README.md) | `@descoped/llm-client` (npm) | TypeScript (strict ESM), Node 24/26, pnpm, Vitest, zero runtime deps |
+| [`python/`](python/README.md) | `descoped-llm-client` (PyPI, import `descoped_llm_client`) | Python ≥3.11, Astral `uv`, `httpx` only, `asyncio`, `pytest`, `ruff`, `ty` |
+| [`java/`](java/README.md) | `io.descoped.llm:llm-client` (Maven Central, JPMS `io.descoped.llm.client`) | Java 25, Maven (`./mvnw`), JDK `HttpClient`, `safe-buffers`, JUnit 6 |
+| [`go/`](go/README.md) | `github.com/descoped/llm-client/go` (`go/v0.x.y`) | Go 1.26, stdlib-only (zero external runtime deps) |
 
 ## Supported wire protocols (v0.1)
 
@@ -63,15 +63,16 @@ by one normative specification ([spec/v0.1.md](spec/v0.1.md)) and one shared exe
 
 ```sh
 just check       # validates JSON schemas, TCK vectors/wire scenarios, tck/server tests, and all 5 languages at 100% parity
-just tck-rust    # runs fmt, clippy, 100-case TCK suite, and parity verification for rust/
-just tck-ts      # runs typecheck, build, 100-case TCK suite, and parity verification for ts/
-just tck-python  # runs ruff, ty, 100-case TCK suite, and parity verification for python/
-just tck-java    # runs Maven build, javadoc check, 100-case TCK suite, and parity verification for java/
-just tck-go      # runs gofmt, vet, race tests, 100-case TCK suite, and parity verification for go/
+just tck-rust    # runs fmt, clippy, 111-case TCK suite, and parity verification for rust/
+just tck-ts      # runs typecheck, build, 111-case TCK suite, and parity verification for ts/
+just tck-python  # runs ruff, ty, 111-case TCK suite, and parity verification for python/
+just tck-java    # runs Maven build, javadoc check, 111-case TCK suite, and parity verification for java/
+just tck-go      # runs gofmt, vet, race tests, 111-case TCK suite, and parity verification for go/
 ```
 
-Note for Java 25+ callers: pass `--enable-native-access=io.descoped.safe` on the JVM command line so
-`io.descoped.safe:safe-buffers` allocates guarded off-heap memory cleanly without native-access warnings.
+Note for Java 25+ callers: pass `--enable-native-access=io.descoped.safe` (module path) or
+`--enable-native-access=ALL-UNNAMED` (classpath) on the JVM command line — required at launch so
+`io.descoped.safe:safe-buffers` can allocate guarded off-heap memory.
 
 ## License
 

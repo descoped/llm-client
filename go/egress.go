@@ -64,12 +64,18 @@ func ParseRetryAfter(headerValue string, now time.Time, maxRetryAfter time.Durat
 		if err != nil {
 			// Overflow on a huge digit string -> cap at maxRetryAfter.
 			if errors.Is(err, strconv.ErrRange) {
+				if maxRetryAfter <= 0 {
+					return 0, true
+				}
 				return maxRetryAfter, true
 			}
 			return 0, false
 		}
+		if maxRetryAfter <= 0 {
+			return 0, true
+		}
 		maxSecs := uint64(maxRetryAfter / time.Second)
-		if secs >= maxSecs {
+		if secs > maxSecs {
 			return maxRetryAfter, true
 		}
 		d := time.Duration(secs) * time.Second
@@ -81,6 +87,9 @@ func ParseRetryAfter(headerValue string, now time.Time, maxRetryAfter time.Durat
 
 	target, err := http.ParseTime(trimmed)
 	if err == nil {
+		if maxRetryAfter <= 0 {
+			return 0, true
+		}
 		delta := target.Sub(now)
 		if delta < 0 {
 			delta = 0
@@ -151,9 +160,26 @@ func newHTTPEgress(options ClientOptions) *httpEgress {
 	return &httpEgress{
 		client: &http.Client{
 			Transport: transport,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
 		},
 		options: opts,
 	}
+}
+
+func (e *httpEgress) logSafeErrorHeaders(ctx context.Context, status int, headers http.Header) {
+	if e == nil || e.options.Logger == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if !e.options.Logger.Enabled(ctx, slog.LevelDebug) {
+		return
+	}
+	safe := CaptureSafeHeaders(headers)
+	e.options.Logger.DebugContext(ctx, "upstream provider returned error status", "status", status, "headers", safe)
 }
 
 func (e *httpEgress) Options() ClientOptions {
@@ -202,13 +228,18 @@ func (e *httpEgress) sendUnaryWithRetry(
 	})
 	defer timer.Stop()
 
-	body, readErr := io.ReadAll(resp.Body)
-	timer.Stop()
+	var reader io.Reader = resp.Body
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		e.logSafeErrorHeaders(ctx, resp.StatusCode, resp.Header)
+		reader = io.LimitReader(resp.Body, MaxErrorBodyBytes)
+	}
+	body, readErr := io.ReadAll(reader)
+	stoppedBeforeFire := timer.Stop()
 	if ctx.Err() != nil {
 		return 0, nil, nil, NewCancelledError()
 	}
 	if readErr != nil {
-		if timedOut.Load() || isTimeoutError(readErr) {
+		if !stoppedBeforeFire || timedOut.Load() || isTimeoutError(readErr) {
 			return 0, nil, nil, NewUpstreamTimeoutError(TimeoutPhaseRequestDeadline)
 		}
 		return 0, nil, nil, NewHTTPError(readErr.Error())
@@ -274,12 +305,12 @@ func (e *httpEgress) retry429(
 		}
 		if doErr != nil {
 			cancelReq()
-			if timedOut.Load() || isTimeoutError(doErr) {
+			if !stoppedBeforeFire || timedOut.Load() || isTimeoutError(doErr) {
 				return nil, nil, NewUpstreamTimeoutError(timeoutPhase)
 			}
 			return nil, nil, NewHTTPError(doErr.Error())
 		}
-		if !stoppedBeforeFire && timedOut.Load() {
+		if !stoppedBeforeFire {
 			_ = resp.Body.Close()
 			cancelReq()
 			return nil, nil, NewUpstreamTimeoutError(timeoutPhase)
@@ -289,7 +320,7 @@ func (e *httpEgress) retry429(
 			return resp, cancelReq, nil
 		}
 
-		// Compute retry delay before draining & closing this 429 response.
+		// Compute retry delay before closing this 429 response.
 		var delay time.Duration
 		if ra := resp.Header.Get("Retry-After"); ra != "" {
 			if parsed, ok := ParseRetryAfter(ra, time.Now(), e.options.MaxRetryAfter); ok {
@@ -300,7 +331,7 @@ func (e *httpEgress) retry429(
 		} else {
 			delay = ExponentialBackoff(attempt, e.options.RetryBackoffBase, e.options.RetryBackoffCeiling)
 		}
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
+		e.logSafeErrorHeaders(ctx, resp.StatusCode, resp.Header)
 		_ = resp.Body.Close()
 		cancelReq()
 		attempt++
@@ -353,6 +384,7 @@ func (e *httpEgress) readErrorBody(
 	if ctx.Err() != nil {
 		return nil, NewCancelledError()
 	}
+	e.logSafeErrorHeaders(ctx, resp.StatusCode, resp.Header)
 	var timedOut atomic.Bool
 	timer := time.AfterFunc(e.options.AwaitingResponse, func() {
 		timedOut.Store(true)
@@ -361,12 +393,12 @@ func (e *httpEgress) readErrorBody(
 	defer timer.Stop()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxErrorBodyBytes))
-	timer.Stop()
+	stoppedBeforeFire := timer.Stop()
 	if ctx.Err() != nil {
 		return nil, NewCancelledError()
 	}
 	if err != nil {
-		if timedOut.Load() || isTimeoutError(err) {
+		if !stoppedBeforeFire || timedOut.Load() || isTimeoutError(err) {
 			return nil, NewUpstreamTimeoutError(TimeoutPhaseAwaitingResponse)
 		}
 		return nil, NewHTTPError(err.Error())
@@ -449,6 +481,7 @@ func (e *httpEgress) spawnSSEStream(
 
 		rawCh := make(chan rawReadResult, 1)
 		readerDone := make(chan struct{})
+		stopReader := make(chan struct{})
 		go func() {
 			defer close(readerDone)
 			for {
@@ -460,6 +493,8 @@ func (e *httpEgress) spawnSSEStream(
 				}
 				select {
 				case rawCh <- rawReadResult{data: data, err: err}:
+				case <-stopReader:
+					return
 				case <-consumerDone:
 					return
 				case <-ctx.Done():
@@ -472,6 +507,7 @@ func (e *httpEgress) spawnSSEStream(
 		}()
 
 		defer func() {
+			close(stopReader)
 			cancelReq()
 			_ = resp.Body.Close()
 			<-readerDone
@@ -518,6 +554,13 @@ func (e *httpEgress) spawnSSEStream(
 				}
 				return
 			case res := <-rawCh:
+				if ctx.Err() != nil {
+					select {
+					case outCh <- streamItem{err: NewCancelledError()}:
+					case <-consumerDone:
+					}
+					return
+				}
 				// Reset raw-byte idle timer on any bytes read (including : keepalive comments).
 				if len(res.data) > 0 {
 					if !idleTimer.Stop() {
@@ -612,8 +655,6 @@ func classifyGenericStatus(
 	message string,
 	maxRetryAfter time.Duration,
 ) *LlmProviderError {
-	safe := CaptureSafeHeaders(headers)
-	slog.Debug("upstream provider returned error status", "status", status, "headers", safe)
 	if status == http.StatusTooManyRequests {
 		var retryAfterSecs *uint64
 		if ra := headers.Get("Retry-After"); ra != "" {

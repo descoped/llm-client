@@ -9,7 +9,6 @@ use crate::types::{
     ContentBlock, FinishReason, LlmRequest, LlmResponse, ModelInfo, ProviderCapability,
     ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice,
 };
-use reqwest::header::HeaderValue;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tokio_util::sync::CancellationToken;
@@ -21,10 +20,7 @@ pub const ANTHROPIC_OAUTH_BETA: &str = "oauth-2025-04-20";
 
 pub struct AnthropicProvider {
     profile: ProviderProfile,
-    _credential: ProviderCredential,
-    auth_mode: ProviderAuthMode,
-    auth_header: (&'static str, HeaderValue),
-    send_oauth_beta: bool,
+    credential: ProviderCredential,
     egress: HttpEgress,
     capabilities: BTreeSet<ProviderCapability>,
 }
@@ -43,29 +39,8 @@ impl AnthropicProvider {
         let cred = credential.ok_or_else(|| {
             LlmProviderError::configuration("anthropic provider requires a credential")
         })?;
-        let auth_mode = cred.auth_mode();
-        let (auth_header, send_oauth_beta) = if let Some(key) = cred.expose_api_key() {
-            (
-                (
-                    "x-api-key",
-                    sensitive_header_value(Zeroizing::new(key.to_string()))?,
-                ),
-                false,
-            )
-        } else if let Some(tok) = cred.expose_oauth_bearer() {
-            (
-                (
-                    "authorization",
-                    sensitive_header_value(Zeroizing::new(format!("Bearer {tok}")))?,
-                ),
-                true,
-            )
-        } else {
-            return Err(LlmProviderError::configuration(format!(
-                "anthropic provider rejects credential auth mode '{}'",
-                auth_mode.as_str()
-            )));
-        };
+        // Validate credential compatibility and header syntax eagerly without caching secret bytes.
+        Self::materialize_auth_header(&cred)?;
         let capabilities = options.capabilities_override.clone().unwrap_or_else(|| {
             BTreeSet::from([
                 ProviderCapability::BasicCompletion,
@@ -79,13 +54,33 @@ impl AnthropicProvider {
         let egress = HttpEgress::new(options)?;
         Ok(Self {
             profile,
-            _credential: cred,
-            auth_mode,
-            auth_header,
-            send_oauth_beta,
+            credential: cred,
             egress,
             capabilities,
         })
+    }
+
+    fn materialize_auth_header(
+        cred: &ProviderCredential,
+    ) -> Result<(&'static str, reqwest::header::HeaderValue, bool), LlmProviderError> {
+        if let Some(key) = cred.expose_api_key() {
+            Ok((
+                "x-api-key",
+                sensitive_header_value(Zeroizing::new(key.to_string()))?,
+                false,
+            ))
+        } else if let Some(tok) = cred.expose_oauth_bearer() {
+            Ok((
+                "authorization",
+                sensitive_header_value(Zeroizing::new(format!("Bearer {tok}")))?,
+                true,
+            ))
+        } else {
+            Err(LlmProviderError::configuration(format!(
+                "anthropic provider rejects credential auth mode '{}'",
+                cred.auth_mode().as_str()
+            )))
+        }
     }
 
     fn endpoint_url(&self) -> String {
@@ -100,18 +95,20 @@ impl AnthropicProvider {
         &self,
         mut req: reqwest::RequestBuilder,
         stream: bool,
-    ) -> reqwest::RequestBuilder {
+    ) -> Result<reqwest::RequestBuilder, LlmProviderError> {
+        let (header_name, header_val, send_oauth_beta) =
+            Self::materialize_auth_header(&self.credential)?;
         req = req
             .header("content-type", "application/json")
             .header("anthropic-version", ANTHROPIC_VERSION)
-            .header(self.auth_header.0, self.auth_header.1.clone());
-        if self.send_oauth_beta {
+            .header(header_name, header_val);
+        if send_oauth_beta {
             req = req.header("anthropic-beta", ANTHROPIC_OAUTH_BETA);
         }
         if stream {
             req = req.header("accept", "text/event-stream");
         }
-        req
+        Ok(req)
     }
 }
 
@@ -126,7 +123,7 @@ impl LlmProvider for AnthropicProvider {
     }
 
     fn auth_mode(&self) -> ProviderAuthMode {
-        self.auth_mode
+        self.credential.auth_mode()
     }
 
     fn capabilities(&self) -> BTreeSet<ProviderCapability> {
@@ -149,9 +146,7 @@ impl LlmProvider for AnthropicProvider {
         let (status, headers, raw_body) = self
             .egress
             .send_unary_with_retry(cancel, |client| {
-                self.apply_headers(client.post(&url), false)
-                    .json(&body)
-                    .send()
+                Ok(self.apply_headers(client.post(&url), false)?.json(&body))
             })
             .await?;
 
@@ -182,9 +177,7 @@ impl LlmProvider for AnthropicProvider {
         let resp = self
             .egress
             .send_stream_with_retry(cancel, |client| {
-                self.apply_headers(client.post(&url), true)
-                    .json(&body)
-                    .send()
+                Ok(self.apply_headers(client.post(&url), true)?.json(&body))
             })
             .await?;
 
@@ -204,7 +197,10 @@ impl LlmProvider for AnthropicProvider {
         let initial = vec![StreamingChunk::ModelId {
             model: request.model.clone(),
         }];
-        let mut translator = AnthropicStreamTranslator::default();
+        let mut translator = AnthropicStreamTranslator {
+            model: request.model,
+            ..Default::default()
+        };
         Ok(self
             .egress
             .spawn_sse_stream(resp, initial, cancel.clone(), move |ev| {
@@ -500,6 +496,7 @@ fn parse_anthropic_body(
 
 #[derive(Default)]
 struct AnthropicStreamTranslator {
+    model: String,
     base_usage: TokenUsage,
     block_kinds: BTreeMap<u64, String>,
 }
@@ -631,10 +628,59 @@ impl AnthropicStreamTranslator {
                     usage,
                 });
             }
+            "error" => {
+                let err_obj = val.get("error").and_then(Value::as_object);
+                let err_ty = err_obj
+                    .and_then(|o| o.get("type"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let msg = err_obj
+                    .and_then(|o| o.get("message"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("upstream stream error");
+                return Err(match err_ty {
+                    "overloaded_error" => LlmProviderError::Transient {
+                        status: 529,
+                        detail: format!("529: {err_ty}: {msg}"),
+                    },
+                    "api_error" => LlmProviderError::Transient {
+                        status: 500,
+                        detail: format!("500: {err_ty}: {msg}"),
+                    },
+                    "rate_limit_error" => LlmProviderError::RateLimited {
+                        retry_after_seconds: None,
+                    },
+                    "invalid_request_error" if is_anthropic_context_overflow(msg) => {
+                        LlmProviderError::ContextExceeded {
+                            model: self.model.clone(),
+                            limit_tokens: None,
+                            requested_tokens: None,
+                        }
+                    }
+                    _ => {
+                        let formatted = if err_ty.is_empty() {
+                            msg.to_string()
+                        } else {
+                            format!("{err_ty}: {msg}")
+                        };
+                        LlmProviderError::Status {
+                            status: 400,
+                            message: formatted,
+                        }
+                    }
+                });
+            }
             _ => {}
         }
         Ok(chunks)
     }
+}
+
+fn is_anthropic_context_overflow(msg: &str) -> bool {
+    let lower = msg.to_ascii_lowercase();
+    lower.starts_with("prompt is too long")
+        || lower.starts_with("input is too long")
+        || lower.starts_with("input length and `max_tokens` exceed context limit")
 }
 
 fn classify_anthropic_error(
@@ -650,13 +696,7 @@ fn classify_anthropic_error(
     {
         let ty = err.get("type").and_then(Value::as_str).unwrap_or("");
         let msg = err.get("message").and_then(Value::as_str).unwrap_or(&raw);
-        let lower = msg.to_ascii_lowercase();
-        if status == 400
-            && ty == "invalid_request_error"
-            && (lower.starts_with("prompt is too long")
-                || lower.starts_with("input is too long")
-                || lower.starts_with("input length and `max_tokens` exceed context limit"))
-        {
+        if status == 400 && ty == "invalid_request_error" && is_anthropic_context_overflow(msg) {
             return LlmProviderError::ContextExceeded {
                 model: model.to_string(),
                 limit_tokens: None,

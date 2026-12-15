@@ -53,19 +53,121 @@ export interface ResolvedClientOptions {
   readonly openrouterProviderPreferences: JsonValue | undefined;
 }
 
+const KNOWN_CLIENT_OPTION_KEYS: ReadonlySet<string> = new Set([
+  "connectTimeoutMs",
+  "unaryDeadlineMs",
+  "awaitingResponseMs",
+  "streamIdleMs",
+  "retryBackoffBaseMs",
+  "retryBackoffCeilingMs",
+  "maxRetryAfterMs",
+  "maxRateLimitRetries",
+  "capabilitiesOverride",
+  "openrouterReferer",
+  "openrouterTitle",
+  "openrouterProviderPreferences",
+]);
+
+function validateNonNegFiniteNumber(
+  value: unknown,
+  defaultValue: number,
+  field: string,
+  requireInteger = false,
+): number {
+  if (value === undefined) {
+    return defaultValue;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isFinite(value) ||
+    value < 0 ||
+    (requireInteger && !Number.isInteger(value))
+  ) {
+    throw LlmClientError.configuration(
+      `ClientOptions.${field} must be a finite non-negative ${requireInteger ? "integer" : "number"}`,
+    );
+  }
+  return value;
+}
+
+function validatePrintableAsciiHeader(
+  value: unknown,
+  field: string,
+): string | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== "string") {
+    throw LlmClientError.configuration(`ClientOptions.${field} must be a string`);
+  }
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code > 0x7e) {
+      throw LlmClientError.configuration(
+        `ClientOptions.${field} must contain only single-line printable ASCII characters`,
+      );
+    }
+  }
+  return value;
+}
+
 export function resolveClientOptions(options: ClientOptions = {}): ResolvedClientOptions {
+  if (typeof options !== "object" || options === null || Array.isArray(options)) {
+    throw LlmClientError.configuration("ClientOptions must be a plain object");
+  }
+  for (const key of Object.keys(options)) {
+    if (!KNOWN_CLIENT_OPTION_KEYS.has(key)) {
+      throw LlmClientError.configuration(`unknown ClientOptions key '${key}'`);
+    }
+  }
   return {
-    connectTimeoutMs: options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS,
-    unaryDeadlineMs: options.unaryDeadlineMs ?? DEFAULT_UNARY_DEADLINE_MS,
-    awaitingResponseMs: options.awaitingResponseMs ?? DEFAULT_AWAITING_RESPONSE_MS,
-    streamIdleMs: options.streamIdleMs ?? DEFAULT_STREAM_IDLE_MS,
-    retryBackoffBaseMs: options.retryBackoffBaseMs ?? DEFAULT_RETRY_BACKOFF_BASE_MS,
-    retryBackoffCeilingMs: options.retryBackoffCeilingMs ?? DEFAULT_RETRY_BACKOFF_CEILING_MS,
-    maxRetryAfterMs: options.maxRetryAfterMs ?? DEFAULT_MAX_RETRY_AFTER_MS,
-    maxRateLimitRetries: options.maxRateLimitRetries ?? MAX_RATE_LIMIT_RETRIES,
+    connectTimeoutMs: validateNonNegFiniteNumber(
+      options.connectTimeoutMs,
+      DEFAULT_CONNECT_TIMEOUT_MS,
+      "connectTimeoutMs",
+    ),
+    unaryDeadlineMs: validateNonNegFiniteNumber(
+      options.unaryDeadlineMs,
+      DEFAULT_UNARY_DEADLINE_MS,
+      "unaryDeadlineMs",
+    ),
+    awaitingResponseMs: validateNonNegFiniteNumber(
+      options.awaitingResponseMs,
+      DEFAULT_AWAITING_RESPONSE_MS,
+      "awaitingResponseMs",
+    ),
+    streamIdleMs: validateNonNegFiniteNumber(
+      options.streamIdleMs,
+      DEFAULT_STREAM_IDLE_MS,
+      "streamIdleMs",
+    ),
+    retryBackoffBaseMs: validateNonNegFiniteNumber(
+      options.retryBackoffBaseMs,
+      DEFAULT_RETRY_BACKOFF_BASE_MS,
+      "retryBackoffBaseMs",
+    ),
+    retryBackoffCeilingMs: validateNonNegFiniteNumber(
+      options.retryBackoffCeilingMs,
+      DEFAULT_RETRY_BACKOFF_CEILING_MS,
+      "retryBackoffCeilingMs",
+    ),
+    maxRetryAfterMs: validateNonNegFiniteNumber(
+      options.maxRetryAfterMs,
+      DEFAULT_MAX_RETRY_AFTER_MS,
+      "maxRetryAfterMs",
+    ),
+    maxRateLimitRetries: validateNonNegFiniteNumber(
+      options.maxRateLimitRetries,
+      MAX_RATE_LIMIT_RETRIES,
+      "maxRateLimitRetries",
+      true,
+    ),
     capabilitiesOverride: options.capabilitiesOverride,
-    openrouterReferer: options.openrouterReferer,
-    openrouterTitle: options.openrouterTitle,
+    openrouterReferer: validatePrintableAsciiHeader(
+      options.openrouterReferer,
+      "openrouterReferer",
+    ),
+    openrouterTitle: validatePrintableAsciiHeader(options.openrouterTitle, "openrouterTitle"),
     openrouterProviderPreferences: options.openrouterProviderPreferences,
   };
 }

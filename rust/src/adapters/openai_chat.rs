@@ -10,7 +10,6 @@ use crate::types::{
     ContentBlock, FinishReason, LlmRequest, LlmResponse, ModelInfo, ProviderCapability,
     ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice, UpstreamRoute,
 };
-use reqwest::header::HeaderValue;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 use tokio_util::sync::CancellationToken;
@@ -28,8 +27,7 @@ enum ChatDialect {
 
 pub struct OpenAiChatProvider {
     profile: ProviderProfile,
-    auth_mode: ProviderAuthMode,
-    auth_header: Option<HeaderValue>,
+    credential: Option<ProviderCredential>,
     dialect: ChatDialect,
     egress: HttpEgress,
     capabilities: BTreeSet<ProviderCapability>,
@@ -56,24 +54,9 @@ impl OpenAiChatProvider {
                 "profile requires a credential",
             ));
         }
-        let (auth_mode, auth_header) = match credential {
-            Some(cred) => {
-                let Some(key) = cred.expose_api_key() else {
-                    return Err(LlmProviderError::configuration(format!(
-                        "openai_compatible requires api_key credential, got {}",
-                        cred.auth_mode().as_str()
-                    )));
-                };
-                let raw = match dialect {
-                    ChatDialect::Azure => Zeroizing::new(key.to_string()),
-                    ChatDialect::GenericCompat | ChatDialect::OpenRouter => {
-                        Zeroizing::new(format!("Bearer {key}"))
-                    }
-                };
-                (cred.auth_mode(), Some(sensitive_header_value(raw)?))
-            }
-            None => (ProviderAuthMode::Unspecified, None),
-        };
+        if let Some(ref cred) = credential {
+            Self::materialize_auth_header(cred, dialect, "openai_compatible")?;
+        }
         let capabilities = options.capabilities_override.clone().unwrap_or_else(|| {
             BTreeSet::from([
                 ProviderCapability::BasicCompletion,
@@ -86,8 +69,7 @@ impl OpenAiChatProvider {
         let egress = HttpEgress::new(options)?;
         Ok(Self {
             profile,
-            auth_mode,
-            auth_header,
+            credential,
             dialect,
             egress,
             capabilities,
@@ -107,16 +89,7 @@ impl OpenAiChatProvider {
         let cred = credential.ok_or_else(|| {
             LlmProviderError::configuration("openrouter requires an api_key credential")
         })?;
-        let Some(key) = cred.expose_api_key() else {
-            return Err(LlmProviderError::configuration(format!(
-                "openrouter requires api_key credential, got {}",
-                cred.auth_mode().as_str()
-            )));
-        };
-        let auth_mode = cred.auth_mode();
-        let auth_header = Some(sensitive_header_value(Zeroizing::new(format!(
-            "Bearer {key}"
-        )))?);
+        Self::materialize_auth_header(&cred, ChatDialect::OpenRouter, "openrouter")?;
         let capabilities = options.capabilities_override.clone().unwrap_or_else(|| {
             BTreeSet::from([
                 ProviderCapability::BasicCompletion,
@@ -129,12 +102,34 @@ impl OpenAiChatProvider {
         let egress = HttpEgress::new(options)?;
         Ok(Self {
             profile,
-            auth_mode,
-            auth_header,
+            credential: Some(cred),
             dialect: ChatDialect::OpenRouter,
             egress,
             capabilities,
         })
+    }
+
+    fn materialize_auth_header(
+        cred: &ProviderCredential,
+        dialect: ChatDialect,
+        provider_label: &str,
+    ) -> Result<(&'static str, reqwest::header::HeaderValue), LlmProviderError> {
+        let Some(key) = cred.expose_api_key() else {
+            return Err(LlmProviderError::configuration(format!(
+                "{provider_label} requires api_key credential, got {}",
+                cred.auth_mode().as_str()
+            )));
+        };
+        match dialect {
+            ChatDialect::Azure => Ok((
+                "api-key",
+                sensitive_header_value(Zeroizing::new(key.to_string()))?,
+            )),
+            ChatDialect::GenericCompat | ChatDialect::OpenRouter => Ok((
+                "authorization",
+                sensitive_header_value(Zeroizing::new(format!("Bearer {key}")))?,
+            )),
+        }
     }
 
     fn endpoint_url(&self) -> Result<String, LlmProviderError> {
@@ -179,20 +174,19 @@ impl OpenAiChatProvider {
         &self,
         mut req: reqwest::RequestBuilder,
         stream: bool,
-    ) -> reqwest::RequestBuilder {
+    ) -> Result<reqwest::RequestBuilder, LlmProviderError> {
         req = req.header("content-type", "application/json");
         if stream {
             req = req.header("accept", "text/event-stream");
         }
-        if let Some(ref val) = self.auth_header {
-            match self.dialect {
-                ChatDialect::Azure => {
-                    req = req.header("api-key", val.clone());
-                }
-                ChatDialect::GenericCompat | ChatDialect::OpenRouter => {
-                    req = req.header("authorization", val.clone());
-                }
-            }
+        if let Some(ref cred) = self.credential {
+            let label = match self.dialect {
+                ChatDialect::OpenRouter => "openrouter",
+                ChatDialect::Azure | ChatDialect::GenericCompat => "openai_compatible",
+            };
+            let (header_name, header_val) =
+                Self::materialize_auth_header(cred, self.dialect, label)?;
+            req = req.header(header_name, header_val);
         }
         if self.dialect == ChatDialect::OpenRouter {
             if let Some(ref referer) = self.egress.options().openrouter_referer {
@@ -202,7 +196,7 @@ impl OpenAiChatProvider {
                 req = req.header("x-title", title);
             }
         }
-        req
+        Ok(req)
     }
 
     fn classify_error(
@@ -237,7 +231,9 @@ impl LlmProvider for OpenAiChatProvider {
     }
 
     fn auth_mode(&self) -> ProviderAuthMode {
-        self.auth_mode
+        self.credential
+            .as_ref()
+            .map_or(ProviderAuthMode::Unspecified, ProviderCredential::auth_mode)
     }
 
     fn capabilities(&self) -> BTreeSet<ProviderCapability> {
@@ -260,9 +256,7 @@ impl LlmProvider for OpenAiChatProvider {
         let (status, headers, raw_body) = self
             .egress
             .send_unary_with_retry(cancel, |client| {
-                self.apply_headers(client.post(&url), false)
-                    .json(&body)
-                    .send()
+                Ok(self.apply_headers(client.post(&url), false)?.json(&body))
             })
             .await?;
 
@@ -291,9 +285,7 @@ impl LlmProvider for OpenAiChatProvider {
         let resp = self
             .egress
             .send_stream_with_retry(cancel, |client| {
-                self.apply_headers(client.post(&url), true)
-                    .json(&body)
-                    .send()
+                Ok(self.apply_headers(client.post(&url), true)?.json(&body))
             })
             .await?;
 
@@ -309,6 +301,7 @@ impl LlmProvider for OpenAiChatProvider {
         }];
         let mut translator = ChatStreamTranslator {
             is_openrouter: self.dialect == ChatDialect::OpenRouter,
+            model: request.model,
             ..Default::default()
         };
         Ok(self
@@ -636,6 +629,10 @@ fn parse_chat_body(
         .get("choices")
         .and_then(Value::as_array)
         .and_then(|c| c.first());
+    let raw_finish_reason = choice
+        .and_then(|c| c.get("finish_reason"))
+        .and_then(Value::as_str);
+    let is_length_truncated = raw_finish_reason == Some("length");
 
     if let Some(ch) = choice
         && let Some(msg) = ch.get("message")
@@ -653,7 +650,6 @@ fn parse_chat_body(
             }
             if let Some(tcs) = msg.get("tool_calls").and_then(Value::as_array) {
                 for tc in tcs {
-                    saw_tool_call = true;
                     let id = tc
                         .get("id")
                         .and_then(Value::as_str)
@@ -674,6 +670,7 @@ fn parse_chat_body(
                     } else {
                         match serde_json::from_str::<Value>(args_str) {
                             Ok(Value::Object(m)) => m,
+                            _ if is_length_truncated => continue,
                             _ => {
                                 return Err(LlmProviderError::parse(
                                     "Chat Completions tool arguments must be a JSON object",
@@ -681,6 +678,7 @@ fn parse_chat_body(
                             }
                         }
                     };
+                    saw_tool_call = true;
                     content.push(ContentBlock::ToolUse {
                         id,
                         name,
@@ -692,19 +690,16 @@ fn parse_chat_body(
         }
     }
 
-    let finish_reason = if saw_refusal {
+    let mut finish_reason = if saw_refusal {
         FinishReason::Filtered {
             reason: SafetyCategory::Safety,
         }
-    } else if saw_tool_call {
-        FinishReason::ToolUse
     } else {
-        map_chat_finish_reason(
-            choice
-                .and_then(|c| c.get("finish_reason"))
-                .and_then(Value::as_str),
-        )
+        map_chat_finish_reason(raw_finish_reason)
     };
+    if saw_tool_call && matches!(finish_reason, FinishReason::EndTurn) {
+        finish_reason = FinishReason::ToolUse;
+    }
 
     let model_id = val
         .get("model")
@@ -729,7 +724,9 @@ fn parse_chat_body(
 #[derive(Default)]
 struct ChatStreamTranslator {
     is_openrouter: bool,
-    open_tool_index: Option<u64>,
+    model: String,
+    open_tool: Option<(u64, String)>,
+    saw_refusal: bool,
     finish_emitted: bool,
 }
 
@@ -741,13 +738,20 @@ impl ChatStreamTranslator {
         }
         let mut chunks = Vec::new();
         if data == "[DONE]" {
-            if self.open_tool_index.take().is_some() {
+            if self.open_tool.take().is_some() {
                 chunks.push(StreamingChunk::ToolUseStop);
             }
             if !self.finish_emitted {
                 self.finish_emitted = true;
+                let finish_reason = if self.saw_refusal {
+                    FinishReason::Filtered {
+                        reason: SafetyCategory::Safety,
+                    }
+                } else {
+                    FinishReason::EndTurn
+                };
                 chunks.push(StreamingChunk::MessageDelta {
-                    finish_reason: Some(FinishReason::EndTurn),
+                    finish_reason: Some(finish_reason),
                     usage: None,
                 });
             }
@@ -756,6 +760,63 @@ impl ChatStreamTranslator {
 
         let val: Value = serde_json::from_str(data)
             .map_err(|e| LlmProviderError::parse(format!("invalid Chat SSE JSON: {e}")))?;
+
+        if val.get("error").is_some() {
+            if self.is_openrouter {
+                let status = val
+                    .get("error")
+                    .and_then(|e| e.get("code"))
+                    .and_then(Value::as_u64)
+                    .and_then(|c| u16::try_from(c).ok())
+                    .unwrap_or(500);
+                if let Some(err) = classify_openrouter_error(status, data.as_bytes()) {
+                    return Err(err);
+                }
+            }
+            return match parse_openai_error(400, data.as_bytes(), &self.model) {
+                Ok(err) => Err(err),
+                Err(msg) => {
+                    let err_obj = val.get("error").and_then(Value::as_object);
+                    let code_u16 = err_obj
+                        .and_then(|o| o.get("code"))
+                        .and_then(Value::as_u64)
+                        .and_then(|c| u16::try_from(c).ok());
+                    let code_str = err_obj.and_then(|o| o.get("code")).and_then(Value::as_str);
+                    let ty = err_obj.and_then(|o| o.get("type")).and_then(Value::as_str);
+                    if code_u16 == Some(429)
+                        || code_str == Some("rate_limit_exceeded")
+                        || ty == Some("rate_limit_error")
+                    {
+                        Err(LlmProviderError::RateLimited {
+                            retry_after_seconds: None,
+                        })
+                    } else if let Some(s) = code_u16
+                        && (500..=599).contains(&s)
+                    {
+                        Err(LlmProviderError::Transient {
+                            status: s,
+                            detail: format!("{s}: {msg}"),
+                        })
+                    } else if matches!(ty, Some("server_error" | "api_error" | "overloaded_error"))
+                    {
+                        let s = if ty == Some("overloaded_error") {
+                            529
+                        } else {
+                            500
+                        };
+                        Err(LlmProviderError::Transient {
+                            status: s,
+                            detail: format!("{s}: {msg}"),
+                        })
+                    } else {
+                        Err(LlmProviderError::Status {
+                            status: code_u16.unwrap_or(400),
+                            message: msg,
+                        })
+                    }
+                }
+            };
+        }
 
         if let Some(m) = val.get("model").and_then(Value::as_str)
             && !m.is_empty()
@@ -776,6 +837,14 @@ impl ChatStreamTranslator {
             .and_then(|a| a.first())
         {
             if let Some(delta) = choice.get("delta") {
+                if let Some(refusal) = delta.get("refusal").and_then(Value::as_str)
+                    && !refusal.is_empty()
+                {
+                    self.saw_refusal = true;
+                    chunks.push(StreamingChunk::TextDelta {
+                        text: refusal.to_string(),
+                    });
+                }
                 if let Some(text) = delta.get("content").and_then(Value::as_str)
                     && !text.is_empty()
                 {
@@ -786,26 +855,35 @@ impl ChatStreamTranslator {
                 if let Some(tcs) = delta.get("tool_calls").and_then(Value::as_array) {
                     for tc in tcs {
                         let idx = tc.get("index").and_then(Value::as_u64).unwrap_or(0);
+                        let tc_id = tc
+                            .get("id")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty());
                         let func = tc.get("function");
                         if let Some(name) = func.and_then(|f| f.get("name")).and_then(Value::as_str)
                             && !name.is_empty()
                         {
-                            if self.open_tool_index.is_some() && self.open_tool_index != Some(idx) {
-                                chunks.push(StreamingChunk::ToolUseStop);
+                            let same_open = match &self.open_tool {
+                                Some((open_idx, open_id)) if *open_idx == idx => {
+                                    tc_id.is_none() || tc_id == Some(open_id.as_str())
+                                }
+                                _ => false,
+                            };
+                            if !same_open {
+                                if self.open_tool.take().is_some() {
+                                    chunks.push(StreamingChunk::ToolUseStop);
+                                }
+                                let id = tc_id.map(ToOwned::to_owned).unwrap_or_else(|| {
+                                    format!("chat-call:{}", uuid::Uuid::now_v7())
+                                });
+                                self.open_tool = Some((idx, id.clone()));
+                                chunks.push(StreamingChunk::ToolUseStart {
+                                    id,
+                                    name: name.to_string(),
+                                });
                             }
-                            let id = tc
-                                .get("id")
-                                .and_then(Value::as_str)
-                                .filter(|s| !s.is_empty())
-                                .map(ToOwned::to_owned)
-                                .unwrap_or_else(|| format!("chat-call:{}", uuid::Uuid::now_v7()));
-                            self.open_tool_index = Some(idx);
-                            chunks.push(StreamingChunk::ToolUseStart {
-                                id,
-                                name: name.to_string(),
-                            });
                         }
-                        if self.open_tool_index == Some(idx)
+                        if matches!(&self.open_tool, Some((open_idx, _)) if *open_idx == idx)
                             && let Some(args) = func
                                 .and_then(|f| f.get("arguments"))
                                 .and_then(Value::as_str)
@@ -820,12 +898,21 @@ impl ChatStreamTranslator {
             }
 
             if let Some(fr_str) = choice.get("finish_reason").and_then(Value::as_str) {
-                if self.open_tool_index.take().is_some() {
+                if fr_str == "length" {
+                    self.open_tool = None;
+                } else if self.open_tool.take().is_some() {
                     chunks.push(StreamingChunk::ToolUseStop);
                 }
                 self.finish_emitted = true;
+                let finish_reason = if self.saw_refusal {
+                    FinishReason::Filtered {
+                        reason: SafetyCategory::Safety,
+                    }
+                } else {
+                    map_chat_finish_reason(Some(fr_str))
+                };
                 chunks.push(StreamingChunk::MessageDelta {
-                    finish_reason: Some(map_chat_finish_reason(Some(fr_str))),
+                    finish_reason: Some(finish_reason),
                     usage: None,
                 });
             }

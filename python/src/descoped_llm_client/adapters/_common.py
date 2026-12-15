@@ -41,7 +41,11 @@ def extract_single_system_text(messages: Sequence[Message]) -> str | None:
 
 
 def encode_path_segment(segment: str) -> str:
-    """Percent-encode a single URL path segment per RFC 3986 unreserved characters."""
+    """Percent-encode a single URL path segment per RFC 3986, escaping dot-segments."""
+    if segment == ".":
+        return "%2E"
+    if segment == "..":
+        return "%2E%2E"
     return quote(segment, safe="-._~")
 
 

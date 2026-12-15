@@ -455,7 +455,11 @@ def content_block_from_dict(value: Any) -> ContentBlock:
 @dataclass(frozen=True, slots=True)
 class Message:
     role: Role
-    content: tuple[ContentBlock, ...]
+    content: Sequence[ContentBlock]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.content, tuple):
+            object.__setattr__(self, "content", tuple(self.content))
 
     @classmethod
     def system(cls, text: str) -> Message:
@@ -659,13 +663,19 @@ class Sampling:
 @dataclass(frozen=True, slots=True)
 class LlmRequest:
     model: str
-    messages: tuple[Message, ...]
+    messages: Sequence[Message]
     max_tokens: int
-    tools: tuple[ToolDefinition, ...] = ()
+    tools: Sequence[ToolDefinition] = ()
     tool_choice: ToolChoice | None = None
     response_format: ResponseFormat = field(default_factory=ResponseFormatAuto)
     sampling: Sampling = field(default_factory=Sampling)
     reasoning: ReasoningEffort | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.messages, tuple):
+            object.__setattr__(self, "messages", tuple(self.messages))
+        if not isinstance(self.tools, tuple):
+            object.__setattr__(self, "tools", tuple(self.tools))
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {

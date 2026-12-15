@@ -20,7 +20,7 @@ import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.ToolChoice;
 import io.descoped.llm.client.ToolDefinition;
 import io.descoped.llm.client.UpstreamRoute;
-import io.descoped.llm.client.egress.HttpEgress;
+import io.descoped.llm.client.internal.egress.HttpEgress;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
@@ -252,7 +252,7 @@ public final class OpenAiChatProvider implements LlmProvider {
 
         List<StreamingChunk> initial = List.of(new StreamingChunk.ModelId(request.model()));
         ChatStreamTranslator translator =
-                new ChatStreamTranslator(dialect == ChatDialect.OPENROUTER);
+                new ChatStreamTranslator(dialect == ChatDialect.OPENROUTER, request.model());
         return egress.openSseStream(resp.rawStream(), initial, cancel, translator::translate);
     }
 
@@ -264,7 +264,11 @@ public final class OpenAiChatProvider implements LlmProvider {
 
     @Override
     public void close() {
-        egress.close();
+        try {
+            egress.close();
+        } finally {
+            authApplier.close();
+        }
     }
 
     private static Optional<LlmProviderError> classifyOpenRouterError(int status, byte[] rawBody) {
@@ -559,6 +563,8 @@ public final class OpenAiChatProvider implements LlmProvider {
                 obj.getArray("choices")
                         .filter(arr -> !arr.isEmpty())
                         .flatMap(arr -> arr.get(0).asObject());
+        String rawFinish = choiceOpt.flatMap(c -> c.getString("finish_reason")).orElse(null);
+        boolean isLength = "length".equals(rawFinish);
 
         if (choiceOpt.isPresent()) {
             Optional<JsonValue.JsonObject> msgOpt = choiceOpt.get().getObject("message");
@@ -581,7 +587,6 @@ public final class OpenAiChatProvider implements LlmProvider {
                                 continue;
                             }
                             JsonValue.JsonObject tc = tcOpt.get();
-                            sawToolCall = true;
                             String id = tc.getString("id").orElse("");
                             Optional<JsonValue.JsonObject> func = tc.getObject("function");
                             String name = func.flatMap(f -> f.getString("name")).orElse("");
@@ -594,17 +599,24 @@ public final class OpenAiChatProvider implements LlmProvider {
                                 try {
                                     parsed = JsonCodec.parse(argsStr);
                                 } catch (IllegalArgumentException ex) {
+                                    if (isLength) {
+                                        continue;
+                                    }
                                     throw new LlmProviderError.Parse(
                                                     "Chat Completions tool arguments must be a JSON object")
                                             .toException();
                                 }
                                 if (!(parsed instanceof JsonValue.JsonObject m)) {
+                                    if (isLength) {
+                                        continue;
+                                    }
                                     throw new LlmProviderError.Parse(
                                                     "Chat Completions tool arguments must be a JSON object")
                                             .toException();
                                 }
                                 input = m;
                             }
+                            sawToolCall = true;
                             content.add(new ContentBlock.ToolUse(id, name, input, null));
                         }
                     }
@@ -615,12 +627,12 @@ public final class OpenAiChatProvider implements LlmProvider {
         FinishReason finishReason;
         if (sawRefusal) {
             finishReason = FinishReason.filtered(SafetyCategory.SAFETY);
+        } else if (isLength) {
+            finishReason = FinishReason.MAX_TOKENS;
         } else if (sawToolCall) {
             finishReason = FinishReason.TOOL_USE;
         } else {
-            finishReason =
-                    mapFinishReason(
-                            choiceOpt.flatMap(c -> c.getString("finish_reason")).orElse(null));
+            finishReason = mapFinishReason(rawFinish);
         }
 
         String modelId = obj.getString("model").filter(s -> !s.isEmpty()).orElse(fallbackModel);
@@ -634,11 +646,15 @@ public final class OpenAiChatProvider implements LlmProvider {
 
     private static final class ChatStreamTranslator {
         private final boolean isOpenRouter;
+        private final String requestedModel;
         private Long openToolIndex;
+        private String openToolId;
+        private boolean sawRefusal;
         private boolean finishEmitted;
 
-        ChatStreamTranslator(boolean isOpenRouter) {
+        ChatStreamTranslator(boolean isOpenRouter, String requestedModel) {
             this.isOpenRouter = isOpenRouter;
+            this.requestedModel = requestedModel;
         }
 
         List<StreamingChunk> translate(SseEvent ev) {
@@ -650,11 +666,16 @@ public final class OpenAiChatProvider implements LlmProvider {
             if ("[DONE]".equals(data)) {
                 if (openToolIndex != null) {
                     openToolIndex = null;
+                    openToolId = null;
                     chunks.add(StreamingChunk.TOOL_USE_STOP);
                 }
                 if (!finishEmitted) {
                     finishEmitted = true;
-                    chunks.add(new StreamingChunk.MessageDelta(FinishReason.END_TURN, null));
+                    FinishReason fr =
+                            sawRefusal
+                                    ? FinishReason.filtered(SafetyCategory.SAFETY)
+                                    : FinishReason.END_TURN;
+                    chunks.add(new StreamingChunk.MessageDelta(fr, null));
                 }
                 return chunks;
             }
@@ -672,6 +693,11 @@ public final class OpenAiChatProvider implements LlmProvider {
             } catch (IllegalArgumentException ex) {
                 throw new LlmProviderError.Parse("invalid Chat SSE JSON: " + ex.getMessage())
                         .toException();
+            }
+
+            Optional<JsonValue.JsonObject> midErr = val.getObject("error");
+            if (midErr.isPresent()) {
+                throw classifyMidStreamError(midErr.get(), data).toException();
             }
 
             val.getString("model")
@@ -694,6 +720,13 @@ public final class OpenAiChatProvider implements LlmProvider {
                 Optional<JsonValue.JsonObject> deltaOpt = choice.getObject("delta");
                 if (deltaOpt.isPresent()) {
                     JsonValue.JsonObject delta = deltaOpt.get();
+                    delta.getString("refusal")
+                            .filter(r -> !r.isEmpty())
+                            .ifPresent(
+                                    r -> {
+                                        sawRefusal = true;
+                                        chunks.add(new StreamingChunk.TextDelta(r));
+                                    });
                     delta.getString("content")
                             .filter(t -> !t.isEmpty())
                             .ifPresent(t -> chunks.add(new StreamingChunk.TextDelta(t)));
@@ -708,16 +741,25 @@ public final class OpenAiChatProvider implements LlmProvider {
                             long idx = tc.getLong("index").orElse(0L);
                             Optional<JsonValue.JsonObject> func = tc.getObject("function");
                             String name = func.flatMap(f -> f.getString("name")).orElse("");
+                            String rawId =
+                                    tc.getString("id").filter(s -> !s.isEmpty()).orElse(null);
                             if (!name.isEmpty()) {
-                                if (openToolIndex != null && openToolIndex != idx) {
-                                    chunks.add(StreamingChunk.TOOL_USE_STOP);
+                                boolean sameOpenTool =
+                                        openToolIndex != null
+                                                && openToolIndex == idx
+                                                && (rawId == null || rawId.equals(openToolId));
+                                if (!sameOpenTool) {
+                                    if (openToolIndex != null) {
+                                        chunks.add(StreamingChunk.TOOL_USE_STOP);
+                                    }
+                                    String id =
+                                            rawId != null
+                                                    ? rawId
+                                                    : "chat-call:" + UUID.randomUUID();
+                                    openToolIndex = idx;
+                                    openToolId = id;
+                                    chunks.add(new StreamingChunk.ToolUseStart(id, name));
                                 }
-                                String id =
-                                        tc.getString("id")
-                                                .filter(s -> !s.isEmpty())
-                                                .orElseGet(() -> "chat-call:" + UUID.randomUUID());
-                                openToolIndex = idx;
-                                chunks.add(new StreamingChunk.ToolUseStart(id, name));
                             }
                             if (openToolIndex != null && openToolIndex == idx) {
                                 func.flatMap(f -> f.getString("arguments"))
@@ -734,13 +776,19 @@ public final class OpenAiChatProvider implements LlmProvider {
 
                 Optional<String> frOpt = choice.getString("finish_reason");
                 if (frOpt.isPresent()) {
+                    FinishReason fr =
+                            sawRefusal
+                                    ? FinishReason.filtered(SafetyCategory.SAFETY)
+                                    : mapFinishReason(frOpt.get());
                     if (openToolIndex != null) {
                         openToolIndex = null;
-                        chunks.add(StreamingChunk.TOOL_USE_STOP);
+                        openToolId = null;
+                        if (!(fr instanceof FinishReason.MaxTokens)) {
+                            chunks.add(StreamingChunk.TOOL_USE_STOP);
+                        }
                     }
                     finishEmitted = true;
-                    chunks.add(
-                            new StreamingChunk.MessageDelta(mapFinishReason(frOpt.get()), null));
+                    chunks.add(new StreamingChunk.MessageDelta(fr, null));
                 }
             }
 
@@ -750,6 +798,38 @@ public final class OpenAiChatProvider implements LlmProvider {
             }
 
             return chunks;
+        }
+
+        private LlmProviderError classifyMidStreamError(JsonValue.JsonObject err, String rawData) {
+            byte[] rawBytes = rawData.getBytes(StandardCharsets.UTF_8);
+            String type = err.getString("type").orElse("");
+            String codeStr = err.getString("code").orElse("");
+            Optional<Long> codeNum = err.getLong("code");
+            if (isOpenRouter && codeNum.isPresent()) {
+                Optional<LlmProviderError> orErr =
+                        classifyOpenRouterError(codeNum.get().intValue(), rawBytes);
+                if (orErr.isPresent()) {
+                    return orErr.get();
+                }
+            }
+            int status = codeNum.map(Long::intValue).orElse(0);
+            if (status == 429
+                    || "rate_limit_error".equals(type)
+                    || "rate_limit_exceeded".equals(codeStr)) {
+                return new LlmProviderError.RateLimited(null);
+            }
+            AdapterSupport.OpenAiErrorParse parsedErr =
+                    AdapterSupport.parseOpenAiError(
+                            status == 0 ? 400 : status, rawBytes, requestedModel);
+            if (parsedErr.classified() != null) {
+                return parsedErr.classified();
+            }
+            if ((status >= 500 && status <= 599) || "server_error".equals(type)) {
+                int s = (status >= 500 && status <= 599) ? status : 500;
+                return new LlmProviderError.Transient(s, s + ": " + parsedErr.fallbackMessage());
+            }
+            int s = (status >= 400 && status <= 499) ? status : 400;
+            return new LlmProviderError.Status(s, parsedErr.fallbackMessage());
         }
     }
 }

@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -160,6 +162,33 @@ func (p *OpenAIChatProvider) AuthMode() ProviderAuthMode             { return p.
 func (p *OpenAIChatProvider) Capabilities() CapabilitySet            { return p.capabilities.Clone() }
 func (p *OpenAIChatProvider) CapabilitiesFor(_ string) CapabilitySet { return p.capabilities.Clone() }
 func (p *OpenAIChatProvider) MinOutputTokens() uint32                { return 1 }
+
+func (p *OpenAIChatProvider) String() string {
+	if p == nil {
+		return "<provider nil>"
+	}
+	return formatProviderSummary(p.profile, p.Kind(), p.authMode)
+}
+
+func (p *OpenAIChatProvider) GoString() string {
+	return p.String()
+}
+
+func (p *OpenAIChatProvider) Format(f fmt.State, _ rune) {
+	_, _ = f.Write([]byte(p.String()))
+}
+
+func (p *OpenAIChatProvider) LogValue() slog.Value {
+	return slog.StringValue(p.String())
+}
+
+func (p *OpenAIChatProvider) MarshalJSON() ([]byte, error) {
+	return nil, errors.New("OpenAIChatProvider cannot be serialized to JSON")
+}
+
+func (p *OpenAIChatProvider) MarshalText() ([]byte, error) {
+	return nil, errors.New("OpenAIChatProvider cannot be serialized to text")
+}
 
 func (p *OpenAIChatProvider) endpointURL() (string, error) {
 	switch p.dialect {
@@ -321,7 +350,10 @@ func (p *OpenAIChatProvider) DispatchStream(ctx context.Context, req LlmRequest)
 	}
 
 	initial := []StreamingChunk{ModelIDChunk{Model: req.Model}}
-	translator := &chatStreamTranslator{isOpenRouter: p.dialect == chatDialectOpenRouter}
+	translator := &chatStreamTranslator{
+		isOpenRouter: p.dialect == chatDialectOpenRouter,
+		model:        req.Model,
+	}
 	return p.egress.spawnSSEStream(ctx, resp, cancelReq, initial, translator.translate), nil
 }
 
@@ -618,6 +650,7 @@ func parseChatBody(val map[string]any, fallbackModel string, isOpenRouter bool) 
 	if choices, ok := jsonSlice(val, "choices"); ok && len(choices) > 0 {
 		firstChoice, _ = choices[0].(map[string]any)
 	}
+	frRaw, hasFR := jsonString(firstChoice, "finish_reason")
 
 	if firstChoice != nil {
 		if msg, ok := jsonMap(firstChoice, "message"); ok {
@@ -634,21 +667,27 @@ func parseChatBody(val map[string]any, fallbackModel string, isOpenRouter bool) 
 						if !ok {
 							continue
 						}
-						sawToolCall = true
 						id, _ := jsonString(tc, "id")
 						fn, _ := jsonMap(tc, "function")
 						name, _ := jsonString(fn, "name")
 						argsStr, _ := jsonString(fn, "arguments")
 						var input map[string]any
 						if argsStr == "" {
+							if frRaw == "length" {
+								continue
+							}
 							input = map[string]any{}
 						} else {
 							m, err := decodeJSONMap([]byte(argsStr))
 							if err != nil {
+								if frRaw == "length" {
+									continue
+								}
 								return nil, NewParseError("Chat Completions tool arguments must be a JSON object")
 							}
 							input = m
 						}
+						sawToolCall = true
 						content = append(content, ToolUseBlock{
 							ID:    id,
 							Name:  name,
@@ -664,10 +703,11 @@ func parseChatBody(val map[string]any, fallbackModel string, isOpenRouter bool) 
 	switch {
 	case sawRefusal:
 		finishReason = FinishReasonFiltered{Reason: SafetyCategorySafety{}}
+	case frRaw == "length":
+		finishReason = FinishReasonMaxTokens{}
 	case sawToolCall:
 		finishReason = FinishReasonToolUse{}
 	default:
-		frRaw, hasFR := jsonString(firstChoice, "finish_reason")
 		finishReason = mapChatFinishReason(frRaw, hasFR)
 	}
 
@@ -691,10 +731,44 @@ func parseChatBody(val map[string]any, fallbackModel string, isOpenRouter bool) 
 	}, nil
 }
 
+func classifyChatStreamError(val, errObj map[string]any, model string, isOpenRouter bool) *LlmProviderError {
+	rawBytes, _ := marshalJSONNoEscape(val)
+	status := 400
+	if codeNum, ok := jsonUint64(errObj, "code"); ok && codeNum >= 400 && codeNum <= 599 {
+		status = int(codeNum)
+	}
+	if isOpenRouter {
+		if err := classifyOpenRouterError(status, rawBytes); err != nil {
+			return err
+		}
+	}
+	if classified, msg, ok := parseOpenAIError(status, rawBytes, model); ok {
+		return classified
+	} else {
+		ty, _ := jsonString(errObj, "type")
+		code, _ := jsonString(errObj, "code")
+		if code == "rate_limit_exceeded" || ty == "rate_limit_error" || status == 429 {
+			return NewRateLimitedError(nil)
+		}
+		if ty == "server_error" || code == "server_error" || (status >= 500 && status <= 599) {
+			st := uint16(status)
+			if st < 500 {
+				st = 500
+			}
+			return NewTransientError(st, fmt.Sprintf("%d: %s", st, msg))
+		}
+		return NewStatusError(uint16(status), msg)
+	}
+}
+
 type chatStreamTranslator struct {
 	isOpenRouter  bool
+	model         string
 	hasOpenTool   bool
 	openToolIndex uint64
+	openToolID    string
+	openToolArgs  strings.Builder
+	sawRefusal    bool
 	finishEmitted bool
 }
 
@@ -707,11 +781,17 @@ func (t *chatStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) 
 	if data == "[DONE]" {
 		if t.hasOpenTool {
 			t.hasOpenTool = false
+			t.openToolID = ""
+			t.openToolArgs.Reset()
 			chunks = append(chunks, ToolUseStopChunk{})
 		}
 		if !t.finishEmitted {
 			t.finishEmitted = true
-			chunks = append(chunks, MessageDeltaChunk{FinishReason: FinishReasonEndTurn{}})
+			var fr FinishReason = FinishReasonEndTurn{}
+			if t.sawRefusal {
+				fr = FinishReasonFiltered{Reason: SafetyCategorySafety{}}
+			}
+			chunks = append(chunks, MessageDeltaChunk{FinishReason: fr})
 		}
 		return chunks, nil
 	}
@@ -719,6 +799,10 @@ func (t *chatStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) 
 	val, err := decodeJSONMap([]byte(data))
 	if err != nil {
 		return nil, NewParseError(fmt.Sprintf("invalid Chat SSE JSON: %v", err))
+	}
+
+	if errObj, ok := jsonMap(val, "error"); ok {
+		return nil, classifyChatStreamError(val, errObj, t.model, t.isOpenRouter)
 	}
 
 	if m, ok := jsonString(val, "model"); ok && m != "" {
@@ -733,6 +817,10 @@ func (t *chatStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) 
 	if choices, ok := jsonSlice(val, "choices"); ok && len(choices) > 0 {
 		if choice, ok := choices[0].(map[string]any); ok {
 			if delta, ok := jsonMap(choice, "delta"); ok {
+				if refusal, ok := jsonString(delta, "refusal"); ok && refusal != "" {
+					t.sawRefusal = true
+					chunks = append(chunks, TextDeltaChunk{Text: refusal})
+				}
 				if text, ok := jsonString(delta, "content"); ok && text != "" {
 					chunks = append(chunks, TextDeltaChunk{Text: text})
 				}
@@ -743,21 +831,28 @@ func (t *chatStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) 
 							continue
 						}
 						idx, _ := jsonUint64(tc, "index")
+						id, _ := jsonString(tc, "id")
 						fn, _ := jsonMap(tc, "function")
-						if name, ok := jsonString(fn, "name"); ok && name != "" {
-							if t.hasOpenTool && t.openToolIndex != idx {
+						name, _ := jsonString(fn, "name")
+
+						sameOpenTool := t.hasOpenTool && t.openToolIndex == idx && (id == "" || id == t.openToolID)
+						if !sameOpenTool && (name != "" || id != "") {
+							if t.hasOpenTool {
 								chunks = append(chunks, ToolUseStopChunk{})
 							}
-							id, _ := jsonString(tc, "id")
-							if id == "" {
-								id = "chat-call:" + mintUUIDv7()
+							toolID := id
+							if toolID == "" {
+								toolID = "chat-call:" + mintUUIDv7()
 							}
 							t.hasOpenTool = true
 							t.openToolIndex = idx
-							chunks = append(chunks, ToolUseStartChunk{ID: id, Name: name})
+							t.openToolID = toolID
+							t.openToolArgs.Reset()
+							chunks = append(chunks, ToolUseStartChunk{ID: toolID, Name: name})
 						}
 						if t.hasOpenTool && t.openToolIndex == idx {
 							if args, ok := jsonString(fn, "arguments"); ok && args != "" {
+								t.openToolArgs.WriteString(args)
 								chunks = append(chunks, ToolUseDeltaChunk{PartialArgs: args})
 							}
 						}
@@ -768,11 +863,26 @@ func (t *chatStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) 
 			if frStr, ok := jsonString(choice, "finish_reason"); ok && frStr != "" {
 				if t.hasOpenTool {
 					t.hasOpenTool = false
-					chunks = append(chunks, ToolUseStopChunk{})
+					t.openToolID = ""
+					argsStr := t.openToolArgs.String()
+					t.openToolArgs.Reset()
+					if frStr == "length" {
+						if argsStr != "" {
+							if _, err := decodeJSONMap([]byte(argsStr)); err == nil {
+								chunks = append(chunks, ToolUseStopChunk{})
+							}
+						}
+					} else {
+						chunks = append(chunks, ToolUseStopChunk{})
+					}
 				}
 				t.finishEmitted = true
+				fr := mapChatFinishReason(frStr, true)
+				if t.sawRefusal {
+					fr = FinishReasonFiltered{Reason: SafetyCategorySafety{}}
+				}
 				chunks = append(chunks, MessageDeltaChunk{
-					FinishReason: mapChatFinishReason(frStr, true),
+					FinishReason: fr,
 				})
 			}
 		}

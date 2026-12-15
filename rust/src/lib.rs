@@ -30,6 +30,7 @@ pub use schema::{
     validate_dialect,
 };
 pub use sse::{MAX_SSE_LINE_BYTES, SseEvent, SseParseError, SseParser};
+pub use tokio_util::sync::CancellationToken;
 pub use types::{
     ContentBlock, FinishReason, LlmRequest, LlmResponse, Message, MissingCapabilities, ModelInfo,
     ModelRequirements, ModelSpec, ProviderCapability, ReasoningEffort, ResponseFormat, Role,

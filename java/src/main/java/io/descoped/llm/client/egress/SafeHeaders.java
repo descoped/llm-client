@@ -1,6 +1,5 @@
 package io.descoped.llm.client.egress;
 
-import java.net.http.HttpHeaders;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
@@ -14,17 +13,6 @@ import java.util.TreeMap;
  */
 public final class SafeHeaders {
     private SafeHeaders() {}
-
-    /**
-     * Captures safe diagnostic headers from an {@link HttpHeaders} instance.
-     *
-     * @param headers HTTP response headers
-     * @return sorted unmodifiable map of lowercase safe header names to ASCII-safe values
-     */
-    public static Map<String, String> capture(HttpHeaders headers) {
-        Objects.requireNonNull(headers, "headers");
-        return capture(headers.map());
-    }
 
     /**
      * Captures safe diagnostic headers from a multi-value header map.

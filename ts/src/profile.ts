@@ -78,10 +78,29 @@ const KNOWN_PROFILE_FIELDS: ReadonlySet<string> = new Set([
 
 function isLoopbackHost(hostname: string): boolean {
   const lower = hostname.toLowerCase();
+  if (lower.startsWith("[::ffff:") || lower.startsWith("::ffff:")) {
+    return false;
+  }
   return lower === "localhost" || lower === "127.0.0.1" || lower === "[::1]" || lower === "::1";
 }
 
 function validateAndNormalizeBaseUrl(raw: string): { normalized: string; loopback: boolean } {
+  if (raw.length === 0 || raw !== raw.trim()) {
+    throw new ProfileValidationError({
+      kind: "invalid_base_url",
+      detail: "base_url must not be empty or have leading/trailing whitespace",
+    });
+  }
+  for (let i = 0; i < raw.length; i++) {
+    const code = raw.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) {
+      throw new ProfileValidationError({
+        kind: "invalid_base_url",
+        detail: "base_url must not contain control characters",
+      });
+    }
+  }
+
   let parsed: URL;
   try {
     parsed = new URL(raw);
@@ -268,6 +287,12 @@ export class ProviderProfile {
         throw new ProfileValidationError({
           kind: "invalid_azure_config",
           detail: "api_version and deployment must be non-empty",
+        });
+      }
+      if (rawDeployment.trim() === "." || rawDeployment.trim() === "..") {
+        throw new ProfileValidationError({
+          kind: "invalid_azure_config",
+          detail: "deployment must not be '.' or '..'",
         });
       }
       apiVersion = rawApiVersion;

@@ -10,7 +10,6 @@ use crate::types::{
     ContentBlock, FinishReason, LlmRequest, LlmResponse, ModelInfo, ProviderCapability,
     ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice,
 };
-use reqwest::header::HeaderValue;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tokio_util::sync::CancellationToken;
@@ -20,9 +19,7 @@ pub const OPENAI_DEFAULT_BASE_URL: &str = "https://api.openai.com";
 
 pub struct OpenAiResponsesProvider {
     profile: ProviderProfile,
-    _credential: ProviderCredential,
-    auth_mode: ProviderAuthMode,
-    auth_header: HeaderValue,
+    credential: ProviderCredential,
     egress: HttpEgress,
     capabilities: BTreeSet<ProviderCapability>,
 }
@@ -41,14 +38,8 @@ impl OpenAiResponsesProvider {
         let cred = credential.ok_or_else(|| {
             LlmProviderError::configuration("openai provider requires an api_key credential")
         })?;
-        let key = cred.expose_api_key().ok_or_else(|| {
-            LlmProviderError::configuration(format!(
-                "openai provider requires api_key credential, got {}",
-                cred.auth_mode().as_str()
-            ))
-        })?;
-        let auth_header = sensitive_header_value(Zeroizing::new(format!("Bearer {key}")))?;
-        let auth_mode = cred.auth_mode();
+        // Validate credential kind and header syntax eagerly without caching secret bytes.
+        Self::materialize_auth_header(&cred)?;
         let capabilities = options.capabilities_override.clone().unwrap_or_else(|| {
             BTreeSet::from([
                 ProviderCapability::BasicCompletion,
@@ -62,17 +53,42 @@ impl OpenAiResponsesProvider {
         let egress = HttpEgress::new(options)?;
         Ok(Self {
             profile,
-            _credential: cred,
-            auth_mode,
-            auth_header,
+            credential: cred,
             egress,
             capabilities,
         })
     }
 
+    fn materialize_auth_header(
+        cred: &ProviderCredential,
+    ) -> Result<reqwest::header::HeaderValue, LlmProviderError> {
+        let key = cred.expose_api_key().ok_or_else(|| {
+            LlmProviderError::configuration(format!(
+                "openai provider requires api_key credential, got {}",
+                cred.auth_mode().as_str()
+            ))
+        })?;
+        sensitive_header_value(Zeroizing::new(format!("Bearer {key}")))
+    }
+
     fn endpoint_url(&self) -> String {
         let base = self.profile.base_url().unwrap_or(OPENAI_DEFAULT_BASE_URL);
         format!("{base}/v1/responses")
+    }
+
+    fn apply_headers(
+        &self,
+        mut req: reqwest::RequestBuilder,
+        stream: bool,
+    ) -> Result<reqwest::RequestBuilder, LlmProviderError> {
+        let auth_val = Self::materialize_auth_header(&self.credential)?;
+        req = req
+            .header("authorization", auth_val)
+            .header("content-type", "application/json");
+        if stream {
+            req = req.header("accept", "text/event-stream");
+        }
+        Ok(req)
     }
 }
 
@@ -87,7 +103,7 @@ impl LlmProvider for OpenAiResponsesProvider {
     }
 
     fn auth_mode(&self) -> ProviderAuthMode {
-        self.auth_mode
+        self.credential.auth_mode()
     }
 
     fn capabilities(&self) -> BTreeSet<ProviderCapability> {
@@ -110,12 +126,7 @@ impl LlmProvider for OpenAiResponsesProvider {
         let (status, headers, raw_body) = self
             .egress
             .send_unary_with_retry(cancel, |client| {
-                client
-                    .post(&url)
-                    .header("authorization", self.auth_header.clone())
-                    .header("content-type", "application/json")
-                    .json(&body)
-                    .send()
+                Ok(self.apply_headers(client.post(&url), false)?.json(&body))
             })
             .await?;
 
@@ -148,13 +159,7 @@ impl LlmProvider for OpenAiResponsesProvider {
         let resp = self
             .egress
             .send_stream_with_retry(cancel, |client| {
-                client
-                    .post(&url)
-                    .header("authorization", self.auth_header.clone())
-                    .header("content-type", "application/json")
-                    .header("accept", "text/event-stream")
-                    .json(&body)
-                    .send()
+                Ok(self.apply_headers(client.post(&url), true)?.json(&body))
             })
             .await?;
 
@@ -176,7 +181,10 @@ impl LlmProvider for OpenAiResponsesProvider {
         let initial = vec![StreamingChunk::ModelId {
             model: request.model.clone(),
         }];
-        let mut translator = ResponsesStreamTranslator::default();
+        let mut translator = ResponsesStreamTranslator {
+            model: request.model,
+            ..Default::default()
+        };
         Ok(self
             .egress
             .spawn_sse_stream(resp, initial, cancel.clone(), move |ev| {
@@ -217,6 +225,7 @@ fn build_responses_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
         let flush_parts = |parts: &mut Vec<Value>, items: &mut Vec<Value>| {
             if !parts.is_empty() {
                 items.push(json!({
+                    "type": "message",
                     "role": role_str,
                     "content": std::mem::take(parts),
                 }));
@@ -262,9 +271,14 @@ fn build_responses_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
                     text, encrypted, ..
                 } => {
                     flush_parts(&mut pending_parts, &mut input_items);
+                    if text.is_empty() && encrypted.is_none() {
+                        continue;
+                    }
                     let mut item = Map::new();
                     item.insert("type".into(), json!("reasoning"));
-                    if !text.is_empty() {
+                    if text.is_empty() {
+                        item.insert("summary".into(), json!([]));
+                    } else {
                         item.insert(
                             "summary".into(),
                             json!([{ "type": "summary_text", "text": text }]),
@@ -371,6 +385,8 @@ fn parse_responses_body(
     let mut content = Vec::new();
     let mut saw_refusal = false;
     let mut saw_tool_call = false;
+    let response_status = val.get("status").and_then(Value::as_str);
+    let is_incomplete = response_status == Some("incomplete");
 
     if let Some(outputs) = val.get("output").and_then(Value::as_array) {
         for item in outputs {
@@ -425,7 +441,9 @@ fn parse_responses_body(
                     }
                 }
                 "function_call" => {
-                    saw_tool_call = true;
+                    if item.get("status").and_then(Value::as_str) == Some("incomplete") {
+                        continue;
+                    }
                     let id = item
                         .get("call_id")
                         .or_else(|| item.get("id"))
@@ -443,11 +461,13 @@ fn parse_responses_body(
                     } else {
                         match serde_json::from_str::<Value>(args_str) {
                             Ok(Value::Object(m)) => m,
+                            Ok(_) if is_incomplete => continue,
                             Ok(_) => {
                                 return Err(LlmProviderError::parse(
                                     "OpenAI function_call arguments must be a JSON object",
                                 ));
                             }
+                            Err(_) if is_incomplete => continue,
                             Err(e) => {
                                 return Err(LlmProviderError::parse(format!(
                                     "invalid OpenAI function_call arguments JSON: {e}"
@@ -455,6 +475,7 @@ fn parse_responses_body(
                             }
                         }
                     };
+                    saw_tool_call = true;
                     content.push(ContentBlock::ToolUse {
                         id,
                         name,
@@ -479,14 +500,20 @@ fn parse_responses_body(
         FinishReason::Filtered {
             reason: SafetyCategory::Safety,
         }
-    } else if saw_tool_call {
-        FinishReason::ToolUse
-    } else if val.get("status").and_then(Value::as_str) == Some("incomplete") {
+    } else if is_incomplete {
         map_incomplete_reason(
             val.get("incomplete_details")
                 .and_then(|d| d.get("reason"))
                 .and_then(Value::as_str),
         )
+    } else if response_status == Some("failed") {
+        FinishReason::Filtered {
+            reason: SafetyCategory::Other {
+                reason: "response.failed".into(),
+            },
+        }
+    } else if saw_tool_call {
+        FinishReason::ToolUse
     } else {
         FinishReason::EndTurn
     };
@@ -509,21 +536,21 @@ fn parse_responses_body(
 
 fn map_incomplete_reason(reason: Option<&str>) -> FinishReason {
     match reason {
-        Some("max_output_tokens") => FinishReason::MaxTokens,
+        None | Some("") | Some("max_output_tokens") => FinishReason::MaxTokens,
         Some("content_filter") => FinishReason::Filtered {
             reason: SafetyCategory::Safety,
         },
-        Some(other) if !other.is_empty() => FinishReason::Filtered {
+        Some(other) => FinishReason::Filtered {
             reason: SafetyCategory::Other {
                 reason: other.to_string(),
             },
         },
-        _ => FinishReason::EndTurn,
     }
 }
 
 #[derive(Default)]
 struct ResponsesStreamTranslator {
+    model: String,
     open_items: BTreeMap<u64, String>,
     saw_refusal: bool,
     saw_tool_call: bool,
@@ -531,14 +558,19 @@ struct ResponsesStreamTranslator {
 
 impl ResponsesStreamTranslator {
     fn translate(&mut self, ev: SseEvent) -> Result<Vec<StreamingChunk>, LlmProviderError> {
-        let Some(event_name) = ev.event.as_deref() else {
-            return Ok(Vec::new());
-        };
-        if ev.data.trim().is_empty() {
+        let data = ev.data.trim();
+        if data.is_empty() {
             return Ok(Vec::new());
         }
-        let val: Value = serde_json::from_str(&ev.data)
+        let val: Value = serde_json::from_str(data)
             .map_err(|e| LlmProviderError::parse(format!("invalid Responses SSE JSON: {e}")))?;
+        let Some(event_name) = ev
+            .event
+            .as_deref()
+            .or_else(|| val.get("type").and_then(Value::as_str))
+        else {
+            return Ok(Vec::new());
+        };
 
         let mut chunks = Vec::new();
         match event_name {
@@ -560,7 +592,6 @@ impl ResponsesStreamTranslator {
                     let ty = item.get("type").and_then(Value::as_str).unwrap_or("");
                     self.open_items.insert(idx, ty.to_string());
                     if ty == "function_call" {
-                        self.saw_tool_call = true;
                         let id = item
                             .get("call_id")
                             .or_else(|| item.get("id"))
@@ -581,7 +612,14 @@ impl ResponsesStreamTranslator {
                 let idx = val.get("output_index").and_then(Value::as_u64).unwrap_or(0);
                 if let Some(ty) = self.open_items.remove(&idx) {
                     if ty == "function_call" {
-                        chunks.push(StreamingChunk::ToolUseStop);
+                        let item_status = val
+                            .get("item")
+                            .and_then(|i| i.get("status"))
+                            .and_then(Value::as_str);
+                        if item_status != Some("incomplete") {
+                            self.saw_tool_call = true;
+                            chunks.push(StreamingChunk::ToolUseStop);
+                        }
                     } else if ty == "reasoning"
                         && let Some(enc) = val
                             .get("item")
@@ -646,20 +684,20 @@ impl ResponsesStreamTranslator {
                     FinishReason::Filtered {
                         reason: SafetyCategory::Safety,
                     }
-                } else if self.saw_tool_call && status == "completed" {
-                    FinishReason::ToolUse
                 } else if status == "incomplete" || event_name == "response.incomplete" {
                     map_incomplete_reason(
                         resp.get("incomplete_details")
                             .and_then(|d| d.get("reason"))
                             .and_then(Value::as_str),
                     )
-                } else if event_name == "response.failed" {
+                } else if status == "failed" || event_name == "response.failed" {
                     FinishReason::Filtered {
                         reason: SafetyCategory::Other {
                             reason: "response.failed".into(),
                         },
                     }
+                } else if self.saw_tool_call {
+                    FinishReason::ToolUse
                 } else {
                     FinishReason::EndTurn
                 };
@@ -667,6 +705,63 @@ impl ResponsesStreamTranslator {
                 chunks.push(StreamingChunk::MessageDelta {
                     finish_reason: Some(finish_reason),
                     usage,
+                });
+            }
+            "error" => {
+                let err_obj = val
+                    .get("error")
+                    .and_then(Value::as_object)
+                    .or_else(|| val.as_object());
+                let code = err_obj.and_then(|o| o.get("code")).and_then(Value::as_str);
+                let ty = err_obj
+                    .and_then(|o| o.get("type"))
+                    .and_then(Value::as_str)
+                    .filter(|t| *t != "error");
+                let msg = err_obj
+                    .and_then(|o| o.get("message"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("upstream stream error");
+                let lower = msg.to_ascii_lowercase();
+                if code == Some("context_length_exceeded")
+                    || ty == Some("exceed_context_size_error")
+                    || (code.is_none()
+                        && ty.is_none()
+                        && (lower.contains("exceeds the available context size")
+                            || lower.contains("maximum context length")
+                            || lower.contains("context window")
+                            || lower.contains("n_ctx")))
+                {
+                    return Err(LlmProviderError::ContextExceeded {
+                        model: self.model.clone(),
+                        limit_tokens: None,
+                        requested_tokens: None,
+                    });
+                }
+                if code == Some("rate_limit_exceeded") || ty == Some("rate_limit_error") {
+                    return Err(LlmProviderError::RateLimited {
+                        retry_after_seconds: None,
+                    });
+                }
+                if matches!(ty, Some("server_error" | "api_error" | "overloaded_error"))
+                    || matches!(code, Some("server_error" | "overloaded"))
+                {
+                    let status = if ty == Some("overloaded_error") || code == Some("overloaded") {
+                        529
+                    } else {
+                        500
+                    };
+                    return Err(LlmProviderError::Transient {
+                        status,
+                        detail: format!("{status}: {msg}"),
+                    });
+                }
+                let formatted = match code {
+                    Some(c) if !c.is_empty() => format!("{c}: {msg}"),
+                    _ => msg.to_string(),
+                };
+                return Err(LlmProviderError::Status {
+                    status: 400,
+                    message: formatted,
                 });
             }
             _ => {}
