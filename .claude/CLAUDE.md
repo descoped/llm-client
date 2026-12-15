@@ -94,7 +94,7 @@ disagrees with a TCK case, fix the language, not the fixture, unless `spec/v0.1.
   a push, or a `workflow_dispatch` there. The job names the target on its command line
   (`-DaltSnapshotDeploymentRepository`), and `java/pom.xml` has no `<distributionManagement>` at all: that is what
   makes a release version fail to deploy there. Never add one. No AWS account ID or CodeArtifact endpoint in any
-  public file (POM, workflow, deployed POM, CI log). Ask the owner before making product or packaging decisions.
+  public file (POM, workflow, deployed POM, CI log). Product and packaging decisions are made from the spec and these invariants and recorded in `CHANGELOG.md`; only the publishing itself waits for the owner.
 
 ## Working in this repository
 
