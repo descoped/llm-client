@@ -56,12 +56,14 @@ pub fn parse_retry_after(
     now: SystemTime,
     max_retry_after: Duration,
 ) -> Option<Duration> {
-    let trimmed = header_value.trim();
+    // Only ASCII space and tab are trimmed (RFC 9110 OWS), never Unicode whitespace.
+    let trimmed = header_value.trim_matches(|c| c == ' ' || c == '\t');
     if trimmed.is_empty() {
         return None;
     }
     if trimmed.bytes().all(|b| b.is_ascii_digit()) {
-        let secs: u64 = trimmed.parse().ok()?;
+        // All digits, so the only parse failure is overflow: a huge delta-seconds is capped like any other.
+        let secs: u64 = trimmed.parse().unwrap_or(u64::MAX);
         return Some(Duration::from_secs(secs).min(max_retry_after));
     }
     if let Ok(target) = httpdate::parse_http_date(trimmed) {
@@ -164,6 +166,7 @@ pub struct HttpEgress {
 
 impl HttpEgress {
     pub fn new(options: ClientOptions) -> Result<Self, LlmProviderError> {
+        options.validate()?;
         let client = Client::builder()
             .connect_timeout(options.connect_timeout)
             .redirect(reqwest::redirect::Policy::none())
@@ -240,10 +243,30 @@ impl HttpEgress {
     where
         F: FnMut(&Client) -> Result<reqwest::RequestBuilder, LlmProviderError>,
     {
-        self.retry_429(cancel, None, UpstreamTimeoutPhase::AwaitingResponse, || {
-            build_req(&self.client)
-        })
-        .await
+        // Stream idle is measured on raw wire bytes, so the body must not be content-encoded.
+        let resp = self
+            .retry_429(cancel, None, UpstreamTimeoutPhase::AwaitingResponse, || {
+                build_req(&self.client)
+                    .map(|req| req.header(reqwest::header::ACCEPT_ENCODING, "identity"))
+            })
+            .await?;
+        // A server that ignores `identity` would feed compressed bytes to the SSE parser: refuse.
+        if resp.status().is_success() {
+            let encoded = resp
+                .headers()
+                .get_all(reqwest::header::CONTENT_ENCODING)
+                .iter()
+                .filter_map(|v| v.to_str().ok())
+                .flat_map(|v| v.split(','))
+                .map(str::trim)
+                .any(|v| !v.is_empty() && !v.eq_ignore_ascii_case("identity"));
+            if encoded {
+                return Err(LlmProviderError::parse(
+                    "streaming response is content-encoded although identity was requested",
+                ));
+            }
+        }
+        Ok(resp)
     }
 
     async fn retry_429<F>(

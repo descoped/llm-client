@@ -6,7 +6,7 @@ Direct, zero-framework Java 25 client library implementing the [`descoped/llm-cl
 
 - **Java:** JDK 25+
 - **JPMS module:** `io.descoped.llm.client`
-- **Coordinates:** `io.descoped.llm:llm-client:0.1.0-SNAPSHOT` (SNAPSHOTs are published from `main` CI to `https://maven.descoped.io/`, or build locally with `./java/mvnw -f java/pom.xml install`)
+- **Coordinates:** `io.descoped.llm:llm-client:0.1.0-SNAPSHOT` (SNAPSHOTs are published from `main` CI to `https://maven.descoped.io/`, or build locally with `./java/mvnw -f java/pom.xml install`, which runs the tests and therefore needs a Rust toolchain and Python 3)
 
 ```xml
 <repositories>
@@ -40,7 +40,7 @@ Opting into `SecretStorage.SAFE_BUFFERS` without `io.descoped.safe:safe-buffers`
 
 ## Quickstart
 
-All snippets below are compile-checked in [ReadmeQuickstartTest.java](src/test/java/io/descoped/llm/client/ReadmeQuickstartTest.java).
+The snippets below are shortened from the scenarios that [ReadmeQuickstartTest.java](src/test/java/io/descoped/llm/client/ReadmeQuickstartTest.java) compiles and runs. API keys passed as a Java `String` are your copy and the library cannot wipe them; the `char[]` overloads let you clear the key yourself after creating the provider.
 
 ### 1. Unary Completion (Direct Vendor Factories)
 
@@ -168,7 +168,8 @@ System.out.println(extracted);
 
 ### 5. Live Model Discovery (`listModels`)
 
-Every concrete provider queries the vendor's model listing endpoint over `HttpEgress` (with pagination capped at `LlmProvider.MAX_MODEL_LIST_PAGES = 20`, `429`-only retries, and no redirects) and populates each `ModelInfo.capabilities()` via `capabilitiesFor(id)`:
+Every concrete provider queries the vendor's model listing endpoint over `HttpEgress` (with pagination capped at `LlmProvider.MAX_MODEL_LIST_PAGES = 20`, `429`-only retries, and no redirects) and populates each `ModelInfo.capabilities()` via `capabilitiesFor(id)`. Gemini on Vertex (`gcp_adc`) and `ReplayProvider` do not list models: they fail closed with a `configuration` error instead of returning an empty list.
+
 
 ```java
 import io.descoped.llm.client.*;
@@ -272,11 +273,13 @@ try (provider) {
 
 ## Build & Verify
 
-Run compilation (with `-Xlint:all -Werror`), Javadoc validation (`-Xdoclint:all`), unit/security/quickstart tests, the loopback smoke self-test, both default heap (`--illegal-native-access=deny`) and opt-in `-Psafe-buffers` profiles, and the full 135-case TCK conformance suite:
+Run compilation (with `-Xlint:all -Werror`), Javadoc validation (`-Xdoclint:all`), unit/security/quickstart tests, the loopback smoke self-test, both default heap (`--illegal-native-access=deny`) and opt-in `-Psafe-buffers` profiles, and the full TCK conformance suite:
 
 ```bash
 just tck-java
 # or manually:
+# The tests build tck/server with cargo and run tck/verify_parity.py with python3,
+# so a Rust toolchain and Python 3 must be installed.
 ./java/mvnw -B -f java/pom.xml test javadoc:javadoc
 ./java/mvnw -B -f java/pom.xml -Psafe-buffers test
 python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --reports tck-report-java.json

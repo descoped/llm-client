@@ -25,7 +25,6 @@ from descoped_llm_client.sse import SseEvent, SseParseError, SseParser
 from descoped_llm_client.types import StreamingChunk
 
 MAX_ERROR_BODY_BYTES: int = 1_048_576
-_MAX_U64: int = (1 << 64) - 1
 
 _SAFE_EXACT_HEADERS: frozenset[str] = frozenset(
     {
@@ -124,16 +123,17 @@ def parse_retry_after(
 
     Caps the result at `max_retry_after`. Past HTTP-dates return `0.0`.
     """
-    trimmed = header_value.strip()
+    # Only ASCII space and tab are trimmed (RFC 9110 OWS), never Unicode whitespace.
+    trimmed = header_value.strip(" \t")
     if not trimmed or not trimmed.isascii():
         return None
     if all("0" <= ch <= "9" for ch in trimmed):
-        if len(trimmed) > 20:
-            return None
-        secs = int(trimmed)
-        if secs > _MAX_U64:
-            return None
-        return min(float(secs), max_retry_after)
+        # A huge delta-seconds is capped like any other. More than 20 significant digits exceeds
+        # u64, so it exceeds any cap, and int() refuses very long strings, so it is not converted.
+        significant = trimmed.lstrip("0")
+        if len(significant) > 20:
+            return max_retry_after
+        return float(min(int(significant or "0"), max_retry_after))
     try:
         dt = email.utils.parsedate_to_datetime(trimmed)
     except (TypeError, ValueError, IndexError, OverflowError):
@@ -234,6 +234,18 @@ class ChunkStream(AsyncIterator[StreamingChunk]):
         await self.aclose()
 
 
+def _transport_error_text(exc: httpx.HTTPError) -> str:
+    """Message for a transport failure.
+
+    h11 puts a rejected header value (which can be the API key) into its exception text, and httpx
+    re-raises it as `LocalProtocolError`, so that class gets a fixed message. Other transport
+    messages carry no request data.
+    """
+    if isinstance(exc, httpx.LocalProtocolError):
+        return "invalid HTTP request (local protocol error)"
+    return str(exc)
+
+
 class HttpEgress:
     """Shared async HTTP transport with configured timeouts, 429 retry, and SSE streaming."""
 
@@ -290,7 +302,7 @@ class HttpEgress:
         except (TimeoutError, httpx.TimeoutException) as exc:
             raise LlmProviderError.upstream_timeout(UpstreamTimeoutPhase.REQUEST_DEADLINE) from exc
         except httpx.HTTPError as exc:
-            raise LlmProviderError.http(str(exc)) from exc
+            raise LlmProviderError.http(_transport_error_text(exc)) from exc
 
     async def send_stream_with_retry(
         self,
@@ -298,13 +310,31 @@ class HttpEgress:
         build_request: Callable[[httpx.AsyncClient], httpx.Request],
     ) -> httpx.Response:
         """Execute a streaming request with 429 retry, awaiting_response timeout, and cancel."""
-        return await self._retry_429(
+
+        def identity_encoded(client: httpx.AsyncClient) -> httpx.Request:
+            # Stream idle is measured on raw wire bytes, so the body must not be content-encoded.
+            req = build_request(client)
+            req.headers["accept-encoding"] = "identity"  # replaces httpx's gzip/deflate default
+            return req
+
+        resp = await self._retry_429(
             cancel=cancel,
             overall_deadline=None,
             timeout_phase=UpstreamTimeoutPhase.AWAITING_RESPONSE,
             client=self._client,
-            build_request=build_request,
+            build_request=identity_encoded,
         )
+        # A server that ignores `identity` would feed compressed bytes to the SSE parser: refuse.
+        if resp.is_success and any(
+            token.strip() and token.strip().lower() != "identity"
+            for value in resp.headers.get_list("content-encoding")
+            for token in value.split(",")
+        ):
+            await resp.aclose()
+            raise LlmProviderError.parse(
+                "streaming response is content-encoded although identity was requested"
+            )
+        return resp
 
     async def _retry_429(
         self,
@@ -381,7 +411,7 @@ class HttpEgress:
         except (TimeoutError, httpx.TimeoutException) as exc:
             raise LlmProviderError.upstream_timeout(timeout_phase) from exc
         except httpx.HTTPError as exc:
-            raise LlmProviderError.http(str(exc)) from exc
+            raise LlmProviderError.http(_transport_error_text(exc)) from exc
 
     async def read_error_body(
         self,
@@ -412,7 +442,7 @@ class HttpEgress:
         except (TimeoutError, httpx.TimeoutException) as exc:
             raise LlmProviderError.upstream_timeout(UpstreamTimeoutPhase.AWAITING_RESPONSE) from exc
         except httpx.HTTPError as exc:
-            raise LlmProviderError.http(str(exc)) from exc
+            raise LlmProviderError.http(_transport_error_text(exc)) from exc
 
     def iter_sse_stream(
         self,
@@ -442,7 +472,7 @@ class HttpEgress:
                     raise LlmProviderError.cancelled()
                 yield chunk
 
-            byte_iter = resp.aiter_bytes().__aiter__()
+            byte_iter = resp.aiter_raw().__aiter__()
             while True:
                 raw_bytes = await cancel_or(cancel, self._next_chunk_with_idle(byte_iter, idle))
                 if raw_bytes is None:
@@ -482,4 +512,4 @@ class HttpEgress:
         except (TimeoutError, httpx.TimeoutException) as exc:
             raise LlmProviderError.upstream_timeout(UpstreamTimeoutPhase.STREAM_IDLE) from exc
         except httpx.HTTPError as exc:
-            raise LlmProviderError.http(str(exc)) from exc
+            raise LlmProviderError.http(_transport_error_text(exc)) from exc

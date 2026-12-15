@@ -20,6 +20,7 @@ public final class SseParser {
 
     private final ByteArrayOutputStream lineBuf = new ByteArrayOutputStream(256);
     private byte lastByte = 0;
+    private boolean started;
     private String event;
     private final List<String> dataLines = new ArrayList<>();
 
@@ -117,7 +118,15 @@ public final class SseParser {
         return events;
     }
 
-    private SseEvent processLine(String line) {
+    private SseEvent processLine(String rawLine) {
+        String line = rawLine;
+        // A byte order mark is discarded at the very start of the stream, nowhere else (WHATWG).
+        if (!started) {
+            started = true;
+            if (line.startsWith("\uFEFF")) {
+                line = line.substring(1);
+            }
+        }
         if (line.isEmpty()) {
             return flushEvent();
         }

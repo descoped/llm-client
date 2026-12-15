@@ -229,7 +229,7 @@ class GeminiProvider(LlmProvider):
 
         try:
             val = json.loads(raw_body)
-        except json.JSONDecodeError as exc:
+        except (ValueError, RecursionError) as exc:
             raise LlmProviderError.parse(f"invalid Gemini JSON: {exc}") from exc
         if not isinstance(val, dict):
             raise LlmProviderError.parse("invalid Gemini JSON: root must be object")
@@ -299,7 +299,7 @@ class GeminiProvider(LlmProvider):
 
             try:
                 val = json.loads(raw_body)
-            except json.JSONDecodeError as exc:
+            except (ValueError, RecursionError) as exc:
                 raise LlmProviderError.parse(f"invalid Gemini models JSON: {exc}") from exc
             if not isinstance(val, dict):
                 raise LlmProviderError.parse("Gemini models response missing 'models' array")
@@ -638,7 +638,7 @@ def _translate_gemini_sse(ev: SseEvent) -> list[StreamingChunk]:
         return []
     try:
         val = json.loads(data)
-    except json.JSONDecodeError as exc:
+    except (ValueError, RecursionError) as exc:
         raise LlmProviderError.parse(f"invalid Gemini SSE JSON: {exc}") from exc
     if not isinstance(val, dict):
         return []
@@ -718,7 +718,7 @@ def _classify_gemini_error(
     raw = raw_body.decode("utf-8", errors="replace")
     try:
         val = json.loads(raw)
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         val = None
     if isinstance(val, dict) and isinstance(val.get("error"), dict):
         err = val["error"]
