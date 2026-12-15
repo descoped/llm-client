@@ -114,6 +114,7 @@ from descoped_llm_client import (
     openai_compatible,
     openrouter,
     parse_retry_after,
+    reconcile_catalog,
     refuse_ambiguous_routes,
     request_digest,
     resolve_model_route,
@@ -283,6 +284,20 @@ def _run_credential_vectors(root: pathlib.Path, passed: list[str], failed: list[
                     passed.append(cid)
                 else:
                     failed.append(cid)
+
+
+def _run_reconcile_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -> None:
+    doc = _load_json(root / "tck" / "vectors" / "catalog-reconciliation.json")
+    catalog = [ModelSpec.from_dict(item) for item in doc["catalog"]]
+    for case in doc["cases"]:
+        got = reconcile_catalog(
+            ProviderKind(case["kind"]), catalog, [ModelInfo(id=i) for i in case["listed"]]
+        )
+        exp = case["expected"]
+        if got.uncataloged == tuple(exp["uncataloged"]) and got.unlisted == tuple(exp["unlisted"]):
+            passed.append(case["id"])
+        else:
+            failed.append(case["id"])
 
 
 def _run_routing_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -> None:
@@ -778,6 +793,7 @@ async def test_tck_conformance_100_percent() -> None:
         _run_profile_vectors(root, passed, failed)
         _run_credential_vectors(root, passed, failed)
         _run_routing_vectors(root, passed, failed)
+        _run_reconcile_vectors(root, passed, failed)
         _run_sse_vectors(root, passed, failed)
         _run_aggregator_vectors(root, passed, failed)
         _run_schema_vectors(root, passed, failed)

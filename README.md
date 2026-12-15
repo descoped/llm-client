@@ -68,6 +68,12 @@ by one normative specification ([spec/v0.1.md](spec/v0.1.md)) and one shared exe
 - **`anthropic`** — Anthropic Messages API (`/v1/messages`, `x-api-key` or `oauth_bearer`)
 - **`openrouter`** — OpenRouter Chat Completions dialect (`/api/v1/chat/completions`, `ProviderPreferences`, `upstream_route`)
 
+## Keeping the catalog in step with the platform
+
+`reconcile_catalog(kind, catalog, listed)` is a pure function: given the models a platform lists (`list_models()`) and your
+catalog, it returns `uncataloged` (listed, but not in your catalog: add them) and `unlisted` (in your catalog, but not
+available to this credential). It makes no network call and changes nothing.
+
 ## Local verification
 
 ```sh

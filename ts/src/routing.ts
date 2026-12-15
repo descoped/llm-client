@@ -1,7 +1,7 @@
 import { ModelRoutingError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
-import { catalogProviderForKind, type ProviderProfile } from "./profile.js";
-import type { ModelSpec } from "./types.js";
+import { catalogProviderForKind, type ProviderKind, type ProviderProfile } from "./profile.js";
+import type { ModelInfo, ModelSpec } from "./types.js";
 
 export interface ResolvedModelRoute {
   readonly profile_id: string;
@@ -124,4 +124,33 @@ export function refuseAmbiguousRoutes(
       throw err;
     }
   }
+}
+
+/** What a platform lists compared with what the caller's catalog declares for it. */
+export interface CatalogReconciliation {
+  /** Listed ids that no cataloged model has: candidates to add. */
+  readonly uncataloged: readonly string[];
+  /** Cataloged ids the platform did not list: not available to this credential. */
+  readonly unlisted: readonly string[];
+}
+
+/**
+ * Compares the models a platform lists with the caller's catalog for `kind`.
+ *
+ * Pure: only `ModelSpec`s of `kind`'s catalog key count, ids match exactly (aliases never do),
+ * and both lists come back sorted and deduplicated.
+ */
+export function reconcileCatalog(
+  kind: ProviderKind,
+  catalog: readonly ModelSpec[],
+  listed: readonly ModelInfo[],
+): CatalogReconciliation {
+  const key = catalogProviderForKind(kind);
+  const cataloged = new Set(catalog.filter((spec) => spec.provider === key).map((spec) => spec.id));
+  const listedIds = new Set(listed.map((m) => m.id));
+  const sorted = (ids: Iterable<string>): string[] => [...ids].sort();
+  return {
+    uncataloged: sorted([...listedIds].filter((id) => !cataloged.has(id))),
+    unlisted: sorted([...cataloged].filter((id) => !listedIds.has(id))),
+  };
 }

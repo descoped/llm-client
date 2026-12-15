@@ -15,6 +15,7 @@ import io.descoped.llm.client.error.ProfileException;
 import io.descoped.llm.client.error.SseParseException;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
+import io.descoped.llm.client.routing.CatalogReconciliation;
 import io.descoped.llm.client.routing.ModelRouter;
 import io.descoped.llm.client.routing.ResolvedModelRoute;
 import io.descoped.llm.client.schema.DialectViolation;
@@ -93,6 +94,7 @@ final class TckConformanceTest {
             runProfileVectors(root, passed, failed);
             runCredentialVectors(root, passed, failed);
             runRoutingVectors(root, passed, failed);
+            runReconcileVectors(root, passed, failed);
             runSseVectors(root, passed, failed);
             runAggregatorVectors(root, passed, failed);
             runSchemaVectors(root, passed, failed);
@@ -254,6 +256,41 @@ final class TckConformanceTest {
             }
             (ok ? passed : failed).add(id);
         }
+    }
+
+    private static void runReconcileVectors(Path root, List<String> passed, List<String> failed)
+            throws IOException {
+        JsonValue.JsonObject doc =
+                loadJsonObject(root.resolve("tck/vectors/catalog-reconciliation.json"));
+        List<ModelSpec> catalog = new ArrayList<>();
+        for (JsonValue item : doc.getArray("catalog").orElseThrow().elements()) {
+            catalog.add(ModelSpec.fromJson(item));
+        }
+        for (JsonValue caseVal : doc.getArray("cases").orElseThrow().elements()) {
+            JsonValue.JsonObject c = caseVal.asObject().orElseThrow();
+            String id = c.getString("id").orElseThrow();
+            List<ModelInfo> listed =
+                    strings(c.getArray("listed").orElseThrow()).stream()
+                            .map(i -> new ModelInfo(i, null, null, null, Set.of()))
+                            .toList();
+            CatalogReconciliation got =
+                    ModelRouter.reconcileCatalog(
+                            ProviderKind.fromWireValue(c.getString("kind").orElseThrow()),
+                            catalog,
+                            listed);
+            JsonValue.JsonObject exp = c.getObject("expected").orElseThrow();
+            boolean ok =
+                    got.uncataloged().equals(strings(exp.getArray("uncataloged").orElseThrow()))
+                            && got.unlisted().equals(strings(exp.getArray("unlisted").orElseThrow()));
+            if (!ok) {
+                System.err.println("FAIL " + id);
+            }
+            (ok ? passed : failed).add(id);
+        }
+    }
+
+    private static List<String> strings(JsonValue.JsonArray array) {
+        return array.elements().stream().map(v -> v.asString().orElseThrow()).toList();
     }
 
     private static void runRoutingVectors(Path root, List<String> passed, List<String> failed)

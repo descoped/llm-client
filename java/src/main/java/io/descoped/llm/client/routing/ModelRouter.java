@@ -1,6 +1,8 @@
 package io.descoped.llm.client.routing;
 
+import io.descoped.llm.client.ModelInfo;
 import io.descoped.llm.client.ModelSpec;
+import io.descoped.llm.client.ProviderKind;
 import io.descoped.llm.client.ProviderProfile;
 import io.descoped.llm.client.error.ModelRouteError;
 import io.descoped.llm.client.error.ModelRouteException;
@@ -118,5 +120,38 @@ public final class ModelRouter {
                 }
             }
         }
+    }
+
+    /**
+     * Compares the models a platform lists with the caller's catalog for {@code kind}.
+     *
+     * <p>Pure: only {@link ModelSpec}s of the kind's catalog key count, ids match exactly (aliases
+     * never do), and both lists come back sorted and deduplicated.
+     *
+     * @param kind provider kind whose catalog key is reconciled
+     * @param catalog the caller's catalog model specifications
+     * @param listed models the platform lists, from {@code list_models()}
+     * @return the uncataloged and unlisted ids
+     */
+    public static CatalogReconciliation reconcileCatalog(
+            ProviderKind kind, List<ModelSpec> catalog, List<ModelInfo> listed) {
+        Objects.requireNonNull(kind, "kind");
+        Objects.requireNonNull(catalog, "catalog");
+        Objects.requireNonNull(listed, "listed");
+        TreeSet<String> cataloged = new TreeSet<>();
+        for (ModelSpec spec : catalog) {
+            if (spec.provider().equals(kind.catalogProvider())) {
+                cataloged.add(spec.id());
+            }
+        }
+        TreeSet<String> listedIds = new TreeSet<>();
+        for (ModelInfo model : listed) {
+            listedIds.add(model.id());
+        }
+        TreeSet<String> uncataloged = new TreeSet<>(listedIds);
+        uncataloged.removeAll(cataloged);
+        TreeSet<String> unlisted = new TreeSet<>(cataloged);
+        unlisted.removeAll(listedIds);
+        return new CatalogReconciliation(List.copyOf(uncataloged), List.copyOf(unlisted));
     }
 }

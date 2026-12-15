@@ -111,7 +111,9 @@ from descoped_llm_client.provider import (
     preflight_check,
 )
 from descoped_llm_client.routing import (
+    CatalogReconciliation,
     ResolvedModelRoute,
+    reconcile_catalog,
     refuse_ambiguous_routes,
     resolve_model_route,
 )
@@ -233,6 +235,7 @@ __all__ = [
     "CancelledErrorDetail",
     "CapabilityUnsupportedErrorDetail",
     "CassetteEntry",
+    "CatalogReconciliation",
     "ChunkStream",
     "ClientOptions",
     "CoercionError",
@@ -380,6 +383,7 @@ __all__ = [
     "openrouter",
     "parse_retry_after",
     "preflight_check",
+    "reconcile_catalog",
     "refuse_ambiguous_routes",
     "request_digest",
     "resolve_model_route",

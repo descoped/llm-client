@@ -238,6 +238,41 @@ func runCredentialVectors(t *testing.T, root string, passed, failed *[]string) {
 	}
 }
 
+func runReconcileVectors(t *testing.T, root string, passed, failed *[]string) {
+	doc := loadJSONFile(t, filepath.Join(root, "tck", "vectors", "catalog-reconciliation.json"))
+	catBytes, _ := marshalJSONNoEscape(doc["catalog"])
+	var catalog []ModelSpec
+	if err := json.Unmarshal(catBytes, &catalog); err != nil {
+		t.Fatalf("parse catalog: %v", err)
+	}
+	ids := func(raw any) []string {
+		out := []string{}
+		for _, v := range raw.([]any) {
+			out = append(out, v.(string))
+		}
+		return out
+	}
+	cases, _ := jsonSlice(doc, "cases")
+	for _, rawCase := range cases {
+		c := rawCase.(map[string]any)
+		id, _ := jsonString(c, "id")
+		kind, _ := jsonString(c, "kind")
+		var listed []ModelInfo
+		for _, listedID := range ids(c["listed"]) {
+			listed = append(listed, ModelInfo{ID: listedID})
+		}
+		got := ReconcileCatalog(ProviderKind(kind), catalog, listed)
+		exp := c["expected"].(map[string]any)
+		if slices.Equal(got.Uncataloged, ids(exp["uncataloged"])) &&
+			slices.Equal(got.Unlisted, ids(exp["unlisted"])) {
+			*passed = append(*passed, id)
+		} else {
+			t.Errorf("%s: got %+v", id, got)
+			*failed = append(*failed, id)
+		}
+	}
+}
+
 func runRoutingVectors(t *testing.T, root string, passed, failed *[]string) {
 	doc := loadJSONFile(t, filepath.Join(root, "tck", "vectors", "model-routing.json"))
 	catBytes, _ := marshalJSONNoEscape(doc["catalog"])
@@ -1119,6 +1154,7 @@ func TestTCKConformance100Percent(t *testing.T) {
 	runProfileVectors(t, root, &passed, &failed)
 	runCredentialVectors(t, root, &passed, &failed)
 	runRoutingVectors(t, root, &passed, &failed)
+	runReconcileVectors(t, root, &passed, &failed)
 	runSSEVectors(t, root, &passed, &failed)
 	runAggregatorVectors(t, root, &passed, &failed)
 	runSchemaVectors(t, root, &passed, &failed)
