@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import email.utils
 import logging
+import re
 import time
 from collections.abc import (
     AsyncGenerator,
@@ -38,6 +39,8 @@ _SAFE_EXACT_HEADERS: frozenset[str] = frozenset(
     }
 )
 _SAFE_PREFIX_HEADERS: tuple[str, ...] = ("x-ratelimit", "anthropic-ratelimit")
+# A value is reported verbatim only if every character is visible ASCII or HTAB (spec §6.3).
+_SAFE_VALUE = re.compile(r"[\x20-\x7e\t]*")
 
 _logger = logging.getLogger("descoped_llm_client.egress")
 
@@ -158,13 +161,16 @@ def capture_safe_headers(
     headers: httpx.Headers | Mapping[str, str],
 ) -> dict[str, str]:
     """Extract only the 6-item safe diagnostic header allowlist (spec/v0.1.md §6.3)."""
-    safe: dict[str, str] = {}
     items = headers.multi_items() if isinstance(headers, httpx.Headers) else headers.items()
+    grouped: dict[str, list[str]] = {}
     for name, value in items:
         lower = name.lower()
         if lower in _SAFE_EXACT_HEADERS or lower.startswith(_SAFE_PREFIX_HEADERS):
-            rendered = value if value.isascii() else "<non-ascii>"
-            safe[lower] = rendered
+            grouped.setdefault(lower, []).append(value)
+    safe: dict[str, str] = {}
+    for lower, values in grouped.items():
+        joined = ", ".join(values)
+        safe[lower] = joined if _SAFE_VALUE.fullmatch(joined) else "<non-ascii>"
     return safe
 
 

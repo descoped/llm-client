@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -107,10 +109,13 @@ func ParseRetryAfter(headerValue string, now time.Time, maxRetryAfter time.Durat
 }
 
 // CaptureSafeHeaders extracts only the 6-item safe diagnostic header allowlist (spec §6.3).
-// Non-ASCII values render as "<non-ascii>". All secret headers are omitted completely.
+// A header sent more than once is reported once, its values joined with ", " in the order
+// received. A value with any character outside 0x20..0x7E and HTAB renders as "<non-ascii>".
+// All secret headers are omitted completely.
 func CaptureSafeHeaders(headers http.Header) map[string]string {
 	safe := make(map[string]string)
-	for name, vals := range headers {
+	for _, name := range slices.Sorted(maps.Keys(headers)) {
+		vals := headers[name]
 		lower := strings.ToLower(name)
 		allowed := lower == "retry-after" ||
 			lower == "request-id" ||
@@ -121,12 +126,15 @@ func CaptureSafeHeaders(headers http.Header) map[string]string {
 		if !allowed || len(vals) == 0 {
 			continue
 		}
-		raw := vals[0]
-		if !isSafeASCIIHeaderValue(raw) {
-			safe[lower] = "<non-ascii>"
-		} else {
-			safe[lower] = raw
+		if prior, seen := safe[lower]; seen {
+			// Only reachable when a map carries the same name in two spellings.
+			vals = append([]string{prior}, vals...)
 		}
+		joined := strings.Join(vals, ", ")
+		if !isSafeASCIIHeaderValue(joined) {
+			joined = "<non-ascii>"
+		}
+		safe[lower] = joined
 	}
 	return safe
 }

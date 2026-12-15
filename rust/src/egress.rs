@@ -79,20 +79,24 @@ pub fn parse_retry_after(
 /// Extracts only the 6-item safe diagnostic header allowlist (`spec/v0.1.md` §6.3).
 pub fn capture_safe_headers(headers: &HeaderMap) -> BTreeMap<String, String> {
     let mut safe = BTreeMap::new();
-    for (name, val) in headers {
+    for name in headers.keys() {
         let lower = name.as_str().to_ascii_lowercase();
         let allowed = matches!(
             lower.as_str(),
             "retry-after" | "request-id" | "anthropic-request-id" | "x-request-id"
         ) || lower.starts_with("x-ratelimit")
             || lower.starts_with("anthropic-ratelimit");
-        if allowed {
-            let rendered = val
-                .to_str()
-                .map(ToOwned::to_owned)
-                .unwrap_or_else(|_| "<non-ascii>".to_string());
-            safe.insert(lower, rendered);
+        if !allowed {
+            continue;
         }
+        // `to_str` accepts visible ASCII and HTAB only: the spec's rule (§6.3).
+        let values: Result<Vec<&str>, _> = headers
+            .get_all(name)
+            .iter()
+            .map(HeaderValue::to_str)
+            .collect();
+        let rendered = values.map_or_else(|_| "<non-ascii>".to_string(), |v| v.join(", "));
+        safe.insert(lower, rendered);
     }
     safe
 }
@@ -248,7 +252,7 @@ impl HttpEgress {
                             phase: UpstreamTimeoutPhase::RequestDeadline,
                         })
                     } else {
-                        Err(LlmProviderError::http(e.to_string()))
+                        Err(LlmProviderError::http(e.without_url().to_string()))
                     }
                 }
                 Err(_) => Err(LlmProviderError::UpstreamTimeout {
@@ -334,7 +338,7 @@ impl HttpEgress {
                                 phase: timeout_phase,
                             })
                         } else {
-                            Err(LlmProviderError::http(e.to_string()))
+                            Err(LlmProviderError::http(e.without_url().to_string()))
                         }
                     }
                     Err(_) => Err(LlmProviderError::UpstreamTimeout {
@@ -413,7 +417,7 @@ impl HttpEgress {
                                 phase: UpstreamTimeoutPhase::AwaitingResponse,
                             }
                         } else {
-                            LlmProviderError::http(e.to_string())
+                            LlmProviderError::http(e.without_url().to_string())
                         }
                     })?;
                     let remaining = MAX_ERROR_BODY_BYTES.saturating_sub(buf.len());
@@ -458,7 +462,7 @@ impl HttpEgress {
                         phase: UpstreamTimeoutPhase::StreamIdle,
                     }
                 } else {
-                    LlmProviderError::http(e.to_string())
+                    LlmProviderError::http(e.without_url().to_string())
                 }
             })
         });

@@ -31,3 +31,25 @@ fn invalid_identifiers_are_not_echoed() {
     .expect_err("invalid id must be refused");
     assert!(!format!("{err} {err:?}").contains(CANARY));
 }
+
+/// A transport failure (here: nothing listens on the port) must not carry the request URL, which holds the
+/// caller's `base_url` and, on `list_models`, a page token.
+#[tokio::test]
+async fn transport_error_does_not_echo_the_request_url() {
+    use descoped_llm_client::{CancellationToken, LlmRequest, Message, openai_compatible};
+
+    let provider = openai_compatible("http://127.0.0.1:1", None).expect("loopback provider");
+    let err = provider
+        .dispatch(
+            LlmRequest::new("m", vec![Message::user("hi")], 16),
+            &CancellationToken::new(),
+        )
+        .await
+        .expect_err("nothing listens on port 1");
+    let text = format!("{err} {err:?}");
+    assert!(!text.contains("127.0.0.1"), "error leaked the URL: {text}");
+    assert!(
+        !text.contains("/v1/chat/completions"),
+        "error leaked the path: {text}"
+    );
+}

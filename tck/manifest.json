@@ -150,6 +150,20 @@
       ]
     },
     {
+      "name": "safe-headers",
+      "layer": "vectors",
+      "file": "vectors/safe-headers.json",
+      "cases": [
+        "vectors/safe-headers/allowlist-exact-and-prefix",
+        "vectors/safe-headers/omits-secrets-and-unlisted",
+        "vectors/safe-headers/duplicate-values-joined",
+        "vectors/safe-headers/htab-allowed",
+        "vectors/safe-headers/non-ascii-rendered",
+        "vectors/safe-headers/del-and-control-rendered",
+        "vectors/safe-headers/crlf-injection-rendered"
+      ]
+    },
+    {
       "name": "schema-dialect",
       "layer": "vectors",
       "file": "vectors/schema-dialect.json",

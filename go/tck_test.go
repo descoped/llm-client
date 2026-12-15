@@ -561,6 +561,30 @@ func runSchemaVectors(t *testing.T, root string, passed, failed *[]string) {
 	}
 }
 
+func runSafeHeaderVectors(t *testing.T, root string, passed, failed *[]string) {
+	doc := loadJSONFile(t, filepath.Join(root, "tck", "vectors", "safe-headers.json"))
+	cases, _ := jsonSlice(doc, "cases")
+	for _, rawCase := range cases {
+		c := rawCase.(map[string]any)
+		id, _ := jsonString(c, "id")
+		headers := http.Header{}
+		pairs, _ := jsonSlice(c, "headers")
+		for _, rawPair := range pairs {
+			pair := rawPair.([]any)
+			headers.Add(pair[0].(string), pair[1].(string))
+		}
+		expected := map[string]string{}
+		for name, value := range c["expected"].(map[string]any) {
+			expected[name] = value.(string)
+		}
+		if reflect.DeepEqual(CaptureSafeHeaders(headers), expected) {
+			*passed = append(*passed, id)
+		} else {
+			*failed = append(*failed, id)
+		}
+	}
+}
+
 func runRetryVectors(t *testing.T, root string, passed, failed *[]string) {
 	doc := loadJSONFile(t, filepath.Join(root, "tck", "vectors", "retry-policy.json"))
 	cases, _ := jsonSlice(doc, "cases")
@@ -1186,6 +1210,7 @@ func TestTCKConformance100Percent(t *testing.T) {
 	runAggregatorVectors(t, root, &passed, &failed)
 	runSchemaVectors(t, root, &passed, &failed)
 	runRetryVectors(t, root, &passed, &failed)
+	runSafeHeaderVectors(t, root, &passed, &failed)
 	runCassetteVectors(t, root, &passed, &failed)
 	runResponseHelperVectors(t, root, &passed, &failed)
 	runMessageHelperVectors(t, root, &passed, &failed)
@@ -1717,5 +1742,14 @@ func TestReviewRegressionsFailClosed(t *testing.T) {
 		MaxTokens: 32,
 	}, false, chatDialectGenericCompat, DefaultClientOptions()); err == nil {
 		t.Fatal("expected error for tool_use in user message")
+	}
+}
+
+// A raw map may carry one name in two spellings (http.Header.Add never does); they still combine, in a
+// deterministic order, as the spec's duplicate rule says.
+func TestCaptureSafeHeadersCombinesSpellings(t *testing.T) {
+	got := CaptureSafeHeaders(http.Header{"X-Request-Id": {"a"}, "x-request-id": {"b"}})
+	if want := map[string]string{"x-request-id": "a, b"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }
