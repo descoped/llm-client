@@ -11,6 +11,9 @@ import type { StreamingChunk } from "./types.js";
 
 export const MAX_ERROR_BODY_BYTES = 1_048_576;
 
+/** Largest unary response body that is buffered (spec §6.1); a larger one fails closed as `parse`. */
+export const MAX_RESPONSE_BODY_BYTES = 33_554_432;
+
 const CANCEL_SENTINEL = Symbol("cancel");
 const TIMEOUT_SENTINEL = Symbol("timeout");
 
@@ -278,6 +281,15 @@ export interface StreamResponseHandle {
   readonly controller: AbortController;
 }
 
+function isContentEncoded(res: http.IncomingMessage): boolean {
+  const rawEnc = res.headers["content-encoding"];
+  const encStr = Array.isArray(rawEnc) ? rawEnc.join(",") : (rawEnc ?? "");
+  return encStr
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .some((s) => s.length > 0 && s !== "identity");
+}
+
 function createDecompressionPipeline(res: http.IncomingMessage): {
   stream: Readable;
   decompressors: Transform[];
@@ -530,6 +542,17 @@ function sendNodeHttpRequest(
           res.resume();
           webBody = null;
         } else {
+          // A server that ignores `identity` would feed compressed bytes to the SSE parser: refuse.
+          if (isStream && status >= 200 && status < 300 && isContentEncoded(res)) {
+            res.on("error", () => {});
+            res.destroy();
+            reject(
+              LlmClientError.parse(
+                "streaming response is content-encoded although identity was requested",
+              ),
+            );
+            return;
+          }
           const { stream, decompressors } = createDecompressionPipeline(res);
           activeDecompressors = decompressors;
           webBody = Readable.toWeb(stream) as ReadableStream<Uint8Array>;
@@ -607,14 +630,18 @@ export class HttpEgress {
       throw LlmClientError.upstreamTimeout("request_deadline");
     }
 
+    const success = response.status >= 200 && response.status < 300;
     const body = await this.#readBodyBounded(
       response,
       controller,
       signal,
       remaining,
       "request_deadline",
-      Number.POSITIVE_INFINITY,
+      success ? MAX_RESPONSE_BODY_BYTES + 1 : MAX_ERROR_BODY_BYTES,
     );
+    if (success && body.length > MAX_RESPONSE_BODY_BYTES) {
+      throw LlmClientError.parse(`response body exceeds ${MAX_RESPONSE_BODY_BYTES} bytes`);
+    }
 
     return {
       status: response.status,

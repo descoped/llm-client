@@ -219,8 +219,19 @@ final class TckConformanceTest {
                                                             ? "https://example.com"
                                                             : null)
                                             .build());
-                    try (LlmProvider _ = LlmProviders.create(profile, cred)) {
-                        ok = false;
+                    try {
+                        ClientOptions.Builder options = ClientOptions.builder();
+                        c.getObject("client_options")
+                                .ifPresent(
+                                        co -> {
+                                            co.getString("openrouter_referer")
+                                                    .ifPresent(options::openrouterReferer);
+                                            co.getString("openrouter_title")
+                                                    .ifPresent(options::openrouterTitle);
+                                        });
+                        try (LlmProvider _ = LlmProviders.create(profile, cred, options.build())) {
+                            ok = false;
+                        }
                     } catch (LlmProviderException ex) {
                         ok = ex.error().kind().equals(exp.getString("error_kind").orElseThrow());
                     }

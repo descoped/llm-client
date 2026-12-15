@@ -18,7 +18,7 @@ pnpm add @descoped/llm-client
 
 ## Quickstart (Unary)
 
-Direct vendor factories (`openai`, `gemini`, `geminiVertex`, `anthropic`, `openrouter`, `openaiCompatible`, `azureOpenai`) validate credentials and profiles eagerly and return an `LlmProvider` that wipes its owned secret bytes on `close()` / `[Symbol.dispose]()`.
+Direct vendor factories (`openai`, `gemini`, `geminiVertex`, `anthropic`, `openrouter`, `openaiCompatible`, `azureOpenai`) validate credentials and profiles eagerly and return an `LlmProvider` that wipes its owned secret bytes on `close()` / `[Symbol.dispose]()`. A key you pass as a JavaScript `string` is your copy, and the library cannot wipe it. The `using` declarations below need TypeScript 5.2+ and a runtime with `Symbol.dispose` (Node 24 has it); call `close()` yourself otherwise.
 
 ```ts
 import {
@@ -281,7 +281,7 @@ console.log(route.canonical_model, models.map((m) => m.id));
 
 ## Live Smoke Test
 
-The test suite includes a deterministic loopback self-test (`tests/live-smoke.test.ts`) that exercises all four smoke checks (`unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`) across all six provider configurations against `tck/server` during every `pnpm test` run.
+The test suite includes a deterministic loopback self-test (`tests/live-smoke.test.ts`) that exercises all five smoke checks (`unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`, `list_models`) across all six provider configurations against `tck/server` during every `pnpm test` run.
 
 To run the same checks against live vendor endpoints, set `LLM_CLIENT_LIVE_SMOKE=1` together with credentials for one or more providers:
 
@@ -309,5 +309,7 @@ Set `SMOKE_REQUIRE_ANY=1` (or `true`) to fail instead of exiting cleanly when no
 pnpm --dir ts install --frozen-lockfile
 pnpm --dir ts run typecheck
 pnpm --dir ts run build
+# The tests build tck/server with cargo and run tck/verify_parity.py with python3,
+# so a Rust toolchain and Python 3 must be installed.
 pnpm --dir ts test
 ```

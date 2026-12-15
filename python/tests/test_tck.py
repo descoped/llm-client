@@ -241,7 +241,15 @@ def _run_credential_vectors(root: pathlib.Path, passed: list[str], failed: list[
                 )
             )
             try:
-                create_provider(profile, cred, ClientOptions())
+                co = case.get("client_options", {})
+                create_provider(
+                    profile,
+                    cred,
+                    ClientOptions(
+                        openrouter_referer=co.get("openrouter_referer"),
+                        openrouter_title=co.get("openrouter_title"),
+                    ),
+                )
                 failed.append(cid)
             except LlmProviderError as err:
                 if err.kind == exp["error_kind"]:
@@ -1237,9 +1245,9 @@ def test_review_regressions_fail_closed() -> None:
     assert encode_path_segment("..") == "%2E%2E"
     assert encode_path_segment("gpt-6.2/sol") == "gpt-6.2%2Fsol"
 
-    # 8. Huge Retry-After (>20 digits or >u64) returns None instead of crashing.
-    assert parse_retry_after("9" * 5000, 1_700_000_000.0, 60.0) is None
-    assert parse_retry_after("18446744073709551616", 1_700_000_000.0, 60.0) is None
+    # 8. A huge Retry-After (beyond u64, even thousands of digits) is capped instead of crashing.
+    assert parse_retry_after("9" * 5000, 1_700_000_000.0, 60.0) == 60.0
+    assert parse_retry_after("18446744073709551616", 1_700_000_000.0, 60.0) == 60.0
     assert parse_retry_after("18446744073709551615", 1_700_000_000.0, 60.0) == 60.0
 
     # 9. Non-ASCII secret refusal across all credential variants & read-only GCP attrs.

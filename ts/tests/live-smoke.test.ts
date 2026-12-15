@@ -287,6 +287,14 @@ export async function runSmokeTarget(
     expect(parsed["ok"], `${targetName} structured_output: ok === true`).toBe(true);
     expect(parsed["answer"], `${targetName} structured_output: answer === 42`).toBe(42);
   }
+
+  // 5. list_models
+  const models = await provider.listModels();
+  expect(models.length, `${targetName} list_models: at least one model`).toBeGreaterThan(0);
+  for (const info of models) {
+    expect(info.id.trim().length, `${targetName} list_models: non-empty id`).toBeGreaterThan(0);
+    expect(info.capabilities.size, `${targetName} list_models: ${info.id} has capabilities`).toBeGreaterThan(0);
+  }
 }
 
 interface SelftestScenario {

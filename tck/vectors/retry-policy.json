@@ -63,6 +63,24 @@
       "now_epoch_s": 1765738800,
       "max_retry_after_s": 60,
       "expected_delay_ms": null
+    },
+    {
+      "id": "vectors/retry/retry-after-huge-integer-capped",
+      "description": "An integer beyond 64 bits is still delta-seconds and is capped at max_retry_after_s",
+      "operation": "parse_retry_after",
+      "header": "99999999999999999999999999",
+      "now_epoch_s": 1765738800,
+      "max_retry_after_s": 60,
+      "expected_delay_ms": 60000
+    },
+    {
+      "id": "vectors/retry/retry-after-non-ascii-whitespace-invalid",
+      "description": "Only ASCII space and tab are trimmed: a leading no-break space (U+00A0) makes the value invalid (null, triggers backoff)",
+      "operation": "parse_retry_after",
+      "header": "\u00a07",
+      "now_epoch_s": 1765738800,
+      "max_retry_after_s": 60,
+      "expected_delay_ms": null
     }
   ]
 }

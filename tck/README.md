@@ -24,7 +24,7 @@
    - `GET /__tck/health` → `200 {"ok":true,"scenarios":N}`
    - `POST /__tck/session` with `{"scenario_id":"..."}` → `200 {"session_id":"...","base_url":"http://127.0.0.1:<port>/s/<session_id>"}`
    - The client under test configures `ProviderProfile.base_url` to `<base_url>` (plus optional `profile.base_url_suffix`) and executes a real HTTP unary, streaming, or `list_models` call (including `wire/list-models.json` pagination, cycle/cap, Vertex refusal, `429` retry, and `302` refusal scenarios).
-   - `tck/server` verifies exact outbound HTTP method, path, query parameters, `required_headers`, `forbidden_headers`, `body_contains`, and `body_absent_keys`, and replays scripted status codes, `delay_headers_ms`, JSON/text bodies, and chunked `stream_chunks` with exact per-chunk `delay_ms`.
+   - `tck/server` verifies the outbound HTTP method, path, query parameters, `required_headers`, `forbidden_headers`, `body_contains` (a JSON subset match), and `body_absent_keys`, and replays scripted status codes, `delay_headers_ms`, JSON/text bodies, and chunked `stream_chunks` with exact per-chunk `delay_ms`.
    - `POST /__tck/session/<session_id>/verify` → `200 {"ok":true,"exchanges_completed":N}` or `200 {"ok":false,"errors":[...]}`.
 
 3. **100% Parity Gate (`tck/verify_parity.py`):**
@@ -38,4 +38,4 @@
      "skipped": []
    }
    ```
-   `python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root .` validates all schemas, vectors, wire scenarios (including `exchanges: []` zero-network pre-flight scenarios), and manifest consistency. Passing `--require-jsonschema` validates `tck/manifest.json` and every `tck/wire/*.json` file with a Draft 2020-12 validator (`jsonschema`). Passing `--reports <files...>` additionally enforces **100% scenario ID coverage with zero failures or skips** across every reported language.
+   `python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root .` checks that every `spec/schemas/*.schema.json` declares Draft 2020-12 and an `$id`, that the manifest and its files are consistent (ids, counts, no orphans), that vector suites are well-formed, that wire scenarios have the required structure (including `exchanges: []` zero-network pre-flight scenarios), and the cassette digests. Installing `jsonschema` (or passing `--require-jsonschema`, as CI does) additionally validates `tck/manifest.json` and every `tck/wire/*.json` file against their Draft 2020-12 schemas; without it that step is skipped. Passing `--reports <files...>` additionally enforces **100% scenario ID coverage with zero failures or skips** across every reported language.

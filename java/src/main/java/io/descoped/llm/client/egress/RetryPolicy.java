@@ -71,7 +71,17 @@ public final class RetryPolicy {
         if (headerValue == null) {
             return Optional.empty();
         }
-        String trimmed = headerValue.trim();
+        // Only ASCII space and tab are trimmed (RFC 9110 OWS), never other whitespace.
+        int start = 0;
+        int end = headerValue.length();
+        while (start < end && (headerValue.charAt(start) == ' ' || headerValue.charAt(start) == '\t')) {
+            start++;
+        }
+        while (end > start
+                && (headerValue.charAt(end - 1) == ' ' || headerValue.charAt(end - 1) == '\t')) {
+            end--;
+        }
+        String trimmed = headerValue.substring(start, end);
         if (trimmed.isEmpty()) {
             return Optional.empty();
         }
@@ -80,10 +90,8 @@ public final class RetryPolicy {
             try {
                 secs = Long.parseLong(trimmed);
             } catch (NumberFormatException ex) {
-                return Optional.empty();
-            }
-            if (secs < 0) {
-                return Optional.empty();
+                // All digits, so the only failure is overflow: a huge delta-seconds is capped like any other.
+                return Optional.of(maxRetryAfter);
             }
             Duration d = Duration.ofSeconds(secs);
             return Optional.of(d.compareTo(maxRetryAfter) > 0 ? maxRetryAfter : d);

@@ -29,6 +29,9 @@ func NewOpenAIResponsesProvider(
 	cred *ProviderCredential,
 	options ClientOptions,
 ) (*OpenAIResponsesProvider, error) {
+	if err := options.validate(); err != nil {
+		return nil, err
+	}
 	if profile == nil || profile.Kind() != ProviderKindOpenAI {
 		return nil, NewConfigurationError("OpenAIResponsesProvider requires ProviderKindOpenAI")
 	}

@@ -287,6 +287,7 @@ function runCredentialVectors(passed: string[], failed: string[]): void {
     cases: Array<{
       id: string;
       provider_kind?: ProviderKind;
+      client_options?: { openrouter_referer?: string; openrouter_title?: string };
       credential: Record<string, unknown>;
       expected: {
         ok: boolean;
@@ -309,7 +310,14 @@ function runCredentialVectors(passed: string[], failed: string[]): void {
         ...(c.provider_kind === "openai_compatible" ? { base_url: "https://example.com" } : {}),
       });
       try {
-        using _p = createProvider(profile, cred);
+        using _p = createProvider(profile, cred, {
+          ...(c.client_options?.openrouter_referer !== undefined
+            ? { openrouterReferer: c.client_options.openrouter_referer }
+            : {}),
+          ...(c.client_options?.openrouter_title !== undefined
+            ? { openrouterTitle: c.client_options.openrouter_title }
+            : {}),
+        });
         ok = false;
       } catch (err) {
         ok = err instanceof LlmClientError && err.kind === c.expected.error_kind;

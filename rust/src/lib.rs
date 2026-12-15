@@ -41,8 +41,7 @@ pub use schema::{
 pub use sse::{MAX_SSE_LINE_BYTES, SseEvent, SseParseError, SseParser};
 pub use tokio_util::sync::CancellationToken;
 pub use types::{
-    ContentBlock, FinishReason, LlmRequest, LlmResponse, Message, MissingCapabilities, ModelInfo,
-    ModelRequirements, ModelSpec, ProviderCapability, ReasoningEffort, ResponseFormat, Role,
-    SafetyCategory, Sampling, StreamingChunk, TokenUsage, ToolChoice, ToolDefinition, ToolUseRef,
-    UpstreamRoute,
+    ContentBlock, FinishReason, LlmRequest, LlmResponse, Message, ModelInfo, ModelSpec,
+    ProviderCapability, ReasoningEffort, ResponseFormat, Role, SafetyCategory, Sampling,
+    StreamingChunk, TokenUsage, ToolChoice, ToolDefinition, ToolUseRef, UpstreamRoute,
 };
