@@ -892,8 +892,8 @@ mod tests {
                 .unwrap_or_else(|| panic!("missing smoke selftest scenario {id}"));
             assert_eq!(
                 sc.exchanges.len(),
-                5,
-                "smoke selftest scenario {id} must define 5 exchanges"
+                6,
+                "smoke selftest scenario {id} must define 6 exchanges (5 checks, tool_roundtrip uses 2)"
             );
         }
     }
