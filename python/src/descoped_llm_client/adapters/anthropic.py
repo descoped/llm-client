@@ -107,6 +107,7 @@ class AnthropicProvider(LlmProvider):
             raise LlmProviderError.configuration("anthropic provider requires a credential")
         cloned: ApiKeyCredential | OauthBearerCredential
         match credential:
+            # Separate arms so `ty` narrows the overloaded `_clone_credential` return type.
             case ApiKeyCredential():
                 cloned = _clone_credential(credential)
             case OauthBearerCredential():

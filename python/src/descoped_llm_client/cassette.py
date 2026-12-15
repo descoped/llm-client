@@ -227,6 +227,7 @@ class ReplayProvider(LlmProvider):
         self._kind = kind
         self._capabilities = cassette.capabilities
         self._queues: dict[str, deque[LlmResponse]] = {}
+        self._closed = False
         for entry in cassette.entries:
             self._queues.setdefault(entry.request_digest, deque()).append(entry.response)
 
@@ -253,6 +254,8 @@ class ReplayProvider(LlmProvider):
     ) -> LlmResponse:
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
+        if self._closed:
+            raise LlmProviderError.configuration("provider has been closed")
         req = coerce_request(request)
         digest = request_digest(req)
         q = self._queues.get(digest)
@@ -260,10 +263,27 @@ class ReplayProvider(LlmProvider):
             return q.popleft()
         raise LlmProviderError.internal(f"cassette miss for request digest {digest}")
 
+    async def dispatch_stream(
+        self,
+        request: LlmRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> AsyncIterator[StreamingChunk]:
+        del request
+        if cancel is not None and cancel.is_cancelled:
+            raise LlmProviderError.cancelled()
+        if self._closed:
+            raise LlmProviderError.configuration("provider has been closed")
+        raise LlmProviderError.capability_unsupported(ProviderCapability.STREAMING)
+
     async def list_models(
         self,
         cancel: CancellationToken | None = None,
     ) -> list[ModelInfo]:
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
+        if self._closed:
+            raise LlmProviderError.configuration("provider has been closed")
         return []
+
+    async def aclose(self) -> None:
+        self._closed = True

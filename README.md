@@ -26,10 +26,14 @@ by one normative specification ([spec/v0.1.md](spec/v0.1.md)) and one shared exe
   Unknown parameter keys, incompatible credentials, duplicate tool names, unadvertised capabilities (before any network
   call), ambiguous model routes, and non-loopback `http://` base URLs are refused.
 - **Secret safety.** Secrets never appear in string, debug, repr, JSON, logs, errors, or health output
-  (`<redacted:kind>`). Rust wipes secrets with `zeroize`; Java holds secret bytes in private mutable byte arrays wiped
-  on close by default (zero JVM flags needed), with optional opt-in guarded native memory via
+  (`<redacted:kind>`). Every concrete `LlmProvider` owns its own copy of secret bytes, wipes them on close/drop, and
+  fails closed with `LlmProviderError.configuration` afterwards (so closing the caller's `ProviderCredential`
+  immediately after creating a provider is safe in all five languages). Rust wipes secrets with `zeroize`; TypeScript
+  zeros owned `Uint8Array` buffers on `close()` / `[Symbol.dispose]()`; Python zeros owned `bytearray` buffers on
+  `aclose()`; Java holds secret bytes in private mutable byte arrays wiped on `close()` by default (zero JVM flags
+  needed), with optional opt-in guarded native memory via
   [safe-buffers](https://github.com/descoped/safe-buffers-project) (`io.descoped.safe`); Go zeros secret byte slices on
-  close.
+  `Close()`.
 - **Explicit budgets & streaming parity.** Callers always supply `model` and `max_tokens`. Opaque vendor reasoning
   signatures and encrypted reasoning tokens are round-tripped verbatim. One normative `StreamAggregator` state machine
   turns `StreamingChunk`s into the exact `LlmResponse` returned by `dispatch()`.

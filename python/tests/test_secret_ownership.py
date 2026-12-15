@@ -34,6 +34,7 @@ from descoped_llm_client import (
     ProviderProfile,
     ProviderProfileParams,
     RecordingProvider,
+    ReplayProvider,
     Role,
     StreamAggregator,
     TextBlock,
@@ -796,3 +797,48 @@ async def test_recording_provider_aclose_closes_inner_provider() -> None:
             _assert_no_secret_leak(exc_info.value, _SECRET_MARKER)
 
         assert state.count() == count_before
+
+
+async def test_replay_provider_aclose_fails_closed_and_cancel_wins() -> None:
+    with _loopback_server() as (base_url, _state):
+        profile = ProviderProfile.create(
+            ProviderProfileParams(
+                id="rec-replay",
+                kind=ProviderKind.OPENAI,
+                credential_ref="rec-ref",
+                base_url=base_url,
+            )
+        )
+        caller_cred = ApiKeyCredential(_SECRET_MARKER)
+        inner = create_provider(profile, caller_cred, ClientOptions())
+        caller_cred.close()
+        async with RecordingProvider(inner) as recorder:
+            await recorder.dispatch(_sample_request())
+            cassette = recorder.into_cassette("replay-closed")
+
+    replay = ReplayProvider.from_cassette(ProviderKind.OPENAI, cassette)
+    await replay.aclose()
+    # Second aclose() is idempotent.
+    await replay.aclose()
+
+    for call in (
+        replay.dispatch(_sample_request()),
+        replay.dispatch_stream(_sample_request()),
+        replay.list_models(),
+    ):
+        with pytest.raises(LlmProviderError) as exc_info:
+            await call
+        assert isinstance(exc_info.value.detail, ConfigurationErrorDetail)
+        assert "closed" in exc_info.value.detail.message
+
+    # Cancellation still wins after close.
+    token = CancellationToken()
+    token.cancel()
+    for call in (
+        replay.dispatch(_sample_request(), cancel=token),
+        replay.dispatch_stream(_sample_request(), cancel=token),
+        replay.list_models(cancel=token),
+    ):
+        with pytest.raises(LlmProviderError) as exc_info:
+            await call
+        assert isinstance(exc_info.value.detail, CancelledErrorDetail)
