@@ -175,9 +175,11 @@ jobs:
         with:
           workspaces: tck/server -> target
 
-      - name: Build, javadoc-check, and run TCK suite
+      - name: Build, javadoc-check, and run TCK suite (default heap + opt-in safe-buffers)
         working-directory: java
-        run: ./mvnw -B test javadoc:javadoc
+        run: |
+          ./mvnw -B test javadoc:javadoc
+          ./mvnw -B -Psafe-buffers test
 
       - name: Verify 100% TCK parity report (Draft 2020-12)
         run: |

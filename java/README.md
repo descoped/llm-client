@@ -24,18 +24,25 @@ Direct, zero-framework Java 25 client library implementing the [`descoped/llm-cl
 </dependency>
 ```
 
-### Required JVM Flag (`safe-buffers` Native Access)
+### Secret Storage & Optional `safe-buffers` Hardening
 
-Outbound API keys and bearer tokens are stored off-heap in guarded native memory via `io.descoped.safe:safe-buffers` and wiped on `close()`. On JDK 25+, launching the JVM with native access enabled is **required**:
+By default (`SecretStorage.HEAP`), outbound API keys and bearer tokens are stored in private mutable `byte[]` buffers, redacted in all string/log projections (`<redacted:kind>`), and zeroed on `close()`. **No optional dependencies or JVM launch flags are required.**
 
-- **Module path:** `--enable-native-access=io.descoped.safe`
-- **Classpath:** `--enable-native-access=ALL-UNNAMED`
+If you want off-heap guarded native memory (`mlock` / guard pages via JDK FFM), `io.descoped.safe:safe-buffers` is declared as an **optional** Maven dependency (`<optional>true</optional>`, JPMS `requires static io.descoped.safe`) and **opt-in** feature flag:
+
+1. Add `io.descoped.safe:safe-buffers` to your application's `pom.xml`.
+2. Grant JDK 25+ native access on the JVM command line:
+   - **Module path:** `--enable-native-access=io.descoped.safe`
+   - **Classpath:** `--enable-native-access=ALL-UNNAMED`
+3. Opt in either globally via `-Dio.descoped.llm.client.safeBuffers=true` or per credential via `ProviderCredential.apiKey(key, SecretStorage.SAFE_BUFFERS)` (and matching `oauthBearer` / `gcpAdc` overloads).
+
+Opting into `SecretStorage.SAFE_BUFFERS` without `io.descoped.safe:safe-buffers` on the module/classpath or without JDK native access **fails closed** immediately with `LlmProviderError.Configuration`.
 
 ## Quickstart
 
 ### 1. Unary Completion
 
-Each constructed `LlmProvider` copies secret bytes into its own guarded native `Secret`, so you can close your `ProviderCredential` immediately after construction and close the provider when done.
+Each constructed `LlmProvider` copies secret bytes into its own provider-owned secret box (matching the credential's `SecretStorage`), so you can close your `ProviderCredential` immediately after construction and close the provider when done.
 
 ```java
 import io.descoped.llm.client.*;

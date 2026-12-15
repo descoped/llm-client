@@ -28,9 +28,10 @@ by one normative specification ([spec/v0.1.md](spec/v0.1.md)) and one shared exe
   Unknown parameter keys, incompatible credentials, duplicate tool names, unadvertised capabilities (before any network
   call), ambiguous model routes, and non-loopback `http://` base URLs are refused.
 - **Secret safety.** Secrets never appear in string, debug, repr, JSON, logs, errors, or health output
-  (`<redacted:kind>`). Rust wipes secrets with `zeroize`; Java holds secret bytes off-heap in guarded native memory via
-  [safe-buffers](https://github.com/descoped/safe-buffers-project) (`io.descoped.safe`) and wipes on close; Go zeros
-  secret byte slices on close.
+  (`<redacted:kind>`). Rust wipes secrets with `zeroize`; Java holds secret bytes in private mutable byte arrays wiped
+  on close by default (zero JVM flags needed), with optional opt-in guarded native memory via
+  [safe-buffers](https://github.com/descoped/safe-buffers-project) (`io.descoped.safe`); Go zeros secret byte slices on
+  close.
 - **Explicit budgets & streaming parity.** Callers always supply `model` and `max_tokens`. Opaque vendor reasoning
   signatures and encrypted reasoning tokens are round-tripped verbatim. One normative `StreamAggregator` state machine
   turns `StreamingChunk`s into the exact `LlmResponse` returned by `dispatch()`.
@@ -49,7 +50,7 @@ by one normative specification ([spec/v0.1.md](spec/v0.1.md)) and one shared exe
 | [`rust/`](rust/README.md) | `descoped-llm-client` (crates.io, lib `descoped_llm_client`) — **North Star** | Rust 2024, `reqwest` + `rustls`, `tokio`, `zeroize` |
 | [`ts/`](ts/README.md) | `@descoped/llm-client` (npm) | TypeScript (strict ESM), Node 24/26, pnpm, Vitest, zero runtime deps |
 | [`python/`](python/README.md) | `descoped-llm-client` (PyPI, import `descoped_llm_client`) | Python ≥3.11, Astral `uv`, `httpx` only, `asyncio`, `pytest`, `ruff`, `ty` |
-| [`java/`](java/README.md) | `io.descoped.llm:llm-client` (Maven Central, JPMS `io.descoped.llm.client`) | Java 25, Maven (`./mvnw`), JDK `HttpClient`, `safe-buffers`, JUnit 6 |
+| [`java/`](java/README.md) | `io.descoped.llm:llm-client` (Maven Central, JPMS `io.descoped.llm.client`) | Java 25, Maven (`./mvnw`), JDK `HttpClient`, optional `safe-buffers`, JUnit 6 |
 | [`go/`](go/README.md) | `github.com/descoped/llm-client/go` (`go/v0.x.y`) | Go 1.26, stdlib-only (zero external runtime deps) |
 
 ## Supported wire protocols (v0.1)
@@ -71,9 +72,10 @@ just tck-java    # runs Maven build, javadoc check, 111-case TCK suite, and pari
 just tck-go      # runs gofmt, vet, race tests, 111-case TCK suite, and parity verification for go/
 ```
 
-Note for Java 25+ callers: pass `--enable-native-access=io.descoped.safe` (module path) or
-`--enable-native-access=ALL-UNNAMED` (classpath) on the JVM command line — required at launch so
-`io.descoped.safe:safe-buffers` can allocate guarded off-heap memory.
+Note for Java 25+ callers: default secret storage (`SecretStorage.HEAP`) requires no optional dependencies or JVM
+flags. To opt into off-heap guarded native memory via optional `io.descoped.safe:safe-buffers`, add it to your
+dependencies, pass `--enable-native-access=io.descoped.safe` (module path) or `--enable-native-access=ALL-UNNAMED`
+(classpath), and enable `-Dio.descoped.llm.client.safeBuffers=true` (or `SecretStorage.SAFE_BUFFERS`).
 
 ## Opt-in live vendor smoke tests
 

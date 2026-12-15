@@ -6,7 +6,6 @@ import io.descoped.llm.client.internal.adapters.AnthropicProvider;
 import io.descoped.llm.client.internal.adapters.GeminiProvider;
 import io.descoped.llm.client.internal.adapters.OpenAiChatProvider;
 import io.descoped.llm.client.internal.adapters.OpenAiResponsesProvider;
-import io.descoped.safe.Secret;
 import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -18,10 +17,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * optional {@link ProviderCredential}, and {@link ClientOptions}, failing closed on incompatible
  * or closed credentials ({@code spec/v0.1.md} §1.5, §7).
  *
- * <p>Each constructed provider copies secret bytes into its own guarded off-heap
- * {@link io.descoped.safe.Secret} so the caller may safely close its {@link ProviderCredential}
- * immediately after construction; calling {@link LlmProvider#close()} wipes the provider-owned
- * secret memory.
+ * <p>Each constructed provider copies secret bytes into its own provider-owned secret box using
+ * the credential's {@link SecretStorage} backend so the caller may safely close its
+ * {@link ProviderCredential} immediately after construction; calling {@link LlmProvider#close()}
+ * wipes the provider-owned secret memory.
  */
 public final class LlmProviders {
     private LlmProviders() {}
@@ -247,28 +246,29 @@ public final class LlmProviders {
         };
     }
 
-    private static Secret copyOwnedSecret(ProviderCredential credential) {
+    private static SecretBox copyOwnedSecret(ProviderCredential credential) {
         if (credential.isClosed()) {
             throw new LlmProviderError.Configuration("credential has been closed").toException();
         }
+        SecretStorage storage = credential.secretStorage();
         try {
             return switch (credential) {
                 case ProviderCredential.ApiKey apiKey ->
-                        apiKey.withSecretBytes(LlmProviders::cloneToOwnedSecret);
+                        apiKey.withSecretBytes(bytes -> cloneToOwnedSecret(bytes, storage));
                 case ProviderCredential.OauthBearer oauth ->
-                        oauth.withSecretBytes(LlmProviders::cloneToOwnedSecret);
+                        oauth.withSecretBytes(bytes -> cloneToOwnedSecret(bytes, storage));
                 case ProviderCredential.GcpAdc adc ->
-                        adc.withAccessTokenBytes(LlmProviders::cloneToOwnedSecret);
+                        adc.withAccessTokenBytes(bytes -> cloneToOwnedSecret(bytes, storage));
             };
         } catch (IllegalStateException ex) {
             throw new LlmProviderError.Configuration("credential has been closed").toException();
         }
     }
 
-    private static Secret cloneToOwnedSecret(byte[] bytes) {
+    private static SecretBox cloneToOwnedSecret(byte[] bytes, SecretStorage storage) {
         byte[] copy = Arrays.copyOf(bytes, bytes.length);
         try {
-            return SecretHolder.allocate(copy);
+            return SecretHolder.allocate(copy, storage);
         } finally {
             Arrays.fill(copy, (byte) 0);
         }
@@ -276,12 +276,12 @@ public final class LlmProviders {
 
     private static final class OwnedSecretHeaderApplier
             implements AdapterSupport.AuthHeaderApplier {
-        private final Secret ownedSecret;
+        private final SecretBox ownedSecret;
         private final String headerName;
         private final String valuePrefix;
         private final AtomicBoolean closed = new AtomicBoolean(false);
 
-        OwnedSecretHeaderApplier(Secret ownedSecret, String headerName, String valuePrefix) {
+        OwnedSecretHeaderApplier(SecretBox ownedSecret, String headerName, String valuePrefix) {
             this.ownedSecret = Objects.requireNonNull(ownedSecret, "ownedSecret");
             this.headerName = Objects.requireNonNull(headerName, "headerName");
             this.valuePrefix = Objects.requireNonNull(valuePrefix, "valuePrefix");
