@@ -31,6 +31,12 @@ class ClientOptionsTest {
                 () -> ClientOptions.builder().retryBackoffBase(Duration.ofMillis(-1)).build());
         assertThrows(
                 LlmProviderException.class,
+                () -> ClientOptions.builder().retryBackoffCeiling(Duration.ofMillis(-1)).build());
+        assertThrows(
+                LlmProviderException.class,
+                () -> ClientOptions.builder().maxRetryAfter(Duration.ofSeconds(-1)).build());
+        assertThrows(
+                LlmProviderException.class,
                 () -> ClientOptions.builder().maxRateLimitRetries(-1).build());
     }
 

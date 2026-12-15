@@ -10,6 +10,8 @@ describe("resolveClientOptions", () => {
     { streamIdleMs: Number.POSITIVE_INFINITY },
     { streamIdleMs: Number.NaN },
     { retryBackoffBaseMs: -1 },
+    { retryBackoffCeilingMs: -1 },
+    { maxRetryAfterMs: -1 },
     { maxRateLimitRetries: -1 },
     { maxRateLimitRetries: 1.5 },
     { openrouterReferer: "" },

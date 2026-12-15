@@ -21,6 +21,7 @@ from descoped_llm_client.error import ConfigurationErrorDetail
         {"stream_idle": math.nan},
         {"connect_timeout": True},
         {"retry_backoff_base": -0.1},
+        {"retry_backoff_ceiling": -0.1},
         {"max_retry_after": math.inf},
         {"max_rate_limit_retries": -1},
         {"max_rate_limit_retries": 1.5},

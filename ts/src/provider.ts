@@ -75,7 +75,6 @@ function validateNonNegFiniteNumber(
   defaultValue: number,
   field: string,
   requireInteger = false,
-  requirePositive = false,
 ): number {
   if (value === undefined) {
     return defaultValue;
@@ -84,14 +83,25 @@ function validateNonNegFiniteNumber(
     typeof value !== "number" ||
     !Number.isFinite(value) ||
     value < 0 ||
-    (requirePositive && value === 0) ||
     (requireInteger && !Number.isInteger(value))
   ) {
     throw LlmClientError.configuration(
-      `ClientOptions.${field} must be a finite ${requirePositive ? "positive" : "non-negative"} ${requireInteger ? "integer" : "number"}`,
+      `ClientOptions.${field} must be a finite non-negative ${requireInteger ? "integer" : "number"}`,
     );
   }
   return value;
+}
+
+function validatePositiveFiniteNumber(
+  value: unknown,
+  defaultValue: number,
+  field: string,
+): number {
+  const checked = validateNonNegFiniteNumber(value, defaultValue, field);
+  if (checked === 0) {
+    throw LlmClientError.configuration(`ClientOptions.${field} must be positive`);
+  }
+  return checked;
 }
 
 function validatePrintableAsciiHeader(
@@ -128,33 +138,25 @@ export function resolveClientOptions(options: ClientOptions = {}): ResolvedClien
     }
   }
   return {
-    connectTimeoutMs: validateNonNegFiniteNumber(
+    connectTimeoutMs: validatePositiveFiniteNumber(
       options.connectTimeoutMs,
       DEFAULT_CONNECT_TIMEOUT_MS,
       "connectTimeoutMs",
-      false,
-      true,
     ),
-    unaryDeadlineMs: validateNonNegFiniteNumber(
+    unaryDeadlineMs: validatePositiveFiniteNumber(
       options.unaryDeadlineMs,
       DEFAULT_UNARY_DEADLINE_MS,
       "unaryDeadlineMs",
-      false,
-      true,
     ),
-    awaitingResponseMs: validateNonNegFiniteNumber(
+    awaitingResponseMs: validatePositiveFiniteNumber(
       options.awaitingResponseMs,
       DEFAULT_AWAITING_RESPONSE_MS,
       "awaitingResponseMs",
-      false,
-      true,
     ),
-    streamIdleMs: validateNonNegFiniteNumber(
+    streamIdleMs: validatePositiveFiniteNumber(
       options.streamIdleMs,
       DEFAULT_STREAM_IDLE_MS,
       "streamIdleMs",
-      false,
-      true,
     ),
     retryBackoffBaseMs: validateNonNegFiniteNumber(
       options.retryBackoffBaseMs,

@@ -1299,6 +1299,8 @@ func TestClientOptionsValidation(t *testing.T) {
 		"negative awaiting": func(o *ClientOptions) { o.AwaitingResponse = -time.Second },
 		"negative idle":     func(o *ClientOptions) { o.StreamIdle = -time.Second },
 		"negative backoff":  func(o *ClientOptions) { o.RetryBackoffBase = -time.Millisecond },
+		"negative ceiling":  func(o *ClientOptions) { o.RetryBackoffCeiling = -time.Millisecond },
+		"negative max wait": func(o *ClientOptions) { o.MaxRetryAfter = -time.Second },
 		"negative retries":  func(o *ClientOptions) { o.MaxRateLimitRetries = -1 },
 		"blank referer":     func(o *ClientOptions) { o.OpenRouterReferer = &blank },
 		"multiline title":   func(o *ClientOptions) { o.OpenRouterTitle = &multiline },

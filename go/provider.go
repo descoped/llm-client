@@ -98,6 +98,7 @@ func (o ClientOptions) validate() *LlmProviderError {
 		for i := 0; i < len(v); i++ {
 			if v[i] < 0x20 || v[i] >= 0x7f {
 				bad = true
+				break
 			}
 		}
 		if blank || bad {
