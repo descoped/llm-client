@@ -8,3 +8,4 @@ next-env.d.ts
 *.db-journal
 public/_krantho/
 AGENTS.md
+*.tsbuildinfo
