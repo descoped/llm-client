@@ -1288,3 +1288,50 @@ func TestResponseAndMessageHelperEdgeCases(t *testing.T) {
 		t.Fatalf("expected ErrKindConfiguration when WithBaseURL passed to AzureOpenAI, got %v", err)
 	}
 }
+
+// A pointer to a variant of a closed type satisfies its interface but matches no adapter case, so it
+// would be silently ignored (&ToolChoiceNone{} would not forbid tools). Requests that carry one, or a
+// nil content block, fail closed before any network call; a stream that carries one is a parse error,
+// not a panic.
+func TestPointerVariantsOfClosedTypesFailClosed(t *testing.T) {
+	ref := "cred-ptr"
+	cred, _ := NewAPIKeyCredential("sk-ant-pointer-variants-1")
+	defer cred.Close()
+	prof, _ := NewProviderProfile(ProviderProfileParams{ID: "p-ptr", Kind: ProviderKindAnthropic, CredentialRef: &ref})
+	prov, err := NewAnthropicProvider(prof, cred, DefaultClientOptions())
+	if err != nil {
+		t.Fatalf("NewAnthropicProvider: %v", err)
+	}
+	defer prov.Close()
+
+	base := func() LlmRequest {
+		return LlmRequest{Model: "claude-test", MaxTokens: 64, Messages: []Message{UserMessage("hi")}}
+	}
+	cases := map[string]func(*LlmRequest){
+		"pointer tool choice":     func(r *LlmRequest) { r.ToolChoice = &ToolChoiceNone{} },
+		"pointer response format": func(r *LlmRequest) { r.ResponseFormat = &ResponseFormatAuto{} },
+		"pointer content block": func(r *LlmRequest) {
+			r.Messages = []Message{{Role: RoleUser, Content: []ContentBlock{&TextBlock{Text: "hi"}}}}
+		},
+		"nil content block": func(r *LlmRequest) { r.Messages = []Message{{Role: RoleUser, Content: []ContentBlock{nil}}} },
+	}
+	for name, mutate := range cases {
+		req := base()
+		mutate(&req)
+		err := PreflightCheck(context.Background(), prov, req, false)
+		var pe *LlmProviderError
+		if !errors.As(err, &pe) || pe.KindStr() != "configuration" {
+			t.Errorf("%s: expected a configuration error, got %v", name, err)
+		}
+	}
+	if err := PreflightCheck(context.Background(), prov, base(), false); err != nil {
+		t.Errorf("a plain value request must pass: %v", err)
+	}
+
+	agg := NewStreamAggregator()
+	for name, chunk := range map[string]StreamingChunk{"nil": nil, "pointer": &TextDeltaChunk{Text: "x"}} {
+		if err := agg.Push(chunk); err == nil {
+			t.Errorf("%s chunk: expected an error", name)
+		}
+	}
+}

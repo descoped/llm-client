@@ -7,6 +7,7 @@ import (
 	"io"
 	"iter"
 	"log/slog"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -210,7 +211,32 @@ func PreflightCheck(ctx context.Context, provider LlmProvider, req LlmRequest, s
 		}
 	case ProviderKindGemini, ProviderKindAnthropic:
 	}
+	return refuseNonValueVariants(req)
+}
+
+// refuseNonValueVariants fails closed on request values that satisfy a closed interface but that no
+// adapter matches. The sum types (ToolChoice, ResponseFormat, ContentBlock) are matched as values, so
+// &ToolChoiceNone{} would satisfy ToolChoice, match no case, and be silently ignored. Go-only, so it
+// runs after the normative guards and changes none of their order.
+func refuseNonValueVariants(req LlmRequest) error {
+	if isPointerVariant(req.ToolChoice) {
+		return NewConfigurationError("request.tool_choice must be a ToolChoice value, not a pointer")
+	}
+	if isPointerVariant(req.ResponseFormat) {
+		return NewConfigurationError("request.response_format must be a ResponseFormat value, not a pointer")
+	}
+	for _, msg := range req.Messages {
+		for _, block := range msg.Content {
+			if block == nil || isPointerVariant(block) {
+				return NewConfigurationError("message content must be ContentBlock values, not nil or pointers")
+			}
+		}
+	}
 	return nil
+}
+
+func isPointerVariant(v any) bool {
+	return v != nil && reflect.TypeOf(v).Kind() == reflect.Pointer
 }
 
 // CollectStream drains stream through the normative StreamAggregator and returns the finalized
