@@ -94,9 +94,9 @@ dependencies, pass `--enable-native-access=io.descoped.safe` (module path) or `-
 ## Opt-in live vendor smoke tests
 
 Every language includes an opt-in live vendor smoke suite (never executed in PR CI) that exercises unary text,
-streaming + `StreamAggregator`, multi-turn `tool_use` → `tool_result` round-trip (preserving opaque signatures), and
-`ResponseFormat.json_schema` structured output against real provider endpoints. The same runner is also self-tested
-against loopback fixtures (`tck/smoke-selftest/`) during `just check` so it never drifts.
+streaming + `StreamAggregator`, multi-turn `tool_use` → `tool_result` round-trip (preserving opaque signatures),
+`ResponseFormat.json_schema` structured output, and live `list_models()` against real provider endpoints. The same
+runner is also self-tested against loopback fixtures (`tck/smoke-selftest/`) during `just check` so it never drifts.
 
 ```sh
 # Export one or more vendor credentials, then run all 5 languages or a single target:

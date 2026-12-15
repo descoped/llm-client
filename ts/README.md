@@ -281,7 +281,7 @@ console.log(route.canonical_model, models.map((m) => m.id));
 
 ## Live Smoke Test
 
-The test suite includes a deterministic loopback self-test (`tests/live-smoke.test.ts`) that exercises all four smoke checks (`unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`) across all six provider configurations against `tck/server` during every `pnpm test` run.
+The test suite includes a deterministic loopback self-test (`tests/live-smoke.test.ts`) that exercises all five smoke checks (`unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`, `list_models`) across all six provider configurations against `tck/server` during every `pnpm test` run.
 
 To run the same checks against live vendor endpoints, set `LLM_CLIENT_LIVE_SMOKE=1` together with credentials for one or more providers:
 
