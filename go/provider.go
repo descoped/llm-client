@@ -60,6 +60,55 @@ func DefaultClientOptions() ClientOptions {
 	}
 }
 
+// validate refuses unusable options before any provider or network exists (spec §6.1). In Go the zero
+// value of a duration or of MaxRateLimitRetries means "use the default" (see withDefaults), so only
+// negative values are refused; referer and title must be non-blank single-line printable ASCII.
+func (o ClientOptions) validate() *LlmProviderError {
+	for _, d := range []struct {
+		name  string
+		value time.Duration
+	}{
+		{"ConnectTimeout", o.ConnectTimeout},
+		{"UnaryDeadline", o.UnaryDeadline},
+		{"AwaitingResponse", o.AwaitingResponse},
+		{"StreamIdle", o.StreamIdle},
+		{"RetryBackoffBase", o.RetryBackoffBase},
+		{"RetryBackoffCeiling", o.RetryBackoffCeiling},
+		{"MaxRetryAfter", o.MaxRetryAfter},
+	} {
+		if d.value < 0 {
+			return NewConfigurationError("ClientOptions." + d.name + " must not be negative")
+		}
+	}
+	if o.MaxRateLimitRetries < 0 {
+		return NewConfigurationError("ClientOptions.MaxRateLimitRetries must not be negative")
+	}
+	for _, h := range []struct {
+		name  string
+		value *string
+	}{
+		{"OpenRouterReferer", o.OpenRouterReferer},
+		{"OpenRouterTitle", o.OpenRouterTitle},
+	} {
+		if h.value == nil {
+			continue
+		}
+		v := *h.value
+		blank := strings.TrimSpace(v) == ""
+		bad := false
+		for i := 0; i < len(v); i++ {
+			if v[i] < 0x20 || v[i] >= 0x7f {
+				bad = true
+				break
+			}
+		}
+		if blank || bad {
+			return NewConfigurationError("ClientOptions." + h.name + " must be non-blank single-line printable ASCII")
+		}
+	}
+	return nil
+}
+
 func (o ClientOptions) withDefaults() ClientOptions {
 	if o.ConnectTimeout <= 0 {
 		o.ConnectTimeout = DefaultConnectTimeout
