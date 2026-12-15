@@ -833,7 +833,7 @@ func TestHardeningAdapterAndEgressEdgeCases(t *testing.T) {
 }
 
 func TestDirectVendorFactoriesAndSecretZeroing(t *testing.T) {
-	// 1. All 7 factories succeed with valid arguments and support WithBaseURL / WithClientOptions.
+	// 1. All 7 factories succeed with valid arguments and support WithClientOptions (WithBaseURL on the five with a vendor default).
 	var customOpts ClientOptions = DefaultClientOptions()
 	customOpts.CapabilitiesOverride = NewCapabilitySet(CapabilityBasicCompletion)
 

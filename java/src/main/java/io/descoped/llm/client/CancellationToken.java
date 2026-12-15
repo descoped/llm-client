@@ -41,7 +41,11 @@ public final class CancellationToken {
         return NONE;
     }
 
-    /** Signals cancellation and immediately notifies all registered listeners. */
+    /**
+     * Signals cancellation and immediately notifies all registered listeners.
+     *
+     * @throws UnsupportedOperationException when called on {@link #none()}, which can never be cancelled
+     */
     public void cancel() {
         if (!cancellable) {
             throw new UnsupportedOperationException("Cannot cancel CancellationToken.none()");
