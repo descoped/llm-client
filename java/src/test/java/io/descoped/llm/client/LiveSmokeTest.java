@@ -254,6 +254,17 @@ final class LiveSmokeTest {
                         targetName
                                 + " [structured_output]: expected answer=42, got: "
                                 + structuredText);
+
+        // 5. list_models
+        List<ModelInfo> models = provider.listModels();
+        assertFalse(models.isEmpty(), () -> targetName + " [list_models]: expected at least one model");
+        for (ModelInfo info : models) {
+            assertFalse(
+                    info.id().isBlank(), () -> targetName + " [list_models]: expected a non-empty id");
+            assertFalse(
+                    info.capabilities().isEmpty(),
+                    () -> targetName + " [list_models]: " + info.id() + " has no capabilities");
+        }
     }
 
     @Test

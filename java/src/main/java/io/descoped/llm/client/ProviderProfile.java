@@ -2,8 +2,6 @@ package io.descoped.llm.client;
 
 import io.descoped.llm.client.error.ProfileError;
 import io.descoped.llm.client.json.JsonValue;
-import java.net.Inet6Address;
-import java.net.InetAddress;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
@@ -70,10 +68,7 @@ public final class ProviderProfile {
     public static ProviderProfile of(ProviderProfileParams params) {
         Objects.requireNonNull(params, "params");
         if (params.id() == null || !isValidIdentifier(params.id())) {
-            throw new ProfileError.InvalidId(
-                            "id '"
-                                    + params.id()
-                                    + "' must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
+            throw new ProfileError.InvalidId("id must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
                     .toException();
         }
         if (params.kind() == null) {
@@ -129,7 +124,7 @@ public final class ProviderProfile {
                 normalizedBaseUrl,
                 apiVersion,
                 deployment,
-                params.serves(),
+                params.serves().stream().distinct().toList(),
                 params.defaultModel(),
                 params.defaultReasoning(),
                 allowsAuthless);
@@ -183,7 +178,7 @@ public final class ProviderProfile {
         try {
             kind = ProviderKind.fromWireValue(kindStr);
         } catch (IllegalArgumentException ex) {
-            throw new ProfileError.InvalidId("invalid kind: " + ex.getMessage()).toException();
+            throw new ProfileError.InvalidId("invalid kind").toException();
         }
 
         String baseUrl = optString(obj.get("base_url"), "base_url");
@@ -228,9 +223,7 @@ public final class ProviderProfile {
             try {
                 defaultReasoning = ReasoningEffort.fromWireValue(drStr);
             } catch (IllegalArgumentException ex) {
-                throw new ProfileError.InvalidId(
-                                "invalid default_reasoning: " + ex.getMessage())
-                        .toException();
+                throw new ProfileError.InvalidId("invalid default_reasoning").toException();
             }
         }
 
@@ -375,15 +368,14 @@ public final class ProviderProfile {
 
     private static ValidatedUrl validateAndNormalizeBaseUrl(String raw) {
         if (raw.isEmpty() || !raw.equals(raw.trim())) {
-            throw new ProfileError.InvalidBaseUrl("malformed URL '" + raw + "'").toException();
+            // Messages never echo raw: it may carry user:password@ userinfo.
+            throw new ProfileError.InvalidBaseUrl("malformed URL").toException();
         }
         URI uri;
         try {
             uri = new URI(raw);
         } catch (URISyntaxException ex) {
-            throw new ProfileError.InvalidBaseUrl(
-                            "malformed URL '" + raw + "': " + ex.getMessage())
-                    .toException();
+            throw new ProfileError.InvalidBaseUrl("malformed URL").toException();
         }
         String scheme = uri.getScheme();
         if (scheme == null) {
@@ -398,11 +390,18 @@ public final class ProviderProfile {
             throw new ProfileError.InvalidBaseUrl("base_url must not contain query or fragment")
                     .toException();
         }
-        String host = uri.getHost();
-        if (host == null || host.isEmpty()) {
+        String authority = uri.getRawAuthority();
+        if (authority == null || authority.isEmpty() || authority.startsWith(":")) {
             throw new ProfileError.InvalidBaseUrl("base_url must have a host").toException();
         }
-        boolean loopback = isLoopbackHost(host);
+        if (authority.indexOf('@') >= 0) {
+            throw new ProfileError.InvalidBaseUrl("base_url must not contain userinfo")
+                    .toException();
+        }
+        if (!hasValidPortSuffix(authority)) {
+            throw new ProfileError.InvalidBaseUrl("base_url has an invalid port").toException();
+        }
+        boolean loopback = isLoopbackAuthority(authority);
         switch (lowerScheme) {
             case "https" -> {}
             case "http" -> {
@@ -421,24 +420,39 @@ public final class ProviderProfile {
         return new ValidatedUrl(raw.substring(0, end), loopback);
     }
 
-    private static boolean isLoopbackHost(String host) {
-        if (host.equalsIgnoreCase("localhost") || host.equals("127.0.0.1")) {
-            return true;
+    /**
+     * The text after the host must be empty or {@code :} and up to five digits (at most 65535). The
+     * other languages' parsers refuse a malformed port, and {@code java.net.URI} would otherwise
+     * accept {@code example.com:abc} as a registry-based authority.
+     */
+    private static boolean hasValidPortSuffix(String authority) {
+        int hostEnd = authority.startsWith("[") ? authority.indexOf(']') + 1 : authority.indexOf(':');
+        if (hostEnd <= 0 || hostEnd >= authority.length()) {
+            return hostEnd != 0;
         }
-        String stripped = host;
-        if (stripped.startsWith("[") && stripped.endsWith("]")) {
-            stripped = stripped.substring(1, stripped.length() - 1);
-            try {
-                // Only parse IPv6 literal addresses (no DNS lookup); reject IPv4-mapped addresses.
-                if (stripped.indexOf(':') >= 0) {
-                    return InetAddress.ofLiteral(stripped) instanceof Inet6Address v6
-                            && v6.isLoopbackAddress();
-                }
-            } catch (IllegalArgumentException ignored) {
-                return false;
-            }
+        String rest = authority.substring(hostEnd);
+        if (rest.charAt(0) != ':') {
+            return false;
         }
-        return false;
+        String port = rest.substring(1);
+        return port.isEmpty()
+                || (port.length() <= 5
+                        && port.chars().allMatch(c -> c >= '0' && c <= '9')
+                        && Integer.parseInt(port) <= 65535);
+    }
+
+    /**
+     * Exact loopback hosts only (spec section 2.1), judged on the host as written: {@code
+     * localhost} (case-insensitive), {@code 127.0.0.1} and {@code [::1]}. The parser's normal forms
+     * ({@code 127.1}, {@code 2130706433}, {@code 0x7f.0.0.1}, {@code [0:0:0:0:0:0:0:1]}) are
+     * refused.
+     */
+    private static boolean isLoopbackAuthority(String authority) {
+        String host =
+                authority.startsWith("[")
+                        ? authority.substring(0, authority.indexOf(']') + 1)
+                        : authority.split(":", -1)[0];
+        return host.equalsIgnoreCase("localhost") || host.equals("127.0.0.1") || host.equals("[::1]");
     }
 
     private static boolean isValidIdentifier(String s) {

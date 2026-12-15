@@ -149,7 +149,7 @@ fn parse_scenario(val: &JsonValue) -> Result<Scenario, String> {
             .and_then(JsonValue::as_u64)
             .unwrap_or(0);
         let headers = string_map(resp_v.get("headers"), true)?;
-        let body_bytes = if let Some(bj) = resp_v.get("body_json") {
+        let mut body_bytes = if let Some(bj) = resp_v.get("body_json") {
             Some(bj.to_json_string().into_bytes())
         } else {
             resp_v
@@ -157,6 +157,12 @@ fn parse_scenario(val: &JsonValue) -> Result<Scenario, String> {
                 .and_then(JsonValue::as_str)
                 .map(|s| s.as_bytes().to_vec())
         };
+        if let Some(padding) = resp_v.get("body_padding_bytes").and_then(JsonValue::as_u64) {
+            let padding = usize::try_from(padding).map_err(|_| "body_padding_bytes too large")?;
+            let bytes = body_bytes.get_or_insert_with(Vec::new);
+            let padded_len = bytes.len() + padding;
+            bytes.resize(padded_len, b' ');
+        }
         let stream_chunks =
             if let Some(arr) = resp_v.get("stream_chunks").and_then(JsonValue::as_array) {
                 let mut chunks = Vec::with_capacity(arr.len());
@@ -753,7 +759,34 @@ mod tests {
         let wire_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../wire");
         let (listener, state) = start_server(&wire_dir, 0).expect("start server");
         let addr = state.addr;
-        assert!(state.scenarios.len() >= 15);
+        // Every wire scenario the manifest lists must have been loaded, and nothing else.
+        let manifest_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../manifest.json");
+        let manifest = json::parse(&fs::read_to_string(manifest_path).expect("read manifest"))
+            .expect("parse manifest");
+        let mut manifest_wire_ids = Vec::new();
+        for suite in manifest
+            .get("suites")
+            .and_then(JsonValue::as_array)
+            .expect("manifest suites")
+        {
+            if suite.get("layer").and_then(JsonValue::as_str) == Some("wire") {
+                for id in suite
+                    .get("cases")
+                    .and_then(JsonValue::as_array)
+                    .expect("suite cases")
+                {
+                    manifest_wire_ids.push(id.as_str().expect("case id").to_string());
+                }
+            }
+        }
+        assert!(!manifest_wire_ids.is_empty());
+        for id in &manifest_wire_ids {
+            assert!(
+                state.scenarios.contains_key(id),
+                "manifest lists unloaded scenario {id}"
+            );
+        }
+        assert_eq!(state.scenarios.len(), manifest_wire_ids.len());
 
         let st = Arc::clone(&state);
         thread::spawn(move || {
@@ -892,8 +925,8 @@ mod tests {
                 .unwrap_or_else(|| panic!("missing smoke selftest scenario {id}"));
             assert_eq!(
                 sc.exchanges.len(),
-                5,
-                "smoke selftest scenario {id} must define 5 exchanges"
+                6,
+                "smoke selftest scenario {id} must define 6 exchanges (5 checks, tool_roundtrip uses 2)"
             );
         }
     }

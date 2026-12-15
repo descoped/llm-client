@@ -1334,6 +1334,586 @@
           "status": 302
         }
       }
+    },
+    {
+      "id": "wire/list-models/err-gemini-pagination-cap",
+      "description": "Gemini list_models still returning a nextPageToken after MAX_MODEL_LIST_PAGES=20 pages fails closed with parse error after 20 requests",
+      "mode": "list_models",
+      "profile": {
+        "id": "gemini-cap",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "gem-cap"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1beta/models",
+            "query": {
+              "pageSize": "1000"
+            },
+            "required_headers": {
+              "x-goog-api-key": "gem-cap"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "models": [
+                {
+                  "name": "models/gemini-cap-1",
+                  "displayName": "Cap 1"
+                }
+              ],
+              "nextPageToken": "tok-1"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1beta/models",
+            "query": {
+              "pageSize": "1000",
+              "pageToken": "tok-1"
+            },
+            "required_headers": {
+              "x-goog-api-key": "gem-cap"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "models": [
+                {
+                  "name": "models/gemini-cap-2",
+                  "displayName": "Cap 2"
+                }
+              ],
+              "nextPageToken": "tok-2"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1beta/models",
+            "query": {
+              "pageSize": "1000",
+              "pageToken": "tok-2"
+            },
+            "required_headers": {
+              "x-goog-api-key": "gem-cap"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "models": [
+                {
+                  "name": "models/gemini-cap-3",
+                  "displayName": "Cap 3"
+                }
+              ],
+              "nextPageToken": "tok-3"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1beta/models",
+            "query": {
+              "pageSize": "1000",
+              "pageToken": "tok-3"
+            },
+            "required_headers": {
+              "x-goog-api-key": "gem-cap"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "models": [
+                {
+                  "name": "models/gemini-cap-4",
+                  "displayName": "Cap 4"
+                }
+              ],
+              "nextPageToken": "tok-4"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1beta/models",
+            "query": {
+              "pageSize": "1000",
+              "pageToken": "tok-4"
+            },
+            "required_headers": {
+              "x-goog-api-key": "gem-cap"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "models": [
+                {
+                  "name": "models/gemini-cap-5",
+                  "displayName": "Cap 5"
+                }
+              ],
+              "nextPageToken": "tok-5"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1beta/models",
+            "query": {
+              "pageSize": "1000",
+              "pageToken": "tok-5"
+            },
+            "required_headers": {
+              "x-goog-api-key": "gem-cap"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "models": [
+                {
+                  "name": "models/gemini-cap-6",
+                  "displayName": "Cap 6"
+                }
+              ],
+              "nextPageToken": "tok-6"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1beta/models",
+            "query": {
+              "pageSize": "1000",
+              "pageToken": "tok-6"
+            },
+            "required_headers": {
+              "x-goog-api-key": "gem-cap"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "models": [
+                {
+                  "name": "models/gemini-cap-7",
+                  "displayName": "Cap 7"
+                }
+              ],
+              "nextPageToken": "tok-7"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1beta/models",
+            "query": {
+              "pageSize": "1000",
+              "pageToken": "tok-7"
+            },
+            "required_headers": {
+              "x-goog-api-key": "gem-cap"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "models": [
+                {
+                  "name": "models/gemini-cap-8",
+                  "displayName": "Cap 8"
+                }
+              ],
+              "nextPageToken": "tok-8"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1beta/models",
+            "query": {
+              "pageSize": "1000",
+              "pageToken": "tok-8"
+            },
+            "required_headers": {
+              "x-goog-api-key": "gem-cap"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "models": [
+                {
+                  "name": "models/gemini-cap-9",
+                  "displayName": "Cap 9"
+                }
+              ],
+              "nextPageToken": "tok-9"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1beta/models",
+            "query": {
+              "pageSize": "1000",
+              "pageToken": "tok-9"
+            },
+            "required_headers": {
+              "x-goog-api-key": "gem-cap"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "models": [
+                {
+                  "name": "models/gemini-cap-10",
+                  "displayName": "Cap 10"
+                }
+              ],
+              "nextPageToken": "tok-10"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1beta/models",
+            "query": {
+              "pageSize": "1000",
+              "pageToken": "tok-10"
+            },
+            "required_headers": {
+              "x-goog-api-key": "gem-cap"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "models": [
+                {
+                  "name": "models/gemini-cap-11",
+                  "displayName": "Cap 11"
+                }
+              ],
+              "nextPageToken": "tok-11"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1beta/models",
+            "query": {
+              "pageSize": "1000",
+              "pageToken": "tok-11"
+            },
+            "required_headers": {
+              "x-goog-api-key": "gem-cap"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "models": [
+                {
+                  "name": "models/gemini-cap-12",
+                  "displayName": "Cap 12"
+                }
+              ],
+              "nextPageToken": "tok-12"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1beta/models",
+            "query": {
+              "pageSize": "1000",
+              "pageToken": "tok-12"
+            },
+            "required_headers": {
+              "x-goog-api-key": "gem-cap"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "models": [
+                {
+                  "name": "models/gemini-cap-13",
+                  "displayName": "Cap 13"
+                }
+              ],
+              "nextPageToken": "tok-13"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1beta/models",
+            "query": {
+              "pageSize": "1000",
+              "pageToken": "tok-13"
+            },
+            "required_headers": {
+              "x-goog-api-key": "gem-cap"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "models": [
+                {
+                  "name": "models/gemini-cap-14",
+                  "displayName": "Cap 14"
+                }
+              ],
+              "nextPageToken": "tok-14"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1beta/models",
+            "query": {
+              "pageSize": "1000",
+              "pageToken": "tok-14"
+            },
+            "required_headers": {
+              "x-goog-api-key": "gem-cap"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "models": [
+                {
+                  "name": "models/gemini-cap-15",
+                  "displayName": "Cap 15"
+                }
+              ],
+              "nextPageToken": "tok-15"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1beta/models",
+            "query": {
+              "pageSize": "1000",
+              "pageToken": "tok-15"
+            },
+            "required_headers": {
+              "x-goog-api-key": "gem-cap"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "models": [
+                {
+                  "name": "models/gemini-cap-16",
+                  "displayName": "Cap 16"
+                }
+              ],
+              "nextPageToken": "tok-16"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1beta/models",
+            "query": {
+              "pageSize": "1000",
+              "pageToken": "tok-16"
+            },
+            "required_headers": {
+              "x-goog-api-key": "gem-cap"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "models": [
+                {
+                  "name": "models/gemini-cap-17",
+                  "displayName": "Cap 17"
+                }
+              ],
+              "nextPageToken": "tok-17"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1beta/models",
+            "query": {
+              "pageSize": "1000",
+              "pageToken": "tok-17"
+            },
+            "required_headers": {
+              "x-goog-api-key": "gem-cap"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "models": [
+                {
+                  "name": "models/gemini-cap-18",
+                  "displayName": "Cap 18"
+                }
+              ],
+              "nextPageToken": "tok-18"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1beta/models",
+            "query": {
+              "pageSize": "1000",
+              "pageToken": "tok-18"
+            },
+            "required_headers": {
+              "x-goog-api-key": "gem-cap"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "models": [
+                {
+                  "name": "models/gemini-cap-19",
+                  "displayName": "Cap 19"
+                }
+              ],
+              "nextPageToken": "tok-19"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1beta/models",
+            "query": {
+              "pageSize": "1000",
+              "pageToken": "tok-19"
+            },
+            "required_headers": {
+              "x-goog-api-key": "gem-cap"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "models": [
+                {
+                  "name": "models/gemini-cap-20",
+                  "displayName": "Cap 20"
+                }
+              ],
+              "nextPageToken": "tok-20"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
     }
   ]
 }

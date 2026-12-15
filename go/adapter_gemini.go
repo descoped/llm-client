@@ -35,6 +35,9 @@ func NewGeminiProvider(
 	cred *ProviderCredential,
 	options ClientOptions,
 ) (*GeminiProvider, error) {
+	if err := options.validate(); err != nil {
+		return nil, err
+	}
 	if profile == nil || profile.Kind() != ProviderKindGemini {
 		return nil, NewConfigurationError("GeminiProvider requires ProviderKindGemini")
 	}

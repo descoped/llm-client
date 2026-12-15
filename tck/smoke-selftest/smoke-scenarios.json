@@ -188,6 +188,29 @@
               "usage": { "input_tokens": 22, "output_tokens": 9 }
             }
           }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"]
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "object": "list",
+              "data": [
+                {
+                  "id": "gpt-6-luna",
+                  "object": "model"
+                }
+              ]
+            }
+          }
         }
       ]
     },
@@ -375,6 +398,29 @@
                 }
               ],
               "usageMetadata": { "promptTokenCount": 22, "candidatesTokenCount": 9 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1beta/models",
+            "query": {"pageSize": "1000"},
+            "required_headers": {
+              "x-goog-api-key": "AIza-smoke-gemini"
+            },
+            "forbidden_headers": ["authorization", "x-api-key", "api-key"]
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "models": [
+                {
+                  "name": "models/gemini-3.5-flash-lite",
+                  "displayName": "Gemini 3.5 Flash Lite"
+                }
+              ]
             }
           }
         }
@@ -571,6 +617,31 @@
               "usage": { "input_tokens": 22, "output_tokens": 9 }
             }
           }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": {"limit": "1000"},
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01"
+            },
+            "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"]
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "data": [
+                {
+                  "id": "claude-sonnet-4-6",
+                  "display_name": "Claude Sonnet 4.6"
+                }
+              ],
+              "has_more": false
+            }
+          }
         }
       ]
     },
@@ -749,6 +820,29 @@
                 { "index": 0, "message": { "role": "assistant", "content": "{\"ok\":true,\"answer\":42}" }, "finish_reason": "stop" }
               ],
               "usage": { "prompt_tokens": 22, "completion_tokens": 9 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/models",
+            "required_headers": {
+              "authorization": "Bearer sk-or-smoke"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"]
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "data": [
+                {
+                  "id": "openai/gpt-6-luna",
+                  "name": "OpenAI: GPT-6 Luna",
+                  "context_length": 200000
+                }
+              ]
             }
           }
         }
@@ -936,6 +1030,28 @@
               "usage": { "prompt_tokens": 22, "completion_tokens": 9 }
             }
           }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/openai/models",
+            "query": {"api-version": "2025-04-01-preview"},
+            "required_headers": {
+              "api-key": "az-smoke-key"
+            },
+            "forbidden_headers": ["authorization", "x-api-key", "x-goog-api-key"]
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "data": [
+                {
+                  "id": "gpt-6-luna"
+                }
+              ]
+            }
+          }
         }
       ]
     },
@@ -1109,6 +1225,24 @@
                 { "index": 0, "message": { "role": "assistant", "content": "{\"ok\":true,\"answer\":42}" }, "finish_reason": "stop" }
               ],
               "usage": { "prompt_tokens": 22, "completion_tokens": 9 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "forbidden_headers": ["authorization", "x-api-key", "api-key", "x-goog-api-key"]
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "data": [
+                {
+                  "id": "llama3.3"
+                }
+              ]
             }
           }
         }

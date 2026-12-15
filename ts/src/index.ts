@@ -90,8 +90,10 @@ export {
   type ResolvedClientOptions,
 } from "./provider.js";
 export {
+  reconcileCatalog,
   refuseAmbiguousRoutes,
   resolveModelRoute,
+  type CatalogReconciliation,
   type ResolvedModelRoute,
 } from "./routing.js";
 export {
@@ -116,7 +118,6 @@ export {
   ALL_REASONING_EFFORTS,
   ALL_ROLES,
   assistantMessage,
-  computeMissingCapabilities,
   createRequest,
   isProviderCapability,
   isReasoningEffort,
@@ -159,9 +160,7 @@ export {
   type LlmRequestInput,
   type LlmResponse,
   type Message,
-  type MissingCapabilities,
   type ModelInfo,
-  type ModelRequirements,
   type ModelSpec,
   type ProviderCapability,
   type ReasoningEffort,

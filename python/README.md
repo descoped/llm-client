@@ -8,11 +8,15 @@ Direct, zero-framework multi-provider LLM client for Python 3.11+ (`httpx` as th
 
 - **`openai(...)` / `ProviderKind.OPENAI`** — OpenAI Responses API (`/v1/responses`, `min_output_tokens = 16`, live `GET /v1/models`)
 - **`openai_compatible(...)` / `azure_openai(...)` / `ProviderKind.OPENAI_COMPATIBLE`** — Chat Completions (automatically appends `/v1/chat/completions` and `/v1/models` to `base_url`), Azure OpenAI deployments (`api_version` + `deployment`, live `GET /openai/models`), and authless local loopback endpoints (`http://localhost`, `http://127.0.0.1`, `http://[::1]`)
-- **`gemini(...)` / `gemini_vertex(...)` / `ProviderKind.GEMINI`** — Google Gemini Developer API (paginated `GET /v1beta/models`) and Vertex AI (`GcpAdcCredential`)
+- **`gemini(...)` / `gemini_vertex(...)` / `ProviderKind.GEMINI`** — Google Gemini Developer API (paginated `GET /v1beta/models`) and Vertex AI (`gemini_vertex(project, location, access_token)` takes a bearer token you obtain yourself; `list_models()` is refused for Vertex with `configuration`)
 - **`anthropic(...)` / `ProviderKind.ANTHROPIC`** — Anthropic Messages API (`/v1/messages`, `ApiKeyCredential` or `OauthBearerCredential`, paginated `GET /v1/models`)
 - **`openrouter(...)` / `ProviderKind.OPENROUTER`** — OpenRouter Chat Completions dialect (`/api/v1/chat/completions`, live `GET /models`)
 
 > **Note (`openai_compatible`):** Pass the server origin/prefix as `base_url` (for example `http://127.0.0.1:11434` or `https://gateway.example.com`). The adapter automatically appends `/v1/chat/completions`, so do not include `/v1/chat/completions` in `base_url`.
+
+## Credentials and cleanup
+
+Providers own their own copy of the secret bytes and zero it on `await provider.aclose()` (or `async with`); afterwards every call fails with `configuration`. The factories take the API key as a Python `str`, which is your copy: the library cannot wipe it.
 
 ## Installation
 
@@ -24,7 +28,7 @@ pip install descoped-llm-client
 
 ## Quickstart
 
-All snippets below are type-checked (`ty`), linted (`ruff`), and executed by `tests/test_readme_quickstart.py`.
+The four main snippets below (quickstart, multi-turn tool replay, cassettes, multi-provider routing) are checked verbatim against `tests/test_readme_quickstart.py`, which type-checks (`ty`), lints (`ruff`) and runs them. The remaining fragments (local loopback, timeouts) are illustrative.
 
 ### Direct factory, unary `response.text`, `collect_stream`, structured `parse_json()`, and `list_models()`
 
@@ -133,6 +137,9 @@ async def multi_turn_tool_replay(provider: LlmProvider) -> LlmResponse:
             tool_choice=ToolChoiceAuto(),
         )
     )
+
+    if not turn_1.tool_uses:
+        return turn_1
 
     # Preserve thinking blocks, signatures, and tool_use blocks verbatim on replay.
     messages.append(turn_1.to_assistant_message())
@@ -291,6 +298,8 @@ async def multi_provider_routing_example() -> tuple[str, str]:
     return route.profile_id, route.canonical_model
 ```
 
+To keep the catalog in step with a platform, compare the output of `list_models()` with it: `reconcile_catalog(kind, catalog, listed)` is pure and returns `CatalogReconciliation(uncataloged, unlisted)`, the listed models your catalog lacks and the cataloged models the platform did not list.
+
 ### Timeouts and structured concurrency (`asyncio.timeout` & `CancellationToken`)
 
 `descoped-llm-client` separates Python 3.11+ structured concurrency from cooperative cancellation:
@@ -315,11 +324,15 @@ except LlmProviderError as err:
         print("Cancelled cooperatively")
 ```
 
+### Environment proxies and certificates
+
+The transport is `httpx` with its default `trust_env`, so the standard environment applies to every call: `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` route requests through a proxy, and `SSL_CERT_FILE` / `SSL_CERT_DIR` select the CA bundle. This is what corporate networks usually need; the loopback exception for plain `http://` is judged on the configured `base_url`, not on the proxy. The other languages follow their own platform defaults (Go and Rust read the proxy variables, Java uses its system properties, Node's `fetch` ignores them unless configured).
+
 ## Live Smoke Test
 
-The test suite includes a 4-check smoke harness (`unary_text`, `stream_text`, `tool_roundtrip`, and `structured_output`) in `tests/test_live_smoke.py`:
+The test suite includes a 5-check smoke harness (`unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`, and `list_models`) in `tests/test_live_smoke.py`:
 
-- **Loopback self-test (always on):** `uv run pytest` runs `test_smoke_harness_loopback_selftest` against the shared loopback TCK mock server across all 6 provider dialects (`openai`, `gemini`, `anthropic`, `openrouter`, `azure`, and keyless `openai_compatible`).
+- **Loopback self-test (always on):** `uv run pytest` (needs a Rust toolchain: it builds `tck/server`) runs `test_smoke_harness_loopback_selftest` against the shared loopback TCK mock server across all 6 provider dialects (`openai`, `gemini`, `anthropic`, `openrouter`, `azure`, and keyless `openai_compatible`).
 - **Live vendor smoke test (opt-in):** Set `LLM_CLIENT_LIVE_SMOKE=1` along with credentials for one or more targets:
 
 ```sh

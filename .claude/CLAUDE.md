@@ -10,9 +10,8 @@ North Star), TypeScript (`@descoped/llm-client`), Python (`descoped-llm-client` 
 boundary: **validated parameters & credentials → vendor wire request → typed response or chunk stream**. There are no
 chains, prompt templates, agent loops, memory stores, RAG pipelines, config-file loaders, or proxy/gateway servers.
 
-**Status:** M0 (normative spec + 111-case executable Conformance TCK), M1 (Rust North Star `rust/`), and M2 (TypeScript
-`ts/`, Python `python/`, Java 25 `java/`, and Go `go/`) are all implemented and hardened at 100% parity against
-`tck/manifest.json`.
+**Status:** pre-release. All five implementations pass 100% of `tck/manifest.json`. Nothing is published to a package
+registry yet; Java `0.1.0-SNAPSHOT` builds go to `maven.descoped.io` from CI.
 
 ## Repository layout
 
@@ -23,18 +22,22 @@ tck/vectors/*.json                         # Layer 1 pure conformance vectors
 tck/wire/*.json, tck/server/               # Layer 2 declarative HTTP+SSE scenarios + loopback Rust server
 tck/smoke-selftest/                        # loopback scenarios that self-test the opt-in live smoke runners
 rust/     descoped-llm-client (crates.io)  # Rust 2024 North Star
-ts/       @descoped/llm-client (npm)       # Node 24/26, pnpm, Vitest, strict ESM TS, zero runtime deps
+ts/       @descoped/llm-client (npm)       # Node >=24 (CI runs 24), pnpm, Vitest, strict ESM TS, zero runtime deps
 python/   descoped-llm-client (PyPI)       # Python >=3.11, uv, httpx only, pytest, ruff + ty (import descoped_llm_client)
 java/     io.descoped.llm:llm-client       # Java 25, ./mvnw, JPMS, JUnit 6, optional safe-buffers (Maven Central)
 go/       github.com/descoped/llm-client/go # Go 1.26, stdlib-only (zero external runtime deps)
 ```
+
+The registry names are publishing targets; none is published yet. Every language's tests build `tck/server` with `cargo`
+and run `tck/verify_parity.py` with `python3`, so a Rust toolchain and Python 3 are needed next to the language's own.
 
 Every language builds on its own and MUST pass **100% of `tck/manifest.json`** (`tck/verify_parity.py`). When a language
 disagrees with a TCK case, fix the language, not the fixture, unless `spec/v0.1.md` changes too.
 
 ## Invariants (never violate)
 
-- **Public-repo neutrality:** this repository is public. Never include private repository names, private paths,
+- **Public-repo neutrality:** this repository is open source (public or about to be): treat every tracked file and every
+  commit as public. Never include private repository names, private paths,
   internal URLs, personal data, or secrets in code, fixtures, docs, commits, or PRs. Write every implementation cleanly
   from scratch against `spec/v0.1.md`.
 - **Zero framework layer & standalone config-lib independence:** no chains, prompt templates, agent loops, memory
@@ -49,17 +52,30 @@ disagrees with a TCK case, fix the language, not the fixture, unless `spec/v0.1.
   secret-free projection for health/status output.
 - **Closed vocabularies:** every sum type is matched exhaustively, with no default or wildcard branch (Rust `match`,
   TS `never`, Python `assert_never`, Java `sealed` + `switch` without `default`, Go exhaustive switch + canaries).
-- **Fail closed:** refuse unknown parameter keys, incompatible credential kinds, duplicate tool names, unadvertised
+- **Fail closed:** refuse unknown parameter keys, incompatible credential kinds, credentials that are not printable
+  ASCII, empty or duplicate tool names, unadvertised
   capabilities (before any network call), ambiguous model routes (no hidden namesake tie-breaker), Azure fields on
   non-`openai_compatible` kinds, and non-loopback `http://` base URLs.
 - **Secrets:** never in string, debug, JSON, or repr output, logs, errors, or health projections (`<redacted:kind>`).
-  Rust wipes secrets with `zeroize`; Java wipes private mutable byte buffers on close by default (zero JVM flags
-  needed) and supports opt-in off-heap guarded native memory via optional `io.descoped.safe:safe-buffers`
-  (`requires static io.descoped.safe`); Go zeros secret byte slices on close.
+  Every concrete provider owns its own copy of the secret bytes, wipes it on close/drop, and fails closed with
+  `configuration` on any later operation; closing the caller's `ProviderCredential` right after creating a provider is
+  safe. Rust wipes secrets with `zeroize`; TypeScript zeros its owned `Uint8Array` on `close()` / `[Symbol.dispose]()`;
+  Python zeros its owned `bytearray` on `aclose()`; Java wipes private mutable byte buffers on close by default (zero
+  JVM flags needed) and supports opt-in off-heap guarded native memory via optional `io.descoped.safe:safe-buffers`
+  (`requires static io.descoped.safe`); Go zeros secret byte slices on close. A key passed as an immutable string (TS,
+  Python, Go, Rust, Java `String` overloads) is the caller's copy and cannot be wiped by the library.
 - **Requests & token accounting:** `model` and `max_tokens` are always caller-supplied (`min_output_tokens`: 16 for
   OpenAI Responses, 1 otherwise). Opaque `signature`, `encrypted`, and `redacted_thinking` values round-trip verbatim.
   Per-provider `TokenUsage`: OpenAI `output_tokens` already includes `reasoning_tokens` (never double-count); Gemini
   adds `candidatesTokenCount + thoughtsTokenCount`; Anthropic sums `input_tokens + cache_creation + cache_read`.
+- **Facade & `list_models`:** the facade stays thin and stateless: the 7 direct vendor factories (each closes its
+  temporary credential), `LlmResponse` projections (`text`, `thinking`, `tool_uses`, `to_assistant_message` verbatim,
+  strict `parse_json` with no fence stripping), `Message` tool-result constructors (`tool_results` refuses an empty
+  list), and one `collect_stream` helper (`push` before `on_chunk`; the stream is always closed). No tool executors,
+  routers or bound-model objects. `list_models` is live over the shared egress, follows Anthropic and Gemini pagination
+  (`MAX_MODEL_LIST_PAGES = 20`; a repeated or missing cursor, or exceeding the cap, fails as `parse`), fills
+  `capabilities` from `capabilities_for(id)`, and fails closed with `configuration` for Gemini Vertex (`gcp_adc`) and
+  for `ReplayProvider`; it never returns a silent empty list.
 - **Streaming & SSE:** bounded WHATWG-subset SSE parser (`MAX_SSE_LINE_BYTES = 1 MiB`) + one normative `StreamAggregator`
   producing the exact same `LlmResponse` (including `FinishReason`) as `dispatch()`. Every `AggregatorError` maps to
   `LlmProviderError.parse`.
@@ -84,26 +100,30 @@ disagrees with a TCK case, fix the language, not the fixture, unless `spec/v0.1.
 
 - **One change, five languages, one order.** A change in behaviour goes `spec/v0.1.md` → TCK (`tck/vectors/` or
   `tck/wire/`, plus `tck/manifest.json`) → Rust North Star → TypeScript, Python, Java, Go. It is done when `just check`
-  passes (111/111 in every language, or the new count), `CHANGELOG.md` has it under `Unreleased`, and the READMEs it
-  touches say the same as the code.
+  passes (100% of the manifest in every language), `CHANGELOG.md` has it under `Unreleased`, and the READMEs it touches
+  say the same as the code. Do not write case counts into prose: they go stale; `tck/manifest.json` is the count.
 - **Sharing the checkout.** Leave other sessions' uncommitted or untracked files alone. Plans, analyses and
-  decisions live in the owner's private dossier (see the user-level instructions), never in tracked files here.
+  decisions are kept outside this repository, never in tracked files.
 
 ## Commands
 
 ```sh
-just check           # validate JSON schemas, TCK vectors/wire scenarios, tck/server tests, and all 5 languages (111/111 parity)
-just tck-validate    # run python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root .
-just tck-server-test # cargo test --manifest-path tck/server/Cargo.toml --locked
+just check           # validate JSON schemas, TCK vectors/wire scenarios, tck/server tests, and all 5 languages (100% parity)
+just tck-validate    # run python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . (Draft 2020-12 validation
+                     # of the manifest and wire files runs only when `jsonschema` is installed; CI requires it)
+just tck-server-test # cargo test --manifest-path tck/server/Cargo.toml --locked (also tck-server-{fmt,clippy,build,run})
 just tck-rust        # cargo fmt/clippy/test on rust/ + 100% parity gate
 cargo test --manifest-path rust/Cargo.toml -- tck_conformance_100_percent # run single Rust test
 just tck-ts          # pnpm typecheck/build/test on ts/ + 100% parity gate
 pnpm --dir ts exec vitest run -t "<name>"                                 # run single TS test
 just tck-python      # uv ruff/ty/pytest on python/ + 100% parity gate
 uv --directory python run pytest -k "<name>"                              # run single Python test
-just tck-java        # ./java/mvnw test javadoc:javadoc + 100% parity gate
+just tck-java        # ./java/mvnw test javadoc:javadoc, then the -Psafe-buffers test pass, + 100% parity gate
 ./java/mvnw -B -f java/pom.xml test -Dtest=TckConformanceTest             # run single Java test
 just tck-go          # gofmt/vet/race test on go/ + 100% parity gate
 go -C go test -run TestTCKConformance100Percent ./...                     # run single Go test
 just smoke           # opt-in live vendor smoke tests across all 5 languages (also smoke-{rust,ts,python,java,go}; never in PR CI)
 ```
+
+`cargo … --manifest-path` run from the repository root uses the default toolchain, not `rust/rust-toolchain.toml`; run
+inside `rust/` (or set `RUSTUP_TOOLCHAIN`) when the pinned version matters.

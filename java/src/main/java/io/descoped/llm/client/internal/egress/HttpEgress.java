@@ -50,6 +50,9 @@ public final class HttpEgress implements AutoCloseable {
     /** Maximum error body bytes read on non-2xx streaming responses (1 MiB). */
     public static final int MAX_ERROR_BODY_BYTES = 1_048_576;
 
+    /** Largest unary response body that is buffered (spec section 6.1); a larger one fails as parse. */
+    public static final int MAX_RESPONSE_BODY_BYTES = 33_554_432;
+
     private static final System.Logger LOGGER = System.getLogger(HttpEgress.class.getName());
 
     private final HttpClient client;
@@ -133,6 +136,7 @@ public final class HttpEgress implements AutoCloseable {
                         requestFactory);
 
         int status = resp.statusCode();
+        boolean success = status >= 200 && status < 300;
         HttpHeaders headers = resp.headers();
         RawByteStream rawStream = resp.body();
         try {
@@ -148,7 +152,12 @@ public final class HttpEgress implements AutoCloseable {
                             cancel,
                             deadlineNanos,
                             UpstreamTimeoutPhase.REQUEST_DEADLINE,
-                            Integer.MAX_VALUE);
+                            success ? MAX_RESPONSE_BODY_BYTES + 1 : MAX_ERROR_BODY_BYTES);
+            if (success && body.length > MAX_RESPONSE_BODY_BYTES) {
+                throw new LlmProviderError.Parse(
+                                "response body exceeds " + MAX_RESPONSE_BODY_BYTES + " bytes")
+                        .toException();
+            }
             return new UnaryResponse(status, headers, body);
         } finally {
             rawStream.cancel();
@@ -168,8 +177,28 @@ public final class HttpEgress implements AutoCloseable {
         Objects.requireNonNull(cancel, "cancel");
         Objects.requireNonNull(requestFactory, "requestFactory");
 
+        // Stream idle is measured on raw wire bytes, so the body must not be content-encoded.
         HttpResponse<RawByteStream> resp =
-                retry429(cancel, null, UpstreamTimeoutPhase.AWAITING_RESPONSE, requestFactory);
+                retry429(
+                        cancel,
+                        null,
+                        UpstreamTimeoutPhase.AWAITING_RESPONSE,
+                        () ->
+                                HttpRequest.newBuilder(requestFactory.get(), (name, value) -> true)
+                                        .setHeader("Accept-Encoding", "identity")
+                                        .build());
+        // A server that ignores identity would feed compressed bytes to the SSE parser: refuse.
+        if (resp.statusCode() >= 200
+                && resp.statusCode() < 300
+                && resp.headers().allValues("content-encoding").stream()
+                        .flatMap(value -> java.util.Arrays.stream(value.split(",")))
+                        .map(String::trim)
+                        .anyMatch(token -> !token.isEmpty() && !token.equalsIgnoreCase("identity"))) {
+            resp.body().cancel();
+            throw new LlmProviderError.Parse(
+                            "streaming response is content-encoded although identity was requested")
+                    .toException();
+        }
         return new StreamResponse(resp.statusCode(), resp.headers(), resp.body());
     }
 

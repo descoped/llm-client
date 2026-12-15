@@ -28,7 +28,12 @@ def _jcs_number(val: int | float) -> str:
     if isinstance(val, int) and not isinstance(val, bool):
         if -_MAX_SAFE_INT <= val <= _MAX_SAFE_INT:
             return str(val)
-        val = float(val)
+        try:
+            val = float(val)
+        except OverflowError as exc:
+            raise LlmProviderError.internal(
+                "integer too large for JCS (not an IEEE 754 double)"
+            ) from exc
     if not math.isfinite(val):
         raise LlmProviderError.internal(
             f"non-finite floating point number not allowed in JCS: {val!r}"
@@ -37,7 +42,10 @@ def _jcs_number(val: int | float) -> str:
         return "0"
     sign = "-" if math.copysign(1.0, val) < 0 else ""
     a = abs(val)
-    if a == math.trunc(a) and a < 1e21:
+    # Integers up to 2^53 are exact. Above that, ECMAScript Number::toString (RFC 8785) prints the
+    # shortest round-trip digits padded with zeros, which the repr() path below produces; int(a)
+    # would print the exact binary expansion instead.
+    if a == math.trunc(a) and a <= 2**53:
         return f"{sign}{int(a)}"
     s = repr(a)
     if "e" in s or "E" in s:

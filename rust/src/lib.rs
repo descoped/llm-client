@@ -30,7 +30,10 @@ pub use profile::{ProviderKind, ProviderProfile, ProviderProfileParams};
 pub use provider::{
     ChunkStream, ClientOptions, LlmProvider, MAX_MODEL_LIST_PAGES, collect_stream, preflight_check,
 };
-pub use routing::{ResolvedModelRoute, refuse_ambiguous_routes, resolve_model_route};
+pub use routing::{
+    CatalogReconciliation, ResolvedModelRoute, reconcile_catalog, refuse_ambiguous_routes,
+    resolve_model_route,
+};
 pub use schema::{
     DialectViolation, coerce_via_tool_use, extract_coerced_response, is_strict_conformant,
     validate_dialect,
@@ -38,8 +41,7 @@ pub use schema::{
 pub use sse::{MAX_SSE_LINE_BYTES, SseEvent, SseParseError, SseParser};
 pub use tokio_util::sync::CancellationToken;
 pub use types::{
-    ContentBlock, FinishReason, LlmRequest, LlmResponse, Message, MissingCapabilities, ModelInfo,
-    ModelRequirements, ModelSpec, ProviderCapability, ReasoningEffort, ResponseFormat, Role,
-    SafetyCategory, Sampling, StreamingChunk, TokenUsage, ToolChoice, ToolDefinition, ToolUseRef,
-    UpstreamRoute,
+    ContentBlock, FinishReason, LlmRequest, LlmResponse, Message, ModelInfo, ModelSpec,
+    ProviderCapability, ReasoningEffort, ResponseFormat, Role, SafetyCategory, Sampling,
+    StreamingChunk, TokenUsage, ToolChoice, ToolDefinition, ToolUseRef, UpstreamRoute,
 };

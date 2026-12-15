@@ -233,6 +233,9 @@ async def multi_turn_tool_replay(provider: LlmProvider) -> LlmResponse:
         )
     )
 
+    if not turn_1.tool_uses:
+        return turn_1
+
     # Preserve thinking blocks, signatures, and tool_use blocks verbatim on replay.
     messages.append(turn_1.to_assistant_message())
     if len(turn_1.tool_uses) == 1:

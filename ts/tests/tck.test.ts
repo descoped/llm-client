@@ -45,6 +45,7 @@ import {
   ProviderCredential,
   ProviderProfile,
   RecordingProvider,
+  reconcileCatalog,
   refuseAmbiguousRoutes,
   ReplayProvider,
   requestDigest,
@@ -287,6 +288,7 @@ function runCredentialVectors(passed: string[], failed: string[]): void {
       id: string;
       provider_kind?: ProviderKind;
       base_url?: string;
+      client_options?: { openrouter_referer?: string; openrouter_title?: string };
       credential: Record<string, unknown> | null;
       expected: {
         ok: boolean;
@@ -310,7 +312,14 @@ function runCredentialVectors(passed: string[], failed: string[]): void {
         ...(baseUrl === undefined ? {} : { base_url: baseUrl }),
       });
       try {
-        using _p = createProvider(profile, cred);
+        using _p = createProvider(profile, cred, {
+          ...(c.client_options?.openrouter_referer !== undefined
+            ? { openrouterReferer: c.client_options.openrouter_referer }
+            : {}),
+          ...(c.client_options?.openrouter_title !== undefined
+            ? { openrouterTitle: c.client_options.openrouter_title }
+            : {}),
+        });
         ok = c.expected.ok;
       } catch (err) {
         ok =
@@ -346,6 +355,32 @@ function runCredentialVectors(passed: string[], failed: string[]): void {
       }
     }
     if (ok) {
+      passed.push(c.id);
+    } else {
+      console.error("FAIL", c.id);
+      failed.push(c.id);
+    }
+  }
+}
+
+function runReconcileVectors(passed: string[], failed: string[]): void {
+  const doc = loadJson(join(REPO_ROOT, "tck/vectors/catalog-reconciliation.json")) as {
+    catalog: unknown[];
+    cases: Array<{
+      id: string;
+      kind: ProviderKind;
+      listed: string[];
+      expected: { uncataloged: string[]; unlisted: string[] };
+    }>;
+  };
+  const catalog: ModelSpec[] = doc.catalog.map(parseModelSpec);
+  for (const c of doc.cases) {
+    const listed = c.listed.map((id) => ({ id, capabilities: new Set<ProviderCapability>() }));
+    const got = reconcileCatalog(c.kind, catalog, listed);
+    if (
+      deepEqual(got.uncataloged, c.expected.uncataloged) &&
+      deepEqual(got.unlisted, c.expected.unlisted)
+    ) {
       passed.push(c.id);
     } else {
       console.error("FAIL", c.id);
@@ -1080,6 +1115,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
       runProfileVectors(passed, failed);
       runCredentialVectors(passed, failed);
       runRoutingVectors(passed, failed);
+      runReconcileVectors(passed, failed);
       runSseVectors(passed, failed);
       runAggregatorVectors(passed, failed);
       runSchemaVectors(passed, failed);

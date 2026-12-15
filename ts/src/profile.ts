@@ -78,12 +78,16 @@ const KNOWN_PROFILE_FIELDS: ReadonlySet<string> = new Set([
   "default_reasoning",
 ]);
 
-function isLoopbackHost(hostname: string): boolean {
-  const lower = hostname.toLowerCase();
-  if (lower.startsWith("[::ffff:") || lower.startsWith("::ffff:")) {
-    return false;
-  }
-  return lower === "localhost" || lower === "127.0.0.1" || lower === "[::1]" || lower === "::1";
+/**
+ * Exact loopback hosts only (spec §2.1), judged on the host as written: `localhost`
+ * (case-insensitive), `127.0.0.1` and `[::1]`. The URL parser's normal forms (`127.1`,
+ * `2130706433`, `0x7f.0.0.1`, `[0:0:0:0:0:0:0:1]`) are refused.
+ */
+function isLoopbackAuthority(authority: string): boolean {
+  const host = authority.startsWith("[")
+    ? authority.slice(0, authority.indexOf("]") + 1)
+    : (authority.split(":")[0] ?? "");
+  return host.toLowerCase() === "localhost" || host === "127.0.0.1" || host === "[::1]";
 }
 
 function validateAndNormalizeBaseUrl(raw: string): { normalized: string; loopback: boolean } {
@@ -103,13 +107,21 @@ function validateAndNormalizeBaseUrl(raw: string): { normalized: string; loopbac
     }
   }
 
+  if (!raw.includes("://")) {
+    throw new ProfileValidationError({
+      kind: "invalid_base_url",
+      detail: "base_url must be an absolute URL with scheme://authority",
+    });
+  }
+
   let parsed: URL;
   try {
     parsed = new URL(raw);
-  } catch (err) {
+  } catch {
+    // The message never echoes `raw`: it may carry `user:password@` userinfo.
     throw new ProfileValidationError({
       kind: "invalid_base_url",
-      detail: `malformed URL '${raw}': ${err instanceof Error ? err.message : String(err)}`,
+      detail: "malformed URL",
     });
   }
 
@@ -119,18 +131,15 @@ function validateAndNormalizeBaseUrl(raw: string): { normalized: string; loopbac
       detail: "base_url must not contain userinfo",
     });
   }
-  // Check raw authority for bare `@` (e.g. `https://@example.com`).
-  const schemeEnd = raw.indexOf("://");
-  if (schemeEnd !== -1) {
-    const afterScheme = raw.slice(schemeEnd + 3);
-    const slashIdx = afterScheme.search(/[/?#]/);
-    const authority = slashIdx === -1 ? afterScheme : afterScheme.slice(0, slashIdx);
-    if (authority.includes("@")) {
-      throw new ProfileValidationError({
-        kind: "invalid_base_url",
-        detail: "base_url must not contain userinfo",
-      });
-    }
+  // The authority as written, so a bare `@` (`https://@example.com`) is userinfo too.
+  const afterScheme = raw.slice(raw.indexOf("://") + 3);
+  const authorityEnd = afterScheme.search(/[/?#]/);
+  const authority = authorityEnd === -1 ? afterScheme : afterScheme.slice(0, authorityEnd);
+  if (authority.includes("@")) {
+    throw new ProfileValidationError({
+      kind: "invalid_base_url",
+      detail: "base_url must not contain userinfo",
+    });
   }
 
   if (parsed.search !== "" || parsed.hash !== "" || raw.includes("?") || raw.includes("#")) {
@@ -147,7 +156,7 @@ function validateAndNormalizeBaseUrl(raw: string): { normalized: string; loopbac
     });
   }
 
-  const loopback = isLoopbackHost(parsed.hostname);
+  const loopback = isLoopbackAuthority(authority);
   if (parsed.protocol === "https:") {
     // Allowed
   } else if (parsed.protocol === "http:") {
@@ -229,14 +238,14 @@ export class ProviderProfile {
     if (typeof params.id !== "string" || !isValidIdentifier(params.id)) {
       throw new ProfileValidationError({
         kind: "invalid_id",
-        detail: `id '${String(params.id)}' must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`,
+        detail: "id must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$",
       });
     }
 
     if (!isProviderKind(params.kind)) {
       throw new ProfileValidationError({
         kind: "invalid_id",
-        detail: `invalid kind: ${String(params.kind)}`,
+        detail: "invalid kind",
       });
     }
 
@@ -305,7 +314,9 @@ export class ProviderProfile {
     const allowsAuthless =
       params.kind === "openai_compatible" && isLoopback && apiVersion === undefined;
 
-    const serves = params.serves !== undefined && params.serves !== null ? [...params.serves] : [];
+    // Duplicates are dropped, keeping the first occurrence (spec: `serves` is normalized).
+    const serves =
+      params.serves !== undefined && params.serves !== null ? [...new Set(params.serves)] : [];
     const defaultModel =
       params.default_model !== undefined && params.default_model !== null
         ? params.default_model
@@ -318,7 +329,7 @@ export class ProviderProfile {
     if (defaultReasoning !== undefined && !isReasoningEffort(defaultReasoning)) {
       throw new ProfileValidationError({
         kind: "invalid_id",
-        detail: `invalid default_reasoning: ${String(defaultReasoning)}`,
+        detail: "invalid default_reasoning",
       });
     }
 
@@ -361,7 +372,7 @@ export class ProviderProfile {
     if (!isProviderKind(kindVal)) {
       throw new ProfileValidationError({
         kind: "invalid_id",
-        detail: `invalid kind: ${String(kindVal)}`,
+        detail: "invalid kind",
       });
     }
 
@@ -397,7 +408,7 @@ export class ProviderProfile {
       if (!isReasoningEffort(rawReasoning)) {
         throw new ProfileValidationError({
           kind: "invalid_id",
-          detail: `invalid default_reasoning: ${String(rawReasoning)}`,
+          detail: "invalid default_reasoning",
         });
       }
       default_reasoning = rawReasoning;

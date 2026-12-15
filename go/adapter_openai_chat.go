@@ -42,6 +42,9 @@ func NewOpenAICompatibleProvider(
 	cred *ProviderCredential,
 	options ClientOptions,
 ) (*OpenAIChatProvider, error) {
+	if err := options.validate(); err != nil {
+		return nil, err
+	}
 	if profile == nil || profile.Kind() != ProviderKindOpenAICompatible {
 		return nil, NewConfigurationError("NewOpenAICompatibleProvider requires ProviderKindOpenAICompatible")
 	}
@@ -104,6 +107,9 @@ func NewOpenRouterProvider(
 	cred *ProviderCredential,
 	options ClientOptions,
 ) (*OpenAIChatProvider, error) {
+	if err := options.validate(); err != nil {
+		return nil, err
+	}
 	if profile == nil || profile.Kind() != ProviderKindOpenRouter {
 		return nil, NewConfigurationError("NewOpenRouterProvider requires ProviderKindOpenRouter")
 	}

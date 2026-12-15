@@ -14,14 +14,14 @@ use descoped_llm_client::error::{
 };
 use descoped_llm_client::profile::{ProviderKind, ProviderProfile, ProviderProfileParams};
 use descoped_llm_client::provider::{ChunkStream, ClientOptions, LlmProvider, collect_stream};
-use descoped_llm_client::routing::resolve_model_route;
+use descoped_llm_client::routing::{reconcile_catalog, resolve_model_route};
 use descoped_llm_client::schema::{
     coerce_via_tool_use, extract_coerced_response, is_strict_conformant, validate_dialect,
 };
 use descoped_llm_client::sse::{SseEvent, SseParseError, SseParser};
 use descoped_llm_client::types::{
-    ContentBlock, FinishReason, LlmRequest, LlmResponse, Message, ModelInfo, ModelRequirements,
-    ModelSpec, ProviderCapability, ReasoningEffort, ResponseFormat, SafetyCategory, StreamingChunk,
+    ContentBlock, FinishReason, LlmRequest, LlmResponse, Message, ModelInfo, ModelSpec,
+    ProviderCapability, ReasoningEffort, ResponseFormat, SafetyCategory, StreamingChunk,
     ToolChoice,
 };
 use serde_json::{Value, json};
@@ -204,7 +204,12 @@ fn run_credential_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Ve
                 default_reasoning: None,
             })
             .unwrap();
-            match create_provider(profile, cred, ClientOptions::default()) {
+            let mut options = ClientOptions::default();
+            if let Some(co) = case.get("client_options") {
+                options.openrouter_referer = co["openrouter_referer"].as_str().map(String::from);
+                options.openrouter_title = co["openrouter_title"].as_str().map(String::from);
+            }
+            match create_provider(profile, cred, options) {
                 Err(e) => {
                     !exp["ok"].as_bool().unwrap()
                         && e.kind_str() == exp["error_kind"].as_str().unwrap()
@@ -233,6 +238,37 @@ fn run_credential_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Ve
             }
         };
         if ok {
+            passed.push(id);
+        } else {
+            eprintln!("FAIL {id}");
+            failed.push(id);
+        }
+    }
+}
+
+fn run_reconcile_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<String>) {
+    let doc = load_json(&root.join("tck/vectors/catalog-reconciliation.json"));
+    let catalog: Vec<ModelSpec> = serde_json::from_value(doc["catalog"].clone()).unwrap();
+    for case in doc["cases"].as_array().unwrap() {
+        let id = case["id"].as_str().unwrap().to_string();
+        let kind: ProviderKind = serde_json::from_value(case["kind"].clone()).unwrap();
+        let listed: Vec<ModelInfo> = case["listed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| ModelInfo {
+                id: i.as_str().unwrap().to_string(),
+                display_name: None,
+                context_window: None,
+                max_output: None,
+                capabilities: Default::default(),
+            })
+            .collect();
+        let got = reconcile_catalog(kind, &catalog, &listed);
+        let exp = &case["expected"];
+        let uncataloged: Vec<String> = serde_json::from_value(exp["uncataloged"].clone()).unwrap();
+        let unlisted: Vec<String> = serde_json::from_value(exp["unlisted"].clone()).unwrap();
+        if got.uncataloged == uncataloged && got.unlisted == unlisted {
             passed.push(id);
         } else {
             eprintln!("FAIL {id}");
@@ -1003,6 +1039,7 @@ async fn tck_conformance_100_percent() {
     run_profile_vectors(&root, &mut passed, &mut failed);
     run_credential_vectors(&root, &mut passed, &mut failed);
     run_routing_vectors(&root, &mut passed, &mut failed);
+    run_reconcile_vectors(&root, &mut passed, &mut failed);
     run_sse_vectors(&root, &mut passed, &mut failed);
     run_aggregator_vectors(&root, &mut passed, &mut failed);
     run_schema_vectors(&root, &mut passed, &mut failed);
@@ -1501,7 +1538,7 @@ fn review_regressions_fail_closed() {
     .unwrap_err();
     assert_eq!(ws_err.kind_str(), "invalid_base_url");
 
-    // 8. deny_unknown_fields applies to ModelInfo, ModelRequirements, LlmProviderError,
+    // 8. deny_unknown_fields applies to ModelInfo, LlmProviderError,
     //    CassetteEntry, and LlmCassette.
     assert!(
         serde_json::from_value::<ModelInfo>(json!({
@@ -1511,14 +1548,6 @@ fn review_regressions_fail_closed() {
             "max_output": null,
             "capabilities": [],
             "extra": true
-        }))
-        .is_err()
-    );
-    assert!(
-        serde_json::from_value::<ModelRequirements>(json!({
-            "capabilities": [],
-            "min_context_window": null,
-            "extra": 1
         }))
         .is_err()
     );
@@ -1627,10 +1656,10 @@ fn credential_is_required_except_for_loopback_openai_compatible() {
 
 #[test]
 fn one_credential_builds_providers_for_several_profiles() {
+    let cred = ProviderCredential::api_key("sk-or-shared").unwrap();
     for id in ["or-claude", "or-cheap"] {
         let profile =
             ProviderProfile::new(ProviderProfileParams::new(id, ProviderKind::Openrouter)).unwrap();
-        let cred = ProviderCredential::api_key("sk-or-shared").unwrap();
-        assert!(create_provider(profile, Some(cred), ClientOptions::default()).is_ok());
+        assert!(create_provider(profile, Some(cred.clone()), ClientOptions::default()).is_ok());
     }
 }

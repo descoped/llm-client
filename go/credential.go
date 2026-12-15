@@ -67,6 +67,9 @@ func validateHeaderSecret(val, label string) *LlmProviderError {
 			return NewConfigurationError(fmt.Sprintf("%s must contain only printable ASCII characters (0x20..0x7E)", label))
 		}
 	}
+	if val[0] == ' ' || val[len(val)-1] == ' ' {
+		return NewConfigurationError(fmt.Sprintf("%s must not start or end with a space", label))
+	}
 	return nil
 }
 

@@ -36,6 +36,10 @@ function encodeAndValidateHeaderSecret(value: string, label: string): Uint8Array
       );
     }
   }
+  if (value.startsWith(" ") || value.endsWith(" ")) {
+    bytes.fill(0);
+    throw LlmClientError.configuration(`${label} must not start or end with a space`);
+  }
   return bytes;
 }
 

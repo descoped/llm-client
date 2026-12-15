@@ -200,7 +200,16 @@ func runCredentialVectors(t *testing.T, root string, passed, failed *[]string) {
 				if perr != nil {
 					t.Fatalf("%s: NewProviderProfile failed: %v", id, perr)
 				}
-				provider, cerr := CreateProvider(prof, cred, DefaultClientOptions())
+				opts := DefaultClientOptions()
+				if co, hasCO := jsonMap(c, "client_options"); hasCO {
+					if v, ok := jsonString(co, "openrouter_referer"); ok {
+						opts.OpenRouterReferer = &v
+					}
+					if v, ok := jsonString(co, "openrouter_title"); ok {
+						opts.OpenRouterTitle = &v
+					}
+				}
+				provider, cerr := CreateProvider(prof, cred, opts)
 				wantOK, _ := jsonBool(exp, "ok")
 				if cerr == nil {
 					_ = provider.Close()
@@ -245,6 +254,41 @@ func runCredentialVectors(t *testing.T, root string, passed, failed *[]string) {
 			*passed = append(*passed, id)
 		} else {
 			t.Logf("FAIL %s", id)
+			*failed = append(*failed, id)
+		}
+	}
+}
+
+func runReconcileVectors(t *testing.T, root string, passed, failed *[]string) {
+	doc := loadJSONFile(t, filepath.Join(root, "tck", "vectors", "catalog-reconciliation.json"))
+	catBytes, _ := marshalJSONNoEscape(doc["catalog"])
+	var catalog []ModelSpec
+	if err := json.Unmarshal(catBytes, &catalog); err != nil {
+		t.Fatalf("parse catalog: %v", err)
+	}
+	ids := func(raw any) []string {
+		out := []string{}
+		for _, v := range raw.([]any) {
+			out = append(out, v.(string))
+		}
+		return out
+	}
+	cases, _ := jsonSlice(doc, "cases")
+	for _, rawCase := range cases {
+		c := rawCase.(map[string]any)
+		id, _ := jsonString(c, "id")
+		kind, _ := jsonString(c, "kind")
+		var listed []ModelInfo
+		for _, listedID := range ids(c["listed"]) {
+			listed = append(listed, ModelInfo{ID: listedID})
+		}
+		got := ReconcileCatalog(ProviderKind(kind), catalog, listed)
+		exp := c["expected"].(map[string]any)
+		if slices.Equal(got.Uncataloged, ids(exp["uncataloged"])) &&
+			slices.Equal(got.Unlisted, ids(exp["unlisted"])) {
+			*passed = append(*passed, id)
+		} else {
+			t.Errorf("%s: got %+v", id, got)
 			*failed = append(*failed, id)
 		}
 	}
@@ -1127,6 +1171,7 @@ func TestTCKConformance100Percent(t *testing.T) {
 	runProfileVectors(t, root, &passed, &failed)
 	runCredentialVectors(t, root, &passed, &failed)
 	runRoutingVectors(t, root, &passed, &failed)
+	runReconcileVectors(t, root, &passed, &failed)
 	runSSEVectors(t, root, &passed, &failed)
 	runAggregatorVectors(t, root, &passed, &failed)
 	runSchemaVectors(t, root, &passed, &failed)

@@ -48,6 +48,11 @@ fn validate_header_secret(val: &str, label: &str) -> Result<(), LlmProviderError
             "{label} must contain only printable ASCII characters"
         )));
     }
+    if val.starts_with(' ') || val.ends_with(' ') {
+        return Err(LlmProviderError::configuration(format!(
+            "{label} must not start or end with a space"
+        )));
+    }
     Ok(())
 }
 

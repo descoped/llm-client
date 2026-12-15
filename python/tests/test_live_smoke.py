@@ -348,6 +348,14 @@ async def run_smoke_target(provider: LlmProvider, target_name: str, model: str) 
     )
     print(f"[smoke] {target_name} ({model}): structured_output ok")
 
+    # 5. list_models
+    models = await provider.list_models()
+    assert models, f"{target_name}: list_models returned no models"
+    for info in models:
+        assert info.id.strip(), f"{target_name}: list_models returned an empty id"
+        assert info.capabilities, f"{target_name}: list_models {info.id!r} has no capabilities"
+    print(f"[smoke] {target_name} ({model}): list_models ok ({len(models)} models)")
+
 
 def _build_live_targets() -> list[_LiveTarget]:
     targets: list[_LiveTarget] = []

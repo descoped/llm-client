@@ -376,6 +376,27 @@ async fn run_smoke_target(
         structured_resp.usage.input_tokens, structured_resp.usage.output_tokens
     );
 
+    // 5. list_models
+    let models = provider
+        .list_models(&cancel)
+        .await
+        .map_err(|e| format!("{target_name}/list_models failed: {e}"))?;
+    if models.is_empty() {
+        return Err(format!("{target_name}/list_models returned no models"));
+    }
+    if let Some(bad) = models
+        .iter()
+        .find(|m| m.id.trim().is_empty() || m.capabilities.is_empty())
+    {
+        return Err(format!(
+            "{target_name}/list_models returned an incomplete entry: {bad:?}"
+        ));
+    }
+    println!(
+        "[smoke] target={target_name} model={model} check=list_models ok models={}",
+        models.len()
+    );
+
     Ok(())
 }
 

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ipaddress
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -29,21 +28,24 @@ def is_valid_identifier(value: str) -> bool:
     return bool(_IDENT_RE.fullmatch(value))
 
 
-def _is_loopback_host(hostname: str) -> bool:
-    if hostname.lower() == "localhost":
-        return True
-    try:
-        ip = ipaddress.ip_address(hostname)
-    except ValueError:
-        return False
-    if isinstance(ip, ipaddress.IPv4Address):
-        return ip == ipaddress.IPv4Address("127.0.0.1")
-    return ip == ipaddress.IPv6Address("::1")
+def _is_loopback_authority(authority: str) -> bool:
+    """Exact loopback hosts only (spec §2.1), judged on the host as written.
+
+    `localhost` (case-insensitive), `127.0.0.1` and `[::1]`; the parser's normal forms (`127.1`,
+    `2130706433`, `0x7f.0.0.1`, `[0:0:0:0:0:0:0:1]`) are refused.
+    """
+    host = (
+        authority[: authority.find("]") + 1]
+        if authority.startswith("[")
+        else authority.split(":")[0]
+    )
+    return host.lower() == "localhost" or host in ("127.0.0.1", "[::1]")
 
 
 def validate_and_normalize_base_url(raw: str) -> tuple[str, bool]:
     if not raw or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in raw):
-        raise ProfileError.invalid_base_url(f"malformed URL '{raw}'")
+        # Messages never echo `raw`: it may carry `user:password@` userinfo.
+        raise ProfileError.invalid_base_url("malformed URL")
     if "?" in raw or "#" in raw:
         raise ProfileError.invalid_base_url("base_url must not contain query or fragment")
     try:
@@ -51,7 +53,7 @@ def validate_and_normalize_base_url(raw: str) -> tuple[str, bool]:
         # Validate port eagerly (raises ValueError on malformed or out-of-range port).
         _ = parsed.port
     except ValueError as exc:
-        raise ProfileError.invalid_base_url(f"malformed URL '{raw}': {exc}") from exc
+        raise ProfileError.invalid_base_url("malformed URL") from exc
 
     if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
         raise ProfileError.invalid_base_url("base_url must not contain userinfo")
@@ -62,7 +64,7 @@ def validate_and_normalize_base_url(raw: str) -> tuple[str, bool]:
     if not hostname:
         raise ProfileError.invalid_base_url("base_url must have a host")
 
-    loopback = _is_loopback_host(hostname)
+    loopback = _is_loopback_authority(parsed.netloc)
     scheme = parsed.scheme.lower()
     if scheme == "https":
         pass
@@ -116,9 +118,7 @@ class ProviderProfile:
     @classmethod
     def create(cls, params: ProviderProfileParams) -> ProviderProfile:
         if not is_valid_identifier(params.id):
-            raise ProfileError.invalid_id(
-                f"id '{params.id}' must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{{0,63}}$"
-            )
+            raise ProfileError.invalid_id("id must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
 
         # Azure fields allowed ONLY on openai_compatible
         if params.kind is not ProviderKind.OPENAI_COMPATIBLE:
@@ -165,7 +165,7 @@ class ProviderProfile:
             base_url=base_url,
             api_version=api_version,
             deployment=deployment,
-            serves=tuple(params.serves),
+            serves=tuple(dict.fromkeys(params.serves)),
             default_model=params.default_model,
             default_reasoning=params.default_reasoning,
             allows_authless=allows_authless,
@@ -190,7 +190,7 @@ class ProviderProfile:
         try:
             kind = ProviderKind(raw_kind)
         except ValueError as exc:
-            raise ProfileError.invalid_id(f"invalid kind '{raw_kind}'") from exc
+            raise ProfileError.invalid_id("invalid kind") from exc
 
         base_url = _opt_str(value, "base_url")
         api_version = _opt_str(value, "api_version")
@@ -218,9 +218,7 @@ class ProviderProfile:
             try:
                 default_reasoning = ReasoningEffort(raw_reasoning)
             except ValueError as exc:
-                raise ProfileError.invalid_id(
-                    f"invalid default_reasoning '{raw_reasoning}'"
-                ) from exc
+                raise ProfileError.invalid_id("invalid default_reasoning") from exc
         else:
             raise ProfileError.invalid_id("field 'default_reasoning' must be a string")
 

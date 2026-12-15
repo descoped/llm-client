@@ -23,6 +23,8 @@ def _validate_header_secret(val: str, label: str) -> bytes:
             raise LlmProviderError.configuration(
                 f"{label} must contain only printable ASCII characters (0x20..0x7E)"
             )
+    if encoded[0] == 0x20 or encoded[-1] == 0x20:
+        raise LlmProviderError.configuration(f"{label} must not start or end with a space")
     return encoded
 
 

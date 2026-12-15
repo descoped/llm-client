@@ -1,0 +1,200 @@
+{
+  "suite": "catalog-reconciliation",
+  "catalog": [
+    {
+      "provider": "anthropic",
+      "id": "claude-opus-4-5",
+      "aliases": [],
+      "context_window": 200000,
+      "max_output": 64000,
+      "capabilities": [
+        "basic_completion",
+        "streaming"
+      ],
+      "supported_reasoning": []
+    },
+    {
+      "provider": "anthropic",
+      "id": "claude-sonnet-4-5",
+      "aliases": [
+        "sonnet"
+      ],
+      "context_window": 200000,
+      "max_output": 64000,
+      "capabilities": [
+        "basic_completion",
+        "streaming"
+      ],
+      "supported_reasoning": []
+    },
+    {
+      "provider": "anthropic",
+      "id": "claude-haiku-4-5",
+      "aliases": [],
+      "context_window": 200000,
+      "max_output": 64000,
+      "capabilities": [
+        "basic_completion",
+        "streaming"
+      ],
+      "supported_reasoning": []
+    },
+    {
+      "provider": "openai",
+      "id": "gpt-6.2-sol",
+      "aliases": [
+        "sol-latest"
+      ],
+      "context_window": 200000,
+      "max_output": 64000,
+      "capabilities": [
+        "basic_completion",
+        "streaming"
+      ],
+      "supported_reasoning": []
+    },
+    {
+      "provider": "openai",
+      "id": "gpt-6.2-luna",
+      "aliases": [],
+      "context_window": 200000,
+      "max_output": 64000,
+      "capabilities": [
+        "basic_completion",
+        "streaming"
+      ],
+      "supported_reasoning": []
+    },
+    {
+      "provider": "gemini",
+      "id": "gemini-3.8-flash",
+      "aliases": [],
+      "context_window": 200000,
+      "max_output": 64000,
+      "capabilities": [
+        "basic_completion",
+        "streaming"
+      ],
+      "supported_reasoning": []
+    }
+  ],
+  "cases": [
+    {
+      "id": "vectors/reconcile/in-sync",
+      "description": "Every listed id is cataloged and every cataloged id is listed",
+      "kind": "anthropic",
+      "listed": [
+        "claude-opus-4-5",
+        "claude-sonnet-4-5",
+        "claude-haiku-4-5"
+      ],
+      "expected": {
+        "uncataloged": [],
+        "unlisted": []
+      }
+    },
+    {
+      "id": "vectors/reconcile/new-model-uncataloged",
+      "description": "A model the platform lists and the catalog lacks is reported as uncataloged",
+      "kind": "anthropic",
+      "listed": [
+        "claude-opus-4-5",
+        "claude-sonnet-4-5",
+        "claude-haiku-4-5",
+        "claude-opus-5-5"
+      ],
+      "expected": {
+        "uncataloged": [
+          "claude-opus-5-5"
+        ],
+        "unlisted": []
+      }
+    },
+    {
+      "id": "vectors/reconcile/catalog-model-unlisted",
+      "description": "Cataloged models the platform does not list are reported as unlisted, sorted",
+      "kind": "anthropic",
+      "listed": [
+        "claude-opus-4-5"
+      ],
+      "expected": {
+        "uncataloged": [],
+        "unlisted": [
+          "claude-haiku-4-5",
+          "claude-sonnet-4-5"
+        ]
+      }
+    },
+    {
+      "id": "vectors/reconcile/sorted-and-deduplicated",
+      "description": "Both reports are sorted and deduplicated whatever the listing order",
+      "kind": "anthropic",
+      "listed": [
+        "z-new",
+        "a-new",
+        "a-new",
+        "claude-opus-4-5",
+        "claude-sonnet-4-5",
+        "claude-haiku-4-5"
+      ],
+      "expected": {
+        "uncataloged": [
+          "a-new",
+          "z-new"
+        ],
+        "unlisted": []
+      }
+    },
+    {
+      "id": "vectors/reconcile/other-catalog-keys-ignored",
+      "description": "openai_compatible reconciles against the openai catalog key only",
+      "kind": "openai_compatible",
+      "listed": [
+        "gpt-6.2-sol"
+      ],
+      "expected": {
+        "uncataloged": [],
+        "unlisted": [
+          "gpt-6.2-luna"
+        ]
+      }
+    },
+    {
+      "id": "vectors/reconcile/alias-is-not-an-id",
+      "description": "A listed alias is not a canonical id: it is uncataloged and its model unlisted",
+      "kind": "anthropic",
+      "listed": [
+        "claude-opus-4-5",
+        "sonnet",
+        "claude-haiku-4-5"
+      ],
+      "expected": {
+        "uncataloged": [
+          "sonnet"
+        ],
+        "unlisted": [
+          "claude-sonnet-4-5"
+        ]
+      }
+    },
+    {
+      "id": "vectors/reconcile/sorted-by-code-point",
+      "description": "Sort order is by code point: U+E000 sorts before U+10000, which UTF-16 code unit order would reverse",
+      "kind": "anthropic",
+      "listed": [
+        "claude-opus-4-5",
+        "claude-sonnet-4-5",
+        "claude-haiku-4-5",
+        "𐀀",
+        ""
+      ],
+      "expected": {
+        "uncataloged": [
+          "",
+          "𐀀"
+        ],
+        "unlisted": []
+      }
+    }
+  ]
+}

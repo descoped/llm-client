@@ -114,6 +114,7 @@ from descoped_llm_client import (
     openai_compatible,
     openrouter,
     parse_retry_after,
+    reconcile_catalog,
     refuse_ambiguous_routes,
     request_digest,
     resolve_model_route,
@@ -238,7 +239,15 @@ def _run_credential_vectors(root: pathlib.Path, passed: list[str], failed: list[
                 )
             )
             try:
-                create_provider(profile, cred, ClientOptions())
+                co = case.get("client_options", {})
+                create_provider(
+                    profile,
+                    cred,
+                    ClientOptions(
+                        openrouter_referer=co.get("openrouter_referer"),
+                        openrouter_title=co.get("openrouter_title"),
+                    ),
+                )
                 (passed if exp["ok"] else failed).append(cid)
             except LlmProviderError as err:
                 if not exp["ok"] and err.kind == exp["error_kind"]:
@@ -281,6 +290,20 @@ def _run_credential_vectors(root: pathlib.Path, passed: list[str], failed: list[
                     passed.append(cid)
                 else:
                     failed.append(cid)
+
+
+def _run_reconcile_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -> None:
+    doc = _load_json(root / "tck" / "vectors" / "catalog-reconciliation.json")
+    catalog = [ModelSpec.from_dict(item) for item in doc["catalog"]]
+    for case in doc["cases"]:
+        got = reconcile_catalog(
+            ProviderKind(case["kind"]), catalog, [ModelInfo(id=i) for i in case["listed"]]
+        )
+        exp = case["expected"]
+        if got.uncataloged == tuple(exp["uncataloged"]) and got.unlisted == tuple(exp["unlisted"]):
+            passed.append(case["id"])
+        else:
+            failed.append(case["id"])
 
 
 def _run_routing_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -> None:
@@ -775,6 +798,7 @@ async def test_tck_conformance_100_percent() -> None:
         _run_profile_vectors(root, passed, failed)
         _run_credential_vectors(root, passed, failed)
         _run_routing_vectors(root, passed, failed)
+        _run_reconcile_vectors(root, passed, failed)
         _run_sse_vectors(root, passed, failed)
         _run_aggregator_vectors(root, passed, failed)
         _run_schema_vectors(root, passed, failed)
@@ -1214,9 +1238,9 @@ def test_review_regressions_fail_closed() -> None:
     assert encode_path_segment("..") == "%2E%2E"
     assert encode_path_segment("gpt-6.2/sol") == "gpt-6.2%2Fsol"
 
-    # 8. Huge Retry-After (>20 digits or >u64) returns None instead of crashing.
-    assert parse_retry_after("9" * 5000, 1_700_000_000.0, 60.0) is None
-    assert parse_retry_after("18446744073709551616", 1_700_000_000.0, 60.0) is None
+    # 8. A huge Retry-After (beyond u64, even thousands of digits) is capped instead of crashing.
+    assert parse_retry_after("9" * 5000, 1_700_000_000.0, 60.0) == 60.0
+    assert parse_retry_after("18446744073709551616", 1_700_000_000.0, 60.0) == 60.0
     assert parse_retry_after("18446744073709551615", 1_700_000_000.0, 60.0) == 60.0
 
     # 9. Non-ASCII secret refusal across all credential variants & read-only GCP attrs.

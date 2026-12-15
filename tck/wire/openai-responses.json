@@ -122,7 +122,8 @@
             "path": "/v1/responses",
             "required_headers": {
               "authorization": "Bearer sk-tck-openai",
-              "accept": "text/event-stream"
+              "accept": "text/event-stream",
+              "accept-encoding": "identity"
             },
             "body_contains": {
               "model": "gpt-6.2-sol",

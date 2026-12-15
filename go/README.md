@@ -31,7 +31,9 @@ if err != nil {
 fmt.Println(resp.Text())
 ```
 
-All seven direct vendor factories (`OpenAI`, `Gemini`, `GeminiVertex`, `Anthropic`, `OpenRouter`, `OpenAICompatible`, `AzureOpenAI`) validate a real `ProviderProfile` and `ProviderCredential` internally and accept optional `WithBaseURL(...)` and `WithClientOptions(...)` options:
+All seven direct vendor factories (`OpenAI`, `Gemini`, `GeminiVertex`, `Anthropic`, `OpenRouter`, `OpenAICompatible`, `AzureOpenAI`) validate a real `ProviderProfile` and `ProviderCredential` internally and accept the optional `WithClientOptions(...)` option. `WithBaseURL(...)` applies to the five factories that have a vendor default (`OpenAI`, `Gemini`, `GeminiVertex`, `Anthropic`, `OpenRouter`); `OpenAICompatible` and `AzureOpenAI` take their URL positionally and refuse `WithBaseURL` with a `configuration` error. The API key is passed as a Go `string`, which is your copy: the library wipes only its own copy of the secret on `Close()`.
+
+The snippets below are illustrative and shortened (they omit imports and `main`); the compile-checked versions live in `readme_quickstart_test.go`.
 
 ```go
 // Local Ollama / vLLM keyless loopback (pass "" as apiKey):
@@ -130,7 +132,7 @@ if uses := turn1.ToolUses(); len(uses) > 0 {
 }
 ```
 
-### Structured outputs (`json_schema`) & strict `DecodeJSON`
+### Structured outputs (`json_schema`) & `DecodeJSON`
 
 ```go
 type Location struct {
@@ -168,6 +170,8 @@ if err := resp.DecodeJSON(&loc); err != nil {
 fmt.Printf("%s, %s\n", loc.City, loc.Country)
 ```
 
+`DecodeJSON` is strict about the text (empty, markdown-fenced or malformed JSON fails with a `parse` error; fences are never stripped) and then decodes into your value with `encoding/json`, so unknown fields are ignored and keys match case-insensitively. Constrain the shape with `additionalProperties: false` in the schema.
+
 ### Listing available models (`ListModels`)
 
 ```go
@@ -183,7 +187,7 @@ for _, m := range models {
 ### Cross-language cassette recording and replay
 
 ```go
-recorder := llmclient.NewRecordingProvider(prov)
+recorder := llmclient.NewRecordingProvider(prov) // Close() on the recorder closes the wrapped provider too
 defer recorder.Close()
 
 liveResp, err := recorder.Dispatch(ctx, req)
@@ -264,6 +268,8 @@ defer routedProv.Close()
 fmt.Println(route.ProfileID, route.CanonicalModel, routedProv.Name())
 ```
 
+To keep the catalog in step with a platform, compare the output of `list_models()` with it: `llmclient.ReconcileCatalog(kind, catalog, listed)` is pure and returns `CatalogReconciliation{Uncataloged, Unlisted}`, the listed models your catalog lacks and the cataloged models the platform did not list.
+
 ### Base URLs and `openai_compatible`
 
 - `openai_compatible` (generic / local loopback) **appends `/v1/chat/completions`** (and `/v1/models` for `ListModels`) to `base_url` (e.g., `base_url: "http://127.0.0.1:11434"` dispatches to `POST http://127.0.0.1:11434/v1/chat/completions`).
@@ -288,7 +294,7 @@ go test -v -race -count=1 ./...
 
 ## Live Smoke Test
 
-The smoke harness in `live_smoke_test.go` runs four sequential checks (`unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`) against every configured provider:
+The smoke harness in `live_smoke_test.go` runs five sequential checks (`unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`, `list_models`) against every configured provider:
 
 - **Offline loopback self-test (`TestSmokeHarnessLoopbackSelfTest`):** Always runs during `go test -race ./...`, verifying all six vendor protocols (`openai`, `gemini`, `anthropic`, `openrouter`, `azure`, `compat`) against `tck/server` using `tck/smoke-selftest`.
 - **Opt-in live vendor test (`TestLiveVendorSmoke`):** Skipped unless `LLM_CLIENT_LIVE_SMOKE=1` is set (for example via `just smoke-go`).

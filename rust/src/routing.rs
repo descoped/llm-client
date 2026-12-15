@@ -1,6 +1,6 @@
 use crate::error::ModelRouteError;
-use crate::profile::ProviderProfile;
-use crate::types::ModelSpec;
+use crate::profile::{ProviderKind, ProviderProfile};
+use crate::types::{ModelInfo, ModelSpec};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,4 +101,40 @@ pub fn refuse_ambiguous_routes(
         }
     }
     Ok(())
+}
+
+/// What a platform lists compared with what the caller's catalog declares for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CatalogReconciliation {
+    /// Listed ids that no cataloged model has: candidates to add.
+    pub uncataloged: Vec<String>,
+    /// Cataloged ids the platform did not list: not available to this credential.
+    pub unlisted: Vec<String>,
+}
+
+/// Compares the models a platform lists with the caller's catalog for `kind`.
+///
+/// Pure: only `ModelSpec`s of `kind`'s catalog key count, ids match exactly (aliases never do),
+/// and both lists come back sorted and deduplicated.
+pub fn reconcile_catalog(
+    kind: ProviderKind,
+    catalog: &[ModelSpec],
+    listed: &[ModelInfo],
+) -> CatalogReconciliation {
+    let cataloged: BTreeSet<&str> = catalog
+        .iter()
+        .filter(|spec| spec.provider == kind.catalog_provider())
+        .map(|spec| spec.id.as_str())
+        .collect();
+    let listed: BTreeSet<&str> = listed.iter().map(|m| m.id.as_str()).collect();
+    CatalogReconciliation {
+        uncataloged: listed
+            .difference(&cataloged)
+            .map(|s| s.to_string())
+            .collect(),
+        unlisted: cataloged
+            .difference(&listed)
+            .map(|s| s.to_string())
+            .collect(),
+    }
 }

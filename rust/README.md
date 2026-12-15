@@ -232,6 +232,8 @@ async fn multi_provider_routing_example(
 }
 ```
 
+To keep the catalog in step with a platform, compare the output of `list_models()` with it: `reconcile_catalog(kind, &catalog, &listed)` is pure and returns `CatalogReconciliation { uncataloged, unlisted }`, the listed models your catalog lacks and the cataloged models the platform did not list.
+
 ### Deterministic cassette recording & replay
 
 Record real completions into a portable RFC 8785 (JCS) SHA-256 cassette with `RecordingProvider`, then replay them offline in tests with `ReplayProvider`:
@@ -262,12 +264,12 @@ async fn cassette_example(
 
 `cargo test` runs `smoke_harness_loopback_selftest` against the shared loopback server (`tck/smoke-selftest`) across all six vendor wire shapes (`openai`, `gemini`, `anthropic`, `openrouter`, `azure`, `compat`).
 
-To exercise real vendor endpoints with the exact same 4-check harness (`unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`), export one or more target credentials and run the ignored test:
+To exercise real vendor endpoints with the exact same 5-check harness (`unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`, `list_models`), export one or more target credentials and run the ignored test:
 
 ```sh
 just smoke-rust
-# or directly:
-cargo test --manifest-path rust/Cargo.toml --test live_smoke -- --ignored --nocapture
+# or directly (the smoke test does nothing unless the opt-in variable is set):
+LLM_CLIENT_LIVE_SMOKE=1 cargo test --manifest-path rust/Cargo.toml --test live_smoke -- --ignored --nocapture
 ```
 
 | Target | Required env vars | Optional overrides (defaults) |

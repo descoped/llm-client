@@ -273,6 +273,24 @@ func runSmokeTarget(t *testing.T, ctx context.Context, provider LlmProvider, tar
 			t.Fatalf("%s/structured_output: expected answer=42, got %q in %q", targetName, numVal.String(), rawText)
 		}
 	})
+
+	t.Run("list_models", func(t *testing.T) {
+		models, err := provider.ListModels(ctx)
+		if err != nil {
+			t.Fatalf("%s/list_models: failed: %v", targetName, err)
+		}
+		if len(models) == 0 {
+			t.Fatalf("%s/list_models: returned no models", targetName)
+		}
+		for _, info := range models {
+			if strings.TrimSpace(info.ID) == "" {
+				t.Fatalf("%s/list_models: returned an empty id", targetName)
+			}
+			if len(info.Capabilities) == 0 {
+				t.Fatalf("%s/list_models: %q has no capabilities", targetName, info.ID)
+			}
+		}
+	})
 }
 
 func startSmokeTCKServer(t *testing.T, root string) string {
