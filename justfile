@@ -52,9 +52,10 @@ tck-python:
     uv --directory python run pytest
     python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --reports tck-report-python.json
 
-# Build, javadoc-check, and run 100% TCK conformance on the Java 25 JPMS library.
+# Build, javadoc-check, and run 100% TCK conformance on the Java 25 JPMS library (default heap + opt-in safe-buffers).
 tck-java:
     ./java/mvnw -B -f java/pom.xml test javadoc:javadoc
+    ./java/mvnw -B -f java/pom.xml -Psafe-buffers test
     python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --reports tck-report-java.json
 
 # Format-check, vet, race-test, and run 100% TCK conformance on the Go module.

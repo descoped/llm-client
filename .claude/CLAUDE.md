@@ -24,7 +24,7 @@ tck/wire/*.json, tck/server/               # Layer 2 declarative HTTP+SSE scenar
 rust/     descoped-llm-client (crates.io)  # Rust 2024 North Star
 ts/       @descoped/llm-client (npm)       # Node 24/26, pnpm, Vitest, strict ESM TS, zero runtime deps
 python/   descoped-llm-client (PyPI)       # Python >=3.11, uv, httpx only, pytest, ruff + ty (import descoped_llm_client)
-java/     io.descoped.llm:llm-client       # Java 25, ./mvnw, JPMS, JUnit 6, safe-buffers (Maven Central)
+java/     io.descoped.llm:llm-client       # Java 25, ./mvnw, JPMS, JUnit 6, optional safe-buffers (Maven Central)
 go/       github.com/descoped/llm-client/go # Go 1.26, stdlib-only (zero external runtime deps)
 ```
 
@@ -52,8 +52,9 @@ disagrees with a TCK case, fix the language, not the fixture, unless `spec/v0.1.
   capabilities (before any network call), ambiguous model routes (no hidden namesake tie-breaker), Azure fields on
   non-`openai_compatible` kinds, and non-loopback `http://` base URLs.
 - **Secrets:** never in string, debug, JSON, or repr output, logs, errors, or health projections (`<redacted:kind>`).
-  Rust wipes secrets with `zeroize`; Java holds secret bytes in guarded native memory (`io.descoped.safe:safe-buffers`)
-  exposed only inside scoped callbacks and wiped on close; Go zeros secret byte slices on close.
+  Rust wipes secrets with `zeroize`; Java wipes private mutable byte buffers on close by default (zero JVM flags
+  needed) and supports opt-in off-heap guarded native memory via optional `io.descoped.safe:safe-buffers`
+  (`requires static io.descoped.safe`); Go zeros secret byte slices on close.
 - **Requests & token accounting:** `model` and `max_tokens` are always caller-supplied (`min_output_tokens`: 16 for
   OpenAI Responses, 1 otherwise). Opaque `signature`, `encrypted`, and `redacted_thinking` values round-trip verbatim.
   Per-provider `TokenUsage`: OpenAI `output_tokens` already includes `reasoning_tokens` (never double-count); Gemini

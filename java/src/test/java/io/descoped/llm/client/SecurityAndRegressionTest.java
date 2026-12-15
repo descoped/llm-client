@@ -46,7 +46,8 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 /**
- * Canary tests for {@code safe-buffers} secret safety/wiping, closed-vocabulary exhaustive switch
+ * Canary tests for secret safety/wiping (both default heap and opt-in {@code safe-buffers}),
+ * closed-vocabulary exhaustive switch
  * checks, cassette recording/replay roundtrip, and fail-closed review regressions.
  */
 final class SecurityAndRegressionTest {

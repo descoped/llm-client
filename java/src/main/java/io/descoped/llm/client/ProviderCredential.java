@@ -1,7 +1,6 @@
 package io.descoped.llm.client;
 
 import io.descoped.llm.client.error.LlmProviderError;
-import io.descoped.safe.Secret;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Objects;
@@ -10,12 +9,14 @@ import java.util.function.Function;
 /**
  * Closed, redacting outbound provider credential ({@code spec/v0.1.md} §2.2).
  *
- * <p>Secret bytes at rest are stored off-heap in guarded native memory via
- * {@link io.descoped.safe.Secret} ({@code io.descoped.safe:safe-buffers}) and wiped on
- * {@link #close()}. Because {@code HttpRequest.Builder#header(String, String)} requires a
- * {@code String}, each outbound HTTP request briefly materializes a header string on the JVM heap
- * inside a scoped callback. {@link Object#toString()} always returns {@code <redacted:kind>} and
- * never reveals secret bytes.
+ * <p>By default ({@link SecretStorage#HEAP}), secret bytes at rest are stored in a private mutable
+ * {@code byte[]} wiped on {@link #close()} with no optional dependencies or JVM flags required.
+ * Callers requiring off-heap guarded native memory may opt into {@link SecretStorage#SAFE_BUFFERS}
+ * via {@code -D}{@value SecretStorage#SYSTEM_PROPERTY}{@code =true} or the {@link SecretStorage}
+ * factory overloads when optional {@code io.descoped.safe:safe-buffers} is present. Because {@code
+ * HttpRequest.Builder#header(String, String)} requires a {@code String}, each outbound HTTP request
+ * briefly materializes a header string on the JVM heap inside a scoped callback. {@link
+ * Object#toString()} always returns {@code <redacted:kind>} and never reveals secret bytes.
  */
 public sealed interface ProviderCredential extends AutoCloseable
         permits ProviderCredential.ApiKey,
@@ -37,37 +38,57 @@ public sealed interface ProviderCredential extends AutoCloseable
     String redactedString();
 
     /**
-     * Returns whether this credential's guarded native secret memory has been closed and wiped.
+     * Returns the secret-free {@link SecretStorage} backend backing this credential.
+     *
+     * @return secret storage backend
+     */
+    SecretStorage secretStorage();
+
+    /**
+     * Returns whether this credential's secret memory has been closed and wiped.
      *
      * @return {@code true} if closed
      */
     boolean isClosed();
 
-    /** Wipes and releases all guarded native secret memory held by this credential. */
+    /** Wipes and releases all secret memory held by this credential. */
     @Override
     void close();
 
     /**
-     * Creates a validated {@code api_key} credential stored in guarded native memory.
+     * Creates a validated {@code api_key} credential using {@link SecretStorage#defaultStorage()}.
      *
      * @param key API key string
      * @return validated API key credential
      */
     static ApiKey apiKey(String key) {
+        return apiKey(key, SecretStorage.defaultStorage());
+    }
+
+    /**
+     * Creates a validated {@code api_key} credential using the specified {@link SecretStorage}.
+     *
+     * @param key API key string
+     * @param storage secret storage backend
+     * @return validated API key credential
+     */
+    static ApiKey apiKey(String key, SecretStorage storage) {
+        requireStorage(storage);
         validateHeaderSecret(key, "api_key");
         byte[] utf8 = key.getBytes(StandardCharsets.UTF_8);
         try {
-            return new ApiKey(SecretHolder.allocate(utf8));
+            return new ApiKey(SecretHolder.allocate(utf8, storage));
         } finally {
             Arrays.fill(utf8, (byte) 0);
         }
     }
 
     /**
-     * Creates a validated {@code api_key} credential from a char array.
+     * Creates a validated {@code api_key} credential from a char array using {@link
+     * SecretStorage#defaultStorage()}.
      *
      * <p>The supplied {@code key} array is wiped in-place (filled with {@code '\0'}) before this
-     * method returns, including when validation fails.
+     * method returns, including when validation or storage resolution fails.
      *
      * @param key API key characters (wiped in-place before returning)
      * @return validated API key credential
@@ -77,34 +98,72 @@ public sealed interface ProviderCredential extends AutoCloseable
             throw new LlmProviderError.Configuration("api_key must not be null").toException();
         }
         try {
-            validateHeaderSecretChars(key, "api_key");
-            return new ApiKey(SecretHolder.allocateChars(key));
+            return apiKey(key, SecretStorage.defaultStorage());
         } finally {
             Arrays.fill(key, '\0');
         }
     }
 
     /**
-     * Creates a validated {@code oauth_bearer} credential stored in guarded native memory.
+     * Creates a validated {@code api_key} credential from a char array using the specified {@link
+     * SecretStorage}.
+     *
+     * <p>The supplied {@code key} array is wiped in-place (filled with {@code '\0'}) before this
+     * method returns, including when validation fails.
+     *
+     * @param key API key characters (wiped in-place before returning)
+     * @param storage secret storage backend
+     * @return validated API key credential
+     */
+    static ApiKey apiKey(char[] key, SecretStorage storage) {
+        if (key == null) {
+            throw new LlmProviderError.Configuration("api_key must not be null").toException();
+        }
+        try {
+            requireStorage(storage);
+            validateHeaderSecretChars(key, "api_key");
+            return new ApiKey(SecretHolder.allocateChars(key, storage));
+        } finally {
+            Arrays.fill(key, '\0');
+        }
+    }
+
+    /**
+     * Creates a validated {@code oauth_bearer} credential using {@link
+     * SecretStorage#defaultStorage()}.
      *
      * @param token OAuth bearer token string
      * @return validated OAuth bearer credential
      */
     static OauthBearer oauthBearer(String token) {
+        return oauthBearer(token, SecretStorage.defaultStorage());
+    }
+
+    /**
+     * Creates a validated {@code oauth_bearer} credential using the specified {@link
+     * SecretStorage}.
+     *
+     * @param token OAuth bearer token string
+     * @param storage secret storage backend
+     * @return validated OAuth bearer credential
+     */
+    static OauthBearer oauthBearer(String token, SecretStorage storage) {
+        requireStorage(storage);
         validateHeaderSecret(token, "oauth_bearer");
         byte[] utf8 = token.getBytes(StandardCharsets.UTF_8);
         try {
-            return new OauthBearer(SecretHolder.allocate(utf8));
+            return new OauthBearer(SecretHolder.allocate(utf8, storage));
         } finally {
             Arrays.fill(utf8, (byte) 0);
         }
     }
 
     /**
-     * Creates a validated {@code oauth_bearer} credential from a char array.
+     * Creates a validated {@code oauth_bearer} credential from a char array using {@link
+     * SecretStorage#defaultStorage()}.
      *
      * <p>The supplied {@code token} array is wiped in-place (filled with {@code '\0'}) before this
-     * method returns, including when validation fails.
+     * method returns, including when validation or storage resolution fails.
      *
      * @param token OAuth bearer token characters (wiped in-place before returning)
      * @return validated OAuth bearer credential
@@ -114,22 +173,62 @@ public sealed interface ProviderCredential extends AutoCloseable
             throw new LlmProviderError.Configuration("oauth_bearer must not be null").toException();
         }
         try {
-            validateHeaderSecretChars(token, "oauth_bearer");
-            return new OauthBearer(SecretHolder.allocateChars(token));
+            return oauthBearer(token, SecretStorage.defaultStorage());
         } finally {
             Arrays.fill(token, '\0');
         }
     }
 
     /**
-     * Creates a validated {@code gcp_adc} credential for Google Vertex AI.
+     * Creates a validated {@code oauth_bearer} credential from a char array using the specified
+     * {@link SecretStorage}.
+     *
+     * <p>The supplied {@code token} array is wiped in-place (filled with {@code '\0'}) before this
+     * method returns, including when validation fails.
+     *
+     * @param token OAuth bearer token characters (wiped in-place before returning)
+     * @param storage secret storage backend
+     * @return validated OAuth bearer credential
+     */
+    static OauthBearer oauthBearer(char[] token, SecretStorage storage) {
+        if (token == null) {
+            throw new LlmProviderError.Configuration("oauth_bearer must not be null").toException();
+        }
+        try {
+            requireStorage(storage);
+            validateHeaderSecretChars(token, "oauth_bearer");
+            return new OauthBearer(SecretHolder.allocateChars(token, storage));
+        } finally {
+            Arrays.fill(token, '\0');
+        }
+    }
+
+    /**
+     * Creates a validated {@code gcp_adc} credential for Google Vertex AI using {@link
+     * SecretStorage#defaultStorage()}.
      *
      * @param project GCP project identifier matching {@code ^[a-z0-9][a-z0-9-]{0,62}$}
      * @param location GCP location identifier matching {@code ^[a-z0-9][a-z0-9-]{0,62}$}
-     * @param accessToken optional bearer access token stored in guarded native memory
+     * @param accessToken optional bearer access token
      * @return validated GCP ADC credential
      */
     static GcpAdc gcpAdc(String project, String location, String accessToken) {
+        return gcpAdc(project, location, accessToken, SecretStorage.defaultStorage());
+    }
+
+    /**
+     * Creates a validated {@code gcp_adc} credential for Google Vertex AI using the specified {@link
+     * SecretStorage}.
+     *
+     * @param project GCP project identifier matching {@code ^[a-z0-9][a-z0-9-]{0,62}$}
+     * @param location GCP location identifier matching {@code ^[a-z0-9][a-z0-9-]{0,62}$}
+     * @param accessToken optional bearer access token
+     * @param storage secret storage backend
+     * @return validated GCP ADC credential
+     */
+    static GcpAdc gcpAdc(
+            String project, String location, String accessToken, SecretStorage storage) {
+        requireStorage(storage);
         if (!isValidGcpLabel(project)) {
             throw new LlmProviderError.Configuration(
                             "gcp_adc project must match ^[a-z0-9][a-z0-9-]{0,62}$")
@@ -140,17 +239,17 @@ public sealed interface ProviderCredential extends AutoCloseable
                             "gcp_adc location must match ^[a-z0-9][a-z0-9-]{0,62}$")
                     .toException();
         }
-        Secret secret = null;
+        SecretBox secret = null;
         if (accessToken != null) {
             validateHeaderSecret(accessToken, "gcp_adc.access_token");
             byte[] utf8 = accessToken.getBytes(StandardCharsets.UTF_8);
             try {
-                secret = SecretHolder.allocate(utf8);
+                secret = SecretHolder.allocate(utf8, storage);
             } finally {
                 Arrays.fill(utf8, (byte) 0);
             }
         }
-        return new GcpAdc(project, location, secret);
+        return new GcpAdc(project, location, secret, storage);
     }
 
     /**
@@ -174,6 +273,13 @@ public sealed interface ProviderCredential extends AutoCloseable
             }
         }
         return true;
+    }
+
+    private static void requireStorage(SecretStorage storage) {
+        if (storage == null) {
+            throw new LlmProviderError.Configuration("secret storage must not be null")
+                    .toException();
+        }
     }
 
     private static void validateHeaderSecret(String val, String label) {
@@ -211,12 +317,12 @@ public sealed interface ProviderCredential extends AutoCloseable
         }
     }
 
-    /** API key credential backed by guarded native memory. */
+    /** API key credential backed by a {@link SecretStorage} secret box. */
     final class ApiKey implements ProviderCredential {
-        private final Secret secret;
+        private final SecretBox secret;
         private volatile boolean closed;
 
-        ApiKey(Secret secret) {
+        ApiKey(SecretBox secret) {
             this.secret = Objects.requireNonNull(secret, "secret");
         }
 
@@ -228,6 +334,11 @@ public sealed interface ProviderCredential extends AutoCloseable
         @Override
         public String redactedString() {
             return "<redacted:api_key>";
+        }
+
+        @Override
+        public SecretStorage secretStorage() {
+            return secret.storage();
         }
 
         @Override
@@ -256,12 +367,12 @@ public sealed interface ProviderCredential extends AutoCloseable
         }
     }
 
-    /** OAuth Bearer token credential backed by guarded native memory. */
+    /** OAuth Bearer token credential backed by a {@link SecretStorage} secret box. */
     final class OauthBearer implements ProviderCredential {
-        private final Secret secret;
+        private final SecretBox secret;
         private volatile boolean closed;
 
-        OauthBearer(Secret secret) {
+        OauthBearer(SecretBox secret) {
             this.secret = Objects.requireNonNull(secret, "secret");
         }
 
@@ -273,6 +384,11 @@ public sealed interface ProviderCredential extends AutoCloseable
         @Override
         public String redactedString() {
             return "<redacted:oauth_bearer>";
+        }
+
+        @Override
+        public SecretStorage secretStorage() {
+            return secret.storage();
         }
 
         @Override
@@ -305,13 +421,19 @@ public sealed interface ProviderCredential extends AutoCloseable
     final class GcpAdc implements ProviderCredential {
         private final String project;
         private final String location;
-        private final Secret accessTokenSecret;
+        private final SecretBox accessTokenSecret;
+        private final SecretStorage storage;
         private volatile boolean closed;
 
-        GcpAdc(String project, String location, Secret accessTokenSecret) {
+        GcpAdc(
+                String project,
+                String location,
+                SecretBox accessTokenSecret,
+                SecretStorage storage) {
             this.project = Objects.requireNonNull(project, "project");
             this.location = Objects.requireNonNull(location, "location");
             this.accessTokenSecret = accessTokenSecret;
+            this.storage = Objects.requireNonNull(storage, "storage");
         }
 
         /**
@@ -349,6 +471,11 @@ public sealed interface ProviderCredential extends AutoCloseable
         @Override
         public String redactedString() {
             return "<redacted:gcp_adc>";
+        }
+
+        @Override
+        public SecretStorage secretStorage() {
+            return storage;
         }
 
         @Override
