@@ -16,6 +16,9 @@ use zeroize::Zeroizing;
 
 pub const MAX_ERROR_BODY_BYTES: usize = 1_048_576;
 
+/// Largest unary response body that is buffered (spec §6.1); a larger one fails closed as `parse`.
+pub const MAX_RESPONSE_BODY_BYTES: usize = 33_554_432;
+
 /// Builds a `HeaderValue` marked sensitive (`set_sensitive(true)`) from a `Zeroizing<String>`
 /// so temporary bearer/key strings are wiped on drop and redacted by HTTP debug logs.
 pub fn sensitive_header_value(raw: Zeroizing<String>) -> Result<HeaderValue, LlmProviderError> {
@@ -212,9 +215,33 @@ impl HttpEgress {
                 phase: UpstreamTimeoutPhase::RequestDeadline,
             });
         }
+        let mut resp = resp;
+        let success = resp.status().is_success();
         let body = cancel_or(cancel, async {
-            match tokio::time::timeout(remaining, resp.bytes()).await {
-                Ok(Ok(bytes)) => Ok(bytes.to_vec()),
+            let read = async {
+                let mut buf: Vec<u8> = Vec::new();
+                while let Some(chunk) = resp.chunk().await? {
+                    if success {
+                        if buf.len() + chunk.len() > MAX_RESPONSE_BODY_BYTES {
+                            return Ok(None);
+                        }
+                        buf.extend_from_slice(&chunk);
+                    } else {
+                        // An upstream error body is only read up to 1 MiB, then truncated.
+                        let take = chunk.len().min(MAX_ERROR_BODY_BYTES - buf.len());
+                        buf.extend_from_slice(&chunk[..take]);
+                        if buf.len() >= MAX_ERROR_BODY_BYTES {
+                            break;
+                        }
+                    }
+                }
+                Ok::<_, reqwest::Error>(Some(buf))
+            };
+            match tokio::time::timeout(remaining, read).await {
+                Ok(Ok(Some(buf))) => Ok(buf),
+                Ok(Ok(None)) => Err(LlmProviderError::parse(format!(
+                    "response body exceeds {MAX_RESPONSE_BODY_BYTES} bytes"
+                ))),
                 Ok(Err(e)) => {
                     if e.is_timeout() {
                         Err(LlmProviderError::UpstreamTimeout {

@@ -149,7 +149,7 @@ fn parse_scenario(val: &JsonValue) -> Result<Scenario, String> {
             .and_then(JsonValue::as_u64)
             .unwrap_or(0);
         let headers = string_map(resp_v.get("headers"), true)?;
-        let body_bytes = if let Some(bj) = resp_v.get("body_json") {
+        let mut body_bytes = if let Some(bj) = resp_v.get("body_json") {
             Some(bj.to_json_string().into_bytes())
         } else {
             resp_v
@@ -157,6 +157,12 @@ fn parse_scenario(val: &JsonValue) -> Result<Scenario, String> {
                 .and_then(JsonValue::as_str)
                 .map(|s| s.as_bytes().to_vec())
         };
+        if let Some(padding) = resp_v.get("body_padding_bytes").and_then(JsonValue::as_u64) {
+            let padding = usize::try_from(padding).map_err(|_| "body_padding_bytes too large")?;
+            let bytes = body_bytes.get_or_insert_with(Vec::new);
+            let padded_len = bytes.len() + padding;
+            bytes.resize(padded_len, b' ');
+        }
         let stream_chunks =
             if let Some(arr) = resp_v.get("stream_chunks").and_then(JsonValue::as_array) {
                 let mut chunks = Vec::with_capacity(arr.len());

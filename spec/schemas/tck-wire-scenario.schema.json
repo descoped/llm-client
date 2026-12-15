@@ -187,6 +187,11 @@
             },
             "body_json": {},
             "body_text": { "type": "string" },
+            "body_padding_bytes": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "ASCII spaces appended after the body, so a valid JSON body can be made arbitrarily large without a large fixture"
+            },
             "stream_chunks": {
               "type": "array",
               "items": {

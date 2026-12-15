@@ -11,6 +11,9 @@ import type { StreamingChunk } from "./types.js";
 
 export const MAX_ERROR_BODY_BYTES = 1_048_576;
 
+/** Largest unary response body that is buffered (spec §6.1); a larger one fails closed as `parse`. */
+export const MAX_RESPONSE_BODY_BYTES = 33_554_432;
+
 const CANCEL_SENTINEL = Symbol("cancel");
 const TIMEOUT_SENTINEL = Symbol("timeout");
 
@@ -627,14 +630,18 @@ export class HttpEgress {
       throw LlmClientError.upstreamTimeout("request_deadline");
     }
 
+    const success = response.status >= 200 && response.status < 300;
     const body = await this.#readBodyBounded(
       response,
       controller,
       signal,
       remaining,
       "request_deadline",
-      Number.POSITIVE_INFINITY,
+      success ? MAX_RESPONSE_BODY_BYTES + 1 : MAX_ERROR_BODY_BYTES,
     );
+    if (success && body.length > MAX_RESPONSE_BODY_BYTES) {
+      throw LlmClientError.parse(`response body exceeds ${MAX_RESPONSE_BODY_BYTES} bytes`);
+    }
 
     return {
       status: response.status,
