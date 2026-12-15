@@ -189,9 +189,31 @@ try (ReplayProvider replayer = ReplayProvider.fromCassette(ProviderKind.OPENAI, 
 
 ## Build & Verify
 
-Run compilation (with `-Xlint:all -Werror`), Javadoc validation (`-Xdoclint:all`), unit/security tests, and the full 111-case TCK conformance suite:
+Run compilation (with `-Xlint:all -Werror`), Javadoc validation (`-Xdoclint:all`), unit/security tests, the loopback smoke self-test, and the full 111-case TCK conformance suite:
 
 ```bash
 ./java/mvnw -B -f java/pom.xml clean package javadoc:javadoc
 python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --reports tck-report-java.json
 ```
+
+## Live Smoke Test
+
+`LiveSmokeTest` includes an always-on loopback self-test (`smokeHarnessLoopbackSelfTest`) against `tck/smoke-selftest` covering all six provider dialects, plus an opt-in live vendor smoke test (`liveVendorSmoke`) gated by `LLM_CLIENT_LIVE_SMOKE=1`.
+
+For each configured vendor target, the harness runs `unary_text`, `stream_text`, `tool_roundtrip` (two turns), and `structured_output`:
+
+```bash
+LLM_CLIENT_LIVE_SMOKE=1 OPENAI_API_KEY=... \
+  ./java/mvnw -B -f java/pom.xml -Dtest=LiveSmokeTest#liveVendorSmoke test
+```
+
+| Target | Required Env Vars | Optional Overrides |
+|---|---|---|
+| `openai` | `OPENAI_API_KEY` | `SMOKE_OPENAI_MODEL` (default `gpt-6-luna`), `SMOKE_OPENAI_BASE_URL` |
+| `gemini` | `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) | `SMOKE_GEMINI_MODEL` (default `gemini-3.5-flash-lite`), `SMOKE_GEMINI_BASE_URL` |
+| `anthropic` | `ANTHROPIC_API_KEY` | `SMOKE_ANTHROPIC_MODEL` (default `claude-sonnet-4-6`), `SMOKE_ANTHROPIC_BASE_URL` |
+| `openrouter` | `OPENROUTER_API_KEY` | `SMOKE_OPENROUTER_MODEL` (default `openai/gpt-6-luna`), `SMOKE_OPENROUTER_BASE_URL` |
+| `azure` | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT` | `SMOKE_AZURE_API_VERSION` (default `2025-04-01-preview`), `SMOKE_AZURE_MODEL` (default = deployment) |
+| `compat` | `SMOKE_COMPAT_BASE_URL`, `SMOKE_COMPAT_MODEL` | `SMOKE_COMPAT_API_KEY` (omit for keyless loopback servers) |
+
+Set `SMOKE_REQUIRE_ANY=1` (or `true`) to fail the test if no vendor environment variables are configured.

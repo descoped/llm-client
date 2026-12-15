@@ -190,6 +190,30 @@ const replayer = ReplayProvider.fromCassette("openai", cassette);
 const replayedResponse = await replayer.dispatch(request);
 ```
 
+## Live Smoke Test
+
+The test suite includes a deterministic loopback self-test (`tests/live-smoke.test.ts`) that exercises all four smoke checks (`unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`) across all six provider configurations against `tck/server` during every `pnpm test` run.
+
+To run the same checks against live vendor endpoints, set `LLM_CLIENT_LIVE_SMOKE=1` together with credentials for one or more providers:
+
+```bash
+LLM_CLIENT_LIVE_SMOKE=1 OPENAI_API_KEY=... \
+  pnpm --dir ts exec vitest run tests/live-smoke.test.ts -t "live vendor smoke"
+```
+
+Supported environment variables:
+
+| Target | Required | Optional (defaults) |
+|---|---|---|
+| `openai` | `OPENAI_API_KEY` | `SMOKE_OPENAI_MODEL` (`gpt-6-luna`), `SMOKE_OPENAI_BASE_URL` |
+| `gemini` | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | `SMOKE_GEMINI_MODEL` (`gemini-3.5-flash-lite`), `SMOKE_GEMINI_BASE_URL` |
+| `anthropic` | `ANTHROPIC_API_KEY` | `SMOKE_ANTHROPIC_MODEL` (`claude-sonnet-4-6`), `SMOKE_ANTHROPIC_BASE_URL` |
+| `openrouter` | `OPENROUTER_API_KEY` | `SMOKE_OPENROUTER_MODEL` (`openai/gpt-6-luna`), `SMOKE_OPENROUTER_BASE_URL` |
+| `azure` | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT` | `SMOKE_AZURE_API_VERSION` (`2025-04-01-preview`), `SMOKE_AZURE_MODEL` (deployment) |
+| `compat` | `SMOKE_COMPAT_BASE_URL`, `SMOKE_COMPAT_MODEL` | `SMOKE_COMPAT_API_KEY` |
+
+Set `SMOKE_REQUIRE_ANY=1` (or `true`) to fail instead of exiting cleanly when no vendor environment variables are configured.
+
 ## Development
 
 ```bash

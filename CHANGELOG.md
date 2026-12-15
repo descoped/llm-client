@@ -9,6 +9,7 @@ All notable changes to `descoped/llm-client` are documented here.
 - Draft 2020-12 JSON Schemas (`spec/schemas/`).
 - Two-layer executable Conformance TCK (`tck/`): 8 Layer 1 pure vector suites, 6 Layer 2 declarative HTTP+SSE wire suites (111 total cases), `tck/manifest.json`, zero-dependency loopback `tck/server`, and `tck/verify_parity.py`.
 - Cross-language hardening across all 5 implementations: no-redirect egress policy, printable-ASCII-only credential validation, Azure dot-segment deployment refusal + dot-segment path escaping, strict IPv6 `::1`-only loopback, streaming/unary parity for Gemini prompt-blocks, OpenAI Responses incomplete tool calls & empty-text encrypted thinking `summary: []`, Anthropic mid-stream SSE errors, Chat Completions repeated tool-call names & streaming refusals, per-language quickstart READMEs, and standalone packaging verification.
+- Opt-in live vendor smoke test harness (`just smoke` / `just smoke-{rust,ts,python,java,go}`) across all 5 languages covering unary text, streaming + `StreamAggregator`, multi-turn `tool_use` → `tool_result` round-trip with opaque signature preservation, and `ResponseFormat.json_schema` structured output, backed by shared loopback self-test scenarios (`tck/smoke-selftest/`) verified on every `just check` and CI run.
 
 ### Changed
 - Rust: `ProviderCredential` is now an opaque struct sealing internal `Zeroizing<String>` fields (construct via `api_key`/`oauth_bearer`/`gcp_adc`, inspect via `auth_mode()`/`redacted_string()`/`gcp_project()`/`gcp_location()`).

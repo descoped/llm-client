@@ -176,3 +176,25 @@ gofmt -l .
 go vet ./...
 go test -v -race -count=1 ./...
 ```
+
+## Live Smoke Test
+
+The smoke harness in `live_smoke_test.go` runs four sequential checks (`unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`) against every configured provider:
+
+- **Offline loopback self-test (`TestSmokeHarnessLoopbackSelfTest`):** Always runs during `go test -race ./...`, verifying all six vendor protocols (`openai`, `gemini`, `anthropic`, `openrouter`, `azure`, `compat`) against `tck/server` using `tck/smoke-selftest`.
+- **Opt-in live vendor test (`TestLiveVendorSmoke`):** Skipped unless `LLM_CLIENT_LIVE_SMOKE=1` is set (for example via `just smoke-go`).
+
+```bash
+LLM_CLIENT_LIVE_SMOKE=1 go test -v -race -count=1 -run TestLiveVendorSmoke ./...
+```
+
+Configure one or more vendors via environment variables (set `SMOKE_REQUIRE_ANY=1` to fail when none are configured):
+
+| Target | Required env vars | Optional env vars |
+|---|---|---|
+| `openai` | `OPENAI_API_KEY` | `SMOKE_OPENAI_MODEL` (`gpt-6-luna`), `SMOKE_OPENAI_BASE_URL` |
+| `gemini` | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | `SMOKE_GEMINI_MODEL` (`gemini-3.5-flash-lite`), `SMOKE_GEMINI_BASE_URL` |
+| `anthropic` | `ANTHROPIC_API_KEY` | `SMOKE_ANTHROPIC_MODEL` (`claude-sonnet-4-6`), `SMOKE_ANTHROPIC_BASE_URL` |
+| `openrouter` | `OPENROUTER_API_KEY` | `SMOKE_OPENROUTER_MODEL` (`openai/gpt-6-luna`), `SMOKE_OPENROUTER_BASE_URL` |
+| `azure` | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT` | `SMOKE_AZURE_API_VERSION` (`2025-04-01-preview`), `SMOKE_AZURE_MODEL` (deployment) |
+| `compat` | `SMOKE_COMPAT_BASE_URL`, `SMOKE_COMPAT_MODEL` | `SMOKE_COMPAT_API_KEY` |
