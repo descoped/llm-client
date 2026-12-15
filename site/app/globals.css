@@ -862,7 +862,7 @@ html:has(.figure-dialog[open]) {
 
 .diagram .bg { fill: var(--diagram-bg); }
 .diagram .box { fill: var(--diagram-box); stroke: var(--diagram-line); stroke-width: 1.2; }
-.diagram .lds { fill: var(--diagram-accent-bg); stroke: var(--diagram-accent); stroke-width: 1.6; }
+.diagram .accent { fill: var(--diagram-accent-bg); stroke: var(--diagram-accent); stroke-width: 1.6; }
 .diagram .part { fill: var(--diagram-bg); stroke: var(--diagram-accent); stroke-width: 1; }
 .diagram .api { fill: var(--diagram-box); stroke: var(--diagram-accent); stroke-width: 1.6; }
 .diagram .frame { fill: none; stroke: var(--diagram-line); stroke-width: 1.2; stroke-dasharray: 6 4; }

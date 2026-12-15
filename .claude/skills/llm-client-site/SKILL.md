@@ -45,30 +45,33 @@ worked on and what was agreed. If you cannot find them, say so and stop; do not 
    llm-client appears in documents or on the landing page; the SEO data carries the version and moves with a release.
 5. **No visit counting and no analytics code** until the owner decides, and nothing about it in the repository.
 6. **No closing call to action** beyond "Add it to your project", which is a real section. The hero keeps one primary
-   action (Get started, filled) and one secondary (Read the design principles).
+   action (Get started, filled) and one secondary (See how it works).
 7. **The mark** is drawn as shapes (a rounded square with an arrow in and an arrow out, one accent colour), in
    `components/brand.tsx` and `app/icon.svg`. There is no raster logo.
-8. **AI assistants are readers**: every page has a one-sentence `description`, because `llms.txt` is built from them;
+8. **The topology comes early** (owner, 2026-12-15): how it all works is the second section of the landing page, the
+   first page after the index in the docs (`docs/how-it-works.md`) and the first picture in the root `README.md`.
+9. **AI assistants are readers**: every page has a one-sentence `description`, because `llms.txt` is built from them;
    headings are stable and say what is under them; the examples are complete.
 
 ## The landing page
 
-Twelve sections, each answering one question a developer arriving from a search has. The headings below are the
+Thirteen sections, each answering one question a developer arriving from a search has. The headings below are the
 section contract; renaming one means renaming it in `krantho.collections.ts` too. What each section is about, what in
 the code backs it and its row kind are in `references/landing-sections.md`.
 
 1. One call that works with every vendor
-2. The same library in five languages
-3. What comes back is typed
-4. Streaming ends in the same response as a plain call
-5. Checked before anything is sent
-6. Retries, timeouts and cancellation
-7. Watch every attempt with one hook
-8. Test your code without a network
-9. One specification and one test suite for five implementations
-10. What llm-client leaves out on purpose
-11. Written for developers and AI assistants
-12. Add it to your project
+2. How a call travels from your code to the vendor
+3. The same library in five languages
+4. What comes back is typed
+5. Streaming ends in the same response as a plain call
+6. Checked before anything is sent
+7. Retries, timeouts and cancellation
+8. Watch every attempt with one hook
+9. Test your code without a network
+10. One specification and one test suite for five implementations
+11. What llm-client leaves out on purpose
+12. Written for developers and AI assistants
+13. Add it to your project
 
 The page is made of what the code does (the product inventory), not of sentences lifted from the documentation. Every
 claim is found in the code or shown by running it, and every command shown was run. A consequence ("so a retry can
@@ -100,9 +103,11 @@ code takes the whole column. Under 56rem every row is one column. Numbering only
 
 A figure explains one idea and a reader who knows no library word understands it without the text beside it. Before
 showing one, ask what a newcomer would say it shows. Labels are the same plain words as the text. Living figures are
-SVG moved by CSS alone, with one still frame under reduced motion (`components/figures.tsx`). The hero's figure shows
-one call going through one boundary and out to five vendors' own wire formats. Documentation figures are Mermaid or SVG
-files beside the Markdown, never ASCII.
+SVG moved by CSS alone, with one still frame under reduced motion (`components/figures.tsx`). The topology (section 2) is the page's one
+structural figure and the hero has none: the same picture twice would be duplication. Documentation figures follow the
+`llm-client-docs` skill: architecture and design are hand-written SVG files in `docs/**/images/` (the site puts them
+into the page and colours them in the reader's theme, through the `.diagram` classes in `app/globals.css`), flows and
+sequences are Mermaid. Never ASCII.
 
 ## Work one section at a time
 
@@ -135,14 +140,16 @@ site and checks its links, so merging site changes publishes nothing. When the o
 source to Actions with `gh api`, set the custom domain, check `build_type` again (setting the domain can reset it),
 `gh variable set PAGES_PUBLISH --body true`, run the workflow, wait for the certificate, enforce HTTPS, and check the
 live page. After each release, a follow-up change updates the install
-sections of the docs, `softwareVersion` in `krantho.config.ts`, and `docs/whats-new.md`.
+sections of the docs, `softwareVersion` in `krantho.config.ts`, and `docs/whats-new.md`. When the site is live, add its
+address to the root `README.md`'s documentation table.
 
 ## Checks before the owner sees anything
 
 1. `pnpm --dir site build` passes. After editing `docs/` or `content/`, restart `pnpm dev` (it caches content).
-2. The `krantho-docs-site` skill's `scripts/check-md.py docs` reports 0 problems.
-3. Measure the landing page in the browser with that skill's `scripts/measure.js` at 1657, 1280 and 820 px and a phone
-   width: `over` is 0, each row's columns start on their grid lines, every code block fits on desktop widths, parts
+2. `python3 -I .claude/skills/llm-client-docs/scripts/check-md.py docs` reports 0 problems, and
+   `pnpm --dir site check-links` passes.
+3. Measure the landing page in the browser with `scripts/measure.js` of this skill (paste it into the page with the
+   browser's JavaScript tool) at 1657, 1280 and 820 px and a phone width: `over` is 0, each row's columns start on their grid lines, every code block fits on desktop widths, parts
    side by side end level. Also check the widths and orientations in "Icons and screens" of the owner's Pages note
    (the `krantho-docs-site` skill names it).
 4. Look at every changed page in light and dark (`document.documentElement.dataset.theme = 'light'`), at desktop and

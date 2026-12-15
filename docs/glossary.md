@@ -1,7 +1,7 @@
 ---
 title: Glossary
 description: The terms llm-client uses, each defined once.
-order: 1
+order: 2
 ---
 
 # Glossary

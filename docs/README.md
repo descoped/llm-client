@@ -10,6 +10,7 @@ order: 0
 llm-client is a direct client for model vendors in Rust, TypeScript, Python, Java and Go. These pages are written for
 developers, and for the AI assistants that work with them.
 
+- [How it works](how-it-works.md): the parts a call passes through, and how five implementations stay alike.
 - [Glossary](glossary.md): the terms llm-client uses, each defined once.
 
 ## Using llm-client

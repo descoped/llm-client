@@ -35,6 +35,7 @@ const landing = defineCollection({
   path: '/',
   sections: [
     'One call that works with every vendor',
+    'How a call travels from your code to the vendor',
     'The same library in five languages',
     'What comes back is typed',
     'Streaming ends in the same response as a plain call',

@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 300" width="720" height="300" role="img" aria-labelledby="repository-title repository-desc">
+  <title id="repository-title">How llm-client is built and tested</title>
+  <desc id="repository-desc">One specification defines the behaviour. One shared test suite, made of pure vectors, HTTP and SSE wire scenarios run against a loopback server, and a parity gate, checks it. Five independent implementations, Rust, TypeScript, Python, Java and Go, each pass every case of the suite.</desc>
+  <style>
+    .bg { fill: var(--diagram-bg, #ffffff); }
+    .box { fill: var(--diagram-box, #f6f8fa); stroke: var(--diagram-line, #8c959f); stroke-width: 1.2; }
+    .accent { fill: var(--diagram-accent-bg, #ddf4ff); stroke: var(--diagram-accent, #0969da); stroke-width: 1.6; }
+    .part { fill: var(--diagram-bg, #ffffff); stroke: var(--diagram-accent, #0969da); stroke-width: 1; }
+    .api { fill: var(--diagram-box, #f6f8fa); stroke: var(--diagram-accent, #0969da); stroke-width: 1.6; }
+    .frame { fill: none; stroke: var(--diagram-line, #8c959f); stroke-width: 1.2; stroke-dasharray: 6 4; }
+    .dash { stroke-dasharray: 5 4; }
+    .edge { fill: none; stroke: var(--diagram-line, #8c959f); stroke-width: 1.5; }
+    .head { fill: var(--diagram-line, #8c959f); }
+    text { fill: var(--diagram-text, #1f2328); font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif; font-size: 13px; }
+    .title { font-size: 14px; font-weight: 600; }
+    .small { font-size: 11.5px; fill: var(--diagram-muted, #59636e); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; fill: var(--diagram-muted, #59636e); }
+    @media (prefers-color-scheme: dark) {
+      .bg, .part { fill: var(--diagram-bg, #0d1117); }
+      .box, .api { fill: var(--diagram-box, #161b22); }
+      .box, .frame { stroke: var(--diagram-line, #6e7681); }
+      .accent { fill: var(--diagram-accent-bg, #0c2d4d); stroke: var(--diagram-accent, #4493f8); }
+      .part, .api { stroke: var(--diagram-accent, #4493f8); }
+      .edge { stroke: var(--diagram-line, #6e7681); }
+      .head { fill: var(--diagram-line, #6e7681); }
+      text { fill: var(--diagram-text, #e6edf3); }
+      .small, .mono { fill: var(--diagram-muted, #9198a1); }
+    }
+  </style>
+  <defs>
+    <marker id="repository-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head" d="M0 0 L10 5 L0 10 z"/>
+    </marker>
+  </defs>
+  <rect class="bg" width="720" height="300"/>
+  <rect class="box" x="12" y="104" width="150" height="100" rx="8"/>
+  <text class="title" x="26" y="130">Specification</text>
+  <text class="small" x="26" y="152">spec/v0.1.md and</text>
+  <text class="small" x="26" y="168">the JSON schemas</text>
+  <path class="edge" d="M162 154 H198" marker-end="url(#repository-arrow)"/>
+  <rect class="accent" x="200" y="40" width="260" height="228" rx="12"/>
+  <text class="title" x="216" y="66">Shared tests (tck/)</text>
+  <rect class="part" x="216" y="82" width="228" height="48" rx="6"/>
+  <text class="title" x="228" y="102">Vectors</text>
+  <text class="small" x="228" y="120">pure checks of rules</text>
+  <rect class="part" x="216" y="142" width="228" height="48" rx="6"/>
+  <text class="title" x="228" y="162">Wire scenarios</text>
+  <text class="small" x="228" y="180">HTTP and SSE, loopback server</text>
+  <rect class="part" x="216" y="202" width="228" height="48" rx="6"/>
+  <text class="title" x="228" y="222">Parity gate</text>
+  <text class="small" x="228" y="240">all five pass the whole manifest</text>
+  <path class="edge" d="M460 154 H490"/>
+  <path class="edge" d="M490 42 V266"/>
+  <path class="edge" d="M490 42 H518" marker-end="url(#repository-arrow)"/>
+  <rect class="box" x="520" y="20" width="188" height="44" rx="8"/>
+  <text class="title" x="534" y="39">Rust</text>
+  <text class="small" x="534" y="55">Rust 2024, the reference</text>
+  <path class="edge" d="M490 98 H518" marker-end="url(#repository-arrow)"/>
+  <rect class="box" x="520" y="76" width="188" height="44" rx="8"/>
+  <text class="title" x="534" y="95">TypeScript</text>
+  <text class="small" x="534" y="111">Node 24 and later</text>
+  <path class="edge" d="M490 154 H518" marker-end="url(#repository-arrow)"/>
+  <rect class="box" x="520" y="132" width="188" height="44" rx="8"/>
+  <text class="title" x="534" y="151">Python</text>
+  <text class="small" x="534" y="167">Python 3.11 and later</text>
+  <path class="edge" d="M490 210 H518" marker-end="url(#repository-arrow)"/>
+  <rect class="box" x="520" y="188" width="188" height="44" rx="8"/>
+  <text class="title" x="534" y="207">Java</text>
+  <text class="small" x="534" y="223">Java 25</text>
+  <path class="edge" d="M490 266 H518" marker-end="url(#repository-arrow)"/>
+  <rect class="box" x="520" y="244" width="188" height="44" rx="8"/>
+  <text class="title" x="534" y="263">Go</text>
+  <text class="small" x="534" y="279">Go 1.26</text>
+</svg>

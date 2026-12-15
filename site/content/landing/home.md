@@ -10,12 +10,17 @@ subline: >-
   response or a stream of typed chunks. Anthropic, OpenAI, Gemini, OpenRouter and any OpenAI-compatible endpoint, with
   no framework in between.
 primary-label: "Get started"
-primary-href: "/docs/"
-secondary-label: "Read the design principles"
-secondary-href: "/docs/"
+primary-href: "/docs/guide/getting-started/"
+secondary-label: "See how it works"
+secondary-href: "/docs/how-it-works/"
 ---
 
 ## One call that works with every vendor
+
+<!-- draft pending -->
+This section is being written.
+
+## How a call travels from your code to the vendor
 
 <!-- draft pending -->
 This section is being written.

@@ -1,4 +1,5 @@
-import { posix } from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { join, posix } from 'node:path'
 import GithubSlugger from 'github-slugger'
 import { createHighlighter, type Highlighter } from 'shiki'
 
@@ -93,6 +94,37 @@ async function replaceAsync(
   return (await Promise.all(parts)).join('')
 }
 
+// The folders of docs/ that hold the figures of the pages, as SVG files
+const figureFolders = ['developer/images', 'guide/images', 'images'].map((folder) =>
+  join(process.cwd(), '..', 'docs', folder),
+)
+
+/** The SVG file of a figure by its name, from the first folder of docs/ that has it */
+async function figureSvg(name: string): Promise<string | undefined> {
+  for (const folder of figureFolders) {
+    try {
+      return await readFile(join(folder, name), 'utf8')
+    } catch {
+      // not in this folder
+    }
+  }
+  return undefined
+}
+
+/**
+ * A figure of docs/ (an image whose file is an SVG of docs/) put into the page as it is, so the page's stylesheet
+ * colours it in the theme the reader picked: its own `<style>` is left out (on GitHub, where it is shown as an image,
+ * it follows the system's theme), and the classes it draws with are styled under `.diagram`. Its own title and
+ * description name it to a screen reader.
+ */
+async function inlineFigure(name: string): Promise<string | undefined> {
+  if (!/^[\w-]+\.svg$/.test(name)) return undefined
+  const svg = await figureSvg(name)
+  if (!svg) return undefined
+  const drawing = svg.replace(/<style>[\s\S]*?<\/style>\s*/, '').trim()
+  return `<figure class="diagram">${drawing}</figure>`
+}
+
 /**
  * The HTML of a page as krantho renders its markdown, made ready to show:
  *
@@ -127,6 +159,11 @@ export async function prepareHtml(
   )
   html = wholeNames(html)
   html = await highlightCode(html)
+  html = await replaceAsync(
+    html,
+    /<p>\s*<img src="[^"]*\/([\w-]+\.svg)" alt="[^"]*"\s*\/?>\s*<\/p>/g,
+    async (whole = '', name = '') => (await inlineFigure(name)) ?? whole,
+  )
   return { html, toc, hasFigures }
 }
 
