@@ -1,141 +1,148 @@
-# Descoped LLM Client
+# llm-client
 
-A direct, zero-framework LLM client library across Rust, TypeScript, Python, Java, and Go.
+A direct LLM client for Rust, TypeScript, Python, Java and Go. You hand it validated parameters and a credential, it
+sends the vendor's own wire request, and it returns a typed response or a stream of typed chunks. Anthropic, OpenAI,
+Gemini, OpenRouter and any OpenAI-compatible endpoint (Azure OpenAI deployments, local servers such as Ollama) are supported.
 
-`llm-client` owns one boundary: **validated parameters & credentials → vendor wire request → typed response or chunk
-stream**. There are no prompt template engines, chains, agent loops, memory stores, RAG pipelines, configuration-file
-loaders, or proxy/gateway servers. Every language implementation is a standalone, first-class library citizen governed
-by one normative specification ([spec/v0.1.md](spec/v0.1.md)) and one shared executable Conformance TCK
-([tck/](tck/README.md)).
+llm-client stops at that boundary. It has no chains, prompt templates, agent loops, memory stores, retrieval pipelines,
+configuration-file loaders or proxy servers, and it adds no framework dependency. All five implementations follow one
+normative specification ([`spec/v0.1.md`](spec/v0.1.md)) and pass one shared executable test suite
+([`tck/`](tck/README.md)), so a program behaves the same in every language.
 
-> **Status:** pre-release. All five implementations pass **100%** of the Conformance TCK (`tck/manifest.json`).
-> Java `0.1.0-SNAPSHOT` builds are available from `https://maven.descoped.io/`; nothing has been published to
-> crates.io, npm, PyPI or Maven Central, and no Go module version is tagged yet.
+![How a call travels from your code to the vendor and back](docs/images/topology.svg)
 
-## Design principles
+[How it works](docs/how-it-works.md) goes through each part, and how the repository keeps the five implementations alike.
 
-- **Zero framework layer.** Thin, typed wire adapters directly over native HTTP clients — no orchestration abstractions
-  between the caller and the model provider.
-- **Standalone, config-library-free.** Core libraries never read config files or depend on YAML/TOML/dotenv/Spring/Viper
-  libraries. Host applications own configuration loading and secret retrieval and pass plain typed parameters or plain
-  maps directly into `llm-client`.
-- **Three-way separation.** `ProviderKind` (wire protocol adapter), `ProviderProfile` (validated, secret-free config),
-  and `ProviderCredential` (secret-bearing auth material held separately and passed when a provider is built).
-  `ProviderAuthMode` exposes a secret-free projection for health and status output.
-- **Closed vocabularies, fail closed.** Every core sum type is matched exhaustively with no wildcard/default branch.
-  Unknown parameter keys, incompatible credentials, duplicate tool names, unadvertised capabilities (before any network
-  call), ambiguous model routes, and non-loopback `http://` base URLs are refused.
-- **Secret safety.** Secrets never appear in string, debug, repr, JSON, logs, errors, or health output
-  (`<redacted:kind>`). Every concrete `LlmProvider` owns its own copy of secret bytes, wipes them on close/drop, and
-  fails closed with `LlmProviderError.configuration` afterwards (so closing the caller's `ProviderCredential`
-  immediately after creating a provider is safe in all five languages). Rust wipes secrets with `zeroize`; TypeScript
-  zeros owned `Uint8Array` buffers on `close()` / `[Symbol.dispose]()`; Python zeros owned `bytearray` buffers on
-  `aclose()`; Java holds secret bytes in private mutable byte arrays wiped on `close()` by default (zero JVM flags
-  needed), with optional opt-in guarded native memory via
-  [safe-buffers](https://github.com/descoped/safe-buffers-project) (`io.descoped.safe`); Go zeros secret byte slices on
-  `Close()`.
-- **Explicit budgets, ergonomic helpers & streaming parity.** Callers always supply `model` and `max_tokens`. Direct
-  vendor factories (`openai`, `gemini`, `gemini_vertex`, `anthropic`, `openrouter`, `openai_compatible`, `azure_openai`)
-  wrap validated `ProviderProfile` + `ProviderCredential` construction. `LlmResponse` projections (`text`, `thinking`,
-  `tool_uses`, `to_assistant_message`, strict `parse_json`) and `Message` tool-result constructors preserve opaque
-  vendor reasoning signatures and encrypted reasoning tokens verbatim across turns. One normative `StreamAggregator`
-  state machine (and `collect_stream` / `ChunkStream.collect`) turns `StreamingChunk`s into the exact `LlmResponse`
-  returned by `dispatch()`. `request.reasoning` is mapped by every dialect; on Anthropic it
-  becomes adaptive thinking plus `output_config.effort` (`none` becomes `thinking: disabled`), and a model that does not
-  accept it answers `400`, which surfaces as `status`.
-  Every concrete provider implements live paginated `list_models()` (with Gemini Vertex
-  `gcp_adc` and `ReplayProvider` failing closed with `configuration`).
-- **Production egress.** Configurable connect (`30 s`), unary deadline (`120 s`), streaming header (`600 s`), and
-  raw-byte stream idle (`600 s`) timeouts, bounded `429`-only retries honouring `Retry-After` and cancellable while
-  sleeping, safe diagnostic header capture, and native cancellation surfacing exclusively as `cancelled`.
-- **Record and replay.** `RecordingProvider` / `ReplayProvider` capture and replay provider exchanges as cassettes keyed by
-  an RFC 8785 (JCS) request digest, for deterministic tests without network access.
-- **Executable TCK parity.** Every language builds independently and MUST pass **100% of `tck/manifest.json`** against
-  both Layer 1 pure vectors and Layer 2 real HTTP/SSE exchanges on the shared loopback `tck/server`.
+> **Status:** pre-release. Nothing is published to crates.io, npm, PyPI or Maven Central yet, and no Go module version
+> is tagged. Use the library from a clone of this repository, as described below.
 
-## Repository layout and packages
+## What it does
 
-| Path | Package / Artifact | Stack |
-|---|---|---|
-| [`spec/`](spec/v0.1.md) | Normative v0.1 specification & Draft 2020-12 JSON schemas | Language-agnostic |
-| [`tck/`](tck/README.md) | Executable two-layer Conformance TCK (`vectors/`, `wire/`, `server/`, `verify_parity.py`) | Rust stdlib server + Python 3 parity gate |
-| [`rust/`](rust/README.md) | `descoped-llm-client` (crates.io, lib `descoped_llm_client`) — **North Star** | Rust 2024, `reqwest` + `rustls`, `tokio`, `zeroize` |
-| [`ts/`](ts/README.md) | `@descoped/llm-client` (npm) | TypeScript (strict ESM), Node >=24 (CI runs 24 and 26), pnpm, Vitest, zero runtime deps |
-| [`python/`](python/README.md) | `descoped-llm-client` (PyPI, import `descoped_llm_client`) | Python ≥3.11, Astral `uv`, `httpx` only, `asyncio`, `pytest`, `ruff`, `ty` |
-| [`java/`](java/README.md) | `io.descoped.llm:llm-client` (JPMS `io.descoped.llm.client`) | Java 25, Maven (`./mvnw`), JDK `HttpClient`, optional `safe-buffers`, JUnit 6 |
-| [`go/`](go/README.md) | `github.com/descoped/llm-client/go` (`go/v0.x.y`) | Go 1.26, stdlib-only (zero external runtime deps) |
+- **One call, five vendors.** `dispatch` returns an `LlmResponse`; `dispatch_stream` returns chunks that fold into the
+  same `LlmResponse`. The caller always sets `model` and `max_tokens`.
+- **Typed results.** Text, thinking, tool uses, token usage and the finish reason, with vendor reasoning signatures
+  kept verbatim so a conversation can be replayed.
+- **Fails closed.** Unknown parameters, incompatible credentials, duplicate tool names, capabilities a model does not
+  advertise and non-loopback `http://` URLs are refused before any network call. Secrets never appear in output.
+- **Built-in egress rules.** Timeouts, `429` retries that honour `Retry-After`, cancellation, and an observer hook for
+  every HTTP attempt and every call.
+- **Offline testing.** Record exchanges as cassettes and replay them without a network.
 
-The registry names are publishing targets; none is published yet. Every language's tests build `tck/server` with `cargo`
-and run `tck/verify_parity.py` with `python3`, so a Rust toolchain and Python 3 are needed next to the language's own.
+| Provider kind | Vendor API |
+|---|---|
+| `openai` | OpenAI Responses (`/v1/responses`); `base_url` can point at any Responses-compatible endpoint |
+| `openai_compatible` | Chat Completions, Azure OpenAI deployments, local loopback servers |
+| `anthropic` | Anthropic Messages |
+| `gemini` | Gemini Developer API and Vertex AI |
+| `openrouter` | OpenRouter Chat Completions |
 
-## Supported wire protocols (v0.1)
+## Getting started
 
-- **`openai`** — OpenAI Responses API (`/v1/responses`, `min_output_tokens = 16`); its `base_url` may point at any Responses-compatible endpoint (see below)
-- **`openai_compatible`** — Chat Completions (`/v1/chat/completions`), Azure OpenAI deployments, and authless local loopback endpoints
-- **`gemini`** — Google Gemini Generative Language API (`:generateContent` / `:streamGenerateContent?alt=sse`) and optional Vertex AI (`gcp_adc`)
-- **`anthropic`** — Anthropic Messages API (`/v1/messages`, `x-api-key` or `oauth_bearer`)
-- **`openrouter`** — OpenRouter Chat Completions dialect (`/api/v1/chat/completions`, `ProviderPreferences`, `upstream_route`)
+Clone the repository, then depend on the language's directory. Each language needs its own toolchain (see
+[Build and test](#build-and-test)).
 
-### Chat Completions or Responses
+| Language | Add it to your project |
+|---|---|
+| Rust | `cargo add --path ../llm-client/rust` |
+| TypeScript | `pnpm --dir ../llm-client/ts install --frozen-lockfile && pnpm --dir ../llm-client/ts build`, then `pnpm add file:../llm-client/ts` |
+| Python | `uv add ../llm-client/python` |
+| Java | `./mvnw -f ../llm-client/java/pom.xml install -DskipTests`, then depend on `io.descoped.llm:llm-client:0.1.0-SNAPSHOT` |
+| Go | `go mod edit -require github.com/descoped/llm-client/go@v0.0.0 -replace github.com/descoped/llm-client/go=../llm-client/go` |
 
-OpenAI recommends Responses for new projects and keeps Chat Completions supported. Its newest models serve tool calls on Responses only (see [OpenAI's migration guide](https://developers.openai.com/api/docs/guides/migrate-to-responses) for which), so both wires stay:
+A first call in Rust (the same flow in every language is in its README):
 
-- `openai_compatible` speaks Chat Completions: local servers, gateways, and Azure OpenAI deployments (`azure_openai`).
-- `openai` speaks Responses, and its `base_url` can point at any Responses-compatible endpoint: Ollama and vLLM (stateless use only; this client never sends `previous_response_id`), or Azure OpenAI's v1 route with `https://<resource>.openai.azure.com/openai` and the model set to the deployment name (per Microsoft's documentation; only the Ollama route has been run live here). The client appends `/v1/responses` and `/v1/models` itself, so leave `/v1` off the base URL. `openai` always takes an `api_key`; a keyless local server gets any placeholder.
-- Against the same server and prompt, `openai` (Responses) surfaces reasoning text; `openai_compatible` does not read the `reasoning` and `reasoning_content` fields that some Chat Completions servers return.
+```rust
+use descoped_llm_client::{CancellationToken, LlmRequest, Message, openai};
 
-## Observing calls
-
-`ClientOptions.observer` takes one object with two callbacks (`spec/v0.1.md` §6.5). `on_attempt_end` fires after every HTTP attempt with the status, the safe response headers (the request id and the rate-limit headers, on success too), the duration and the retry wait that follows a `429`. `on_call_end` fires once per call with the outcome (`ok`, `error`, or `abandoned` for a stream closed early), the number of attempts, the time to the first output chunk of a stream, and the error kind. The events hold nothing else: no bodies, URLs, credentials or model output. An observer that throws never changes a call. Logging, metrics and tracing are built on top of it by the caller; none is built in.
-
-## One credential, many models
-
-A `ProviderProfile` is an endpoint, a dialect and a `serves` list; you pass the credential when the provider is built. With
-`serves` empty it serves every catalog model of its provider, so one OpenRouter key, one profile and one catalog entry per model route `anthropic/…`, `openai/…` and `google/…` ids alike. The
-model is chosen per request; nothing is registered per model, and the credential is never repeated.
-
-## Keeping the catalog in step with the platform
-
-`reconcile_catalog(kind, catalog, listed)` is a pure function: given the models a platform lists (`list_models()`) and your
-catalog, it returns `uncataloged` (listed, but not in your catalog: add them) and `unlisted` (in your catalog, but not
-available to this credential). It makes no network call and changes nothing.
-
-## Local verification
-
-```sh
-just check       # validates JSON schemas, TCK vectors/wire scenarios, tck/server tests, and all 5 languages at 100% parity
-just tck-rust    # runs fmt, clippy, TCK suite, and parity verification for rust/
-just tck-ts      # runs typecheck, build, TCK suite, and parity verification for ts/
-just tck-python  # runs ruff, ty, TCK suite, and parity verification for python/
-just tck-java    # runs Maven build, javadoc check, TCK suite, and parity verification for java/
-just tck-go      # runs gofmt, vet, race tests, TCK suite, and parity verification for go/
+async fn first_call() -> Result<(), Box<dyn std::error::Error>> {
+    let provider = openai(std::env::var("OPENAI_API_KEY")?)?;
+    let request = LlmRequest::new(
+        "gpt-6-luna",
+        vec![Message::user("Explain RFC 8785 in one sentence.")],
+        256,
+    );
+    let reply = provider.dispatch(request, &CancellationToken::new()).await?;
+    println!("{}", reply.text());
+    Ok(())
+}
 ```
 
-Note for Java 25+ callers: default secret storage (`SecretStorage.HEAP`) requires no optional dependencies or JVM
-flags. To opt into off-heap guarded native memory via optional `io.descoped.safe:safe-buffers`, add it to your
-dependencies, pass `--enable-native-access=io.descoped.safe` (module path) or `--enable-native-access=ALL-UNNAMED`
-(classpath), and enable `-Dio.descoped.llm.client.safeBuffers=true` (or `SecretStorage.SAFE_BUFFERS`).
+Then read the quickstart of your language: [Rust](rust/README.md), [TypeScript](ts/README.md),
+[Python](python/README.md), [Java](java/README.md), [Go](go/README.md).
 
-## Opt-in live vendor smoke tests
+## Build and test
 
-Every language includes an opt-in live vendor smoke suite (never executed in PR CI) that exercises unary text,
-streaming + `StreamAggregator`, multi-turn `tool_use` → `tool_result` round-trip (preserving opaque signatures),
-`ResponseFormat.json_schema` structured output, and live `list_models()` against real provider endpoints. The same
-runner is also self-tested against loopback fixtures (`tck/smoke-selftest/`) during `just check` so it never drifts.
+Every language builds on its own. Each language's tests also build `tck/server` with `cargo` and run
+`tck/verify_parity.py` with `python3`, so a Rust toolchain and Python 3 are needed next to the language's own.
+
+| Language | Toolchain |
+|---|---|
+| Rust | Rust 2024 (pinned in `rust/rust-toolchain.toml`) |
+| TypeScript | Node 24 or later, pnpm |
+| Python | Python 3.11 or later, [uv](https://docs.astral.sh/uv/) |
+| Java | JDK 25 (the `./mvnw` wrapper is included) |
+| Go | Go 1.26 |
+
+[`just`](https://just.systems) runs everything:
 
 ```sh
-# Export one or more vendor credentials, then run all 5 languages or a single target:
-export OPENAI_API_KEY=...          # optional: SMOKE_OPENAI_MODEL (default: gpt-6-luna), SMOKE_OPENAI_BASE_URL
-export GEMINI_API_KEY=...          # or GOOGLE_API_KEY; optional: SMOKE_GEMINI_MODEL (default: gemini-3.5-flash-lite), SMOKE_GEMINI_BASE_URL
-export ANTHROPIC_API_KEY=...       # optional: SMOKE_ANTHROPIC_MODEL (default: claude-sonnet-4-6), SMOKE_ANTHROPIC_BASE_URL
-export OPENROUTER_API_KEY=...      # optional: SMOKE_OPENROUTER_MODEL (default: openai/gpt-6-luna), SMOKE_OPENROUTER_BASE_URL
-# Azure OpenAI: AZURE_OPENAI_API_KEY + AZURE_OPENAI_ENDPOINT + AZURE_OPENAI_DEPLOYMENT (+ optional SMOKE_AZURE_API_VERSION, SMOKE_AZURE_MODEL)
-# Local / OpenAI-compatible: SMOKE_COMPAT_BASE_URL + SMOKE_COMPAT_MODEL (+ optional SMOKE_COMPAT_API_KEY)
-# `just smoke` fails when no vendor env vars are configured, so a green run made at least one live call.
-
-just smoke          # runs live smoke checks across Rust, TypeScript, Python, Java, and Go
-just smoke-rust     # single-language live smoke run (also smoke-ts, smoke-python, smoke-java, smoke-go)
+just check       # JSON schemas, the test suite's vectors and scenarios, and all five languages at 100% parity
+just tck-rust    # fmt, clippy, tests and the parity gate for rust/
+just tck-ts      # typecheck, build, tests and the parity gate for ts/
+just tck-python  # ruff, ty, tests and the parity gate for python/
+just tck-java    # Maven build, javadoc, tests and the parity gate for java/
+just tck-go      # gofmt, vet, race tests and the parity gate for go/
+just site-build  # build the documentation site and check its links
 ```
+
+A single test:
+
+```sh
+cargo test --manifest-path rust/Cargo.toml -- tck_conformance_100_percent
+pnpm --dir ts exec vitest run -t "<name>"
+uv --directory python run pytest -k "<name>"
+./java/mvnw -B -f java/pom.xml test -Dtest=TckConformanceTest
+go -C go test -run TestTCKConformance100Percent ./...
+```
+
+Live vendor smoke tests are opt-in and never run in pull requests: `just smoke` needs at least one vendor credential
+in the environment, and each language README ("Live Smoke Test") lists the variables.
+
+## Working with llm-client
+
+- A **provider kind** (`ProviderKind`) selects the wire protocol, a **profile** (`ProviderProfile`) holds validated
+  endpoint settings without secrets, and a **credential** (`ProviderCredential`) holds the secret and is passed when a
+  provider is built. The direct factories (`openai`, `anthropic`, `gemini`, `gemini_vertex`, `openrouter`,
+  `openai_compatible`, `azure_openai`) wrap all three.
+- `LlmResponse` projections (`text`, `thinking`, `tool_uses`, `to_assistant_message`, `parse_json`) cover the common
+  reads; `collect_stream` runs a stream to its end and returns the final response.
+- `list_models()` lists what a credential can use, and `reconcile_catalog` compares that list with your own catalog.
+- Record and replay with `RecordingProvider` and `ReplayProvider`.
+- `ClientOptions` sets timeouts, retry limits and the observer.
+
+## Documentation
+
+The technical documentation is in [`docs/`](docs/README.md), one page per topic, for developers and for AI assistants
+that write code against the library. The index lists every page.
+
+| Where | What |
+|---|---|
+| [`docs/README.md`](docs/README.md) | The index of all pages |
+| [`docs/how-it-works.md`](docs/how-it-works.md) | The topology: the parts a call passes through, and how the repository is built and tested |
+| [`docs/guide/`](docs/README.md#using-llm-client) | Using llm-client: providers, requests, responses, streaming, errors, and one page per language |
+| [`docs/developer/`](docs/README.md#working-on-llm-client) | Working on llm-client: architecture, the specification, the test suite, releases |
+| [`docs/glossary.md`](docs/glossary.md) | Each term, defined once |
+| [`spec/v0.1.md`](spec/v0.1.md) | The normative specification, with JSON schemas in [`spec/schemas/`](spec/schemas) |
+| [`tck/README.md`](tck/README.md) | The shared test suite: vectors, wire scenarios and the loopback server |
+| Language READMEs | [Rust](rust/README.md), [TypeScript](ts/README.md), [Python](python/README.md), [Java](java/README.md), [Go](go/README.md) |
+| [`CHANGELOG.md`](CHANGELOG.md) | What changed in each release |
+
+## Contributing
+
+A change in behaviour goes through the same steps in order: `spec/v0.1.md`, the shared tests in `tck/`, the Rust
+implementation, then TypeScript, Python, Java and Go. It is done when `just check` passes with every language at 100%
+of `tck/manifest.json` and the `CHANGELOG.md` and READMEs it touches say the same as the code. Changes land through pull
+requests.
 
 ## License
 

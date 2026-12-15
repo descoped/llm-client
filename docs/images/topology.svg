@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 460" width="720" height="460" role="img" aria-labelledby="topology-title topology-desc">
+  <title id="topology-title">How a call travels through llm-client</title>
+  <desc id="topology-desc">Your code builds a request and calls the provider inside llm-client. The request passes down through the provider, which refuses a bad request first, an adapter for the provider kind, and egress, which sends it over HTTP to the vendor. The vendor's answer passes back up as a typed response. Cassettes can wrap any provider, and an observer you supply receives an event for every HTTP attempt and every call.</desc>
+  <style>
+    .bg { fill: var(--diagram-bg, #ffffff); }
+    .box { fill: var(--diagram-box, #f6f8fa); stroke: var(--diagram-line, #8c959f); stroke-width: 1.2; }
+    .accent { fill: var(--diagram-accent-bg, #ddf4ff); stroke: var(--diagram-accent, #0969da); stroke-width: 1.6; }
+    .part { fill: var(--diagram-bg, #ffffff); stroke: var(--diagram-accent, #0969da); stroke-width: 1; }
+    .api { fill: var(--diagram-box, #f6f8fa); stroke: var(--diagram-accent, #0969da); stroke-width: 1.6; }
+    .frame { fill: none; stroke: var(--diagram-line, #8c959f); stroke-width: 1.2; stroke-dasharray: 6 4; }
+    .dash { stroke-dasharray: 5 4; }
+    .edge { fill: none; stroke: var(--diagram-line, #8c959f); stroke-width: 1.5; }
+    .head { fill: var(--diagram-line, #8c959f); }
+    text { fill: var(--diagram-text, #1f2328); font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif; font-size: 13px; }
+    .title { font-size: 14px; font-weight: 600; }
+    .small { font-size: 11.5px; fill: var(--diagram-muted, #59636e); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; fill: var(--diagram-muted, #59636e); }
+    @media (prefers-color-scheme: dark) {
+      .bg, .part { fill: var(--diagram-bg, #0d1117); }
+      .box, .api { fill: var(--diagram-box, #161b22); }
+      .box, .frame { stroke: var(--diagram-line, #6e7681); }
+      .accent { fill: var(--diagram-accent-bg, #0c2d4d); stroke: var(--diagram-accent, #4493f8); }
+      .part, .api { stroke: var(--diagram-accent, #4493f8); }
+      .edge { stroke: var(--diagram-line, #6e7681); }
+      .head { fill: var(--diagram-line, #6e7681); }
+      text { fill: var(--diagram-text, #e6edf3); }
+      .small, .mono { fill: var(--diagram-muted, #9198a1); }
+    }
+  </style>
+  <defs>
+    <marker id="topology-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head" d="M0 0 L10 5 L0 10 z"/>
+    </marker>
+  </defs>
+  <rect class="bg" width="720" height="460"/>
+  <rect class="box" x="12" y="52" width="150" height="100" rx="8"/>
+  <text class="title" x="26" y="76">Your code</text>
+  <text class="small" x="26" y="98">builds a request and</text>
+  <text class="small" x="26" y="114">calls dispatch or</text>
+  <text class="small" x="26" y="130">dispatch_stream</text>
+  <rect class="accent" x="190" y="12" width="372" height="436" rx="12"/>
+  <text class="title" x="206" y="36">llm-client</text>
+  <path class="edge" d="M162 82 H204" marker-end="url(#topology-arrow)"/>
+  <path class="edge" d="M206 346 H100 V154" marker-end="url(#topology-arrow)"/>
+  <rect class="part" x="206" y="52" width="340" height="60" rx="6"/>
+  <text class="title" x="220" y="76">Provider</text>
+  <text class="small" x="220" y="96">refuses a bad request before any network call</text>
+  <text class="small" x="306" y="132">request</text>
+  <text class="small" x="456" y="132">response</text>
+  <path class="edge" d="M300 112 V138" marker-end="url(#topology-arrow)"/>
+  <path class="edge" d="M450 140 V114" marker-end="url(#topology-arrow)"/>
+  <rect class="part" x="206" y="140" width="340" height="60" rx="6"/>
+  <text class="title" x="220" y="164">Adapter for the provider kind</text>
+  <text class="small" x="220" y="184">builds the vendor's own request and reads its answer</text>
+  <path class="edge" d="M300 200 V226" marker-end="url(#topology-arrow)"/>
+  <path class="edge" d="M450 228 V202" marker-end="url(#topology-arrow)"/>
+  <rect class="part" x="206" y="228" width="340" height="60" rx="6"/>
+  <text class="title" x="220" y="252">Egress</text>
+  <text class="small" x="220" y="272">timeouts, 429 retries, SSE parsing, cancellation</text>
+  <path class="edge" d="M300 288 V314" marker-end="url(#topology-arrow)"/>
+  <path class="edge" d="M450 316 V290" marker-end="url(#topology-arrow)"/>
+  <rect class="part" x="206" y="316" width="340" height="60" rx="6"/>
+  <text class="title" x="220" y="340">Typed response</text>
+  <text class="small" x="220" y="360">a stream's chunks fold into the same LlmResponse</text>
+  <rect class="frame" x="206" y="392" width="340" height="44" rx="6"/>
+  <text class="small" x="220" y="418">Cassettes wrap any provider: record, then replay offline</text>
+  <path class="edge" d="M546 250 H598" marker-end="url(#topology-arrow)"/>
+  <path class="edge" d="M598 270 H548" marker-end="url(#topology-arrow)"/>
+  <text class="small" x="567" y="241">HTTP</text>
+  <rect class="box" x="600" y="104" width="108" height="188" rx="8"/>
+  <text class="title" x="614" y="128">Vendors</text>
+  <text class="small" x="614" y="160">OpenAI</text>
+  <text class="small" x="614" y="184">Anthropic</text>
+  <text class="small" x="614" y="208">Gemini</text>
+  <text class="small" x="614" y="232">OpenRouter</text>
+  <text class="small" x="614" y="256">compatible</text>
+  <text class="small" x="614" y="272">servers</text>
+  <path class="edge dash" d="M190 410 H164" marker-end="url(#topology-arrow)"/>
+  <rect class="box" x="12" y="380" width="150" height="60" rx="8"/>
+  <text class="title" x="26" y="404">Your observer</text>
+  <text class="small" x="26" y="424">attempt and call events</text>
+</svg>
