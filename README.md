@@ -68,6 +68,12 @@ by one normative specification ([spec/v0.1.md](spec/v0.1.md)) and one shared exe
 - **`anthropic`** — Anthropic Messages API (`/v1/messages`, `x-api-key` or `oauth_bearer`)
 - **`openrouter`** — OpenRouter Chat Completions dialect (`/api/v1/chat/completions`, `ProviderPreferences`, `upstream_route`)
 
+## One credential, many models
+
+A `ProviderProfile` holds one `credential_ref`. With `serves` empty it serves every catalog model of its provider, so one
+OpenRouter key, one profile and one catalog entry per model route `anthropic/…`, `openai/…` and `google/…` ids alike. The
+model is chosen per request; nothing is registered per model, and the credential is never repeated.
+
 ## Local verification
 
 ```sh

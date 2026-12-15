@@ -47,7 +47,10 @@
         "vectors/routing/err-not-in-catalog",
         "vectors/routing/err-no-configured-provider",
         "vectors/routing/err-ambiguous-no-namesake-tiebreak",
-        "vectors/routing/err-ambiguous-two-explicit-serves"
+        "vectors/routing/err-ambiguous-two-explicit-serves",
+        "vectors/routing/one-key-many-models-anthropic",
+        "vectors/routing/one-key-many-models-openai",
+        "vectors/routing/one-key-many-models-google"
       ]
     },
     {
