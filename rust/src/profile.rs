@@ -155,6 +155,11 @@ impl ProviderProfile {
                         detail: "api_version and deployment must be non-empty".into(),
                     });
                 }
+                if matches!(d.trim(), "." | "..") {
+                    return Err(ProfileError::InvalidAzureConfig {
+                        detail: "deployment must not be '.' or '..'".into(),
+                    });
+                }
                 (Some(v), Some(d))
             }
             (None, None) => (None, None),

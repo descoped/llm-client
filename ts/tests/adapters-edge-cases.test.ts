@@ -881,25 +881,32 @@ describe("adapter, egress, schema, and credential edge cases", () => {
           max_tokens: 16,
           messages: [userMessage("hi")],
         });
-        for (const [dep, expectedSeg] of [
-          ["..", "%2E%2E"],
-          [".", "%2E"],
-        ] as const) {
-          const azProfile = ProviderProfile.create({
-            id: "az-dot",
-            kind: "openai_compatible",
-            credential_ref: "az-k",
-            base_url: baseUrl,
-            deployment: dep,
-            api_version: "2025-04-01",
-          });
-          using cred = ProviderCredential.apiKey("az-secret");
-          const provider = createProvider(azProfile, cred);
-          await provider.dispatch(req);
-          expect(urls[urls.length - 1]).toBe(
-            `/openai/deployments/${expectedSeg}/chat/completions?api-version=2025-04-01`,
-          );
+        for (const dep of ["..", "."] as const) {
+          expect(() =>
+            ProviderProfile.create({
+              id: "az-dot",
+              kind: "openai_compatible",
+              credential_ref: "az-k",
+              base_url: baseUrl,
+              deployment: dep,
+              api_version: "2025-04-01",
+            }),
+          ).toThrow(ProfileValidationError);
         }
+        const azProfile = ProviderProfile.create({
+          id: "az-enc",
+          kind: "openai_compatible",
+          credential_ref: "az-k",
+          base_url: baseUrl,
+          deployment: "gpt/v1",
+          api_version: "2025-04-01",
+        });
+        using cred = ProviderCredential.apiKey("az-secret");
+        const provider = createProvider(azProfile, cred);
+        await provider.dispatch(req);
+        expect(urls[urls.length - 1]).toBe(
+          "/openai/deployments/gpt%2Fv1/chat/completions?api-version=2025-04-01",
+        );
       },
     );
   });

@@ -273,6 +273,22 @@
       }
     },
     {
+      "id": "vectors/profile/err-azure-dot-segment-deployment",
+      "description": "Azure deployment '..' dot-segment is refused as invalid_azure_config",
+      "input": {
+        "id": "azure-dot",
+        "kind": "openai_compatible",
+        "credential_ref": "azure-key",
+        "base_url": "https://example.openai.azure.com",
+        "api_version": "2025-04-01-preview",
+        "deployment": ".."
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_azure_config"
+      }
+    },
+    {
       "id": "vectors/profile/err-azure-on-openai-not-honoured",
       "description": "Azure fields on vendor openai (Responses) profile are refused",
       "input": {

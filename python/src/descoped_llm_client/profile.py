@@ -137,6 +137,8 @@ class ProviderProfile:
                 raise ProfileError.invalid_azure_config(
                     "api_version and deployment must be non-empty"
                 )
+            if params.deployment.strip() in {".", ".."}:
+                raise ProfileError.invalid_azure_config("deployment must not be '.' or '..'")
             api_version = params.api_version
             deployment = params.deployment
         elif params.api_version is None and params.deployment is None:

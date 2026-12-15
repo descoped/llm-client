@@ -45,7 +45,7 @@ class CancellationToken:
     def _get_event(self) -> asyncio.Event:
         loop = asyncio.get_running_loop()
         with self._lock:
-            if self._event is None:
+            if self._event is None or self._loop is not loop:
                 self._loop = loop
                 self._event = asyncio.Event()
                 if self._cancelled:

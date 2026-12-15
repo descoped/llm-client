@@ -8,7 +8,7 @@ loaders, or proxy/gateway servers. Every language implementation is a standalone
 by one normative specification ([spec/v0.1.md](spec/v0.1.md)) and one shared executable Conformance TCK
 ([tck/](tck/README.md)).
 
-> **Status:** M0 (normative v0.1 spec + executable 110-case Conformance TCK), M1 (Rust North Star
+> **Status:** M0 (normative v0.1 spec + executable 111-case Conformance TCK), M1 (Rust North Star
 > `descoped-llm-client`), and M2 (TypeScript `@descoped/llm-client`, Python `descoped-llm-client`, Java 25
 > `io.descoped.llm:llm-client`, and Go `github.com/descoped/llm-client/go`) are all implemented and hardened at **100%
 > parity** against `tck/manifest.json`. No public releases have been published yet.
@@ -63,11 +63,11 @@ by one normative specification ([spec/v0.1.md](spec/v0.1.md)) and one shared exe
 
 ```sh
 just check       # validates JSON schemas, TCK vectors/wire scenarios, tck/server tests, and all 5 languages at 100% parity
-just tck-rust    # runs fmt, clippy, 110-case TCK suite, and parity verification for rust/
-just tck-ts      # runs typecheck, build, 110-case TCK suite, and parity verification for ts/
-just tck-python  # runs ruff, ty, 110-case TCK suite, and parity verification for python/
-just tck-java    # runs Maven build, javadoc check, 110-case TCK suite, and parity verification for java/
-just tck-go      # runs gofmt, vet, race tests, 110-case TCK suite, and parity verification for go/
+just tck-rust    # runs fmt, clippy, 111-case TCK suite, and parity verification for rust/
+just tck-ts      # runs typecheck, build, 111-case TCK suite, and parity verification for ts/
+just tck-python  # runs ruff, ty, 111-case TCK suite, and parity verification for python/
+just tck-java    # runs Maven build, javadoc check, 111-case TCK suite, and parity verification for java/
+just tck-go      # runs gofmt, vet, race tests, 111-case TCK suite, and parity verification for go/
 ```
 
 Note for Java 25+ callers: pass `--enable-native-access=io.descoped.safe` (module path) or

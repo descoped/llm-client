@@ -60,6 +60,7 @@
         "vectors/profile/err-invalid-base-url-userinfo",
         "vectors/profile/err-invalid-base-url-query",
         "vectors/profile/err-partial-azure-config",
+        "vectors/profile/err-azure-dot-segment-deployment",
         "vectors/profile/err-azure-on-openai-not-honoured",
         "vectors/profile/err-azure-on-gemini-not-honoured"
       ]

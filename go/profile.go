@@ -152,6 +152,12 @@ func NewProviderProfile(params ProviderProfileParams) (*ProviderProfile, error) 
 				Detail: "api_version and deployment must be non-empty",
 			}
 		}
+		if dTrim := strings.TrimSpace(*params.Deployment); dTrim == "." || dTrim == ".." {
+			return nil, &ProfileError{
+				Kind:   ProfileErrInvalidAzureConfig,
+				Detail: "deployment must not be '.' or '..'",
+			}
+		}
 		v := *params.APIVersion
 		d := *params.Deployment
 		apiVersion = &v

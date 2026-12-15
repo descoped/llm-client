@@ -289,6 +289,12 @@ export class ProviderProfile {
           detail: "api_version and deployment must be non-empty",
         });
       }
+      if (rawDeployment.trim() === "." || rawDeployment.trim() === "..") {
+        throw new ProfileValidationError({
+          kind: "invalid_azure_config",
+          detail: "deployment must not be '.' or '..'",
+        });
+      }
       apiVersion = rawApiVersion;
       deployment = rawDeployment;
     } else if (rawApiVersion !== undefined || rawDeployment !== undefined) {
