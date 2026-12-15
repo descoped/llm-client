@@ -21,6 +21,7 @@ spec/v0.1.md, spec/schemas/*.schema.json   # normative v0.1 contract + Draft 202
 tck/manifest.json, tck/verify_parity.py    # 100% parity manifest and CI gate
 tck/vectors/*.json                         # Layer 1 pure conformance vectors
 tck/wire/*.json, tck/server/               # Layer 2 declarative HTTP+SSE scenarios + loopback Rust server
+tck/smoke-selftest/                        # loopback scenarios that self-test the opt-in live smoke runners
 rust/     descoped-llm-client (crates.io)  # Rust 2024 North Star
 ts/       @descoped/llm-client (npm)       # Node 24/26, pnpm, Vitest, strict ESM TS, zero runtime deps
 python/   descoped-llm-client (PyPI)       # Python >=3.11, uv, httpx only, pytest, ruff + ty (import descoped_llm_client)
@@ -78,6 +79,15 @@ disagrees with a TCK case, fix the language, not the fixture, unless `spec/v0.1.
   (`-DaltSnapshotDeploymentRepository`), and `java/pom.xml` has no `<distributionManagement>` at all: that is what
   makes a release version fail to deploy there. Never add one. No AWS account ID or CodeArtifact endpoint in any
   public file (POM, workflow, deployed POM, CI log). Ask the owner before making product or packaging decisions.
+
+## Working in this repository
+
+- **One change, five languages, one order.** A change in behaviour goes `spec/v0.1.md` → TCK (`tck/vectors/` or
+  `tck/wire/`, plus `tck/manifest.json`) → Rust North Star → TypeScript, Python, Java, Go. It is done when `just check`
+  passes (111/111 in every language, or the new count), `CHANGELOG.md` has it under `Unreleased`, and the READMEs it
+  touches say the same as the code.
+- **Sharing the checkout.** Leave other sessions' uncommitted or untracked files alone. Plans, analyses and
+  decisions live in the owner's private dossier (see the user-level instructions), never in tracked files here.
 
 ## Commands
 
