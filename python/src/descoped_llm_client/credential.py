@@ -29,6 +29,8 @@ def _validate_header_secret(val: str, label: str) -> bytes:
             raise LlmProviderError.configuration(
                 f"{label} must contain only printable ASCII characters (0x20..0x7E)"
             )
+    if encoded[0] == 0x20 or encoded[-1] == 0x20:
+        raise LlmProviderError.configuration(f"{label} must not start or end with a space")
     return encoded
 
 
@@ -48,9 +50,7 @@ class CredentialRef:
 
     def __post_init__(self) -> None:
         if not isinstance(self.value, str) or not is_valid_identifier(self.value):
-            raise ValueError(
-                f"identifier {self.value!r} must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{{0,63}}$"
-            )
+            raise ValueError("identifier must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
 
     def __str__(self) -> str:
         return self.value

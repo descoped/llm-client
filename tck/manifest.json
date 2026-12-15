@@ -8,7 +8,8 @@
       "cases": [
         "vectors/cassette/jcs-minimal-request",
         "vectors/cassette/jcs-tool-and-reasoning-request",
-        "vectors/cassette/jcs-float-and-utf16-key-order"
+        "vectors/cassette/jcs-float-and-utf16-key-order",
+        "vectors/cassette/jcs-numbers-above-2-pow-53"
       ]
     },
     {
@@ -20,10 +21,16 @@
         "vectors/credential/oauth-bearer-redaction",
         "vectors/credential/gcp-adc-redaction",
         "vectors/credential/reject-blank-api-key",
+        "vectors/credential/reject-trailing-space-api-key",
+        "vectors/credential/reject-leading-space-oauth-bearer",
+        "vectors/credential/reject-trailing-space-gcp-adc-access-token",
         "vectors/credential/reject-crlf-injection",
         "vectors/credential/reject-non-ascii-api-key",
         "vectors/credential/reject-incompatible-openai-oauth",
-        "vectors/credential/reject-incompatible-anthropic-gcp-adc"
+        "vectors/credential/reject-incompatible-anthropic-gcp-adc",
+        "vectors/client-options/reject-blank-openrouter-referer",
+        "vectors/client-options/reject-multiline-openrouter-title",
+        "vectors/client-options/reject-non-ascii-openrouter-referer"
       ]
     },
     {
@@ -60,6 +67,7 @@
         "vectors/profile/valid-loopback-authless",
         "vectors/profile/valid-loopback-ipv6",
         "vectors/profile/valid-azure-pair",
+        "vectors/profile/valid-serves-duplicates-normalized",
         "vectors/profile/err-unknown-field",
         "vectors/profile/err-invalid-id",
         "vectors/profile/err-invalid-credential-ref",
@@ -101,7 +109,9 @@
         "vectors/retry/retry-after-capped-at-max",
         "vectors/retry/retry-after-http-date-future",
         "vectors/retry/retry-after-http-date-past-zero",
-        "vectors/retry/retry-after-invalid-returns-null"
+        "vectors/retry/retry-after-invalid-returns-null",
+        "vectors/retry/retry-after-huge-integer-capped",
+        "vectors/retry/retry-after-non-ascii-whitespace-invalid"
       ]
     },
     {

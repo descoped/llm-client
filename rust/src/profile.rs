@@ -117,10 +117,7 @@ impl ProviderProfile {
     pub fn new(params: ProviderProfileParams) -> Result<Self, ProfileError> {
         if !is_valid_identifier(&params.id) {
             return Err(ProfileError::InvalidId {
-                detail: format!(
-                    "id '{}' must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{{0,63}}$",
-                    params.id
-                ),
+                detail: "id must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$".into(),
             });
         }
 
@@ -246,8 +243,8 @@ impl ProviderProfile {
             detail: "missing field 'kind'".into(),
         })?;
         let kind: ProviderKind =
-            serde_json::from_value(kind_val.clone()).map_err(|e| ProfileError::InvalidId {
-                detail: format!("invalid kind: {e}"),
+            serde_json::from_value(kind_val.clone()).map_err(|_| ProfileError::InvalidId {
+                detail: "invalid kind".into(),
             })?;
         let credential_ref = opt_string(obj.get("credential_ref"), "credential_ref")?;
         let base_url = opt_string(obj.get("base_url"), "base_url")?;
@@ -275,9 +272,9 @@ impl ProviderProfile {
         let default_reasoning =
             match obj.get("default_reasoning") {
                 None | Some(Value::Null) => None,
-                Some(v) => Some(serde_json::from_value(v.clone()).map_err(|e| {
+                Some(v) => Some(serde_json::from_value(v.clone()).map_err(|_| {
                     ProfileError::InvalidId {
-                        detail: format!("invalid default_reasoning: {e}"),
+                        detail: "invalid default_reasoning".into(),
                     }
                 })?),
             };
@@ -360,8 +357,9 @@ fn validate_and_normalize_base_url(raw: &str) -> Result<(String, bool), ProfileE
             detail: "base_url must not contain leading or trailing whitespace".into(),
         });
     }
-    let parsed = Url::parse(raw).map_err(|e| ProfileError::InvalidBaseUrl {
-        detail: format!("malformed URL '{raw}': {e}"),
+    // The message never echoes `raw`: it may carry `user:password@` userinfo.
+    let parsed = Url::parse(raw).map_err(|_| ProfileError::InvalidBaseUrl {
+        detail: "malformed URL".into(),
     })?;
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return Err(ProfileError::InvalidBaseUrl {
