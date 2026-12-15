@@ -92,6 +92,18 @@ function validateNonNegFiniteNumber(
   return value;
 }
 
+function validatePositiveFiniteNumber(
+  value: unknown,
+  defaultValue: number,
+  field: string,
+): number {
+  const checked = validateNonNegFiniteNumber(value, defaultValue, field);
+  if (checked === 0) {
+    throw LlmClientError.configuration(`ClientOptions.${field} must be positive`);
+  }
+  return checked;
+}
+
 function validatePrintableAsciiHeader(
   value: unknown,
   field: string,
@@ -101,6 +113,9 @@ function validatePrintableAsciiHeader(
   }
   if (typeof value !== "string") {
     throw LlmClientError.configuration(`ClientOptions.${field} must be a string`);
+  }
+  if (value.trim().length === 0) {
+    throw LlmClientError.configuration(`ClientOptions.${field} must not be blank`);
   }
   for (let i = 0; i < value.length; i++) {
     const code = value.charCodeAt(i);
@@ -123,22 +138,22 @@ export function resolveClientOptions(options: ClientOptions = {}): ResolvedClien
     }
   }
   return {
-    connectTimeoutMs: validateNonNegFiniteNumber(
+    connectTimeoutMs: validatePositiveFiniteNumber(
       options.connectTimeoutMs,
       DEFAULT_CONNECT_TIMEOUT_MS,
       "connectTimeoutMs",
     ),
-    unaryDeadlineMs: validateNonNegFiniteNumber(
+    unaryDeadlineMs: validatePositiveFiniteNumber(
       options.unaryDeadlineMs,
       DEFAULT_UNARY_DEADLINE_MS,
       "unaryDeadlineMs",
     ),
-    awaitingResponseMs: validateNonNegFiniteNumber(
+    awaitingResponseMs: validatePositiveFiniteNumber(
       options.awaitingResponseMs,
       DEFAULT_AWAITING_RESPONSE_MS,
       "awaitingResponseMs",
     ),
-    streamIdleMs: validateNonNegFiniteNumber(
+    streamIdleMs: validatePositiveFiniteNumber(
       options.streamIdleMs,
       DEFAULT_STREAM_IDLE_MS,
       "streamIdleMs",

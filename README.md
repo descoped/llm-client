@@ -45,6 +45,8 @@ by one normative specification ([spec/v0.1.md](spec/v0.1.md)) and one shared exe
 - **Production egress.** Configurable connect (`30 s`), unary deadline (`120 s`), streaming header (`600 s`), and
   raw-byte stream idle (`600 s`) timeouts, bounded `429`-only retries honouring `Retry-After` and cancellable while
   sleeping, safe diagnostic header capture, and native cancellation surfacing exclusively as `cancelled`.
+- **Record and replay.** `RecordingProvider` / `ReplayProvider` capture and replay provider exchanges as cassettes keyed by
+  an RFC 8785 (JCS) request digest, for deterministic tests without network access.
 - **Executable TCK parity.** Every language builds independently and MUST pass **100% of `tck/manifest.json`** against
   both Layer 1 pure vectors and Layer 2 real HTTP/SSE exchanges on the shared loopback `tck/server`.
 
@@ -55,10 +57,13 @@ by one normative specification ([spec/v0.1.md](spec/v0.1.md)) and one shared exe
 | [`spec/`](spec/v0.1.md) | Normative v0.1 specification & Draft 2020-12 JSON schemas | Language-agnostic |
 | [`tck/`](tck/README.md) | Executable two-layer Conformance TCK (`vectors/`, `wire/`, `server/`, `verify_parity.py`) | Rust stdlib server + Python 3 parity gate |
 | [`rust/`](rust/README.md) | `descoped-llm-client` (crates.io, lib `descoped_llm_client`) — **North Star** | Rust 2024, `reqwest` + `rustls`, `tokio`, `zeroize` |
-| [`ts/`](ts/README.md) | `@descoped/llm-client` (npm) | TypeScript (strict ESM), Node 24/26, pnpm, Vitest, zero runtime deps |
+| [`ts/`](ts/README.md) | `@descoped/llm-client` (npm) | TypeScript (strict ESM), Node >=24 (CI runs 24), pnpm, Vitest, zero runtime deps |
 | [`python/`](python/README.md) | `descoped-llm-client` (PyPI, import `descoped_llm_client`) | Python ≥3.11, Astral `uv`, `httpx` only, `asyncio`, `pytest`, `ruff`, `ty` |
-| [`java/`](java/README.md) | `io.descoped.llm:llm-client` (Maven Central, JPMS `io.descoped.llm.client`) | Java 25, Maven (`./mvnw`), JDK `HttpClient`, optional `safe-buffers`, JUnit 6 |
+| [`java/`](java/README.md) | `io.descoped.llm:llm-client` (JPMS `io.descoped.llm.client`) | Java 25, Maven (`./mvnw`), JDK `HttpClient`, optional `safe-buffers`, JUnit 6 |
 | [`go/`](go/README.md) | `github.com/descoped/llm-client/go` (`go/v0.x.y`) | Go 1.26, stdlib-only (zero external runtime deps) |
+
+The registry names are publishing targets; none is published yet. Every language's tests build `tck/server` with `cargo`
+and run `tck/verify_parity.py` with `python3`, so a Rust toolchain and Python 3 are needed next to the language's own.
 
 ## Supported wire protocols (v0.1)
 
@@ -72,11 +77,11 @@ by one normative specification ([spec/v0.1.md](spec/v0.1.md)) and one shared exe
 
 ```sh
 just check       # validates JSON schemas, TCK vectors/wire scenarios, tck/server tests, and all 5 languages at 100% parity
-just tck-rust    # runs fmt, clippy, 135-case TCK suite, and parity verification for rust/
-just tck-ts      # runs typecheck, build, 135-case TCK suite, and parity verification for ts/
-just tck-python  # runs ruff, ty, 135-case TCK suite, and parity verification for python/
-just tck-java    # runs Maven build, javadoc check, 135-case TCK suite, and parity verification for java/
-just tck-go      # runs gofmt, vet, race tests, 135-case TCK suite, and parity verification for go/
+just tck-rust    # runs fmt, clippy, TCK suite, and parity verification for rust/
+just tck-ts      # runs typecheck, build, TCK suite, and parity verification for ts/
+just tck-python  # runs ruff, ty, TCK suite, and parity verification for python/
+just tck-java    # runs Maven build, javadoc check, TCK suite, and parity verification for java/
+just tck-go      # runs gofmt, vet, race tests, TCK suite, and parity verification for go/
 ```
 
 Note for Java 25+ callers: default secret storage (`SecretStorage.HEAP`) requires no optional dependencies or JVM
