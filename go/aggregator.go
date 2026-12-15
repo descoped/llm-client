@@ -41,7 +41,9 @@ func NewStreamAggregator() *StreamAggregator {
 	}
 }
 
-// Push feeds a single StreamingChunk into the aggregator state machine.
+// Push feeds a single StreamingChunk into the aggregator state machine. A structural violation is an
+// *AggregatorError; a nil chunk, or a pointer to a variant, is a plain error (CollectStream maps both
+// to a parse LlmProviderError).
 func (a *StreamAggregator) Push(chunk StreamingChunk) error {
 	switch c := chunk.(type) {
 	case TextDeltaChunk:

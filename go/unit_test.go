@@ -1295,9 +1295,15 @@ func TestResponseAndMessageHelperEdgeCases(t *testing.T) {
 // not a panic.
 func TestPointerVariantsOfClosedTypesFailClosed(t *testing.T) {
 	ref := "cred-ptr"
-	cred, _ := NewAPIKeyCredential("sk-ant-pointer-variants-1")
+	cred, err := NewAPIKeyCredential("sk-ant-pointer-variants-1")
+	if err != nil {
+		t.Fatalf("NewAPIKeyCredential: %v", err)
+	}
 	defer cred.Close()
-	prof, _ := NewProviderProfile(ProviderProfileParams{ID: "p-ptr", Kind: ProviderKindAnthropic, CredentialRef: &ref})
+	prof, err := NewProviderProfile(ProviderProfileParams{ID: "p-ptr", Kind: ProviderKindAnthropic, CredentialRef: &ref})
+	if err != nil {
+		t.Fatalf("NewProviderProfile: %v", err)
+	}
 	prov, err := NewAnthropicProvider(prof, cred, DefaultClientOptions())
 	if err != nil {
 		t.Fatalf("NewAnthropicProvider: %v", err)
@@ -1332,6 +1338,19 @@ func TestPointerVariantsOfClosedTypesFailClosed(t *testing.T) {
 	for name, chunk := range map[string]StreamingChunk{"nil": nil, "pointer": &TextDeltaChunk{Text: "x"}} {
 		if err := agg.Push(chunk); err == nil {
 			t.Errorf("%s chunk: expected an error", name)
+		}
+	}
+	// Through CollectStream the same stream surfaces as a parse error.
+	items := make(chan streamItem, 1)
+	items <- streamItem{chunk: &TextDeltaChunk{Text: "x"}}
+	close(items)
+	stream := newChunkStream(items, func() {})
+	if _, err := CollectStream(stream, nil); err == nil {
+		t.Error("CollectStream: expected an error for a pointer chunk")
+	} else {
+		var pe *LlmProviderError
+		if !errors.As(err, &pe) || pe.KindStr() != "parse" {
+			t.Errorf("CollectStream: expected a parse error, got %v", err)
 		}
 	}
 }
