@@ -21,6 +21,8 @@ tck/manifest.json, tck/verify_parity.py    # 100% parity manifest and CI gate
 tck/vectors/*.json                         # Layer 1 pure conformance vectors
 tck/wire/*.json, tck/server/               # Layer 2 declarative HTTP+SSE scenarios + loopback Rust server
 tck/smoke-selftest/                        # loopback scenarios that self-test the opt-in live smoke runners
+docs/                                      # developer documentation (docs/guide: using the library, docs/developer: working on it), plain Markdown
+site/     krantho static site                # landing page + docs/ as pages, GitHub Pages at llmc.descoped.io (pnpm, Node 24)
 rust/     descoped-llm-client (crates.io)  # Rust 2024 North Star
 ts/       @descoped/llm-client (npm)       # Node >=24 (CI runs 24 and 26), pnpm, Vitest, strict ESM TS, zero runtime deps
 python/   descoped-llm-client (PyPI)       # Python >=3.11, uv, httpx only, pytest, ruff + ty (import descoped_llm_client)
@@ -103,6 +105,11 @@ disagrees with a TCK case, fix the language, not the fixture, unless `spec/v0.1.
   `tck/wire/`, plus `tck/manifest.json`) → Rust North Star → TypeScript, Python, Java, Go. It is done when `just check`
   passes (100% of the manifest in every language), `CHANGELOG.md` has it under `Unreleased`, and the READMEs it touches
   say the same as the code. Do not write case counts into prose: they go stale; `tck/manifest.json` is the count.
+- **Documentation and site.** `docs/` is written for developers and AI assistants who use or change the library; the
+  `llm-client-docs` skill (`.claude/skills/`) is the standard for the pages and `llm-client-site` for `site/` and the
+  landing page. Every statement is found in the code or run; no case counts, no llm-client version in a page, nothing
+  about tools or assistants. `just site-build` builds the site and checks its links; it is not part of `just check`.
+  Nothing is published until the owner says so (`PAGES_PUBLISH`).
 - **Sharing the checkout.** Leave other sessions' uncommitted or untracked files alone. Plans, analyses and
   decisions are kept outside this repository, never in tracked files.
 

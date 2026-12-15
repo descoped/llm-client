@@ -88,3 +88,14 @@ smoke-java:
 # Run opt-in live vendor smoke tests for Go.
 smoke-go:
     LLM_CLIENT_LIVE_SMOKE=1 SMOKE_REQUIRE_ANY=1 go -C go test -v -race -count=1 -run TestLiveVendorSmoke ./...
+
+# Run the documentation site (site/, krantho static, docs/ as pages) on http://localhost:3000.
+site-dev:
+    pnpm --dir site install --frozen-lockfile
+    pnpm --dir site dev
+
+# Build the documentation site as static files in site/out/ and check that every link resolves.
+site-build:
+    pnpm --dir site install --frozen-lockfile
+    pnpm --dir site build
+    pnpm --dir site check-links

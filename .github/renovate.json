@@ -24,6 +24,19 @@
       "minimumReleaseAge": null
     },
     {
+      "description": "The documentation site's krantho packages are Descoped's own and pnpm uses them the day they come out (site/pnpm-workspace.yaml), so Renovate does not make them wait. Every other package of the site keeps the three days, longer than pnpm's own one day.",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchFileNames": [
+        "site/**"
+      ],
+      "matchPackageNames": [
+        "@krantho/**"
+      ],
+      "minimumReleaseAge": null
+    },
+    {
       "description": "Stay on TypeScript 6 until 7.1 is ready.",
       "matchPackageNames": [
         "typescript"
