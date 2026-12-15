@@ -128,8 +128,8 @@ def parse_retry_after(
     if not trimmed or not trimmed.isascii():
         return None
     if all("0" <= ch <= "9" for ch in trimmed):
-        # A huge delta-seconds is capped like any other. Digit strings past 20 significant digits
-        # exceed any cap, and int() refuses very long ones, so they are not converted.
+        # A huge delta-seconds is capped like any other. More than 20 significant digits exceeds
+        # u64, so it exceeds any cap, and int() refuses very long strings, so it is not converted.
         significant = trimmed.lstrip("0")
         if len(significant) > 20:
             return max_retry_after
