@@ -45,7 +45,7 @@ type CredentialRef struct {
 
 func NewCredentialRef(raw string) (CredentialRef, error) {
 	if !isValidIdentifier(raw) {
-		return CredentialRef{}, fmt.Errorf("identifier %q must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$", raw)
+		return CredentialRef{}, errors.New("identifier must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
 	}
 	return CredentialRef{value: raw}, nil
 }
@@ -116,6 +116,9 @@ func validateHeaderSecret(val, label string) *LlmProviderError {
 		if b < 0x20 || b >= 0x7f {
 			return NewConfigurationError(fmt.Sprintf("%s must contain only printable ASCII characters (0x20..0x7E)", label))
 		}
+	}
+	if val[0] == ' ' || val[len(val)-1] == ' ' {
+		return NewConfigurationError(fmt.Sprintf("%s must not start or end with a space", label))
 	}
 	return nil
 }

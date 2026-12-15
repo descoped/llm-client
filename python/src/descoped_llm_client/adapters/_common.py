@@ -62,7 +62,7 @@ def parse_openai_error(status: int, body: bytes, model: str) -> LlmProviderError
     raw = body.decode("utf-8", errors="replace")
     try:
         val = json.loads(raw)
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         return raw
     if not isinstance(val, dict):
         return raw
@@ -109,7 +109,7 @@ def parse_openai_models_list(
     """Parse an OpenAI-family `{ data: [{ id, ... }] }` model listing body (spec/v0.1.md §7.1)."""
     try:
         val = json.loads(raw_body)
-    except json.JSONDecodeError as exc:
+    except (ValueError, RecursionError) as exc:
         raise LlmProviderError.parse(f"invalid models list JSON: {exc}") from exc
     if not isinstance(val, dict):
         raise LlmProviderError.parse("models list response missing 'data' array")

@@ -103,7 +103,7 @@ func NewProviderProfile(params ProviderProfileParams) (*ProviderProfile, error) 
 	if !isValidIdentifier(params.ID) {
 		return nil, &ProfileError{
 			Kind:   ProfileErrInvalidID,
-			Detail: fmt.Sprintf("id %q must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$", params.ID),
+			Detail: "id must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$",
 		}
 	}
 	if !params.Kind.IsValid() {
@@ -440,8 +440,9 @@ func validateAndNormalizeBaseURL(raw string) (string, bool, error) {
 	parsed, err := url.Parse(raw)
 	if err != nil {
 		return "", false, &ProfileError{
-			Kind:   ProfileErrInvalidBaseURL,
-			Detail: fmt.Sprintf("malformed URL %q: %v", raw, err),
+			Kind: ProfileErrInvalidBaseURL,
+			// Never echo raw or err: both carry the URL, which may hold user:password@ userinfo.
+			Detail: "malformed URL",
 		}
 	}
 	if parsed.User != nil {

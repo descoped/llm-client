@@ -117,10 +117,7 @@ impl ProviderProfile {
     pub fn new(params: ProviderProfileParams) -> Result<Self, ProfileError> {
         if !is_valid_identifier(&params.id) {
             return Err(ProfileError::InvalidId {
-                detail: format!(
-                    "id '{}' must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{{0,63}}$",
-                    params.id
-                ),
+                detail: "id must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$".into(),
             });
         }
 
@@ -360,8 +357,9 @@ fn validate_and_normalize_base_url(raw: &str) -> Result<(String, bool), ProfileE
             detail: "base_url must not contain leading or trailing whitespace".into(),
         });
     }
-    let parsed = Url::parse(raw).map_err(|e| ProfileError::InvalidBaseUrl {
-        detail: format!("malformed URL '{raw}': {e}"),
+    // The message never echoes `raw`: it may carry `user:password@` userinfo.
+    let parsed = Url::parse(raw).map_err(|_| ProfileError::InvalidBaseUrl {
+        detail: "malformed URL".into(),
     })?;
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return Err(ProfileError::InvalidBaseUrl {

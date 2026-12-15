@@ -914,7 +914,7 @@ class LlmResponse:
         raw = self.text
         try:
             return json.loads(raw, parse_constant=_reject_non_finite_json_constant)
-        except (json.JSONDecodeError, ValueError) as exc:
+        except (ValueError, RecursionError) as exc:
             raise _parse_error(f"response text is not valid JSON: {exc}") from exc
 
     def to_dict(self) -> dict[str, Any]:
