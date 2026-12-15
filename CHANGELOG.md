@@ -5,6 +5,7 @@ All notable changes to `descoped/llm-client` are documented here.
 ## Unreleased
 
 ### Added
+- `reconcile_catalog` (`spec/v0.1.md` §5.1.1): compares a platform's `list_models()` output with the caller's catalog and reports models to add and models not available to the credential, in all 5 languages.
 - Routing vectors that pin one wildcard `openrouter` profile and one credential serving models of several vendors (`spec/v0.1.md` §5.1).
 - Normative v0.1 specification (`spec/v0.1.md`) covering the standalone config-lib-free library boundary across Rust, TypeScript, Python, Java, and Go, and 5 HTTP/SSE providers (`openai`, `openai_compatible`, `gemini`, `anthropic`, `openrouter`).
 - Draft 2020-12 JSON Schemas (`spec/schemas/`).

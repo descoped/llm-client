@@ -11,7 +11,7 @@ from descoped_llm_client.error import (
     NotInCatalogErrorDetail,
 )
 from descoped_llm_client.profile import ProviderProfile
-from descoped_llm_client.types import ModelSpec
+from descoped_llm_client.types import ModelInfo, ModelSpec, ProviderKind
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,3 +80,31 @@ def refuse_ambiguous_routes(
                     raise
                 case _:
                     assert_never(err.detail)
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogReconciliation:
+    """What a platform lists compared with what the caller's catalog declares for it."""
+
+    uncataloged: tuple[str, ...]
+    """Listed ids that no cataloged model has: candidates to add."""
+    unlisted: tuple[str, ...]
+    """Cataloged ids the platform did not list: not available to this credential."""
+
+
+def reconcile_catalog(
+    kind: ProviderKind,
+    catalog: Sequence[ModelSpec],
+    listed: Sequence[ModelInfo],
+) -> CatalogReconciliation:
+    """Compare the models a platform lists with the caller's catalog for `kind`.
+
+    Pure: only `ModelSpec`s of `kind`'s catalog key count, ids match exactly (aliases never do),
+    and both tuples come back sorted and deduplicated.
+    """
+    cataloged = {spec.id for spec in catalog if spec.provider == kind.catalog_provider()}
+    listed_ids = {model.id for model in listed}
+    return CatalogReconciliation(
+        uncataloged=tuple(sorted(listed_ids - cataloged)),
+        unlisted=tuple(sorted(cataloged - listed_ids)),
+    )

@@ -134,3 +134,45 @@ func RefuseAmbiguousRoutes(catalog []ModelSpec, profiles []*ProviderProfile) err
 	}
 	return nil
 }
+
+// CatalogReconciliation is what a platform lists compared with what the caller's catalog declares
+// for it.
+type CatalogReconciliation struct {
+	// Uncataloged are listed ids that no cataloged model has: candidates to add.
+	Uncataloged []string
+	// Unlisted are cataloged ids the platform did not list: not available to this credential.
+	Unlisted []string
+}
+
+// ReconcileCatalog compares the models a platform lists with the caller's catalog for kind.
+//
+// Pure: only ModelSpecs of kind's catalog key count, ids match exactly (aliases never do), and
+// both slices come back sorted and deduplicated (never nil).
+func ReconcileCatalog(kind ProviderKind, catalog []ModelSpec, listed []ModelInfo) CatalogReconciliation {
+	cataloged := map[string]bool{}
+	for _, spec := range catalog {
+		if spec.Provider == kind.CatalogProvider() {
+			cataloged[spec.ID] = true
+		}
+	}
+	listedIDs := map[string]bool{}
+	for _, model := range listed {
+		listedIDs[model.ID] = true
+	}
+	return CatalogReconciliation{
+		Uncataloged: idsMissingFrom(listedIDs, cataloged),
+		Unlisted:    idsMissingFrom(cataloged, listedIDs),
+	}
+}
+
+// idsMissingFrom returns the sorted ids of have that are absent from other.
+func idsMissingFrom(have, other map[string]bool) []string {
+	missing := []string{}
+	for id := range have {
+		if !other[id] {
+			missing = append(missing, id)
+		}
+	}
+	slices.Sort(missing)
+	return missing
+}

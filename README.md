@@ -81,6 +81,12 @@ A `ProviderProfile` holds one `credential_ref`. With `serves` empty it serves ev
 OpenRouter key, one profile and one catalog entry per model route `anthropic/…`, `openai/…` and `google/…` ids alike. The
 model is chosen per request; nothing is registered per model, and the credential is never repeated.
 
+## Keeping the catalog in step with the platform
+
+`reconcile_catalog(kind, catalog, listed)` is a pure function: given the models a platform lists (`list_models()`) and your
+catalog, it returns `uncataloged` (listed, but not in your catalog: add them) and `unlisted` (in your catalog, but not
+available to this credential). It makes no network call and changes nothing.
+
 ## Local verification
 
 ```sh

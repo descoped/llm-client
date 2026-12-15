@@ -14,7 +14,7 @@ use descoped_llm_client::error::{
 };
 use descoped_llm_client::profile::{ProviderKind, ProviderProfile, ProviderProfileParams};
 use descoped_llm_client::provider::{ChunkStream, ClientOptions, LlmProvider, collect_stream};
-use descoped_llm_client::routing::resolve_model_route;
+use descoped_llm_client::routing::{reconcile_catalog, resolve_model_route};
 use descoped_llm_client::schema::{
     coerce_via_tool_use, extract_coerced_response, is_strict_conformant, validate_dialect,
 };
@@ -232,6 +232,37 @@ fn run_credential_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Ve
             }
         };
         if ok {
+            passed.push(id);
+        } else {
+            eprintln!("FAIL {id}");
+            failed.push(id);
+        }
+    }
+}
+
+fn run_reconcile_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<String>) {
+    let doc = load_json(&root.join("tck/vectors/catalog-reconciliation.json"));
+    let catalog: Vec<ModelSpec> = serde_json::from_value(doc["catalog"].clone()).unwrap();
+    for case in doc["cases"].as_array().unwrap() {
+        let id = case["id"].as_str().unwrap().to_string();
+        let kind: ProviderKind = serde_json::from_value(case["kind"].clone()).unwrap();
+        let listed: Vec<ModelInfo> = case["listed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| ModelInfo {
+                id: i.as_str().unwrap().to_string(),
+                display_name: None,
+                context_window: None,
+                max_output: None,
+                capabilities: Default::default(),
+            })
+            .collect();
+        let got = reconcile_catalog(kind, &catalog, &listed);
+        let exp = &case["expected"];
+        let uncataloged: Vec<String> = serde_json::from_value(exp["uncataloged"].clone()).unwrap();
+        let unlisted: Vec<String> = serde_json::from_value(exp["unlisted"].clone()).unwrap();
+        if got.uncataloged == uncataloged && got.unlisted == unlisted {
             passed.push(id);
         } else {
             eprintln!("FAIL {id}");
@@ -1006,6 +1037,7 @@ async fn tck_conformance_100_percent() {
     run_profile_vectors(&root, &mut passed, &mut failed);
     run_credential_vectors(&root, &mut passed, &mut failed);
     run_routing_vectors(&root, &mut passed, &mut failed);
+    run_reconcile_vectors(&root, &mut passed, &mut failed);
     run_sse_vectors(&root, &mut passed, &mut failed);
     run_aggregator_vectors(&root, &mut passed, &mut failed);
     run_schema_vectors(&root, &mut passed, &mut failed);

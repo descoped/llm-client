@@ -61,6 +61,20 @@
       ]
     },
     {
+      "name": "catalog-reconciliation",
+      "layer": "vectors",
+      "file": "vectors/catalog-reconciliation.json",
+      "cases": [
+        "vectors/reconcile/in-sync",
+        "vectors/reconcile/new-model-uncataloged",
+        "vectors/reconcile/catalog-model-unlisted",
+        "vectors/reconcile/sorted-and-deduplicated",
+        "vectors/reconcile/other-catalog-keys-ignored",
+        "vectors/reconcile/alias-is-not-an-id",
+        "vectors/reconcile/sorted-by-code-point"
+      ]
+    },
+    {
       "name": "profile-validation",
       "layer": "vectors",
       "file": "vectors/profile-validation.json",

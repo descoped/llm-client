@@ -1,7 +1,24 @@
 import { ModelRoutingError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
-import { catalogProviderForKind, type ProviderProfile } from "./profile.js";
-import type { ModelSpec } from "./types.js";
+import { catalogProviderForKind, type ProviderKind, type ProviderProfile } from "./profile.js";
+import type { ModelInfo, ModelSpec } from "./types.js";
+
+/** Orders strings by Unicode code point, as the other four languages do (spec §5.1). */
+function compareCodePoints(a: string, b: string): number {
+  const left = a[Symbol.iterator]();
+  const right = b[Symbol.iterator]();
+  for (;;) {
+    const x = left.next();
+    const y = right.next();
+    if (x.done || y.done) {
+      return Number(!x.done) - Number(!y.done);
+    }
+    const diff = (x.value.codePointAt(0) ?? 0) - (y.value.codePointAt(0) ?? 0);
+    if (diff !== 0) {
+      return diff;
+    }
+  }
+}
 
 export interface ResolvedModelRoute {
   readonly profile_id: string;
@@ -62,7 +79,7 @@ export function resolveModelRoute(
     throw new ModelRoutingError({
       kind: "no_configured_provider",
       model,
-      providers: [...listingProviders].sort(),
+      providers: [...listingProviders].sort(compareCodePoints),
     });
   }
 
@@ -72,7 +89,7 @@ export function resolveModelRoute(
       throw new ModelRoutingError({
         kind: "no_configured_provider",
         model,
-        providers: [...listingProviders].sort(),
+        providers: [...listingProviders].sort(compareCodePoints),
       });
     }
     const [profileId, canonicalModels] = firstEntry;
@@ -93,7 +110,7 @@ export function resolveModelRoute(
   throw new ModelRoutingError({
     kind: "ambiguous_provider",
     model,
-    profiles: [...winners.keys()].sort(),
+    profiles: [...winners.keys()].sort(compareCodePoints),
   });
 }
 
@@ -105,7 +122,7 @@ export function refuseAmbiguousRoutes(
   catalog: readonly ModelSpec[],
   profiles: readonly ProviderProfile[],
 ): void {
-  const canonicalIds = [...new Set(catalog.map((s) => s.id))].sort();
+  const canonicalIds = [...new Set(catalog.map((s) => s.id))].sort(compareCodePoints);
   for (const id of canonicalIds) {
     try {
       resolveModelRoute(id, catalog, profiles);
@@ -124,4 +141,33 @@ export function refuseAmbiguousRoutes(
       throw err;
     }
   }
+}
+
+/** What a platform lists compared with what the caller's catalog declares for it. */
+export interface CatalogReconciliation {
+  /** Listed ids that no cataloged model has: candidates to add. */
+  readonly uncataloged: readonly string[];
+  /** Cataloged ids the platform did not list: not available to this credential. */
+  readonly unlisted: readonly string[];
+}
+
+/**
+ * Compares the models a platform lists with the caller's catalog for `kind`.
+ *
+ * Pure: only `ModelSpec`s of `kind`'s catalog key count, ids match exactly (aliases never do),
+ * and both lists come back sorted and deduplicated.
+ */
+export function reconcileCatalog(
+  kind: ProviderKind,
+  catalog: readonly ModelSpec[],
+  listed: readonly ModelInfo[],
+): CatalogReconciliation {
+  const key = catalogProviderForKind(kind);
+  const cataloged = new Set(catalog.filter((spec) => spec.provider === key).map((spec) => spec.id));
+  const listedIds = new Set(listed.map((m) => m.id));
+  const sorted = (ids: Iterable<string>): string[] => [...ids].sort(compareCodePoints);
+  return {
+    uncataloged: sorted([...listedIds].filter((id) => !cataloged.has(id))),
+    unlisted: sorted([...cataloged].filter((id) => !listedIds.has(id))),
+  };
 }

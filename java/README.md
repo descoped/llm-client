@@ -271,6 +271,8 @@ try (provider) {
 }
 ```
 
+To keep the catalog in step with a platform, compare the output of `list_models()` with it: `ModelRouter.reconcileCatalog(kind, catalog, listed)` is pure and returns `CatalogReconciliation(uncataloged, unlisted)`, the listed models your catalog lacks and the cataloged models the platform did not list.
+
 ## Build & Verify
 
 Run compilation (with `-Xlint:all -Werror`), Javadoc validation (`-Xdoclint:all`), unit/security/quickstart tests, the loopback smoke self-test, both default heap (`--illegal-native-access=deny`) and opt-in `-Psafe-buffers` profiles, and the full TCK conformance suite:

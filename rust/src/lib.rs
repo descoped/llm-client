@@ -30,7 +30,10 @@ pub use profile::{ProviderKind, ProviderProfile, ProviderProfileParams};
 pub use provider::{
     ChunkStream, ClientOptions, LlmProvider, MAX_MODEL_LIST_PAGES, collect_stream, preflight_check,
 };
-pub use routing::{ResolvedModelRoute, refuse_ambiguous_routes, resolve_model_route};
+pub use routing::{
+    CatalogReconciliation, ResolvedModelRoute, reconcile_catalog, refuse_ambiguous_routes,
+    resolve_model_route,
+};
 pub use schema::{
     DialectViolation, coerce_via_tool_use, extract_coerced_response, is_strict_conformant,
     validate_dialect,

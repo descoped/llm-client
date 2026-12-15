@@ -91,8 +91,10 @@ export {
   type ResolvedClientOptions,
 } from "./provider.js";
 export {
+  reconcileCatalog,
   refuseAmbiguousRoutes,
   resolveModelRoute,
+  type CatalogReconciliation,
   type ResolvedModelRoute,
 } from "./routing.js";
 export {

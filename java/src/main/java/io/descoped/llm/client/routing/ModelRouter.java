@@ -1,10 +1,13 @@
 package io.descoped.llm.client.routing;
 
+import io.descoped.llm.client.ModelInfo;
 import io.descoped.llm.client.ModelSpec;
+import io.descoped.llm.client.ProviderKind;
 import io.descoped.llm.client.ProviderProfile;
 import io.descoped.llm.client.error.ModelRouteError;
 import io.descoped.llm.client.error.ModelRouteException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -16,6 +19,23 @@ import java.util.TreeSet;
  */
 public final class ModelRouter {
     private ModelRouter() {}
+
+    /** Orders strings by Unicode code point, as the other four languages do (spec §5.1). */
+    private static final Comparator<String> CODE_POINT_ORDER =
+            (a, b) -> {
+                int i = 0;
+                int j = 0;
+                while (i < a.length() && j < b.length()) {
+                    int ca = a.codePointAt(i);
+                    int cb = b.codePointAt(j);
+                    if (ca != cb) {
+                        return Integer.compare(ca, cb);
+                    }
+                    i += Character.charCount(ca);
+                    j += Character.charCount(cb);
+                }
+                return Integer.compare(a.length() - i, b.length() - j);
+            };
 
     /**
      * Resolves a canonical model ID or alias to a single configured {@link ProviderProfile}.
@@ -47,9 +67,9 @@ public final class ModelRouter {
             throw new ModelRouteError.NotInCatalog(model).toException();
         }
 
-        TreeSet<String> listingProviders = new TreeSet<>();
-        TreeMap<String, TreeSet<String>> explicitMatches = new TreeMap<>();
-        TreeMap<String, TreeSet<String>> wildcardMatches = new TreeMap<>();
+        TreeSet<String> listingProviders = new TreeSet<>(CODE_POINT_ORDER);
+        TreeMap<String, TreeSet<String>> explicitMatches = new TreeMap<>(CODE_POINT_ORDER);
+        TreeMap<String, TreeSet<String>> wildcardMatches = new TreeMap<>(CODE_POINT_ORDER);
 
         for (ModelSpec spec : matchingSpecs) {
             listingProviders.add(spec.provider());
@@ -59,11 +79,11 @@ public final class ModelRouter {
                 }
                 if (profile.serves().isEmpty()) {
                     wildcardMatches
-                            .computeIfAbsent(profile.id(), _ -> new TreeSet<>())
+                            .computeIfAbsent(profile.id(), _ -> new TreeSet<>(CODE_POINT_ORDER))
                             .add(spec.id());
                 } else if (profile.serves().contains(spec.id())) {
                     explicitMatches
-                            .computeIfAbsent(profile.id(), _ -> new TreeSet<>())
+                            .computeIfAbsent(profile.id(), _ -> new TreeSet<>(CODE_POINT_ORDER))
                             .add(spec.id());
                 }
             }
@@ -103,7 +123,7 @@ public final class ModelRouter {
         Objects.requireNonNull(catalog, "catalog");
         Objects.requireNonNull(profiles, "profiles");
 
-        TreeSet<String> canonicalIds = new TreeSet<>();
+        TreeSet<String> canonicalIds = new TreeSet<>(CODE_POINT_ORDER);
         for (ModelSpec spec : catalog) {
             canonicalIds.add(spec.id());
         }
@@ -118,5 +138,40 @@ public final class ModelRouter {
                 }
             }
         }
+    }
+
+    /**
+     * Compares the models a platform lists with the caller's catalog for {@code kind}.
+     *
+     * <p>Pure: only {@link ModelSpec}s of the kind's catalog key count, ids match exactly (aliases
+     * never do), and both lists come back sorted and deduplicated.
+     *
+     * @param kind provider kind whose catalog key is reconciled
+     * @param catalog the caller's catalog model specifications
+     * @param listed models the platform lists, from {@code list_models()}
+     * @return the uncataloged and unlisted ids
+     */
+    public static CatalogReconciliation reconcileCatalog(
+            ProviderKind kind, List<ModelSpec> catalog, List<ModelInfo> listed) {
+        Objects.requireNonNull(kind, "kind");
+        Objects.requireNonNull(catalog, "catalog");
+        Objects.requireNonNull(listed, "listed");
+        TreeSet<String> cataloged = new TreeSet<>(CODE_POINT_ORDER);
+        for (ModelSpec spec : catalog) {
+            if (spec.provider().equals(kind.catalogProvider())) {
+                cataloged.add(spec.id());
+            }
+        }
+        TreeSet<String> listedIds = new TreeSet<>(CODE_POINT_ORDER);
+        for (ModelInfo model : listed) {
+            listedIds.add(model.id());
+        }
+        TreeSet<String> uncataloged = new TreeSet<>(CODE_POINT_ORDER);
+        uncataloged.addAll(listedIds);
+        uncataloged.removeAll(cataloged);
+        TreeSet<String> unlisted = new TreeSet<>(CODE_POINT_ORDER);
+        unlisted.addAll(cataloged);
+        unlisted.removeAll(listedIds);
+        return new CatalogReconciliation(List.copyOf(uncataloged), List.copyOf(unlisted));
     }
 }
