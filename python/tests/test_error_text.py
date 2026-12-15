@@ -72,3 +72,18 @@ def test_local_protocol_error_text_does_not_echo_the_request() -> None:
     assert _transport_error_text(httpx.ConnectError("All connection attempts failed")) == (
         "All connection attempts failed"
     )
+
+
+@pytest.mark.asyncio
+async def test_transport_failure_does_not_echo_the_request_url() -> None:
+    from descoped_llm_client import LlmRequest, Message
+
+    provider = openai_compatible("http://127.0.0.1:1")
+    try:
+        with pytest.raises(LlmProviderError) as raised:
+            await provider.dispatch(
+                LlmRequest(model="m", messages=(Message.user("hi"),), max_tokens=16)
+            )
+    finally:
+        await provider.aclose()
+    assert "/v1/chat/completions" not in f"{raised.value} {raised.value!r}"

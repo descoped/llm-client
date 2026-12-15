@@ -561,6 +561,30 @@ func runSchemaVectors(t *testing.T, root string, passed, failed *[]string) {
 	}
 }
 
+func runSafeHeaderVectors(t *testing.T, root string, passed, failed *[]string) {
+	doc := loadJSONFile(t, filepath.Join(root, "tck", "vectors", "safe-headers.json"))
+	cases, _ := jsonSlice(doc, "cases")
+	for _, rawCase := range cases {
+		c := rawCase.(map[string]any)
+		id, _ := jsonString(c, "id")
+		headers := http.Header{}
+		pairs, _ := jsonSlice(c, "headers")
+		for _, rawPair := range pairs {
+			pair := rawPair.([]any)
+			headers.Add(pair[0].(string), pair[1].(string))
+		}
+		expected := map[string]string{}
+		for name, value := range c["expected"].(map[string]any) {
+			expected[name] = value.(string)
+		}
+		if reflect.DeepEqual(CaptureSafeHeaders(headers), expected) {
+			*passed = append(*passed, id)
+		} else {
+			*failed = append(*failed, id)
+		}
+	}
+}
+
 func runRetryVectors(t *testing.T, root string, passed, failed *[]string) {
 	doc := loadJSONFile(t, filepath.Join(root, "tck", "vectors", "retry-policy.json"))
 	cases, _ := jsonSlice(doc, "cases")
@@ -1186,6 +1210,7 @@ func TestTCKConformance100Percent(t *testing.T) {
 	runAggregatorVectors(t, root, &passed, &failed)
 	runSchemaVectors(t, root, &passed, &failed)
 	runRetryVectors(t, root, &passed, &failed)
+	runSafeHeaderVectors(t, root, &passed, &failed)
 	runCassetteVectors(t, root, &passed, &failed)
 	runResponseHelperVectors(t, root, &passed, &failed)
 	runMessageHelperVectors(t, root, &passed, &failed)
@@ -1717,5 +1742,45 @@ func TestReviewRegressionsFailClosed(t *testing.T) {
 		MaxTokens: 32,
 	}, false, chatDialectGenericCompat, DefaultClientOptions()); err == nil {
 		t.Fatal("expected error for tool_use in user message")
+	}
+}
+
+// A raw map may carry one name in two spellings (http.Header.Add never does); they still combine, in a
+// deterministic order, as the spec's duplicate rule says.
+func TestCaptureSafeHeadersCombinesSpellings(t *testing.T) {
+	got := CaptureSafeHeaders(http.Header{"X-Request-Id": {"a"}, "x-request-id": {"b"}})
+	if want := map[string]string{"x-request-id": "a, b"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+// A transport failure (nothing listens on the port) must not carry the request URL: its path holds the
+// endpoint and, on list_models, a page token.
+func TestTransportErrorDoesNotEchoTheRequestURL(t *testing.T) {
+	provider, err := OpenAICompatible("http://127.0.0.1:1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer provider.Close()
+	_, err = provider.Dispatch(context.Background(), LlmRequest{
+		Model:     "m",
+		Messages:  []Message{UserMessage("hi")},
+		MaxTokens: 16,
+	})
+	if err == nil {
+		t.Fatal("nothing listens on port 1")
+	}
+	text := fmt.Sprintf("%v %+v", err, err)
+	if strings.Contains(text, "/v1/chat/completions") {
+		t.Fatalf("error leaked the request URL: %s", text)
+	}
+}
+
+// One name in two spellings combines before the value is judged: an unsafe first value makes the whole
+// header "<non-ascii>", as in the other languages.
+func TestCaptureSafeHeadersJudgesTheJoinedValue(t *testing.T) {
+	got := CaptureSafeHeaders(http.Header{"X-Request-Id": {"café"}, "x-request-id": {"b"}})
+	if want := map[string]string{"x-request-id": "<non-ascii>"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }

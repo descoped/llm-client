@@ -439,6 +439,16 @@ def _run_schema_vectors(root: pathlib.Path, passed: list[str], failed: list[str]
             failed.append(cid)
 
 
+def _run_safe_header_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -> None:
+    doc = _load_json(root / "tck" / "vectors" / "safe-headers.json")
+    for case in doc["cases"]:
+        headers = httpx.Headers([tuple(pair) for pair in case["headers"]], encoding="utf-8")
+        if capture_safe_headers(headers) == case["expected"]:
+            passed.append(case["id"])
+        else:
+            failed.append(case["id"])
+
+
 def _run_retry_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -> None:
     doc = _load_json(root / "tck" / "vectors" / "retry-policy.json")
     for case in doc["cases"]:
@@ -805,6 +815,7 @@ async def test_tck_conformance_100_percent() -> None:
         _run_aggregator_vectors(root, passed, failed)
         _run_schema_vectors(root, passed, failed)
         _run_retry_vectors(root, passed, failed)
+        _run_safe_header_vectors(root, passed, failed)
         _run_cassette_vectors(root, passed, failed)
         _run_response_helper_vectors(root, passed, failed)
         _run_message_helper_vectors(root, passed, failed)

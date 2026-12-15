@@ -1,0 +1,108 @@
+{
+  "suite": "safe-headers",
+  "cases": [
+    {
+      "id": "vectors/safe-headers/allowlist-exact-and-prefix",
+      "description": "The four exact names and the two prefixes are captured, matched case-insensitively and reported lowercase",
+      "operation": "capture_safe_headers",
+      "headers": [
+        ["Retry-After", "7"],
+        ["X-Request-Id", "req-1"],
+        ["Request-Id", "req-2"],
+        ["Anthropic-Request-Id", "req-3"],
+        ["X-RateLimit-Remaining-Requests", "99"],
+        ["Anthropic-RateLimit-Requests-Remaining", "5"]
+      ],
+      "expected": {
+        "retry-after": "7",
+        "x-request-id": "req-1",
+        "request-id": "req-2",
+        "anthropic-request-id": "req-3",
+        "x-ratelimit-remaining-requests": "99",
+        "anthropic-ratelimit-requests-remaining": "5"
+      }
+    },
+    {
+      "id": "vectors/safe-headers/omits-secrets-and-unlisted",
+      "description": "Credential, cookie and ordinary headers are omitted, and an exact name must match whole",
+      "operation": "capture_safe_headers",
+      "headers": [
+        ["Authorization", "Bearer sk-secret"],
+        ["X-Api-Key", "sk-secret"],
+        ["X-Goog-Api-Key", "sk-secret"],
+        ["Api-Key", "sk-secret"],
+        ["Cookie", "a=b"],
+        ["Set-Cookie", "a=b"],
+        ["Content-Type", "application/json"],
+        ["X-Request-Ids", "not-exact"],
+        ["Request-Id-Extra", "not-exact"],
+        ["X-Request-Id", "kept"]
+      ],
+      "expected": {
+        "x-request-id": "kept"
+      }
+    },
+    {
+      "id": "vectors/safe-headers/duplicate-values-joined",
+      "description": "A header sent twice, even with different capitalisation, is reported once, values joined with a comma and a space in the order received",
+      "operation": "capture_safe_headers",
+      "headers": [
+        ["X-Request-Id", "first"],
+        ["x-request-id", "second"],
+        ["Retry-After", "3"]
+      ],
+      "expected": {
+        "x-request-id": "first, second",
+        "retry-after": "3"
+      }
+    },
+    {
+      "id": "vectors/safe-headers/htab-allowed",
+      "description": "A horizontal tab inside a value is kept",
+      "operation": "capture_safe_headers",
+      "headers": [
+        ["X-Request-Id", "a\tb"]
+      ],
+      "expected": {
+        "x-request-id": "a\tb"
+      }
+    },
+    {
+      "id": "vectors/safe-headers/non-ascii-rendered",
+      "description": "A non-ASCII character renders the whole value as <non-ascii>",
+      "operation": "capture_safe_headers",
+      "headers": [
+        ["X-Request-Id", "caf\u00e9"]
+      ],
+      "expected": {
+        "x-request-id": "<non-ascii>"
+      }
+    },
+    {
+      "id": "vectors/safe-headers/del-and-control-rendered",
+      "description": "DEL and other control characters render the whole value as <non-ascii>",
+      "operation": "capture_safe_headers",
+      "headers": [
+        ["X-Request-Id", "a\u007fb"],
+        ["Request-Id", "a\u0001b"]
+      ],
+      "expected": {
+        "x-request-id": "<non-ascii>",
+        "request-id": "<non-ascii>"
+      }
+    },
+    {
+      "id": "vectors/safe-headers/crlf-injection-rendered",
+      "description": "CR, LF and NUL cannot reach a log line: the value renders as <non-ascii> (Rust and TypeScript headers refuse such a value before this function runs)",
+      "operation": "capture_safe_headers",
+      "headers": [
+        ["X-Request-Id", "ok\r\nx-injected: 1"],
+        ["Request-Id", "a\u0000b"]
+      ],
+      "expected": {
+        "x-request-id": "<non-ascii>",
+        "request-id": "<non-ascii>"
+      }
+    }
+  ]
+}

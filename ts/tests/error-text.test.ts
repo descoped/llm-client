@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ProviderCredential, ProviderProfile } from "../src/index.js";
+import { createRequest, openaiCompatible, ProviderCredential, ProviderProfile } from "../src/index.js";
 
 // Error text must never echo caller-supplied URLs or identifiers (`user:password@` userinfo, a key pasted into a
 // reference field).
@@ -37,5 +37,28 @@ describe("error text never echoes caller input", () => {
 
   it.each([`sk-${CANARY} `, ` sk-${CANARY}`])("a header secret with an edge space is refused: %#", (key) => {
     expect(text(() => ProviderCredential.apiKey(key))).not.toContain(CANARY);
+  });
+});
+
+describe("transport failures", () => {
+  it("do not echo the request URL", async () => {
+    // Nothing listens on port 1.
+    using provider = openaiCompatible("http://127.0.0.1:1");
+    const err = await provider
+      .dispatch(
+        createRequest({
+          model: "m",
+          max_tokens: 16,
+          messages: [{ role: "user", content: [{ kind: "text", text: "hi" }] }],
+        }),
+      )
+      .then(
+        () => {
+          throw new Error("expected the call to fail");
+        },
+        (e: unknown) => e,
+      );
+    const out = `${String(err)} ${JSON.stringify(err)} ${err instanceof Error ? err.message : ""}`;
+    expect(out).not.toContain("/v1/chat/completions");
   });
 });

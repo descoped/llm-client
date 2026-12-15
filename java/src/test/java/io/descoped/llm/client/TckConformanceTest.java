@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.descoped.llm.client.cassette.JcsCanonicalizer;
 import io.descoped.llm.client.egress.RetryPolicy;
+import io.descoped.llm.client.egress.SafeHeaders;
 import io.descoped.llm.client.error.AggregatorException;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
@@ -39,9 +40,12 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.EnumSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
@@ -99,6 +103,7 @@ final class TckConformanceTest {
             runAggregatorVectors(root, passed, failed);
             runSchemaVectors(root, passed, failed);
             runRetryVectors(root, passed, failed);
+            runSafeHeaderVectors(root, passed, failed);
             runCassetteVectors(root, passed, failed);
             runResponseHelperVectors(root, passed, failed);
             runMessageHelperVectors(root, passed, failed);
@@ -564,6 +569,32 @@ final class TckConformanceTest {
                         }
                         default -> throw new IllegalStateException("Unknown retry op: " + op);
                     };
+            if (!ok) {
+                System.err.println("FAIL " + id);
+            }
+            (ok ? passed : failed).add(id);
+        }
+    }
+
+    private static void runSafeHeaderVectors(Path root, List<String> passed, List<String> failed)
+            throws IOException {
+        JsonValue.JsonObject doc = loadJsonObject(root.resolve("tck/vectors/safe-headers.json"));
+        for (JsonValue caseVal : doc.getArray("cases").orElseThrow().elements()) {
+            JsonValue.JsonObject c = caseVal.asObject().orElseThrow();
+            String id = c.getString("id").orElseThrow();
+            Map<String, List<String>> headers = new LinkedHashMap<>();
+            for (JsonValue pair : c.getArray("headers").orElseThrow().elements()) {
+                List<JsonValue> nameAndValue = pair.asArray().orElseThrow().elements();
+                headers.computeIfAbsent(
+                                nameAndValue.get(0).asString().orElseThrow(), k -> new ArrayList<>())
+                        .add(nameAndValue.get(1).asString().orElseThrow());
+            }
+            Map<String, String> expected = new TreeMap<>();
+            c.getObject("expected")
+                    .orElseThrow()
+                    .fields()
+                    .forEach((k, v) -> expected.put(k, v.asString().orElseThrow()));
+            boolean ok = SafeHeaders.capture(headers).equals(expected);
             if (!ok) {
                 System.err.println("FAIL " + id);
             }

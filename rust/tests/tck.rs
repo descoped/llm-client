@@ -8,7 +8,7 @@ use descoped_llm_client::cassette::{
     CassetteEntry, LlmCassette, RecordingProvider, ReplayProvider, jcs_canonicalize, request_digest,
 };
 use descoped_llm_client::credential::{ProviderAuthMode, ProviderCredential};
-use descoped_llm_client::egress::{exponential_backoff, parse_retry_after};
+use descoped_llm_client::egress::{capture_safe_headers, exponential_backoff, parse_retry_after};
 use descoped_llm_client::error::{
     AggregatorError, LlmProviderError, ModelRouteError, ProfileError, UpstreamTimeoutPhase,
 };
@@ -547,6 +547,41 @@ fn run_retry_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<Str
     }
 }
 
+fn run_safe_header_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<String>) {
+    let doc = load_json(&root.join("tck/vectors/safe-headers.json"));
+    for case in doc["cases"].as_array().unwrap() {
+        let id = case["id"].as_str().unwrap().to_string();
+        let mut headers = reqwest::header::HeaderMap::new();
+        // A value `HeaderValue` refuses (CR, LF, NUL, DEL, other controls) never reaches the
+        // function in this language, so the vector counts it as satisfied (spec §6.3).
+        let mut refused = BTreeSet::new();
+        for pair in case["headers"].as_array().unwrap() {
+            let name = pair[0].as_str().unwrap();
+            let value = pair[1].as_str().unwrap();
+            match reqwest::header::HeaderValue::from_bytes(value.as_bytes()) {
+                Ok(v) => {
+                    headers.append(
+                        reqwest::header::HeaderName::from_bytes(name.as_bytes()).unwrap(),
+                        v,
+                    );
+                }
+                Err(_) => {
+                    refused.insert(name.to_ascii_lowercase());
+                }
+            }
+        }
+        let mut expected: std::collections::BTreeMap<String, String> =
+            serde_json::from_value(case["expected"].clone()).unwrap();
+        expected.retain(|name, _| !refused.contains(name));
+        if capture_safe_headers(&headers) == expected {
+            passed.push(id);
+        } else {
+            eprintln!("FAIL {id}");
+            failed.push(id);
+        }
+    }
+}
+
 fn run_cassette_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<String>) {
     let doc = load_json(&root.join("tck/vectors/cassette-digest.json"));
     for case in doc["cases"].as_array().unwrap() {
@@ -1050,6 +1085,7 @@ async fn tck_conformance_100_percent() {
     run_aggregator_vectors(&root, &mut passed, &mut failed);
     run_schema_vectors(&root, &mut passed, &mut failed);
     run_retry_vectors(&root, &mut passed, &mut failed);
+    run_safe_header_vectors(&root, &mut passed, &mut failed);
     run_cassette_vectors(&root, &mut passed, &mut failed);
     run_response_helper_vectors(&root, &mut passed, &mut failed);
     run_message_helper_vectors(&root, &mut passed, &mut failed);

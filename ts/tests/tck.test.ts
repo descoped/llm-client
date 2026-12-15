@@ -603,6 +603,38 @@ function runSchemaVectors(passed: string[], failed: string[]): void {
   }
 }
 
+function runSafeHeaderVectors(passed: string[], failed: string[]): void {
+  const doc = loadJson(join(REPO_ROOT, "tck/vectors/safe-headers.json")) as {
+    cases: Array<{
+      id: string;
+      headers: Array<[string, string]>;
+      expected: Record<string, string>;
+    }>;
+  };
+
+  for (const c of doc.cases) {
+    const headers = new Headers();
+    // A value `Headers` refuses (CR, LF, NUL) never reaches the function in this language, so the
+    // vector counts it as satisfied (spec §6.3).
+    const refused = new Set<string>();
+    for (const [name, value] of c.headers) {
+      try {
+        headers.append(name, value);
+      } catch {
+        refused.add(name.toLowerCase());
+      }
+    }
+    const expected = Object.fromEntries(
+      Object.entries(c.expected).filter(([name]) => !refused.has(name)),
+    );
+    if (deepEqual(captureSafeHeaders(headers), expected)) {
+      passed.push(c.id);
+    } else {
+      failed.push(c.id);
+    }
+  }
+}
+
 function runRetryVectors(passed: string[], failed: string[]): void {
   const doc = loadJson(join(REPO_ROOT, "tck/vectors/retry-policy.json")) as {
     cases: Array<{
@@ -1124,6 +1156,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
       runAggregatorVectors(passed, failed);
       runSchemaVectors(passed, failed);
       runRetryVectors(passed, failed);
+      runSafeHeaderVectors(passed, failed);
       runCassetteVectors(passed, failed);
       runResponseHelperVectors(passed, failed);
       runMessageHelperVectors(passed, failed);

@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"net"
 	"net/http"
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -106,11 +109,23 @@ func ParseRetryAfter(headerValue string, now time.Time, maxRetryAfter time.Durat
 	return 0, false
 }
 
+// transportErrorText is the text of a transport failure without the request URL that net/http wraps
+// around it: the URL holds the caller's base_url path and, on list_models, a page token.
+func transportErrorText(err error) string {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return urlErr.Err.Error()
+	}
+	return err.Error()
+}
+
 // CaptureSafeHeaders extracts only the 6-item safe diagnostic header allowlist (spec §6.3).
-// Non-ASCII values render as "<non-ascii>". All secret headers are omitted completely.
+// A header sent more than once is reported once, its values joined with ", " in the order
+// received. A value with any character outside 0x20..0x7E and HTAB renders as "<non-ascii>".
+// All secret headers are omitted completely.
 func CaptureSafeHeaders(headers http.Header) map[string]string {
-	safe := make(map[string]string)
-	for name, vals := range headers {
+	grouped := make(map[string][]string)
+	for _, name := range slices.Sorted(maps.Keys(headers)) {
 		lower := strings.ToLower(name)
 		allowed := lower == "retry-after" ||
 			lower == "request-id" ||
@@ -118,15 +133,17 @@ func CaptureSafeHeaders(headers http.Header) map[string]string {
 			lower == "x-request-id" ||
 			strings.HasPrefix(lower, "x-ratelimit") ||
 			strings.HasPrefix(lower, "anthropic-ratelimit")
-		if !allowed || len(vals) == 0 {
-			continue
+		if allowed && len(headers[name]) > 0 {
+			grouped[lower] = append(grouped[lower], headers[name]...)
 		}
-		raw := vals[0]
-		if !isSafeASCIIHeaderValue(raw) {
-			safe[lower] = "<non-ascii>"
-		} else {
-			safe[lower] = raw
+	}
+	safe := make(map[string]string, len(grouped))
+	for lower, values := range grouped {
+		joined := strings.Join(values, ", ")
+		if !isSafeASCIIHeaderValue(joined) {
+			joined = "<non-ascii>"
 		}
+		safe[lower] = joined
 	}
 	return safe
 }
@@ -246,7 +263,7 @@ func (e *httpEgress) sendUnaryWithRetry(
 		if !stoppedBeforeFire || timedOut.Load() || isTimeoutError(readErr) {
 			return 0, nil, nil, NewUpstreamTimeoutError(TimeoutPhaseRequestDeadline)
 		}
-		return 0, nil, nil, NewHTTPError(readErr.Error())
+		return 0, nil, nil, NewHTTPError(transportErrorText(readErr))
 	}
 	if len(body) > MaxResponseBodyBytes {
 		return 0, nil, nil, NewParseError(fmt.Sprintf("response body exceeds %d bytes", MaxResponseBodyBytes))
@@ -339,7 +356,7 @@ func (e *httpEgress) retry429(
 			if !stoppedBeforeFire || timedOut.Load() || isTimeoutError(doErr) {
 				return nil, nil, NewUpstreamTimeoutError(timeoutPhase)
 			}
-			return nil, nil, NewHTTPError(doErr.Error())
+			return nil, nil, NewHTTPError(transportErrorText(doErr))
 		}
 		if !stoppedBeforeFire {
 			_ = resp.Body.Close()
@@ -432,7 +449,7 @@ func (e *httpEgress) readErrorBody(
 		if !stoppedBeforeFire || timedOut.Load() || isTimeoutError(err) {
 			return nil, NewUpstreamTimeoutError(TimeoutPhaseAwaitingResponse)
 		}
-		return nil, NewHTTPError(err.Error())
+		return nil, NewHTTPError(transportErrorText(err))
 	}
 	return body, nil
 }
@@ -653,7 +670,7 @@ func (e *httpEgress) spawnSSEStream(
 					if isTimeoutError(res.err) {
 						errOut = NewUpstreamTimeoutError(TimeoutPhaseStreamIdle)
 					} else {
-						errOut = NewHTTPError(res.err.Error())
+						errOut = NewHTTPError(transportErrorText(res.err))
 					}
 					select {
 					case outCh <- streamItem{err: errOut}:
