@@ -119,7 +119,7 @@ export ANTHROPIC_API_KEY=...       # optional: SMOKE_ANTHROPIC_MODEL (default: c
 export OPENROUTER_API_KEY=...      # optional: SMOKE_OPENROUTER_MODEL (default: openai/gpt-6-luna), SMOKE_OPENROUTER_BASE_URL
 # Azure OpenAI: AZURE_OPENAI_API_KEY + AZURE_OPENAI_ENDPOINT + AZURE_OPENAI_DEPLOYMENT (+ optional SMOKE_AZURE_API_VERSION, SMOKE_AZURE_MODEL)
 # Local / OpenAI-compatible: SMOKE_COMPAT_BASE_URL + SMOKE_COMPAT_MODEL (+ optional SMOKE_COMPAT_API_KEY)
-# Set SMOKE_REQUIRE_ANY=1 to fail if no vendor env vars are configured.
+# `just smoke` fails when no vendor env vars are configured, so a green run always made live calls.
 
 just smoke          # runs live smoke checks across Rust, TypeScript, Python, Java, and Go
 just smoke-rust     # single-language live smoke run (also smoke-ts, smoke-python, smoke-java, smoke-go)
