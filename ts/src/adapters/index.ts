@@ -80,7 +80,6 @@ export function openai(apiKey: string, options?: DirectFactoryOptions): LlmProvi
   const profile = createProfileOrConfigError({
     id: "openai",
     kind: "openai",
-    credential_ref: "openai",
     ...(baseUrl !== undefined ? { base_url: baseUrl } : {}),
   });
   const cred = ProviderCredential.apiKey(apiKey);
@@ -97,7 +96,6 @@ export function gemini(apiKey: string, options?: DirectFactoryOptions): LlmProvi
   const profile = createProfileOrConfigError({
     id: "gemini",
     kind: "gemini",
-    credential_ref: "gemini",
     ...(baseUrl !== undefined ? { base_url: baseUrl } : {}),
   });
   const cred = ProviderCredential.apiKey(apiKey);
@@ -122,7 +120,6 @@ export function geminiVertex(
   const profile = createProfileOrConfigError({
     id: "gemini-vertex",
     kind: "gemini",
-    credential_ref: "gemini-vertex",
     ...(baseUrl !== undefined ? { base_url: baseUrl } : {}),
   });
   const cred = ProviderCredential.gcpAdc(project, location, accessToken);
@@ -139,7 +136,6 @@ export function anthropic(apiKey: string, options?: DirectFactoryOptions): LlmPr
   const profile = createProfileOrConfigError({
     id: "anthropic",
     kind: "anthropic",
-    credential_ref: "anthropic",
     ...(baseUrl !== undefined ? { base_url: baseUrl } : {}),
   });
   const cred = ProviderCredential.apiKey(apiKey);
@@ -156,7 +152,6 @@ export function openrouter(apiKey: string, options?: DirectFactoryOptions): LlmP
   const profile = createProfileOrConfigError({
     id: "openrouter",
     kind: "openrouter",
-    credential_ref: "openrouter",
     ...(baseUrl !== undefined ? { base_url: baseUrl } : {}),
   });
   const cred = ProviderCredential.apiKey(apiKey);
@@ -177,7 +172,6 @@ export function openaiCompatible(
     id: "openai-compatible",
     kind: "openai_compatible",
     base_url: baseUrl,
-    ...(apiKey !== undefined ? { credential_ref: "openai-compatible" } : {}),
   });
   if (apiKey === undefined) {
     return createProvider(profile, null, options);
@@ -202,7 +196,6 @@ export function azureOpenai(
     id: "azure-openai",
     kind: "openai_compatible",
     base_url: endpoint,
-    credential_ref: "azure-openai",
     deployment,
     api_version: apiVersion,
   });

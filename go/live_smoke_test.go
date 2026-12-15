@@ -404,11 +404,8 @@ func TestSmokeHarnessLoopbackSelfTest(t *testing.T) {
 				t.Fatalf("begin session %s: missing session_id or base_url: %v", sc.scenarioID, begin)
 			}
 
-			var credRef *string
 			var cred *ProviderCredential
 			if sc.apiKey != "" {
-				ref := sc.profileID + "-key"
-				credRef = &ref
 				c, err := NewAPIKeyCredential(sc.apiKey)
 				if err != nil {
 					t.Fatalf("NewAPIKeyCredential(%s): %v", sc.scenarioID, err)
@@ -428,12 +425,11 @@ func TestSmokeHarnessLoopbackSelfTest(t *testing.T) {
 			}
 
 			profile, err := NewProviderProfile(ProviderProfileParams{
-				ID:            sc.profileID,
-				Kind:          sc.kind,
-				CredentialRef: credRef,
-				BaseURL:       &baseURL,
-				APIVersion:    apiVer,
-				Deployment:    dep,
+				ID:         sc.profileID,
+				Kind:       sc.kind,
+				BaseURL:    &baseURL,
+				APIVersion: apiVer,
+				Deployment: dep,
 			})
 			if err != nil {
 				t.Fatalf("NewProviderProfile(%s): %v", sc.scenarioID, err)
@@ -594,11 +590,8 @@ func TestLiveVendorSmoke(t *testing.T) {
 
 	for _, target := range targets {
 		t.Run(target.name, func(t *testing.T) {
-			var credRef *string
 			var cred *ProviderCredential
 			if target.apiKey != "" {
-				ref := target.profileID + "-key"
-				credRef = &ref
 				c, err := NewAPIKeyCredential(target.apiKey)
 				if err != nil {
 					t.Fatalf("NewAPIKeyCredential(%s): %v", target.name, err)
@@ -622,12 +615,11 @@ func TestLiveVendorSmoke(t *testing.T) {
 			}
 
 			profile, err := NewProviderProfile(ProviderProfileParams{
-				ID:            target.profileID,
-				Kind:          target.kind,
-				CredentialRef: credRef,
-				BaseURL:       baseURL,
-				APIVersion:    apiVer,
-				Deployment:    dep,
+				ID:         target.profileID,
+				Kind:       target.kind,
+				BaseURL:    baseURL,
+				APIVersion: apiVer,
+				Deployment: dep,
 			})
 			if err != nil {
 				t.Fatalf("NewProviderProfile(%s): %v", target.name, err)

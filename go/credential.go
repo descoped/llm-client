@@ -1,7 +1,6 @@
 package llmclient
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -36,55 +35,6 @@ func (m ProviderAuthMode) IsValid() bool {
 		return true
 	}
 	return false
-}
-
-// CredentialRef is a validated ASCII identifier matching ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$.
-type CredentialRef struct {
-	value string
-}
-
-func NewCredentialRef(raw string) (CredentialRef, error) {
-	if !isValidIdentifier(raw) {
-		return CredentialRef{}, fmt.Errorf("identifier %q must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$", raw)
-	}
-	return CredentialRef{value: raw}, nil
-}
-
-func (r CredentialRef) String() string {
-	return r.value
-}
-
-func (r CredentialRef) MarshalJSON() ([]byte, error) {
-	return json.Marshal(r.value)
-}
-
-func (r *CredentialRef) UnmarshalJSON(data []byte) error {
-	s, err := decodeExactString(data)
-	if err != nil {
-		return err
-	}
-	ref, err := NewCredentialRef(s)
-	if err != nil {
-		return err
-	}
-	*r = ref
-	return nil
-}
-
-func isValidIdentifier(s string) bool {
-	if len(s) == 0 || len(s) > 64 {
-		return false
-	}
-	if !isASCIIAlphaNum(s[0]) {
-		return false
-	}
-	for i := 1; i < len(s); i++ {
-		b := s[i]
-		if !isASCIIAlphaNum(b) && b != '.' && b != '_' && b != '-' {
-			return false
-		}
-	}
-	return true
 }
 
 func isASCIIAlphaNum(b byte) bool {
@@ -317,9 +267,4 @@ func (c *ProviderCredential) exposeGCPADC() (project, location string, token []b
 		return c.project, c.location, tok, true, true
 	}
 	return c.project, c.location, nil, false, true
-}
-
-// CredentialStore resolves a CredentialRef to a ProviderCredential.
-type CredentialStore interface {
-	Resolve(ref CredentialRef) (*ProviderCredential, error)
 }

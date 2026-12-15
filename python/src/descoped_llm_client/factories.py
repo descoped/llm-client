@@ -26,7 +26,6 @@ def openai(
         ProviderProfileParams(
             id="openai",
             kind=ProviderKind.OPENAI,
-            credential_ref="openai",
             base_url=base_url,
         )
     )
@@ -48,7 +47,6 @@ def gemini(
         ProviderProfileParams(
             id="gemini",
             kind=ProviderKind.GEMINI,
-            credential_ref="gemini",
             base_url=base_url,
         )
     )
@@ -74,7 +72,6 @@ def gemini_vertex(
         ProviderProfileParams(
             id="gemini-vertex",
             kind=ProviderKind.GEMINI,
-            credential_ref="gemini-vertex",
             base_url=base_url,
         )
     )
@@ -96,7 +93,6 @@ def anthropic(
         ProviderProfileParams(
             id="anthropic",
             kind=ProviderKind.ANTHROPIC,
-            credential_ref="anthropic",
             base_url=base_url,
         )
     )
@@ -118,7 +114,6 @@ def openrouter(
         ProviderProfileParams(
             id="openrouter",
             kind=ProviderKind.OPENROUTER,
-            credential_ref="openrouter",
             base_url=base_url,
         )
     )
@@ -140,7 +135,6 @@ def openai_compatible(
         ProviderProfileParams(
             id="openai-compatible",
             kind=ProviderKind.OPENAI_COMPATIBLE,
-            credential_ref="openai-compatible" if api_key is not None else None,
             base_url=base_url,
         )
     )
@@ -166,7 +160,6 @@ def azure_openai(
         ProviderProfileParams(
             id="azure-openai",
             kind=ProviderKind.OPENAI_COMPATIBLE,
-            credential_ref="azure-openai",
             base_url=endpoint,
             api_version=api_version,
             deployment=deployment,

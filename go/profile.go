@@ -76,7 +76,6 @@ func (k *ProviderKind) UnmarshalJSON(data []byte) error {
 type ProviderProfileParams struct {
 	ID               string
 	Kind             ProviderKind
-	CredentialRef    *string
 	BaseURL          *string
 	APIVersion       *string
 	Deployment       *string
@@ -89,13 +88,13 @@ type ProviderProfileParams struct {
 type ProviderProfile struct {
 	id               string
 	kind             ProviderKind
-	credentialRef    *CredentialRef
 	baseURL          *string
 	apiVersion       *string
 	deployment       *string
 	serves           []string
 	defaultModel     *string
 	defaultReasoning *ReasoningEffort
+	allowsAuthless   bool
 }
 
 // NewProviderProfile validates params and returns an immutable ProviderProfile or *ProfileError.
@@ -111,18 +110,6 @@ func NewProviderProfile(params ProviderProfileParams) (*ProviderProfile, error) 
 			Kind:   ProfileErrInvalidID,
 			Detail: fmt.Sprintf("invalid provider kind %q", params.Kind),
 		}
-	}
-
-	var credRef *CredentialRef
-	if params.CredentialRef != nil {
-		ref, err := NewCredentialRef(*params.CredentialRef)
-		if err != nil {
-			return nil, &ProfileError{
-				Kind:   ProfileErrInvalidCredentialRef,
-				Detail: err.Error(),
-			}
-		}
-		credRef = &ref
 	}
 
 	// Azure fields are allowed ONLY on openai_compatible.
@@ -187,12 +174,6 @@ func NewProviderProfile(params ProviderProfileParams) (*ProviderProfile, error) 
 	}
 
 	allowsAuthless := params.Kind == ProviderKindOpenAICompatible && isLoopback && apiVersion == nil
-	if credRef == nil && !allowsAuthless {
-		return nil, &ProfileError{
-			Kind:      ProfileErrMissingCredentialRef,
-			ProfileID: params.ID,
-		}
-	}
 
 	serves := make([]string, 0, len(params.Serves))
 	seenServes := make(map[string]struct{}, len(params.Serves))
@@ -223,13 +204,13 @@ func NewProviderProfile(params ProviderProfileParams) (*ProviderProfile, error) 
 	return &ProviderProfile{
 		id:               params.ID,
 		kind:             params.Kind,
-		credentialRef:    credRef,
 		baseURL:          baseURL,
 		apiVersion:       apiVersion,
 		deployment:       deployment,
 		serves:           serves,
 		defaultModel:     defModel,
 		defaultReasoning: defReasoning,
+		allowsAuthless:   allowsAuthless,
 	}, nil
 }
 
@@ -239,7 +220,6 @@ func ParseProviderProfileJSON(data []byte) (*ProviderProfile, error) {
 	known := allowedKeys(
 		"id",
 		"kind",
-		"credential_ref",
 		"base_url",
 		"api_version",
 		"deployment",
@@ -280,10 +260,6 @@ func ParseProviderProfileJSON(data []byte) (*ProviderProfile, error) {
 		return nil, &ProfileError{Kind: ProfileErrInvalidID, Detail: fmt.Sprintf("invalid kind: %v", err)}
 	}
 
-	credRef, err := parseOptProfileString(raw, "credential_ref")
-	if err != nil {
-		return nil, err
-	}
 	baseURL, err := parseOptProfileString(raw, "base_url")
 	if err != nil {
 		return nil, err
@@ -329,7 +305,6 @@ func ParseProviderProfileJSON(data []byte) (*ProviderProfile, error) {
 	return NewProviderProfile(ProviderProfileParams{
 		ID:               id,
 		Kind:             kind,
-		CredentialRef:    credRef,
 		BaseURL:          baseURL,
 		APIVersion:       apiVersion,
 		Deployment:       deployment,
@@ -354,13 +329,17 @@ func parseOptProfileString(raw map[string]json.RawMessage, field string) (*strin
 	return &s, nil
 }
 
-func (p *ProviderProfile) ID() string                         { return p.id }
-func (p *ProviderProfile) Kind() ProviderKind                 { return p.kind }
-func (p *ProviderProfile) CredentialRef() *CredentialRef      { return p.credentialRef }
-func (p *ProviderProfile) BaseURL() *string                   { return p.baseURL }
-func (p *ProviderProfile) APIVersion() *string                { return p.apiVersion }
-func (p *ProviderProfile) Deployment() *string                { return p.deployment }
-func (p *ProviderProfile) IsAzure() bool                      { return p.apiVersion != nil && p.deployment != nil }
+func (p *ProviderProfile) ID() string          { return p.id }
+func (p *ProviderProfile) Kind() ProviderKind  { return p.kind }
+func (p *ProviderProfile) BaseURL() *string    { return p.baseURL }
+func (p *ProviderProfile) APIVersion() *string { return p.apiVersion }
+func (p *ProviderProfile) Deployment() *string { return p.deployment }
+func (p *ProviderProfile) IsAzure() bool       { return p.apiVersion != nil && p.deployment != nil }
+
+// AllowsAuthless reports whether a provider may be built without a credential: loopback
+// openai_compatible without Azure fields only.
+func (p *ProviderProfile) AllowsAuthless() bool { return p.allowsAuthless }
+
 func (p *ProviderProfile) DefaultModel() *string              { return p.defaultModel }
 func (p *ProviderProfile) DefaultReasoning() *ReasoningEffort { return p.defaultReasoning }
 
@@ -378,7 +357,6 @@ func (p ProviderProfile) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
 		ID               string           `json:"id"`
 		Kind             ProviderKind     `json:"kind"`
-		CredentialRef    *CredentialRef   `json:"credential_ref"`
 		BaseURL          *string          `json:"base_url"`
 		APIVersion       *string          `json:"api_version"`
 		Deployment       *string          `json:"deployment"`
@@ -388,7 +366,6 @@ func (p ProviderProfile) MarshalJSON() ([]byte, error) {
 	}{
 		ID:               p.id,
 		Kind:             p.kind,
-		CredentialRef:    p.credentialRef,
 		BaseURL:          p.baseURL,
 		APIVersion:       p.apiVersion,
 		Deployment:       p.deployment,
@@ -490,4 +467,20 @@ func validateAndNormalizeBaseURL(raw string) (string, bool, error) {
 	}
 	normalized := strings.TrimRight(raw, "/")
 	return normalized, loopback, nil
+}
+
+func isValidIdentifier(s string) bool {
+	if len(s) == 0 || len(s) > 64 {
+		return false
+	}
+	if !isASCIIAlphaNum(s[0]) {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		b := s[i]
+		if !isASCIIAlphaNum(b) && b != '.' && b != '_' && b != '-' {
+			return false
+		}
+	}
+	return true
 }

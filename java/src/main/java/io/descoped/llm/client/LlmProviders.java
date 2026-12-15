@@ -104,7 +104,6 @@ public final class LlmProviders {
         ProviderProfile profile =
                 buildDirectProfile(
                         ProviderProfileParams.builder("openai", ProviderKind.OPENAI)
-                                .credentialRef("openai")
                                 .baseUrl(baseUrl)
                                 .build());
         try (ProviderCredential cred = ProviderCredential.apiKey(apiKey)) {
@@ -127,7 +126,6 @@ public final class LlmProviders {
             ProviderProfile profile =
                     buildDirectProfile(
                             ProviderProfileParams.builder("openai", ProviderKind.OPENAI)
-                                    .credentialRef("openai")
                                     .baseUrl(baseUrl)
                                     .build());
             try (ProviderCredential cred = ProviderCredential.apiKey(apiKey)) {
@@ -173,7 +171,6 @@ public final class LlmProviders {
         ProviderProfile profile =
                 buildDirectProfile(
                         ProviderProfileParams.builder("gemini", ProviderKind.GEMINI)
-                                .credentialRef("gemini")
                                 .baseUrl(baseUrl)
                                 .build());
         try (ProviderCredential cred = ProviderCredential.apiKey(apiKey)) {
@@ -196,7 +193,6 @@ public final class LlmProviders {
             ProviderProfile profile =
                     buildDirectProfile(
                             ProviderProfileParams.builder("gemini", ProviderKind.GEMINI)
-                                    .credentialRef("gemini")
                                     .baseUrl(baseUrl)
                                     .build());
             try (ProviderCredential cred = ProviderCredential.apiKey(apiKey)) {
@@ -260,7 +256,6 @@ public final class LlmProviders {
         ProviderProfile profile =
                 buildDirectProfile(
                         ProviderProfileParams.builder("gemini-vertex", ProviderKind.GEMINI)
-                                .credentialRef("gemini-vertex")
                                 .baseUrl(baseUrl)
                                 .build());
         try (ProviderCredential cred = ProviderCredential.gcpAdc(project, location, accessToken)) {
@@ -301,7 +296,6 @@ public final class LlmProviders {
             ProviderProfile profile =
                     buildDirectProfile(
                             ProviderProfileParams.builder("gemini-vertex", ProviderKind.GEMINI)
-                                    .credentialRef("gemini-vertex")
                                     .baseUrl(baseUrl)
                                     .build());
             try (ProviderCredential cred =
@@ -348,7 +342,6 @@ public final class LlmProviders {
         ProviderProfile profile =
                 buildDirectProfile(
                         ProviderProfileParams.builder("anthropic", ProviderKind.ANTHROPIC)
-                                .credentialRef("anthropic")
                                 .baseUrl(baseUrl)
                                 .build());
         try (ProviderCredential cred = ProviderCredential.apiKey(apiKey)) {
@@ -371,7 +364,6 @@ public final class LlmProviders {
             ProviderProfile profile =
                     buildDirectProfile(
                             ProviderProfileParams.builder("anthropic", ProviderKind.ANTHROPIC)
-                                    .credentialRef("anthropic")
                                     .baseUrl(baseUrl)
                                     .build());
             try (ProviderCredential cred = ProviderCredential.apiKey(apiKey)) {
@@ -416,7 +408,6 @@ public final class LlmProviders {
         ProviderProfile profile =
                 buildDirectProfile(
                         ProviderProfileParams.builder("openrouter", ProviderKind.OPENROUTER)
-                                .credentialRef("openrouter")
                                 .baseUrl(baseUrl)
                                 .build());
         try (ProviderCredential cred = ProviderCredential.apiKey(apiKey)) {
@@ -439,7 +430,6 @@ public final class LlmProviders {
             ProviderProfile profile =
                     buildDirectProfile(
                             ProviderProfileParams.builder("openrouter", ProviderKind.OPENROUTER)
-                                    .credentialRef("openrouter")
                                     .baseUrl(baseUrl)
                                     .build());
             try (ProviderCredential cred = ProviderCredential.apiKey(apiKey)) {
@@ -512,15 +502,15 @@ public final class LlmProviders {
      */
     public static LlmProvider openaiCompatible(
             String baseUrl, String apiKey, ClientOptions options) {
-        ProviderProfileParams.Builder params =
-                ProviderProfileParams.builder("openai-compatible", ProviderKind.OPENAI_COMPATIBLE)
-                        .baseUrl(baseUrl);
+        ProviderProfile profile =
+                buildDirectProfile(
+                        ProviderProfileParams.builder(
+                                        "openai-compatible", ProviderKind.OPENAI_COMPATIBLE)
+                                .baseUrl(baseUrl)
+                                .build());
         if (apiKey == null) {
-            ProviderProfile profile = buildDirectProfile(params.build());
             return create(profile, null, options);
         }
-        params.credentialRef("openai-compatible");
-        ProviderProfile profile = buildDirectProfile(params.build());
         try (ProviderCredential cred = ProviderCredential.apiKey(apiKey)) {
             return create(profile, cred, options);
         }
@@ -540,16 +530,15 @@ public final class LlmProviders {
     public static LlmProvider openaiCompatible(
             String baseUrl, char[] apiKey, ClientOptions options) {
         try {
-            ProviderProfileParams.Builder params =
-                    ProviderProfileParams.builder(
-                                    "openai-compatible", ProviderKind.OPENAI_COMPATIBLE)
-                            .baseUrl(baseUrl);
+            ProviderProfile profile =
+                    buildDirectProfile(
+                            ProviderProfileParams.builder(
+                                            "openai-compatible", ProviderKind.OPENAI_COMPATIBLE)
+                                    .baseUrl(baseUrl)
+                                    .build());
             if (apiKey == null) {
-                ProviderProfile profile = buildDirectProfile(params.build());
                 return create(profile, null, options);
             }
-            params.credentialRef("openai-compatible");
-            ProviderProfile profile = buildDirectProfile(params.build());
             try (ProviderCredential cred = ProviderCredential.apiKey(apiKey)) {
                 return create(profile, cred, options);
             }
@@ -611,7 +600,6 @@ public final class LlmProviders {
                                 .baseUrl(endpoint)
                                 .deployment(deployment)
                                 .apiVersion(apiVersion)
-                                .credentialRef("azure-openai")
                                 .build());
         try (ProviderCredential cred = ProviderCredential.apiKey(apiKey)) {
             return create(profile, cred, options);
@@ -643,7 +631,6 @@ public final class LlmProviders {
                                     .baseUrl(endpoint)
                                     .deployment(deployment)
                                     .apiVersion(apiVersion)
-                                    .credentialRef("azure-openai")
                                     .build());
             try (ProviderCredential cred = ProviderCredential.apiKey(apiKey)) {
                 return create(profile, cred, options);
@@ -706,7 +693,7 @@ public final class LlmProviders {
                 profile.isAzure()
                         ? OpenAiChatProvider.ChatDialect.AZURE
                         : OpenAiChatProvider.ChatDialect.GENERIC_COMPAT;
-        if (profile.credentialRef().isPresent() && credential == null) {
+        if (credential == null && !profile.allowsAuthless()) {
             throw new LlmProviderError.Configuration("profile requires a credential").toException();
         }
         if (credential == null) {

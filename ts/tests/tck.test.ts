@@ -304,7 +304,6 @@ function runCredentialVectors(passed: string[], failed: string[]): void {
       const profile = ProviderProfile.create({
         id: "tck-cred-check",
         kind: c.provider_kind,
-        credential_ref: "cred-1",
         ...(c.provider_kind === "openai_compatible" ? { base_url: "https://example.com" } : {}),
       });
       try {
@@ -794,9 +793,6 @@ async function executeWireScenario(
   const profile = ProviderProfile.create({
     id: String(profV["id"]),
     kind: profV["kind"] as ProviderKind,
-    ...(typeof profV["credential_ref"] === "string"
-      ? { credential_ref: profV["credential_ref"] }
-      : {}),
     base_url: baseUrl,
     ...(typeof profV["api_version"] === "string" ? { api_version: profV["api_version"] } : {}),
     ...(typeof profV["deployment"] === "string" ? { deployment: profV["deployment"] } : {}),
@@ -1612,7 +1608,6 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
     const gemProfile = ProviderProfile.create({
       id: "gem-closed",
       kind: "gemini",
-      credential_ref: "adc-ref",
     });
     expect(() => createProvider(gemProfile, validAdc)).toThrow(/closed/);
 
@@ -1638,7 +1633,6 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
     const dupProfile = ProviderProfile.create({
       id: "dup",
       kind: "openai",
-      credential_ref: "ref",
     });
     const dupCatalog: ModelSpec[] = [
       parseModelSpec({
@@ -1674,7 +1668,6 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
     const dupProfile2 = ProviderProfile.create({
       id: "dup2",
       kind: "openai",
-      credential_ref: "ref",
     });
     expect(() => refuseAmbiguousRoutes(dupCatalog, [dupProfile, dupProfile2])).toThrow(
       ModelRoutingError,

@@ -141,8 +141,6 @@
       "enum": [
         "unknown_field",
         "invalid_id",
-        "invalid_credential_ref",
-        "missing_credential_ref",
         "missing_base_url",
         "invalid_base_url",
         "insecure_base_url",

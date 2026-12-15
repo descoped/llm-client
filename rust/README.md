@@ -198,12 +198,10 @@ async fn multi_provider_routing_example(
         },
     ];
     let p_openai = ProviderProfile::new(
-        ProviderProfileParams::new("openai-main", ProviderKind::Openai)
-            .with_credential_ref("openai-key"),
+        ProviderProfileParams::new("openai-main", ProviderKind::Openai),
     )?;
     let p_anthropic = ProviderProfile::new(
-        ProviderProfileParams::new("anthropic-main", ProviderKind::Anthropic)
-            .with_credential_ref("anthropic-key"),
+        ProviderProfileParams::new("anthropic-main", ProviderKind::Anthropic),
     )?;
     let profiles = vec![p_openai.clone(), p_anthropic.clone()];
     refuse_ambiguous_routes(&catalog, &profiles)?;

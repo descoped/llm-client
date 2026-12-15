@@ -6,15 +6,13 @@
       "description": "Minimal vendor OpenAI profile with default base_url omitted",
       "input": {
         "id": "openai-main",
-        "kind": "openai",
-        "credential_ref": "openai-key"
+        "kind": "openai"
       },
       "expected": {
         "ok": true,
         "normalized": {
           "id": "openai-main",
           "kind": "openai",
-          "credential_ref": "openai-key",
           "base_url": null,
           "api_version": null,
           "deployment": null,
@@ -30,7 +28,6 @@
       "input": {
         "id": "gw-1",
         "kind": "openai_compatible",
-        "credential_ref": "gw-key",
         "base_url": "https://gateway.example.com/custom/v1///"
       },
       "expected": {
@@ -38,7 +35,6 @@
         "normalized": {
           "id": "gw-1",
           "kind": "openai_compatible",
-          "credential_ref": "gw-key",
           "base_url": "https://gateway.example.com/custom/v1",
           "api_version": null,
           "deployment": null,
@@ -50,7 +46,7 @@
     },
     {
       "id": "vectors/profile/valid-loopback-authless",
-      "description": "Local loopback http://127.0.0.1 openai_compatible profile without credential_ref",
+      "description": "Local loopback http://127.0.0.1 openai_compatible profile",
       "input": {
         "id": "ollama-local",
         "kind": "openai_compatible",
@@ -61,7 +57,6 @@
         "normalized": {
           "id": "ollama-local",
           "kind": "openai_compatible",
-          "credential_ref": null,
           "base_url": "http://127.0.0.1:11434",
           "api_version": null,
           "deployment": null,
@@ -73,7 +68,7 @@
     },
     {
       "id": "vectors/profile/valid-loopback-ipv6",
-      "description": "Local IPv6 loopback http://[::1] openai_compatible profile without credential_ref",
+      "description": "Local IPv6 loopback http://[::1] openai_compatible profile",
       "input": {
         "id": "local-v6",
         "kind": "openai_compatible",
@@ -84,7 +79,6 @@
         "normalized": {
           "id": "local-v6",
           "kind": "openai_compatible",
-          "credential_ref": null,
           "base_url": "http://[::1]:8080",
           "api_version": null,
           "deployment": null,
@@ -100,7 +94,6 @@
       "input": {
         "id": "azure-eu",
         "kind": "openai_compatible",
-        "credential_ref": "azure-key",
         "base_url": "https://example.openai.azure.com/",
         "api_version": "2025-04-01-preview",
         "deployment": "gpt-prod",
@@ -113,7 +106,6 @@
         "normalized": {
           "id": "azure-eu",
           "kind": "openai_compatible",
-          "credential_ref": "azure-key",
           "base_url": "https://example.openai.azure.com",
           "api_version": "2025-04-01-preview",
           "deployment": "gpt-prod",
@@ -129,7 +121,6 @@
       "input": {
         "id": "openai-main",
         "kind": "openai",
-        "credential_ref": "openai-key",
         "api_key": "sk-never-in-profile"
       },
       "expected": {
@@ -143,8 +134,7 @@
       "description": "Profile ID starting with hyphen is refused",
       "input": {
         "id": "-bad-id",
-        "kind": "openai",
-        "credential_ref": "openai-key"
+        "kind": "openai"
       },
       "expected": {
         "ok": false,
@@ -152,50 +142,11 @@
       }
     },
     {
-      "id": "vectors/profile/err-invalid-credential-ref",
-      "description": "CredentialRef with whitespace is refused",
-      "input": {
-        "id": "openai-main",
-        "kind": "openai",
-        "credential_ref": " openai-key "
-      },
-      "expected": {
-        "ok": false,
-        "error_kind": "invalid_credential_ref"
-      }
-    },
-    {
-      "id": "vectors/profile/err-missing-credential-ref-hosted",
-      "description": "Hosted profile without credential_ref is refused",
-      "input": {
-        "id": "gemini-main",
-        "kind": "gemini"
-      },
-      "expected": {
-        "ok": false,
-        "error_kind": "missing_credential_ref"
-      }
-    },
-    {
-      "id": "vectors/profile/err-missing-credential-ref-remote-compat",
-      "description": "Remote HTTPS openai_compatible profile without credential_ref is refused",
-      "input": {
-        "id": "remote-compat",
-        "kind": "openai_compatible",
-        "base_url": "https://api.example.com"
-      },
-      "expected": {
-        "ok": false,
-        "error_kind": "missing_credential_ref"
-      }
-    },
-    {
       "id": "vectors/profile/err-missing-base-url",
       "description": "openai_compatible without base_url is refused",
       "input": {
         "id": "compat-no-url",
-        "kind": "openai_compatible",
-        "credential_ref": "compat-key"
+        "kind": "openai_compatible"
       },
       "expected": {
         "ok": false,
@@ -208,7 +159,6 @@
       "input": {
         "id": "insecure-gw",
         "kind": "openai_compatible",
-        "credential_ref": "gw-key",
         "base_url": "http://api.example.com"
       },
       "expected": {
@@ -235,7 +185,6 @@
       "input": {
         "id": "bad-url",
         "kind": "openai_compatible",
-        "credential_ref": "gw-key",
         "base_url": "https://user:pass@api.example.com"
       },
       "expected": {
@@ -249,7 +198,6 @@
       "input": {
         "id": "bad-query",
         "kind": "openai_compatible",
-        "credential_ref": "gw-key",
         "base_url": "https://api.example.com/v1?foo=bar"
       },
       "expected": {
@@ -263,7 +211,6 @@
       "input": {
         "id": "azure-partial",
         "kind": "openai_compatible",
-        "credential_ref": "azure-key",
         "base_url": "https://example.openai.azure.com",
         "api_version": "2025-04-01-preview"
       },
@@ -278,7 +225,6 @@
       "input": {
         "id": "azure-dot",
         "kind": "openai_compatible",
-        "credential_ref": "azure-key",
         "base_url": "https://example.openai.azure.com",
         "api_version": "2025-04-01-preview",
         "deployment": ".."
@@ -294,7 +240,6 @@
       "input": {
         "id": "openai-azure-wrong",
         "kind": "openai",
-        "credential_ref": "openai-key",
         "api_version": "2025-04-01-preview",
         "deployment": "gpt-prod"
       },
@@ -310,7 +255,6 @@
       "input": {
         "id": "gemini-azure-wrong",
         "kind": "gemini",
-        "credential_ref": "gemini-key",
         "api_version": "2025-04-01-preview",
         "deployment": "dep"
       },

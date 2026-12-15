@@ -397,7 +397,6 @@ def test_clone_credential_is_internal_and_independent() -> None:
             ProviderProfileParams(
                 id="oa",
                 kind=ProviderKind.OPENAI,
-                credential_ref="oa-key",
                 base_url="http://127.0.0.1:9",
             ),
             lambda: ApiKeyCredential(_SECRET_MARKER),
@@ -406,7 +405,6 @@ def test_clone_credential_is_internal_and_independent() -> None:
             ProviderProfileParams(
                 id="compat",
                 kind=ProviderKind.OPENAI_COMPATIBLE,
-                credential_ref="compat-key",
                 base_url="http://127.0.0.1:9",
             ),
             lambda: ApiKeyCredential(_SECRET_MARKER),
@@ -415,7 +413,6 @@ def test_clone_credential_is_internal_and_independent() -> None:
             ProviderProfileParams(
                 id="azure",
                 kind=ProviderKind.OPENAI_COMPATIBLE,
-                credential_ref="azure-key",
                 base_url="http://127.0.0.1:9",
                 deployment="gpt4o",
                 api_version="2024-10-21",
@@ -426,7 +423,6 @@ def test_clone_credential_is_internal_and_independent() -> None:
             ProviderProfileParams(
                 id="or",
                 kind=ProviderKind.OPENROUTER,
-                credential_ref="or-key",
                 base_url="http://127.0.0.1:9",
             ),
             lambda: ApiKeyCredential(_SECRET_MARKER),
@@ -435,7 +431,6 @@ def test_clone_credential_is_internal_and_independent() -> None:
             ProviderProfileParams(
                 id="gem-key",
                 kind=ProviderKind.GEMINI,
-                credential_ref="gem-key",
                 base_url="http://127.0.0.1:9",
             ),
             lambda: ApiKeyCredential(_SECRET_MARKER),
@@ -444,7 +439,6 @@ def test_clone_credential_is_internal_and_independent() -> None:
             ProviderProfileParams(
                 id="gem-oauth",
                 kind=ProviderKind.GEMINI,
-                credential_ref="gem-oauth",
                 base_url="http://127.0.0.1:9",
             ),
             lambda: OauthBearerCredential(_SECRET_MARKER),
@@ -453,7 +447,6 @@ def test_clone_credential_is_internal_and_independent() -> None:
             ProviderProfileParams(
                 id="gem-adc",
                 kind=ProviderKind.GEMINI,
-                credential_ref="gem-adc",
                 base_url="http://127.0.0.1:9",
             ),
             lambda: GcpAdcCredential(
@@ -464,7 +457,6 @@ def test_clone_credential_is_internal_and_independent() -> None:
             ProviderProfileParams(
                 id="anth-key",
                 kind=ProviderKind.ANTHROPIC,
-                credential_ref="anth-key",
                 base_url="http://127.0.0.1:9",
             ),
             lambda: ApiKeyCredential(_SECRET_MARKER),
@@ -473,7 +465,6 @@ def test_clone_credential_is_internal_and_independent() -> None:
             ProviderProfileParams(
                 id="anth-oauth",
                 kind=ProviderKind.ANTHROPIC,
-                credential_ref="anth-oauth",
                 base_url="http://127.0.0.1:9",
             ),
             lambda: OauthBearerCredential(_SECRET_MARKER),
@@ -502,7 +493,6 @@ def test_incompatible_credential_kind_checked_before_closed() -> None:
         ProviderProfileParams(
             id="oa",
             kind=ProviderKind.OPENAI,
-            credential_ref="oa-key",
             base_url="http://127.0.0.1:9",
         )
     )
@@ -598,7 +588,6 @@ async def test_provider_owns_secret_and_wipes_on_aclose(
                 ProviderProfileParams(
                     id=case_id,
                     kind=kind,
-                    credential_ref="cred-ref",
                     base_url=base_url,
                     deployment="dep-1",
                     api_version="2024-10-21",
@@ -610,7 +599,6 @@ async def test_provider_owns_secret_and_wipes_on_aclose(
                 ProviderProfileParams(
                     id=case_id,
                     kind=kind,
-                    credential_ref=None,
                     base_url=base_url,
                 )
             )
@@ -620,7 +608,6 @@ async def test_provider_owns_secret_and_wipes_on_aclose(
                 ProviderProfileParams(
                     id=case_id,
                     kind=kind,
-                    credential_ref="cred-ref",
                     base_url=base_url,
                 )
             )
@@ -752,7 +739,6 @@ async def test_aclose_runs_egress_close_even_if_credential_close_raises(
         ProviderProfileParams(
             id="oa-err",
             kind=ProviderKind.OPENAI,
-            credential_ref="oa-ref",
             base_url="http://127.0.0.1:9",
         )
     )
@@ -794,7 +780,6 @@ async def test_recording_provider_aclose_closes_inner_provider() -> None:
             ProviderProfileParams(
                 id="rec-oa",
                 kind=ProviderKind.OPENAI,
-                credential_ref="rec-ref",
                 base_url=base_url,
             )
         )
@@ -837,7 +822,6 @@ async def test_replay_provider_aclose_fails_closed_and_cancel_wins() -> None:
             ProviderProfileParams(
                 id="rec-replay",
                 kind=ProviderKind.OPENAI,
-                credential_ref="rec-ref",
                 base_url=base_url,
             )
         )

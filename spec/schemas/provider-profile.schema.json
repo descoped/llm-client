@@ -14,10 +14,6 @@
     "kind": {
       "$ref": "#/$defs/ProviderKind"
     },
-    "credential_ref": {
-      "type": "string",
-      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"
-    },
     "base_url": {
       "type": "string",
       "format": "uri",

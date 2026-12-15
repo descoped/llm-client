@@ -20,7 +20,7 @@ by one normative specification ([spec/v0.1.md](spec/v0.1.md)) and one shared exe
   libraries. Host applications own configuration loading and secret retrieval and pass plain typed parameters or plain
   maps directly into `llm-client`.
 - **Three-way separation.** `ProviderKind` (wire protocol adapter), `ProviderProfile` (validated, secret-free config),
-  and `ProviderCredential` (secret-bearing auth material held separately and referenced only by `CredentialRef`).
+  and `ProviderCredential` (secret-bearing auth material held separately and passed when a provider is built).
   `ProviderAuthMode` exposes a secret-free projection for health and status output.
 - **Closed vocabularies, fail closed.** Every core sum type is matched exhaustively with no wildcard/default branch.
   Unknown parameter keys, incompatible credentials, duplicate tool names, unadvertised capabilities (before any network

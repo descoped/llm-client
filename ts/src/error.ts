@@ -139,8 +139,6 @@ export class LlmClientError extends Error {
 export type ProfileError =
   | { readonly kind: "unknown_field"; readonly field: string }
   | { readonly kind: "invalid_id"; readonly detail: string }
-  | { readonly kind: "invalid_credential_ref"; readonly detail: string }
-  | { readonly kind: "missing_credential_ref"; readonly profile_id: string }
   | { readonly kind: "missing_base_url"; readonly profile_id: string }
   | { readonly kind: "invalid_base_url"; readonly detail: string }
   | { readonly kind: "insecure_base_url"; readonly url: string }
@@ -153,10 +151,6 @@ export function formatProfileError(err: ProfileError): string {
       return `unknown profile field '${err.field}'`;
     case "invalid_id":
       return `invalid profile id: ${err.detail}`;
-    case "invalid_credential_ref":
-      return `invalid credential_ref: ${err.detail}`;
-    case "missing_credential_ref":
-      return `profile '${err.profile_id}' requires credential_ref`;
     case "missing_base_url":
       return `profile '${err.profile_id}' requires base_url`;
     case "invalid_base_url":

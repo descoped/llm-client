@@ -8,8 +8,7 @@
       "mode": "unary",
       "profile": {
         "id": "anthropic-tck",
-        "kind": "anthropic",
-        "credential_ref": "anth-key"
+        "kind": "anthropic"
       },
       "credential": { "kind": "api_key", "key": "sk-ant-tck" },
       "request": {
@@ -77,8 +76,7 @@
       "mode": "unary",
       "profile": {
         "id": "anthropic-oauth",
-        "kind": "anthropic",
-        "credential_ref": "anth-oauth"
+        "kind": "anthropic"
       },
       "credential": { "kind": "oauth_bearer", "token": "oauth-tck-token" },
       "request": {
@@ -133,8 +131,7 @@
       "mode": "stream",
       "profile": {
         "id": "anthropic-tck",
-        "kind": "anthropic",
-        "credential_ref": "anth-key"
+        "kind": "anthropic"
       },
       "credential": { "kind": "api_key", "key": "sk-ant-tck" },
       "request": {
@@ -200,8 +197,7 @@
       "mode": "stream",
       "profile": {
         "id": "anthropic-tck",
-        "kind": "anthropic",
-        "credential_ref": "anth-key"
+        "kind": "anthropic"
       },
       "credential": { "kind": "api_key", "key": "sk-ant-tck" },
       "request": {

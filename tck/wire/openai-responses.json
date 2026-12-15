@@ -8,8 +8,7 @@
       "mode": "unary",
       "profile": {
         "id": "openai-tck",
-        "kind": "openai",
-        "credential_ref": "openai-key"
+        "kind": "openai"
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "request": {
@@ -91,8 +90,7 @@
       "mode": "stream",
       "profile": {
         "id": "openai-tck",
-        "kind": "openai",
-        "credential_ref": "openai-key"
+        "kind": "openai"
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "request": {
@@ -165,8 +163,7 @@
       "mode": "unary",
       "profile": {
         "id": "openai-tck",
-        "kind": "openai",
-        "credential_ref": "openai-key"
+        "kind": "openai"
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "client_options": { "retry_backoff_base_ms": 0 },
@@ -217,8 +214,7 @@
       "mode": "unary",
       "profile": {
         "id": "openai-tck",
-        "kind": "openai",
-        "credential_ref": "openai-key"
+        "kind": "openai"
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "request": {
@@ -256,8 +252,7 @@
       "mode": "unary",
       "profile": {
         "id": "openai-tck",
-        "kind": "openai",
-        "credential_ref": "openai-key"
+        "kind": "openai"
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "request": {
@@ -289,8 +284,7 @@
       "mode": "stream",
       "profile": {
         "id": "openai-tck",
-        "kind": "openai",
-        "credential_ref": "openai-key"
+        "kind": "openai"
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "client_options": {
@@ -329,8 +323,7 @@
       "mode": "stream",
       "profile": {
         "id": "openai-tck",
-        "kind": "openai",
-        "credential_ref": "openai-key"
+        "kind": "openai"
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "client_options": {
@@ -376,8 +369,7 @@
       "mode": "unary",
       "profile": {
         "id": "openai-tck",
-        "kind": "openai",
-        "credential_ref": "openai-key"
+        "kind": "openai"
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "client_options": {
@@ -414,8 +406,7 @@
       "mode": "stream",
       "profile": {
         "id": "openai-tck",
-        "kind": "openai",
-        "credential_ref": "openai-key"
+        "kind": "openai"
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "client_options": {
@@ -454,8 +445,7 @@
       "mode": "unary",
       "profile": {
         "id": "openai-tck",
-        "kind": "openai",
-        "credential_ref": "openai-key"
+        "kind": "openai"
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "client_options": {
@@ -491,8 +481,7 @@
       "mode": "unary",
       "profile": {
         "id": "openai-tck",
-        "kind": "openai",
-        "credential_ref": "openai-key"
+        "kind": "openai"
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "client_options": {
@@ -548,8 +537,7 @@
       "mode": "unary",
       "profile": {
         "id": "openai-tck",
-        "kind": "openai",
-        "credential_ref": "openai-key"
+        "kind": "openai"
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "client_options": {
@@ -585,8 +573,7 @@
       "mode": "unary",
       "profile": {
         "id": "openai-tck",
-        "kind": "openai",
-        "credential_ref": "openai-key"
+        "kind": "openai"
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "request": {
@@ -653,8 +640,7 @@
       "mode": "stream",
       "profile": {
         "id": "openai-tck",
-        "kind": "openai",
-        "credential_ref": "openai-key"
+        "kind": "openai"
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "request": {
@@ -708,8 +694,7 @@
       "mode": "unary",
       "profile": {
         "id": "openai-tck",
-        "kind": "openai",
-        "credential_ref": "openai-key"
+        "kind": "openai"
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "request": {
@@ -775,8 +760,7 @@
       "mode": "unary",
       "profile": {
         "id": "openai-tck",
-        "kind": "openai",
-        "credential_ref": "openai-key"
+        "kind": "openai"
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "request": {

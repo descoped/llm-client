@@ -9,7 +9,6 @@
       "profile": {
         "id": "openrouter-tck",
         "kind": "openrouter",
-        "credential_ref": "or-key",
         "base_url_suffix": "/api/v1"
       },
       "credential": { "kind": "api_key", "key": "sk-or-tck" },
@@ -97,7 +96,6 @@
       "profile": {
         "id": "openrouter-tck",
         "kind": "openrouter",
-        "credential_ref": "or-key",
         "base_url_suffix": "/api/v1"
       },
       "credential": { "kind": "api_key", "key": "sk-or-tck" },
@@ -131,7 +129,6 @@
       "profile": {
         "id": "openrouter-tck",
         "kind": "openrouter",
-        "credential_ref": "or-key",
         "base_url_suffix": "/api/v1"
       },
       "credential": { "kind": "api_key", "key": "sk-or-tck" },

@@ -211,7 +211,6 @@ final class TckConformanceTest {
                     ProviderProfile profile =
                             ProviderProfile.of(
                                     ProviderProfileParams.builder("tck-cred-check", kind)
-                                            .credentialRef("cred-1")
                                             .baseUrl(
                                                     kind == ProviderKind.OPENAI_COMPATIBLE
                                                             ? "https://example.com"
@@ -792,7 +791,6 @@ final class TckConformanceTest {
         ProviderProfile profile =
                 ProviderProfile.of(
                         ProviderProfileParams.builder(profV.getString("id").orElseThrow(), kind)
-                                .credentialRef(profV.getString("credential_ref").orElse(null))
                                 .baseUrl(baseUrl)
                                 .apiVersion(profV.getString("api_version").orElse(null))
                                 .deployment(profV.getString("deployment").orElse(null))

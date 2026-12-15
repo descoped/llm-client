@@ -51,7 +51,7 @@ impl OpenAiChatProvider {
         } else {
             ChatDialect::GenericCompat
         };
-        if profile.credential_ref().is_some() && credential.is_none() {
+        if credential.is_none() && !profile.allows_authless() {
             return Err(LlmProviderError::configuration(
                 "profile requires a credential",
             ));

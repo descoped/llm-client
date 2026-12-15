@@ -233,7 +233,6 @@ def _run_credential_vectors(root: pathlib.Path, passed: list[str], failed: list[
                 ProviderProfileParams(
                     id="tck-cred-check",
                     kind=kind,
-                    credential_ref="cred-1",
                     base_url=(
                         "https://example.com" if kind is ProviderKind.OPENAI_COMPATIBLE else None
                     ),
@@ -581,7 +580,6 @@ async def _execute_wire_scenario(
         ProviderProfileParams(
             id=prof_v["id"],
             kind=ProviderKind(prof_v["kind"]),
-            credential_ref=prof_v.get("credential_ref"),
             base_url=base_url,
             api_version=prof_v.get("api_version"),
             deployment=prof_v.get("deployment"),
@@ -1104,9 +1102,7 @@ def test_review_regressions_fail_closed() -> None:
     assert sse_err.value.to_provider_error().kind == "parse"
 
     # 4. Conflicting canonical_model aliases on the same profile fail closed as ambiguous_provider.
-    profile = ProviderProfile.create(
-        ProviderProfileParams(id="dup", kind=ProviderKind.OPENAI, credential_ref="ref")
-    )
+    profile = ProviderProfile.create(ProviderProfileParams(id="dup", kind=ProviderKind.OPENAI))
     catalog = [
         ModelSpec.from_dict(
             {
@@ -1137,9 +1133,7 @@ def test_review_regressions_fail_closed() -> None:
 
     # refuse_ambiguous_routes allows unserved models and fails on ambiguous models.
     refuse_ambiguous_routes(catalog, [])
-    profile2 = ProviderProfile.create(
-        ProviderProfileParams(id="dup-2", kind=ProviderKind.OPENAI, credential_ref="ref2")
-    )
+    profile2 = ProviderProfile.create(ProviderProfileParams(id="dup-2", kind=ProviderKind.OPENAI))
     with pytest.raises(ModelRouteError) as refuse_err:
         refuse_ambiguous_routes(catalog, [profile, profile2])
     assert refuse_err.value.kind == "ambiguous_provider"
@@ -1203,7 +1197,7 @@ def test_review_regressions_fail_closed() -> None:
 
     # 7. Gemini Vertex endpoint URL encoding (regional + global) and dot-segment escaping.
     gem_profile = ProviderProfile.create(
-        ProviderProfileParams(id="vertex-main", kind=ProviderKind.GEMINI, credential_ref="gcp-cred")
+        ProviderProfileParams(id="vertex-main", kind=ProviderKind.GEMINI)
     )
     gem = GeminiProvider(gem_profile, GcpAdcCredential("proj-1", "europe-west4", "ya29.tok"))
     assert (
@@ -1275,7 +1269,6 @@ def test_review_regressions_fail_closed() -> None:
     list_params = ProviderProfileParams(
         id="ergo-prof",
         kind=ProviderKind.OPENAI,
-        credential_ref="openai-key",
         serves=["gpt-6.2-sol", "gpt-6-luna"],
     )
     assert isinstance(list_params.serves, tuple)
@@ -1470,7 +1463,6 @@ async def test_python_311_structured_concurrency_cancellation() -> None:
                 ProviderProfileParams(
                     id="openai-tck",
                     kind=ProviderKind.OPENAI,
-                    credential_ref="openai-key",
                     base_url=base_url,
                 )
             )

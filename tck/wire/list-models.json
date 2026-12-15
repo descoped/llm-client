@@ -9,7 +9,6 @@
       "profile": {
         "id": "openai-models",
         "kind": "openai",
-        "credential_ref": "openai-key",
         "capabilities_override": [
           "basic_completion",
           "streaming",
@@ -131,7 +130,6 @@
       "profile": {
         "id": "azure-models",
         "kind": "openai_compatible",
-        "credential_ref": "azure-key",
         "deployment": "gpt-6-luna",
         "api_version": "2024-10-21"
       },
@@ -187,8 +185,7 @@
       "mode": "list_models",
       "profile": {
         "id": "openrouter-models",
-        "kind": "openrouter",
-        "credential_ref": "or-key"
+        "kind": "openrouter"
       },
       "credential": {
         "kind": "api_key",
@@ -253,8 +250,7 @@
       "mode": "list_models",
       "profile": {
         "id": "gemini-models",
-        "kind": "gemini",
-        "credential_ref": "gemini-key"
+        "kind": "gemini"
       },
       "credential": {
         "kind": "api_key",
@@ -348,8 +344,7 @@
       "mode": "list_models",
       "profile": {
         "id": "anthropic-models",
-        "kind": "anthropic",
-        "credential_ref": "ant-oauth"
+        "kind": "anthropic"
       },
       "credential": {
         "kind": "oauth_bearer",
@@ -448,8 +443,7 @@
       "mode": "list_models",
       "profile": {
         "id": "gemini-vertex",
-        "kind": "gemini",
-        "credential_ref": "vertex-adc"
+        "kind": "gemini"
       },
       "credential": {
         "kind": "gcp_adc",
@@ -471,8 +465,7 @@
       "mode": "list_models",
       "profile": {
         "id": "openai-cancelled",
-        "kind": "openai",
-        "credential_ref": "openai-key"
+        "kind": "openai"
       },
       "credential": {
         "kind": "api_key",
@@ -495,8 +488,7 @@
       "mode": "list_models",
       "profile": {
         "id": "anthropic-bad-cursor",
-        "kind": "anthropic",
-        "credential_ref": "ant-key"
+        "kind": "anthropic"
       },
       "credential": {
         "kind": "api_key",
@@ -545,8 +537,7 @@
       "mode": "list_models",
       "profile": {
         "id": "gemini-cycle",
-        "kind": "gemini",
-        "credential_ref": "gem-key"
+        "kind": "gemini"
       },
       "credential": {
         "kind": "api_key",
@@ -620,8 +611,7 @@
       "mode": "list_models",
       "profile": {
         "id": "anthropic-cap",
-        "kind": "anthropic",
-        "credential_ref": "ant-key"
+        "kind": "anthropic"
       },
       "credential": {
         "kind": "api_key",
@@ -1241,8 +1231,7 @@
       "mode": "list_models",
       "profile": {
         "id": "openai-429",
-        "kind": "openai",
-        "credential_ref": "openai-key"
+        "kind": "openai"
       },
       "credential": {
         "kind": "api_key",
@@ -1314,8 +1303,7 @@
       "mode": "list_models",
       "profile": {
         "id": "openai-302",
-        "kind": "openai",
-        "credential_ref": "openai-key"
+        "kind": "openai"
       },
       "credential": {
         "kind": "api_key",

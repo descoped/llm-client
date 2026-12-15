@@ -1,5 +1,5 @@
 import { inspect } from "node:util";
-import { LlmClientError, ProfileValidationError } from "./error.js";
+import { LlmClientError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
 
 /** Secret-free projection of outbound credential kind, safe for health/status output and logs. */
@@ -14,15 +14,10 @@ export const ALL_PROVIDER_AUTH_MODES: readonly ProviderAuthMode[] = [
 
 export type ProviderCredentialKind = "api_key" | "oauth_bearer" | "gcp_adc";
 
-const IDENTIFIER_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const GCP_LABEL_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder("utf-8", { fatal: true });
-
-export function isValidIdentifier(value: string): boolean {
-  return IDENTIFIER_RE.test(value);
-}
 
 function isValidGcpLabel(value: string): boolean {
   return GCP_LABEL_RE.test(value);
@@ -42,33 +37,6 @@ function encodeAndValidateHeaderSecret(value: string, label: string): Uint8Array
     }
   }
   return bytes;
-}
-
-/** Validated ASCII identifier matching `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`. */
-export class CredentialRef {
-  readonly value: string;
-
-  private constructor(value: string) {
-    this.value = value;
-  }
-
-  static create(raw: string): CredentialRef {
-    if (!isValidIdentifier(raw)) {
-      throw new ProfileValidationError({
-        kind: "invalid_credential_ref",
-        detail: `identifier '${raw}' must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`,
-      });
-    }
-    return new CredentialRef(raw);
-  }
-
-  toString(): string {
-    return this.value;
-  }
-
-  toJSON(): string {
-    return this.value;
-  }
 }
 
 export type ExposedCredential =

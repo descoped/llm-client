@@ -308,7 +308,6 @@ const SELFTEST_SCENARIOS: readonly SelftestScenario[] = [
       profile: ProviderProfile.create({
         id: "smoke-openai",
         kind: "openai",
-        credential_ref: "smoke-openai-key",
         base_url: baseUrl,
       }),
       credential: ProviderCredential.apiKey("sk-smoke-openai"),
@@ -322,7 +321,6 @@ const SELFTEST_SCENARIOS: readonly SelftestScenario[] = [
       profile: ProviderProfile.create({
         id: "smoke-gemini",
         kind: "gemini",
-        credential_ref: "smoke-gemini-key",
         base_url: baseUrl,
       }),
       credential: ProviderCredential.apiKey("AIza-smoke-gemini"),
@@ -336,7 +334,6 @@ const SELFTEST_SCENARIOS: readonly SelftestScenario[] = [
       profile: ProviderProfile.create({
         id: "smoke-anthropic",
         kind: "anthropic",
-        credential_ref: "smoke-anthropic-key",
         base_url: baseUrl,
       }),
       credential: ProviderCredential.apiKey("sk-ant-smoke"),
@@ -350,7 +347,6 @@ const SELFTEST_SCENARIOS: readonly SelftestScenario[] = [
       profile: ProviderProfile.create({
         id: "smoke-openrouter",
         kind: "openrouter",
-        credential_ref: "smoke-openrouter-key",
         base_url: baseUrl,
       }),
       credential: ProviderCredential.apiKey("sk-or-smoke"),
@@ -364,7 +360,6 @@ const SELFTEST_SCENARIOS: readonly SelftestScenario[] = [
       profile: ProviderProfile.create({
         id: "smoke-azure",
         kind: "openai_compatible",
-        credential_ref: "smoke-azure-key",
         base_url: baseUrl,
         deployment: "gpt-6-luna",
         api_version: "2025-04-01-preview",
@@ -411,7 +406,6 @@ function discoverLiveTargets(): LiveTargetConfig[] {
         profile: ProviderProfile.create({
           id: "live-openai",
           kind: "openai",
-          credential_ref: "live-openai-key",
           ...(baseUrl !== undefined ? { base_url: baseUrl } : {}),
         }),
         credential: ProviderCredential.apiKey(openaiKey),
@@ -431,7 +425,6 @@ function discoverLiveTargets(): LiveTargetConfig[] {
         profile: ProviderProfile.create({
           id: "live-gemini",
           kind: "gemini",
-          credential_ref: "live-gemini-key",
           ...(baseUrl !== undefined ? { base_url: baseUrl } : {}),
         }),
         credential: ProviderCredential.apiKey(geminiKey),
@@ -451,7 +444,6 @@ function discoverLiveTargets(): LiveTargetConfig[] {
         profile: ProviderProfile.create({
           id: "live-anthropic",
           kind: "anthropic",
-          credential_ref: "live-anthropic-key",
           ...(baseUrl !== undefined ? { base_url: baseUrl } : {}),
         }),
         credential: ProviderCredential.apiKey(anthropicKey),
@@ -471,7 +463,6 @@ function discoverLiveTargets(): LiveTargetConfig[] {
         profile: ProviderProfile.create({
           id: "live-openrouter",
           kind: "openrouter",
-          credential_ref: "live-openrouter-key",
           ...(baseUrl !== undefined ? { base_url: baseUrl } : {}),
         }),
         credential: ProviderCredential.apiKey(openrouterKey),
@@ -493,7 +484,6 @@ function discoverLiveTargets(): LiveTargetConfig[] {
         profile: ProviderProfile.create({
           id: "live-azure",
           kind: "openai_compatible",
-          credential_ref: "live-azure-key",
           base_url: azureEndpoint,
           deployment: azureDeployment,
           api_version: apiVersion,
@@ -516,7 +506,6 @@ function discoverLiveTargets(): LiveTargetConfig[] {
           id: "live-compat",
           kind: "openai_compatible",
           base_url: compatBaseUrl,
-          ...(compatKey !== undefined ? { credential_ref: "live-compat-key" } : {}),
         }),
         credential: compatKey !== undefined ? ProviderCredential.apiKey(compatKey) : undefined,
       }),

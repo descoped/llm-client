@@ -337,7 +337,6 @@ final class SecretStorageTest {
             ProviderProfile profile =
                     ProviderProfile.of(
                             ProviderProfileParams.builder("openai-probe", ProviderKind.OPENAI)
-                                    .credentialRef("openai-key")
                                     .build());
             try (ProviderCredential.ApiKey cred = ProviderCredential.apiKey("sk-absent-heap-ok");
                     LlmProvider provider = LlmProviders.create(profile, cred)) {
@@ -407,7 +406,6 @@ final class SecretStorageTest {
             ProviderProfile profile =
                     ProviderProfile.of(
                             ProviderProfileParams.builder("openai-safe-probe", ProviderKind.OPENAI)
-                                    .credentialRef("openai-key")
                                     .build());
             ProviderCredential.ApiKey cred = ProviderCredential.apiKey("sk-present-safe-ok");
             try (LlmProvider provider = LlmProviders.create(profile, cred)) {

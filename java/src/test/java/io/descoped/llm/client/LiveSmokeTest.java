@@ -81,7 +81,6 @@ final class LiveSmokeTest {
             String scenarioId,
             ProviderKind kind,
             String model,
-            String credentialRef,
             String apiKey,
             String apiVersion,
             String deployment) {}
@@ -268,7 +267,6 @@ final class LiveSmokeTest {
                                 "smoke/openai",
                                 ProviderKind.OPENAI,
                                 "gpt-6-luna",
-                                "smoke-openai",
                                 "sk-smoke-openai",
                                 null,
                                 null),
@@ -276,7 +274,6 @@ final class LiveSmokeTest {
                                 "smoke/gemini",
                                 ProviderKind.GEMINI,
                                 "gemini-3.5-flash-lite",
-                                "smoke-gemini",
                                 "AIza-smoke-gemini",
                                 null,
                                 null),
@@ -284,7 +281,6 @@ final class LiveSmokeTest {
                                 "smoke/anthropic",
                                 ProviderKind.ANTHROPIC,
                                 "claude-sonnet-4-6",
-                                "smoke-anthropic",
                                 "sk-ant-smoke",
                                 null,
                                 null),
@@ -292,7 +288,6 @@ final class LiveSmokeTest {
                                 "smoke/openrouter",
                                 ProviderKind.OPENROUTER,
                                 "openai/gpt-6-luna",
-                                "smoke-openrouter",
                                 "sk-or-smoke",
                                 null,
                                 null),
@@ -300,7 +295,6 @@ final class LiveSmokeTest {
                                 "smoke/azure",
                                 ProviderKind.OPENAI_COMPATIBLE,
                                 "gpt-6-luna",
-                                "smoke-azure",
                                 "az-smoke-key",
                                 "2025-04-01-preview",
                                 "gpt-6-luna"),
@@ -308,7 +302,6 @@ final class LiveSmokeTest {
                                 "smoke/compat",
                                 ProviderKind.OPENAI_COMPATIBLE,
                                 "llama3.3",
-                                null,
                                 null,
                                 null,
                                 null));
@@ -347,7 +340,6 @@ final class LiveSmokeTest {
                 ProviderProfile profile =
                         ProviderProfile.of(
                                 ProviderProfileParams.builder(profileId, scenario.kind())
-                                        .credentialRef(scenario.credentialRef())
                                         .baseUrl(baseUrl)
                                         .apiVersion(scenario.apiVersion())
                                         .deployment(scenario.deployment())
@@ -452,7 +444,6 @@ final class LiveSmokeTest {
             ProviderProfile profile =
                     ProviderProfile.of(
                             ProviderProfileParams.builder("smoke-openai", ProviderKind.OPENAI)
-                                    .credentialRef("smoke-openai")
                                     .baseUrl(baseUrl)
                                     .build());
             targets.add(
@@ -474,7 +465,6 @@ final class LiveSmokeTest {
             ProviderProfile profile =
                     ProviderProfile.of(
                             ProviderProfileParams.builder("smoke-gemini", ProviderKind.GEMINI)
-                                    .credentialRef("smoke-gemini")
                                     .baseUrl(baseUrl)
                                     .build());
             String selectedKeyVar = geminiKeyVar;
@@ -493,7 +483,6 @@ final class LiveSmokeTest {
             ProviderProfile profile =
                     ProviderProfile.of(
                             ProviderProfileParams.builder("smoke-anthropic", ProviderKind.ANTHROPIC)
-                                    .credentialRef("smoke-anthropic")
                                     .baseUrl(baseUrl)
                                     .build());
             targets.add(
@@ -512,7 +501,6 @@ final class LiveSmokeTest {
                     ProviderProfile.of(
                             ProviderProfileParams.builder(
                                             "smoke-openrouter", ProviderKind.OPENROUTER)
-                                    .credentialRef("smoke-openrouter")
                                     .baseUrl(baseUrl)
                                     .build());
             targets.add(
@@ -535,7 +523,6 @@ final class LiveSmokeTest {
                     ProviderProfile.of(
                             ProviderProfileParams.builder(
                                             "smoke-azure", ProviderKind.OPENAI_COMPATIBLE)
-                                    .credentialRef("smoke-azure")
                                     .baseUrl(azureEndpoint)
                                     .apiVersion(apiVersion)
                                     .deployment(azureDeployment)
@@ -557,7 +544,6 @@ final class LiveSmokeTest {
                     ProviderProfile.of(
                             ProviderProfileParams.builder(
                                             "smoke-compat", ProviderKind.OPENAI_COMPATIBLE)
-                                    .credentialRef(hasCompatKey ? "smoke-compat" : null)
                                     .baseUrl(compatBaseUrl)
                                     .build());
             targets.add(

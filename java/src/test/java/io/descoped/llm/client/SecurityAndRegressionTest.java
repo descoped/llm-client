@@ -91,7 +91,6 @@ final class SecurityAndRegressionTest {
         ProviderProfile openaiProfile =
                 ProviderProfile.of(
                         ProviderProfileParams.builder("openai-main", ProviderKind.OPENAI)
-                                .credentialRef("ref-1")
                                 .build());
         LlmProviderException incompat =
                 assertThrows(
@@ -173,7 +172,6 @@ final class SecurityAndRegressionTest {
         ProviderProfile openaiProfile =
                 ProviderProfile.of(
                         ProviderProfileParams.builder("openai-closed", ProviderKind.OPENAI)
-                                .credentialRef("openai-key")
                                 .build());
         ProviderCredential.ApiKey closedCred = ProviderCredential.apiKey("sk-closed-canary");
         closedCred.close();
@@ -214,7 +212,6 @@ final class SecurityAndRegressionTest {
             ProviderProfile profile =
                     ProviderProfile.of(
                             ProviderProfileParams.builder("anthropic-tck", ProviderKind.ANTHROPIC)
-                                    .credentialRef("anth-key")
                                     .baseUrl(baseUrl)
                                     .build());
             ProviderCredential.ApiKey callerCred = ProviderCredential.apiKey("sk-ant-tck");
@@ -441,7 +438,6 @@ final class SecurityAndRegressionTest {
                                         Map.of(
                                                 "id", "p1",
                                                 "kind", "openai",
-                                                "credential_ref", "k1",
                                                 "extra", "bad")));
         assertInstanceOf(ProfileError.UnknownField.class, unknownProfile.error());
 
@@ -489,7 +485,6 @@ final class SecurityAndRegressionTest {
         ProviderProfile profile =
                 ProviderProfile.of(
                         ProviderProfileParams.builder("dup", ProviderKind.OPENAI)
-                                .credentialRef("ref")
                                 .build());
         List<ModelSpec> catalog =
                 List.of(

@@ -31,7 +31,6 @@ export {
 } from "./cassette.js";
 export {
   ALL_PROVIDER_AUTH_MODES,
-  CredentialRef,
   ProviderCredential,
   type ProviderAuthMode,
   type ProviderCredentialKind,

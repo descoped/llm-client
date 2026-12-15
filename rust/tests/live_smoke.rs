@@ -464,16 +464,10 @@ async fn smoke_harness_loopback_selftest() {
             .unwrap_or_else(|| panic!("{}: missing base_url in {begin}", sc.scenario_id));
 
         let mut params = ProviderProfileParams::new(sc.profile_id, sc.kind).with_base_url(base_url);
-        let credential = match sc.api_key {
-            Some(key) => {
-                params = params.with_credential_ref(format!("{}-key", sc.profile_id));
-                Some(
-                    ProviderCredential::api_key(key)
-                        .unwrap_or_else(|e| panic!("{}: invalid credential: {e}", sc.scenario_id)),
-                )
-            }
-            None => None,
-        };
+        let credential = sc.api_key.map(|key| {
+            ProviderCredential::api_key(key)
+                .unwrap_or_else(|e| panic!("{}: invalid credential: {e}", sc.scenario_id))
+        });
         if let Some((deployment, api_version)) = sc.azure {
             params = params.with_azure(deployment, api_version);
         }
@@ -556,8 +550,7 @@ fn collect_live_targets() -> Vec<LiveTarget> {
 
     if let Some(key) = non_empty_env("OPENAI_API_KEY") {
         let model = non_empty_env("SMOKE_OPENAI_MODEL").unwrap_or_else(|| "gpt-6-luna".into());
-        let mut params = ProviderProfileParams::new("smoke-openai", ProviderKind::Openai)
-            .with_credential_ref("smoke-openai-key");
+        let mut params = ProviderProfileParams::new("smoke-openai", ProviderKind::Openai);
         if let Some(base_url) = non_empty_env("SMOKE_OPENAI_BASE_URL") {
             params = params.with_base_url(base_url);
         }
@@ -567,8 +560,7 @@ fn collect_live_targets() -> Vec<LiveTarget> {
     if let Some(key) = non_empty_env("GEMINI_API_KEY").or_else(|| non_empty_env("GOOGLE_API_KEY")) {
         let model =
             non_empty_env("SMOKE_GEMINI_MODEL").unwrap_or_else(|| "gemini-3.5-flash-lite".into());
-        let mut params = ProviderProfileParams::new("smoke-gemini", ProviderKind::Gemini)
-            .with_credential_ref("smoke-gemini-key");
+        let mut params = ProviderProfileParams::new("smoke-gemini", ProviderKind::Gemini);
         if let Some(base_url) = non_empty_env("SMOKE_GEMINI_BASE_URL") {
             params = params.with_base_url(base_url);
         }
@@ -578,8 +570,7 @@ fn collect_live_targets() -> Vec<LiveTarget> {
     if let Some(key) = non_empty_env("ANTHROPIC_API_KEY") {
         let model =
             non_empty_env("SMOKE_ANTHROPIC_MODEL").unwrap_or_else(|| "claude-sonnet-4-6".into());
-        let mut params = ProviderProfileParams::new("smoke-anthropic", ProviderKind::Anthropic)
-            .with_credential_ref("smoke-anthropic-key");
+        let mut params = ProviderProfileParams::new("smoke-anthropic", ProviderKind::Anthropic);
         if let Some(base_url) = non_empty_env("SMOKE_ANTHROPIC_BASE_URL") {
             params = params.with_base_url(base_url);
         }
@@ -589,8 +580,7 @@ fn collect_live_targets() -> Vec<LiveTarget> {
     if let Some(key) = non_empty_env("OPENROUTER_API_KEY") {
         let model =
             non_empty_env("SMOKE_OPENROUTER_MODEL").unwrap_or_else(|| "openai/gpt-6-luna".into());
-        let mut params = ProviderProfileParams::new("smoke-openrouter", ProviderKind::Openrouter)
-            .with_credential_ref("smoke-openrouter-key");
+        let mut params = ProviderProfileParams::new("smoke-openrouter", ProviderKind::Openrouter);
         if let Some(base_url) = non_empty_env("SMOKE_OPENROUTER_BASE_URL") {
             params = params.with_base_url(base_url);
         }
@@ -611,7 +601,6 @@ fn collect_live_targets() -> Vec<LiveTarget> {
             non_empty_env("SMOKE_AZURE_API_VERSION").unwrap_or_else(|| "2025-04-01-preview".into());
         let model = non_empty_env("SMOKE_AZURE_MODEL").unwrap_or_else(|| deployment.clone());
         let params = ProviderProfileParams::new("smoke-azure", ProviderKind::OpenaiCompatible)
-            .with_credential_ref("smoke-azure-key")
             .with_base_url(endpoint)
             .with_azure(deployment, api_version);
         targets.push(build_provider_target("azure", model, params, Some(key)));
@@ -622,11 +611,8 @@ fn collect_live_targets() -> Vec<LiveTarget> {
         non_empty_env("SMOKE_COMPAT_MODEL"),
     ) {
         let api_key = non_empty_env("SMOKE_COMPAT_API_KEY");
-        let mut params = ProviderProfileParams::new("smoke-compat", ProviderKind::OpenaiCompatible)
+        let params = ProviderProfileParams::new("smoke-compat", ProviderKind::OpenaiCompatible)
             .with_base_url(base_url);
-        if api_key.is_some() {
-            params = params.with_credential_ref("smoke-compat-key");
-        }
         targets.push(build_provider_target("compat", model, params, api_key));
     }
 

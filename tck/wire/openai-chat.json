@@ -69,7 +69,6 @@
       "profile": {
         "id": "azure-eu",
         "kind": "openai_compatible",
-        "credential_ref": "azure-key",
         "api_version": "2025-04-01-preview",
         "deployment": "gpt-prod"
       },
@@ -131,8 +130,7 @@
       "mode": "stream",
       "profile": {
         "id": "compat-stream",
-        "kind": "openai_compatible",
-        "credential_ref": "compat-key"
+        "kind": "openai_compatible"
       },
       "credential": { "kind": "api_key", "key": "sk-compat" },
       "request": {
@@ -187,8 +185,7 @@
       "mode": "stream",
       "profile": {
         "id": "compat-stream",
-        "kind": "openai_compatible",
-        "credential_ref": "compat-key"
+        "kind": "openai_compatible"
       },
       "credential": { "kind": "api_key", "key": "sk-compat" },
       "request": {
@@ -243,8 +240,7 @@
       "mode": "stream",
       "profile": {
         "id": "compat-stream",
-        "kind": "openai_compatible",
-        "credential_ref": "compat-key"
+        "kind": "openai_compatible"
       },
       "credential": { "kind": "api_key", "key": "sk-compat" },
       "request": {
