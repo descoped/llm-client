@@ -107,7 +107,9 @@ export function Search({ basePath, groups }: { basePath: string; groups: string[
   const [shortcut, setShortcut] = useState('Ctrl K')
 
   useEffect(() => {
-    if (/Mac|iPhone|iPad/.test(navigator.platform)) setShortcut('⌘K')
+    const platform =
+      (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform ?? navigator.platform
+    if (/Mac|iPhone|iPad|macOS|iOS/i.test(platform)) setShortcut('⌘K')
   }, [])
 
   const load = useCallback((): void => {
@@ -132,7 +134,10 @@ export function Search({ basePath, groups }: { basePath: string; groups: string[
     )
     pagefind.current.then(
       () => setStatus('ready'),
-      () => setStatus('failed'),
+      () => {
+        pagefind.current = null
+        setStatus('failed')
+      },
     )
   }, [basePath])
 
@@ -188,16 +193,24 @@ export function Search({ basePath, groups }: { basePath: string; groups: string[
       setCounts(null)
       return
     }
-    void pagefind.current.then(async (module) => {
-      const search = await module.debouncedSearch(term, group ? { filters: { group } } : {}, 120)
-      if (!search || number !== asked.current) return
-      const found = await Promise.all(search.results.slice(0, PAGES).map((result) => result.data()))
-      if (number !== asked.current) return
-      setOptions(found.flatMap(optionsOf))
-      setPages(search.results.length)
-      setCounts({ all: search.unfilteredResultCount, groups: search.totalFilters?.group ?? {} })
-      setActive(0)
-    })
+    void pagefind.current
+      .then(async (module) => {
+        const search = await module.debouncedSearch(term, group ? { filters: { group } } : {}, 120)
+        if (!search || number !== asked.current) return
+        const found = await Promise.all(search.results.slice(0, PAGES).map((result) => result.data()))
+        if (number !== asked.current) return
+        setOptions(found.flatMap(optionsOf))
+        setPages(search.results.length)
+        setCounts({ all: search.unfilteredResultCount, groups: search.totalFilters?.group ?? {} })
+        setActive(0)
+      })
+      .catch(() => {
+        if (number !== asked.current) return
+        setOptions([])
+        setPages(0)
+        setCounts(null)
+        setStatus('failed')
+      })
   }, [query, group, status])
 
   // The active result stays in view as the arrow keys move it
