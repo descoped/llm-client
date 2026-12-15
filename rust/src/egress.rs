@@ -213,14 +213,24 @@ impl HttpEgress {
             });
         }
         let mut resp = resp;
+        let success = resp.status().is_success();
         let body = cancel_or(cancel, async {
             let read = async {
                 let mut buf: Vec<u8> = Vec::new();
                 while let Some(chunk) = resp.chunk().await? {
-                    if buf.len() + chunk.len() > MAX_RESPONSE_BODY_BYTES {
-                        return Ok(None);
+                    if success {
+                        if buf.len() + chunk.len() > MAX_RESPONSE_BODY_BYTES {
+                            return Ok(None);
+                        }
+                        buf.extend_from_slice(&chunk);
+                    } else {
+                        // An upstream error body is only read up to 1 MiB, then truncated.
+                        let take = chunk.len().min(MAX_ERROR_BODY_BYTES - buf.len());
+                        buf.extend_from_slice(&chunk[..take]);
+                        if buf.len() >= MAX_ERROR_BODY_BYTES {
+                            break;
+                        }
                     }
-                    buf.extend_from_slice(&chunk);
                 }
                 Ok::<_, reqwest::Error>(Some(buf))
             };

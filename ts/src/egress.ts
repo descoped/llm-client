@@ -610,15 +610,16 @@ export class HttpEgress {
       throw LlmClientError.upstreamTimeout("request_deadline");
     }
 
+    const success = response.status >= 200 && response.status < 300;
     const body = await this.#readBodyBounded(
       response,
       controller,
       signal,
       remaining,
       "request_deadline",
-      MAX_RESPONSE_BODY_BYTES + 1,
+      success ? MAX_RESPONSE_BODY_BYTES + 1 : MAX_ERROR_BODY_BYTES,
     );
-    if (body.length > MAX_RESPONSE_BODY_BYTES) {
+    if (success && body.length > MAX_RESPONSE_BODY_BYTES) {
       throw LlmClientError.parse(`response body exceeds ${MAX_RESPONSE_BODY_BYTES} bytes`);
     }
 

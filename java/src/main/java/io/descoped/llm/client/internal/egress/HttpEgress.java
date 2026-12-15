@@ -136,6 +136,7 @@ public final class HttpEgress implements AutoCloseable {
                         requestFactory);
 
         int status = resp.statusCode();
+        boolean success = status >= 200 && status < 300;
         HttpHeaders headers = resp.headers();
         RawByteStream rawStream = resp.body();
         try {
@@ -151,8 +152,8 @@ public final class HttpEgress implements AutoCloseable {
                             cancel,
                             deadlineNanos,
                             UpstreamTimeoutPhase.REQUEST_DEADLINE,
-                            MAX_RESPONSE_BODY_BYTES + 1);
-            if (body.length > MAX_RESPONSE_BODY_BYTES) {
+                            success ? MAX_RESPONSE_BODY_BYTES + 1 : MAX_ERROR_BODY_BYTES);
+            if (success && body.length > MAX_RESPONSE_BODY_BYTES) {
                 throw new LlmProviderError.Parse(
                                 "response body exceeds " + MAX_RESPONSE_BODY_BYTES + " bytes")
                         .toException();

@@ -291,6 +291,12 @@ class HttpEgress:
             async with asyncio.timeout(remaining):
                 buf = bytearray()
                 async for chunk in resp.aiter_bytes():
+                    if not resp.is_success:
+                        # An upstream error body is only read up to 1 MiB, then truncated.
+                        buf.extend(chunk[: MAX_ERROR_BODY_BYTES - len(buf)])
+                        if len(buf) >= MAX_ERROR_BODY_BYTES:
+                            break
+                        continue
                     if len(buf) + len(chunk) > MAX_RESPONSE_BODY_BYTES:
                         raise LlmProviderError.parse(
                             f"response body exceeds {MAX_RESPONSE_BODY_BYTES} bytes"
