@@ -65,25 +65,26 @@ tck-go:
     go -C go test -race -count=1 ./...
     python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --reports tck-report-go.json
 
-# Run opt-in live vendor smoke tests across all 5 languages (only configured env-var vendors run; never used in PR CI).
+# Run opt-in live vendor smoke tests across all 5 languages (only configured env-var vendors run, and at least one must be
+# configured: a run with no keys fails instead of passing without a single live call; never used in PR CI).
 smoke: smoke-rust smoke-ts smoke-python smoke-java smoke-go
 
 # Run opt-in live vendor smoke tests for Rust.
 smoke-rust:
-    LLM_CLIENT_LIVE_SMOKE=1 cargo test --manifest-path rust/Cargo.toml --test live_smoke -- --ignored --nocapture
+    LLM_CLIENT_LIVE_SMOKE=1 SMOKE_REQUIRE_ANY=1 cargo test --manifest-path rust/Cargo.toml --test live_smoke -- --ignored --nocapture
 
 # Run opt-in live vendor smoke tests for TypeScript.
 smoke-ts:
-    LLM_CLIENT_LIVE_SMOKE=1 pnpm --dir ts exec vitest run tests/live-smoke.test.ts -t "live vendor smoke"
+    LLM_CLIENT_LIVE_SMOKE=1 SMOKE_REQUIRE_ANY=1 pnpm --dir ts exec vitest run tests/live-smoke.test.ts -t "live vendor smoke"
 
 # Run opt-in live vendor smoke tests for Python.
 smoke-python:
-    LLM_CLIENT_LIVE_SMOKE=1 uv --directory python run pytest -s tests/test_live_smoke.py -k test_live_vendor_smoke
+    LLM_CLIENT_LIVE_SMOKE=1 SMOKE_REQUIRE_ANY=1 uv --directory python run pytest -s tests/test_live_smoke.py -k test_live_vendor_smoke
 
 # Run opt-in live vendor smoke tests for Java 25.
 smoke-java:
-    LLM_CLIENT_LIVE_SMOKE=1 ./java/mvnw -B -f java/pom.xml -Dtest=LiveSmokeTest#liveVendorSmoke test
+    LLM_CLIENT_LIVE_SMOKE=1 SMOKE_REQUIRE_ANY=1 ./java/mvnw -B -f java/pom.xml -Dtest=LiveSmokeTest#liveVendorSmoke test
 
 # Run opt-in live vendor smoke tests for Go.
 smoke-go:
-    LLM_CLIENT_LIVE_SMOKE=1 go -C go test -v -race -count=1 -run TestLiveVendorSmoke ./...
+    LLM_CLIENT_LIVE_SMOKE=1 SMOKE_REQUIRE_ANY=1 go -C go test -v -race -count=1 -run TestLiveVendorSmoke ./...

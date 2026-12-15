@@ -305,4 +305,4 @@ LLM_CLIENT_LIVE_SMOKE=1 OPENAI_API_KEY=... \
 | `azure` | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT` | `SMOKE_AZURE_API_VERSION` (default `2025-04-01-preview`), `SMOKE_AZURE_MODEL` (default = deployment) |
 | `compat` | `SMOKE_COMPAT_BASE_URL`, `SMOKE_COMPAT_MODEL` | `SMOKE_COMPAT_API_KEY` (omit for keyless loopback servers) |
 
-Set `SMOKE_REQUIRE_ANY=1` (or `true`) to fail the test if no vendor environment variables are configured.
+Set `SMOKE_REQUIRE_ANY=1` (or `true`) to fail the test if no vendor environment variables are configured; `just smoke-java` sets it for you.

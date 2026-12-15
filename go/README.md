@@ -303,7 +303,7 @@ The smoke harness in `live_smoke_test.go` runs five sequential checks (`unary_te
 LLM_CLIENT_LIVE_SMOKE=1 go test -v -race -count=1 -run TestLiveVendorSmoke ./...
 ```
 
-Configure one or more vendors via environment variables (set `SMOKE_REQUIRE_ANY=1` to fail when none are configured):
+Configure one or more vendors via environment variables (set `SMOKE_REQUIRE_ANY=1` to fail when none are configured; `just smoke-go` sets it for you):
 
 | Target | Required env vars | Optional env vars |
 |---|---|---|

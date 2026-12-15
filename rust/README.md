@@ -281,7 +281,7 @@ LLM_CLIENT_LIVE_SMOKE=1 cargo test --manifest-path rust/Cargo.toml --test live_s
 | `azure` | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT` | `SMOKE_AZURE_API_VERSION` (`2025-04-01-preview`), `SMOKE_AZURE_MODEL` (deployment) |
 | `compat` | `SMOKE_COMPAT_BASE_URL`, `SMOKE_COMPAT_MODEL` | `SMOKE_COMPAT_API_KEY` (omit for keyless loopback servers) |
 
-When no target is configured, the live test prints the variable table and exits cleanly unless `SMOKE_REQUIRE_ANY=1` (or `true`).
+When no target is configured, the live test prints the variable table and exits cleanly unless `SMOKE_REQUIRE_ANY=1` (or `true`); `just smoke-rust` sets it for you.
 
 ## License
 
