@@ -7,7 +7,7 @@ All notable changes to `descoped/llm-client` are documented here.
 ### Added
 - Normative v0.1 specification (`spec/v0.1.md`) covering the standalone config-lib-free library boundary across Rust, TypeScript, Python, Java, and Go, and 5 HTTP/SSE providers (`openai`, `openai_compatible`, `gemini`, `anthropic`, `openrouter`).
 - Draft 2020-12 JSON Schemas (`spec/schemas/`).
-- Two-layer executable Conformance TCK (`tck/`): 10 Layer 1 pure vector suites, 7 Layer 2 declarative HTTP+SSE wire suites (135 total cases), `tck/manifest.json`, zero-dependency loopback `tck/server`, and `tck/verify_parity.py`.
+- Two-layer executable Conformance TCK (`tck/`): 10 Layer 1 pure vector suites, 7 Layer 2 declarative HTTP+SSE wire suites, `tck/manifest.json`, zero-dependency loopback `tck/server`, and `tck/verify_parity.py`.
 - Facade ergonomics across all 5 languages (`spec/v0.1.md` §4.3):
   - `LlmResponse` projections (`text`, `thinking`, `tool_uses`, `to_assistant_message` preserving opaque reasoning/tool signatures verbatim, and strict `parse_json` / `parseJson` / `DecodeJSON` with no markdown-fence stripping) and `Message` tool-result constructors (`tool_result`, `tool_error`, `tool_results`) verified by Layer 1 TCK vectors.
   - 7 direct vendor factories (`openai`, `gemini`, `gemini_vertex`, `anthropic`, `openrouter`, `openai_compatible`, `azure_openai`) wrapping validated `ProviderProfile` + `ProviderCredential` construction and immediate temporary-credential cleanup.
