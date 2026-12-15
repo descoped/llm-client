@@ -40,7 +40,10 @@ def _jcs_number(val: int | float) -> str:
     if isinstance(val, int) and not isinstance(val, bool):
         if -9_007_199_254_740_991 <= val <= 9_007_199_254_740_991:
             return str(val)
-        val = float(val)
+        try:
+            val = float(val)
+        except OverflowError as exc:
+            raise ValueError(f"integer too large for JCS: {val!r}") from exc
     if not math.isfinite(val):
         raise ValueError(f"non-finite number not allowed in JCS: {val!r}")
     if val == 0.0:
