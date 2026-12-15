@@ -711,10 +711,18 @@ final class TckConformanceTest {
                 }
             } catch (LlmProviderException ex) {
                 if ("error".equals(outcome)) {
-                    ok = ex.error() instanceof LlmProviderError.Configuration;
+                    String expKind =
+                            exp.getObject("error")
+                                    .flatMap(e -> e.getString("kind"))
+                                    .orElse("configuration");
+                    ok = expKind.equals(ex.error().kind());
                     if (!ok) {
                         System.err.println(
-                                id + ": expected configuration error, got " + ex.error());
+                                id
+                                        + ": expected error kind "
+                                        + expKind
+                                        + ", got "
+                                        + ex.error());
                     }
                 } else {
                     System.err.println(id + ": expected ok, got " + ex.error());

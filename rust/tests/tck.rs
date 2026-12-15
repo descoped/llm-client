@@ -970,7 +970,16 @@ fn run_message_helper_vectors(root: &Path, passed: &mut Vec<String>, failed: &mu
                 let exp_msg: Message = serde_json::from_value(exp["message"].clone()).unwrap();
                 res.ok() == Some(exp_msg)
             }
-            "error" => res.is_err(),
+            "error" => match (
+                &res,
+                exp.get("error")
+                    .and_then(|e| e.get("kind"))
+                    .and_then(Value::as_str),
+            ) {
+                (Err(e), Some(exp_kind)) => e.kind_str() == exp_kind,
+                (Err(_), None) => true,
+                (Ok(_), _) => false,
+            },
             _ => false,
         };
         if ok {
@@ -1186,6 +1195,29 @@ fn direct_vendor_factories_validate_and_fail_closed() {
         .unwrap()
         .kind_str(),
         "configuration"
+    );
+
+    // ToolUseRef converts directly into String for Message::tool_result / tool_error.
+    let resp = LlmResponse {
+        content: vec![ContentBlock::ToolUse {
+            id: "call_ref_1".into(),
+            name: "lookup".into(),
+            input: serde_json::Map::new(),
+            signature: None,
+        }],
+        finish_reason: FinishReason::ToolUse,
+        usage: Default::default(),
+        model_id: "gpt-6-luna".into(),
+        upstream_route: None,
+    };
+    let calls = resp.tool_uses();
+    assert_eq!(
+        Message::tool_result(calls[0], "ok"),
+        Message::tool_result("call_ref_1", "ok")
+    );
+    assert_eq!(
+        Message::tool_error(calls[0], "boom"),
+        Message::tool_error("call_ref_1", "boom")
     );
 }
 

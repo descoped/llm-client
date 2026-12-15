@@ -723,6 +723,7 @@ function runMessageHelperVectors(passed: string[], failed: string[]): void {
       expected: {
         outcome: string;
         message?: unknown;
+        error?: { kind: string };
       };
     }>;
   };
@@ -753,7 +754,10 @@ function runMessageHelperVectors(passed: string[], failed: string[]): void {
       }
     } catch (err) {
       if (c.expected.outcome === "error") {
-        ok = err instanceof LlmClientError;
+        const expKind = c.expected.error?.kind;
+        ok =
+          err instanceof LlmClientError &&
+          (expKind === undefined || err.error.kind === expKind);
       } else {
         console.error(c.id, "unexpected error:", err);
       }

@@ -305,7 +305,7 @@ public final class LlmProviders {
                                     .baseUrl(baseUrl)
                                     .build());
             try (ProviderCredential cred =
-                    ProviderCredential.gcpAdcChars(project, location, accessToken)) {
+                    ProviderCredential.GcpAdc.fromChars(project, location, accessToken)) {
                 return create(profile, cred, options);
             }
         } finally {

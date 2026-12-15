@@ -238,6 +238,7 @@ async def collect_stream(
     aggregator, or ``on_chunk`` raises. Maps ``AggregatorError`` to ``LlmProviderError.parse``.
     """
     agg = StreamAggregator()
+    has_error = False
     try:
         async for chunk in stream:
             try:
@@ -246,12 +247,19 @@ async def collect_stream(
                 raise exc.to_provider_error() from exc
             if on_chunk is not None:
                 on_chunk(chunk)
+    except BaseException:
+        has_error = True
+        raise
     finally:
         aclose: Any = getattr(stream, "aclose", None)
         if callable(aclose):
-            closed = aclose()
-            if inspect.isawaitable(closed):
-                await closed
+            try:
+                closed = aclose()
+                if inspect.isawaitable(closed):
+                    await closed
+            except BaseException:
+                if not has_error:
+                    raise
     try:
         return agg.finalize()
     except AggregatorError as exc:

@@ -526,9 +526,13 @@ def _run_message_helper_vectors(root: pathlib.Path, passed: list[str], failed: l
                 passed.append(cid)
             else:
                 failed.append(cid)
-        except LlmProviderError:
+        except LlmProviderError as err:
             if exp["outcome"] == "error":
-                passed.append(cid)
+                exp_kind = exp.get("error", {}).get("kind")
+                if exp_kind is None or err.kind == exp_kind:
+                    passed.append(cid)
+                else:
+                    failed.append(cid)
             else:
                 failed.append(cid)
 
@@ -1693,6 +1697,34 @@ async def test_collect_stream_push_before_callback_and_guaranteed_aclose() -> No
         await collect_stream(s_stream_err)
     assert http_err.value.kind == "http"
     assert s_stream_err.closed is True
+
+    # 5. If aclose() also raises after an earlier error, the original error wins.
+    class _ExplodingCloseStream(_TrackingChunkStream):
+        async def aclose(self) -> None:
+            await super().aclose()
+            raise RuntimeError("close exploded")
+
+    s_both_err = _ExplodingCloseStream(
+        [
+            TextDeltaChunk(text="ok"),
+            ToolUseStopChunk(),  # triggers LlmProviderError.parse
+        ]
+    )
+    with pytest.raises(LlmProviderError) as orig_err:
+        await collect_stream(s_both_err)
+    assert orig_err.value.kind == "parse"
+    assert s_both_err.closed is True
+
+    # On happy path, an aclose() error still surfaces cleanly.
+    s_close_only_err = _ExplodingCloseStream(
+        [
+            TextDeltaChunk(text="done"),
+            MessageDeltaChunk(finish_reason=FinishReasonEndTurn()),
+        ]
+    )
+    with pytest.raises(RuntimeError, match="close exploded"):
+        await collect_stream(s_close_only_err)
+    assert s_close_only_err.closed is True
 
 
 def test_message_helpers_accept_tool_use_block_and_reject_bad_blocks() -> None:

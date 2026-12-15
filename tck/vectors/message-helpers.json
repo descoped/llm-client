@@ -85,11 +85,12 @@
     },
     {
       "id": "vectors/message-helpers/tool-results-err-empty",
-      "description": "tool_results([]) fails closed rather than producing an empty user turn",
+      "description": "tool_results([]) fails closed with configuration error rather than producing an empty user turn",
       "op": "tool_results",
       "blocks": [],
       "expected": {
-        "outcome": "error"
+        "outcome": "error",
+        "error": { "kind": "configuration" }
       }
     }
   ]

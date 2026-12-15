@@ -252,33 +252,6 @@ public sealed interface ProviderCredential extends AutoCloseable
         return new GcpAdc(project, location, secret, storage);
     }
 
-    static GcpAdc gcpAdcChars(String project, String location, char[] accessToken) {
-        try {
-            SecretStorage storage = SecretStorage.defaultStorage();
-            requireStorage(storage);
-            if (!isValidGcpLabel(project)) {
-                throw new LlmProviderError.Configuration(
-                                "gcp_adc project must match ^[a-z0-9][a-z0-9-]{0,62}$")
-                        .toException();
-            }
-            if (!isValidGcpLabel(location)) {
-                throw new LlmProviderError.Configuration(
-                                "gcp_adc location must match ^[a-z0-9][a-z0-9-]{0,62}$")
-                        .toException();
-            }
-            SecretBox secret = null;
-            if (accessToken != null) {
-                validateHeaderSecretChars(accessToken, "gcp_adc.access_token");
-                secret = SecretHolder.allocateChars(accessToken, storage);
-            }
-            return new GcpAdc(project, location, secret, storage);
-        } finally {
-            if (accessToken != null) {
-                Arrays.fill(accessToken, '\0');
-            }
-        }
-    }
-
     /**
      * Validates a GCP project/location label against {@code ^[a-z0-9][a-z0-9-]{0,62}$}.
      *
@@ -461,6 +434,33 @@ public sealed interface ProviderCredential extends AutoCloseable
             this.location = Objects.requireNonNull(location, "location");
             this.accessTokenSecret = accessTokenSecret;
             this.storage = Objects.requireNonNull(storage, "storage");
+        }
+
+        static GcpAdc fromChars(String project, String location, char[] accessToken) {
+            try {
+                SecretStorage storage = SecretStorage.defaultStorage();
+                requireStorage(storage);
+                if (!isValidGcpLabel(project)) {
+                    throw new LlmProviderError.Configuration(
+                                    "gcp_adc project must match ^[a-z0-9][a-z0-9-]{0,62}$")
+                            .toException();
+                }
+                if (!isValidGcpLabel(location)) {
+                    throw new LlmProviderError.Configuration(
+                                    "gcp_adc location must match ^[a-z0-9][a-z0-9-]{0,62}$")
+                            .toException();
+                }
+                SecretBox secret = null;
+                if (accessToken != null) {
+                    validateHeaderSecretChars(accessToken, "gcp_adc.access_token");
+                    secret = SecretHolder.allocateChars(accessToken, storage);
+                }
+                return new GcpAdc(project, location, secret, storage);
+            } finally {
+                if (accessToken != null) {
+                    Arrays.fill(accessToken, '\0');
+                }
+            }
         }
 
         /**

@@ -227,6 +227,23 @@ final class FacadeErgonomicsTest {
         assertInstanceOf(LlmProviderError.Configuration.class, badAzureErr.error());
         assertFalse(badAzureErr.getMessage().contains("az-canary-dot-deploy"));
         assertWiped(badAzureSecret, "azureOpenai(char[]) on dot-segment deployment");
+
+        // geminiVertex(char[]) rejects null and blank arrays fail-closed and wipes blank arrays.
+        LlmProviderException nullVertexErr =
+                assertThrows(
+                        LlmProviderException.class,
+                        () -> LlmProviders.geminiVertex("demo-proj", "europe-west4", (char[]) null));
+        assertInstanceOf(LlmProviderError.Configuration.class, nullVertexErr.error());
+
+        char[] blankVertexTok = "   ".toCharArray();
+        LlmProviderException blankVertexCharErr =
+                assertThrows(
+                        LlmProviderException.class,
+                        () ->
+                                LlmProviders.geminiVertex(
+                                        "demo-proj", "europe-west4", blankVertexTok));
+        assertInstanceOf(LlmProviderError.Configuration.class, blankVertexCharErr.error());
+        assertWiped(blankVertexTok, "geminiVertex(char[]) on blank token");
     }
 
     @Test

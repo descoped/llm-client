@@ -141,6 +141,18 @@ pub struct ToolUseRef<'a> {
     pub signature: Option<&'a str>,
 }
 
+impl From<ToolUseRef<'_>> for String {
+    fn from(call: ToolUseRef<'_>) -> Self {
+        call.id.to_owned()
+    }
+}
+
+impl From<&ToolUseRef<'_>> for String {
+    fn from(call: &ToolUseRef<'_>) -> Self {
+        call.id.to_owned()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ToolDefinition {

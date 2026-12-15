@@ -40,15 +40,19 @@ func CreateProvider(
 type DirectOption func(*directConfig)
 
 type directConfig struct {
-	baseURL *string
-	options ClientOptions
+	baseURL    *string
+	baseURLSet bool
+	options    ClientOptions
 }
 
-// WithBaseURL overrides the provider's base URL on a direct vendor factory.
+// WithBaseURL overrides the provider's base URL on a direct vendor factory that uses a vendor default
+// (OpenAI, Gemini, GeminiVertex, Anthropic, OpenRouter). Passing WithBaseURL to OpenAICompatible
+// or AzureOpenAI fails closed with configuration error because those factories take the URL positionally.
 func WithBaseURL(baseURL string) DirectOption {
 	return func(c *directConfig) {
 		u := baseURL
 		c.baseURL = &u
+		c.baseURLSet = true
 	}
 }
 
@@ -187,6 +191,9 @@ func OpenRouter(apiKey string, opts ...DirectOption) (LlmProvider, error) {
 func OpenAICompatible(baseURL string, apiKey string, opts ...DirectOption) (LlmProvider, error) {
 	u := baseURL
 	cfg := applyDirectOptions(&u, opts)
+	if cfg.baseURLSet {
+		return nil, NewConfigurationError("OpenAICompatible takes baseURL positionally and does not accept WithBaseURL")
+	}
 	params := ProviderProfileParams{
 		ID:      "openai-compatible",
 		Kind:    ProviderKindOpenAICompatible,
@@ -216,6 +223,9 @@ func OpenAICompatible(baseURL string, apiKey string, opts ...DirectOption) (LlmP
 func AzureOpenAI(endpoint, deployment, apiVersion, apiKey string, opts ...DirectOption) (LlmProvider, error) {
 	u := endpoint
 	cfg := applyDirectOptions(&u, opts)
+	if cfg.baseURLSet {
+		return nil, NewConfigurationError("AzureOpenAI takes endpoint positionally and does not accept WithBaseURL")
+	}
 	credRef := "azure-openai"
 	dep := deployment
 	ver := apiVersion

@@ -1279,4 +1279,12 @@ func TestResponseAndMessageHelperEdgeCases(t *testing.T) {
 	if !errors.As(err, &pe) || pe.Kind != ErrKindParse {
 		t.Fatalf("expected ErrKindParse on trailing JSON tokens, got %v", err)
 	}
+
+	// OpenAICompatible and AzureOpenAI refuse WithBaseURL fail-closed.
+	if _, err := OpenAICompatible("http://127.0.0.1:11434", "", WithBaseURL("https://other.example.com")); !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration {
+		t.Fatalf("expected ErrKindConfiguration when WithBaseURL passed to OpenAICompatible, got %v", err)
+	}
+	if _, err := AzureOpenAI("https://example.openai.azure.com", "gpt-6-luna", "2024-10-21", "az-key", WithBaseURL("https://other.example.com")); !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration {
+		t.Fatalf("expected ErrKindConfiguration when WithBaseURL passed to AzureOpenAI, got %v", err)
+	}
 }

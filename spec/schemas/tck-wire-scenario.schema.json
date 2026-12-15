@@ -22,6 +22,14 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["id", "description", "mode", "profile", "exchanges", "expected"],
+      "if": {
+        "properties": { "mode": { "const": "list_models" } },
+        "required": ["mode"]
+      },
+      "then": {},
+      "else": {
+        "required": ["request"]
+      },
       "properties": {
         "id": {
           "type": "string",

@@ -721,7 +721,15 @@ func runMessageHelperVectors(t *testing.T, root string, passed, failed *[]string
 				ok = canonicalEqual(gotMsg, expMsg)
 			}
 		case "error":
-			ok = gotErr != nil
+			if gotErr != nil {
+				if expErrObj, hasErr := jsonMap(exp, "error"); hasErr {
+					expKind, _ := jsonString(expErrObj, "kind")
+					var pe *LlmProviderError
+					ok = errors.As(gotErr, &pe) && string(pe.Kind) == expKind
+				} else {
+					ok = true
+				}
+			}
 		}
 
 		if ok {
