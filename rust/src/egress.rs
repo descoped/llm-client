@@ -240,8 +240,10 @@ impl HttpEgress {
     where
         F: FnMut(&Client) -> Result<reqwest::RequestBuilder, LlmProviderError>,
     {
+        // Stream idle is measured on raw wire bytes, so the body must not be content-encoded.
         self.retry_429(cancel, None, UpstreamTimeoutPhase::AwaitingResponse, || {
             build_req(&self.client)
+                .map(|req| req.header(reqwest::header::ACCEPT_ENCODING, "identity"))
         })
         .await
     }

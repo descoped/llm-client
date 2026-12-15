@@ -318,6 +318,10 @@ except LlmProviderError as err:
         print("Cancelled cooperatively")
 ```
 
+### Environment proxies and certificates
+
+The transport is `httpx` with its default `trust_env`, so the standard environment applies to every call: `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` route requests through a proxy, and `SSL_CERT_FILE` / `SSL_CERT_DIR` select the CA bundle. This is what corporate networks usually need; the loopback exception for plain `http://` is judged on the configured `base_url`, not on the proxy. The other languages follow their own platform defaults (Go and Rust read the proxy variables, Java uses its system properties, Node's `fetch` ignores them unless configured).
+
 ## Live Smoke Test
 
 The test suite includes a 4-check smoke harness (`unary_text`, `stream_text`, `tool_roundtrip`, and `structured_output`) in `tests/test_live_smoke.py`:

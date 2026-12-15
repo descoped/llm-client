@@ -168,8 +168,16 @@ public final class HttpEgress implements AutoCloseable {
         Objects.requireNonNull(cancel, "cancel");
         Objects.requireNonNull(requestFactory, "requestFactory");
 
+        // Stream idle is measured on raw wire bytes, so the body must not be content-encoded.
         HttpResponse<RawByteStream> resp =
-                retry429(cancel, null, UpstreamTimeoutPhase.AWAITING_RESPONSE, requestFactory);
+                retry429(
+                        cancel,
+                        null,
+                        UpstreamTimeoutPhase.AWAITING_RESPONSE,
+                        () ->
+                                HttpRequest.newBuilder(requestFactory.get(), (name, value) -> true)
+                                        .setHeader("Accept-Encoding", "identity")
+                                        .build());
         return new StreamResponse(resp.statusCode(), resp.headers(), resp.body());
     }
 

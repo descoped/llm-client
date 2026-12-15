@@ -254,7 +254,15 @@ func (e *httpEgress) sendStreamWithRetry(
 	ctx context.Context,
 	build reqBuilder,
 ) (*http.Response, context.CancelFunc, error) {
-	return e.retry429(ctx, nil, TimeoutPhaseAwaitingResponse, build)
+	// Stream idle is measured on raw wire bytes, so the body must not be content-encoded: an explicit
+	// Accept-Encoding also stops net/http from transparently decompressing.
+	return e.retry429(ctx, nil, TimeoutPhaseAwaitingResponse, func(ctx context.Context) (*http.Request, error) {
+		req, err := build(ctx)
+		if err == nil && req.Header.Get("Accept-Encoding") == "" {
+			req.Header.Set("Accept-Encoding", "identity")
+		}
+		return req, err
+	})
 }
 
 func (e *httpEgress) retry429(

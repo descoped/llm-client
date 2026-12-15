@@ -229,7 +229,8 @@
             "query": { "alt": "sse" },
             "required_headers": {
               "x-goog-api-key": "AIza-tck-secret",
-              "accept": "text/event-stream"
+              "accept": "text/event-stream",
+              "accept-encoding": "identity"
             }
           },
           "response": {
@@ -257,7 +258,7 @@
       }
     },
     {
-      "id": "wire/gemini/safety-finish-and-context-exceeded",
+      "id": "wire/gemini/malformed-function-call-filtered",
       "description": "Gemini MALFORMED_FUNCTION_CALL maps to FinishReason.filtered { reason: malformed_tool_call }",
       "mode": "unary",
       "profile": {
@@ -304,6 +305,48 @@
           "usage": { "input_tokens": 5, "output_tokens": 0, "cached_tokens": 0 },
           "model_id": "gemini-3.8-flash"
         }
+      }
+    },
+    {
+      "id": "wire/gemini/err-context-exceeded-400",
+      "description": "400 INVALID_ARGUMENT whose message says the input token count exceeds the maximum classifies as context_exceeded without retrying",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini",
+        "credential_ref": "gemini-key"
+      },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Too long" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent"
+          },
+          "response": {
+            "status": 400,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "code": 400,
+                "status": "INVALID_ARGUMENT",
+                "message": "The input token count (1100000) exceeds the maximum number of tokens allowed (1048576)."
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "context_exceeded", "model": "gemini-3.8-flash" }
       }
     },
     {

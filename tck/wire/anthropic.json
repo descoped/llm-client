@@ -160,7 +160,8 @@
             "required_headers": {
               "x-api-key": "sk-ant-tck",
               "anthropic-version": "2023-06-01",
-              "accept": "text/event-stream"
+              "accept": "text/event-stream",
+              "accept-encoding": "identity"
             },
             "body_contains": { "stream": true }
           },
@@ -220,7 +221,8 @@
             "required_headers": {
               "x-api-key": "sk-ant-tck",
               "anthropic-version": "2023-06-01",
-              "accept": "text/event-stream"
+              "accept": "text/event-stream",
+              "accept-encoding": "identity"
             }
           },
           "response": {
