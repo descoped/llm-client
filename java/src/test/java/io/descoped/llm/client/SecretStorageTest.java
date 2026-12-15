@@ -10,6 +10,8 @@ import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -46,6 +48,39 @@ final class SecretStorageTest {
                 LlmProviderException ex =
                         assertThrows(LlmProviderException.class, SecretStorage::defaultStorage);
                 assertInstanceOf(LlmProviderError.Configuration.class, ex.error());
+            }
+
+            // CRITICAL regression check: char[] factories must wipe caller array even when
+            // defaultStorage() throws on an invalid system property or when storage is null.
+            System.setProperty(SecretStorage.SYSTEM_PROPERTY, "yes");
+            char[] apiKeyChars = "sk-invalid-prop-canary".toCharArray();
+            LlmProviderException apiKeyErr =
+                    assertThrows(
+                            LlmProviderException.class,
+                            () -> ProviderCredential.apiKey(apiKeyChars));
+            assertInstanceOf(LlmProviderError.Configuration.class, apiKeyErr.error());
+            for (char c : apiKeyChars) {
+                assertEquals('\0', c, "apiKey(char[]) must wipe array on invalid property");
+            }
+
+            char[] oauthChars = "oauth-invalid-prop-canary".toCharArray();
+            LlmProviderException oauthErr =
+                    assertThrows(
+                            LlmProviderException.class,
+                            () -> ProviderCredential.oauthBearer(oauthChars));
+            assertInstanceOf(LlmProviderError.Configuration.class, oauthErr.error());
+            for (char c : oauthChars) {
+                assertEquals('\0', c, "oauthBearer(char[]) must wipe array on invalid property");
+            }
+
+            char[] nullStorageChars = "sk-null-storage-canary".toCharArray();
+            LlmProviderException nullStorageErr =
+                    assertThrows(
+                            LlmProviderException.class,
+                            () -> ProviderCredential.apiKey(nullStorageChars, null));
+            assertInstanceOf(LlmProviderError.Configuration.class, nullStorageErr.error());
+            for (char c : nullStorageChars) {
+                assertEquals('\0', c, "apiKey(char[], null) must wipe array");
             }
         } finally {
             if (previous == null) {
@@ -217,7 +252,17 @@ final class SecretStorageTest {
                         strippedClasspath),
                 "absent-optin-fails-closed");
 
-        // 4. Present safe-buffers JAR + native access enabled + opt-in property: SAFE_BUFFERS succeeds.
+        // 4. Present safe-buffers JAR WITHOUT --enable-native-access (JDK default warn mode):
+        // must still fail closed immediately via Module.isNativeAccessEnabled().
+        runChildProbe(
+                javaBin,
+                List.of(
+                        "-D" + SecretStorage.SYSTEM_PROPERTY + "=true",
+                        "-cp",
+                        fullClasspath),
+                "present-no-native-access-fails-closed");
+
+        // 5. Present safe-buffers JAR + native access enabled + opt-in property: SAFE_BUFFERS succeeds.
         runChildProbe(
                 javaBin,
                 List.of(
@@ -244,10 +289,24 @@ final class SecretStorageTest {
         }
         cmd.add(mode);
 
-        Process proc = new ProcessBuilder(cmd).redirectErrorStream(true).start();
-        String output = new String(proc.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        assertTrue(proc.waitFor(30, TimeUnit.SECONDS), "child JVM timed out in mode=" + mode);
-        assertEquals(0, proc.exitValue(), "child JVM failed in mode=" + mode + ":\n" + output);
+        Path outputFile = Files.createTempFile("llm-client-probe-", ".log");
+        try {
+            Process proc =
+                    new ProcessBuilder(cmd)
+                            .redirectErrorStream(true)
+                            .redirectOutput(outputFile.toFile())
+                            .start();
+            boolean finished = proc.waitFor(30, TimeUnit.SECONDS);
+            if (!finished) {
+                proc.destroyForcibly();
+                proc.waitFor(5, TimeUnit.SECONDS);
+            }
+            String output = Files.readString(outputFile, StandardCharsets.UTF_8);
+            assertTrue(finished, "child JVM timed out in mode=" + mode + ":\n" + output);
+            assertEquals(0, proc.exitValue(), "child JVM failed in mode=" + mode + ":\n" + output);
+        } finally {
+            Files.deleteIfExists(outputFile);
+        }
     }
 
     /** Standalone child JVM entry point verifying optional {@code safe-buffers} behavior. */
@@ -261,6 +320,8 @@ final class SecretStorageTest {
             switch (args[0]) {
                 case "absent-heap-ok" -> verifyAbsentHeapOk();
                 case "absent-optin-fails-closed" -> verifyAbsentOptInFailsClosed();
+                case "present-no-native-access-fails-closed" ->
+                        verifyPresentNoNativeAccessFailsClosed();
                 case "present-optin-ok" -> verifyPresentOptInOk();
                 default -> throw new IllegalArgumentException("unknown mode: " + args[0]);
             }
@@ -319,6 +380,24 @@ final class SecretStorageTest {
                     throw new AssertionError("unexpected message: " + ex.getMessage());
                 }
                 if (ex.getMessage().contains("sk-absent-secret")) {
+                    throw new AssertionError("secret leaked in error message!");
+                }
+            }
+        }
+
+        private static void verifyPresentNoNativeAccessFailsClosed() {
+            try {
+                ProviderCredential.apiKey("sk-warn-mode-canary");
+                throw new AssertionError(
+                        "expected LlmProviderException when native access is not enabled");
+            } catch (LlmProviderException ex) {
+                if (!(ex.error() instanceof LlmProviderError.Configuration)) {
+                    throw new AssertionError("expected Configuration error, got " + ex.error());
+                }
+                if (!ex.getMessage().contains("--enable-native-access")) {
+                    throw new AssertionError("unexpected message: " + ex.getMessage());
+                }
+                if (ex.getMessage().contains("sk-warn-mode-canary")) {
                     throw new AssertionError("secret leaked in error message!");
                 }
             }

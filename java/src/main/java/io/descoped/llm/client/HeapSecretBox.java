@@ -2,6 +2,9 @@ package io.descoped.llm.client;
 
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
+import java.nio.charset.CharsetEncoder;
+import java.nio.charset.CoderResult;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Objects;
@@ -28,13 +31,28 @@ final class HeapSecretBox implements SecretBox {
 
     static HeapSecretBox fromChars(char[] source) {
         Objects.requireNonNull(source, "source");
-        ByteBuffer encoded = StandardCharsets.UTF_8.encode(CharBuffer.wrap(source));
-        byte[] owned = new byte[encoded.remaining()];
-        encoded.get(owned);
-        if (encoded.hasArray()) {
-            Arrays.fill(encoded.array(), (byte) 0);
+        CharsetEncoder encoder =
+                StandardCharsets.UTF_8
+                        .newEncoder()
+                        .onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT);
+        int maxBytes = Math.toIntExact((long) Math.ceil(source.length * (double) encoder.maxBytesPerChar()));
+        byte[] tmp = new byte[Math.max(maxBytes, 1)];
+        try {
+            ByteBuffer out = ByteBuffer.wrap(tmp);
+            CharBuffer in = CharBuffer.wrap(source);
+            CoderResult res = encoder.encode(in, out, true);
+            if (!res.isUnderflow()) {
+                throw new IllegalArgumentException("secret characters could not be UTF-8 encoded");
+            }
+            CoderResult flush = encoder.flush(out);
+            if (!flush.isUnderflow()) {
+                throw new IllegalArgumentException("secret characters could not be UTF-8 flushed");
+            }
+            return new HeapSecretBox(Arrays.copyOf(tmp, out.position()));
+        } finally {
+            Arrays.fill(tmp, (byte) 0);
         }
-        return new HeapSecretBox(owned);
     }
 
     @Override

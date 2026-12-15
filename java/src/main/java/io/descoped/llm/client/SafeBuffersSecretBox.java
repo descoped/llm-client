@@ -21,6 +21,8 @@ final class SafeBuffersSecretBox implements SecretBox {
             "SecretStorage.SAFE_BUFFERS requires JDK native access; launch with"
                     + " --enable-native-access=io.descoped.safe (module path) or"
                     + " --enable-native-access=ALL-UNNAMED (classpath)";
+    private static final String ALLOCATION_FAILED_MSG =
+            "SecretStorage.SAFE_BUFFERS guarded memory allocation failed";
 
     private static volatile SecretMemory sharedMemory;
 
@@ -37,10 +39,16 @@ final class SafeBuffersSecretBox implements SecretBox {
             synchronized (SafeBuffersSecretBox.class) {
                 m = sharedMemory;
                 if (m == null) {
+                    if (!SecretMemory.class.getModule().isNativeAccessEnabled()) {
+                        throw new LlmProviderError.Configuration(NATIVE_ACCESS_MSG).toException();
+                    }
                     try {
                         m = SecretMemory.create(Map.of());
-                    } catch (SafeBuffersException | IllegalCallerException err) {
+                    } catch (IllegalCallerException err) {
                         throw new LlmProviderError.Configuration(NATIVE_ACCESS_MSG).toException();
+                    } catch (SafeBuffersException err) {
+                        throw new LlmProviderError.Configuration(ALLOCATION_FAILED_MSG)
+                                .toException();
                     }
                     sharedMemory = m;
                 }
@@ -52,16 +60,20 @@ final class SafeBuffersSecretBox implements SecretBox {
     static SecretBox fromBytes(byte[] bytes) {
         try {
             return new SafeBuffersSecretBox(memory().fromBytes(bytes));
-        } catch (SafeBuffersException | IllegalCallerException err) {
+        } catch (IllegalCallerException err) {
             throw new LlmProviderError.Configuration(NATIVE_ACCESS_MSG).toException();
+        } catch (SafeBuffersException err) {
+            throw new LlmProviderError.Configuration(ALLOCATION_FAILED_MSG).toException();
         }
     }
 
     static SecretBox fromChars(char[] chars) {
         try {
             return new SafeBuffersSecretBox(memory().fromChars(chars));
-        } catch (SafeBuffersException | IllegalCallerException err) {
+        } catch (IllegalCallerException err) {
             throw new LlmProviderError.Configuration(NATIVE_ACCESS_MSG).toException();
+        } catch (SafeBuffersException err) {
+            throw new LlmProviderError.Configuration(ALLOCATION_FAILED_MSG).toException();
         }
     }
 

@@ -73,7 +73,7 @@ public sealed interface ProviderCredential extends AutoCloseable
      * @return validated API key credential
      */
     static ApiKey apiKey(String key, SecretStorage storage) {
-        Objects.requireNonNull(storage, "storage");
+        requireStorage(storage);
         validateHeaderSecret(key, "api_key");
         byte[] utf8 = key.getBytes(StandardCharsets.UTF_8);
         try {
@@ -88,13 +88,20 @@ public sealed interface ProviderCredential extends AutoCloseable
      * SecretStorage#defaultStorage()}.
      *
      * <p>The supplied {@code key} array is wiped in-place (filled with {@code '\0'}) before this
-     * method returns, including when validation fails.
+     * method returns, including when validation or storage resolution fails.
      *
      * @param key API key characters (wiped in-place before returning)
      * @return validated API key credential
      */
     static ApiKey apiKey(char[] key) {
-        return apiKey(key, SecretStorage.defaultStorage());
+        if (key == null) {
+            throw new LlmProviderError.Configuration("api_key must not be null").toException();
+        }
+        try {
+            return apiKey(key, SecretStorage.defaultStorage());
+        } finally {
+            Arrays.fill(key, '\0');
+        }
     }
 
     /**
@@ -113,7 +120,7 @@ public sealed interface ProviderCredential extends AutoCloseable
             throw new LlmProviderError.Configuration("api_key must not be null").toException();
         }
         try {
-            Objects.requireNonNull(storage, "storage");
+            requireStorage(storage);
             validateHeaderSecretChars(key, "api_key");
             return new ApiKey(SecretHolder.allocateChars(key, storage));
         } finally {
@@ -141,7 +148,7 @@ public sealed interface ProviderCredential extends AutoCloseable
      * @return validated OAuth bearer credential
      */
     static OauthBearer oauthBearer(String token, SecretStorage storage) {
-        Objects.requireNonNull(storage, "storage");
+        requireStorage(storage);
         validateHeaderSecret(token, "oauth_bearer");
         byte[] utf8 = token.getBytes(StandardCharsets.UTF_8);
         try {
@@ -156,13 +163,20 @@ public sealed interface ProviderCredential extends AutoCloseable
      * SecretStorage#defaultStorage()}.
      *
      * <p>The supplied {@code token} array is wiped in-place (filled with {@code '\0'}) before this
-     * method returns, including when validation fails.
+     * method returns, including when validation or storage resolution fails.
      *
      * @param token OAuth bearer token characters (wiped in-place before returning)
      * @return validated OAuth bearer credential
      */
     static OauthBearer oauthBearer(char[] token) {
-        return oauthBearer(token, SecretStorage.defaultStorage());
+        if (token == null) {
+            throw new LlmProviderError.Configuration("oauth_bearer must not be null").toException();
+        }
+        try {
+            return oauthBearer(token, SecretStorage.defaultStorage());
+        } finally {
+            Arrays.fill(token, '\0');
+        }
     }
 
     /**
@@ -181,7 +195,7 @@ public sealed interface ProviderCredential extends AutoCloseable
             throw new LlmProviderError.Configuration("oauth_bearer must not be null").toException();
         }
         try {
-            Objects.requireNonNull(storage, "storage");
+            requireStorage(storage);
             validateHeaderSecretChars(token, "oauth_bearer");
             return new OauthBearer(SecretHolder.allocateChars(token, storage));
         } finally {
@@ -214,7 +228,7 @@ public sealed interface ProviderCredential extends AutoCloseable
      */
     static GcpAdc gcpAdc(
             String project, String location, String accessToken, SecretStorage storage) {
-        Objects.requireNonNull(storage, "storage");
+        requireStorage(storage);
         if (!isValidGcpLabel(project)) {
             throw new LlmProviderError.Configuration(
                             "gcp_adc project must match ^[a-z0-9][a-z0-9-]{0,62}$")
@@ -259,6 +273,13 @@ public sealed interface ProviderCredential extends AutoCloseable
             }
         }
         return true;
+    }
+
+    private static void requireStorage(SecretStorage storage) {
+        if (storage == null) {
+            throw new LlmProviderError.Configuration("secret storage must not be null")
+                    .toException();
+        }
     }
 
     private static void validateHeaderSecret(String val, String label) {
