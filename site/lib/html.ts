@@ -21,6 +21,16 @@ const decode = (text: string): string =>
     .replace(/&#39;/g, "'")
     .replace(/&amp;/g, '&')
 
+/** The text of an HTML fragment: tags removed until none is left, so a tag split by another cannot survive */
+const stripTags = (html: string): string => {
+  let text = html
+  for (let previous = ''; previous !== text; ) {
+    previous = text
+    text = text.replace(/<[^>]+>/g, '')
+  }
+  return text
+}
+
 const escape = (text: string): string =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
@@ -144,7 +154,7 @@ export async function prepareHtml(
   const slugger = new GithubSlugger()
   const toc: TocEntry[] = []
   let html = source.replace(/<h([1-6])>([\s\S]*?)<\/h\1>/g, (_, level: string, inner: string) => {
-    const text = decode(inner.replace(/<[^>]+>/g, ''))
+    const text = decode(stripTags(inner))
     const id = slugger.slug(text)
     if (level === '2' || level === '3') toc.push({ id, text, level: Number(level) as 2 | 3 })
     return `<h${level} id="${id}"><a class="anchor" href="#${id}" aria-hidden="true" tabindex="-1">#</a>${inner}</h${level}>`

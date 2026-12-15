@@ -17,7 +17,8 @@ const walk = (dir) => {
 }
 walk(OUT)
 
-const decode = (s) => s.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+const entities = { amp: '&', quot: '"', '#39': "'" }
+const decode = (s) => s.replace(/&(amp|quot|#39);/g, (_, name) => entities[name])
 const ids = new Map(pages.map((page) => [page, new Set([...readFileSync(page, 'utf8').matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]))]))
 
 const broken = []
