@@ -144,28 +144,37 @@
     },
     {
       "id": "vectors/routing/one-key-many-models-anthropic",
-      "description": "One wildcard openrouter profile and one credential serve every openrouter model",
+      "description": "One wildcard openrouter profile and one credential route the Anthropic model on openrouter, next to native wildcard profiles that must not compete for it",
       "model": "anthropic/claude-sonnet-4-5",
       "profiles": [
-        { "id": "or-main", "kind": "openrouter", "credential_ref": "k3", "serves": [] }
+        { "id": "or-main", "kind": "openrouter", "credential_ref": "k3", "serves": [] },
+        { "id": "anthropic-main", "kind": "anthropic", "credential_ref": "k4", "serves": [] },
+        { "id": "openai-main", "kind": "openai", "credential_ref": "k1", "serves": [] },
+        { "id": "gemini-main", "kind": "gemini", "credential_ref": "k2", "serves": [] }
       ],
       "expected": { "ok": true, "profile_id": "or-main", "canonical_model": "anthropic/claude-sonnet-4-5" }
     },
     {
       "id": "vectors/routing/one-key-many-models-openai",
-      "description": "One wildcard openrouter profile and one credential serve every openrouter model",
+      "description": "One wildcard openrouter profile and one credential route the OpenAI model on openrouter, next to native wildcard profiles that must not compete for it",
       "model": "openai/gpt-6.2-sol",
       "profiles": [
-        { "id": "or-main", "kind": "openrouter", "credential_ref": "k3", "serves": [] }
+        { "id": "or-main", "kind": "openrouter", "credential_ref": "k3", "serves": [] },
+        { "id": "anthropic-main", "kind": "anthropic", "credential_ref": "k4", "serves": [] },
+        { "id": "openai-main", "kind": "openai", "credential_ref": "k1", "serves": [] },
+        { "id": "gemini-main", "kind": "gemini", "credential_ref": "k2", "serves": [] }
       ],
       "expected": { "ok": true, "profile_id": "or-main", "canonical_model": "openai/gpt-6.2-sol" }
     },
     {
       "id": "vectors/routing/one-key-many-models-google",
-      "description": "One wildcard openrouter profile and one credential serve every openrouter model",
+      "description": "One wildcard openrouter profile and one credential route the Google model on openrouter, next to native wildcard profiles that must not compete for it",
       "model": "google/gemini-3.8-flash",
       "profiles": [
-        { "id": "or-main", "kind": "openrouter", "credential_ref": "k3", "serves": [] }
+        { "id": "or-main", "kind": "openrouter", "credential_ref": "k3", "serves": [] },
+        { "id": "anthropic-main", "kind": "anthropic", "credential_ref": "k4", "serves": [] },
+        { "id": "openai-main", "kind": "openai", "credential_ref": "k1", "serves": [] },
+        { "id": "gemini-main", "kind": "gemini", "credential_ref": "k2", "serves": [] }
       ],
       "expected": { "ok": true, "profile_id": "or-main", "canonical_model": "google/gemini-3.8-flash" }
     }
