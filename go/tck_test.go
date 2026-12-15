@@ -162,6 +162,14 @@ func runProfileVectors(t *testing.T, root string, passed, failed *[]string) {
 	}
 }
 
+// optJSONString returns a pointer to the string at key, or nil when the key is absent.
+func optJSONString(m map[string]any, key string) *string {
+	if v, ok := jsonString(m, key); ok {
+		return &v
+	}
+	return nil
+}
+
 func runCredentialVectors(t *testing.T, root string, passed, failed *[]string) {
 	doc := loadJSONFile(t, filepath.Join(root, "tck", "vectors", "credential-redaction.json"))
 	cases, _ := jsonSlice(doc, "cases")
@@ -193,9 +201,11 @@ func runCredentialVectors(t *testing.T, root string, passed, failed *[]string) {
 					baseURL = &u
 				}
 				prof, perr := NewProviderProfile(ProviderProfileParams{
-					ID:      "tck-cred-check",
-					Kind:    kind,
-					BaseURL: baseURL,
+					ID:         "tck-cred-check",
+					Kind:       kind,
+					BaseURL:    baseURL,
+					APIVersion: optJSONString(c, "api_version"),
+					Deployment: optJSONString(c, "deployment"),
 				})
 				if perr != nil {
 					t.Fatalf("%s: NewProviderProfile failed: %v", id, perr)
