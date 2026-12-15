@@ -20,8 +20,8 @@ use descoped_llm_client::schema::{
 };
 use descoped_llm_client::sse::{SseEvent, SseParseError, SseParser};
 use descoped_llm_client::types::{
-    ContentBlock, FinishReason, LlmRequest, LlmResponse, Message, ModelInfo, ModelRequirements,
-    ModelSpec, ProviderCapability, ReasoningEffort, ResponseFormat, SafetyCategory, StreamingChunk,
+    ContentBlock, FinishReason, LlmRequest, LlmResponse, Message, ModelInfo, ModelSpec,
+    ProviderCapability, ReasoningEffort, ResponseFormat, SafetyCategory, StreamingChunk,
     ToolChoice,
 };
 use serde_json::{Value, json};
@@ -1504,7 +1504,7 @@ fn review_regressions_fail_closed() {
     .unwrap_err();
     assert_eq!(ws_err.kind_str(), "invalid_base_url");
 
-    // 8. deny_unknown_fields applies to ModelInfo, ModelRequirements, LlmProviderError,
+    // 8. deny_unknown_fields applies to ModelInfo, LlmProviderError,
     //    CassetteEntry, and LlmCassette.
     assert!(
         serde_json::from_value::<ModelInfo>(json!({
@@ -1514,14 +1514,6 @@ fn review_regressions_fail_closed() {
             "max_output": null,
             "capabilities": [],
             "extra": true
-        }))
-        .is_err()
-    );
-    assert!(
-        serde_json::from_value::<ModelRequirements>(json!({
-            "capabilities": [],
-            "min_context_window": null,
-            "extra": 1
         }))
         .is_err()
     );

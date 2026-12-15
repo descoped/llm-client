@@ -31,7 +31,9 @@ if err != nil {
 fmt.Println(resp.Text())
 ```
 
-All seven direct vendor factories (`OpenAI`, `Gemini`, `GeminiVertex`, `Anthropic`, `OpenRouter`, `OpenAICompatible`, `AzureOpenAI`) validate a real `ProviderProfile` and `ProviderCredential` internally and accept optional `WithBaseURL(...)` and `WithClientOptions(...)` options:
+All seven direct vendor factories (`OpenAI`, `Gemini`, `GeminiVertex`, `Anthropic`, `OpenRouter`, `OpenAICompatible`, `AzureOpenAI`) validate a real `ProviderProfile` and `ProviderCredential` internally and accept the optional `WithClientOptions(...)` option. `WithBaseURL(...)` applies to the five factories that have a vendor default (`OpenAI`, `Gemini`, `GeminiVertex`, `Anthropic`, `OpenRouter`); `OpenAICompatible` and `AzureOpenAI` take their URL positionally and refuse `WithBaseURL` with a `configuration` error. The API key is passed as a Go `string`, which is your copy: the library wipes only its own copy of the secret on `Close()`.
+
+The snippets below are illustrative and shortened (they omit imports and `main`); the compile-checked versions live in `readme_quickstart_test.go`.
 
 ```go
 // Local Ollama / vLLM keyless loopback (pass "" as apiKey):
@@ -130,7 +132,7 @@ if uses := turn1.ToolUses(); len(uses) > 0 {
 }
 ```
 
-### Structured outputs (`json_schema`) & strict `DecodeJSON`
+### Structured outputs (`json_schema`) & `DecodeJSON`
 
 ```go
 type Location struct {
@@ -168,6 +170,8 @@ if err := resp.DecodeJSON(&loc); err != nil {
 fmt.Printf("%s, %s\n", loc.City, loc.Country)
 ```
 
+`DecodeJSON` is strict about the text (empty, markdown-fenced or malformed JSON fails with a `parse` error; fences are never stripped) and then decodes into your value with `encoding/json`, so unknown fields are ignored and keys match case-insensitively. Constrain the shape with `additionalProperties: false` in the schema.
+
 ### Listing available models (`ListModels`)
 
 ```go
@@ -183,7 +187,7 @@ for _, m := range models {
 ### Cross-language cassette recording and replay
 
 ```go
-recorder := llmclient.NewRecordingProvider(prov)
+recorder := llmclient.NewRecordingProvider(prov) // Close() on the recorder closes the wrapped provider too
 defer recorder.Close()
 
 liveResp, err := recorder.Dispatch(ctx, req)

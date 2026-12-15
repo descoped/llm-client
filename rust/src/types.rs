@@ -438,45 +438,6 @@ pub struct ModelInfo {
     pub capabilities: BTreeSet<ProviderCapability>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ModelRequirements {
-    pub capabilities: BTreeSet<ProviderCapability>,
-    pub min_context_window: Option<u64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MissingCapabilities {
-    pub unstated: BTreeSet<ProviderCapability>,
-    pub unhonoured: BTreeSet<ProviderCapability>,
-}
-
-impl MissingCapabilities {
-    pub fn of(
-        required: &BTreeSet<ProviderCapability>,
-        stated: &BTreeSet<ProviderCapability>,
-        honoured: &BTreeSet<ProviderCapability>,
-    ) -> Option<Self> {
-        let mut unstated = BTreeSet::new();
-        let mut unhonoured = BTreeSet::new();
-        for cap in required {
-            if !stated.contains(cap) {
-                unstated.insert(*cap);
-            } else if !honoured.contains(cap) {
-                unhonoured.insert(*cap);
-            }
-        }
-        if unstated.is_empty() && unhonoured.is_empty() {
-            None
-        } else {
-            Some(Self {
-                unstated,
-                unhonoured,
-            })
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum StreamingChunk {
