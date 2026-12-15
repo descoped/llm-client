@@ -182,7 +182,8 @@
         "wire/anthropic/unary-api-key-and-three-bucket-usage",
         "wire/anthropic/oauth-bearer-beta-and-refusal-category",
         "wire/anthropic/streaming-thinking-and-truncated-tool",
-        "wire/anthropic/streaming-midstream-overloaded-error"
+        "wire/anthropic/streaming-midstream-overloaded-error",
+        "wire/anthropic/reasoning-effort-not-sent"
       ]
     },
     {
