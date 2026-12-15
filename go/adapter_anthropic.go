@@ -37,6 +37,9 @@ func NewAnthropicProvider(
 	cred *ProviderCredential,
 	options ClientOptions,
 ) (*AnthropicProvider, error) {
+	if err := options.validate(); err != nil {
+		return nil, err
+	}
 	if profile == nil || profile.Kind() != ProviderKindAnthropic {
 		return nil, NewConfigurationError("AnthropicProvider requires ProviderKindAnthropic")
 	}

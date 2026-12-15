@@ -33,13 +33,14 @@ export class SseParserError extends Error {
   }
 }
 
-const utf8Decoder = new TextDecoder("utf-8", { fatal: false });
+const utf8Decoder = new TextDecoder("utf-8", { fatal: false, ignoreBOM: true });
 
 /** Incremental bounded WHATWG-subset SSE parser (`spec/v0.1.md` §3). */
 export class SseParser {
   #lineChunks: Uint8Array[] = [];
   #lineLen = 0;
   #lastByte = -1;
+  #started = false;
   #event: string | undefined;
   #dataLines: string[] = [];
 
@@ -155,7 +156,13 @@ export class SseParser {
     return utf8Decoder.decode(combined);
   }
 
-  #processLine(line: string): SseEvent | undefined {
+  #processLine(rawLine: string): SseEvent | undefined {
+    // A byte order mark is discarded at the very start of the stream, nowhere else (WHATWG).
+    let line = rawLine;
+    if (!this.#started) {
+      this.#started = true;
+      line = line.startsWith("\uFEFF") ? line.slice(1) : line;
+    }
     if (line.length === 0) {
       return this.#flushEvent();
     }

@@ -194,7 +194,16 @@ func runCredentialVectors(t *testing.T, root string, passed, failed *[]string) {
 				if perr != nil {
 					t.Fatalf("%s: NewProviderProfile failed: %v", id, perr)
 				}
-				_, cerr := CreateProvider(prof, cred, DefaultClientOptions())
+				opts := DefaultClientOptions()
+				if co, hasCO := jsonMap(c, "client_options"); hasCO {
+					if v, ok := jsonString(co, "openrouter_referer"); ok {
+						opts.OpenRouterReferer = &v
+					}
+					if v, ok := jsonString(co, "openrouter_title"); ok {
+						opts.OpenRouterTitle = &v
+					}
+				}
+				_, cerr := CreateProvider(prof, cred, opts)
 				var pe *LlmProviderError
 				wantKind, _ := jsonString(exp, "error_kind")
 				ok = errors.As(cerr, &pe) && pe.KindStr() == wantKind

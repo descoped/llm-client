@@ -115,10 +115,11 @@ function validateAndNormalizeBaseUrl(raw: string): { normalized: string; loopbac
   let parsed: URL;
   try {
     parsed = new URL(raw);
-  } catch (err) {
+  } catch {
+    // The message never echoes `raw`: it may carry `user:password@` userinfo.
     throw new ProfileValidationError({
       kind: "invalid_base_url",
-      detail: `malformed URL '${raw}': ${err instanceof Error ? err.message : String(err)}`,
+      detail: "malformed URL",
     });
   }
 
@@ -234,14 +235,14 @@ export class ProviderProfile {
     if (typeof params.id !== "string" || !isValidIdentifier(params.id)) {
       throw new ProfileValidationError({
         kind: "invalid_id",
-        detail: `id '${String(params.id)}' must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`,
+        detail: "id must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$",
       });
     }
 
     if (!isProviderKind(params.kind)) {
       throw new ProfileValidationError({
         kind: "invalid_id",
-        detail: `invalid kind: ${String(params.kind)}`,
+        detail: "invalid kind",
       });
     }
 
@@ -334,7 +335,9 @@ export class ProviderProfile {
       });
     }
 
-    const serves = params.serves !== undefined && params.serves !== null ? [...params.serves] : [];
+    // Duplicates are dropped, keeping the first occurrence (spec: `serves` is normalized).
+    const serves =
+      params.serves !== undefined && params.serves !== null ? [...new Set(params.serves)] : [];
     const defaultModel =
       params.default_model !== undefined && params.default_model !== null
         ? params.default_model
@@ -347,7 +350,7 @@ export class ProviderProfile {
     if (defaultReasoning !== undefined && !isReasoningEffort(defaultReasoning)) {
       throw new ProfileValidationError({
         kind: "invalid_id",
-        detail: `invalid default_reasoning: ${String(defaultReasoning)}`,
+        detail: "invalid default_reasoning",
       });
     }
 
@@ -390,7 +393,7 @@ export class ProviderProfile {
     if (!isProviderKind(kindVal)) {
       throw new ProfileValidationError({
         kind: "invalid_id",
-        detail: `invalid kind: ${String(kindVal)}`,
+        detail: "invalid kind",
       });
     }
 
@@ -427,7 +430,7 @@ export class ProviderProfile {
       if (!isReasoningEffort(rawReasoning)) {
         throw new ProfileValidationError({
           kind: "invalid_id",
-          detail: `invalid default_reasoning: ${String(rawReasoning)}`,
+          detail: "invalid default_reasoning",
         });
       }
       default_reasoning = rawReasoning;

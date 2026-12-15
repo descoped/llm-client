@@ -69,10 +69,7 @@ public final class ProviderProfile {
     public static ProviderProfile of(ProviderProfileParams params) {
         Objects.requireNonNull(params, "params");
         if (params.id() == null || !CredentialRef.isValidIdentifier(params.id())) {
-            throw new ProfileError.InvalidId(
-                            "id '"
-                                    + params.id()
-                                    + "' must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
+            throw new ProfileError.InvalidId("id must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
                     .toException();
         }
         if (params.kind() == null) {
@@ -141,7 +138,7 @@ public final class ProviderProfile {
                 normalizedBaseUrl,
                 apiVersion,
                 deployment,
-                params.serves(),
+                params.serves().stream().distinct().toList(),
                 params.defaultModel(),
                 params.defaultReasoning());
     }
@@ -194,7 +191,7 @@ public final class ProviderProfile {
         try {
             kind = ProviderKind.fromWireValue(kindStr);
         } catch (IllegalArgumentException ex) {
-            throw new ProfileError.InvalidId("invalid kind: " + ex.getMessage()).toException();
+            throw new ProfileError.InvalidId("invalid kind").toException();
         }
 
         String credentialRef = optString(obj.get("credential_ref"), "credential_ref");
@@ -240,9 +237,7 @@ public final class ProviderProfile {
             try {
                 defaultReasoning = ReasoningEffort.fromWireValue(drStr);
             } catch (IllegalArgumentException ex) {
-                throw new ProfileError.InvalidId(
-                                "invalid default_reasoning: " + ex.getMessage())
-                        .toException();
+                throw new ProfileError.InvalidId("invalid default_reasoning").toException();
             }
         }
 
@@ -388,15 +383,14 @@ public final class ProviderProfile {
 
     private static ValidatedUrl validateAndNormalizeBaseUrl(String raw) {
         if (raw.isEmpty() || !raw.equals(raw.trim())) {
-            throw new ProfileError.InvalidBaseUrl("malformed URL '" + raw + "'").toException();
+            // Messages never echo raw: it may carry user:password@ userinfo.
+            throw new ProfileError.InvalidBaseUrl("malformed URL").toException();
         }
         URI uri;
         try {
             uri = new URI(raw);
         } catch (URISyntaxException ex) {
-            throw new ProfileError.InvalidBaseUrl(
-                            "malformed URL '" + raw + "': " + ex.getMessage())
-                    .toException();
+            throw new ProfileError.InvalidBaseUrl("malformed URL").toException();
         }
         String scheme = uri.getScheme();
         if (scheme == null) {
