@@ -30,6 +30,10 @@ final class TckServerGuard implements AutoCloseable {
     }
 
     static TckServerGuard start(Path root) throws IOException, InterruptedException {
+        return start(root, root.resolve("tck/wire"));
+    }
+
+    static TckServerGuard start(Path root, Path wireDir) throws IOException, InterruptedException {
         Path manifest = root.resolve("tck/server/Cargo.toml");
         Path bin = root.resolve("tck/server/target/debug/llm-client-tck-server");
         Process build =
@@ -51,11 +55,7 @@ final class TckServerGuard implements AutoCloseable {
         if (Files.isRegularFile(bin)) {
             pb =
                     new ProcessBuilder(
-                            bin.toString(),
-                            "--wire-dir",
-                            root.resolve("tck/wire").toString(),
-                            "--port",
-                            "0");
+                            bin.toString(), "--wire-dir", wireDir.toString(), "--port", "0");
         } else {
             pb =
                     new ProcessBuilder(
@@ -67,7 +67,7 @@ final class TckServerGuard implements AutoCloseable {
                             manifest.toString(),
                             "--",
                             "--wire-dir",
-                            root.resolve("tck/wire").toString(),
+                            wireDir.toString(),
                             "--port",
                             "0");
         }

@@ -94,7 +94,5 @@ just tck-java        # ./java/mvnw test javadoc:javadoc + 100% parity gate
 ./java/mvnw -B -f java/pom.xml test -Dtest=TckConformanceTest             # run single Java test
 just tck-go          # gofmt/vet/race test on go/ + 100% parity gate
 go -C go test -run TestTCKConformance100Percent ./...                     # run single Go test
+just smoke           # opt-in live vendor smoke tests across all 5 languages (also smoke-{rust,ts,python,java,go}; never in PR CI)
 ```
-
-Update this section with per-language build and single-test commands as `rust/`, `ts/`, `python/`, `java/`, and `go/`
-land in M1–M2.

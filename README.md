@@ -75,6 +75,27 @@ Note for Java 25+ callers: pass `--enable-native-access=io.descoped.safe` (modul
 `--enable-native-access=ALL-UNNAMED` (classpath) on the JVM command line — required at launch so
 `io.descoped.safe:safe-buffers` can allocate guarded off-heap memory.
 
+## Opt-in live vendor smoke tests
+
+Every language includes an opt-in live vendor smoke suite (never executed in PR CI) that exercises unary text,
+streaming + `StreamAggregator`, multi-turn `tool_use` → `tool_result` round-trip (preserving opaque signatures), and
+`ResponseFormat.json_schema` structured output against real provider endpoints. The same runner is also self-tested
+against loopback fixtures (`tck/smoke-selftest/`) during `just check` so it never drifts.
+
+```sh
+# Export one or more vendor credentials, then run all 5 languages or a single target:
+export OPENAI_API_KEY=...          # optional: SMOKE_OPENAI_MODEL (default: gpt-6-luna), SMOKE_OPENAI_BASE_URL
+export GEMINI_API_KEY=...          # or GOOGLE_API_KEY; optional: SMOKE_GEMINI_MODEL (default: gemini-3.5-flash-lite), SMOKE_GEMINI_BASE_URL
+export ANTHROPIC_API_KEY=...       # optional: SMOKE_ANTHROPIC_MODEL (default: claude-sonnet-4-6), SMOKE_ANTHROPIC_BASE_URL
+export OPENROUTER_API_KEY=...      # optional: SMOKE_OPENROUTER_MODEL (default: openai/gpt-6-luna), SMOKE_OPENROUTER_BASE_URL
+# Azure OpenAI: AZURE_OPENAI_API_KEY + AZURE_OPENAI_ENDPOINT + AZURE_OPENAI_DEPLOYMENT (+ optional SMOKE_AZURE_API_VERSION, SMOKE_AZURE_MODEL)
+# Local / OpenAI-compatible: SMOKE_COMPAT_BASE_URL + SMOKE_COMPAT_MODEL (+ optional SMOKE_COMPAT_API_KEY)
+# Set SMOKE_REQUIRE_ANY=1 to fail if no vendor env vars are configured.
+
+just smoke          # runs live smoke checks across Rust, TypeScript, Python, Java, and Go
+just smoke-rust     # single-language live smoke run (also smoke-ts, smoke-python, smoke-java, smoke-go)
+```
+
 ## License
 
 [Apache License 2.0](LICENSE).

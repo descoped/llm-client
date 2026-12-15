@@ -154,6 +154,29 @@ assert_eq!(live_resp, replay_resp);
 # }
 ```
 
+## Live Smoke Test
+
+`cargo test` runs `smoke_harness_loopback_selftest` against the shared loopback server (`tck/smoke-selftest`) across all six vendor wire shapes (`openai`, `gemini`, `anthropic`, `openrouter`, `azure`, `compat`).
+
+To exercise real vendor endpoints with the exact same 4-check harness (`unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`), export one or more target credentials and run the ignored test:
+
+```sh
+just smoke-rust
+# or directly:
+cargo test --manifest-path rust/Cargo.toml --test live_smoke -- --ignored --nocapture
+```
+
+| Target | Required env vars | Optional overrides (defaults) |
+|---|---|---|
+| `openai` | `OPENAI_API_KEY` | `SMOKE_OPENAI_MODEL` (`gpt-6-luna`), `SMOKE_OPENAI_BASE_URL` |
+| `gemini` | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | `SMOKE_GEMINI_MODEL` (`gemini-3.5-flash-lite`), `SMOKE_GEMINI_BASE_URL` |
+| `anthropic` | `ANTHROPIC_API_KEY` | `SMOKE_ANTHROPIC_MODEL` (`claude-sonnet-4-6`), `SMOKE_ANTHROPIC_BASE_URL` |
+| `openrouter` | `OPENROUTER_API_KEY` | `SMOKE_OPENROUTER_MODEL` (`openai/gpt-6-luna`), `SMOKE_OPENROUTER_BASE_URL` |
+| `azure` | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT` | `SMOKE_AZURE_API_VERSION` (`2025-04-01-preview`), `SMOKE_AZURE_MODEL` (deployment) |
+| `compat` | `SMOKE_COMPAT_BASE_URL`, `SMOKE_COMPAT_MODEL` | `SMOKE_COMPAT_API_KEY` (omit for keyless loopback servers) |
+
+When no target is configured, the live test prints the variable table and exits cleanly unless `SMOKE_REQUIRE_ANY=1` (or `true`).
+
 ## License
 
 Licensed under the [Apache License, Version 2.0](LICENSE).
