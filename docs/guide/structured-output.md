@@ -1,0 +1,132 @@
+---
+title: Structured output
+description: Request JSON conforming to a strict schema dialect, parse responses strictly and use opt-in tool coercion.
+order: 8
+section: Core
+---
+
+# Structured output
+
+llm-client requests schema-constrained JSON through `ResponseFormat`, validates schemas locally before any network call,
+and parses JSON text without stripping Markdown fences. When a provider lacks native structured outputs, callers can opt
+into tool coercion explicitly.
+
+## Response format
+
+`ResponseFormat` is a closed two-variant union on `LlmRequest` (see [Requests](requests.md)):
+
+- `auto` leaves the response format unconstrained. It is the default on every new request.
+- `json_schema` takes `name` and `schema` (a JSON Schema object) and requests JSON conforming to that schema.
+
+During preflight, `dispatch` and `dispatch_stream` check two gates before sending an HTTP request. First, the provider
+must advertise `structured_outputs` for the requested model, or preflight fails with `capability_unsupported`. Second,
+preflight runs `validate_dialect` on `schema` and maps any violation to `configuration` (see [Errors](errors.md)).
+
+## Strict JSON Schema dialect
+
+`validate_dialect` enforces a cross-provider JSON Schema subset ([dialect](../glossary.md#dialect)) without mutating or
+polyfilling the schema. It checks the following rules:
+
+- The root schema and every nested schema node must be a JSON object.
+- `type`, when present, must be a single string from `object`, `array`, `string`, `integer`, `number`, `boolean`, or
+  `null`.
+- Every node with `type: "object"` must set `additionalProperties: false`.
+- Total optional object properties across the schema (keys in `properties` omitted from `required`) cannot exceed `24`
+  (`MAX_OPTIONAL_PARAMETERS`).
+- Total `anyOf` branches across the schema cannot exceed `16` (`MAX_ANY_OF_PARAMETERS`).
+- `$ref` must be a string starting with `#/` that resolves to an entry in root `$defs` or `definitions`. External
+  `$ref` targets, unresolved internal `$ref` targets, and recursive `$ref` cycles are refused.
+- String `format`, when present, must be one of `date-time`, `time`, `date`, `duration`, `email`, `hostname`, `uri`,
+  `ipv4`, `ipv6`, or `uuid`.
+- Array `minItems`, when present, must be `0` or `1`.
+- Disallowed keywords anywhere in the schema are `oneOf`, `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`,
+  `multipleOf`, `minLength`, `maxLength`, `pattern`, `maxItems`, and `uniqueItems`.
+
+On failure, `validate_dialect` reports the first depth-first `DialectViolation` containing `path` (an RFC 6901 JSON
+Pointer, or `""` for the root) and `reason`. Function tool schemas follow separate strictness rules via
+`is_strict_conformant`; see [Tool use](tool-use.md).
+
+## Strict JSON parsing
+
+`LlmResponse.parse_json()` parses the response's concatenated text blocks (`response.text`) strictly as JSON (see
+[Responses](responses.md)). It never strips Markdown code fences or surrounding prose. Empty text, fenced JSON, or
+malformed JSON fail closed with `LlmProviderError` kind `parse`.
+
+In Go, `DecodeJSON(&dst)` decodes directly into a caller-supplied pointer; see [Names across languages](names.md) for
+all five language spellings.
+
+## Example
+
+The example validates a schema locally with `validate_dialect`, sends `ResponseFormatJsonSchema`, and parses the reply
+with `response.parse_json()`.
+
+```python
+import asyncio
+import os
+
+from descoped_llm_client import (
+    LlmRequest,
+    Message,
+    ResponseFormatJsonSchema,
+    openai,
+    validate_dialect,
+)
+
+SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["city", "temp_c", "observed_at"],
+    "properties": {
+        "city": {"type": "string"},
+        "temp_c": {"type": "integer"},
+        "observed_at": {"type": "string", "format": "date-time"},
+    },
+}
+
+
+async def main() -> None:
+    validate_dialect(SCHEMA)
+
+    request = LlmRequest(
+        model="gpt-6-luna",
+        messages=[Message.user("Report Oslo temperature in JSON.")],
+        max_tokens=128,
+        response_format=ResponseFormatJsonSchema(name="weather", schema=SCHEMA),
+    )
+    async with openai(
+        os.environ["OPENAI_API_KEY"],
+        base_url=os.environ.get("OPENAI_BASE_URL"),
+    ) as provider:
+        response = await provider.dispatch(request)
+        data = response.parse_json()
+        print(data)
+
+
+asyncio.run(main())
+```
+
+Recorded against a local loopback test server (`tck/server`) with `OPENAI_API_KEY=test-key` and `OPENAI_BASE_URL`
+pointing at the session URL:
+
+```text
+{'city': 'Oslo', 'temp_c': 12, 'observed_at': '2026-05-01T08:00:00Z'}
+```
+
+## Opt-in tool coercion
+
+When a provider or model does not advertise `structured_outputs`, or when a schema requires keywords outside the strict
+dialect, callers with no user tools can opt into [tool coercion](../glossary.md#tool-coercion). llm-client never falls
+back to tool coercion automatically.
+
+`coerce_via_tool_use(name, description, schema)` returns a `(ToolDefinition, ToolChoice)` pair with `ToolChoice` forced
+to `name` (see [Tool use](tool-use.md)). It deliberately bypasses `validate_dialect`. After dispatch,
+`extract_coerced_response(response, expected_name)` returns the JSON object `input` of the first `tool_use` block
+matching `expected_name`.
+
+Extraction fails closed with a closed two-variant `CoercionError` (see [Errors](errors.md) and
+[Names across languages](names.md)):
+
+| Variant | Fields | Meaning |
+| --- | --- | --- |
+| `no_tool_use_block` | *(none)* | The response contained no `tool_use` content block. |
+| `tool_name_mismatch` | `expected`, `found` | The response contained `tool_use` blocks, none named `expected`; `found` is the first name seen. |

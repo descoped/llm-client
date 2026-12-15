@@ -1,0 +1,418 @@
+---
+title: TypeScript
+description: TypeScript and Node 24 idioms and runnable examples for providers, requests, streaming, errors, cancellation and observers.
+order: 19
+section: Languages
+---
+
+# TypeScript
+
+`@descoped/llm-client` is an ESM TypeScript package targeting Node 24+ with zero runtime dependencies. It builds on
+Node built-in `node:http`/`node:https`, `AbortSignal`, `AsyncIterable`, and `Symbol.dispose`.
+
+## Installation from source
+
+`@descoped/llm-client` is pre-release and is not published to npm yet. Build the package in a sibling clone of the
+repository, then add it as a local file dependency.
+
+```sh
+pnpm --dir ../llm-client/ts install --frozen-lockfile && pnpm --dir ../llm-client/ts build
+pnpm add file:../llm-client/ts
+```
+
+The built package emits `"type": "module"` JavaScript and `.d.ts` declarations under `dist/` and requires Node 24 or
+later.
+
+## Building a provider and closing
+
+See [Providers and endpoints](providers.md), [Credentials](credentials.md), and [Secrets](secrets.md) for wire
+adapters, profile validation, and secret wiping rules.
+
+Direct factories (`openai`, `gemini`, `geminiVertex`, `anthropic`, `openrouter`, `openaiCompatible`, `azureOpenai`) and
+`createProvider` return an `LlmProvider` implementing `close()` and `[Symbol.dispose]()`. Use `using` in TypeScript
+5.2+ on Node 24+, or close the provider inside `try / finally`.
+
+`ProviderCredential` implements the same disposal contract. `createProvider` clones the credential into a
+provider-owned `Uint8Array`, so closing the input credential leaves the provider working.
+
+Data payloads (`ProviderProfileParams`, `LlmRequest`, `LlmResponse`, observer events) and
+`DirectFactoryOptions.base_url` use `snake_case`, while `ClientOptions` uses `camelCase` with `Ms` suffixes.
+`openaiCompatible` and `azureOpenai` take the endpoint as a positional argument and accept `ClientOptions` directly.
+
+```ts
+import {
+  createProvider,
+  openai,
+  ProviderCredential,
+  ProviderProfile,
+  type DirectFactoryOptions,
+} from "@descoped/llm-client";
+
+const apiKey = process.env["OPENAI_API_KEY"]!;
+const baseUrl = process.env["OPENAI_BASE_URL"] ?? "https://api.openai.com";
+
+const directOpts: DirectFactoryOptions = {
+  base_url: baseUrl,
+  unaryDeadlineMs: 30_000,
+};
+
+{
+  using provider = openai(apiKey, directOpts);
+  console.log(provider.name(), provider.kind(), provider.authMode());
+}
+
+const profile = ProviderProfile.create({
+  id: "openai-main",
+  kind: "openai",
+  base_url: baseUrl,
+});
+
+const provider = (() => {
+  using credential = ProviderCredential.apiKey(apiKey);
+  return createProvider(profile, credential, { connectTimeoutMs: 10_000 });
+})();
+
+try {
+  console.log(provider.name(), provider.minOutputTokens());
+} finally {
+  provider.close();
+}
+```
+
+Observed output when run locally.
+
+```text
+openai openai api_key
+openai-main 16
+```
+
+## Requests and responses
+
+See [Requests](requests.md), [Responses](responses.md), and [Structured output](structured-output.md) for request
+fields, content blocks, and strict schema validation.
+
+`createRequest` accepts `LlmRequestInput` and supplies empty defaults for `tools`, `response_format`, and `sampling`.
+Build messages with `systemMessage`, `userMessage`, `assistantMessage`, `toolResultMessage`, `toolErrorMessage`, or
+`toolResultsMessage` paired with `toolResultBlock`. Read plain `LlmResponse` values with the free helpers
+`responseText`, `responseThinking`, `responseToolUses`, `toAssistantMessage`, and `responseParseJson`.
+
+```ts
+import {
+  createRequest,
+  openai,
+  responseText,
+  responseThinking,
+  responseToolUses,
+  systemMessage,
+  toAssistantMessage,
+  userMessage,
+} from "@descoped/llm-client";
+
+const apiKey = process.env["OPENAI_API_KEY"]!;
+const baseUrl = process.env["OPENAI_BASE_URL"] ?? "https://api.openai.com";
+
+using provider = openai(apiKey, { base_url: baseUrl });
+const response = await provider.dispatch(
+  createRequest({
+    model: "gpt-6.2-sol",
+    max_tokens: 64,
+    reasoning: "low",
+    messages: [systemMessage("Be concise."), userMessage("Hi")],
+  }),
+);
+
+const assistantTurn = toAssistantMessage(response);
+console.log("text:", responseText(response));
+console.log("thinking:", responseThinking(response));
+console.log("tools:", responseToolUses(response).length);
+console.log("replay blocks:", assistantTurn.content.length);
+```
+
+Observed output against the local loopback test server (`tck/server`, scenario
+`wire/openai-responses/unary-chat-no-reasoning-double-count`).
+
+```text
+text: Hello!
+thinking: Short greeting.
+tools: 0
+replay blocks: 2
+```
+
+When a request sets `response_format` with `kind: "json_schema"`, parse the returned text strictly with
+`responseParseJson`.
+
+```ts
+import {
+  anthropic,
+  createRequest,
+  responseParseJson,
+  userMessage,
+} from "@descoped/llm-client";
+
+const apiKey = process.env["ANTHROPIC_API_KEY"]!;
+const baseUrl = process.env["ANTHROPIC_BASE_URL"] ?? "https://api.anthropic.com";
+
+using provider = anthropic(apiKey, { base_url: baseUrl });
+const response = await provider.dispatch(
+  createRequest({
+    model: "claude-opus-4-8",
+    max_tokens: 4096,
+    reasoning: "medium",
+    messages: [userMessage("Think about it")],
+    response_format: {
+      kind: "json_schema",
+      name: "Ok",
+      schema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["ok"],
+        properties: { ok: { type: "boolean" } },
+      },
+    },
+  }),
+);
+
+console.log(responseParseJson(response));
+```
+
+Observed output against `tck/server` (scenario `wire/anthropic/reasoning-merges-with-json-schema`).
+
+```text
+{ ok: true }
+```
+
+## Streaming
+
+See [Streaming](streaming.md) for chunk semantics and `StreamAggregator` invariants.
+
+`dispatchStream` returns `Promise<ChunkStream>`, where `ChunkStream` is `AsyncIterable<StreamingChunk>`. Iterate chunks
+with `for await`, or pass the stream to `collectStream(stream, onChunk)` to aggregate the final `LlmResponse` and close
+the iterator.
+
+```ts
+import {
+  collectStream,
+  createRequest,
+  openaiCompatible,
+  responseText,
+  userMessage,
+} from "@descoped/llm-client";
+
+const baseUrl = process.env["COMPAT_BASE_URL"] ?? "http://127.0.0.1:11434";
+const apiKey = process.env["COMPAT_API_KEY"];
+
+using provider = openaiCompatible(baseUrl, apiKey);
+const stream = await provider.dispatchStream(
+  createRequest({
+    model: "gpt-6-luna",
+    max_tokens: 64,
+    messages: [userMessage("Stream")],
+  }),
+);
+
+let streamed = "";
+const finalResponse = await collectStream(stream, (chunk) => {
+  if (chunk.kind === "text_delta") {
+    streamed += chunk.text;
+  }
+});
+
+console.log("streamed:", streamed);
+console.log("final:", responseText(finalResponse), finalResponse.finish_reason.kind);
+```
+
+Observed output against `tck/server` (scenario `wire/openai-chat/streaming-usage-and-done`).
+
+```text
+streamed: Hello
+final: Hello end_turn
+```
+
+## Errors
+
+See [Errors](errors.md) for the error taxonomy and retryability rules.
+
+Provider calls throw `LlmClientError` carrying a closed `LlmProviderError` union on `.error` (with `.kind` as a
+shorthand). Narrow with `err instanceof LlmClientError`, switch on `err.error.kind`, and end the `default` branch with
+`assertNever(err.error)`. Domain helpers throw matching wrapper classes (`ProfileValidationError`, `ModelRoutingError`,
+`StreamAggregatorError`, `ToolCoercionError`, `SseParserError`, `SchemaDialectError`).
+
+```ts
+import {
+  assertNever,
+  createRequest,
+  LlmClientError,
+  openai,
+  userMessage,
+} from "@descoped/llm-client";
+
+const apiKey = process.env["OPENAI_API_KEY"]!;
+const baseUrl = process.env["OPENAI_BASE_URL"] ?? "https://api.openai.com";
+
+using provider = openai(apiKey, { base_url: baseUrl });
+try {
+  await provider.dispatch(
+    createRequest({
+      model: "gpt-6.2-sol",
+      max_tokens: 32,
+      messages: [userMessage("Too long")],
+    }),
+  );
+} catch (err) {
+  if (!(err instanceof LlmClientError)) {
+    throw err;
+  }
+  switch (err.error.kind) {
+    case "cancelled":
+      console.log("cancelled");
+      break;
+    case "configuration":
+      console.log("configuration:", err.error.message);
+      break;
+    case "capability_unsupported":
+      console.log("unsupported:", err.error.capability);
+      break;
+    case "context_exceeded":
+      console.log("context_exceeded:", err.error.model);
+      break;
+    case "filtered":
+      console.log("filtered:", err.error.reason.kind);
+      break;
+    case "rate_limited":
+      console.log("rate_limited:", err.error.retry_after_seconds ?? "unspecified");
+      break;
+    case "transient":
+      console.log("transient:", err.error.status);
+      break;
+    case "upstream_timeout":
+      console.log("timeout:", err.error.phase);
+      break;
+    case "status":
+      console.log("status:", err.error.status);
+      break;
+    case "parse":
+    case "http":
+    case "internal":
+      console.log(err.error.kind, err.error.detail);
+      break;
+    default:
+      assertNever(err.error);
+  }
+}
+```
+
+Observed output against `tck/server` (scenario `wire/openai-responses/err-context-exceeded-400`).
+
+```text
+context_exceeded: gpt-6.2-sol
+```
+
+## Cancellation
+
+See [Cancellation](cancellation.md) for lifecycle checkpoints across unary calls, streams, and retry waits.
+
+`dispatch`, `dispatchStream`, and `listModels` accept an optional `AbortSignal` as their final argument. Any aborted
+caller signal (`AbortController` or `AbortSignal.timeout`) rejects with `LlmClientError` where
+`err.error.kind === "cancelled"`.
+
+```ts
+import {
+  createRequest,
+  LlmClientError,
+  openai,
+  userMessage,
+} from "@descoped/llm-client";
+
+const apiKey = process.env["OPENAI_API_KEY"]!;
+const baseUrl = process.env["OPENAI_BASE_URL"] ?? "https://api.openai.com";
+
+using provider = openai(apiKey, { base_url: baseUrl });
+const controller = new AbortController();
+controller.abort();
+
+try {
+  await provider.dispatch(
+    createRequest({
+      model: "gpt-6.2-sol",
+      max_tokens: 64,
+      messages: [userMessage("Hi")],
+    }),
+    controller.signal,
+  );
+} catch (err) {
+  if (err instanceof LlmClientError) {
+    console.log("error kind:", err.error.kind);
+  }
+}
+```
+
+Observed output when run locally.
+
+```text
+error kind: cancelled
+```
+
+## Observer and cassettes
+
+See [Observer](observer.md) and [Cassettes](cassettes.md) for event schemas and deterministic replay rules.
+
+Pass `{ observer: { onAttemptEnd, onCallEnd } }` in `ClientOptions` or `DirectFactoryOptions`. Both callbacks are
+required synchronous functions, and any throw or rejected promise is swallowed without affecting the call. Wrap a
+provider in `new RecordingProvider(live)` to record unary calls, export an `LlmCassette` with `toCassette(scenario)`,
+and replay offline with `ReplayProvider.fromCassette(kind, cassette)`.
+
+```ts
+import {
+  createRequest,
+  openai,
+  RecordingProvider,
+  ReplayProvider,
+  responseText,
+  systemMessage,
+  userMessage,
+  type AttemptEndEvent,
+  type CallEndEvent,
+} from "@descoped/llm-client";
+
+const apiKey = process.env["OPENAI_API_KEY"]!;
+const baseUrl = process.env["OPENAI_BASE_URL"] ?? "https://api.openai.com";
+
+const observer = {
+  onAttemptEnd(event: AttemptEndEvent): void {
+    console.log("attempt:", event.operation, event.attempt, event.http_status);
+  },
+  onCallEnd(event: CallEndEvent): void {
+    console.log("call:", event.operation, event.outcome, event.attempts);
+  },
+};
+
+const request = createRequest({
+  model: "gpt-6.2-sol",
+  max_tokens: 64,
+  reasoning: "low",
+  messages: [systemMessage("Be concise."), userMessage("Hi")],
+});
+
+using live = openai(apiKey, { base_url: baseUrl, observer });
+using recorder = new RecordingProvider(live);
+
+const liveResponse = await recorder.dispatch(request);
+const cassette = recorder.toCassette("greeting");
+
+using replayer = ReplayProvider.fromCassette("openai", cassette);
+const replayedResponse = await replayer.dispatch(request);
+console.log("replay match:", responseText(liveResponse) === responseText(replayedResponse));
+```
+
+Observed output against `tck/server` (scenario `wire/openai-responses/unary-chat-no-reasoning-double-count`).
+
+```text
+attempt: dispatch 1 200
+call: dispatch ok 1
+replay match: true
+```
+
+## Next
+
+- [Names across languages](names.md) maps every TypeScript symbol to Rust, Python, Java, and Go.
+- [Getting started](getting-started.md) covers cloning the repository and running a first call.

@@ -1,9 +1,11 @@
+import { basePathOf } from '@krantho/static/base-path'
 import type { Metadata, Viewport } from 'next'
 import Link from 'next/link'
 import { GitHubLink, Logo } from '../components/brand'
 import { MenuButton } from '../components/menu-button'
+import { Search } from '../components/search'
 import { ThemeSwitch, themeScript } from '../components/theme-switch'
-import { site } from '../lib/krantho'
+import { docLinks, site } from '../lib/krantho'
 import './globals.css'
 
 const { name, description, baseUrl } = site.config.site
@@ -25,7 +27,13 @@ export const viewport: Viewport = {
   ],
 }
 
-export default function RootLayout({ children }: { children: React.ReactNode }): React.ReactElement {
+export default async function RootLayout({
+  children,
+}: {
+  children: React.ReactNode
+}): Promise<React.ReactElement> {
+  // The sidebar's groups in its order, which search narrows its results by
+  const groups = [...new Set((await docLinks()).map((link) => link.group))]
   return (
     // The theme script sets data-theme before React hydrates, so the attribute differs from the server's HTML
     <html lang="en" suppressHydrationWarning>
@@ -42,10 +50,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }):
               <Logo />
             </Link>
             <nav id="header-nav" className="header-nav" aria-label="Site">
-              <Link href="/docs/">Get started</Link>
+              <Link href="/docs/guide/getting-started/">Get started</Link>
               <Link href="/docs/">Documentation</Link>
             </nav>
             <div className="header-actions">
+              <Search basePath={basePathOf(baseUrl)} groups={groups} />
               <ThemeSwitch />
               <GitHubLink />
               <MenuButton />

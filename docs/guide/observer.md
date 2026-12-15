@@ -1,0 +1,151 @@
+---
+title: Observer
+description: Attach ClientOptions.observer to inspect every HTTP attempt and finished call without built-in logging.
+order: 16
+section: Testing and observability
+---
+
+# Observer
+
+`LlmObserver` is an optional hook on `ClientOptions` that reports every HTTP attempt and every completed provider call.
+The client has no global observer, no telemetry environment variables, and no built-in logger. Callers build metrics,
+traces, and logs on top of these events.
+
+An observer defines two synchronous methods (`on_attempt_end` and `on_call_end`) and attaches through `create_provider`
+or any direct vendor factory. Passing `ClientOptions.observer` straight to a concrete adapter constructor fails closed
+with `LlmProviderError.configuration` instead of ignoring the hook. A provider created without an observer is not
+wrapped and adds no overhead.
+
+Observation covers `dispatch`, `dispatch_stream`, and `list_models`. `ReplayProvider` makes no network requests and does
+not invoke an observer. See [Names across languages](names.md) for method and field names in Rust, TypeScript, Java, and
+Go, and [Glossary](../glossary.md#observer) for the term definition.
+
+## Event order
+
+For each call, the client delivers every `AttemptEndEvent` in order before delivering a single `CallEndEvent`. Resource
+teardown of HTTP responses and streams runs before, and independently of, the observer.
+
+```mermaid
+sequenceDiagram
+    participant Caller
+    participant Client
+    participant Vendor
+    participant Observer
+    Caller->>Client: dispatch(request)
+    Client->>Vendor: Attempt 1 (HTTP POST)
+    Vendor-->>Client: 429 (Retry-After: 0)
+    Client->>Observer: on_attempt_end(attempt=1, status=429, retry=retry_after)
+    Client->>Vendor: Attempt 2 (HTTP POST)
+    Vendor-->>Client: 200 OK
+    Client->>Observer: on_attempt_end(attempt=2, status=200)
+    Client->>Observer: on_call_end(outcome=ok, attempts=2)
+    Client-->>Caller: LlmResponse
+```
+
+## Attempt events
+
+`on_attempt_end` receives an `AttemptEndEvent` after each HTTP attempt finishes. A streaming attempt ends when response
+headers arrive, and each `list_models` page request counts as its own attempt.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `call_id` | integer | Per-provider call counter starting at `1`; links attempts to `CallEndEvent` |
+| `operation` | `Operation` | `dispatch`, `dispatch_stream`, or `list_models` |
+| `attempt` | integer | Attempt counter within the call, starting at `1` |
+| `http_status` | integer or absent | HTTP status code; omitted when no response head arrived |
+| `duration_ms` | integer | Milliseconds from sending the request to receiving response headers or failing |
+| `safe_headers` | map of strings | Allowlisted response headers (see [Secrets](secrets.md)); empty when no response arrived |
+| `retry` | `RetryWait` or absent | Present only on a `429` attempt that will be retried |
+
+`RetryWait` carries `delay_ms` (the capped wait before the next attempt) and `source` (`RetrySource`), which is
+`retry_after` when parsed from `Retry-After` or `backoff` when computed from the exponential curve. See
+[Retries and timeouts](retries-and-timeouts.md) for retry and wait limits.
+
+## Call events
+
+`on_call_end` receives one `CallEndEvent` when a call completes, fails, or closes early. Token usage and finish reasons
+stay on `LlmResponse` and are not duplicated here.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `call_id` | integer | Matches `call_id` on every `AttemptEndEvent` for the call |
+| `operation` | `Operation` | `dispatch`, `dispatch_stream`, or `list_models` |
+| `provider` | string | Profile `id` |
+| `provider_kind` | `ProviderKind` | Wire protocol (`openai`, `openai_compatible`, `gemini`, `anthropic`, or `openrouter`) |
+| `model` | string or absent | Requested model ID; omitted for `list_models` |
+| `outcome` | `CallOutcome` | `ok`, `error`, or `abandoned` (stream closed or dropped before finishing) |
+| `duration_ms` | integer | Milliseconds across the full call, including retry waits and streaming body time |
+| `attempts` | integer | HTTP attempts made; `0` when refused before any network call |
+| `ttft_ms` | integer or absent | Streaming only; milliseconds to first `text_delta`, `thinking_delta`, `tool_use_start`, or `redacted_thinking` |
+| `error_kind` | string or absent | Closed `LlmProviderError` kind when `outcome` is `error` |
+| `timeout_phase` | string or absent | `request_deadline`, `awaiting_response`, or `stream_idle` when `error_kind` is `upstream_timeout` |
+
+The synthetic `model_id` chunk emitted at stream start does not count as output for `ttft_ms`. If a caller neither
+finishes nor closes a stream, no `CallEndEvent` fires; closing an unfinished stream emits `abandoned` (see
+[Streaming](streaming.md)).
+
+## Privacy and fault containment
+
+Observer events carry numbers, enums, identifiers, and allowlisted headers (see [Secrets](secrets.md)). Events never
+contain request or response bodies, URLs, credentials, model output, or headers outside that allowlist.
+
+Callbacks run inline on the caller's task or thread and must not block. Share an observer across concurrent calls only
+when it is safe for concurrent access.
+
+Any exception, panic, or rejected promise is swallowed so it never changes the call outcome, masks an error, or leaks a
+stream. Python catches `Exception` so `asyncio.CancelledError` still propagates, and Java rethrows
+`VirtualMachineError`.
+
+## Example
+
+This Python script attaches an observer that counts attempts and logs each event as JSON via `to_json()`.
+
+```python
+import asyncio
+import json
+import os
+
+from descoped_llm_client import (
+    AttemptEndEvent, CallEndEvent, ClientOptions, LlmRequest, Message, openai,
+)
+
+
+class JsonObserver:
+    def __init__(self) -> None:
+        self.attempts = 0
+
+    def on_attempt_end(self, event: AttemptEndEvent) -> None:
+        self.attempts += 1
+        print(json.dumps({"event": "attempt_end", **event.to_json()}))
+
+    def on_call_end(self, event: CallEndEvent) -> None:
+        print(json.dumps({"event": "call_end", **event.to_json()}))
+
+
+async def main() -> None:
+    observer = JsonObserver()
+    request = LlmRequest(model="gpt-6.2-sol", messages=[Message.user("Ping")], max_tokens=32)
+
+    async with openai(
+        os.environ["LLM_API_KEY"],
+        base_url=os.environ["LLM_BASE_URL"],
+        options=ClientOptions(observer=observer),
+    ) as provider:
+        response = await provider.dispatch(request)
+
+    print(f"reply={response.text} observed_attempts={observer.attempts}")
+
+
+asyncio.run(main())
+```
+
+In this run against the local loopback test server (`tck/server`), attempt 1 returns `429` with `retry-after: 0`,
+`x-ratelimit-remaining-requests: 0`, and `set-cookie`. Attempt 2 returns `200` with `x-request-id: req_demo_2` and
+`set-cookie`. The observer strips `set-cookie` from both events and prints this output.
+
+```text
+{"event": "attempt_end", "call_id": 1, "operation": "dispatch", "attempt": 1, "duration_ms": 9, "safe_headers": {"retry-after": "0", "x-ratelimit-remaining-requests": "0"}, "http_status": 429, "retry": {"delay_ms": 0, "source": "retry_after"}}
+{"event": "attempt_end", "call_id": 1, "operation": "dispatch", "attempt": 2, "duration_ms": 1, "safe_headers": {"x-request-id": "req_demo_2"}, "http_status": 200}
+{"event": "call_end", "call_id": 1, "operation": "dispatch", "provider": "openai", "provider_kind": "openai", "outcome": "ok", "duration_ms": 10, "attempts": 2, "model": "gpt-6.2-sol"}
+reply=Pong observed_attempts=2
+```

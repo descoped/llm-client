@@ -10,14 +10,60 @@ order: 0
 llm-client is a direct client for model vendors in Rust, TypeScript, Python, Java and Go. These pages are written for
 developers, and for the AI assistants that work with them.
 
+## Start here
+
 - [How it works](how-it-works.md): the parts a call passes through, and how five implementations stay alike.
+- [Design principles](design.md): the wire boundary llm-client owns and the factual reason for each invariant.
 - [Glossary](glossary.md): the terms llm-client uses, each defined once.
 
 ## Using llm-client
 
-- [Getting started](guide/getting-started.md): install the library and make a first call.
+- [Getting started](guide/getting-started.md): add llm-client from source and run a first call.
+
+### Core
+
+- [Providers and endpoints](guide/providers.md): the five provider kinds, profile rules, direct factories, and choosing
+  Responses or Chat Completions.
+- [Credentials](guide/credentials.md): credential variants, provider compatibility rules, and auth mode projections.
+- [Requests](guide/requests.md): `LlmRequest`, messages, content blocks, sampling, and preflight checks.
+- [Responses](guide/responses.md): `LlmResponse`, projections, per-vendor token accounting, and finish reasons.
+- [Tool use](guide/tool-use.md): tool definitions, tool choice, multi-turn loops, and signature replay.
+- [Reasoning](guide/reasoning.md): reasoning effort per dialect and verbatim thinking round trips.
+- [Structured output](guide/structured-output.md): strict JSON Schema dialect validation, `parse_json`, and opt-in
+  tool coercion.
+- [Streaming](guide/streaming.md): `dispatch_stream`, chunk kinds, `StreamAggregator`, `collect_stream`, and SSE bounds.
+- [Models and routing](guide/models-and-routing.md): one credential across many models, `list_models()`, fail-closed
+  routing, and `reconcile_catalog`.
+
+### Reliability and security
+
+- [Errors](guide/errors.md): the closed `LlmProviderError` vocabulary, related error sets, and error hygiene.
+- [Retries and timeouts](guide/retries-and-timeouts.md): `ClientOptions`, the four timeouts, bounded `429` retries,
+  redirect refusal, and body limits.
+- [Cancellation](guide/cancellation.md): per-language cancellation primitives, retry-wait interruption, and tie rules.
+- [Secrets](guide/secrets.md): redaction, safe header capture, memory wiping on close or drop, and Java off-heap
+  storage.
+
+### Testing and observability
+
+- [Cassettes](guide/cassettes.md): `RecordingProvider`, `ReplayProvider`, and cross-language RFC 8785 digests.
+- [Observer](guide/observer.md): `ClientOptions.observer`, attempt and call events, privacy rules, and containment.
+
+### Languages
+
+- [Names across languages](guide/names.md): every type, factory, method, option, and error across all five languages.
+- [Rust](guide/rust.md): Rust 2024 idioms and runnable examples.
+- [TypeScript](guide/typescript.md): TypeScript and Node 24 idioms and runnable examples.
+- [Python](guide/python.md): Python 3.11 idioms and runnable examples.
+- [Java](guide/java.md): Java 25 JPMS idioms and runnable examples.
+- [Go](guide/go.md): Go 1.26 standard-library idioms and runnable examples.
 
 ## Working on llm-client
 
-- [Architecture](developer/architecture.md): how the specification, the conformance suite and the five implementations
-  fit together.
+- [Architecture](developer/architecture.md): internal layers, five-language module layouts, and runtime dependencies.
+- [Specification](developer/specification.md): how `spec/v0.1.md` and `spec/schemas/` are structured and validated.
+- [Conformance suite](developer/tck.md): Layer 1 vectors, Layer 2 wire scenarios, loopback server, and parity gate.
+- [Wire adapters](developer/wire-adapters.md): adapter translation rules and every union touched by a new kind.
+- [Changing behaviour](developer/changing-behaviour.md): the strict change order and verification gate.
+- [CI, smoke tests and releases](developer/ci-and-releases.md): toolchain matrices, opt-in live smoke tests, site
+  builds, and pre-release packaging.

@@ -1,0 +1,116 @@
+---
+title: CI, smoke tests and releases
+description: >-
+  Continuous integration matrices, opt-in live vendor smoke tests, documentation site builds and pre-release packaging.
+order: 6
+---
+
+# CI, smoke tests and releases
+
+This page covers the GitHub Actions workflows, dependency update policy, opt-in live vendor smoke tests, and pre-release
+packaging coordinates. For conformance test mechanics, see [Conformance suite](tck.md). For making contract changes
+across all five languages, see [Changing behaviour](changing-behaviour.md).
+
+## Continuous integration
+
+The main workflow in `.github/workflows/ci.yml` runs on pushes to `main`, pull requests targeting `main`, and manual
+dispatch. Changes limited to `docs/**`, `site/**`, `.github/workflows/pages.yml`, `LICENSE`, or `.gitignore` skip this
+workflow.
+
+The `tck` job runs first. It validates Draft 2020-12 JSON schemas, TCK vectors, wire scenarios, and `tck/manifest.json`
+with `tck/verify_parity.py --require-jsonschema`. It also runs `cargo fmt --check`,
+`cargo clippy --all-targets -- -D warnings`, and `cargo test --locked` on `tck/server`.
+
+Five per-language jobs depend on `tck`. Each job checks formatting, linting, types, and unit plus conformance tests, and
+verifies its `tck-report-<lang>.json` against `tck/manifest.json`.
+
+| Language | Toolchain matrix in `ci.yml` | Verification steps |
+|---|---|---|
+| Rust | Pinned `1.100.1` (`rust/rust-toolchain.toml`, edition 2024, MSRV `1.100`) | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --locked` |
+| TypeScript | Node `24` (floor) and `26` (latest LTS), `pnpm` 12 | `pnpm install --frozen-lockfile`, `typecheck`, `build`, `test` |
+| Python | Python `3.11` (floor), `3.12`, `3.13`, `3.14`, `3.15`, `uv` | `uv sync --frozen`, `ruff check`, `ruff format --check`, `ty check`, `pytest` |
+| Java | Temurin JDK `25` (build release) and `27` (latest) | `./mvnw -B test javadoc:javadoc`, `./mvnw -B -Psafe-buffers test` |
+| Go | `go/go.mod` floor (`1.26`) and `stable` (latest) | `gofmt -l go`, `go vet ./...`, `go test -race -count=1 ./...` |
+
+Every language suite includes an always-on loopback smoke self-test that starts `tck/server` with
+`tck/smoke-selftest/smoke-scenarios.json`. The self-test runs the same five smoke assertions against all six target
+shapes (`smoke/openai`, `smoke/gemini`, `smoke/anthropic`, `smoke/openrouter`, `smoke/azure`, and `smoke/compat`) and
+verifies captured wire traffic.
+
+On pushes or manual runs on `main`, the `snapshot` job runs after `tck` and all five language jobs succeed. It checks
+for a `-SNAPSHOT` version in `java/pom.xml`, obtains a 15-minute OIDC CodeArtifact token, and deploys to
+`maven.descoped.io` with `credentialScope=strict` and `deployAtEnd=true`. Pull requests never run this job.
+
+## Dependency updates
+
+`.github/renovate.json` schedules weekly updates before 06:00 Monday (`Europe/Oslo`) and enforces a three-day
+`minimumReleaseAge` soak window. Digest updates, pin updates, and `@krantho/**` site packages are exempt from the soak.
+
+Non-major library updates across all five languages arrive in one grouped pull request (`non-major dependencies`).
+GitHub Actions stay in a separate pull request (`GitHub Actions`) pinned by full commit SHA.
+
+Renovate does not bump language floor versions (`java-jdk` is disabled, and `typescript` stays on `<7`). Lockfile
+maintenance runs on the first day of each month and merges automatically once all CI checks pass.
+
+## Live vendor smoke tests
+
+Live vendor smoke tests call real vendor endpoints and never run in pull requests or normal CI. Run all five languages
+with `just smoke`, or run a single language with `just smoke-rust`, `just smoke-ts`, `just smoke-python`,
+`just smoke-java`, or `just smoke-go`.
+
+Every `just smoke-*` recipe sets `LLM_CLIENT_LIVE_SMOKE=1` and `SMOKE_REQUIRE_ANY=1`. If no vendor environment variables
+are configured, the harness prints the expected variable groups and fails instead of passing without a live call.
+
+```sh
+just smoke-python
+```
+
+```console
+Failed: SMOKE_REQUIRE_ANY is set, but no live smoke vendor environment variables are configured.
+```
+
+Each configured target runs five checks in order.
+
+1. `unary_text`: unary dispatch verifying non-empty `model_id`, non-empty text, positive token counts, and a normal
+   finish reason (`end_turn`, `max_tokens`, or `stop_sequence`).
+2. `stream_text`: streaming dispatch fed through `StreamAggregator`, verifying at least one text delta chunk and a
+   complete finalized response.
+3. `tool_roundtrip`: forced `get_weather` tool call on turn 1 followed by a turn 2 `ToolResult` with tool choice set to
+   none.
+4. `structured_output`: JSON Schema response format (`smoke_answer`) verifying valid JSON with `ok: true` and
+   `answer: 42`.
+5. `list_models`: live model listing verifying at least one entry with non-empty `id` and `capabilities`.
+
+Every language reads the same environment variables and default models.
+
+| Target | Required variables | Optional overrides (default) |
+|---|---|---|
+| `openai` | `OPENAI_API_KEY` | `SMOKE_OPENAI_MODEL` (`gpt-6-luna`), `SMOKE_OPENAI_BASE_URL` |
+| `gemini` | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | `SMOKE_GEMINI_MODEL` (`gemini-3.5-flash-lite`), `SMOKE_GEMINI_BASE_URL` |
+| `anthropic` | `ANTHROPIC_API_KEY` | `SMOKE_ANTHROPIC_MODEL` (`claude-sonnet-4-6`), `SMOKE_ANTHROPIC_BASE_URL` |
+| `openrouter` | `OPENROUTER_API_KEY` | `SMOKE_OPENROUTER_MODEL` (`openai/gpt-6-luna`), `SMOKE_OPENROUTER_BASE_URL` |
+| `azure` | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT` | `SMOKE_AZURE_MODEL` (`AZURE_OPENAI_DEPLOYMENT`), `SMOKE_AZURE_API_VERSION` (`2025-04-01-preview`) |
+| `compat` | `SMOKE_COMPAT_BASE_URL`, `SMOKE_COMPAT_MODEL` | `SMOKE_COMPAT_API_KEY` |
+
+## Documentation site
+
+`.github/workflows/pages.yml` runs on pushes and pull requests to `main` touching `docs/**`, `site/**`, or
+`.github/workflows/pages.yml`. It installs `site/` with `pnpm` on Node 24 using full git history and builds the static
+output for `https://llmc.descoped.io`. The job then runs `pnpm run check-links` so any broken link fails the run.
+
+On non-pull-request runs on `main`, the `deploy` job publishes `site/out` to GitHub Pages when the repository variable
+`PAGES_PUBLISH` is `true`. Locally, run `just site-dev` for a development server or `just site-build` to build and check
+links.
+
+## Pre-release packaging
+
+llm-client is pre-release. Nothing is published to crates.io, npm, PyPI, or Maven Central yet, and no Go module version
+is tagged. Add any language from a local clone as described in [Getting started](../guide/getting-started.md).
+
+| Language | Package or module coordinate | Registry status |
+|---|---|---|
+| Rust | `descoped-llm-client` (library `descoped_llm_client`) | crates.io, not yet published |
+| TypeScript | `@descoped/llm-client` | npm, not yet published |
+| Python | `descoped-llm-client` (import `descoped_llm_client`) | PyPI, not yet published |
+| Java | `io.descoped.llm:llm-client` (module `io.descoped.llm.client`) | SNAPSHOTs on `https://maven.descoped.io/` from `main`; Maven Central not yet published |
+| Go | `github.com/descoped/llm-client/go` | Untagged; use local `replace` in `go.mod` |

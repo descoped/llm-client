@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 320" width="720" height="320" role="img" aria-labelledby="boundary-title boundary-desc">
+  <title id="boundary-title">What llm-client owns and what stays in your application</title>
+  <desc id="boundary-desc">Three columns from left to right. Your application owns configuration and secret storage, prompts, tools and agent loops, and logging, metrics and tracing. llm-client sits in the middle and owns one wire boundary: validated profiles and isolated credentials, pre-flight and schema checks, native vendor wire adapters, timeouts, 429 retries, SSE parsing and cancellation, typed responses and stream aggregation, and cassettes plus an observer hook. Vendor APIs sit on the right over HTTPS.</desc>
+  <style>
+    .bg { fill: var(--diagram-bg, #ffffff); }
+    .box { fill: var(--diagram-box, #f6f8fa); stroke: var(--diagram-line, #8c959f); stroke-width: 1.2; }
+    .accent { fill: var(--diagram-accent-bg, #ddf4ff); stroke: var(--diagram-accent, #0969da); stroke-width: 1.6; }
+    .part { fill: var(--diagram-bg, #ffffff); stroke: var(--diagram-accent, #0969da); stroke-width: 1; }
+    .api { fill: var(--diagram-box, #f6f8fa); stroke: var(--diagram-accent, #0969da); stroke-width: 1.6; }
+    .frame { fill: none; stroke: var(--diagram-line, #8c959f); stroke-width: 1.2; stroke-dasharray: 6 4; }
+    .dash { stroke-dasharray: 5 4; }
+    .edge { fill: none; stroke: var(--diagram-line, #8c959f); stroke-width: 1.5; }
+    .head { fill: var(--diagram-line, #8c959f); }
+    text { fill: var(--diagram-text, #1f2328); font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif; font-size: 13px; }
+    .title { font-size: 14px; font-weight: 600; }
+    .small { font-size: 11.5px; fill: var(--diagram-muted, #59636e); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; fill: var(--diagram-muted, #59636e); }
+    @media (prefers-color-scheme: dark) {
+      .bg, .part { fill: var(--diagram-bg, #0d1117); }
+      .box, .api { fill: var(--diagram-box, #161b22); }
+      .box, .frame { stroke: var(--diagram-line, #6e7681); }
+      .accent { fill: var(--diagram-accent-bg, #0c2d4d); stroke: var(--diagram-accent, #4493f8); }
+      .part, .api { stroke: var(--diagram-accent, #4493f8); }
+      .edge { stroke: var(--diagram-line, #6e7681); }
+      .head { fill: var(--diagram-line, #6e7681); }
+      text { fill: var(--diagram-text, #e6edf3); }
+      .small, .mono { fill: var(--diagram-muted, #9198a1); }
+    }
+  </style>
+  <defs>
+    <marker id="boundary-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head" d="M0 0 L10 5 L0 10 z"/>
+    </marker>
+  </defs>
+  <rect class="bg" width="720" height="320"/>
+  <rect class="frame" x="12" y="12" width="204" height="296" rx="12"/>
+  <text class="title" x="24" y="36">Your application</text>
+  <rect class="box" x="24" y="48" width="180" height="68" rx="8"/>
+  <text class="title" x="36" y="72">Config and secrets</text>
+  <text class="small" x="36" y="90">files, env vars, vaults</text>
+  <text class="small" x="36" y="105">loading and key rotation</text>
+  <rect class="box" x="24" y="132" width="180" height="80" rx="8"/>
+  <text class="title" x="36" y="158">Prompts and loops</text>
+  <text class="small" x="36" y="178">templates, memory, RAG</text>
+  <text class="small" x="36" y="195">tool runs and agent loops</text>
+  <rect class="box" x="24" y="228" width="180" height="64" rx="8"/>
+  <text class="title" x="36" y="252">Observability</text>
+  <text class="small" x="36" y="272">logging, metrics, tracing</text>
+  <path class="edge" d="M216 65 H250" marker-end="url(#boundary-arrow)"/>
+  <path class="edge" d="M216 164 H250" marker-end="url(#boundary-arrow)"/>
+  <path class="edge" d="M252 184 H218" marker-end="url(#boundary-arrow)"/>
+  <path class="edge dash" d="M252 275 H218" marker-end="url(#boundary-arrow)"/>
+  <rect class="accent" x="252" y="12" width="284" height="296" rx="12"/>
+  <text class="title" x="264" y="36">llm-client</text>
+  <rect class="part" x="264" y="48" width="260" height="34" rx="6"/>
+  <text x="278" y="70">Profiles and isolated credentials</text>
+  <rect class="part" x="264" y="90" width="260" height="34" rx="6"/>
+  <text x="278" y="112">Pre-flight and schema checks</text>
+  <rect class="part" x="264" y="132" width="260" height="34" rx="6"/>
+  <text x="278" y="154">Native vendor wire adapters</text>
+  <rect class="part" x="264" y="174" width="260" height="34" rx="6"/>
+  <text x="278" y="196">Timeouts, 429 retry, SSE, cancel</text>
+  <rect class="part" x="264" y="216" width="260" height="34" rx="6"/>
+  <text x="278" y="238">Typed responses and stream fold</text>
+  <rect class="part" x="264" y="258" width="260" height="34" rx="6"/>
+  <text x="278" y="280">Cassettes and observer hook</text>
+  <text class="small" x="560" y="154" text-anchor="middle">HTTPS</text>
+  <path class="edge" d="M536 164 H582" marker-end="url(#boundary-arrow)"/>
+  <path class="edge" d="M584 184 H538" marker-end="url(#boundary-arrow)"/>
+  <rect class="box" x="584" y="64" width="124" height="200" rx="8"/>
+  <text class="title" x="598" y="90">Vendor APIs</text>
+  <text class="small" x="598" y="118">OpenAI</text>
+  <text class="small" x="598" y="140">Anthropic</text>
+  <text class="small" x="598" y="162">Gemini</text>
+  <text class="small" x="598" y="184">OpenRouter</text>
+  <text class="small" x="598" y="206">Azure OpenAI</text>
+  <text class="small" x="598" y="228">Compatible</text>
+  <text class="small" x="598" y="244">servers</text>
+</svg>

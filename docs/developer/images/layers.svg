@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 340" width="720" height="340" role="img" aria-labelledby="layers-title layers-desc">
+  <title id="layers-title">Internal layers inside each language implementation</title>
+  <desc id="layers-desc">Six vertical layers inside each language implementation: facade and factories flow down through profile, credential and routing, preflight and schema validation, five native wire adapters, shared egress with SSE parsing and StreamAggregator, and the native HTTP stack. On the right, cassettes wrap the LlmProvider boundary and an observer receives call-end events from the facade and attempt-end events from shared egress.</desc>
+  <style>
+    .bg { fill: var(--diagram-bg, #ffffff); }
+    .box { fill: var(--diagram-box, #f6f8fa); stroke: var(--diagram-line, #8c959f); stroke-width: 1.2; }
+    .accent { fill: var(--diagram-accent-bg, #ddf4ff); stroke: var(--diagram-accent, #0969da); stroke-width: 1.6; }
+    .part { fill: var(--diagram-bg, #ffffff); stroke: var(--diagram-accent, #0969da); stroke-width: 1; }
+    .api { fill: var(--diagram-box, #f6f8fa); stroke: var(--diagram-accent, #0969da); stroke-width: 1.6; }
+    .frame { fill: none; stroke: var(--diagram-line, #8c959f); stroke-width: 1.2; stroke-dasharray: 6 4; }
+    .dash { stroke-dasharray: 5 4; }
+    .edge { fill: none; stroke: var(--diagram-line, #8c959f); stroke-width: 1.5; }
+    .head { fill: var(--diagram-line, #8c959f); }
+    text { fill: var(--diagram-text, #1f2328); font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif; font-size: 13px; }
+    .title { font-size: 14px; font-weight: 600; }
+    .small { font-size: 11.5px; fill: var(--diagram-muted, #59636e); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10.5px; fill: var(--diagram-muted, #59636e); }
+    @media (prefers-color-scheme: dark) {
+      .bg, .part { fill: var(--diagram-bg, #0d1117); }
+      .box, .api { fill: var(--diagram-box, #161b22); }
+      .box, .frame { stroke: var(--diagram-line, #6e7681); }
+      .accent { fill: var(--diagram-accent-bg, #0c2d4d); stroke: var(--diagram-accent, #4493f8); }
+      .part, .api { stroke: var(--diagram-accent, #4493f8); }
+      .edge { stroke: var(--diagram-line, #6e7681); }
+      .head { fill: var(--diagram-line, #6e7681); }
+      text { fill: var(--diagram-text, #e6edf3); }
+      .small, .mono { fill: var(--diagram-muted, #9198a1); }
+    }
+  </style>
+  <defs>
+    <marker id="layers-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path class="head" d="M0 0 L10 5 L0 10 z"/>
+    </marker>
+  </defs>
+  <rect class="bg" width="720" height="340"/>
+  <rect class="accent" x="12" y="10" width="480" height="270" rx="12"/>
+  <text class="title" x="24" y="29">Internal layers</text>
+  <rect class="part" x="24" y="36" width="456" height="32" rx="6"/>
+  <text class="title" x="36" y="57">Facade &amp; factories</text>
+  <text class="small" x="468" y="57" text-anchor="end">create_provider, direct factories</text>
+  <path class="edge" d="M252 68 V80" marker-end="url(#layers-arrow)"/>
+  <rect class="part" x="24" y="82" width="456" height="32" rx="6"/>
+  <text class="title" x="36" y="103">Profile, credential &amp; routing</text>
+  <text class="small" x="468" y="103" text-anchor="end">validation, wiping, model routes</text>
+  <path class="edge" d="M252 114 V126" marker-end="url(#layers-arrow)"/>
+  <rect class="part" x="24" y="128" width="456" height="32" rx="6"/>
+  <text class="title" x="36" y="149">Preflight &amp; schema validation</text>
+  <text class="small" x="468" y="149" text-anchor="end">capabilities, strict JSON Schema</text>
+  <path class="edge" d="M252 160 V172" marker-end="url(#layers-arrow)"/>
+  <rect class="part" x="24" y="174" width="456" height="40" rx="6"/>
+  <text class="title" x="36" y="192">Wire adapters</text>
+  <text class="mono" x="36" y="207">openai · openai_compatible · gemini · anthropic · openrouter</text>
+  <path class="edge" d="M252 214 V226" marker-end="url(#layers-arrow)"/>
+  <rect class="part" x="24" y="228" width="456" height="42" rx="6"/>
+  <text class="title" x="36" y="246">Shared egress, SSE parser &amp; StreamAggregator</text>
+  <text class="small" x="36" y="262">timeouts, 429 retry, cancellation, line limits, stream folding</text>
+  <path class="edge" d="M252 270 V290" marker-end="url(#layers-arrow)"/>
+  <rect class="box" x="12" y="292" width="480" height="38" rx="8"/>
+  <text class="title" x="24" y="309">Native HTTP stack</text>
+  <text class="mono" x="24" y="323">reqwest+rustls · node:http(s) · httpx · java.net.http · net/http</text>
+  <rect class="frame" x="516" y="36" width="192" height="244" rx="12"/>
+  <text class="title" x="528" y="55">Wrappers</text>
+  <rect class="api" x="528" y="64" width="168" height="84" rx="8"/>
+  <text class="title" x="540" y="84">Cassettes</text>
+  <text class="mono" x="540" y="102">RecordingProvider</text>
+  <text class="mono" x="540" y="117">ReplayProvider</text>
+  <text class="small" x="540" y="136">wraps LlmProvider</text>
+  <rect class="api" x="528" y="162" width="168" height="108" rx="8"/>
+  <text class="title" x="540" y="182">Observer</text>
+  <text class="mono" x="540" y="200">LlmObserver</text>
+  <text class="small" x="540" y="219">call end from facade</text>
+  <text class="small" x="540" y="236">attempt end from egress</text>
+  <text class="small" x="540" y="253">errors contained</text>
+  <path class="edge dash" d="M528 96 H504 V48 H482" marker-end="url(#layers-arrow)"/>
+  <path class="edge dash" d="M480 58 H496 V196 H526" marker-end="url(#layers-arrow)"/>
+  <path class="edge dash" d="M480 249 H526" marker-end="url(#layers-arrow)"/>
+</svg>

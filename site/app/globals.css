@@ -208,6 +208,240 @@ a {
   display: none;
 }
 
+/* Search (components/search.tsx): a button in the header that looks like a field, and the dialog it opens, near the
+   top of the window, as wide as a column of text. On a phone the button is an icon, and the dialog takes the width. */
+.search-button {
+  align-items: center;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+  cursor: pointer;
+  display: flex;
+  font: inherit;
+  font-size: var(--text-sm);
+  gap: var(--space-2);
+  height: 2.25rem;
+  margin-right: var(--space-2);
+  padding: 0 var(--space-2) 0 var(--space-3);
+  width: 13rem;
+}
+
+.search-button:hover {
+  border-color: var(--color-text-muted);
+  color: var(--color-text);
+}
+
+.search-button-text {
+  flex: 1;
+  text-align: left;
+}
+
+.search-button-key,
+.search-keys kbd {
+  background: var(--color-sunken);
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  color: var(--color-text-muted);
+  font: var(--text-xs) / 1.4 var(--font-text);
+  padding: 0 0.35rem;
+}
+
+.search-dialog {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: 0 1.5rem 3rem rgb(0 0 0 / 0.25);
+  color: var(--color-text);
+  display: none;
+  flex-direction: column;
+  margin: 10vh auto auto;
+  max-height: 80vh;
+  max-width: calc(100vw - 2 * var(--space-4));
+  padding: 0;
+  width: 42rem;
+}
+
+.search-dialog[open] {
+  display: flex;
+}
+
+.search-dialog::backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
+
+/* The page under the dialog does not scroll */
+html:has(.search-dialog[open]) {
+  overflow: hidden;
+}
+
+.search-head {
+  align-items: center;
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+}
+
+.search-head svg {
+  flex: none;
+}
+
+.search-input {
+  background: none;
+  border: 0;
+  color: var(--color-text);
+  flex: 1;
+  font: inherit;
+  font-size: var(--text-lg);
+  min-width: 0;
+  padding: var(--space-2) 0;
+}
+
+.search-input:focus {
+  outline: none;
+}
+
+.search-input::placeholder {
+  color: var(--color-text-muted);
+}
+
+.search-head:focus-within {
+  box-shadow: inset 0 -2px 0 var(--color-focus);
+}
+
+.search-close {
+  background: none;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  color: var(--color-text);
+  cursor: pointer;
+  flex: none;
+  font: inherit;
+  font-size: var(--text-sm);
+  min-height: 2rem;
+  padding: 0.2rem 0.7rem;
+}
+
+.search-filter {
+  align-items: center;
+  display: flex;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  padding: var(--space-3) var(--space-4) 0;
+}
+
+.search-filter label {
+  color: var(--color-text-muted);
+}
+
+.search-filter select {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  color: var(--color-text);
+  font: inherit;
+  max-width: 100%;
+  min-height: 2rem;
+  min-width: 0;
+  padding: 0.2rem 0.4rem;
+}
+
+.search-status,
+.search-note {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
+}
+
+.search-status:empty {
+  display: none;
+}
+
+.search-note code {
+  background: var(--color-sunken);
+  border-radius: 4px;
+  font: 0.9em var(--font-mono);
+  padding: 0.05rem 0.3rem;
+}
+
+.search-results {
+  list-style: none;
+  margin: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 var(--space-2) var(--space-2);
+}
+
+.search-results:empty {
+  display: none;
+}
+
+.search-hit a {
+  border-radius: var(--radius-sm);
+  color: var(--color-text);
+  display: block;
+  padding: var(--space-2) var(--space-3);
+  text-decoration: none;
+}
+
+.search-hit-sub a {
+  border-left: 2px solid var(--color-border);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  margin-left: var(--space-4);
+}
+
+.search-hit[aria-selected='true'] a {
+  background: var(--color-sunken);
+  box-shadow: inset 3px 0 0 var(--color-accent);
+}
+
+.search-hit-head {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+}
+
+.search-hit-title {
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
+.search-hit-sub .search-hit-title {
+  font-size: var(--text-sm);
+}
+
+.search-hit-group {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.search-hit-excerpt {
+  color: var(--color-text-muted);
+  display: block;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.search-hit-excerpt mark {
+  background: color-mix(in srgb, var(--color-accent) 22%, transparent);
+  border-radius: 2px;
+  color: var(--color-text);
+  padding: 0 0.1em;
+}
+
+.search-keys {
+  border-top: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
+}
+
 /* The landing page: every section is a row of one of three kinds, each balanced on its own centre line. No cards and
    no frames: space parts the rows, colour is kept for what acts or answers. Below 80rem a row is one column, 46rem
    at most.
@@ -301,9 +535,214 @@ a {
   margin-bottom: 0;
 }
 
+.row-side > .fig + .prose {
+  margin-top: var(--space-4);
+}
+
+.row-side .prose > table:first-child {
+  margin-top: 0;
+}
+
+.row-side .prose > table:last-child {
+  margin-bottom: 0;
+}
+
+/* Living figures of the landing page (components/figures.tsx): four stops, three seconds each, moved by CSS alone. */
+.fig {
+  display: block;
+  font-family: var(--font-mono);
+  height: auto;
+  width: 100%;
+}
+
+@media (max-width: 40rem) {
+  .row-side:has(> .fig) {
+    overflow-x: auto;
+  }
+
+  .fig {
+    min-width: 34rem;
+  }
+}
+
+.fig text {
+  fill: var(--color-text);
+  font-size: 12.5px;
+}
+
+.fig .fig-small {
+  fill: var(--color-text-muted);
+  font-family: var(--font-text);
+  font-size: 11px;
+}
+
+.fig .fig-told {
+  fill: var(--color-text-muted);
+  font-family: var(--font-text);
+  font-size: 12.5px;
+}
+
+.fig .fig-title {
+  font-family: var(--font-text);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.fig .fig-answer {
+  fill: var(--color-accent);
+  font-weight: 600;
+}
+
+.fig-card {
+  fill: var(--color-surface);
+  stroke: var(--color-border);
+  stroke-width: 1.2;
+}
+
+.fig-frame-accent {
+  fill: color-mix(in srgb, var(--color-accent) 7%, var(--color-surface));
+  stroke: var(--color-accent);
+  stroke-width: 1.4;
+}
+
+.fig-embedded {
+  fill: var(--color-sunken);
+  stroke: var(--color-text-muted);
+  stroke-dasharray: 4 3;
+  stroke-width: 1;
+}
+
+.fig-bar {
+  fill: var(--color-sunken);
+  stroke: var(--color-border);
+  stroke-width: 1.1;
+}
+
+.fig-bar-on {
+  fill: color-mix(in srgb, var(--color-accent) 22%, var(--color-surface));
+  stroke: var(--color-accent);
+  stroke-width: 1.6;
+}
+
+.fig-bar-warn {
+  fill: color-mix(in srgb, var(--color-danger) 18%, var(--color-surface));
+  stroke: var(--color-danger);
+  stroke-width: 1.6;
+}
+
+.fig-edge,
+.fig-axis-line {
+  fill: none;
+  stroke: var(--color-text-muted);
+  stroke-width: 1.4;
+}
+
+.fig-dash {
+  stroke-dasharray: 5 4;
+}
+
+.fig-flow-on {
+  stroke: var(--color-accent);
+  stroke-width: 2.2;
+}
+
+.fig-arrow {
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+}
+
+.fig-link {
+  animation: fig-flow 1.2s linear infinite;
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-dasharray: 6 5;
+  stroke-width: 1.8;
+}
+
+.fig-marker {
+  fill: var(--color-surface);
+  stroke: var(--color-text-muted);
+  stroke-width: 1.8;
+}
+
+.fig-marker-fill {
+  fill: var(--color-accent);
+  stroke: var(--color-accent);
+  stroke-width: 1.8;
+}
+
+.fig-marker-on {
+  fill: var(--color-accent);
+  stroke: var(--color-accent);
+  stroke-width: 2;
+}
+
+.fig .s0,
+.fig .s1,
+.fig .s2,
+.fig .s3 {
+  animation: fig-step 12s infinite;
+  opacity: 0;
+}
+
+.fig .s0 {
+  animation-delay: 0s;
+}
+
+.fig .s1 {
+  animation-delay: -9s;
+}
+
+.fig .s2 {
+  animation-delay: -6s;
+}
+
+.fig .s3 {
+  animation-delay: -3s;
+  opacity: 1;
+}
+
+@keyframes fig-step {
+  0%,
+  24.9% {
+    opacity: 1;
+  }
+
+  25%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes fig-flow {
+  to {
+    stroke-dashoffset: -22;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fig .s0,
+  .fig .s1,
+  .fig .s2 {
+    opacity: 0;
+  }
+
+  .fig .s3 {
+    opacity: 1;
+  }
+}
+
 .hero {
   align-items: center;
   padding-top: clamp(2.5rem, 1.5rem + 4vw, 5rem);
+}
+
+.hero > .row-part {
+  grid-column: 1 / -1;
+  max-width: 48rem;
 }
 
 /* The release the page is about, a line above the headline */
@@ -947,10 +1386,47 @@ html:has(.figure-dialog[open]) {
   }
 }
 
+/* Not wide enough for the header's links and a field: search is its icon and its key */
+@media (max-width: 64rem) {
+  .search-button {
+    width: auto;
+  }
+
+  .search-button-text {
+    display: none;
+  }
+}
+
 /* A phone or a narrow window: one column, the sidebar behind the menu button */
 @media (max-width: 48rem) {
   .header-nav {
     display: none;
+  }
+
+  /* Search is an icon, as the theme and GitHub are; the keys of a keyboard are not shown */
+  .search-button {
+    background: none;
+    border: 0;
+    height: 2.5rem;
+    justify-content: center;
+    margin-right: 0;
+    padding: 0;
+    width: 2.5rem;
+  }
+
+  .search-button:hover {
+    background: var(--color-sunken);
+  }
+
+  .search-button-text,
+  .search-button-key,
+  .search-keys {
+    display: none;
+  }
+
+  .search-dialog {
+    margin-top: var(--space-4);
+    max-height: calc(100dvh - 2 * var(--space-4));
   }
 
   .site-body {
@@ -1037,9 +1513,14 @@ html:has(.figure-dialog[open]) {
     gap: 0;
   }
 
+  .header-actions .github {
+    display: none;
+  }
+
   .github,
   .icon-button,
-  .menu-button {
+  .menu-button,
+  .search-button {
     height: 2.25rem;
     width: 2.25rem;
   }

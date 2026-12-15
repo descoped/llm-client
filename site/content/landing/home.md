@@ -17,65 +17,373 @@ secondary-href: "/docs/how-it-works/"
 
 ## One call that works with every vendor
 
-<!-- draft pending -->
-This section is being written.
+Build one `LlmRequest` and call `dispatch` for a single response, or `dispatch_stream` for typed chunks. Every
+[provider kind](/docs/glossary/#provider-kind) speaks its vendor's own HTTP wire format through one shared interface.
+
+- **Five native wire dialects**\
+  `openai` speaks Responses, `anthropic` speaks Messages, `gemini` speaks the Gemini API and Vertex AI, `openrouter`
+  speaks OpenRouter Chat Completions, and `openai_compatible` reaches Azure OpenAI deployments and local loopback
+  servers
+- **One credential per platform**\
+  Pass one key or token for a provider, choose `model` and `max_tokens` per request, and route every model that
+  platform serves without repeating credentials
+- **Seven direct factories**\
+  Start with `openai`, `anthropic`, `gemini`, `gemini_vertex`, `openrouter`, `openai_compatible`, or `azure_openai`,
+  or construct from a secret-free [profile](/docs/glossary/#profile) with `create_provider`
+
+[Read providers and endpoints](/docs/guide/providers/)
+
+```rust
+use descoped_llm_client::{
+    CancellationToken, LlmRequest, Message, openai,
+};
+
+async fn ask() -> Result<(), Box<dyn std::error::Error>> {
+    let provider = openai(std::env::var("OPENAI_API_KEY")?)?;
+    let request = LlmRequest::new(
+        "gpt-6-luna",
+        vec![Message::user("Explain RFC 8785 in one sentence.")],
+        256,
+    );
+    let reply = provider
+        .dispatch(request, &CancellationToken::new())
+        .await?;
+    println!("{}", reply.text());
+    Ok(())
+}
+```
 
 ## How a call travels from your code to the vendor
 
-<!-- draft pending -->
-This section is being written.
+Every call passes through four layers inside `llm-client`. The provider validates the request and holds an isolated
+copy of the credential. The adapter builds the vendor's payload, egress enforces timeouts and `429` retries over HTTP,
+and the answer returns as one typed `LlmResponse`.
+
+Two optional wrappers sit at the edge. Cassettes record and replay unary calls offline, and an
+[observer](/docs/glossary/#observer) receives attempt and call events without touching the payload.
+
+[Read how it works](/docs/how-it-works/)
 
 ## The same library in five languages
 
-<!-- draft pending -->
-This section is being written.
+Each implementation uses its language's own concurrency, closing, and error idioms while passing the same shared
+conformance suite. Every language builds independently with minimal or zero runtime dependencies.
+
+[See every name across all five languages](/docs/guide/names/)
+
+| Language | Toolchain | Runtime dependencies | Call style | Secret cleanup |
+|---|---|---|---|---|
+| [Rust](/docs/guide/rust/) | Rust 2024 | `reqwest` (rustls), `tokio`, `zeroize` | `async` | Wiped on drop |
+| [TypeScript](/docs/guide/typescript/) | Node 24+ | None (`node:http`, `node:https`) | `Promise` | `close()` / `using` |
+| [Python](/docs/guide/python/) | Python 3.11+ | `httpx` | `async`/`await` | `aclose()` / `async with` |
+| [Java](/docs/guide/java/) | Java 25, JPMS | `jackson-databind`; optional `safe-buffers` | Blocking | `close()` / try-with-resources |
+| [Go](/docs/guide/go/) | Go 1.26 | None (Go standard library) | Blocking + `context` | `Close()` |
 
 ## What comes back is typed
 
-<!-- draft pending -->
-This section is being written.
+`LlmResponse` returns ordered content blocks (`text`, `thinking`, `redacted_thinking`, `tool_use`), a closed
+[finish reason](/docs/glossary/#finish-reason), and token usage. On OpenAI dialects, `output_tokens` already includes
+reasoning tokens and is never added twice.
+
+Opaque vendor [reasoning signatures](/docs/glossary/#reasoning-signature), encrypted blocks, and redacted thinking stay
+verbatim. Calling `to_assistant_message()` replays the whole turn unchanged, `Message.tool_results()` sends tool
+outputs back, and `parse_json()` parses structured JSON strictly without stripping code fences.
+
+[Read responses and projections](/docs/guide/responses/)
+
+```python
+import asyncio, os
+from descoped_llm_client import LlmRequest, Message, openai
+
+async def main() -> None:
+    async with openai(
+        os.environ["OPENAI_API_KEY"],
+        base_url=os.environ.get("OPENAI_BASE_URL"),
+    ) as provider:
+        reply = await provider.dispatch(LlmRequest(
+            model="gpt-6.2-sol",
+            messages=[Message.user("Say hello.")],
+            max_tokens=64,
+        ))
+    print("text:", reply.text)
+    print("thinking:", reply.thinking)
+    print(
+        "finish:", reply.finish_reason.kind,
+        "out:", reply.usage.output_tokens,
+    )
+    next_msg = reply.to_assistant_message()
+    print("replay blocks:", len(next_msg.content))
+
+asyncio.run(main())
+```
+
+<!-- label: Observed against the loopback test server -->
+```text
+text: Hello!
+thinking: Short greeting.
+finish: end_turn out: 42
+replay blocks: 2
+```
 
 ## Streaming ends in the same response as a plain call
 
-<!-- draft pending -->
-This section is being written.
+`dispatch_stream` yields twelve closed chunk kinds parsed through a bounded server-sent-events parser with a 1 MiB line
+limit. One normative [aggregator](/docs/glossary/#aggregator) folds those chunks into the exact `LlmResponse` that
+`dispatch` returns, including finish reason normalization and truncated tool-call handling.
+
+`collect_stream` pushes each chunk into the aggregator before invoking your callback and always closes the stream when
+done or when your callback fails.
+
+[Read streaming](/docs/guide/streaming/)
+
+```python
+async with openai_compatible(
+    os.environ["LLM_BASE_URL"],
+    api_key=os.environ["LLM_API_KEY"],
+) as provider:
+    stream = await provider.dispatch_stream(req)
+    reply = await collect_stream(
+        stream,
+        lambda c: print(c.text, end="", flush=True)
+        if isinstance(c, TextDeltaChunk) else None,
+    )
+print(reply.text, reply.finish_reason.kind)
+```
+
+<!-- label: Observed against the loopback test server -->
+```text
+Hello
+Hello end_turn
+```
 
 ## Checked before anything is sent
 
-<!-- draft pending -->
-This section is being written.
+`llm-client` runs [preflight](/docs/glossary/#preflight) checks and isolates credentials before opening a socket, so
+configuration mistakes fail immediately with a typed error.
+
+### Parameters and capabilities
+
+Unknown configuration keys, empty or duplicate tool names, `max_tokens` below the provider minimum (16 on OpenAI
+Responses, 1 elsewhere), `top_k` on the OpenAI family, and invalid JSON Schema dialects are refused locally. Requests
+needing tool use, structured outputs, or streaming fail with `capability_unsupported` when the provider does not
+advertise them.
+
+[Read requests and preflight](/docs/guide/requests/)
+
+### Credentials and secrets
+
+Credentials must be printable ASCII with no edge spaces, and incompatible kinds fail as `configuration`. Formatting or
+serializing a credential always prints `<redacted:kind>`. Each provider owns its own copy of the secret bytes, wipes
+them on close or drop, and refuses subsequent calls.
+
+[Read secrets handling](/docs/guide/secrets/)
+
+### Endpoints and routes
+
+Plain `http://` URLs are refused everywhere except exact loopback addresses, and URLs with userinfo, queries, or
+fragments are rejected. Azure fields on non-compatible providers fail closed. Model routing refuses ambiguous matches
+with `ambiguous_provider` instead of picking a hidden winner.
+
+[Read models and routing](/docs/guide/models-and-routing/)
 
 ## Retries, timeouts and cancellation
 
-<!-- draft pending -->
-This section is being written.
+Production HTTP [egress](/docs/glossary/#egress) rules are built into every adapter so callers do not reimplement them
+per vendor.
+
+### Four bounded timeouts
+
+Every call runs under configurable positive timeouts: `30 s` to connect, `120 s` unary deadline, `600 s` awaiting
+stream headers, and `600 s` raw-byte stream idle (reset by SSE keep-alive comments). Redirects are never followed, so
+credentials never leave their origin. Unary responses cap at 32 MiB and error bodies truncate at 1 MiB.
+
+[Read retries and timeouts](/docs/guide/retries-and-timeouts/)
+
+### Rate-limit retries only
+
+Only HTTP `429` is retried automatically, up to 6 retries (7 attempts). The client honours `Retry-After` seconds or
+HTTP-date values capped at `60 s`, or falls back to exponential backoff from `0.5 s` to `8 s`. Server `5xx`, timeouts,
+and transport failures return immediately so callers decide whether to retry.
+
+[Read errors](/docs/guide/errors/)
+
+### One cancellation error
+
+Every language accepts its native cancellation primitive: `CancellationToken` in Rust, Python, and Java, `AbortSignal`
+in TypeScript, and `context.Context` in Go. Cancellation interrupts retry sleeps and active streams, wins ties against
+transport errors, and surfaces as `cancelled`.
+
+[Read cancellation](/docs/guide/cancellation/)
 
 ## Watch every attempt with one hook
 
-<!-- draft pending -->
-This section is being written.
+Attach one optional `observer` in `ClientOptions` when building a provider. `on_attempt_end` fires after each HTTP
+attempt with the status, duration, [safe headers](/docs/glossary/#safe-header) from an explicit allowlist, and any
+`429` retry delay. `on_call_end` fires once per call with the outcome (`ok`, `error`, or `abandoned`), attempt count,
+duration, time to first output chunk, and error kind.
+
+Events hold numbers and short names only: no bodies, URLs, credentials, or model output. An observer that throws or
+panics is swallowed so it never alters a call. There is no built-in logging or global hook; callers wire metrics,
+traces, and logs on top.
+
+[Read observer](/docs/guide/observer/)
+
+```ts
+import {
+  createRequest, openai, userMessage,
+} from "@descoped/llm-client";
+
+const observer = {
+  onAttemptEnd(e) {
+    console.log("attempt", e.attempt, e.http_status,
+      e.retry?.source ?? "ok");
+  },
+  onCallEnd(e) {
+    console.log("call", e.outcome, "attempts:", e.attempts);
+  },
+};
+
+using provider = openai(process.env.OPENAI_API_KEY!, {
+  base_url: process.env.OPENAI_BASE_URL,
+  observer,
+});
+
+await provider.dispatch(createRequest({
+  model: "gpt-6.2-sol",
+  max_tokens: 32,
+  messages: [userMessage("Ping")],
+}));
+```
+
+<!-- label: Observed against a 429-then-200 test server -->
+```text
+attempt 1 429 retry_after
+attempt 2 200 ok
+call ok attempts: 2
+```
 
 ## Test your code without a network
 
-<!-- draft pending -->
-This section is being written.
+Wrap any provider in `RecordingProvider` to capture successful unary exchanges into an `LlmCassette`, then replay them
+offline with `ReplayProvider`. Every entry is keyed by the SHA-256 hash of the RFC 8785 canonical JSON request, so a
+[cassette](/docs/glossary/#cassette) recorded in one language replays in all five.
+
+Replay serves matching digests in FIFO order and fails closed with `internal` on a miss. Cassettes cover unary calls
+only; `ReplayProvider` refuses `dispatch_stream` with `capability_unsupported` and `list_models` with `configuration`.
+
+[Read cassettes](/docs/guide/cassettes/)
+
+```python
+import asyncio, json, os
+from descoped_llm_client import (
+    LlmCassette, LlmRequest, Message, RecordingProvider,
+    ReplayProvider, openai_compatible,
+)
+
+async def main() -> None:
+    req = LlmRequest(
+        model="local-model",
+        messages=[Message.user("Hi")],
+        max_tokens=32,
+    )
+    async with openai_compatible(os.environ["LLM_BASE_URL"]) as live:
+        rec = RecordingProvider(live)
+        recorded = await rec.dispatch(req)
+    saved = json.dumps(rec.into_cassette("greeting").to_dict())
+
+    cassette = LlmCassette.from_dict(json.loads(saved))
+    async with ReplayProvider.from_cassette("replay", cassette) as r:
+        replayed = await r.dispatch(req)
+    print("equal:", recorded.text == replayed.text, repr(replayed.text))
+
+asyncio.run(main())
+```
+
+<!-- label: Observed against the loopback test server -->
+```text
+equal: True 'Hi from local!'
+```
 
 ## One specification and one test suite for five implementations
 
-<!-- draft pending -->
-This section is being written.
+Every change in behaviour follows one order: the normative specification in `spec/v0.1.md`, the shared
+[TCK](/docs/glossary/#tck) vectors and wire scenarios, the Rust reference implementation, then TypeScript, Python,
+Java, and Go.
+
+Layer 1 checks pure rules (profiles, redaction, routing, schema dialect, SSE, aggregation, retries, safe headers,
+digests). Layer 2 runs each language's real HTTP and SSE stack against a shared loopback server. The
+[parity](/docs/glossary/#parity) gate requires every language to pass every case in `tck/manifest.json`. Hosted vendor
+wire shapes are proven by these shared scenarios; live vendor smoke tests are opt-in with caller credentials.
+
+[Read conformance suite](/docs/developer/tck/)
 
 ## What llm-client leaves out on purpose
 
-<!-- draft pending -->
-This section is being written.
+`llm-client` owns one boundary: validated parameters and credentials in, the vendor's wire request out, a typed
+response or chunk stream back. Everything outside that boundary belongs to your application.
+[Read design principles](/docs/design/)
+
+### No framework or agent layer
+
+There are no chains, prompt templates, agent loops, memory stores, or retrieval pipelines. Application control flow
+stays plain code in your own language without inheriting a framework lifecycle.
+
+### No configuration loader or proxy
+
+Core packages never read YAML, TOML, `.env`, or environment files and never embed an HTTP gateway or proxy server.
+Your application loads configuration and secrets with its own tools and passes plain typed values in.
+
+### No tool runner or hidden state
+
+There is no automatic tool executor, hidden retry of non-`429` failures, automatic schema coercion, or bundled model
+catalog. Your code runs tools, decides fallback policy, and supplies the catalog it trusts.
 
 ## Written for developers and AI assistants
 
-<!-- draft pending -->
-This section is being written.
+Every documentation page carries a one-sentence description indexed in [`/llms.txt`](/llms.txt), stable GitHub
+heading anchors, complete closed vocabularies, and examples run against the repository's own toolchains. Concept pages
+stay language-neutral and link to one authoritative name table plus dedicated pages for all five languages.
+
+[Browse the documentation](/docs/)
+
+| Resource | What it gives a reader |
+|---|---|
+| [`/llms.txt`](/llms.txt) | Machine-readable index of every page and its one-sentence description |
+| [Concept guides](/docs/guide/providers/) | One page per topic with closed tables, diagrams, and a runnable example |
+| [Names table](/docs/guide/names/) | Every type, factory, method, option, and error mapped across five languages |
+| [Language pages](/docs/guide/rust/) | Native idioms and compiled examples for Rust, TypeScript, Python, Java, and Go |
+| [Glossary](/docs/glossary/) | Every library term defined once at a stable heading anchor |
+| [Specification guide](/docs/developer/specification/) | Map of `spec/v0.1.md` and every JSON Schema in `spec/schemas/` |
 
 ## Add it to your project
 
-<!-- draft pending -->
-This section is being written.
+`llm-client` is pre-release and is not published to crates.io, npm, PyPI, Maven Central, or a Go module tag yet. Clone
+the repository and depend on the language directory directly.
+
+Read [Getting started](/docs/guide/getting-started/), jump to your language
+([Rust](/docs/guide/rust/), [TypeScript](/docs/guide/typescript/), [Python](/docs/guide/python/),
+[Java](/docs/guide/java/), [Go](/docs/guide/go/)), or read the
+[specification guide](/docs/developer/specification/).
+
+<!-- label: Install from a sibling clone of descoped/llm-client -->
+```sh
+# Rust (Rust 2024)
+cargo add --path ../llm-client/rust
+
+# TypeScript (Node 24+, pnpm)
+pnpm --dir ../llm-client/ts install --frozen-lockfile
+pnpm --dir ../llm-client/ts build
+pnpm add file:../llm-client/ts
+
+# Python (Python 3.11+, uv)
+uv add ../llm-client/python
+
+# Java (Java 25, Maven Wrapper)
+../llm-client/java/mvnw -f ../llm-client/java/pom.xml \
+  install -DskipTests
+
+# Go (Go 1.26)
+go mod edit \
+  -require github.com/descoped/llm-client/go@v0.0.0 \
+  -replace github.com/descoped/llm-client/go=../llm-client/go
+```

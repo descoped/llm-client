@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 400" width="720" height="400" role="img" aria-labelledby="kinds-title kinds-desc">
+  <title id="kinds-title">The five provider kinds, their wires and what builds them</title>
+  <desc id="kinds-desc">A secret-free ProviderProfile and a secret-bearing ProviderCredential pass into create_provider. The profile kind selects one of five wire adapters, and an incompatible credential is refused. openai speaks the Responses API to api.openai.com, openai_compatible speaks Chat Completions to any endpoint including local servers and Azure OpenAI, gemini speaks generateContent to the Gemini API or Vertex AI, anthropic speaks the Messages API to api.anthropic.com, and openrouter speaks Chat Completions to openrouter.ai at /api/v1/chat/completions. ProviderCredential also projects to a secret-free ProviderAuthMode for status output.</desc>
+  <style>
+    .bg { fill: var(--diagram-bg, #ffffff); }
+    .box { fill: var(--diagram-box, #f6f8fa); stroke: var(--diagram-line, #8c959f); stroke-width: 1.2; }
+    .accent { fill: var(--diagram-accent-bg, #ddf4ff); stroke: var(--diagram-accent, #0969da); stroke-width: 1.6; }
+    .part { fill: var(--diagram-bg, #ffffff); stroke: var(--diagram-accent, #0969da); stroke-width: 1; }
+    .api { fill: var(--diagram-box, #f6f8fa); stroke: var(--diagram-accent, #0969da); stroke-width: 1.6; }
+    .frame { fill: none; stroke: var(--diagram-line, #8c959f); stroke-width: 1.2; stroke-dasharray: 6 4; }
+    .dash { stroke-dasharray: 5 4; }
+    .edge { fill: none; stroke: var(--diagram-line, #8c959f); stroke-width: 1.5; }
+    .head { fill: var(--diagram-line, #8c959f); }
+    text { fill: var(--diagram-text, #1f2328); font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif; font-size: 13px; }
+    .title { font-size: 14px; font-weight: 600; }
+    .small { font-size: 11.5px; fill: var(--diagram-muted, #59636e); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10.5px; fill: var(--diagram-muted, #59636e); }
+    @media (prefers-color-scheme: dark) {
+      .bg, .part { fill: var(--diagram-bg, #0d1117); }
+      .box, .api { fill: var(--diagram-box, #161b22); }
+      .box, .frame { stroke: var(--diagram-line, #6e7681); }
+      .accent { fill: var(--diagram-accent-bg, #0c2d4d); stroke: var(--diagram-accent, #4493f8); }
+      .part, .api { stroke: var(--diagram-accent, #4493f8); }
+      .edge { stroke: var(--diagram-line, #6e7681); }
+      .head { fill: var(--diagram-line, #6e7681); }
+      text { fill: var(--diagram-text, #e6edf3); }
+      .small, .mono { fill: var(--diagram-muted, #9198a1); }
+    }
+  </style>
+  <defs>
+    <marker id="kinds-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head" d="M0 0 L10 5 L0 10 z"/>
+    </marker>
+  </defs>
+  <rect class="bg" width="720" height="400"/>
+  <rect class="box" x="12" y="64" width="164" height="112" rx="8"/>
+  <text class="title" x="24" y="88">ProviderProfile</text>
+  <text class="small" x="24" y="108">secret-free</text>
+  <text class="small" x="24" y="124">id, kind, base_url,</text>
+  <text class="small" x="24" y="140">serves, defaults,</text>
+  <text class="small" x="24" y="156">deployment, api_version</text>
+  <rect class="box" x="12" y="216" width="164" height="84" rx="8"/>
+  <text class="title" x="24" y="240">ProviderCredential</text>
+  <text class="small" x="24" y="260">holds the secret:</text>
+  <text class="small" x="24" y="276">api_key, oauth_bearer,</text>
+  <text class="small" x="24" y="292">gcp_adc</text>
+  <rect class="box" x="12" y="332" width="164" height="56" rx="8"/>
+  <text class="title" x="24" y="352">ProviderAuthMode</text>
+  <text class="small" x="24" y="368">secret-free projection</text>
+  <text class="small" x="24" y="383">for status output</text>
+  <path class="edge dash" d="M94 300 V330" marker-end="url(#kinds-arrow)"/>
+  <path class="edge" d="M176 120 H202" marker-end="url(#kinds-arrow)"/>
+  <path class="edge" d="M176 258 H202" marker-end="url(#kinds-arrow)"/>
+  <rect class="accent" x="204" y="12" width="352" height="376" rx="12"/>
+  <text class="title" x="218" y="34">create_provider</text>
+  <text class="small" x="218" y="52">kind picks the adapter; a wrong credential is refused</text>
+  <rect class="part" x="218" y="64" width="324" height="56" rx="6"/>
+  <text class="title" x="230" y="83">openai</text>
+  <text class="small" x="230" y="99">Responses API</text>
+  <text class="mono" x="336" y="99">POST /v1/responses</text>
+  <text class="small" x="230" y="114">api_key as Bearer token</text>
+  <path class="edge" d="M542 92 H578" marker-end="url(#kinds-arrow)"/>
+  <rect class="box" x="580" y="64" width="128" height="56" rx="8"/>
+  <text class="title" x="592" y="88">OpenAI</text>
+  <text class="small" x="592" y="106">api.openai.com</text>
+  <rect class="part" x="218" y="128" width="324" height="56" rx="6"/>
+  <text class="title" x="230" y="147">openai_compatible</text>
+  <text class="small" x="230" y="163">Chat Completions</text>
+  <text class="mono" x="336" y="163">POST /v1/chat/completions</text>
+  <text class="small" x="230" y="178">api_key (none on loopback); Azure: api-key header</text>
+  <path class="edge" d="M542 156 H578" marker-end="url(#kinds-arrow)"/>
+  <rect class="box" x="580" y="128" width="128" height="56" rx="8"/>
+  <text class="title" x="592" y="152">Any endpoint</text>
+  <text class="small" x="592" y="170">local, Azure OpenAI</text>
+  <rect class="part" x="218" y="192" width="324" height="56" rx="6"/>
+  <text class="title" x="230" y="211">gemini</text>
+  <text class="small" x="230" y="227">Gemini API</text>
+  <text class="mono" x="336" y="227">POST …:generateContent</text>
+  <text class="small" x="230" y="242">api_key or oauth_bearer; Vertex: gcp_adc</text>
+  <path class="edge" d="M542 220 H578" marker-end="url(#kinds-arrow)"/>
+  <rect class="box" x="580" y="192" width="128" height="56" rx="8"/>
+  <text class="title" x="592" y="216">Gemini</text>
+  <text class="small" x="592" y="234">API or Vertex AI</text>
+  <rect class="part" x="218" y="256" width="324" height="56" rx="6"/>
+  <text class="title" x="230" y="275">anthropic</text>
+  <text class="small" x="230" y="291">Messages API</text>
+  <text class="mono" x="336" y="291">POST /v1/messages</text>
+  <text class="small" x="230" y="306">api_key as x-api-key, or oauth_bearer</text>
+  <path class="edge" d="M542 284 H578" marker-end="url(#kinds-arrow)"/>
+  <rect class="box" x="580" y="256" width="128" height="56" rx="8"/>
+  <text class="title" x="592" y="280">Anthropic</text>
+  <text class="small" x="592" y="298">api.anthropic.com</text>
+  <rect class="part" x="218" y="320" width="324" height="56" rx="6"/>
+  <text class="title" x="230" y="339">openrouter</text>
+  <text class="small" x="230" y="355">Chat Completions</text>
+  <text class="mono" x="336" y="355">POST /api/v1/chat/completions</text>
+  <text class="small" x="230" y="370">api_key as Bearer token</text>
+  <path class="edge" d="M542 348 H578" marker-end="url(#kinds-arrow)"/>
+  <rect class="box" x="580" y="320" width="128" height="56" rx="8"/>
+  <text class="title" x="592" y="344">OpenRouter</text>
+  <text class="small" x="592" y="362">openrouter.ai</text>
+</svg>

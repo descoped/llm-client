@@ -1,0 +1,237 @@
+---
+title: Names across languages
+description: Every llm-client type, factory, method, option and error name across Rust, TypeScript, Python, Java and Go.
+order: 17
+section: Languages
+---
+
+# Names across languages
+
+All five implementations expose the same contract under each language's naming conventions. In Java, core types live in
+`io.descoped.llm.client`; subpackage names appear in each section where they differ.
+
+## Packages and modules
+
+| Concept | Rust | TypeScript | Python | Java | Go |
+| --- | --- | --- | --- | --- | --- |
+| Package or module | `descoped-llm-client` | `@descoped/llm-client` | `descoped-llm-client` | `io.descoped.llm:llm-client` | `github.com/descoped/llm-client/go` |
+| Import name | `descoped_llm_client` | `@descoped/llm-client` | `descoped_llm_client` | `io.descoped.llm.client` | `llmclient` |
+
+## Provider factories and construction
+
+Rust pairs each direct factory with a `*_with` variant for custom base URLs or `ClientOptions`. TypeScript takes an
+optional options object, and Python uses keyword arguments. Java overloads static methods on `LlmProviders` (including
+`char[]` overloads), and Go takes variadic `DirectOption` functions.
+
+| Concept | Rust | TypeScript | Python | Java | Go |
+| --- | --- | --- | --- | --- | --- |
+| Create from profile | `create_provider` | `createProvider` | `create_provider` | `LlmProviders.create` | `CreateProvider` |
+| OpenAI (Responses) | `openai`, `openai_with` | `openai` | `openai` | `LlmProviders.openai` | `OpenAI` |
+| Gemini (Developer) | `gemini`, `gemini_with` | `gemini` | `gemini` | `LlmProviders.gemini` | `Gemini` |
+| Gemini (Vertex AI) | `gemini_vertex`, `gemini_vertex_with` | `geminiVertex` | `gemini_vertex` | `LlmProviders.geminiVertex` | `GeminiVertex` |
+| Anthropic | `anthropic`, `anthropic_with` | `anthropic` | `anthropic` | `LlmProviders.anthropic` | `Anthropic` |
+| OpenRouter | `openrouter`, `openrouter_with` | `openrouter` | `openrouter` | `LlmProviders.openrouter` | `OpenRouter` |
+| OpenAI-compatible | `openai_compatible`, `openai_compatible_with` | `openaiCompatible` | `openai_compatible` | `LlmProviders.openaiCompatible` | `OpenAICompatible` |
+| Azure OpenAI | `azure_openai`, `azure_openai_with` | `azureOpenai` | `azure_openai` | `LlmProviders.azureOpenai` | `AzureOpenAI` |
+| Direct factory options | `*_with` parameters | `DirectFactoryOptions` | `base_url`, `options` kwargs | Method overloads | `DirectOption`, `WithBaseURL`, `WithClientOptions` |
+
+## Profiles, credentials and auth mode
+
+In Python, `ProviderCredential` is a type alias for the three credential classes. Java adds `SecretStorage` (`HEAP`
+default, `SAFE_BUFFERS` opt-in) for selecting how secret bytes rest in memory.
+
+| Concept | Rust | TypeScript | Python | Java | Go |
+| --- | --- | --- | --- | --- | --- |
+| Wire protocol enum | `ProviderKind` | `ProviderKind` | `ProviderKind` | `ProviderKind` | `ProviderKind` |
+| Profile params | `ProviderProfileParams` | `ProviderProfileParams` | `ProviderProfileParams` | `ProviderProfileParams` | `ProviderProfileParams` |
+| Validated profile | `ProviderProfile` | `ProviderProfile` | `ProviderProfile` | `ProviderProfile` | `ProviderProfile` |
+| Build profile | `ProviderProfile::new` | `ProviderProfile.create` | `ProviderProfile.create` | `ProviderProfile.of` | `NewProviderProfile` |
+| Parse profile JSON | `ProviderProfile::from_json_value` | `ProviderProfile.fromJson` | `ProviderProfile.from_dict` | `ProviderProfile.fromJson`, `fromMap` | `ParseProviderProfileJSON` |
+| Credential container | `ProviderCredential` | `ProviderCredential` | `ProviderCredential` | `ProviderCredential` | `ProviderCredential` |
+| API key credential | `ProviderCredential::api_key` | `ProviderCredential.apiKey` | `ApiKeyCredential` | `ProviderCredential.apiKey` | `NewAPIKeyCredential` |
+| OAuth bearer credential | `ProviderCredential::oauth_bearer` | `ProviderCredential.oauthBearer` | `OauthBearerCredential` | `ProviderCredential.oauthBearer` | `NewOAuthBearerCredential` |
+| GCP ADC credential | `ProviderCredential::gcp_adc` | `ProviderCredential.gcpAdc` | `GcpAdcCredential` | `ProviderCredential.gcpAdc` | `NewGCPADCCredential` |
+| Auth mode projection | `ProviderAuthMode` | `ProviderAuthMode` | `ProviderAuthMode` | `ProviderAuthMode` | `ProviderAuthMode` |
+| Capability enum | `ProviderCapability` | `ProviderCapability` | `ProviderCapability` | `ProviderCapability` | `ProviderCapability` |
+| Secret storage backend | `Drop` zeroization | `Uint8Array` zeroed on `close` | `bytearray` zeroed on `close` | `SecretStorage` (`HEAP`, `SAFE_BUFFERS`) | `[]byte` cleared on `Close` |
+
+## Core call interface
+
+Rust releases HTTP pools and zeroizes secrets automatically on `Drop`. TypeScript, Python, Java, and Go expose explicit
+closing methods and scoped resource syntax.
+
+| Concept | Rust | TypeScript | Python | Java | Go |
+| --- | --- | --- | --- | --- | --- |
+| Provider interface | `LlmProvider` | `LlmProvider` | `LlmProvider` | `LlmProvider` | `LlmProvider` |
+| Profile identifier | `name()` | `name()` | `name()` | `name()` | `Name()` |
+| Wire protocol kind | `kind()` | `kind()` | `kind()` | `kind()` | `Kind()` |
+| Auth mode | `auth_mode()` | `authMode()` | `auth_mode()` | `authMode()` | `AuthMode()` |
+| Capabilities | `capabilities()` | `capabilities()` | `capabilities()` | `capabilities()` | `Capabilities()` |
+| Model capabilities | `capabilities_for(model)` | `capabilitiesFor(model)` | `capabilities_for(model)` | `capabilitiesFor(model)` | `CapabilitiesFor(model)` |
+| Minimum output tokens | `min_output_tokens()` | `minOutputTokens()` | `min_output_tokens()` | `minOutputTokens()` | `MinOutputTokens()` |
+| Unary call | `dispatch` | `dispatch` | `dispatch` | `dispatch` | `Dispatch` |
+| Streaming call | `dispatch_stream` | `dispatchStream` | `dispatch_stream` | `dispatchStream` | `DispatchStream` |
+| List models | `list_models` | `listModels` | `list_models` | `listModels` | `ListModels` |
+| Preflight validation | `preflight_check` | `preflightCheck` | `preflight_check` | `Preflight.check` | `PreflightCheck` |
+| Close or dispose | `Drop` | `close()`, `[Symbol.dispose]()` | `aclose()`, `async with` | `close()` (`AutoCloseable`) | `Close()` (`io.Closer`) |
+| Cancellation primitive | `CancellationToken` | `AbortSignal` | `CancellationToken` | `CancellationToken` | `context.Context` |
+
+## Requests and messages
+
+| Concept | Rust | TypeScript | Python | Java | Go |
+| --- | --- | --- | --- | --- | --- |
+| Completion request | `LlmRequest` | `LlmRequest` | `LlmRequest` | `LlmRequest` | `LlmRequest` |
+| Request constructor | `LlmRequest::new` + `with_*` | `createRequest` | `LlmRequest(...)` | `LlmRequest.builder` | `LlmRequest{...}` |
+| Message | `Message` | `Message` | `Message` | `Message` | `Message` |
+| Role enum | `Role` | `Role` | `Role` | `Role` | `Role` |
+| System message helper | `Message::system` | `systemMessage` | `Message.system` | `Message.system` | `SystemMessage` |
+| User message helper | `Message::user` | `userMessage` | `Message.user` | `Message.user` | `UserMessage` |
+| Assistant message helper | `Message::assistant` | `assistantMessage` | `Message.assistant` | `Message.assistant` | `AssistantMessage` |
+| Tool result message | `Message::tool_result` | `toolResultMessage` | `Message.tool_result` | `Message.toolResult` | `ToolResultMessage` |
+| Tool error message | `Message::tool_error` | `toolErrorMessage` | `Message.tool_error` | `Message.toolError` | `ToolErrorMessage` |
+| Parallel tool results | `Message::tool_results` | `toolResultsMessage` | `Message.tool_results` | `Message.toolResults` | `ToolResultsMessage` |
+| Content block union | `ContentBlock` | `ContentBlock` | `ContentBlock` | `ContentBlock` | `ContentBlock` |
+| Tool definition | `ToolDefinition` | `ToolDefinition` | `ToolDefinition` | `ToolDefinition` | `ToolDefinition` |
+| Tool choice union | `ToolChoice` | `ToolChoice` | `ToolChoice` | `ToolChoice` | `ToolChoice` |
+| Response format union | `ResponseFormat` | `ResponseFormat` | `ResponseFormat` | `ResponseFormat` | `ResponseFormat` |
+| Sampling parameters | `Sampling` | `Sampling` | `Sampling` | `Sampling` | `Sampling` |
+| Reasoning effort | `ReasoningEffort` | `ReasoningEffort` | `ReasoningEffort` | `ReasoningEffort` | `ReasoningEffort` |
+
+## Responses and projections
+
+TypeScript exposes response projections as free functions over plain `LlmResponse` objects. Python defines `text`,
+`thinking`, and `tool_uses` as properties. Go decodes response JSON into a caller-supplied destination pointer via
+`DecodeJSON`.
+
+| Concept | Rust | TypeScript | Python | Java | Go |
+| --- | --- | --- | --- | --- | --- |
+| Completion response | `LlmResponse` | `LlmResponse` | `LlmResponse` | `LlmResponse` | `LlmResponse` |
+| Concatenated text | `resp.text()` | `responseText(resp)` | `resp.text` | `resp.text()` | `resp.Text()` |
+| Concatenated thinking | `resp.thinking()` | `responseThinking(resp)` | `resp.thinking` | `resp.thinking()` | `resp.Thinking()` |
+| Tool-use blocks | `resp.tool_uses()` (`Vec<ToolUseRef>`) | `responseToolUses(resp)` | `resp.tool_uses` | `resp.toolUses()` | `resp.ToolUses()` |
+| Assistant replay message | `resp.to_assistant_message()` | `toAssistantMessage(resp)` | `resp.to_assistant_message()` | `resp.toAssistantMessage()` | `resp.ToAssistantMessage()` |
+| Strict JSON parse | `resp.parse_json()` | `responseParseJson(resp)` | `resp.parse_json()` | `resp.parseJson()` | `resp.DecodeJSON(&dst)` |
+| Finish reason | `FinishReason` | `FinishReason` | `FinishReason` | `FinishReason` | `FinishReason` |
+| Safety category | `SafetyCategory` | `SafetyCategory` | `SafetyCategory` | `SafetyCategory` | `SafetyCategory` |
+| Token usage | `TokenUsage` | `TokenUsage` | `TokenUsage` | `TokenUsage` | `TokenUsage` |
+| Upstream route metadata | `UpstreamRoute` | `UpstreamRoute` | `UpstreamRoute` | `UpstreamRoute` | `UpstreamRoute` |
+
+## Streaming
+
+Java streaming types live in `io.descoped.llm.client.streaming`. Java renames `StreamAggregator.finalize` to
+`finalizeResponse` and places `collect` directly on `ChunkStream`. Go capitalizes `SSE` in `SSEParser` and `SSEEvent`.
+
+| Concept | Rust | TypeScript | Python | Java | Go |
+| --- | --- | --- | --- | --- | --- |
+| Chunk stream | `ChunkStream` | `ChunkStream` | `ChunkStream` | `ChunkStream` | `*ChunkStream` |
+| Streaming chunk union | `StreamingChunk` | `StreamingChunk` | `StreamingChunk` | `StreamingChunk` | `StreamingChunk` |
+| Stream aggregator | `StreamAggregator` | `StreamAggregator` | `StreamAggregator` | `StreamAggregator` | `StreamAggregator` |
+| Feed one chunk | `agg.push(chunk)` | `agg.push(chunk)` | `agg.push(chunk)` | `agg.push(chunk)` | `agg.Push(chunk)` |
+| Finalize response | `agg.finalize()` | `agg.finalize()` | `agg.finalize()` | `agg.finalizeResponse()` | `agg.Finalize()` |
+| Drain and aggregate | `collect_stream` | `collectStream` | `collect_stream` | `stream.collect` | `CollectStream` |
+| SSE parser | `SseParser` | `SseParser` | `SseParser` | `SseParser` | `SSEParser` (`NewSSEParser`) |
+| Feed SSE bytes | `push_bytes` | `pushBytes` | `push_bytes` | `pushBytes` | `PushBytes` |
+| Flush SSE at EOF | `finish` | `finish` | `finish` | `finish` | `Finish` |
+| SSE event frame | `SseEvent` | `SseEvent` | `SseEvent` | `SseEvent` | `SSEEvent` |
+| Max SSE line constant | `MAX_SSE_LINE_BYTES` | `MAX_SSE_LINE_BYTES` | `MAX_SSE_LINE_BYTES` | `SseParser.MAX_SSE_LINE_BYTES` | `MaxSSELineBytes` |
+
+## Routing and catalogs
+
+Java routing types and static functions live in `io.descoped.llm.client.routing`.
+
+| Concept | Rust | TypeScript | Python | Java | Go |
+| --- | --- | --- | --- | --- | --- |
+| Catalog model spec | `ModelSpec` | `ModelSpec` | `ModelSpec` | `ModelSpec` | `ModelSpec` |
+| Live listed model info | `ModelInfo` | `ModelInfo` | `ModelInfo` | `ModelInfo` | `ModelInfo` |
+| Resolved route | `ResolvedModelRoute` | `ResolvedModelRoute` | `ResolvedModelRoute` | `ResolvedModelRoute` | `ResolvedModelRoute` |
+| Reconciliation result | `CatalogReconciliation` | `CatalogReconciliation` | `CatalogReconciliation` | `CatalogReconciliation` | `CatalogReconciliation` |
+| Resolve one model | `resolve_model_route` | `resolveModelRoute` | `resolve_model_route` | `ModelRouter.resolveModelRoute` | `ResolveModelRoute` |
+| Check all routes | `refuse_ambiguous_routes` | `refuseAmbiguousRoutes` | `refuse_ambiguous_routes` | `ModelRouter.refuseAmbiguousRoutes` | `RefuseAmbiguousRoutes` |
+| Reconcile catalog | `reconcile_catalog` | `reconcileCatalog` | `reconcile_catalog` | `ModelRouter.reconcileCatalog` | `ReconcileCatalog` |
+
+## Structured output helpers
+
+Java schema helpers live in `io.descoped.llm.client.schema`.
+
+| Concept | Rust | TypeScript | Python | Java | Go |
+| --- | --- | --- | --- | --- | --- |
+| Validate strict dialect | `validate_dialect` | `validateDialect` | `validate_dialect` | `SchemaValidator.validateDialect` | `ValidateDialect` |
+| Dialect violation value | `DialectViolation` | `DialectViolation` | `DialectViolation` | `DialectViolation` | `DialectViolation` |
+| OpenAI strict predicate | `is_strict_conformant` | `isStrictConformant` | `is_strict_conformant` | `SchemaValidator.isStrictConformant` | `IsStrictConformant` |
+| Build tool coercion | `coerce_via_tool_use` | `coerceViaToolUse` | `coerce_via_tool_use` | `ToolCoercion.coerceViaToolUse` | `CoerceViaToolUse` |
+| Extract coerced output | `extract_coerced_response` | `extractCoercedResponse` | `extract_coerced_response` | `ToolCoercion.extractCoercedResponse` | `ExtractCoercedResponse` |
+
+## Egress, options and observer
+
+Java egress helpers live in `io.descoped.llm.client.egress`, and observer types live in
+`io.descoped.llm.client.observer`. Go adds `RetryBackoffBaseSet` and `MaxRateLimitRetriesSet` on `ClientOptions` to
+distinguish explicit zero from unset fields.
+
+In TypeScript, `ClientOptions` keys use camelCase with `Ms` suffixes. Observer event records (`AttemptEndEvent`,
+`CallEndEvent`, `RetryWait`) use snake_case fields matching the JSON format, and `RetrySource` is inlined on
+`RetryWait.source`.
+
+| Concept | Rust | TypeScript | Python | Java | Go |
+| --- | --- | --- | --- | --- | --- |
+| Client options type | `ClientOptions` | `ClientOptions` | `ClientOptions` | `ClientOptions` | `ClientOptions` |
+| Default options | `ClientOptions::default()` | `{}` (`resolveClientOptions`) | `ClientOptions()` | `ClientOptions.DEFAULTS` | `DefaultClientOptions()` |
+| Timeout fields | `connect_timeout`, `unary_deadline`, `awaiting_response`, `stream_idle` | `connectTimeoutMs`, `unaryDeadlineMs`, `awaitingResponseMs`, `streamIdleMs` | `connect_timeout`, `unary_deadline`, `awaiting_response`, `stream_idle` | `connectTimeout`, `unaryDeadline`, `awaitingResponse`, `streamIdle` | `ConnectTimeout`, `UnaryDeadline`, `AwaitingResponse`, `StreamIdle` |
+| Retry fields | `retry_backoff_base`, `retry_backoff_ceiling`, `max_retry_after`, `max_rate_limit_retries` | `retryBackoffBaseMs`, `retryBackoffCeilingMs`, `maxRetryAfterMs`, `maxRateLimitRetries` | `retry_backoff_base`, `retry_backoff_ceiling`, `max_retry_after`, `max_rate_limit_retries` | `retryBackoffBase`, `retryBackoffCeiling`, `maxRetryAfter`, `maxRateLimitRetries` | `RetryBackoffBase`, `RetryBackoffCeiling`, `MaxRetryAfter`, `MaxRateLimitRetries` |
+| OpenRouter options | `openrouter_referer`, `openrouter_title`, `openrouter_provider_preferences` | `openrouterReferer`, `openrouterTitle`, `openrouterProviderPreferences` | `openrouter_referer`, `openrouter_title`, `openrouter_provider_preferences` | `openrouterReferer`, `openrouterTitle`, `openrouterProviderPreferences` | `OpenRouterReferer`, `OpenRouterTitle`, `OpenRouterProviderPreferences` |
+| Capability override | `capabilities_override` | `capabilitiesOverride` | `capabilities_override` | `capabilitiesOverride` | `CapabilitiesOverride` |
+| Observer option | `observer` | `observer` | `observer` | `observer` | `Observer` |
+| Safe header allowlist | `capture_safe_headers` | `captureSafeHeaders` | `capture_safe_headers` | `SafeHeaders.capture` | `CaptureSafeHeaders` |
+| Backoff calculation | `exponential_backoff` | `exponentialBackoff` | `exponential_backoff` | `RetryPolicy.exponentialBackoff` | `ExponentialBackoff` |
+| Parse `Retry-After` | `parse_retry_after` | `parseRetryAfter` | `parse_retry_after` | `RetryPolicy.parseRetryAfter` | `ParseRetryAfter` |
+| Observer hook | `LlmObserver` | `LlmObserver` | `LlmObserver` | `LlmObserver` | `LlmObserver` |
+| Per-attempt callback | `on_attempt_end` | `onAttemptEnd` | `on_attempt_end` | `onAttemptEnd` | `OnAttemptEnd` |
+| Per-call callback | `on_call_end` | `onCallEnd` | `on_call_end` | `onCallEnd` | `OnCallEnd` |
+| Attempt event | `AttemptEndEvent` | `AttemptEndEvent` | `AttemptEndEvent` | `AttemptEndEvent` | `AttemptEndEvent` |
+| Call event | `CallEndEvent` | `CallEndEvent` | `CallEndEvent` | `CallEndEvent` | `CallEndEvent` |
+| 429 retry wait | `RetryWait` | `RetryWait` | `RetryWait` | `RetryWait` | `RetryWait` |
+| Retry wait source | `RetrySource` | `"retry_after" \| "backoff"` | `RetrySource` | `RetrySource` | `RetrySource` |
+| Operation enum | `Operation` | `Operation` | `Operation` | `Operation` | `Operation` |
+| Call outcome enum | `CallOutcome` | `CallOutcome` | `CallOutcome` | `CallOutcome` | `CallOutcome` |
+
+## Cassettes
+
+Java cassette types live in `io.descoped.llm.client.cassette`.
+
+| Concept | Rust | TypeScript | Python | Java | Go |
+| --- | --- | --- | --- | --- | --- |
+| Cassette document | `LlmCassette` | `LlmCassette` | `LlmCassette` | `LlmCassette` | `LlmCassette` |
+| Recorded entry | `CassetteEntry` | `CassetteEntry` | `CassetteEntry` | `CassetteEntry` | `CassetteEntry` |
+| Recording wrapper | `RecordingProvider` | `RecordingProvider` | `RecordingProvider` | `RecordingProvider` | `RecordingProvider` (`NewRecordingProvider`) |
+| Export cassette | `into_cassette` | `toCassette` | `into_cassette` | `toCassette` | `IntoCassette` |
+| Replay provider | `ReplayProvider` | `ReplayProvider` | `ReplayProvider` | `ReplayProvider` | `ReplayProvider` |
+| Construct replay | `ReplayProvider::from_cassette` | `ReplayProvider.fromCassette` | `ReplayProvider.from_cassette` | `ReplayProvider.fromCassette` | `NewReplayProvider` |
+| Request SHA-256 digest | `request_digest` | `requestDigest` | `request_digest` | `JcsCanonicalizer.requestDigest` | `RequestDigest` |
+| RFC 8785 JCS serializer | `jcs_canonicalize` | `jcsCanonicalize` | `jcs_canonicalize` | `JcsCanonicalizer.canonicalize` | `JcsCanonicalize` |
+
+## Errors
+
+Rust and Go return error values directly, while Python raises exception classes carrying a typed `.detail` attribute.
+TypeScript and Java pair closed error data types with thrown `Error` or `RuntimeException` subclasses. Java error types
+live in `io.descoped.llm.client.error`.
+
+| Concept | Rust | TypeScript (data / thrown) | Python | Java (data / thrown) | Go |
+| --- | --- | --- | --- | --- | --- |
+| Provider call error | `LlmProviderError` | `LlmProviderError` / `LlmClientError` | `LlmProviderError` | `LlmProviderError` / `LlmProviderException` | `*LlmProviderError` |
+| Timeout phase enum | `UpstreamTimeoutPhase` | `UpstreamTimeoutPhase` | `UpstreamTimeoutPhase` | `UpstreamTimeoutPhase` | `UpstreamTimeoutPhase` |
+| Profile validation error | `ProfileError` | `ProfileError` / `ProfileValidationError` | `ProfileError` | `ProfileError` / `ProfileException` | `*ProfileError` |
+| Model routing error | `ModelRouteError` | `ModelRouteError` / `ModelRoutingError` | `ModelRouteError` | `ModelRouteError` / `ModelRouteException` | `*ModelRouteError` |
+| Stream aggregator error | `AggregatorError` | `AggregatorError` / `StreamAggregatorError` | `AggregatorError` | `AggregatorError` / `AggregatorException` | `*AggregatorError` |
+| Tool coercion error | `CoercionError` | `CoercionError` / `ToolCoercionError` | `CoercionError` | `CoercionError` / `CoercionException` | `*CoercionError` |
+| SSE line-limit error | `SseParseError` | `SseParseError` / `SseParserError` | `SseParseError` | `SseParseError` / `SseParseException` | `ErrSSELineTooLong` |
+| Dialect violation error | `DialectViolation` | `DialectViolation` / `SchemaDialectError` | `DialectViolationError` | `Optional<DialectViolation>` | `*DialectViolation` |
+
+## Next
+
+Each language page covers installation, idioms, and runnable examples for its ecosystem:
+
+- [Rust](rust.md)
+- [TypeScript](typescript.md)
+- [Python](python.md)
+- [Java](java.md)
+- [Go](go.md)
+- [Glossary](../glossary.md)
