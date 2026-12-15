@@ -70,11 +70,19 @@ and run `tck/verify_parity.py` with `python3`, so a Rust toolchain and Python 3 
 
 ## Supported wire protocols (v0.1)
 
-- **`openai`** — OpenAI Responses API (`/v1/responses`, `min_output_tokens = 16`)
+- **`openai`** — OpenAI Responses API (`/v1/responses`, `min_output_tokens = 16`); its `base_url` may point at any Responses-compatible endpoint (see below)
 - **`openai_compatible`** — Chat Completions (`/v1/chat/completions`), Azure OpenAI deployments, and authless local loopback endpoints
 - **`gemini`** — Google Gemini Generative Language API (`:generateContent` / `:streamGenerateContent?alt=sse`) and optional Vertex AI (`gcp_adc`)
 - **`anthropic`** — Anthropic Messages API (`/v1/messages`, `x-api-key` or `oauth_bearer`)
 - **`openrouter`** — OpenRouter Chat Completions dialect (`/api/v1/chat/completions`, `ProviderPreferences`, `upstream_route`)
+
+### Chat Completions or Responses
+
+OpenAI recommends Responses for new projects and keeps Chat Completions supported. The newest OpenAI models need Responses once tools are involved (OpenAI documents this for GPT-5.4 and later with reasoning, and for GPT-6 Astra and GPT-6.1 Sol outright), so both wires stay:
+
+- `openai_compatible` speaks Chat Completions: local servers, gateways, and Azure OpenAI deployments (`azure_openai`).
+- `openai` speaks Responses, and its `base_url` can point at any Responses-compatible endpoint: Ollama and vLLM (stateless use only; this client never sends `previous_response_id`), or Azure OpenAI's v1 route with `https://<resource>.openai.azure.com/openai` and the model set to the deployment name. The client appends `/v1/responses` and `/v1/models` itself, so leave `/v1` off the base URL. `openai` always takes an `api_key`; a keyless local server gets any placeholder.
+- One server, one prompt: the Responses route returns reasoning text where Chat Completions servers (`reasoning`, `reasoning_content`) return none to this client.
 
 ## One credential, many models
 
