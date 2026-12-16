@@ -21,7 +21,7 @@ All five languages expose the same twelve `LlmProviderError` kinds and fields. `
 | --- | --- | --- | --- | --- |
 | `cancelled` | *(none)* | Cancellation | No | Caller cancelled via the native cancel mechanism; see [Cancellation](cancellation.md) |
 | `configuration` | `message` | Caller bug | No | Invalid credential, incompatible auth, closed provider, or failed [preflight](../glossary.md#preflight) |
-| `capability_unsupported` | `capability` | Caller bug | No | Request requires `tool_use`, `structured_outputs`, or `streaming` not advertised |
+| `capability_unsupported` | `capability` | Caller bug | No | Request requires `tool_use`, `structured_outputs`, `streaming`, or `prompt_caching` not advertised |
 | `context_exceeded` | `model`, optional `limit_tokens`, optional `requested_tokens` | Deterministic refusal | No | Input exceeds the model context window |
 | `filtered` | `reason` (`SafetyCategory`) | Deterministic refusal | No | Vendor refused the request on safety or policy grounds |
 | `rate_limited` | optional `retry_after_seconds` | Vendor transient | Yes (after waiting) | HTTP `429` persisted past the in-call retry budget |

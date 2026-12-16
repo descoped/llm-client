@@ -78,7 +78,9 @@ type CallEndEvent struct {
 	// Attempts is the number of HTTP attempts made; 0 when the call was refused before any network call.
 	Attempts int `json:"attempts"`
 	// TTFTMs is streaming only: start of the call to the first output chunk.
-	TTFTMs       *uint64              `json:"ttft_ms,omitempty"`
+	TTFTMs *uint64 `json:"ttft_ms,omitempty"`
+	// Usage is the usage of the response a dispatch or dispatch_stream call produced; present only when Outcome is ok.
+	Usage        *TokenUsage          `json:"usage,omitempty"`
 	ErrorKind    LlmProviderErrorKind `json:"error_kind,omitempty"`
 	TimeoutPhase UpstreamTimeoutPhase `json:"timeout_phase,omitempty"`
 }
@@ -141,7 +143,7 @@ func reportAttempt(ctx context.Context, status int, headers http.Header, sentAt 
 	contain(func() { call.observer.OnAttemptEnd(event) })
 }
 
-func (c *observedCall) finish(outcome CallOutcome, err error, ttft *time.Duration) {
+func (c *observedCall) finish(outcome CallOutcome, err error, ttft *time.Duration, usage *TokenUsage) {
 	event := CallEndEvent{
 		CallID:       c.callID,
 		Operation:    c.operation,
@@ -151,6 +153,7 @@ func (c *observedCall) finish(outcome CallOutcome, err error, ttft *time.Duratio
 		Outcome:      outcome,
 		DurationMs:   millis(time.Since(c.started)),
 		Attempts:     int(c.attempts.Load()),
+		Usage:        usage,
 	}
 	if ttft != nil {
 		ms := millis(*ttft)
@@ -170,12 +173,12 @@ func (c *observedCall) finish(outcome CallOutcome, err error, ttft *time.Duratio
 	contain(func() { c.observer.OnCallEnd(event) })
 }
 
-func (c *observedCall) finishResult(err error) {
+func (c *observedCall) finishResult(err error, usage *TokenUsage) {
 	if err != nil {
-		c.finish(CallOutcomeError, err, nil)
+		c.finish(CallOutcomeError, err, nil, nil)
 		return
 	}
-	c.finish(CallOutcomeOK, nil, nil)
+	c.finish(CallOutcomeOK, nil, nil, usage)
 }
 
 // streamWatch reports a stream's call exactly once: when it ends, fails, or is closed early.
@@ -184,9 +187,15 @@ type streamWatch struct {
 	mu          sync.Mutex
 	finished    bool
 	firstOutput *time.Duration
+	usage       TokenUsage // the latest non-null usage of a message_delta chunk: what StreamAggregator keeps
 }
 
 func (w *streamWatch) chunk(chunk StreamingChunk) {
+	if delta, ok := chunk.(MessageDeltaChunk); ok && delta.Usage != nil {
+		w.mu.Lock()
+		w.usage = *delta.Usage
+		w.mu.Unlock()
+	}
 	if !isOutputChunk(chunk) {
 		return
 	}
@@ -206,8 +215,13 @@ func (w *streamWatch) finish(outcome CallOutcome, err error) {
 	}
 	w.finished = true
 	ttft := w.firstOutput
+	var usage *TokenUsage
+	if outcome == CallOutcomeOK {
+		u := w.usage
+		usage = &u
+	}
 	w.mu.Unlock()
-	w.call.finish(outcome, err, ttft)
+	w.call.finish(outcome, err, ttft, usage)
 }
 
 // isOutputChunk is true for the chunks a caller sees as output. The synthetic model_id chunk that every
@@ -262,7 +276,12 @@ func (p *observedProvider) CapabilitiesFor(m string) CapabilitySet { return p.in
 func (p *observedProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
 	ctx, call := p.begin(ctx, OperationDispatch, req.Model)
 	resp, err := p.inner.Dispatch(ctx, req)
-	call.finishResult(err)
+	var usage *TokenUsage
+	if err == nil {
+		u := resp.Usage
+		usage = &u
+	}
+	call.finishResult(err, usage)
 	return resp, err
 }
 
@@ -270,7 +289,7 @@ func (p *observedProvider) DispatchStream(ctx context.Context, req LlmRequest) (
 	ctx, call := p.begin(ctx, OperationDispatchStream, req.Model)
 	stream, err := p.inner.DispatchStream(ctx, req)
 	if err != nil {
-		call.finish(CallOutcomeError, err, nil)
+		call.finish(CallOutcomeError, err, nil, nil)
 		return stream, err
 	}
 	stream.watch = &streamWatch{call: call}
@@ -280,6 +299,6 @@ func (p *observedProvider) DispatchStream(ctx context.Context, req LlmRequest) (
 func (p *observedProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 	ctx, call := p.begin(ctx, OperationListModels, "")
 	models, err := p.inner.ListModels(ctx)
-	call.finishResult(err)
+	call.finishResult(err, nil)
 	return models, err
 }

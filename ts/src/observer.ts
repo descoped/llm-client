@@ -13,6 +13,7 @@ import type {
   ModelInfo,
   ProviderCapability,
   StreamingChunk,
+  TokenUsage,
 } from "./types.js";
 
 export type Operation = "dispatch" | "dispatch_stream" | "list_models";
@@ -49,6 +50,8 @@ export interface CallEndEvent {
   readonly attempts: number;
   /** Streaming only: start of the call to the first output chunk. */
   readonly ttft_ms?: number;
+  /** `dispatch` and `dispatch_stream` with outcome `ok`: the `usage` of the response the call produced. */
+  readonly usage?: TokenUsage;
   readonly error_kind?: string;
   readonly timeout_phase?: string;
 }
@@ -154,7 +157,12 @@ class Call {
     return performance.now() - this.#startedMs;
   }
 
-  finish(outcome: CallOutcome, error: unknown, ttftMs: number | undefined): void {
+  finish(
+    outcome: CallOutcome,
+    error: unknown,
+    ttftMs: number | undefined,
+    usage: TokenUsage | undefined,
+  ): void {
     const failure = error instanceof LlmClientError ? error.error : undefined;
     const kind = error === undefined ? undefined : (failure?.kind ?? "internal");
     contain(() => {
@@ -168,6 +176,7 @@ class Call {
         duration_ms: Math.round(this.elapsedMs()),
         attempts: this.state.attempts,
         ...(ttftMs !== undefined ? { ttft_ms: Math.round(ttftMs) } : {}),
+        ...(usage !== undefined ? { usage } : {}),
         ...(kind !== undefined ? { error_kind: kind } : {}),
         ...(failure?.kind === "upstream_timeout" ? { timeout_phase: failure.phase } : {}),
       };
@@ -226,10 +235,10 @@ class ObservedProvider implements LlmProvider {
     const call = this.#begin("dispatch", request.model);
     try {
       const response = await CALL.run(call.state, () => this.#inner.dispatch(request, signal));
-      call.finish("ok", undefined, undefined);
+      call.finish("ok", undefined, undefined, response.usage);
       return response;
     } catch (err) {
-      call.finish("error", err, undefined);
+      call.finish("error", err, undefined, undefined);
       throw err;
     }
   }
@@ -240,7 +249,7 @@ class ObservedProvider implements LlmProvider {
     try {
       inner = await CALL.run(call.state, () => this.#inner.dispatchStream(request, signal));
     } catch (err) {
-      call.finish("error", err, undefined);
+      call.finish("error", err, undefined, undefined);
       throw err;
     }
     return observedStream(inner, call);
@@ -250,10 +259,10 @@ class ObservedProvider implements LlmProvider {
     const call = this.#begin("list_models", undefined);
     try {
       const models = await CALL.run(call.state, () => this.#inner.listModels(signal));
-      call.finish("ok", undefined, undefined);
+      call.finish("ok", undefined, undefined, undefined);
       return models;
     } catch (err) {
-      call.finish("error", err, undefined);
+      call.finish("error", err, undefined, undefined);
       throw err;
     }
   }
@@ -277,10 +286,12 @@ function observedStream(inner: ChunkStream, call: Call): ChunkStream {
       const it = inner[Symbol.asyncIterator]();
       let finished = false;
       let firstOutputMs: number | undefined;
+      // The latest non-null `usage` of a `message_delta` chunk: what `StreamAggregator` keeps.
+      let usage: TokenUsage = { input_tokens: 0, output_tokens: 0, cached_tokens: 0 };
       const settle = (outcome: CallOutcome, error: unknown): void => {
         if (!finished) {
           finished = true;
-          call.finish(outcome, error, firstOutputMs);
+          call.finish(outcome, error, firstOutputMs, outcome === "ok" ? usage : undefined);
         }
       };
       return {
@@ -289,8 +300,14 @@ function observedStream(inner: ChunkStream, call: Call): ChunkStream {
             const result = await it.next();
             if (result.done === true) {
               settle("ok", undefined);
-            } else if (firstOutputMs === undefined && isOutput(result.value)) {
-              firstOutputMs = call.elapsedMs();
+            } else {
+              const chunk = result.value;
+              if (firstOutputMs === undefined && isOutput(chunk)) {
+                firstOutputMs = call.elapsedMs();
+              }
+              if (chunk.kind === "message_delta" && chunk.usage !== undefined) {
+                usage = chunk.usage;
+              }
             }
             return result;
           } catch (err) {

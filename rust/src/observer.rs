@@ -6,7 +6,9 @@ use crate::egress::capture_safe_headers;
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
 use crate::provider::{ChunkStream, LlmProvider};
-use crate::types::{LlmRequest, LlmResponse, ModelInfo, ProviderCapability, StreamingChunk};
+use crate::types::{
+    LlmRequest, LlmResponse, ModelInfo, ProviderCapability, StreamingChunk, TokenUsage,
+};
 use futures_core::Stream;
 use reqwest::header::HeaderMap;
 use serde::Serialize;
@@ -89,6 +91,9 @@ pub struct CallEndEvent {
     /// Streaming only: start of the call to the first output chunk.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ttft_ms: Option<u64>,
+    /// `dispatch` and `dispatch_stream` with outcome `ok`: the `usage` of the response the call produced.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usage: Option<TokenUsage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error_kind: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -171,6 +176,7 @@ impl Call {
         outcome: CallOutcome,
         error: Option<&LlmProviderError>,
         ttft: Option<Duration>,
+        usage: Option<TokenUsage>,
     ) {
         let event = CallEndEvent {
             call_id: self.state.call_id,
@@ -182,6 +188,7 @@ impl Call {
             duration_ms: millis(self.started.elapsed()),
             attempts: self.state.attempts.load(Ordering::Relaxed),
             ttft_ms: ttft.map(millis),
+            usage,
             error_kind: error.map(LlmProviderError::kind_str),
             timeout_phase: match error {
                 Some(LlmProviderError::UpstreamTimeout { phase }) => Some(phase.as_str()),
@@ -191,10 +198,14 @@ impl Call {
         contain(|| self.state.observer.on_call_end(&event));
     }
 
-    fn finish_result<T>(&self, result: &Result<T, LlmProviderError>) {
+    fn finish_result<T>(
+        &self,
+        result: &Result<T, LlmProviderError>,
+        usage: impl FnOnce(&T) -> Option<TokenUsage>,
+    ) {
         match result {
-            Ok(_) => self.finish(CallOutcome::Ok, None, None),
-            Err(e) => self.finish(CallOutcome::Error, Some(e), None),
+            Ok(value) => self.finish(CallOutcome::Ok, None, None, usage(value)),
+            Err(e) => self.finish(CallOutcome::Error, Some(e), None, None),
         }
     }
 }
@@ -255,7 +266,7 @@ impl LlmProvider for ObservedProvider {
                 self.inner.dispatch(request, cancel),
             )
             .await;
-        call.finish_result(&result);
+        call.finish_result(&result, |response| Some(response.usage));
         result
     }
 
@@ -276,10 +287,11 @@ impl LlmProvider for ObservedProvider {
                 inner,
                 call,
                 first_output: None,
+                usage: TokenUsage::default(),
                 finished: false,
             })),
             Err(e) => {
-                call.finish(CallOutcome::Error, Some(&e), None);
+                call.finish(CallOutcome::Error, Some(&e), None, None);
                 Err(e)
             }
         }
@@ -293,7 +305,7 @@ impl LlmProvider for ObservedProvider {
         let result = CALL
             .scope(Arc::clone(&call.state), self.inner.list_models(cancel))
             .await;
-        call.finish_result(&result);
+        call.finish_result(&result, |_| None);
         result
     }
 }
@@ -304,6 +316,8 @@ struct ObservedStream {
     inner: ChunkStream,
     call: Call,
     first_output: Option<Duration>,
+    /// The latest non-null `usage` of a `message_delta` chunk: what `StreamAggregator` keeps.
+    usage: TokenUsage,
     finished: bool,
 }
 
@@ -334,15 +348,22 @@ impl Stream for ObservedStream {
                 if self.first_output.is_none() && is_output(chunk) {
                     self.first_output = Some(self.call.started.elapsed());
                 }
+                if let StreamingChunk::MessageDelta {
+                    usage: Some(usage), ..
+                } = chunk
+                {
+                    self.usage = *usage;
+                }
             }
             Poll::Ready(Some(Err(e))) if !self.finished => {
                 self.finished = true;
                 self.call
-                    .finish(CallOutcome::Error, Some(e), self.first_output);
+                    .finish(CallOutcome::Error, Some(e), self.first_output, None);
             }
             Poll::Ready(None) if !self.finished => {
                 self.finished = true;
-                self.call.finish(CallOutcome::Ok, None, self.first_output);
+                self.call
+                    .finish(CallOutcome::Ok, None, self.first_output, Some(self.usage));
             }
             _ => {}
         }
@@ -354,7 +375,7 @@ impl Drop for ObservedStream {
     fn drop(&mut self) {
         if !self.finished {
             self.call
-                .finish(CallOutcome::Abandoned, None, self.first_output);
+                .finish(CallOutcome::Abandoned, None, self.first_output, None);
         }
     }
 }

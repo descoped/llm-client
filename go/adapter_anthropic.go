@@ -455,6 +455,9 @@ func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
 	if stream {
 		body["stream"] = true
 	}
+	if req.PromptCaching {
+		body["cache_control"] = map[string]any{"type": "ephemeral"}
+	}
 	if len(req.Tools) > 0 {
 		tools := make([]any, 0, len(req.Tools))
 		for _, t := range req.Tools {

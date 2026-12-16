@@ -425,6 +425,9 @@ function buildAnthropicBody(request: LlmRequest, stream: boolean): Record<string
   if (stream) {
     body["stream"] = true;
   }
+  if (request.prompt_caching === true) {
+    body["cache_control"] = { type: "ephemeral" };
+  }
   if (request.tools.length > 0) {
     body["tools"] = request.tools.map((t) => ({
       name: t.name,

@@ -268,6 +268,9 @@ export function preflightCheck(
   if (streaming && !caps.has("streaming")) {
     throw LlmClientError.capabilityUnsupported("streaming");
   }
+  if (request.prompt_caching === true && !caps.has("prompt_caching")) {
+    throw LlmClientError.capabilityUnsupported("prompt_caching");
+  }
   if (request.response_format.kind === "json_schema") {
     try {
       validateDialect(request.response_format.schema);

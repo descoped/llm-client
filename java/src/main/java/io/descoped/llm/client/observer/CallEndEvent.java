@@ -1,14 +1,14 @@
 package io.descoped.llm.client.observer;
 
 import io.descoped.llm.client.ProviderKind;
+import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.error.UpstreamTimeoutPhase;
 import io.descoped.llm.client.json.JsonValue;
 import java.util.Objects;
 
 /**
  * One finished call ({@code spec/v0.1.md} §6.5), reported exactly once and after all of its
- * attempt events. Usage and finish reason are not repeated here: the caller has them in the
- * response.
+ * attempt events. The finish reason is not repeated here: the caller has it in the response.
  *
  * @param callId the call's number within its provider instance, from 1
  * @param operation the operation
@@ -20,6 +20,8 @@ import java.util.Objects;
  * @param attempts HTTP attempts made; 0 when the call was refused before any network call
  * @param ttftMs streaming only: milliseconds from the start of the call to the first output chunk,
  *     or {@code null} when none arrived
+ * @param usage {@code dispatch} and {@code dispatch_stream} with outcome {@link
+ *     CallOutcome#OK}: the usage of the response the call produced, else {@code null}
  * @param errorKind the closed {@code LlmProviderError} kind when {@code outcome} is
  *     {@link CallOutcome#ERROR}, else {@code null}
  * @param timeoutPhase the phase of an {@code upstream_timeout} error, else {@code null}
@@ -34,6 +36,7 @@ public record CallEndEvent(
         long durationMs,
         int attempts,
         Long ttftMs,
+        TokenUsage usage,
         String errorKind,
         UpstreamTimeoutPhase timeoutPhase) {
 
@@ -65,6 +68,9 @@ public record CallEndEvent(
                 .put("attempts", (long) attempts);
         if (ttftMs != null) {
             b.put("ttft_ms", ttftMs);
+        }
+        if (usage != null) {
+            b.put("usage", usage.toJson());
         }
         if (errorKind != null) {
             b.put("error_kind", errorKind);

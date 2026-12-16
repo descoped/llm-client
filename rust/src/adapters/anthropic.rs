@@ -420,6 +420,9 @@ fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
     if stream {
         body.insert("stream".into(), json!(true));
     }
+    if request.prompt_caching {
+        body.insert("cache_control".into(), json!({ "type": "ephemeral" }));
+    }
     if !request.tools.is_empty() {
         let tools: Vec<Value> = request
             .tools

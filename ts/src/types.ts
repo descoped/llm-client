@@ -149,6 +149,8 @@ export interface LlmRequest {
   readonly response_format: ResponseFormat;
   readonly sampling: Sampling;
   readonly reasoning?: ReasoningEffort;
+  /** Ask the provider to cache the prompt; omitted from the JSON form when `false`. */
+  readonly prompt_caching?: boolean;
 }
 
 export interface LlmRequestInput {
@@ -160,6 +162,7 @@ export interface LlmRequestInput {
   readonly response_format?: ResponseFormat;
   readonly sampling?: Sampling;
   readonly reasoning?: ReasoningEffort;
+  readonly prompt_caching?: boolean;
 }
 
 export function createRequest(input: LlmRequestInput): LlmRequest {
@@ -172,6 +175,7 @@ export function createRequest(input: LlmRequestInput): LlmRequest {
     response_format: input.response_format ?? { kind: "auto" },
     sampling: input.sampling ?? {},
     ...(input.reasoning !== undefined ? { reasoning: input.reasoning } : {}),
+    ...(input.prompt_caching === true ? { prompt_caching: true } : {}),
   };
 }
 
@@ -664,6 +668,7 @@ const REQUEST_KEYS = new Set([
   "response_format",
   "sampling",
   "reasoning",
+  "prompt_caching",
 ]);
 
 export function parseLlmRequest(value: unknown): LlmRequest {
@@ -705,6 +710,11 @@ export function parseLlmRequest(value: unknown): LlmRequest {
     reasoning = parseReasoningEffort(obj["reasoning"]);
   }
 
+  let prompt_caching = false;
+  if (obj["prompt_caching"] !== undefined && obj["prompt_caching"] !== null) {
+    prompt_caching = requireBoolean(obj, "prompt_caching", "LlmRequest");
+  }
+
   return {
     model,
     messages,
@@ -714,6 +724,7 @@ export function parseLlmRequest(value: unknown): LlmRequest {
     response_format,
     sampling,
     ...(reasoning !== undefined ? { reasoning } : {}),
+    ...(prompt_caching ? { prompt_caching } : {}),
   };
 }
 

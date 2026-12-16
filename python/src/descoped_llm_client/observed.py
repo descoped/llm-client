@@ -24,6 +24,7 @@ from descoped_llm_client.types import (
     ThinkingDeltaChunk,
     ThinkingEncryptedChunk,
     ThinkingSignatureChunk,
+    TokenUsage,
     ToolUseDeltaChunk,
     ToolUseSignatureChunk,
     ToolUseStartChunk,
@@ -68,6 +69,8 @@ class ObservedStream(AsyncIterator[StreamingChunk]):
         self._inner = inner
         self._call = call
         self._ttft: float | None = None
+        #: The latest non-null `usage` of a `message_delta` chunk: what `StreamAggregator` keeps.
+        self._usage = TokenUsage()
 
     def __aiter__(self) -> Self:
         return self
@@ -76,13 +79,15 @@ class ObservedStream(AsyncIterator[StreamingChunk]):
         try:
             chunk = await self._inner.__anext__()
         except StopAsyncIteration:
-            self._call.finish(CallOutcome.OK, ttft=self._ttft)
+            self._call.finish(CallOutcome.OK, ttft=self._ttft, usage=self._usage)
             raise
         except BaseException as exc:
             self._call.finish(CallOutcome.ERROR, exc, self._ttft)
             raise
         if self._ttft is None and _is_output(chunk):
             self._ttft = time.monotonic() - self._call.started
+        if isinstance(chunk, MessageDeltaChunk) and chunk.usage is not None:
+            self._usage = chunk.usage
         return chunk
 
     async def aclose(self) -> None:
@@ -148,7 +153,7 @@ class ObservedProvider(LlmProvider):
             call.finish(CallOutcome.ERROR, exc)
             raise
         call.leave(token)
-        call.finish(CallOutcome.OK)
+        call.finish(CallOutcome.OK, usage=response.usage)
         return response
 
     async def dispatch_stream(
