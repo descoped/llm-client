@@ -80,14 +80,14 @@ Every closed union on `ProviderKind` uses exhaustive matching with no wildcard f
    routing, and reconciliation vectors under `tck/vectors/`. Register new cases in `tck/manifest.json` and add the kind
    to `VALID_PROVIDER_KINDS` in `tck/verify_parity.py`. Add a selftest scenario in
    `tck/smoke-selftest/smoke-scenarios.json` and update `tck/server/src/main.rs`.
-3. **Closed `ProviderKind` types in all five implementations**: add the variant to `ProviderKind`, its `ALL` list, and its
-   wire and JSON parser (`isProviderKind`, `fromWireValue`, `IsValid`). Add its `catalog_provider` branch used by
+3. **Closed `ProviderKind` types in all five implementations**: add the variant to `ProviderKind`, its `ALL` list, and
+   its wire and JSON parser (`isProviderKind`, `fromWireValue`, `IsValid`). Add its `catalog_provider` branch used by
    `resolve_model_route` and `reconcile_catalog`.
-4. **Profile validation and pre-flight matches in all five implementations**: update `ProviderProfile` rules for base URL
-   requirements, kind-specific fields, and authless eligibility. Update the exhaustive `ProviderKind` match in
+4. **Profile validation and pre-flight matches in all five implementations**: update `ProviderProfile` rules for base
+   URL requirements, kind-specific fields, and authless eligibility. Update the exhaustive `ProviderKind` match in
    `preflight_check` (Java `Preflight.check`) that gates `sampling.top_k`.
-5. **Adapter, factory dispatch, and direct factory in all five implementations**: implement the concrete adapter (credential
-   checks, auth headers, request/response/stream/error translation, `list_models`, capabilities, and
+5. **Adapter, factory dispatch, and direct factory in all five implementations**: implement the concrete adapter
+   (credential checks, auth headers, request/response/stream/error translation, `list_models`, capabilities, and
    `min_output_tokens`). Wire it into `create_provider` (Java `LlmProviders.create`), add a direct factory helper, and
    export public symbols.
 6. **Test and smoke harnesses in all five implementations**: update explicit kind switches in TCK runners, such as Go

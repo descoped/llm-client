@@ -76,7 +76,7 @@ the provider's owned copy.
 On JDK 25+, grant native access with `--enable-native-access=io.descoped.safe` on the module path or
 `--enable-native-access=ALL-UNNAMED` on the classpath. If `io.descoped.safe:safe-buffers` is missing, native access is
 denied, or guarded allocation fails, construction fails closed with `LlmProviderError.Configuration`. See
-[Java](java.md) for setup details.
+[Java and Kotlin](java.md) for setup details.
 
 ## Example
 
@@ -137,5 +137,5 @@ safe_headers={'x-request-id': 'req-42', 'retry-after': '5', 'x-ratelimit-remaini
 - [Credentials](credentials.md) documents credential variants, input validation, and provider compatibility.
 - [Observer](observer.md) covers `LlmObserver` events and how safe headers are reported per attempt.
 - [Errors](errors.md) lists every `LlmProviderError` variant, including `configuration` and `status`.
-- [Java](java.md) covers `SecretStorage`, `char[]` overloads, and module setup.
+- [Java and Kotlin](java.md) covers `SecretStorage`, `char[]` overloads, Kotlin JVM 25 interop, and module setup.
 - [Names across languages](names.md) maps credential, safe-header, and closing names across all six languages.

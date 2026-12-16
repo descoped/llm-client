@@ -367,7 +367,7 @@ builds are also published to `https://maven.descoped.io/`.
 
 Read [Getting started](/docs/guide/getting-started/), jump to your language
 ([Rust](/docs/guide/rust/), [TypeScript](/docs/guide/typescript/), [Python](/docs/guide/python/),
-[Java](/docs/guide/java/), [Go](/docs/guide/go/)), or read the
+[Java & Kotlin](/docs/guide/java/), [Go](/docs/guide/go/)), or read the
 [specification guide](/docs/developer/specification/).
 
 <!-- label: Install llm-client in your language -->

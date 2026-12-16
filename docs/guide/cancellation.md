@@ -111,4 +111,4 @@ The first call returns immediately with zero outbound HTTP requests. The second 
 ## Language guides
 
 Language-specific cancellation idioms appear in [Rust](rust.md), [TypeScript](typescript.md), [Python](python.md),
-[Java](java.md), and [Go](go.md).
+[Java and Kotlin](java.md), and [Go](go.md).

@@ -65,9 +65,10 @@ parsing message strings.
 ## Exhaustive matching across languages
 
 [Rust](rust.md) uses `enum` `match`, [TypeScript](typescript.md) pairs discriminated unions with `assertNever`,
-[Python](python.md) pairs `TypeAlias` unions with `typing.assert_never`, [Java](java.md) uses `sealed interface`
-switches over `record` variants, and [Go](go.md) exposes closed `LlmProviderErrorKind` constants with
-`AllLlmProviderErrorKinds()`. See [Names across languages](names.md) for every error data and exception class name.
+[Python](python.md) pairs `TypeAlias` unions with `typing.assert_never`, [Java and Kotlin](java.md) use
+`sealed interface` switches and exhaustive `when` over `record` variants, and [Go](go.md) exposes closed
+`LlmProviderErrorKind` constants with `AllLlmProviderErrorKinds()`. See [Names across languages](names.md) for every
+error data and exception class name.
 
 ## Example
 

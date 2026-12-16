@@ -15,8 +15,9 @@ hooks.
 
 ## Installation and module setup
 
-`io.descoped.llm:llm-client` is published to [Maven Central](https://central.sonatype.com/artifact/io.descoped.llm/llm-client)
-and requires Java 25 or newer. Replace `<version>` with the latest release shown on Maven Central.
+`io.descoped.llm:llm-client` is published to
+[Maven Central](https://central.sonatype.com/artifact/io.descoped.llm/llm-client) and requires Java 25 or newer. Replace
+`<version>` with the latest release shown on Maven Central.
 
 ```xml
 <dependency>

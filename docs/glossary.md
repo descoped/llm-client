@@ -89,9 +89,8 @@ without affecting the call. See [Observer](guide/observer.md).
 ## Parity
 
 The requirement that all five implementations (Rust, TypeScript, Python, Java, and Go) pass every scenario in
-`tck/manifest.json` with zero
-failures and zero skips. `tck/verify_parity.py` checks each language's report file against the manifest in CI. See
-[TCK](developer/tck.md).
+`tck/manifest.json` with zero failures and zero skips. `tck/verify_parity.py` checks each language's report file against
+the manifest in CI. See [TCK](developer/tck.md).
 
 ## Preflight
 
