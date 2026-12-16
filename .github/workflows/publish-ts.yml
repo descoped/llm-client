@@ -1,0 +1,144 @@
+name: Publish the TypeScript client
+
+# Publishes @descoped/llm-client <version> to npm from tag v<version>, started on the owner's word from main only
+# (see RELEASING.md):
+#
+#   gh workflow run publish-ts.yml -f version=0.1.0
+#
+# Authentication: when NPM_TOKEN is granted to this repository (used for the initial package creation), npm publishes
+# with that token. Otherwise, NODE_AUTH_TOKEN is unset and npm authenticates via trusted publishing (OIDC) for this
+# repository, workflow, and the npm environment. Both attach provenance.
+#
+# dry_run builds, packs, checks the tarball, and runs `npm publish --dry-run` from main without reading NPM_TOKEN.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The released version, for example 0.1.0 (the tag is v0.1.0)
+        required: true
+      dry_run:
+        description: Build, pack and run npm publish --dry-run from main only; publish nothing
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-ts
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: npm
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ inputs.version }}
+      DRY_RUN: ${{ inputs.dry_run }}
+    defaults:
+      run:
+        working-directory: ts
+    steps:
+      - name: Check the version and the branch
+        working-directory: .
+        run: |
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::version must be like 0.1.0, was '$VERSION'"
+            exit 1
+          fi
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::a release runs from main only: run it with --ref main, not $GITHUB_REF"
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ inputs.dry_run && github.sha || format('refs/tags/v{0}', inputs.version) }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: The tag is on main
+        if: ${{ !inputs.dry_run }}
+        working-directory: .
+        run: |
+          if ! git merge-base --is-ancestor "refs/tags/v$VERSION" refs/remotes/origin/main; then
+            echo "::error::the tag v$VERSION is not in main's history: only what is on main is released"
+            exit 1
+          fi
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115  # v6.1.1
+        with:
+          version: "12"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "26"
+          registry-url: https://registry.npmjs.org
+
+      - name: Verify version, build, pack, and inspect tarball
+        run: |
+          node --version
+          npm --version
+          pnpm install --frozen-lockfile --ignore-scripts
+          manifest_version=$(node -p 'JSON.parse(require("node:fs").readFileSync("package.json", "utf8")).version')
+          if [ "$manifest_version" != "$VERSION" ]; then
+            if [ "$DRY_RUN" = true ]; then
+              echo "::warning::ts/package.json is at $manifest_version; stamping $VERSION for dry run only"
+              node -e '
+                const fs = require("node:fs");
+                const manifest = JSON.parse(fs.readFileSync("package.json", "utf8"));
+                manifest.version = process.env.VERSION;
+                fs.writeFileSync("package.json", JSON.stringify(manifest, null, 2) + "\n");
+              '
+            else
+              echo "::error::ts/package.json version is '$manifest_version', expected '$VERSION' on tag v$VERSION"
+              exit 1
+            fi
+          fi
+          pnpm run typecheck
+          pnpm run build
+          mkdir -p "$RUNNER_TEMP/packs"
+          pnpm pack --pack-destination "$RUNNER_TEMP/packs"
+          pack=$(ls "$RUNNER_TEMP"/packs/*.tgz)
+          echo "PACK=$pack" >> "$GITHUB_ENV"
+          listing=$(tar -tzf "$pack")
+          echo "$listing"
+          for required in package/package.json package/LICENSE package/README.md package/dist/index.js package/dist/index.d.ts; do
+            if ! grep -qx "$required" <<< "$listing"; then
+              echo "::error::Missing required file in tarball: $required"
+              exit 1
+            fi
+          done
+
+      - name: Dry-run npm publish
+        if: inputs.dry_run
+        run: npm publish "$PACK" --dry-run --access public
+
+      - name: Publish to npm
+        if: ${{ !inputs.dry_run }}
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          # Without a token, npm authenticates through trusted publishing (OIDC).
+          [ -n "$NODE_AUTH_TOKEN" ] || unset NODE_AUTH_TOKEN
+          status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            "https://registry.npmjs.org/%40descoped%2Fllm-client/$VERSION")
+          case "$status" in
+            200)
+              echo "@descoped/llm-client@$VERSION is published already"
+              ;;
+            404)
+              npm publish "$PACK" --provenance --access public
+              ;;
+            *)
+              echo "::error::Unexpected HTTP $status from registry.npmjs.org when checking @descoped/llm-client@$VERSION"
+              exit 1
+              ;;
+          esac

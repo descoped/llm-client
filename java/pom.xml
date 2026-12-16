@@ -24,6 +24,16 @@
         </license>
     </licenses>
 
+    <developers>
+        <developer>
+            <name>Ove Ranheim</name>
+            <email>ove.ranheim@gmail.com</email>
+            <url>https://www.linkedin.com/in/overanheim/</url>
+            <organization>Descoped</organization>
+            <organizationUrl>https://descoped.io</organizationUrl>
+        </developer>
+    </developers>
+
     <scm>
         <connection>scm:git:git://github.com/descoped/llm-client.git</connection>
         <developerConnection>scm:git:git@github.com:descoped/llm-client.git</developerConnection>
@@ -78,7 +88,7 @@
     <build>
         <pluginManagement>
             <plugins>
-                <!-- Plugins called from the command line by CI's snapshot job. -->
+                <!-- Plugins called from the command line by CI and release workflows, pinned so Renovate keeps them current. -->
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-source-plugin</artifactId>
@@ -88,6 +98,11 @@
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-help-plugin</artifactId>
                     <version>3.6.0</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.codehaus.mojo</groupId>
+                    <artifactId>versions-maven-plugin</artifactId>
+                    <version>2.26.0</version>
                 </plugin>
             </plugins>
         </pluginManagement>
@@ -118,6 +133,19 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-deploy-plugin</artifactId>
                 <version>3.2.0</version>
+            </plugin>
+
+            <plugin>
+                <!-- release:prepare only: release:perform is never used (see RELEASING.md). -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-release-plugin</artifactId>
+                <version>3.3.1</version>
+                <configuration>
+                    <tagNameFormat>v@{project.version}</tagNameFormat>
+                    <!-- release:prepare builds and tests the release; that is its one test run. [skip ci] keeps GitHub
+                         from starting the workflows again for its two commits. -->
+                    <scmCommentPrefix>[maven-release-plugin] [skip ci]</scmCommentPrefix>
+                </configuration>
             </plugin>
 
             <plugin>
@@ -156,6 +184,101 @@
     </build>
 
     <profiles>
+        <!-- Releases to Maven Central only: the enforcer stops a SNAPSHOT at validate, then
+             central-publishing-maven-plugin builds the bundle (target/central-publishing/central-bundle.zip). The
+             Release workflow (.github/workflows/release.yml) builds it with skipUpload, checks it
+             (.github/scripts/check-central-bundle.sh) and uploads that very file with the Portal's publisher API, so
+             the plugin never uploads and never gets the Portal token. SNAPSHOTs go to maven.descoped.io only
+             (published by CI). The steps: RELEASING.md. -->
+        <profile>
+            <id>central</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-enforcer-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>only-releases-to-central</id>
+                                <goals>
+                                    <goal>enforce</goal>
+                                </goals>
+                                <configuration>
+                                    <rules>
+                                        <requireReleaseVersion>
+                                            <message>Only releases go to Maven Central; SNAPSHOTs go to maven.descoped.io (published by CI).</message>
+                                        </requireReleaseVersion>
+                                        <requireReleaseDeps>
+                                            <message>A release has no SNAPSHOT dependency.</message>
+                                        </requireReleaseDeps>
+                                    </rules>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-source-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>attach-sources</id>
+                                <goals>
+                                    <goal>jar-no-fork</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-javadoc-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>attach-javadocs</id>
+                                <goals>
+                                    <goal>jar</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.sonatype.central</groupId>
+                        <artifactId>central-publishing-maven-plugin</artifactId>
+                        <version>0.12.0</version>
+                        <extensions>true</extensions>
+                        <configuration>
+                            <!-- MD5 and SHA-1 only, the checksums Central requires: the default (all) adds SHA-256
+                                 and SHA-512, two more files per artifact on the namespace's monthly file count. -->
+                            <checksums>required</checksums>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+
+        <!-- Central requires a signature on every file. In the Release workflow gpg signs with the release signing
+             subkey, the only secret key in its keyring, and the plugin reads its passphrase from MAVEN_GPG_PASSPHRASE.
+             maven-gpg-plugin's sign goal runs at verify by default. -->
+        <profile>
+            <id>sign</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-gpg-plugin</artifactId>
+                        <version>3.2.8</version>
+                        <executions>
+                            <execution>
+                                <id>sign-artifacts</id>
+                                <goals>
+                                    <goal>sign</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+
         <profile>
             <id>safe-buffers</id>
             <properties>

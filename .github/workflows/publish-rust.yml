@@ -1,0 +1,123 @@
+name: Publish the Rust client
+
+# Publishes descoped-llm-client <version> to crates.io from tag v<version>, started on the owner's word from main only
+# (see RELEASING.md):
+#
+#   gh workflow run publish-rust.yml -f version=0.1.0
+#
+# Authentication: when CRATES_IO_TOKEN is granted to this repository (used for the initial crate creation), cargo reads
+# it from CARGO_REGISTRY_TOKEN. Otherwise, crates-io-auth-action obtains a short-lived OIDC token via crates.io trusted
+# publishing for this repository, workflow, and the crates-io environment.
+#
+# dry_run packages and runs `cargo publish --dry-run` from main without requesting any token or uploading anything.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The released version, for example 0.1.0 (the tag is v0.1.0)
+        required: true
+      dry_run:
+        description: Package and run cargo publish --dry-run from main only; publish nothing
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-rust
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: crates.io
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ inputs.version }}
+      DRY_RUN: ${{ inputs.dry_run }}
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - name: Check the version and the branch
+        working-directory: .
+        run: |
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::version must be like 0.1.0, was '$VERSION'"
+            exit 1
+          fi
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::a release runs from main only: run it with --ref main, not $GITHUB_REF"
+            exit 1
+          fi
+
+      - name: Is it on crates.io already
+        id: published
+        working-directory: .
+        run: |
+          if [ "$DRY_RUN" != true ] && curl --silent --fail \
+              -A "descoped-llm-client-release (https://github.com/descoped/llm-client)" \
+              --output /dev/null "https://crates.io/api/v1/crates/descoped-llm-client/$VERSION"; then
+            echo "descoped-llm-client $VERSION is on crates.io already: nothing to publish"
+            echo "yes=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        if: steps.published.outputs.yes != 'true'
+        with:
+          ref: ${{ inputs.dry_run && github.sha || format('refs/tags/v{0}', inputs.version) }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: The tag is on main
+        if: steps.published.outputs.yes != 'true' && !inputs.dry_run
+        working-directory: .
+        run: |
+          if ! git merge-base --is-ancestor "refs/tags/v$VERSION" refs/remotes/origin/main; then
+            echo "::error::the tag v$VERSION is not in main's history: only what is on main is released"
+            exit 1
+          fi
+
+      - name: Verify crate version and package
+        if: steps.published.outputs.yes != 'true'
+        run: |
+          rustc --version
+          manifest_version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)
+          dirty_flag=()
+          if [ "$manifest_version" != "$VERSION" ]; then
+            if [ "$DRY_RUN" = true ]; then
+              echo "::warning::rust/Cargo.toml is at $manifest_version; stamping $VERSION for dry run only"
+              sed -i "0,/^version = \".*\"/s//version = \"$VERSION\"/" Cargo.toml
+              cargo metadata --format-version 1 > /dev/null
+              dirty_flag=(--allow-dirty)
+            else
+              echo "::error::rust/Cargo.toml version is '$manifest_version', expected '$VERSION' on tag v$VERSION"
+              exit 1
+            fi
+          fi
+          cargo package --list "${dirty_flag[@]}"
+          cargo package --locked "${dirty_flag[@]}"
+          cargo publish --dry-run --locked "${dirty_flag[@]}"
+
+      - name: Check whether a static crates.io token is configured
+        id: token_mode
+        if: steps.published.outputs.yes != 'true' && !inputs.dry_run
+        env:
+          HAS_TOKEN: ${{ secrets.CRATES_IO_TOKEN != '' }}
+        run: echo "has_token=$HAS_TOKEN" >> "$GITHUB_OUTPUT"
+
+      # Short-lived OIDC token via crates.io trusted publishing when no static token is configured.
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9  # v1.0.6
+        id: auth
+        if: steps.published.outputs.yes != 'true' && !inputs.dry_run && steps.token_mode.outputs.has_token != 'true'
+
+      - name: Publish to crates.io
+        if: steps.published.outputs.yes != 'true' && !inputs.dry_run
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TOKEN || steps.auth.outputs.token }}
+        run: cargo publish --locked

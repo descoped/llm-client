@@ -1,0 +1,130 @@
+name: Publish the Go client
+
+# Publishes the Go submodule github.com/descoped/llm-client/go at <version> by creating and pushing tag go/v<version>
+# on the commit of tag v<version>, then requesting it from proxy.golang.org (see RELEASING.md):
+#
+#   gh workflow run publish-go.yml -f version=0.1.0
+#
+# dry_run checks formatting, vet, build, module-path/version alignment, and remote tag status from main without pushing
+# any tag.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The released version, for example 0.1.0 (tags go/v0.1.0 on v0.1.0)
+        required: true
+      dry_run:
+        description: Verify the Go module from main only; push no tag
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-go
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Go module
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: go
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+      DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - name: Check the version and the branch
+        run: |
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::version must be like 0.1.0, was '$VERSION'"
+            exit 1
+          fi
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::a release runs from main only: run it with --ref main, not $GITHUB_REF"
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ inputs.dry_run && github.sha || format('refs/tags/v{0}', inputs.version) }}
+          fetch-depth: 0
+          persist-credentials: ${{ !inputs.dry_run }}
+
+      - name: The tag is on main
+        if: ${{ !inputs.dry_run }}
+        run: |
+          if ! git merge-base --is-ancestor "refs/tags/v$VERSION" refs/remotes/origin/main; then
+            echo "::error::the tag v$VERSION is not in main's history: only what is on main is released"
+            exit 1
+          fi
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.mod
+
+      - name: Verify Go module path, formatting, vet, and build
+        run: |
+          module_path=$(awk '/^module / { print $2; exit }' go/go.mod)
+          major="${VERSION%%.*}"
+          expected_path="github.com/descoped/llm-client/go"
+          if [ "$major" -ge 2 ]; then
+            expected_path="$expected_path/v$major"
+          fi
+          if [ "$module_path" != "$expected_path" ]; then
+            echo "::error::go/go.mod declares '$module_path', expected '$expected_path' for version $VERSION"
+            exit 1
+          fi
+          echo "MODULE_PATH=$module_path" >> "$GITHUB_ENV"
+          test -f go/LICENSE || { echo "::error::go/LICENSE is missing"; exit 1; }
+          unformatted=$(gofmt -l go)
+          [ -z "$unformatted" ] || { echo "::error::gofmt would change: $unformatted"; exit 1; }
+          go -C go vet ./...
+          go -C go build ./...
+
+      - name: Dry-run tag check
+        if: inputs.dry_run
+        run: |
+          target="$(git rev-parse HEAD)"
+          existing="$(git ls-remote --tags origin "refs/tags/go/v$VERSION")"
+          if [ -n "$existing" ]; then
+            echo "::warning::tag go/v$VERSION already exists on origin"
+          else
+            echo "Would tag go/v$VERSION at $target and warm proxy.golang.org for $MODULE_PATH@v$VERSION"
+          fi
+
+      - name: Tag go/v${{ inputs.version }}
+        if: ${{ !inputs.dry_run }}
+        run: |
+          target="$(git rev-parse HEAD)"
+          existing="$(git ls-remote --tags origin "refs/tags/go/v$VERSION^{}" "refs/tags/go/v$VERSION" | tail -n 1 | awk '{print $1}')"
+          if [ -n "$existing" ]; then
+            if [ "$existing" = "$target" ]; then
+              echo "Tag go/v$VERSION already points to $target"
+            else
+              echo "::error::tag go/v$VERSION already exists at $existing (expected $target)"
+              exit 1
+            fi
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "go/v$VERSION" -m "Go module $MODULE_PATH v$VERSION" "$target"
+            git push origin "refs/tags/go/v$VERSION"
+          fi
+
+      - name: Warm the Go module proxy
+        if: ${{ !inputs.dry_run }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          for _ in 1 2 3 4 5; do
+            if GOPROXY=https://proxy.golang.org go list -m "$MODULE_PATH@v$VERSION"; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::proxy.golang.org did not resolve $MODULE_PATH@v$VERSION after 5 attempts"
+          exit 1
