@@ -149,7 +149,7 @@
             "observer": {
               "type": "object",
               "additionalProperties": false,
-              "description": "Spec §6.5. `attempts`: exactly this many attempt events, each a subset match of the event (`duration_ms` is never compared). `call_end`: a subset match of the call event, with `has_ttft` (boolean) standing in for `ttft_ms`.",
+              "description": "Spec §6.5. `attempts`: exactly this many attempt events, each a subset match of the event (`duration_ms` is never compared). `call_end`: a subset match of the call event, with `has_ttft` (boolean) standing in for `ttft_ms` and `has_usage` (boolean) for whether `usage` is present.",
               "properties": {
                 "attempts": {
                   "type": "array",
@@ -184,6 +184,8 @@
                     "outcome": { "enum": ["ok", "error", "abandoned"] },
                     "attempts": { "type": "integer", "minimum": 0 },
                     "has_ttft": { "type": "boolean" },
+                    "has_usage": { "type": "boolean" },
+                    "usage": { "$ref": "streaming-chunk.schema.json#/$defs/TokenUsage" },
                     "error_kind": { "type": "string" },
                     "timeout_phase": { "type": "string" }
                   }

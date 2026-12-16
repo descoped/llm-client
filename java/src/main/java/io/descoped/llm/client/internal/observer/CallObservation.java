@@ -1,6 +1,7 @@
 package io.descoped.llm.client.internal.observer;
 
 import io.descoped.llm.client.ProviderKind;
+import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.error.UpstreamTimeoutPhase;
@@ -93,14 +94,19 @@ public final class CallObservation {
         }
     }
 
-    /** Ends the call successfully. Only the first of the {@code end*} methods reports. */
-    void endOk() {
-        end(CallOutcome.OK, null);
+    /**
+     * Ends the call successfully. Only the first of the {@code end*} methods reports.
+     *
+     * @param usage the usage of the response the call produced, or {@code null} for {@code
+     *     list_models}
+     */
+    void endOk(TokenUsage usage) {
+        end(CallOutcome.OK, usage, null);
     }
 
     /** Ends the call as abandoned (a stream closed before its end). */
     void endAbandoned() {
-        end(CallOutcome.ABANDONED, null);
+        end(CallOutcome.ABANDONED, null, null);
     }
 
     /**
@@ -109,10 +115,10 @@ public final class CallObservation {
      * @param failure what the call threw
      */
     void endError(Throwable failure) {
-        end(CallOutcome.ERROR, failure);
+        end(CallOutcome.ERROR, null, failure);
     }
 
-    private void end(CallOutcome outcome, Throwable failure) {
+    private void end(CallOutcome outcome, TokenUsage usage, Throwable failure) {
         if (!ended.compareAndSet(false, true)) {
             return;
         }
@@ -140,6 +146,7 @@ public final class CallObservation {
                         millisSince(startNanos),
                         attempts.get(),
                         ttft < 0L ? null : Duration.ofNanos(ttft).toMillis(),
+                        usage,
                         errorKind,
                         phase);
         try {

@@ -1250,6 +1250,7 @@ func checkObserver(rec *recordingObserver, exp map[string]any, secret string) er
 		return err
 	}
 	call["has_ttft"] = calls[0].TTFTMs != nil
+	call["has_usage"] = calls[0].Usage != nil
 	if expCall, ok := obs["call_end"]; ok && !isSubset(expCall, call) {
 		return fmt.Errorf("observer: call_end mismatch\ngot: %v\nexp: %v", call, expCall)
 	}

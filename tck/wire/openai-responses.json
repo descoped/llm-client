@@ -105,8 +105,77 @@
             "provider_kind": "openai",
             "model": "gpt-6.2-sol",
             "outcome": "ok",
-            "attempts": 1
+            "attempts": 1,
+            "usage": { "input_tokens": 15, "output_tokens": 42, "cached_tokens": 5 }
           }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/prompt-caching-no-wire-change",
+      "description": "prompt_caching is accepted and changes nothing on the Responses wire, because OpenAI caches a long enough prefix on its own",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {},
+        "prompt_caching": true
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-tck-openai",
+              "content-type": "application/json"
+            },
+            "body_contains": {
+              "model": "gpt-6.2-sol",
+              "max_output_tokens": 64,
+              "store": false
+            },
+            "body_absent_keys": ["cache_control", "prompt_cache_key", "prompt_cache_retention", "prompt_caching"]
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_002",
+              "model": "gpt-6.2-sol-2026-11",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [{ "type": "output_text", "text": "Hello!" }]
+                }
+              ],
+              "usage": {
+                "input_tokens": 15,
+                "output_tokens": 20,
+                "input_tokens_details": { "cached_tokens": 8 },
+                "output_tokens_details": { "reasoning_tokens": 0 }
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "Hello!" }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 15, "output_tokens": 20, "cached_tokens": 8 },
+          "model_id": "gpt-6.2-sol-2026-11"
         }
       }
     },
@@ -197,7 +266,8 @@
             "model": "gpt-6.2-sol",
             "outcome": "ok",
             "attempts": 1,
-            "has_ttft": true
+            "has_ttft": true,
+            "usage": { "input_tokens": 20, "output_tokens": 14, "cached_tokens": 0 }
           }
         }
       }
@@ -277,7 +347,8 @@
             "provider_kind": "openai",
             "model": "gpt-6.2-sol",
             "outcome": "ok",
-            "attempts": 2
+            "attempts": 2,
+            "usage": { "input_tokens": 3, "output_tokens": 2, "cached_tokens": 0 }
           }
         }
       }
@@ -336,7 +407,8 @@
             "model": "gpt-6.2-sol",
             "outcome": "error",
             "attempts": 1,
-            "error_kind": "context_exceeded"
+            "error_kind": "context_exceeded",
+            "has_usage": false
           }
         }
       }
@@ -1189,7 +1261,8 @@
             "model": "gpt-6.2-sol",
             "outcome": "abandoned",
             "attempts": 1,
-            "has_ttft": true
+            "has_ttft": true,
+            "has_usage": false
           }
         }
       }

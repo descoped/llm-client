@@ -242,6 +242,9 @@ def preflight_check(
     if streaming and ProviderCapability.STREAMING not in caps:
         raise LlmProviderError.capability_unsupported(ProviderCapability.STREAMING)
 
+    if request.prompt_caching and ProviderCapability.PROMPT_CACHING not in caps:
+        raise LlmProviderError.capability_unsupported(ProviderCapability.PROMPT_CACHING)
+
     if isinstance(request.response_format, ResponseFormatJsonSchema):
         try:
             validate_dialect(request.response_format.schema)

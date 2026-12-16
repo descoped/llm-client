@@ -80,7 +80,7 @@ public final class ObservedProvider implements LlmProvider {
     public LlmResponse dispatch(LlmRequest request, CancellationToken cancel) {
         CallObservation call = begin(Operation.DISPATCH, request.model());
         LlmResponse response = run(call, () -> inner.dispatch(request, cancel));
-        call.endOk();
+        call.endOk(response.usage());
         return response;
     }
 
@@ -95,7 +95,7 @@ public final class ObservedProvider implements LlmProvider {
     public List<ModelInfo> listModels(CancellationToken cancel) {
         CallObservation call = begin(Operation.LIST_MODELS, null);
         List<ModelInfo> models = run(call, () -> inner.listModels(cancel));
-        call.endOk();
+        call.endOk(null);
         return models;
     }
 

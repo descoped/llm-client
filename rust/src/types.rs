@@ -230,6 +230,9 @@ pub struct LlmRequest {
     pub sampling: Sampling,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<ReasoningEffort>,
+    /// Ask the provider to cache the prompt (`spec/v0.1.md` §7); omitted from the JSON form when `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub prompt_caching: bool,
 }
 
 impl LlmRequest {
@@ -243,6 +246,7 @@ impl LlmRequest {
             response_format: ResponseFormat::Auto,
             sampling: Sampling::default(),
             reasoning: None,
+            prompt_caching: false,
         }
     }
 
@@ -268,6 +272,11 @@ impl LlmRequest {
 
     pub fn with_reasoning(mut self, reasoning: ReasoningEffort) -> Self {
         self.reasoning = Some(reasoning);
+        self
+    }
+
+    pub fn with_prompt_caching(mut self, enabled: bool) -> Self {
+        self.prompt_caching = enabled;
         self
     }
 }

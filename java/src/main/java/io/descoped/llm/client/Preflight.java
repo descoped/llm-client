@@ -82,6 +82,10 @@ public final class Preflight {
             throw new LlmProviderError.CapabilityUnsupported(ProviderCapability.STREAMING)
                     .toException();
         }
+        if (request.promptCaching() && !caps.contains(ProviderCapability.PROMPT_CACHING)) {
+            throw new LlmProviderError.CapabilityUnsupported(ProviderCapability.PROMPT_CACHING)
+                    .toException();
+        }
         if (request.responseFormat() instanceof ResponseFormat.JsonSchema(_, var schema)) {
             Optional<DialectViolation> violation = SchemaValidator.validateDialect(schema);
             if (violation.isPresent()) {

@@ -7,6 +7,7 @@
       "file": "vectors/cassette-digest.json",
       "cases": [
         "vectors/cassette/jcs-minimal-request",
+        "vectors/cassette/jcs-prompt-caching-request",
         "vectors/cassette/jcs-tool-and-reasoning-request",
         "vectors/cassette/jcs-float-and-utf16-key-order",
         "vectors/cassette/jcs-numbers-above-2-pow-53"
@@ -217,6 +218,7 @@
       "file": "wire/anthropic.json",
       "cases": [
         "wire/anthropic/unary-api-key-and-three-bucket-usage",
+        "wire/anthropic/prompt-caching-top-level-cache-control",
         "wire/anthropic/oauth-bearer-beta-and-refusal-category",
         "wire/anthropic/streaming-thinking-and-truncated-tool",
         "wire/anthropic/streaming-midstream-overloaded-error",
@@ -233,6 +235,7 @@
       "file": "wire/gemini.json",
       "cases": [
         "wire/gemini/unary-thinking-and-usage-rollout",
+        "wire/gemini/prompt-caching-no-wire-change",
         "wire/gemini/multiturn-thought-signature-and-tool-name-recovery",
         "wire/gemini/streaming-sse-empty-signed-thought-and-tool",
         "wire/gemini/malformed-function-call-filtered",
@@ -284,6 +287,7 @@
       "file": "wire/openai-responses.json",
       "cases": [
         "wire/openai-responses/unary-chat-no-reasoning-double-count",
+        "wire/openai-responses/prompt-caching-no-wire-change",
         "wire/openai-responses/streaming-tool-call-parity",
         "wire/openai-responses/retry-429-then-ok",
         "wire/openai-responses/err-context-exceeded-400",
@@ -326,6 +330,7 @@
         "wire/preflight/err-validate-dialect-failure",
         "wire/preflight/err-openai-unsupported-top-k",
         "wire/preflight/err-capability-unsupported-tool-use",
+        "wire/preflight/err-capability-unsupported-prompt-caching",
         "wire/preflight/err-capability-unsupported-streaming",
         "wire/preflight/err-capability-unsupported-structured-outputs"
       ]

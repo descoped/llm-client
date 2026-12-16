@@ -270,6 +270,9 @@ func PreflightCheck(ctx context.Context, provider LlmProvider, req LlmRequest, s
 	if streaming && !caps.Has(CapabilityStreaming) {
 		return NewCapabilityUnsupportedError(CapabilityStreaming)
 	}
+	if req.PromptCaching && !caps.Has(CapabilityPromptCaching) {
+		return NewCapabilityUnsupportedError(CapabilityPromptCaching)
+	}
 	if js, isSchema := req.ResponseFormat.(ResponseFormatJSONSchema); isSchema {
 		if v := ValidateDialect(js.Schema); v != nil {
 			return NewConfigurationError(fmt.Sprintf(

@@ -708,6 +708,8 @@ class LlmRequest:
     response_format: ResponseFormat = field(default_factory=ResponseFormatAuto)
     sampling: Sampling = field(default_factory=Sampling)
     reasoning: ReasoningEffort | None = None
+    #: Ask the provider to cache the prompt (spec §7); omitted from the JSON form when False.
+    prompt_caching: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.messages, tuple):
@@ -728,6 +730,8 @@ class LlmRequest:
             out["tool_choice"] = tool_choice_to_dict(self.tool_choice)
         if self.reasoning is not None:
             out["reasoning"] = self.reasoning.value
+        if self.prompt_caching:
+            out["prompt_caching"] = True
         return out
 
     @classmethod
@@ -745,6 +749,7 @@ class LlmRequest:
                     "response_format",
                     "sampling",
                     "reasoning",
+                    "prompt_caching",
                 }
             ),
             "LlmRequest",
@@ -789,6 +794,10 @@ class LlmRequest:
         else:
             raise _config_error("LlmRequest.reasoning must be a string or null")
 
+        prompt_caching = False
+        if "prompt_caching" in data:
+            prompt_caching = _require_bool(data, "prompt_caching", "LlmRequest")
+
         return cls(
             model=model,
             messages=messages,
@@ -798,6 +807,7 @@ class LlmRequest:
             response_format=response_format,
             sampling=sampling,
             reasoning=reasoning,
+            prompt_caching=prompt_caching,
         )
 
 

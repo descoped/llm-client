@@ -1,5 +1,6 @@
 package io.descoped.llm.client.internal.observer;
 
+import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.streaming.ChunkStream;
 import io.descoped.llm.client.streaming.StreamingChunk;
 import java.util.Objects;
@@ -8,12 +9,14 @@ import java.util.Optional;
 /**
  * Wraps a stream so its call event is reported exactly once: {@code ok} at the end, {@code error}
  * when {@code next()} throws, {@code abandoned} when closed before the end. The first output chunk
- * stamps the time to first token.
+ * stamps the time to first token, and the latest usage of a {@code message_delta} chunk is the call's
+ * usage, as {@code StreamAggregator} keeps it.
  */
 final class ObservedChunkStream implements ChunkStream {
     private final ChunkStream inner;
     private final CallObservation call;
     private volatile boolean finished;
+    private TokenUsage usage = TokenUsage.ZERO;
 
     ObservedChunkStream(ChunkStream inner, CallObservation call) {
         this.inner = Objects.requireNonNull(inner, "inner");
@@ -32,9 +35,12 @@ final class ObservedChunkStream implements ChunkStream {
         }
         if (item.isEmpty()) {
             finished = true;
-            call.endOk();
+            call.endOk(usage);
         } else if (isOutput(item.get())) {
             call.firstOutput();
+        } else if (item.get() instanceof StreamingChunk.MessageDelta(_, var delta)
+                && delta != null) {
+            usage = delta;
         }
         return item;
     }

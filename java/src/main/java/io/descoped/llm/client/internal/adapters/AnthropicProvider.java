@@ -426,6 +426,9 @@ public final class AnthropicProvider implements LlmProvider {
         if (stream) {
             body.put("stream", true);
         }
+        if (request.promptCaching()) {
+            body.put("cache_control", JsonValue.objectBuilder().put("type", "ephemeral").build());
+        }
         if (!request.tools().isEmpty()) {
             List<JsonValue> tools = new ArrayList<>(request.tools().size());
             for (ToolDefinition t : request.tools()) {

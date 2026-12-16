@@ -19,6 +19,8 @@ import java.util.Set;
  * @param responseFormat response format (default {@link ResponseFormat#AUTO})
  * @param sampling sampling controls (default {@link Sampling#EMPTY})
  * @param reasoning optional native reasoning effort
+ * @param promptCaching ask the provider to cache the prompt (default {@code false}; omitted from
+ *     the JSON form when {@code false})
  */
 public record LlmRequest(
         String model,
@@ -28,7 +30,8 @@ public record LlmRequest(
         ToolChoice toolChoice,
         ResponseFormat responseFormat,
         Sampling sampling,
-        ReasoningEffort reasoning) {
+        ReasoningEffort reasoning,
+        boolean promptCaching) {
 
     private static final Set<String> KNOWN_FIELDS =
             Set.of(
@@ -39,7 +42,8 @@ public record LlmRequest(
                     "tool_choice",
                     "response_format",
                     "sampling",
-                    "reasoning");
+                    "reasoning",
+                    "prompt_caching");
 
     /** Compact constructor enforcing defaults and defensive immutable copies. */
     public LlmRequest {
@@ -89,6 +93,9 @@ public record LlmRequest(
         b.put("sampling", sampling.toJson());
         if (reasoning != null) {
             b.put("reasoning", reasoning.wireValue());
+        }
+        if (promptCaching) {
+            b.put("prompt_caching", true);
         }
         return b.build();
     }
@@ -209,6 +216,18 @@ public record LlmRequest(
             }
         }
 
+        boolean promptCaching = false;
+        JsonValue pcVal = obj.get("prompt_caching");
+        if (pcVal != null && !pcVal.isNull()) {
+            promptCaching =
+                    pcVal.asBoolean()
+                            .orElseThrow(
+                                    () ->
+                                            new LlmProviderError.Configuration(
+                                                            "LlmRequest.prompt_caching must be a boolean")
+                                                    .toException());
+        }
+
         return new LlmRequest(
                 model,
                 messages,
@@ -217,7 +236,8 @@ public record LlmRequest(
                 toolChoice,
                 responseFormat,
                 sampling,
-                reasoning);
+                reasoning,
+                promptCaching);
     }
 
     /** Fluent builder for {@link LlmRequest}. */
@@ -230,6 +250,7 @@ public record LlmRequest(
         private ResponseFormat responseFormat = ResponseFormat.AUTO;
         private Sampling sampling = Sampling.EMPTY;
         private ReasoningEffort reasoning;
+        private boolean promptCaching;
 
         private Builder(String model, List<Message> messages, int maxTokens) {
             this.model = Objects.requireNonNull(model, "model");
@@ -293,6 +314,17 @@ public record LlmRequest(
         }
 
         /**
+         * Sets whether the provider is asked to cache the prompt.
+         *
+         * @param promptCaching {@code true} to cache the prompt
+         * @return this builder
+         */
+        public Builder promptCaching(boolean promptCaching) {
+            this.promptCaching = promptCaching;
+            return this;
+        }
+
+        /**
          * Builds the immutable {@link LlmRequest}.
          *
          * @return request
@@ -306,7 +338,8 @@ public record LlmRequest(
                     toolChoice,
                     responseFormat,
                     sampling,
-                    reasoning);
+                    reasoning,
+                    promptCaching);
         }
     }
 }

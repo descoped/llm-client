@@ -28,6 +28,33 @@
       "expected_sha256_hex": "66b8377cbacf3c04a99cad3fdec2c001828140cae0d7a9ca6b6717b688c8ac50"
     },
     {
+      "id": "vectors/cassette/jcs-prompt-caching-request",
+      "description": "prompt_caching is part of the digest only when true; the minimal request above, without it, keeps its digest",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 256,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "prompt_caching": true
+      },
+      "expected_canonical_json": "{\"max_tokens\":256,\"messages\":[{\"content\":[{\"kind\":\"text\",\"text\":\"Hello\"}],\"role\":\"user\"}],\"model\":\"gpt-6.2-sol\",\"prompt_caching\":true,\"response_format\":{\"kind\":\"auto\"},\"sampling\":{},\"tools\":[]}",
+      "expected_sha256_hex": "86e6a8c8c8f330e1cbe8158112a8144c28179e2e9cd56ccf5aa526e926713e5b"
+    },
+    {
       "id": "vectors/cassette/jcs-tool-and-reasoning-request",
       "description": "RFC 8785 JCS canonical JSON SHA-256 digest with system message, tool schema, sampling, and reasoning",
       "request": {

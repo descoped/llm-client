@@ -352,7 +352,8 @@
           "call_end": {
             "operation": "list_models",
             "outcome": "ok",
-            "attempts": 2
+            "attempts": 2,
+            "has_usage": false
           }
         }
       }

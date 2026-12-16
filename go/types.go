@@ -949,6 +949,8 @@ type LlmRequest struct {
 	ResponseFormat ResponseFormat
 	Sampling       Sampling
 	Reasoning      *ReasoningEffort
+	// PromptCaching asks the provider to cache the prompt (spec §7); omitted from the JSON form when false.
+	PromptCaching bool
 }
 
 func (r LlmRequest) MarshalJSON() ([]byte, error) {
@@ -973,6 +975,7 @@ func (r LlmRequest) MarshalJSON() ([]byte, error) {
 		ResponseFormat ResponseFormat   `json:"response_format"`
 		Sampling       Sampling         `json:"sampling"`
 		Reasoning      *ReasoningEffort `json:"reasoning,omitempty"`
+		PromptCaching  bool             `json:"prompt_caching,omitempty"`
 	}{
 		Model:          r.Model,
 		Messages:       msgs,
@@ -982,6 +985,7 @@ func (r LlmRequest) MarshalJSON() ([]byte, error) {
 		ResponseFormat: rf,
 		Sampling:       r.Sampling,
 		Reasoning:      r.Reasoning,
+		PromptCaching:  r.PromptCaching,
 	})
 }
 
@@ -995,6 +999,7 @@ func (r *LlmRequest) UnmarshalJSON(data []byte) error {
 		"response_format",
 		"sampling",
 		"reasoning",
+		"prompt_caching",
 	))
 	if err != nil {
 		return err
@@ -1060,6 +1065,12 @@ func (r *LlmRequest) UnmarshalJSON(data []byte) error {
 		}
 		reasoning = &re
 	}
+	var promptCaching bool
+	if pcRaw, ok := raw["prompt_caching"]; ok {
+		if err := json.Unmarshal(pcRaw, &promptCaching); err != nil {
+			return err
+		}
+	}
 	*r = LlmRequest{
 		Model:          model,
 		Messages:       msgs,
@@ -1069,6 +1080,7 @@ func (r *LlmRequest) UnmarshalJSON(data []byte) error {
 		ResponseFormat: rf,
 		Sampling:       sampling,
 		Reasoning:      reasoning,
+		PromptCaching:  promptCaching,
 	}
 	return nil
 }

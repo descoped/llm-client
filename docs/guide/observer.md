@@ -63,8 +63,8 @@ headers arrive, and each `list_models` page request counts as its own attempt.
 
 ## Call events
 
-`on_call_end` receives one `CallEndEvent` when a call completes, fails, or closes early. Token usage and finish reasons
-stay on `LlmResponse` and are not duplicated here.
+`on_call_end` receives one `CallEndEvent` when a call completes, fails, or closes early. Finish reasons stay on
+`LlmResponse`. Token usage is repeated here, so an observer can report cost and cache hits without seeing the response.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -76,6 +76,7 @@ stay on `LlmResponse` and are not duplicated here.
 | `outcome` | `CallOutcome` | `ok`, `error`, or `abandoned` (stream closed or dropped before finishing) |
 | `duration_ms` | integer | Milliseconds across the full call, including retry waits and streaming body time |
 | `attempts` | integer | HTTP attempts made; `0` when refused before any network call |
+| `usage` | `TokenUsage` or absent | `input_tokens`, `output_tokens`, and `cached_tokens` of the response, on `dispatch` and `dispatch_stream` with outcome `ok`; absent on errors, abandoned streams, and `list_models` |
 | `ttft_ms` | integer or absent | Streaming only; milliseconds to first `text_delta`, `thinking_delta`, `tool_use_start`, or `redacted_thinking` |
 | `error_kind` | string or absent | Closed `LlmProviderError` kind when `outcome` is `error` |
 | `timeout_phase` | string or absent | `request_deadline`, `awaiting_response`, or `stream_idle` when `error_kind` is `upstream_timeout` |

@@ -12,7 +12,7 @@ from enum import StrEnum
 from typing import Any, Protocol, runtime_checkable
 
 from descoped_llm_client.error import LlmProviderError, UpstreamTimeoutErrorDetail
-from descoped_llm_client.types import ProviderKind
+from descoped_llm_client.types import ProviderKind, TokenUsage
 
 
 class Operation(StrEnum):
@@ -82,6 +82,8 @@ class CallEndEvent:
     attempts: int
     #: Streaming only: start of the call to the first output chunk.
     ttft_ms: int | None = None
+    #: `dispatch` and `dispatch_stream` with outcome `ok`: the `usage` of the response produced.
+    usage: TokenUsage | None = None
     error_kind: str | None = None
     timeout_phase: str | None = None
 
@@ -99,6 +101,8 @@ class CallEndEvent:
             value = getattr(self, key)
             if value is not None:
                 out[key] = value
+        if self.usage is not None:
+            out["usage"] = self.usage.to_dict()
         return out
 
 
@@ -197,6 +201,7 @@ class Call:
         outcome: CallOutcome,
         error: BaseException | None = None,
         ttft: float | None = None,
+        usage: TokenUsage | None = None,
     ) -> None:
         """Reports the call's end; only the first report of a call is delivered."""
         if self._finished:
@@ -223,6 +228,7 @@ class Call:
             duration_ms=_ms(time.monotonic() - self._started),
             attempts=self._state.attempts,
             ttft_ms=None if ttft is None else _ms(ttft),
+            usage=usage,
             error_kind=error_kind,
             timeout_phase=timeout_phase,
         )

@@ -143,6 +143,7 @@ export function requestToJson(request: LlmRequest): JsonObject {
     response_format: serializeResponseFormat(request.response_format),
     sampling: serializeSampling(request.sampling),
     ...(request.reasoning !== undefined ? { reasoning: request.reasoning } : {}),
+    ...(request.prompt_caching === true ? { prompt_caching: true } : {}),
   };
 }
 

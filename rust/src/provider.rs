@@ -191,6 +191,11 @@ pub fn preflight_check(
             capability: ProviderCapability::Streaming,
         });
     }
+    if request.prompt_caching && !caps.contains(&ProviderCapability::PromptCaching) {
+        return Err(LlmProviderError::CapabilityUnsupported {
+            capability: ProviderCapability::PromptCaching,
+        });
+    }
     if let ResponseFormat::JsonSchema { schema, .. } = &request.response_format {
         validate_dialect(schema).map_err(|v| {
             LlmProviderError::configuration(format!(

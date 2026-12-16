@@ -720,6 +720,7 @@ fn check_observer(
     }
     let mut call = serde_json::to_value(&calls[0]).unwrap();
     call["has_ttft"] = Value::Bool(calls[0].ttft_ms.is_some());
+    call["has_usage"] = Value::Bool(calls[0].usage.is_some());
     if let Some(exp) = obs.get("call_end")
         && !is_subset(exp, &call)
     {

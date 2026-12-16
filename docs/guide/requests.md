@@ -23,6 +23,7 @@ constructors in each language.
 | `response_format` | No | `auto` | `ResponseFormat` (`auto` or `json_schema`); see [Structured output](structured-output.md) |
 | `sampling` | No | Empty `Sampling` | Optional `temperature`, `top_p`, and `top_k` controls |
 | `reasoning` | No | Absent | Optional `ReasoningEffort` level; see [Reasoning](reasoning.md) |
+| `prompt_caching` | No | `false` | Ask the provider to cache the prompt: `anthropic` sends its top-level `cache_control` marker, `openai` and `gemini` cache a long enough prefix on their own, and `openai_compatible` and `openrouter` refuse it |
 
 Each provider declares a `min_output_tokens()` floor. It is `16` for `openai` (Responses API) and `1` for
 `openai_compatible`, `gemini`, `anthropic`, and `openrouter`.
@@ -78,10 +79,12 @@ A cancelled token returns `cancelled`, a missing advertised capability returns `
 other preflight failure returns `configuration`. See [Preflight](../glossary.md#preflight) and [Errors](errors.md).
 
 `ClientOptions.capabilities_override` replaces a provider's advertised `ProviderCapability` set so callers can gate
-features such as `tool_use`, `structured_outputs`, or `streaming` before any network call. Concrete adapters currently
-return adapter-level capabilities from `capabilities_for(model)` rather than per-model capabilities. Every adapter
-advertises `basic_completion`, `streaming`, `tool_use`, `structured_outputs`, and `multi_turn_reasoning`;
-`prompt_caching` is advertised on `anthropic`, `gemini`, and `openai` (Responses).
+features such as `tool_use`, `structured_outputs`, `streaming`, or `prompt_caching` before any network call.
+Concrete adapters currently return adapter-level capabilities from `capabilities_for(model)` rather than per-model
+capabilities. Every adapter advertises `basic_completion`, `streaming`, `tool_use`, `structured_outputs`, and
+`multi_turn_reasoning`; `prompt_caching` is advertised on `anthropic`, `gemini`, and `openai` (Responses). The flag
+changes the wire only on `anthropic`: advertising `prompt_caching` on another kind lets the request through and sends
+nothing extra.
 
 ## Example
 

@@ -399,6 +399,8 @@ def _build_anthropic_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
         body["system"] = system_text
     if stream:
         body["stream"] = True
+    if request.prompt_caching:
+        body["cache_control"] = {"type": "ephemeral"}
     if request.tools:
         body["tools"] = [
             {
