@@ -37,7 +37,8 @@ join with `, ` in arrival order, and values with non-ASCII or control characters
 Transport layers sanitize failures before raising [errors](errors.md). Rust strips request URLs with
 `reqwest::Error::without_url`, and Go unwraps `*url.Error` to drop request URLs. Python replaces
 `httpx.LocalProtocolError` with a fixed message so rejected header values are never echoed, and constructors reject
-edge spaces, control bytes, and non-ASCII upfront.
+malformed keys (leading or trailing spaces, newlines, control bytes, and non-ASCII) before they ever reach the HTTP
+stack.
 
 All five HTTP clients disable automatic `3xx` redirects. Any redirect response fails closed as `LlmProviderError.status`
 so outbound authentication headers never cross origins or downgrade to `http://`.
