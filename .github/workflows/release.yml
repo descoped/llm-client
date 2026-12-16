@@ -46,6 +46,7 @@ jobs:
     name: Maven Central
     if: inputs.step == 'central'
     runs-on: ubuntu-latest
+    environment: maven-central
     # Build, bundle verification, upload, and Portal validation (the poll waits at most 30 minutes).
     timeout-minutes: 60
     env:
@@ -141,7 +142,7 @@ jobs:
           MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
         run: |
           export GNUPGHOME="$RUNNER_TEMP/gnupg"
-          trap 'rm -rf "$RUNNER_TEMP/gnupg" "$RUNNER_TEMP/verify"' EXIT
+          trap 'rm -rf "$RUNNER_TEMP/gnupg" "$RUNNER_TEMP/verify" "$RUNNER_TEMP/bundle"' EXIT
           mkdir -m 700 "$GNUPGHOME"
           printf '%s\n' "$GPG_SIGNING_KEY" | gpg --batch --import
           unset GPG_SIGNING_KEY

@@ -39,6 +39,9 @@ All five languages share one version and one release tag `v<version>` (for examp
 - Opt-in live vendor smoke tests (`just smoke`) have passed with real vendor keys where required.
 - `CHANGELOG.md` has a section `## <version>` written for users (what the release brings, highlights, upgrade notes,
   and key fixes). This section becomes the GitHub release notes.
+- Package manifests on `main` match `<version>`: `rust/Cargo.toml` (and `rust/Cargo.lock`), `ts/package.json`, and
+  `python/pyproject.toml`. Update them via a PR alongside `CHANGELOG.md` before tagging so the published artifacts match
+  the exact files committed on `v<version>`. (`java/pom.xml` stays at `<version>-SNAPSHOT` until `release:prepare`.)
 - Organization secrets reach this repository:
   - `GPG_SIGNING_KEY`, `GPG_PASSPHRASE` (signing subkey of primary key `91AC8EF67A3C2615B47B68C7D25CC8C8B6DAF1D4`,
     whose public key with subkey and verified user ID is on `keys.openpgp.org`), `CENTRAL_TOKEN_USER`,
@@ -49,8 +52,8 @@ All five languages share one version and one release tag `v<version>` (for examp
     environment `crates-io`) for `publish-rust.yml`.
   - `NPM_TOKEN` (for initial package creation) or npm trusted publishing OIDC (`publish-ts.yml`, environment `npm`,
     with `--provenance --access public`) for `publish-ts.yml`.
-- GitHub environments `crates-io`, `npm`, `pypi`, and `go` exist with deployment branch policies restricted to `main`
-  and `v*` tags.
+- GitHub environments `maven-central`, `crates-io`, `npm`, `pypi`, and `go` exist with deployment branch policies
+  restricted to `main` and `v*` tags.
 - The Central Portal's Usage Center has room this month: one release of `io.descoped.llm:llm-client` costs **1 release
   and 16 files** (jar, POM, sources, Javadoc, each with `.md5`, `.sha1`, and `.asc`).
 - Dry-run all five workflows on `main` before cutting the tag (none uploads, publishes, or pushes a tag):
@@ -83,7 +86,8 @@ java -version 2>&1 | head -1
 ```
 
 `release:prepare` tests `java/`, sets `java/pom.xml` to `$version`, commits with `[maven-release-plugin] [skip ci]`,
-tags `v$version`, bumps `java/pom.xml` to `$next`, and pushes both commits and the tag to `main`. Because the commits
+tags `v$version`, bumps `java/pom.xml` to `$next`, and pushes both commits and the tag to `main` (a protected `main`
+needs an owner bypass). Because the commits
 carry `[skip ci]` and `ci.yml` has no tag trigger, this starts no CI run. `release:clean` removes `release.properties`
 and `pom.xml.releaseBackup`.
 
@@ -115,8 +119,9 @@ This checks `repo1.maven.org` immediately (failing fast if not synced yet) and c
 
 ### 4. Publish Rust, TypeScript, Python, and Go
 
-Each workflow checks out `refs/tags/v$version`, verifies it is in `main`'s history, stamps `$version` into its package
-manifest (for Rust, TypeScript, and Python), verifies the built artifact, and publishes:
+Each workflow checks out `refs/tags/v$version`, verifies it is in `main`'s history, confirms its package manifest
+already declares `$version` (Rust, TypeScript, and Python fail closed if the tag's manifest does not match), verifies
+the built artifact, and publishes:
 
 ```sh
 gh workflow run publish-rust.yml --ref main -f version="${version:?}"

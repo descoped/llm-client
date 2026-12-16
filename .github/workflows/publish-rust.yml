@@ -83,15 +83,26 @@ jobs:
             exit 1
           fi
 
-      - name: Stamp crate version and verify package
+      - name: Verify crate version and package
         if: steps.published.outputs.yes != 'true'
         run: |
           rustc --version
-          sed -i "0,/^version = \".*\"/s//version = \"$VERSION\"/" Cargo.toml
-          cargo metadata --format-version 1 > /dev/null
-          cargo package --list --allow-dirty
-          cargo package --locked --allow-dirty
-          cargo publish --dry-run --locked --allow-dirty
+          manifest_version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)
+          dirty_flag=()
+          if [ "$manifest_version" != "$VERSION" ]; then
+            if [ "$DRY_RUN" = true ]; then
+              echo "::warning::rust/Cargo.toml is at $manifest_version; stamping $VERSION for dry run only"
+              sed -i "0,/^version = \".*\"/s//version = \"$VERSION\"/" Cargo.toml
+              cargo metadata --format-version 1 > /dev/null
+              dirty_flag=(--allow-dirty)
+            else
+              echo "::error::rust/Cargo.toml version is '$manifest_version', expected '$VERSION' on tag v$VERSION"
+              exit 1
+            fi
+          fi
+          cargo package --list "${dirty_flag[@]}"
+          cargo package --locked "${dirty_flag[@]}"
+          cargo publish --dry-run --locked "${dirty_flag[@]}"
 
       - name: Check whether a static crates.io token is configured
         id: token_mode
@@ -109,4 +120,4 @@ jobs:
         if: steps.published.outputs.yes != 'true' && !inputs.dry_run
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TOKEN || steps.auth.outputs.token }}
-        run: cargo publish --locked --allow-dirty
+        run: cargo publish --locked

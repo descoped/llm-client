@@ -82,17 +82,26 @@ jobs:
           node-version: "26"
           registry-url: https://registry.npmjs.org
 
-      - name: Build, pack, and inspect tarball
+      - name: Verify version, build, pack, and inspect tarball
         run: |
           node --version
           npm --version
           pnpm install --frozen-lockfile --ignore-scripts
-          node -e '
-            const fs = require("node:fs");
-            const manifest = JSON.parse(fs.readFileSync("package.json", "utf8"));
-            manifest.version = process.env.VERSION;
-            fs.writeFileSync("package.json", JSON.stringify(manifest, null, 2) + "\n");
-          '
+          manifest_version=$(node -p 'JSON.parse(require("node:fs").readFileSync("package.json", "utf8")).version')
+          if [ "$manifest_version" != "$VERSION" ]; then
+            if [ "$DRY_RUN" = true ]; then
+              echo "::warning::ts/package.json is at $manifest_version; stamping $VERSION for dry run only"
+              node -e '
+                const fs = require("node:fs");
+                const manifest = JSON.parse(fs.readFileSync("package.json", "utf8"));
+                manifest.version = process.env.VERSION;
+                fs.writeFileSync("package.json", JSON.stringify(manifest, null, 2) + "\n");
+              '
+            else
+              echo "::error::ts/package.json version is '$manifest_version', expected '$VERSION' on tag v$VERSION"
+              exit 1
+            fi
+          fi
           pnpm run typecheck
           pnpm run build
           mkdir -p "$RUNNER_TEMP/packs"
@@ -119,8 +128,17 @@ jobs:
         run: |
           # Without a token, npm authenticates through trusted publishing (OIDC).
           [ -n "$NODE_AUTH_TOKEN" ] || unset NODE_AUTH_TOKEN
-          if npm view "@descoped/llm-client@$VERSION" version > /dev/null 2>&1; then
-            echo "@descoped/llm-client@$VERSION is published already"
-          else
-            npm publish "$PACK" --provenance --access public
-          fi
+          status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            "https://registry.npmjs.org/%40descoped%2Fllm-client/$VERSION")
+          case "$status" in
+            200)
+              echo "@descoped/llm-client@$VERSION is published already"
+              ;;
+            404)
+              npm publish "$PACK" --provenance --access public
+              ;;
+            *)
+              echo "::error::Unexpected HTTP $status from registry.npmjs.org when checking @descoped/llm-client@$VERSION"
+              exit 1
+              ;;
+          esac

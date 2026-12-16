@@ -68,9 +68,18 @@ jobs:
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
 
-      - name: Stamp version, build, and verify distributions
+      - name: Verify version, build, and check distributions
         run: |
-          sed -i "0,/^version = \".*\"/s//version = \"$VERSION\"/" pyproject.toml
+          manifest_version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' pyproject.toml | head -n 1)
+          if [ "$manifest_version" != "$VERSION" ]; then
+            if [ "$DRY_RUN" = true ]; then
+              echo "::warning::python/pyproject.toml is at $manifest_version; stamping $VERSION for dry run only"
+              sed -i "0,/^version = \".*\"/s//version = \"$VERSION\"/" pyproject.toml
+            else
+              echo "::error::python/pyproject.toml version is '$manifest_version', expected '$VERSION' on tag v$VERSION"
+              exit 1
+            fi
+          fi
           uv build --out-dir "$RUNNER_TEMP/dist"
           ls -l "$RUNNER_TEMP/dist"
           uvx twine check --strict "$RUNNER_TEMP"/dist/*
