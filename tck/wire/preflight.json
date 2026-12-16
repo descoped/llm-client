@@ -33,7 +33,8 @@
             "model": "gpt-6.2-sol",
             "outcome": "error",
             "attempts": 0,
-            "error_kind": "cancelled"
+            "error_kind": "cancelled",
+            "has_usage": false
           }
         }
       }

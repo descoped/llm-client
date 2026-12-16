@@ -915,7 +915,11 @@ function checkObserver(
       throw new Error("observer: an attempt event's call_id differs from the call event's");
     }
   }
-  const call = { ...recorder.calls[0]!, has_ttft: recorder.calls[0]!.ttft_ms !== undefined };
+  const call = {
+    ...recorder.calls[0]!,
+    has_ttft: recorder.calls[0]!.ttft_ms !== undefined,
+    has_usage: recorder.calls[0]!.usage !== undefined,
+  };
   const expCall = obs["call_end"];
   if (expCall !== undefined && !isSubset(expCall, call)) {
     throw new Error(

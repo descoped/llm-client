@@ -641,7 +641,11 @@ def _check_observer(recorder: _Recorder, expected: dict[str, Any], secret: str |
     for i, (exp, got) in enumerate(zip(exp_attempts, recorder.attempts, strict=True)):
         assert _is_subset(exp, got), f"observer: attempt[{i}] mismatch\ngot: {got}\nexp: {exp}"
     assert len(recorder.calls) == 1, f"observer: expected one call event, got {recorder.calls}"
-    call = {**recorder.calls[0], "has_ttft": recorder.ttft_seen[0]}
+    call = {
+        **recorder.calls[0],
+        "has_ttft": recorder.ttft_seen[0],
+        "has_usage": "usage" in recorder.calls[0],
+    }
     for i, attempt in enumerate(recorder.attempts):
         assert attempt["call_id"] == call["call_id"], f"observer: attempt[{i}] call_id differs"
     exp_call = obs.get("call_end")

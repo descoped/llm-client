@@ -82,7 +82,9 @@ other preflight failure returns `configuration`. See [Preflight](../glossary.md#
 features such as `tool_use`, `structured_outputs`, `streaming`, or `prompt_caching` before any network call.
 Concrete adapters currently return adapter-level capabilities from `capabilities_for(model)` rather than per-model
 capabilities. Every adapter advertises `basic_completion`, `streaming`, `tool_use`, `structured_outputs`, and
-`multi_turn_reasoning`; `prompt_caching` is advertised on `anthropic`, `gemini`, and `openai` (Responses).
+`multi_turn_reasoning`; `prompt_caching` is advertised on `anthropic`, `gemini`, and `openai` (Responses). The flag
+changes the wire only on `anthropic`: advertising `prompt_caching` on another kind lets the request through and sends
+nothing extra.
 
 ## Example
 

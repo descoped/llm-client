@@ -1202,6 +1202,7 @@ final class TckConformanceTest {
         JsonValue.JsonObject.Builder withTtft = JsonValue.objectBuilder();
         call.fields().forEach(withTtft::put);
         withTtft.put("has_ttft", call.containsKey("ttft_ms"));
+        withTtft.put("has_usage", call.containsKey("usage"));
         JsonValue.JsonObject want = exp.getObject("call_end").orElseThrow();
         if (!isSubset(want, withTtft.build())) {
             throw new AssertionError("observer call_end: got " + call + ", exp " + want);

@@ -407,7 +407,8 @@
             "model": "gpt-6.2-sol",
             "outcome": "error",
             "attempts": 1,
-            "error_kind": "context_exceeded"
+            "error_kind": "context_exceeded",
+            "has_usage": false
           }
         }
       }
@@ -1260,7 +1261,8 @@
             "model": "gpt-6.2-sol",
             "outcome": "abandoned",
             "attempts": 1,
-            "has_ttft": true
+            "has_ttft": true,
+            "has_usage": false
           }
         }
       }
