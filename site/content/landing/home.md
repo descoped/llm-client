@@ -358,8 +358,11 @@ stay language-neutral and link to one authoritative name table plus dedicated pa
 
 ## Add it to your project
 
-`llm-client` is published for Rust, TypeScript, Python, Java (and Kotlin on JVM 25+), and Go. Development Java
-`-SNAPSHOT` builds are also published to `https://maven.descoped.io/`.
+`llm-client` is published on [crates.io](https://crates.io/crates/descoped-llm-client),
+[npm](https://www.npmjs.com/package/@descoped/llm-client), [PyPI](https://pypi.org/project/descoped-llm-client/),
+[Maven Central](https://central.sonatype.com/artifact/io.descoped.llm/llm-client) (Java 25+ and Kotlin on JVM 25+), and
+the Go module proxy ([pkg.go.dev](https://pkg.go.dev/github.com/descoped/llm-client/go)). Development Java `-SNAPSHOT`
+builds are also published to `https://maven.descoped.io/`.
 
 Read [Getting started](/docs/guide/getting-started/), jump to your language
 ([Rust](/docs/guide/rust/), [TypeScript](/docs/guide/typescript/), [Python](/docs/guide/python/),

@@ -6,19 +6,22 @@ order: 1
 
 # Getting started
 
-`llm-client` is published for all five languages on crates.io, npm, PyPI, Maven Central, and the Go module proxy.
+`llm-client` is published for all five languages on [crates.io](https://crates.io/crates/descoped-llm-client),
+[npm](https://www.npmjs.com/package/@descoped/llm-client), [PyPI](https://pypi.org/project/descoped-llm-client/),
+[Maven Central](https://central.sonatype.com/artifact/io.descoped.llm/llm-client), and the Go module proxy
+([pkg.go.dev](https://pkg.go.dev/github.com/descoped/llm-client/go)).
 
 ## Add llm-client to your project
 
 Every language builds independently with its own toolchain.
 
-| Language | Toolchain | Add to your project | Guide |
-|---|---|---|---|
-| Rust | Rust 2024 | `cargo add descoped-llm-client` | [Rust](rust.md) |
-| TypeScript | Node 24+, pnpm | `pnpm add @descoped/llm-client` | [TypeScript](typescript.md) |
-| Python | Python 3.11+, uv | `uv add descoped-llm-client` (or `pip install descoped-llm-client`) | [Python](python.md) |
-| Java / Kotlin | Java 25+ / Kotlin JVM 25+ | Depend on `io.descoped.llm:llm-client` from Maven Central | [Java](java.md) |
-| Go | Go 1.26 | `go get github.com/descoped/llm-client/go@latest` | [Go](go.md) |
+| Language | Package | Toolchain | Add to your project | Guide |
+|---|---|---|---|---|
+| Rust | [`descoped-llm-client`](https://crates.io/crates/descoped-llm-client) | Rust 2024 | `cargo add descoped-llm-client` | [Rust](rust.md) |
+| TypeScript | [`@descoped/llm-client`](https://www.npmjs.com/package/@descoped/llm-client) | Node 24+, pnpm | `pnpm add @descoped/llm-client` | [TypeScript](typescript.md) |
+| Python | [`descoped-llm-client`](https://pypi.org/project/descoped-llm-client/) | Python 3.11+, uv | `uv add descoped-llm-client` (or `pip install descoped-llm-client`) | [Python](python.md) |
+| Java / Kotlin | [`io.descoped.llm:llm-client`](https://central.sonatype.com/artifact/io.descoped.llm/llm-client) | Java 25+ / Kotlin JVM 25+ | Add `io.descoped.llm:llm-client` from Maven Central | [Java](java.md) |
+| Go | [`github.com/descoped/llm-client/go`](https://pkg.go.dev/github.com/descoped/llm-client/go) | Go 1.26 | `go get github.com/descoped/llm-client/go@latest` | [Go](go.md) |
 
 The Java module (`io.descoped.llm.client`) requires `tools.jackson.core:jackson-databind` 3.x on the module or
 classpath. It stores secrets in private heap byte arrays by default and wipes them on close. Optional off-heap native

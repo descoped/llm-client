@@ -113,11 +113,11 @@ release workflow accepts `dry_run=true` to verify packaging, signing, and metada
 
 | Language | Package or module coordinate | Release workflow | Registry target |
 |---|---|---|---|
-| Rust | `descoped-llm-client` (library `descoped_llm_client`) | `.github/workflows/publish-rust.yml` | crates.io (environment `crates-io`) |
-| TypeScript | `@descoped/llm-client` | `.github/workflows/publish-ts.yml` | npm (environment `npm`, `--provenance`) |
-| Python | `descoped-llm-client` (import `descoped_llm_client`) | `.github/workflows/publish-python.yml` | PyPI (environment `pypi`) |
-| Java | `io.descoped.llm:llm-client` (module `io.descoped.llm.client`) | `.github/workflows/release.yml` | Maven Central (and SNAPSHOTs on `https://maven.descoped.io/` from `main`) |
-| Go | `github.com/descoped/llm-client/go` | `.github/workflows/publish-go.yml` | Go module proxy via tag `go/v<version>` (environment `go`) |
+| Rust | [`descoped-llm-client`](https://crates.io/crates/descoped-llm-client) (library `descoped_llm_client`) | `.github/workflows/publish-rust.yml` | crates.io (environment `crates-io`, OIDC trusted publishing or token) |
+| TypeScript | [`@descoped/llm-client`](https://www.npmjs.com/package/@descoped/llm-client) | `.github/workflows/publish-ts.yml` | npm (environment `npm`, `--provenance`, OIDC trusted publishing or token) |
+| Python | [`descoped-llm-client`](https://pypi.org/project/descoped-llm-client/) (import `descoped_llm_client`) | `.github/workflows/publish-python.yml` | PyPI (environment `pypi`, OIDC trusted publishing or token) |
+| Java / Kotlin | [`io.descoped.llm:llm-client`](https://central.sonatype.com/artifact/io.descoped.llm/llm-client) (module `io.descoped.llm.client`) | `.github/workflows/release.yml` | Maven Central (and SNAPSHOTs on `https://maven.descoped.io/` from `main`) |
+| Go | [`github.com/descoped/llm-client/go`](https://pkg.go.dev/github.com/descoped/llm-client/go) | `.github/workflows/publish-go.yml` | Go module proxy via tag `go/v<version>` (environment `go`) |
 
 `release.yml` builds `java/` on Temurin JDK 25 with the `central` and `sign` profiles, checks the signed bundle against
 `.github/scripts/check-central-bundle.sh` and `keys.openpgp.org`, uploads it via the Central Portal publisher API

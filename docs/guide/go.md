@@ -12,7 +12,8 @@ runtime dependencies.
 
 ## Installation
 
-`github.com/descoped/llm-client/go` is served through the Go module proxy.
+`github.com/descoped/llm-client/go` is served through the Go module proxy and indexed on
+[pkg.go.dev](https://pkg.go.dev/github.com/descoped/llm-client/go).
 
 ```sh
 go get github.com/descoped/llm-client/go@latest
