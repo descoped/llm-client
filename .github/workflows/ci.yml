@@ -7,26 +7,26 @@ on:
     paths:
       - 'spec/schemas/**'
       - 'tck/**'
-      - '!tck/README.md'
       - 'rust/**'
       - 'ts/**'
       - 'python/**'
       - 'java/**'
       - 'go/**'
       - '.github/workflows/ci.yml'
+      - '!**/*.md'
   # Keep in sync with `push.paths` above and the `changes` job `case` list below.
   pull_request:
     branches: [main]
     paths:
       - 'spec/schemas/**'
       - 'tck/**'
-      - '!tck/README.md'
       - 'rust/**'
       - 'ts/**'
       - 'python/**'
       - 'java/**'
       - 'go/**'
       - '.github/workflows/ci.yml'
+      - '!**/*.md'
   workflow_dispatch:
 
 permissions:
@@ -98,7 +98,7 @@ jobs:
             while IFS= read -r file; do
               [ -z "$file" ] && continue
               case "$file" in
-                tck/README.md) ;;
+                *.md) ;;
                 spec/schemas/*|tck/*|.github/workflows/ci.yml) run_all ;;
                 rust/*) rust=true ;;
                 ts/*) ts=true ;;
