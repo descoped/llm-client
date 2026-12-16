@@ -1,0 +1,183 @@
+name: CodeQL
+
+# Code scanning, replacing GitHub's default setup so documentation and site changes do not burn runner minutes.
+# Changes limited to Markdown, docs/, site/, or non-code config skip this workflow completely. On code pushes and
+# pull requests, only the changed language(s) are analyzed; the weekly schedule and manual dispatch scan all six.
+on:
+  # Keep push.paths, pull_request.paths, and the `changes` job `case` list in sync.
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/**'
+      - 'go/**'
+      - 'java/**'
+      - 'ts/**'
+      - 'python/**'
+      - 'tck/verify_parity.py'
+      - 'rust/**'
+      - 'tck/server/**'
+      - '!**/*.md'
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/**'
+      - 'go/**'
+      - 'java/**'
+      - 'ts/**'
+      - 'python/**'
+      - 'tck/verify_parity.py'
+      - 'rust/**'
+      - 'tck/server/**'
+      - '!**/*.md'
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    name: Detect affected CodeQL targets
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      include: ${{ steps.filter.outputs.include }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Determine changed CodeQL languages
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_SHA: ${{ github.sha }}
+        run: |
+          actions=false
+          go=false
+          java=false
+          js=false
+          python=false
+          rust=false
+
+          run_all() {
+            actions=true; go=true; java=true; js=true; python=true; rust=true
+          }
+
+          if [ "$EVENT_NAME" = "schedule" ] || [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            run_all
+          else
+            if [ "$EVENT_NAME" = "pull_request" ]; then
+              if git rev-parse --verify "${PR_BASE}^{commit}" >/dev/null 2>&1 \
+                 && git rev-parse --verify "${PR_HEAD}^{commit}" >/dev/null 2>&1; then
+                files=$(git diff --name-only "${PR_BASE}...${PR_HEAD}")
+              else
+                run_all
+                files=""
+              fi
+            elif [ -z "$PUSH_BEFORE" ] || [ "$PUSH_BEFORE" = "0000000000000000000000000000000000000000" ] \
+                 || ! git rev-parse --verify "${PUSH_BEFORE}^{commit}" >/dev/null 2>&1; then
+              run_all
+              files=""
+            else
+              files=$(git diff --name-only "$PUSH_BEFORE" "$PUSH_SHA")
+            fi
+
+            while IFS= read -r file; do
+              [ -z "$file" ] && continue
+              case "$file" in
+                *.md) ;;
+                .github/workflows/codeql.yml) run_all ;;
+                .github/workflows/*) actions=true ;;
+                go/*) go=true ;;
+                java/*) java=true ;;
+                ts/*) js=true ;;
+                python/*|tck/verify_parity.py) python=true ;;
+                rust/*|tck/server/*) rust=true ;;
+              esac
+            done <<< "$files"
+          fi
+
+          entries=()
+          [ "$actions" = "true" ] && entries+=('{"language":"actions","build-mode":"none"}')
+          [ "$go" = "true" ] && entries+=('{"language":"go","build-mode":"manual"}')
+          [ "$java" = "true" ] && entries+=('{"language":"java-kotlin","build-mode":"manual"}')
+          [ "$js" = "true" ] && entries+=('{"language":"javascript-typescript","build-mode":"none"}')
+          [ "$python" = "true" ] && entries+=('{"language":"python","build-mode":"none"}')
+          [ "$rust" = "true" ] && entries+=('{"language":"rust","build-mode":"none"}')
+
+          if [ "${#entries[@]}" -eq 0 ]; then
+            json="[]"
+          else
+            joined=$(IFS=,; echo "${entries[*]}")
+            json="[${joined}]"
+          fi
+
+          echo "include=$json" >> "$GITHUB_OUTPUT"
+          echo "CodeQL targets: $json"
+
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    needs: changes
+    if: needs.changes.outputs.include != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.changes.outputs.include) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Temurin JDK 25
+        if: matrix.language == 'java-kotlin'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: Set up Go
+        if: matrix.language == 'go'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go/go.mod
+          cache: true
+          cache-dependency-path: go/go.mod
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+
+      - name: Build Java module for CodeQL
+        if: matrix.language == 'java-kotlin'
+        run: ./java/mvnw -B -f java/pom.xml test-compile
+
+      - name: Build Go module for CodeQL
+        if: matrix.language == 'go'
+        working-directory: go
+        run: go build ./...
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}
