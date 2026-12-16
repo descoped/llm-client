@@ -184,6 +184,7 @@
                     "outcome": { "enum": ["ok", "error", "abandoned"] },
                     "attempts": { "type": "integer", "minimum": 0 },
                     "has_ttft": { "type": "boolean" },
+                    "usage": { "$ref": "streaming-chunk.schema.json#/$defs/TokenUsage" },
                     "error_kind": { "type": "string" },
                     "timeout_phase": { "type": "string" }
                   }
