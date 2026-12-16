@@ -13,8 +13,11 @@ normative specification ([`spec/v0.1.md`](spec/v0.1.md)) and pass one shared exe
 
 [How it works](docs/how-it-works.md) goes through each part, and how the repository keeps the five implementations alike.
 
-> **Status:** `0.1.0` is published on crates.io, npm, PyPI, Maven Central and the Go module proxy (`go/v0.1.0`).
-> Java development `SNAPSHOT` builds are published from `main` to `https://maven.descoped.io/`.
+> **Packages:** `0.1.0` is published on [crates.io](https://crates.io/crates/descoped-llm-client),
+> [npm](https://www.npmjs.com/package/@descoped/llm-client), [PyPI](https://pypi.org/project/descoped-llm-client/),
+> [Maven Central](https://central.sonatype.com/artifact/io.descoped.llm/llm-client), and
+> [pkg.go.dev](https://pkg.go.dev/github.com/descoped/llm-client/go) (`go/v0.1.0`). Java development `SNAPSHOT` builds
+> are published from `main` to `https://maven.descoped.io/`.
 
 ## What it does
 
@@ -41,13 +44,13 @@ normative specification ([`spec/v0.1.md`](spec/v0.1.md)) and pass one shared exe
 Add the package for your language. Each language needs its own toolchain (see
 [Build and test](#build-and-test)).
 
-| Language | Add it to your project |
-|---|---|
-| Rust | `cargo add descoped-llm-client` |
-| TypeScript | `pnpm add @descoped/llm-client` |
-| Python | `uv add descoped-llm-client` (or `pip install descoped-llm-client`) |
-| Java / Kotlin | Depend on `io.descoped.llm:llm-client:0.1.0` from Maven Central (Java 25+ / Kotlin JVM 25+) |
-| Go | `go get github.com/descoped/llm-client/go@v0.1.0` |
+| Language | Package | Add it to your project |
+|---|---|---|
+| Rust | [`descoped-llm-client`](https://crates.io/crates/descoped-llm-client) (crates.io) | `cargo add descoped-llm-client` |
+| TypeScript | [`@descoped/llm-client`](https://www.npmjs.com/package/@descoped/llm-client) (npm) | `pnpm add @descoped/llm-client` |
+| Python | [`descoped-llm-client`](https://pypi.org/project/descoped-llm-client/) (PyPI) | `uv add descoped-llm-client` (or `pip install descoped-llm-client`) |
+| Java / Kotlin | [`io.descoped.llm:llm-client`](https://central.sonatype.com/artifact/io.descoped.llm/llm-client) (Maven Central) | `io.descoped.llm:llm-client:0.1.0` (Java 25+ / Kotlin JVM 25+) |
+| Go | [`github.com/descoped/llm-client/go`](https://pkg.go.dev/github.com/descoped/llm-client/go) (pkg.go.dev) | `go get github.com/descoped/llm-client/go@v0.1.0` |
 
 A first call in Rust (the same flow in every language is in its README):
 

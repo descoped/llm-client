@@ -12,7 +12,8 @@ Node built-in `node:http`/`node:https`, `AbortSignal`, `AsyncIterable`, and `Sym
 
 ## Installation
 
-`@descoped/llm-client` is published on npm and requires Node 24 or later.
+`@descoped/llm-client` is published on [npm](https://www.npmjs.com/package/@descoped/llm-client) and requires Node 24
+or later.
 
 ```sh
 pnpm add @descoped/llm-client

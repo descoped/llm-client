@@ -14,7 +14,8 @@ targets Rust 2024 on `tokio`.
 
 ## Installation
 
-`descoped-llm-client` is published on crates.io and requires Rust 2024 (`rust-version = "1.100"` in `rust/Cargo.toml`).
+`descoped-llm-client` is published on [crates.io](https://crates.io/crates/descoped-llm-client) and requires Rust 2024
+(`rust-version = "1.100"` in `rust/Cargo.toml`).
 
 Add the crate together with `tokio`, plus `serde_json` if you build tool or JSON schema values with `serde_json::json!`.
 

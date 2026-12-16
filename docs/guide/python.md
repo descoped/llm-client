@@ -13,7 +13,8 @@ markers (`py.typed`). Every public symbol is re-exported from `descoped_llm_clie
 
 ## Installation
 
-`descoped-llm-client` is published on PyPI and requires Python 3.11 or later.
+`descoped-llm-client` is published on [PyPI](https://pypi.org/project/descoped-llm-client/) and requires Python 3.11 or
+later.
 
 ```sh
 uv add descoped-llm-client
