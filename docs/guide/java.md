@@ -13,23 +13,30 @@ hooks.
 
 ## Installation and module setup
 
-`llm-client` is pre-release and not yet published to Maven Central. Clone the repository beside your project and
-install the artifact into your local Maven repository with Java 25 or newer.
-
-```sh
-./mvnw -f ../llm-client/java/pom.xml install -DskipTests
-```
-
-If your project does not ship its own Maven Wrapper, run `../llm-client/java/mvnw` in place of `./mvnw`. Add
-`io.descoped.llm:llm-client` to your `pom.xml`, matching the `<version>` declared in `../llm-client/java/pom.xml`.
+`io.descoped.llm:llm-client:0.1.0-SNAPSHOT` is published from `main` to `https://maven.descoped.io/` (Maven Central is
+not yet published). Add the snapshot repository and dependency to your `pom.xml` with Java 25 or newer.
 
 ```xml
+<repositories>
+    <repository>
+        <id>descoped-snapshots-public</id>
+        <url>https://maven.descoped.io/</url>
+        <releases><enabled>false</enabled></releases>
+    </repository>
+</repositories>
+
 <dependency>
     <groupId>io.descoped.llm</groupId>
     <artifactId>llm-client</artifactId>
-    <!-- Use the <version> from ../llm-client/java/pom.xml -->
-    <version>...</version>
+    <version>0.1.0-SNAPSHOT</version>
 </dependency>
+```
+
+To build from a sibling clone instead, install the artifact into your local Maven repository (or run
+`../llm-client/java/mvnw` if your project does not ship its own Maven Wrapper):
+
+```sh
+./mvnw -f ../llm-client/java/pom.xml install -DskipTests
 ```
 
 Require the module in `module-info.java`.

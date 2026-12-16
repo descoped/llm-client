@@ -358,16 +358,20 @@ stay language-neutral and link to one authoritative name table plus dedicated pa
 
 ## Add it to your project
 
-`llm-client` is pre-release and is not published to crates.io, npm, PyPI, Maven Central, or a Go module tag yet. Clone
-the repository and depend on the language directory directly.
+Java `0.1.0-SNAPSHOT` artifacts are published to `https://maven.descoped.io/`. Rust, TypeScript, Python, and Go are
+pre-release and not yet published to crates.io, npm, PyPI, or a Go module tag; clone the repository and depend on the
+language directory directly.
 
 Read [Getting started](/docs/guide/getting-started/), jump to your language
 ([Rust](/docs/guide/rust/), [TypeScript](/docs/guide/typescript/), [Python](/docs/guide/python/),
 [Java](/docs/guide/java/), [Go](/docs/guide/go/)), or read the
 [specification guide](/docs/developer/specification/).
 
-<!-- label: Install from a sibling clone of descoped/llm-client -->
+<!-- label: Install Java SNAPSHOT or add other languages from a sibling clone -->
 ```sh
+# Java (Java 25, https://maven.descoped.io/ snapshot repository)
+# io.descoped.llm:llm-client:0.1.0-SNAPSHOT (see Java guide for pom.xml)
+
 # Rust (Rust 2024)
 cargo add --path ../llm-client/rust
 
@@ -378,10 +382,6 @@ pnpm add file:../llm-client/ts
 
 # Python (Python 3.11+, uv)
 uv add ../llm-client/python
-
-# Java (Java 25, Maven Wrapper)
-../llm-client/java/mvnw -f ../llm-client/java/pom.xml \
-  install -DskipTests
 
 # Go (Go 1.26)
 go mod edit \

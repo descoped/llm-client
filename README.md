@@ -13,8 +13,9 @@ normative specification ([`spec/v0.1.md`](spec/v0.1.md)) and pass one shared exe
 
 [How it works](docs/how-it-works.md) goes through each part, and how the repository keeps the five implementations alike.
 
-> **Status:** pre-release. Nothing is published to crates.io, npm, PyPI or Maven Central yet, and no Go module version
-> is tagged. Use the library from a clone of this repository, as described below.
+> **Status:** pre-release. Java `0.1.0-SNAPSHOT` artifacts are published from `main` to `https://maven.descoped.io/`.
+> Nothing is published to crates.io, npm, PyPI or Maven Central yet, and no Go module version is tagged; use the other
+> languages from a clone of this repository as described below.
 
 ## What it does
 
@@ -46,7 +47,7 @@ Clone the repository, then depend on the language's directory. Each language nee
 | Rust | `cargo add --path ../llm-client/rust` |
 | TypeScript | `pnpm --dir ../llm-client/ts install --frozen-lockfile && pnpm --dir ../llm-client/ts build`, then `pnpm add file:../llm-client/ts` |
 | Python | `uv add ../llm-client/python` |
-| Java | `./mvnw -f ../llm-client/java/pom.xml install -DskipTests`, then depend on `io.descoped.llm:llm-client:0.1.0-SNAPSHOT` |
+| Java | Add `https://maven.descoped.io/` snapshot repository and depend on `io.descoped.llm:llm-client:0.1.0-SNAPSHOT` (or `./mvnw -f ../llm-client/java/pom.xml install -DskipTests`) |
 | Go | `go mod edit -require github.com/descoped/llm-client/go@v0.0.0 -replace github.com/descoped/llm-client/go=../llm-client/go` |
 
 A first call in Rust (the same flow in every language is in its README):

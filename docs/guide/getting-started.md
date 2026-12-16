@@ -6,24 +6,26 @@ order: 1
 
 # Getting started
 
-llm-client is pre-release. Nothing is published to crates.io, npm, PyPI, or Maven Central yet, and no Go module version
-is tagged. Clone the repository and depend on the directory for your language.
+Java `0.1.0-SNAPSHOT` artifacts are published from `main` to `https://maven.descoped.io/`. Rust, TypeScript, Python,
+and Go are pre-release and not yet published to crates.io, npm, PyPI, or a Go module tag; clone the repository and
+depend on the directory for your language.
 
 ```sh
 git clone https://github.com/descoped/llm-client.git
 ```
 
-## Add llm-client from source
+## Add llm-client to your project
 
-Every language builds independently with its own toolchain. Run the command for your language from your project
-directory beside the `llm-client` clone.
+Every language builds independently with its own toolchain. Java consumers can pull `0.1.0-SNAPSHOT` directly from
+`https://maven.descoped.io/` without cloning; for the other languages, run the command from your project directory
+beside the `llm-client` clone.
 
-| Language | Toolchain | Add from a sibling clone | Guide |
+| Language | Toolchain | Add to your project | Guide |
 |---|---|---|---|
 | Rust | Rust 2024 | `cargo add --path ../llm-client/rust` | [Rust](rust.md) |
 | TypeScript | Node 24+, pnpm | `pnpm --dir ../llm-client/ts install --frozen-lockfile && pnpm --dir ../llm-client/ts build`, then `pnpm add file:../llm-client/ts` | [TypeScript](typescript.md) |
 | Python | Python 3.11+, uv | `uv add ../llm-client/python` | [Python](python.md) |
-| Java | Java 25 (`./mvnw`) | `./mvnw -f ../llm-client/java/pom.xml install -DskipTests`, then depend on `io.descoped.llm:llm-client` using the version in `java/pom.xml` | [Java](java.md) |
+| Java | Java 25 (`./mvnw`) | Depend on `io.descoped.llm:llm-client:0.1.0-SNAPSHOT` from `https://maven.descoped.io/` (or `./mvnw -f ../llm-client/java/pom.xml install -DskipTests`) | [Java](java.md) |
 | Go | Go 1.26 | `go mod edit -require github.com/descoped/llm-client/go@v0.0.0 -replace github.com/descoped/llm-client/go=../llm-client/go` | [Go](go.md) |
 
 The Java module (`io.descoped.llm.client`) requires `tools.jackson.core:jackson-databind` 3.x on the module or
