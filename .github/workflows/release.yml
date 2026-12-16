@@ -1,0 +1,275 @@
+name: Release
+
+# Releases io.descoped.llm:llm-client <version> from tag v<version> (created by release:prepare; see RELEASING.md),
+# started on the owner's word, from main only, in two runs so no runner waits while Central publishes (10 to 60 minutes):
+#
+#   gh workflow run release.yml -f version=0.1.0                          # 1. Maven Central
+#   gh workflow run release.yml -f version=0.1.0 -f step=github-release   # 2. once it is on Maven Central
+#
+# 1. Maven Central: checks the version's CHANGELOG section on the tag, builds java/ on Temurin JDK 25, signs every
+#    artifact with the release signing subkey (organization secrets GPG_SIGNING_KEY and GPG_PASSPHRASE), checks the
+#    bundle (.github/scripts/check-central-bundle.sh: 1 module, 16 signed files, no <distributionManagement>) and a
+#    signature against the owner's public key on keys.openpgp.org, then uploads that exact bundle via the Portal
+#    publisher API (CENTRAL_TOKEN_USER, CENTRAL_TOKEN_PASSWORD) and waits until the Portal has validated it; the Portal
+#    then publishes it automatically (publishingType=AUTOMATIC). A version already on Central is skipped. No tests run
+#    here: release:prepare ran them. Only a tag in main's history is released.
+# 2. GitHub release: only if the version is on repo1.maven.org (fails immediately if not; rerun later), creates or
+#    updates the GitHub release v<version> with the version's CHANGELOG.md section as its notes.
+#
+# dry_run builds, signs and verifies the Central bundle from main at the given version without uploading or publishing:
+# it never receives the Central Portal token.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version, for example 0.1.0 (the tag is v0.1.0)
+        required: true
+      step:
+        description: central uploads to Maven Central; github-release, once the version is there, makes the GitHub release
+        type: choice
+        options: [central, github-release]
+        default: central
+      dry_run:
+        description: Build, sign and check the Central bundle from main only; upload and publish nothing
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  central:
+    name: Maven Central
+    if: inputs.step == 'central'
+    runs-on: ubuntu-latest
+    # Build, bundle verification, upload, and Portal validation (the poll waits at most 30 minutes).
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ inputs.version }}
+      DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - name: Check the version and the branch
+        run: |
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::version must be like 0.1.0, was '$VERSION'"
+            exit 1
+          fi
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::a release runs from main only: run it with --ref main, not $GITHUB_REF"
+            exit 1
+          fi
+
+      - name: Is it on Maven Central already
+        id: published
+        run: |
+          pom="https://repo1.maven.org/maven2/io/descoped/llm/llm-client/$VERSION/llm-client-$VERSION.pom"
+          if [ "$DRY_RUN" != true ] && curl --silent --fail --head --output /dev/null "$pom"; then
+            echo "$VERSION is on Maven Central already: nothing to upload"
+            echo "yes=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        if: steps.published.outputs.yes != 'true'
+        with:
+          ref: ${{ inputs.dry_run && github.sha || format('refs/tags/v{0}', inputs.version) }}
+          # Full history so we can verify the tag is an ancestor of origin/main.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Only what is on main is released: the tag's commit must be in main's history, so an unmerged tag stops here
+      # before anything is signed.
+      - name: The tag is on main
+        if: steps.published.outputs.yes != 'true' && !inputs.dry_run
+        run: |
+          if ! git merge-base --is-ancestor "refs/tags/v$VERSION" refs/remotes/origin/main; then
+            echo "::error::the tag v$VERSION is not in main's history: only what is on main is released"
+            exit 1
+          fi
+
+      # Before anything is signed or uploaded: the GitHub release uses this section as its notes, so a missing section
+      # stops a release here rather than halfway.
+      - name: The version's CHANGELOG section
+        if: steps.published.outputs.yes != 'true'
+        run: |
+          section="$(awk -v v="$VERSION" '
+            $0 ~ "^## " { if (found) exit; if ($2 == v) { found = 1; next } }
+            found { print }
+          ' CHANGELOG.md)"
+          if ! grep -q '[^[:space:]]' <<< "$section"; then
+            if [ "$DRY_RUN" = true ]; then
+              echo "::warning::CHANGELOG.md has no section '## $VERSION' yet; a real release stops here"
+            else
+              echo "::error::CHANGELOG.md has no section '## $VERSION'; add it on main before release:prepare"
+              exit 1
+            fi
+          fi
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
+        if: steps.published.outputs.yes != 'true'
+        with:
+          java-version: '25'
+          distribution: temurin
+          # No Maven cache: the signing key and Portal token live in this job, so plugins come fresh from Central.
+
+      # Build-Jdk-Spec records only the major version; the run summary records the exact JDK for reproducible rebuilds.
+      - name: The JDK
+        if: steps.published.outputs.yes != 'true'
+        run: |
+          {
+            echo '```'
+            java -version 2>&1
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Set release version (dry run)
+        if: inputs.dry_run
+        working-directory: java
+        run: ./mvnw --batch-mode --no-transfer-progress versions:set -DnewVersion="$VERSION" -DgenerateBackupPoms=false
+
+      # The tag was built and tested by release:prepare. The signing key exists only in this step under RUNNER_TEMP and
+      # is removed on exit. The bundle is built once without uploading (-DskipUpload=true), verified against the exact
+      # 16-file manifest, and signature-checked against the owner's public key on keys.openpgp.org. The next step
+      # uploads that exact file, so Maven never sees the Portal token.
+      - name: Sign and check the bundle
+        if: steps.published.outputs.yes != 'true'
+        env:
+          GPG_SIGNING_KEY: ${{ secrets.GPG_SIGNING_KEY }}
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          trap 'rm -rf "$RUNNER_TEMP/gnupg" "$RUNNER_TEMP/verify"' EXIT
+          mkdir -m 700 "$GNUPGHOME"
+          printf '%s\n' "$GPG_SIGNING_KEY" | gpg --batch --import
+          unset GPG_SIGNING_KEY
+          (cd java && ./mvnw --batch-mode --no-transfer-progress -P central,sign -DskipTests -DskipUpload=true deploy)
+          bundle=java/target/central-publishing/central-bundle.zip
+          .github/scripts/check-central-bundle.sh "$bundle" "$VERSION" signed
+          # Verify a signature against the owner's public key on keys.openpgp.org in a separate keyring.
+          (
+            export GNUPGHOME="$RUNNER_TEMP/verify"
+            mkdir -m 700 "$GNUPGHOME"
+            curl --silent --fail https://keys.openpgp.org/vks/v1/by-fingerprint/91AC8EF67A3C2615B47B68C7D25CC8C8B6DAF1D4 \
+              | gpg --batch --import
+            unzip -q "$bundle" -d "$RUNNER_TEMP/bundle"
+            jar="$RUNNER_TEMP/bundle/io/descoped/llm/llm-client/$VERSION/llm-client-$VERSION.jar"
+            gpg --batch --verify "$jar.asc" "$jar"
+          )
+          cp "$bundle" "$RUNNER_TEMP/central-bundle.zip"
+
+      # Uploads the verified bundle via the Portal publisher API (publishingType=AUTOMATIC). Waits until validated so a
+      # rejected bundle fails the run, without waiting the 10 to 60 minutes Central takes to publish. Never runs on a
+      # dry run.
+      - name: Upload to Maven Central
+        if: steps.published.outputs.yes != 'true' && !inputs.dry_run
+        env:
+          CENTRAL_TOKEN_USER: ${{ secrets.CENTRAL_TOKEN_USER }}
+          CENTRAL_TOKEN_PASSWORD: ${{ secrets.CENTRAL_TOKEN_PASSWORD }}
+        run: |
+          headers="$RUNNER_TEMP/central-headers"
+          trap 'rm -f "$headers"' EXIT
+          bearer="$(printf '%s:%s' "$CENTRAL_TOKEN_USER" "$CENTRAL_TOKEN_PASSWORD" | base64 -w0)"
+          echo "::add-mask::$bearer"
+          ( umask 077; printf 'Authorization: Bearer %s\n' "$bearer" > "$headers" )
+          unset CENTRAL_TOKEN_USER CENTRAL_TOKEN_PASSWORD bearer
+          api=https://central.sonatype.com/api/v1/publisher
+          # Never retried: a second upload counts against the monthly file budget.
+          if ! id="$(curl --silent --show-error --fail-with-body --header @"$headers" \
+              --form "bundle=@$RUNNER_TEMP/central-bundle.zip;type=application/octet-stream" \
+              "$api/upload?publishingType=AUTOMATIC&name=llm-client-$VERSION")"; then
+            echo "::error::The upload failed: $id"
+            exit 1
+          fi
+          [[ "$id" =~ ^[0-9a-f-]{36}$ ]] || { echo "::error::The Portal answered the upload with no deployment id: $id"; exit 1; }
+          echo "Deployment $id"
+          for _ in $(seq 1 180); do
+            if ! status="$(curl --silent --show-error --fail-with-body --retry 3 --retry-all-errors --request POST \
+                --header @"$headers" "$api/status?id=$id")"; then
+              echo "::error::The status of deployment $id could not be read ($status): inspect it in the Central Portal"
+              exit 1
+            fi
+            state="$(jq -r .deploymentState <<< "$status")"
+            case "$state" in
+              PUBLISHING|PUBLISHED) echo "Validated: $state; Central publishes it automatically"; exit 0 ;;
+              FAILED) echo "::error::The Portal refused deployment $id"; jq .errors <<< "$status"; exit 1 ;;
+              PENDING|VALIDATING|VALIDATED) sleep 10 ;;
+              *) echo "::error::The Portal gave deployment $id the state '$state'"; exit 1 ;;
+            esac
+          done
+          echo "::error::Deployment $id was not validated in 30 minutes: inspect it in the Central Portal"
+          exit 1
+
+  # Step github-release: checked first so nothing runs while the version is not yet on Maven Central.
+  on-central:
+    name: On Maven Central
+    if: inputs.step == 'github-release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      VERSION: ${{ inputs.version }}
+      DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - name: Is the version on repo1.maven.org
+        run: |
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::version must be like 0.1.0, was '$VERSION'"
+            exit 1
+          fi
+          if [ "$DRY_RUN" = true ]; then
+            echo "::error::a dry run is only for the step central"
+            exit 1
+          fi
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::a release runs from main only: run it with --ref main, not $GITHUB_REF"
+            exit 1
+          fi
+          pom="https://repo1.maven.org/maven2/io/descoped/llm/llm-client/$VERSION/llm-client-$VERSION.pom"
+          if ! curl --silent --fail --head --output /dev/null "$pom"; then
+            echo "::error::$VERSION is not on repo1.maven.org yet: Central publishes in 10 to 60 minutes after step central, and sync to repo1 takes a few minutes more. Rerun later or inspect the deployment in the Central Portal"
+            exit 1
+          fi
+
+  github-release:
+    name: GitHub release
+    needs: on-central
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: The tag
+        run: echo "TAG=v$VERSION" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+
+      - name: Release notes from the CHANGELOG
+        run: |
+          awk -v v="$VERSION" '
+            $0 ~ "^## " { if (found) exit; if ($2 == v) { found = 1; next } }
+            found { print }
+          ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"; then
+            echo "::error::CHANGELOG.md has no section '## $VERSION'"
+            exit 1
+          fi
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" --draft=false
+          else
+            gh release create "$TAG" \
+              --verify-tag \
+              --title "$TAG" \
+              --notes-file "$RUNNER_TEMP/notes.md"
+          fi

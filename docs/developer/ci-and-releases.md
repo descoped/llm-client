@@ -105,15 +105,22 @@ On non-pull-request runs on `main`, the `deploy` job publishes `site/out` to Git
 `PAGES_PUBLISH` is `true`. Locally, run `just site-dev` for a development server or `just site-build` to build and check
 links.
 
-## Pre-release packaging
+## Releases and packaging
 
-llm-client is pre-release. Nothing is published to crates.io, npm, PyPI, or Maven Central yet, and no Go module version
-is tagged. Add any language from a local clone as described in [Getting started](../guide/getting-started.md).
+Public releases are triggered manually by the owner from `main` using the release workflows described in
+[`RELEASING.md`](../../RELEASING.md). Every release shares one `v<version>` tag across all five languages, and every
+release workflow accepts `dry_run=true` to verify packaging, signing, and metadata without publishing or pushing tags.
 
-| Language | Package or module coordinate | Registry status |
-|---|---|---|
-| Rust | `descoped-llm-client` (library `descoped_llm_client`) | crates.io, not yet published |
-| TypeScript | `@descoped/llm-client` | npm, not yet published |
-| Python | `descoped-llm-client` (import `descoped_llm_client`) | PyPI, not yet published |
-| Java | `io.descoped.llm:llm-client` (module `io.descoped.llm.client`) | SNAPSHOTs on `https://maven.descoped.io/` from `main`; Maven Central not yet published |
-| Go | `github.com/descoped/llm-client/go` | Untagged; use local `replace` in `go.mod` |
+| Language | Package or module coordinate | Release workflow | Registry target |
+|---|---|---|---|
+| Rust | `descoped-llm-client` (library `descoped_llm_client`) | `.github/workflows/publish-rust.yml` | crates.io (environment `crates-io`) |
+| TypeScript | `@descoped/llm-client` | `.github/workflows/publish-ts.yml` | npm (environment `npm`, `--provenance`) |
+| Python | `descoped-llm-client` (import `descoped_llm_client`) | `.github/workflows/publish-python.yml` | PyPI (environment `pypi`) |
+| Java | `io.descoped.llm:llm-client` (module `io.descoped.llm.client`) | `.github/workflows/release.yml` | Maven Central (and SNAPSHOTs on `https://maven.descoped.io/` from `main`) |
+| Go | `github.com/descoped/llm-client/go` | `.github/workflows/publish-go.yml` | Go module proxy via tag `go/v<version>` (environment `go`) |
+
+`release.yml` builds `java/` on Temurin JDK 25 with the `central` and `sign` profiles, checks the signed bundle against
+`.github/scripts/check-central-bundle.sh` and `keys.openpgp.org`, uploads it via the Central Portal publisher API
+(`step=central`), and creates the GitHub release from `CHANGELOG.md` once `repo1.maven.org` serves the POM
+(`step=github-release`). Until a version is published, add any language from a local clone as described in
+[Getting started](../guide/getting-started.md).
