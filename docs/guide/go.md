@@ -12,10 +12,10 @@ runtime dependencies.
 
 ## Installation
 
-`github.com/descoped/llm-client/go` is tagged as `go/v0.1.0` and served through the Go module proxy.
+`github.com/descoped/llm-client/go` is served through the Go module proxy.
 
 ```sh
-go get github.com/descoped/llm-client/go@v0.1.0
+go get github.com/descoped/llm-client/go@latest
 ```
 
 Import the package as `llmclient`.

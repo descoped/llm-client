@@ -358,8 +358,8 @@ stay language-neutral and link to one authoritative name table plus dedicated pa
 
 ## Add it to your project
 
-`llm-client` `0.1.0` is published for Rust, TypeScript, Python, Java (and Kotlin on JVM 25+), and Go. Development Java
-`SNAPSHOT` builds are also published to `https://maven.descoped.io/`.
+`llm-client` is published for Rust, TypeScript, Python, Java (and Kotlin on JVM 25+), and Go. Development Java
+`-SNAPSHOT` builds are also published to `https://maven.descoped.io/`.
 
 Read [Getting started](/docs/guide/getting-started/), jump to your language
 ([Rust](/docs/guide/rust/), [TypeScript](/docs/guide/typescript/), [Python](/docs/guide/python/),
@@ -378,8 +378,8 @@ pnpm add @descoped/llm-client
 uv add descoped-llm-client
 
 # Java / Kotlin (Java 25+, Maven Central)
-# io.descoped.llm:llm-client:0.1.0 (see Java guide for pom.xml / Gradle)
+# io.descoped.llm:llm-client (see Java guide for Maven / Gradle)
 
 # Go (Go 1.26)
-go get github.com/descoped/llm-client/go@v0.1.0
+go get github.com/descoped/llm-client/go@latest
 ```

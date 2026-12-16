@@ -36,6 +36,12 @@ Development `SNAPSHOT` builds from `main` are also published to `https://maven.d
 </repositories>
 ```
 
+```kotlin
+repositories {
+    maven("https://maven.descoped.io/")
+}
+```
+
 ### Secret Storage & Optional `safe-buffers` Hardening
 
 By default (`SecretStorage.HEAP`), outbound API keys and bearer tokens are stored in private mutable `byte[]` buffers, redacted in all string/log projections (`<redacted:kind>`), and zeroed on `close()`. **No optional dependencies or JVM launch flags are required.**
@@ -297,6 +303,7 @@ The Java artifact works directly from Kotlin (Kotlin 2.3+ targeting JVM 25 with 
 - **Non-null collection defaults and keyless loopback:** Record collection components (`LlmRequest.tools()`, `ModelSpec.aliases()`, etc.) are non-null, so pass `emptyList()` or use the builders instead of `null`. For keyless loopback endpoints, call the 1-arg `LlmProviders.openaiCompatible("http://127.0.0.1:11434")` overload instead of passing `null`.
 
 ```kotlin
+import io.descoped.llm.client.ClientOptions
 import io.descoped.llm.client.LlmProviders
 import io.descoped.llm.client.LlmRequest
 import io.descoped.llm.client.LlmResponse
@@ -306,15 +313,15 @@ import io.descoped.llm.client.error.LlmProviderError
 import io.descoped.llm.client.error.LlmProviderException
 import io.descoped.llm.client.streaming.StreamingChunk
 
-fun runExample(apiKey: CharArray): LlmResponse {
-    LlmProviders.openai(apiKey).use { provider ->
+fun runExample(apiKey: CharArray, baseUrl: String? = null): LlmResponse {
+    LlmProviders.openai(apiKey, baseUrl, ClientOptions.DEFAULTS).use { provider ->
         val request = LlmRequest.builder(
             "gpt-6-luna",
             listOf(
                 Message.system("Be concise."),
-                Message.user("Summarize Kotlin JVM interop in one sentence."),
+                Message.user("Reply with PONG."),
             ),
-            128,
+            64,
         ).build()
 
         val reply: LlmResponse = provider.dispatchStream(request).use { stream ->
@@ -328,7 +335,7 @@ fun runExample(apiKey: CharArray): LlmResponse {
         // JSpecify @NullMarked / @Nullable maps directly to Kotlin nullability.
         val text: String = reply.text()
         val route: UpstreamRoute? = reply.upstreamRoute()
-        println("\ntext=$text route=${route?.providerReceipt() ?: "direct"}")
+        println("\nassembled=$text route=${route?.providerReceipt() ?: "direct"}")
         return reply
     }
 }

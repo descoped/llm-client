@@ -15,13 +15,14 @@ hooks.
 
 ## Installation and module setup
 
-`io.descoped.llm:llm-client` is published to Maven Central and requires Java 25 or newer.
+`io.descoped.llm:llm-client` is published to [Maven Central](https://central.sonatype.com/artifact/io.descoped.llm/llm-client)
+and requires Java 25 or newer. Replace `<version>` with the latest release shown on Maven Central.
 
 ```xml
 <dependency>
     <groupId>io.descoped.llm</groupId>
     <artifactId>llm-client</artifactId>
-    <version>0.1.0</version>
+    <version>LATEST_VERSION</version>
 </dependency>
 ```
 
@@ -29,11 +30,12 @@ For Gradle (Kotlin DSL):
 
 ```kotlin
 dependencies {
-    implementation("io.descoped.llm:llm-client:0.1.0")
+    implementation("io.descoped.llm:llm-client:LATEST_VERSION")
 }
 ```
 
-Development `SNAPSHOT` builds from `main` are also published to `https://maven.descoped.io/` (`0.1.1-SNAPSHOT`):
+Development `-SNAPSHOT` builds from `main` are also published to `https://maven.descoped.io/` (use the current
+`-SNAPSHOT` version from `java/pom.xml`):
 
 ```xml
 <repositories>
@@ -43,6 +45,12 @@ Development `SNAPSHOT` builds from `main` are also published to `https://maven.d
         <releases><enabled>false</enabled></releases>
     </repository>
 </repositories>
+```
+
+```kotlin
+repositories {
+    maven("https://maven.descoped.io/")
+}
 ```
 
 Require the module in `module-info.java`.
@@ -352,6 +360,7 @@ Kotlin callers targeting JVM 25 (Kotlin 2.3+ with `jvmToolchain(25)` or `-jvm-ta
   endpoints.
 
 ```kotlin
+import io.descoped.llm.client.ClientOptions
 import io.descoped.llm.client.LlmProviders
 import io.descoped.llm.client.LlmRequest
 import io.descoped.llm.client.LlmResponse
@@ -361,15 +370,15 @@ import io.descoped.llm.client.error.LlmProviderError
 import io.descoped.llm.client.error.LlmProviderException
 import io.descoped.llm.client.streaming.StreamingChunk
 
-fun runExample(apiKey: CharArray): LlmResponse {
-    LlmProviders.openai(apiKey).use { provider ->
+fun runExample(apiKey: CharArray, baseUrl: String? = null): LlmResponse {
+    LlmProviders.openai(apiKey, baseUrl, ClientOptions.DEFAULTS).use { provider ->
         val request = LlmRequest.builder(
             "gpt-6-luna",
             listOf(
                 Message.system("Be concise."),
-                Message.user("Summarize Kotlin JVM interop in one sentence."),
+                Message.user("Reply with PONG."),
             ),
-            128,
+            64,
         ).build()
 
         val reply: LlmResponse = provider.dispatchStream(request).use { stream ->
@@ -380,9 +389,10 @@ fun runExample(apiKey: CharArray): LlmResponse {
             }
         }
 
+        // JSpecify @NullMarked / @Nullable maps directly to Kotlin nullability.
         val text: String = reply.text()
         val route: UpstreamRoute? = reply.upstreamRoute()
-        println("\ntext=$text route=${route?.providerReceipt() ?: "direct"}")
+        println("\nassembled=$text route=${route?.providerReceipt() ?: "direct"}")
         return reply
     }
 }
@@ -401,6 +411,14 @@ fun formatError(e: LlmProviderException): String = when (val err = e.error()) {
     is LlmProviderError.Http -> "http: ${err.detail()}"
     is LlmProviderError.Internal -> "internal: ${err.detail()}"
 }
+```
+
+Output recorded against the local loopback test server (`tck/server`) on JDK 25 without `org.jspecify:jspecify` on the
+compile or runtime classpath:
+
+```text
+Alive
+assembled=Alive route=direct
 ```
 
 ## Next
