@@ -4,6 +4,7 @@ import io.descoped.llm.client.ProviderCapability;
 import io.descoped.llm.client.SafetyCategory;
 import java.util.Objects;
 import java.util.OptionalLong;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Closed 12-variant provider error sum type ({@code spec/v0.1.md} §2.6).
@@ -110,7 +111,9 @@ public sealed interface LlmProviderError
      * @param limitTokens optional context window limit
      * @param requestedTokens optional requested token count
      */
-    record ContextExceeded(String model, Long limitTokens, Long requestedTokens)
+    @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+    record ContextExceeded(
+            String model, @Nullable Long limitTokens, @Nullable Long requestedTokens)
             implements LlmProviderError {
         /** Compact constructor checking non-null model. */
         public ContextExceeded {
@@ -145,7 +148,8 @@ public sealed interface LlmProviderError
      *
      * @param retryAfterSeconds optional parsed integer seconds from final 429
      */
-    record RateLimited(Long retryAfterSeconds) implements LlmProviderError {
+    @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+    record RateLimited(@Nullable Long retryAfterSeconds) implements LlmProviderError {
         /**
          * Returns the optional retry-after seconds.
          *

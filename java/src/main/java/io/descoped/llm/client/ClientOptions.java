@@ -8,6 +8,7 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Objects;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Caller-configurable HTTP egress, retry, and provider options ({@code spec/v0.1.md} §6.1–6.2).
@@ -27,6 +28,7 @@ import java.util.Set;
  * @param observer optional hook reporting every HTTP attempt and how each call ended
  *     ({@code spec/v0.1.md} §6.5); a provider without one pays nothing
  */
+@SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record ClientOptions(
         Duration connectTimeout,
         Duration unaryDeadline,
@@ -36,11 +38,11 @@ public record ClientOptions(
         Duration retryBackoffCeiling,
         Duration maxRetryAfter,
         int maxRateLimitRetries,
-        Set<ProviderCapability> capabilitiesOverride,
-        String openrouterReferer,
-        String openrouterTitle,
-        JsonValue openrouterProviderPreferences,
-        LlmObserver observer) {
+        @Nullable Set<ProviderCapability> capabilitiesOverride,
+        @Nullable String openrouterReferer,
+        @Nullable String openrouterTitle,
+        @Nullable JsonValue openrouterProviderPreferences,
+        @Nullable LlmObserver observer) {
 
     /** Default connect timeout (30 s). */
     public static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.ofSeconds(30);
@@ -143,11 +145,11 @@ public record ClientOptions(
         private Duration retryBackoffCeiling = DEFAULT_RETRY_BACKOFF_CEILING;
         private Duration maxRetryAfter = DEFAULT_MAX_RETRY_AFTER;
         private int maxRateLimitRetries = DEFAULT_MAX_RATE_LIMIT_RETRIES;
-        private Set<ProviderCapability> capabilitiesOverride;
-        private String openrouterReferer;
-        private String openrouterTitle;
-        private JsonValue openrouterProviderPreferences;
-        private LlmObserver observer;
+        private @Nullable Set<ProviderCapability> capabilitiesOverride;
+        private @Nullable String openrouterReferer;
+        private @Nullable String openrouterTitle;
+        private @Nullable JsonValue openrouterProviderPreferences;
+        private @Nullable LlmObserver observer;
 
         private Builder() {}
 
@@ -246,7 +248,8 @@ public record ClientOptions(
          * @param capabilitiesOverride capability set
          * @return this builder
          */
-        public Builder capabilitiesOverride(Set<ProviderCapability> capabilitiesOverride) {
+        public Builder capabilitiesOverride(
+                @Nullable Set<ProviderCapability> capabilitiesOverride) {
             this.capabilitiesOverride = capabilitiesOverride;
             return this;
         }
@@ -257,7 +260,7 @@ public record ClientOptions(
          * @param openrouterReferer referer value
          * @return this builder
          */
-        public Builder openrouterReferer(String openrouterReferer) {
+        public Builder openrouterReferer(@Nullable String openrouterReferer) {
             this.openrouterReferer = openrouterReferer;
             return this;
         }
@@ -268,7 +271,7 @@ public record ClientOptions(
          * @param openrouterTitle title value
          * @return this builder
          */
-        public Builder openrouterTitle(String openrouterTitle) {
+        public Builder openrouterTitle(@Nullable String openrouterTitle) {
             this.openrouterTitle = openrouterTitle;
             return this;
         }
@@ -279,7 +282,8 @@ public record ClientOptions(
          * @param openrouterProviderPreferences preferences JSON value
          * @return this builder
          */
-        public Builder openrouterProviderPreferences(JsonValue openrouterProviderPreferences) {
+        public Builder openrouterProviderPreferences(
+                @Nullable JsonValue openrouterProviderPreferences) {
             this.openrouterProviderPreferences = openrouterProviderPreferences;
             return this;
         }
@@ -292,7 +296,7 @@ public record ClientOptions(
          * @param observer the observer, or {@code null} for none
          * @return this builder
          */
-        public Builder observer(LlmObserver observer) {
+        public Builder observer(@Nullable LlmObserver observer) {
             this.observer = observer;
             return this;
         }

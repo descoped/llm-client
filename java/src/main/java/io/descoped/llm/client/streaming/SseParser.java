@@ -5,6 +5,7 @@ import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 import java.util.Objects;
 
 /**
@@ -21,7 +22,7 @@ public final class SseParser {
     private final ByteArrayOutputStream lineBuf = new ByteArrayOutputStream(256);
     private byte lastByte = 0;
     private boolean started;
-    private String event;
+    private @Nullable String event;
     private final List<String> dataLines = new ArrayList<>();
 
     /** Creates a fresh incremental SSE parser. */
@@ -118,7 +119,7 @@ public final class SseParser {
         return events;
     }
 
-    private SseEvent processLine(String rawLine) {
+    private @Nullable SseEvent processLine(String rawLine) {
         String line = rawLine;
         // A byte order mark is discarded at the very start of the stream, nowhere else (WHATWG).
         if (!started) {
@@ -154,7 +155,7 @@ public final class SseParser {
         return null;
     }
 
-    private SseEvent flushEvent() {
+    private @Nullable SseEvent flushEvent() {
         if (dataLines.isEmpty() && event == null) {
             return null;
         }

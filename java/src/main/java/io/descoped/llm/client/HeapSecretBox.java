@@ -10,6 +10,7 @@ import java.util.Arrays;
 import java.util.Objects;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Function;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Default {@link SecretBox} storing secret bytes in a private mutable {@code byte[]} on the JVM
@@ -66,7 +67,7 @@ final class HeapSecretBox implements SecretBox {
     }
 
     @Override
-    public <R> R withBytes(Function<byte[], R> fn) {
+    public <R extends @Nullable Object> R withBytes(Function<byte[], R> fn) {
         Objects.requireNonNull(fn, "fn");
         byte[] copy;
         lock.readLock().lock();

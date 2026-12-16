@@ -2,6 +2,7 @@ package io.descoped.llm.client;
 
 import java.util.List;
 import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Unvalidated parameter bundle for constructing a {@link ProviderProfile}.
@@ -15,15 +16,16 @@ import java.util.Objects;
  * @param defaultModel optional convenience default model ID
  * @param defaultReasoning optional convenience default reasoning effort
  */
+@SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record ProviderProfileParams(
         String id,
         ProviderKind kind,
-        String baseUrl,
-        String apiVersion,
-        String deployment,
+        @Nullable String baseUrl,
+        @Nullable String apiVersion,
+        @Nullable String deployment,
         List<String> serves,
-        String defaultModel,
-        ReasoningEffort defaultReasoning) {
+        @Nullable String defaultModel,
+        @Nullable ReasoningEffort defaultReasoning) {
 
     /** Compact constructor defaulting {@code serves} to an empty immutable list. */
     public ProviderProfileParams {
@@ -45,12 +47,12 @@ public record ProviderProfileParams(
     public static final class Builder {
         private final String id;
         private final ProviderKind kind;
-        private String baseUrl;
-        private String apiVersion;
-        private String deployment;
+        private @Nullable String baseUrl;
+        private @Nullable String apiVersion;
+        private @Nullable String deployment;
         private List<String> serves = List.of();
-        private String defaultModel;
-        private ReasoningEffort defaultReasoning;
+        private @Nullable String defaultModel;
+        private @Nullable ReasoningEffort defaultReasoning;
 
         private Builder(String id, ProviderKind kind) {
             this.id = Objects.requireNonNull(id, "id");
@@ -63,7 +65,7 @@ public record ProviderProfileParams(
          * @param baseUrl base URL
          * @return this builder
          */
-        public Builder baseUrl(String baseUrl) {
+        public Builder baseUrl(@Nullable String baseUrl) {
             this.baseUrl = baseUrl;
             return this;
         }
@@ -74,7 +76,7 @@ public record ProviderProfileParams(
          * @param apiVersion Azure API version
          * @return this builder
          */
-        public Builder apiVersion(String apiVersion) {
+        public Builder apiVersion(@Nullable String apiVersion) {
             this.apiVersion = apiVersion;
             return this;
         }
@@ -85,7 +87,7 @@ public record ProviderProfileParams(
          * @param deployment Azure deployment name
          * @return this builder
          */
-        public Builder deployment(String deployment) {
+        public Builder deployment(@Nullable String deployment) {
             this.deployment = deployment;
             return this;
         }
@@ -96,7 +98,7 @@ public record ProviderProfileParams(
          * @param serves canonical model IDs
          * @return this builder
          */
-        public Builder serves(List<String> serves) {
+        public Builder serves(@Nullable List<String> serves) {
             this.serves = serves == null ? List.of() : List.copyOf(serves);
             return this;
         }
@@ -107,7 +109,7 @@ public record ProviderProfileParams(
          * @param defaultModel default model ID
          * @return this builder
          */
-        public Builder defaultModel(String defaultModel) {
+        public Builder defaultModel(@Nullable String defaultModel) {
             this.defaultModel = defaultModel;
             return this;
         }
@@ -118,7 +120,7 @@ public record ProviderProfileParams(
          * @param defaultReasoning default reasoning effort
          * @return this builder
          */
-        public Builder defaultReasoning(ReasoningEffort defaultReasoning) {
+        public Builder defaultReasoning(@Nullable ReasoningEffort defaultReasoning) {
             this.defaultReasoning = defaultReasoning;
             return this;
         }

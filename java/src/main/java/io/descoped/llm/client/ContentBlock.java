@@ -4,6 +4,7 @@ import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.json.JsonValue;
 import java.util.Objects;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Closed 5-variant conversation content block sum type ({@code spec/v0.1.md} §2.4).
@@ -253,7 +254,7 @@ public sealed interface ContentBlock
         }
     }
 
-    private static String optString(JsonValue v, String field) {
+    private static @Nullable String optString(@Nullable JsonValue v, String field) {
         if (v == null || v.isNull()) {
             return null;
         }
@@ -285,7 +286,8 @@ public sealed interface ContentBlock
      * @param input JSON object arguments
      * @param signature optional opaque vendor signature (round-tripped verbatim)
      */
-    record ToolUse(String id, String name, JsonValue.JsonObject input, String signature)
+    @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+    record ToolUse(String id, String name, JsonValue.JsonObject input, @Nullable String signature)
             implements ContentBlock {
         /** Compact constructor checking required fields. */
         public ToolUse {
@@ -317,7 +319,9 @@ public sealed interface ContentBlock
      * @param signature optional opaque signature (Anthropic / Gemini)
      * @param encrypted optional opaque encrypted content (OpenAI Responses)
      */
-    record Thinking(String text, String signature, String encrypted) implements ContentBlock {
+    @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+    record Thinking(String text, @Nullable String signature, @Nullable String encrypted)
+            implements ContentBlock {
         /** Compact constructor checking non-null text. */
         public Thinking {
             Objects.requireNonNull(text, "text");

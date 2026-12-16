@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Validated, immutable, secret-free provider profile ({@code spec/v0.1.md} §2.3).
@@ -30,22 +31,22 @@ public final class ProviderProfile {
     private final String id;
     private final ProviderKind kind;
     private final boolean allowsAuthless;
-    private final String baseUrl;
-    private final String apiVersion;
-    private final String deployment;
+    private final @Nullable String baseUrl;
+    private final @Nullable String apiVersion;
+    private final @Nullable String deployment;
     private final List<String> serves;
-    private final String defaultModel;
-    private final ReasoningEffort defaultReasoning;
+    private final @Nullable String defaultModel;
+    private final @Nullable ReasoningEffort defaultReasoning;
 
     private ProviderProfile(
             String id,
             ProviderKind kind,
-            String baseUrl,
-            String apiVersion,
-            String deployment,
+            @Nullable String baseUrl,
+            @Nullable String apiVersion,
+            @Nullable String deployment,
             List<String> serves,
-            String defaultModel,
-            ReasoningEffort defaultReasoning,
+            @Nullable String defaultModel,
+            @Nullable ReasoningEffort defaultReasoning,
             boolean allowsAuthless) {
         this.id = id;
         this.kind = kind;
@@ -136,7 +137,8 @@ public final class ProviderProfile {
      * @param map plain parameter map
      * @return validated immutable profile
      */
-    public static ProviderProfile fromMap(Map<String, ?> map) {
+    @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+    public static ProviderProfile fromMap(Map<String, ? extends @Nullable Object> map) {
         Objects.requireNonNull(map, "map");
         return fromJson(JsonValue.fromJava(map));
     }
@@ -352,7 +354,7 @@ public final class ProviderProfile {
         return Optional.ofNullable(defaultReasoning);
     }
 
-    private static String optString(JsonValue val, String field) {
+    private static @Nullable String optString(@Nullable JsonValue val, String field) {
         if (val == null || val.isNull()) {
             return null;
         }

@@ -1,6 +1,7 @@
 package io.descoped.llm.client;
 
 import java.util.function.Function;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Package-private abstraction over secret byte storage backends so optional {@code
@@ -12,7 +13,7 @@ sealed interface SecretBox extends AutoCloseable permits HeapSecretBox, SafeBuff
 
     boolean isClosed();
 
-    <R> R withBytes(Function<byte[], R> fn);
+    <R extends @Nullable Object> R withBytes(Function<byte[], R> fn);
 
     @Override
     void close();

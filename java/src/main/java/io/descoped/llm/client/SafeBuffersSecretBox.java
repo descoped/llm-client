@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Opt-in {@link SecretBox} backed by the optional {@code io.descoped.safe:safe-buffers} module.
@@ -24,7 +25,7 @@ final class SafeBuffersSecretBox implements SecretBox {
     private static final String ALLOCATION_FAILED_MSG =
             "SecretStorage.SAFE_BUFFERS guarded memory allocation failed";
 
-    private static volatile SecretMemory sharedMemory;
+    private static volatile @Nullable SecretMemory sharedMemory;
 
     private final Secret secret;
     private final AtomicBoolean closed = new AtomicBoolean(false);
@@ -88,7 +89,7 @@ final class SafeBuffersSecretBox implements SecretBox {
     }
 
     @Override
-    public <R> R withBytes(Function<byte[], R> fn) {
+    public <R extends @Nullable Object> R withBytes(Function<byte[], R> fn) {
         Objects.requireNonNull(fn, "fn");
         if (closed.get()) {
             throw new IllegalStateException("Secret has been closed and wiped");

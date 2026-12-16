@@ -4,6 +4,7 @@ import io.descoped.llm.client.LlmResponse;
 import io.descoped.llm.client.error.AggregatorException;
 import java.util.Optional;
 import java.util.function.Consumer;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Closeable pull-based stream of {@link StreamingChunk} frames returned by
@@ -47,7 +48,8 @@ public interface ChunkStream extends AutoCloseable {
      * @throws io.descoped.llm.client.error.LlmProviderException on transport, cancellation, or
      *     aggregator parse failure
      */
-    default LlmResponse collect(Consumer<StreamingChunk> onChunk) {
+    @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+    default LlmResponse collect(@Nullable Consumer<StreamingChunk> onChunk) {
         StreamAggregator aggregator = new StreamAggregator();
         try (ChunkStream self = this) {
             while (true) {

@@ -52,6 +52,14 @@ expose Jackson types in its public API. Secret bytes rest in private heap `byte[
 dependencies or JVM flags. For opt-in off-heap guarded memory via optional `io.descoped.safe:safe-buffers`
 (`requires static io.descoped.safe;`), see [Java optional off-heap storage](secrets.md#java-optional-off-heap-storage).
 
+Every exported package carries JSpecify `@NullMarked` with `@Nullable` on nullable parameters, return types, and record
+components (`org.jspecify:jspecify` is declared `<optional>true</optional>` and `requires static org.jspecify;`). Kotlin
+callers targeting JVM 25 and static null checkers read those annotations directly from the class files without adding a
+runtime dependency, and Java sealed interfaces map directly to exhaustive Kotlin `when` expressions. Record collection
+and default-filled components (such as `LlmRequest.tools()` or `ModelSpec.aliases()`) stay non-null so accessors never
+require null checks; pass empty collections or use the builders instead of `null`, and use the 1-arg
+`LlmProviders.openaiCompatible(baseUrl)` overload for keyless loopback endpoints.
+
 ## Providers and closing
 
 See [Providers](providers.md), [Credentials](credentials.md), and [Secrets](secrets.md) for wire kinds, credential

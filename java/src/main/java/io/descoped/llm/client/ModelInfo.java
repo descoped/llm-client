@@ -4,6 +4,7 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Objects;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Provider-discovered model metadata returned by {@link LlmProvider#listModels(CancellationToken)}.
@@ -14,11 +15,12 @@ import java.util.Set;
  * @param maxOutput optional maximum output tokens
  * @param capabilities advertised capabilities
  */
+@SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record ModelInfo(
         String id,
-        String displayName,
-        Long contextWindow,
-        Long maxOutput,
+        @Nullable String displayName,
+        @Nullable Long contextWindow,
+        @Nullable Long maxOutput,
         Set<ProviderCapability> capabilities) {
 
     /** Compact constructor checking non-null id and copying capabilities defensively. */

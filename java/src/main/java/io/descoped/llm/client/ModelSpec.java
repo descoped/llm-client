@@ -8,6 +8,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Catalog model specification used by {@link io.descoped.llm.client.routing.ModelRouter}.
@@ -21,11 +22,12 @@ import java.util.Set;
  * @param capabilities advertised capabilities
  * @param supportedReasoning supported reasoning effort levels
  */
+@SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record ModelSpec(
         String provider,
         String id,
         List<String> aliases,
-        String displayName,
+        @Nullable String displayName,
         long contextWindow,
         long maxOutput,
         Set<ProviderCapability> capabilities,

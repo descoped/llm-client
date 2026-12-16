@@ -1,6 +1,7 @@
 package io.descoped.llm.client.error;
 
 import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Runtime exception wrapping a closed {@link LlmProviderError}.
@@ -26,7 +27,8 @@ public final class LlmProviderException extends RuntimeException {
      * @param error provider error
      * @param cause underlying cause
      */
-    public LlmProviderException(LlmProviderError error, Throwable cause) {
+    @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+    public LlmProviderException(LlmProviderError error, @Nullable Throwable cause) {
         super(Objects.requireNonNull(error, "error").message(), cause);
         this.error = error;
     }

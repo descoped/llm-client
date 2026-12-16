@@ -4,8 +4,8 @@ Direct, zero-framework Java 25 client library implementing the [`descoped/llm-cl
 
 ## Requirements & Maven Coordinates
 
-- **Java:** JDK 25+
-- **JPMS module:** `io.descoped.llm.client`
+- **Java:** JDK 25+ (also Kotlin-compatible on JVM 25+ via optional JSpecify `@NullMarked` / `@Nullable` annotations)
+- **JPMS module:** `io.descoped.llm.client` (`requires static org.jspecify;` — zero runtime dependency on JSpecify)
 - **Coordinates:** `io.descoped.llm:llm-client:0.1.0-SNAPSHOT` (SNAPSHOTs are published from `main` CI to `https://maven.descoped.io/`, or build locally with `./java/mvnw -f java/pom.xml install`, which runs the tests and therefore needs a Rust toolchain and Python 3)
 
 ```xml
