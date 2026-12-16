@@ -15,8 +15,8 @@ across all five languages, see [Changing behaviour](changing-behaviour.md).
 
 The main workflow in `.github/workflows/ci.yml` runs on manual dispatch, and on pushes or pull requests targeting `main`
 that touch `spec/schemas/**`, `tck/**` (excluding `tck/README.md`), `rust/**`, `ts/**`, `python/**`, `java/**`, `go/**`,
-or `.github/workflows/ci.yml`. Documentation-only changes (`README.md`, `CHANGELOG.md`, `spec/v0.1.md`, `docs/**`,
-`site/**`) skip `ci.yml` completely.
+or `.github/workflows/ci.yml`. Changes limited to other files (`README.md`, `CHANGELOG.md`, `spec/v0.1.md`, `docs/**`,
+`site/**`, `.github/renovate.json`, `justfile`) skip `ci.yml` completely.
 
 The `changes` job inspects the diff and enables only affected targets: a single-language change runs that language's
 matrix alone, while changes to `spec/schemas/**`, `tck/**` (except `tck/README.md`), `.github/workflows/ci.yml`, or
