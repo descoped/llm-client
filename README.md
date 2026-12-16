@@ -15,9 +15,9 @@ normative specification ([`spec/v0.1.md`](spec/v0.1.md)) and pass one shared exe
 
 > **Packages:** `0.1.0` is published on [crates.io](https://crates.io/crates/descoped-llm-client),
 > [npm](https://www.npmjs.com/package/@descoped/llm-client), [PyPI](https://pypi.org/project/descoped-llm-client/),
-> [Maven Central](https://central.sonatype.com/artifact/io.descoped.llm/llm-client), and
-> [pkg.go.dev](https://pkg.go.dev/github.com/descoped/llm-client/go) (`go/v0.1.0`). Java development `SNAPSHOT` builds
-> are published from `main` to `https://maven.descoped.io/`.
+> [Maven Central](https://central.sonatype.com/artifact/io.descoped.llm/llm-client), and the Go module proxy
+> ([pkg.go.dev](https://pkg.go.dev/github.com/descoped/llm-client/go), tag `go/v0.1.0`). Java development `SNAPSHOT`
+> builds are published from `main` to `https://maven.descoped.io/`.
 
 ## What it does
 
