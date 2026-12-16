@@ -6,7 +6,25 @@ Direct, zero-framework Java 25 client library implementing the [`descoped/llm-cl
 
 - **Java:** JDK 25+ (also Kotlin-compatible on JVM 25+ via optional JSpecify `@NullMarked` / `@Nullable` annotations)
 - **JPMS module:** `io.descoped.llm.client` (`requires static org.jspecify;` — zero runtime dependency on JSpecify)
-- **Coordinates:** `io.descoped.llm:llm-client:0.1.0-SNAPSHOT` (SNAPSHOTs are published from `main` CI to `https://maven.descoped.io/`, or build locally with `./java/mvnw -f java/pom.xml install`, which runs the tests and therefore needs a Rust toolchain and Python 3)
+- **Maven Central:** `io.descoped.llm:llm-client:0.1.0`
+
+```xml
+<dependency>
+    <groupId>io.descoped.llm</groupId>
+    <artifactId>llm-client</artifactId>
+    <version>0.1.0</version>
+</dependency>
+```
+
+For Gradle (Kotlin DSL):
+
+```kotlin
+dependencies {
+    implementation("io.descoped.llm:llm-client:0.1.0")
+}
+```
+
+Development `SNAPSHOT` builds from `main` are also published to `https://maven.descoped.io/` (`0.1.1-SNAPSHOT`):
 
 ```xml
 <repositories>
@@ -16,12 +34,6 @@ Direct, zero-framework Java 25 client library implementing the [`descoped/llm-cl
         <releases><enabled>false</enabled></releases>
     </repository>
 </repositories>
-
-<dependency>
-    <groupId>io.descoped.llm</groupId>
-    <artifactId>llm-client</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
-</dependency>
 ```
 
 ### Secret Storage & Optional `safe-buffers` Hardening
@@ -274,6 +286,68 @@ try (provider) {
 ```
 
 To keep the catalog in step with a platform, compare the output of `list_models()` with it: `ModelRouter.reconcileCatalog(kind, catalog, listed)` is pure and returns `CatalogReconciliation(uncataloged, unlisted)`, the listed models your catalog lacks and the cataloged models the platform did not list.
+
+## Kotlin Compatibility
+
+The Java artifact works directly from Kotlin (Kotlin 2.3+ targeting JVM 25 with `jvmToolchain(25)` or `-jvm-target 25`) with no wrapper library or extra runtime dependency:
+
+- **JSpecify nullability:** Every exported package is annotated `@NullMarked` with `@Nullable` on nullable parameters, return types, and record components (`org.jspecify:jspecify` is `<optional>true</optional>` and `requires static org.jspecify;`). Kotlin reads these annotations straight from the class files, so non-null methods such as `reply.text()` surface as `String` and nullable accessors such as `reply.upstreamRoute()` or `err.retryAfterSeconds()` surface as `UpstreamRoute?` / `Long?`.
+- **Exhaustive `when`:** Java sealed interfaces (`LlmProviderError`, `StreamingChunk`, `ContentBlock`, `FinishReason`, `ToolChoice`, `ResponseFormat`, `JsonValue`) map to exhaustive Kotlin `when` expressions without an `else` branch.
+- **`AutoCloseable.use`:** `LlmProvider`, `ProviderCredential`, and `ChunkStream` implement `AutoCloseable` and work directly with Kotlin's `.use { ... }`.
+- **Non-null collection defaults and keyless loopback:** Record collection components (`LlmRequest.tools()`, `ModelSpec.aliases()`, etc.) are non-null, so pass `emptyList()` or use the builders instead of `null`. For keyless loopback endpoints, call the 1-arg `LlmProviders.openaiCompatible("http://127.0.0.1:11434")` overload instead of passing `null`.
+
+```kotlin
+import io.descoped.llm.client.LlmProviders
+import io.descoped.llm.client.LlmRequest
+import io.descoped.llm.client.LlmResponse
+import io.descoped.llm.client.Message
+import io.descoped.llm.client.UpstreamRoute
+import io.descoped.llm.client.error.LlmProviderError
+import io.descoped.llm.client.error.LlmProviderException
+import io.descoped.llm.client.streaming.StreamingChunk
+
+fun runExample(apiKey: CharArray): LlmResponse {
+    LlmProviders.openai(apiKey).use { provider ->
+        val request = LlmRequest.builder(
+            "gpt-6-luna",
+            listOf(
+                Message.system("Be concise."),
+                Message.user("Summarize Kotlin JVM interop in one sentence."),
+            ),
+            128,
+        ).build()
+
+        val reply: LlmResponse = provider.dispatchStream(request).use { stream ->
+            stream.collect { chunk ->
+                if (chunk is StreamingChunk.TextDelta) {
+                    print(chunk.text())
+                }
+            }
+        }
+
+        // JSpecify @NullMarked / @Nullable maps directly to Kotlin nullability.
+        val text: String = reply.text()
+        val route: UpstreamRoute? = reply.upstreamRoute()
+        println("\ntext=$text route=${route?.providerReceipt() ?: "direct"}")
+        return reply
+    }
+}
+
+fun formatError(e: LlmProviderException): String = when (val err = e.error()) {
+    is LlmProviderError.Cancelled -> "cancelled"
+    is LlmProviderError.Configuration -> "configuration: ${err.message()}"
+    is LlmProviderError.CapabilityUnsupported -> "unsupported: ${err.capability()}"
+    is LlmProviderError.ContextExceeded -> "context exceeded: ${err.model()}"
+    is LlmProviderError.Filtered -> "filtered: ${err.reason()}"
+    is LlmProviderError.RateLimited -> "rate limited: ${err.retryAfterSeconds() ?: 0}s"
+    is LlmProviderError.Transient -> "transient ${err.status()}: ${err.detail()}"
+    is LlmProviderError.UpstreamTimeout -> "timeout: ${err.phase()}"
+    is LlmProviderError.Status -> "status ${err.status()}: ${err.message()}"
+    is LlmProviderError.Parse -> "parse: ${err.detail()}"
+    is LlmProviderError.Http -> "http: ${err.detail()}"
+    is LlmProviderError.Internal -> "internal: ${err.detail()}"
+}
+```
 
 ## Build & Verify
 

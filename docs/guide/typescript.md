@@ -10,18 +10,16 @@ section: Languages
 `@descoped/llm-client` is an ESM TypeScript package targeting Node 24+ with zero runtime dependencies. It builds on
 Node built-in `node:http`/`node:https`, `AbortSignal`, `AsyncIterable`, and `Symbol.dispose`.
 
-## Installation from source
+## Installation
 
-`@descoped/llm-client` is pre-release and is not published to npm yet. Build the package in a sibling clone of the
-repository, then add it as a local file dependency.
+`@descoped/llm-client` is published on npm and requires Node 24 or later.
 
 ```sh
-pnpm --dir ../llm-client/ts install --frozen-lockfile && pnpm --dir ../llm-client/ts build
-pnpm add file:../llm-client/ts
+pnpm add @descoped/llm-client
 ```
 
-The built package emits `"type": "module"` JavaScript and `.d.ts` declarations under `dist/` and requires Node 24 or
-later.
+The published package emits `"type": "module"` JavaScript and `.d.ts` declarations under `dist/` with zero runtime
+dependencies.
 
 ## Building a provider and closing
 

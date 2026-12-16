@@ -14,14 +14,12 @@ targets Rust 2024 on `tokio`.
 
 ## Installation
 
-`descoped-llm-client` is pre-release and not yet published on crates.io. It requires Rust 2024 (`rust-version = "1.100"`
-in `rust/Cargo.toml`).
+`descoped-llm-client` is published on crates.io and requires Rust 2024 (`rust-version = "1.100"` in `rust/Cargo.toml`).
 
-Add the crate from a sibling clone together with `tokio`, plus `serde_json` if you build tool or JSON schema values with
-`serde_json::json!`.
+Add the crate together with `tokio`, plus `serde_json` if you build tool or JSON schema values with `serde_json::json!`.
 
 ```sh
-cargo add --path ../llm-client/rust
+cargo add descoped-llm-client
 cargo add tokio --features rt-multi-thread,macros
 cargo add serde_json
 ```

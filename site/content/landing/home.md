@@ -358,33 +358,28 @@ stay language-neutral and link to one authoritative name table plus dedicated pa
 
 ## Add it to your project
 
-Java `0.1.0-SNAPSHOT` artifacts are published to `https://maven.descoped.io/`. Rust, TypeScript, Python, and Go are
-pre-release and not yet published to crates.io, npm, PyPI, or a Go module tag; clone the repository and depend on the
-language directory directly.
+`llm-client` `0.1.0` is published for Rust, TypeScript, Python, Java (and Kotlin on JVM 25+), and Go. Development Java
+`SNAPSHOT` builds are also published to `https://maven.descoped.io/`.
 
 Read [Getting started](/docs/guide/getting-started/), jump to your language
 ([Rust](/docs/guide/rust/), [TypeScript](/docs/guide/typescript/), [Python](/docs/guide/python/),
 [Java](/docs/guide/java/), [Go](/docs/guide/go/)), or read the
 [specification guide](/docs/developer/specification/).
 
-<!-- label: Install Java SNAPSHOT or add other languages from a sibling clone -->
+<!-- label: Install llm-client in your language -->
 ```sh
-# Java (Java 25, https://maven.descoped.io/ snapshot repository)
-# io.descoped.llm:llm-client:0.1.0-SNAPSHOT (see Java guide for pom.xml)
-
 # Rust (Rust 2024)
-cargo add --path ../llm-client/rust
+cargo add descoped-llm-client
 
 # TypeScript (Node 24+, pnpm)
-pnpm --dir ../llm-client/ts install --frozen-lockfile
-pnpm --dir ../llm-client/ts build
-pnpm add file:../llm-client/ts
+pnpm add @descoped/llm-client
 
 # Python (Python 3.11+, uv)
-uv add ../llm-client/python
+uv add descoped-llm-client
+
+# Java / Kotlin (Java 25+, Maven Central)
+# io.descoped.llm:llm-client:0.1.0 (see Java guide for pom.xml / Gradle)
 
 # Go (Go 1.26)
-go mod edit \
-  -require github.com/descoped/llm-client/go@v0.0.0 \
-  -replace github.com/descoped/llm-client/go=../llm-client/go
+go get github.com/descoped/llm-client/go@v0.1.0
 ```
