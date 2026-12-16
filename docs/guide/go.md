@@ -10,13 +10,12 @@ section: Languages
 The Go module (`github.com/descoped/llm-client/go`) targets Go 1.26 and uses the standard library with zero external
 runtime dependencies.
 
-## Installation from source
+## Installation
 
-llm-client is pre-release and has no tagged Go module version yet. Clone the repository beside your project and point
-`go.mod` at the local `go/` directory.
+`github.com/descoped/llm-client/go` is served through the Go module proxy.
 
 ```sh
-go mod edit -require github.com/descoped/llm-client/go@v0.0.0 -replace github.com/descoped/llm-client/go=../llm-client/go
+go get github.com/descoped/llm-client/go@latest
 ```
 
 Import the package as `llmclient`.

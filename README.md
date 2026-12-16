@@ -13,9 +13,8 @@ normative specification ([`spec/v0.1.md`](spec/v0.1.md)) and pass one shared exe
 
 [How it works](docs/how-it-works.md) goes through each part, and how the repository keeps the five implementations alike.
 
-> **Status:** pre-release. Java `0.1.0-SNAPSHOT` artifacts are published from `main` to `https://maven.descoped.io/`.
-> Nothing is published to crates.io, npm, PyPI or Maven Central yet, and no Go module version is tagged; use the other
-> languages from a clone of this repository as described below.
+> **Status:** `0.1.0` is published on crates.io, npm, PyPI, Maven Central and the Go module proxy (`go/v0.1.0`).
+> Java development `SNAPSHOT` builds are published from `main` to `https://maven.descoped.io/`.
 
 ## What it does
 
@@ -39,16 +38,16 @@ normative specification ([`spec/v0.1.md`](spec/v0.1.md)) and pass one shared exe
 
 ## Getting started
 
-Clone the repository, then depend on the language's directory. Each language needs its own toolchain (see
+Add the package for your language. Each language needs its own toolchain (see
 [Build and test](#build-and-test)).
 
 | Language | Add it to your project |
 |---|---|
-| Rust | `cargo add --path ../llm-client/rust` |
-| TypeScript | `pnpm --dir ../llm-client/ts install --frozen-lockfile && pnpm --dir ../llm-client/ts build`, then `pnpm add file:../llm-client/ts` |
-| Python | `uv add ../llm-client/python` |
-| Java | Add `https://maven.descoped.io/` snapshot repository and depend on `io.descoped.llm:llm-client:0.1.0-SNAPSHOT` (or `./mvnw -f ../llm-client/java/pom.xml install -DskipTests`) |
-| Go | `go mod edit -require github.com/descoped/llm-client/go@v0.0.0 -replace github.com/descoped/llm-client/go=../llm-client/go` |
+| Rust | `cargo add descoped-llm-client` |
+| TypeScript | `pnpm add @descoped/llm-client` |
+| Python | `uv add descoped-llm-client` (or `pip install descoped-llm-client`) |
+| Java / Kotlin | Depend on `io.descoped.llm:llm-client:0.1.0` from Maven Central (Java 25+ / Kotlin JVM 25+) |
+| Go | `go get github.com/descoped/llm-client/go@v0.1.0` |
 
 A first call in Rust (the same flow in every language is in its README):
 

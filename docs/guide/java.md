@@ -1,6 +1,8 @@
 ---
 title: Java
-description: Java 25 JPMS idioms and runnable examples for providers, requests, streaming, errors, cancellation and observers.
+description: >-
+  Java 25 JPMS and Kotlin JVM 25 idioms with runnable examples for providers, requests, streaming, errors, cancellation
+  and observers.
 order: 21
 section: Languages
 ---
@@ -13,8 +15,27 @@ hooks.
 
 ## Installation and module setup
 
-`io.descoped.llm:llm-client:0.1.0-SNAPSHOT` is published from `main` to `https://maven.descoped.io/` (Maven Central is
-not yet published). Add the snapshot repository and dependency to your `pom.xml` with Java 25 or newer.
+`io.descoped.llm:llm-client` is published to [Maven Central](https://central.sonatype.com/artifact/io.descoped.llm/llm-client)
+and requires Java 25 or newer. Replace `<version>` with the latest release shown on Maven Central.
+
+```xml
+<dependency>
+    <groupId>io.descoped.llm</groupId>
+    <artifactId>llm-client</artifactId>
+    <version>LATEST_VERSION</version>
+</dependency>
+```
+
+For Gradle (Kotlin DSL):
+
+```kotlin
+dependencies {
+    implementation("io.descoped.llm:llm-client:LATEST_VERSION")
+}
+```
+
+Development `-SNAPSHOT` builds from `main` are also published to `https://maven.descoped.io/` (use the current
+`-SNAPSHOT` version from `java/pom.xml`):
 
 ```xml
 <repositories>
@@ -24,19 +45,12 @@ not yet published). Add the snapshot repository and dependency to your `pom.xml`
         <releases><enabled>false</enabled></releases>
     </repository>
 </repositories>
-
-<dependency>
-    <groupId>io.descoped.llm</groupId>
-    <artifactId>llm-client</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
-</dependency>
 ```
 
-To build from a sibling clone instead, install the artifact into your local Maven repository (or run
-`../llm-client/java/mvnw` if your project does not ship its own Maven Wrapper):
-
-```sh
-./mvnw -f ../llm-client/java/pom.xml install -DskipTests
+```kotlin
+repositories {
+    maven("https://maven.descoped.io/")
+}
 ```
 
 Require the module in `module-info.java`.
@@ -52,13 +66,9 @@ expose Jackson types in its public API. Secret bytes rest in private heap `byte[
 dependencies or JVM flags. For opt-in off-heap guarded memory via optional `io.descoped.safe:safe-buffers`
 (`requires static io.descoped.safe;`), see [Java optional off-heap storage](secrets.md#java-optional-off-heap-storage).
 
-Every exported package carries JSpecify `@NullMarked` with `@Nullable` on nullable parameters, return types, and record
-components (`org.jspecify:jspecify` is declared `<optional>true</optional>` and `requires static org.jspecify;`). Kotlin
-callers targeting JVM 25 and static null checkers read those annotations directly from the class files without adding a
-runtime dependency, and Java sealed interfaces map directly to exhaustive Kotlin `when` expressions. Record collection
-and default-filled components (such as `LlmRequest.tools()` or `ModelSpec.aliases()`) stay non-null so accessors never
-require null checks; pass empty collections or use the builders instead of `null`, and use the 1-arg
-`LlmProviders.openaiCompatible(baseUrl)` overload for keyless loopback endpoints.
+Every exported package carries optional JSpecify `@NullMarked` / `@Nullable` annotations (`requires static
+org.jspecify;`, zero runtime dependency) for static null checkers and Kotlin JVM 25 callers; see
+[Kotlin compatibility](#kotlin-compatibility) for a complete example.
 
 ## Providers and closing
 
@@ -333,8 +343,86 @@ call={"call_id":1,"operation":"dispatch","provider":"openai","provider_kind":"op
 replayed=PONG
 ```
 
+## Kotlin compatibility
+
+Kotlin callers targeting JVM 25 (Kotlin 2.3+ with `jvmToolchain(25)` or `-jvm-target 25`) can use
+`io.descoped.llm:llm-client` directly with no wrapper dependency:
+
+- **JSpecify nullability:** Every exported package carries `@NullMarked` with `@Nullable` on nullable parameters,
+  return types, and record components (`org.jspecify:jspecify` is optional at compile time and not required at runtime).
+  Kotlin reads those annotations directly from bytecode, so `reply.text()` is `String` while `reply.upstreamRoute()` and
+  `err.retryAfterSeconds()` are nullable (`UpstreamRoute?`, `Long?`).
+- **Exhaustive `when`:** Java sealed interfaces (`LlmProviderError`, `StreamingChunk`, `ContentBlock`, `FinishReason`,
+  `ToolChoice`, `ResponseFormat`, `JsonValue`) work in exhaustive Kotlin `when` expressions with no `else` branch.
+- **Idiomatic cleanup and keyless loopback:** `LlmProvider`, `ProviderCredential`, and `ChunkStream` implement
+  `AutoCloseable` and work with `.use { ... }`. Record collection components are non-null, so pass `emptyList()` or use
+  the builders instead of `null`; use the 1-arg `LlmProviders.openaiCompatible(baseUrl)` overload for keyless loopback
+  endpoints.
+
+```kotlin
+import io.descoped.llm.client.ClientOptions
+import io.descoped.llm.client.LlmProviders
+import io.descoped.llm.client.LlmRequest
+import io.descoped.llm.client.LlmResponse
+import io.descoped.llm.client.Message
+import io.descoped.llm.client.UpstreamRoute
+import io.descoped.llm.client.error.LlmProviderError
+import io.descoped.llm.client.error.LlmProviderException
+import io.descoped.llm.client.streaming.StreamingChunk
+
+fun runExample(apiKey: CharArray, baseUrl: String? = null): LlmResponse {
+    LlmProviders.openai(apiKey, baseUrl, ClientOptions.DEFAULTS).use { provider ->
+        val request = LlmRequest.builder(
+            "gpt-6-luna",
+            listOf(
+                Message.system("Be concise."),
+                Message.user("Reply with PONG."),
+            ),
+            64,
+        ).build()
+
+        val reply: LlmResponse = provider.dispatchStream(request).use { stream ->
+            stream.collect { chunk ->
+                if (chunk is StreamingChunk.TextDelta) {
+                    print(chunk.text())
+                }
+            }
+        }
+
+        // JSpecify @NullMarked / @Nullable maps directly to Kotlin nullability.
+        val text: String = reply.text()
+        val route: UpstreamRoute? = reply.upstreamRoute()
+        println("\nassembled=$text route=${route?.providerReceipt() ?: "direct"}")
+        return reply
+    }
+}
+
+fun formatError(e: LlmProviderException): String = when (val err = e.error()) {
+    is LlmProviderError.Cancelled -> "cancelled"
+    is LlmProviderError.Configuration -> "configuration: ${err.message()}"
+    is LlmProviderError.CapabilityUnsupported -> "unsupported: ${err.capability()}"
+    is LlmProviderError.ContextExceeded -> "context exceeded: ${err.model()}"
+    is LlmProviderError.Filtered -> "filtered: ${err.reason()}"
+    is LlmProviderError.RateLimited -> "rate limited: ${err.retryAfterSeconds() ?: 0}s"
+    is LlmProviderError.Transient -> "transient ${err.status()}: ${err.detail()}"
+    is LlmProviderError.UpstreamTimeout -> "timeout: ${err.phase()}"
+    is LlmProviderError.Status -> "status ${err.status()}: ${err.message()}"
+    is LlmProviderError.Parse -> "parse: ${err.detail()}"
+    is LlmProviderError.Http -> "http: ${err.detail()}"
+    is LlmProviderError.Internal -> "internal: ${err.detail()}"
+}
+```
+
+Output recorded against the local loopback test server (`tck/server`) on JDK 25 without `org.jspecify:jspecify` on the
+compile or runtime classpath:
+
+```text
+Alive
+assembled=Alive route=direct
+```
+
 ## Next
 
 - [Names across languages](names.md) maps every Java type, package, and method across all five implementations.
-- [Getting started](getting-started.md) lists source installation commands for every language.
+- [Getting started](getting-started.md) lists installation commands for every language.
 - [Secrets](secrets.md#java-optional-off-heap-storage) covers opt-in `SecretStorage.SAFE_BUFFERS` setup on JDK 25+.

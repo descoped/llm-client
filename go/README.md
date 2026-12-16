@@ -6,6 +6,16 @@ Zero-dependency Go 1.26+ client implementing the `llm-client` v0.1 specification
 - **Dependencies:** Standard library only (zero external runtime dependencies)
 - **Safety:** Closed sum types, fail-closed strict JSON decoding, non-loopback `http://` refusal, no automatic HTTP redirect following, secret redaction across `String`/`GoString`/`Format`/`LogValue`/`MarshalJSON`/`MarshalText`, and in-place secret zeroing on `Close()`.
 
+## Installation
+
+```bash
+go get github.com/descoped/llm-client/go@v0.1.0
+```
+
+```go
+import llmclient "github.com/descoped/llm-client/go"
+```
+
 ## Quickstart
 
 ### Unary completion

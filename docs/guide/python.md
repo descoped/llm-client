@@ -11,13 +11,14 @@ section: Languages
 The Python package (`descoped-llm-client`) targets Python 3.11+ with `asyncio`, frozen dataclasses, and PEP 561 type
 markers (`py.typed`). Every public symbol is re-exported from `descoped_llm_client`.
 
-## Installation from source
+## Installation
 
-`descoped-llm-client` is pre-release and is not published to PyPI yet. Add it from a sibling clone of the repository
-with `uv`.
+`descoped-llm-client` is published on PyPI and requires Python 3.11 or later.
 
 ```sh
-uv add ../llm-client/python
+uv add descoped-llm-client
+# or
+pip install descoped-llm-client
 ```
 
 `httpx` is the sole runtime dependency. Because the transport keeps `httpx`'s default `trust_env=True`, every call

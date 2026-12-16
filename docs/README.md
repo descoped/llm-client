@@ -66,4 +66,4 @@ developers, and for the AI assistants that work with them.
 - [Wire adapters](developer/wire-adapters.md): adapter translation rules and every union touched by a new kind.
 - [Changing behaviour](developer/changing-behaviour.md): the strict change order and verification gate.
 - [CI, smoke tests and releases](developer/ci-and-releases.md): toolchain matrices, opt-in live smoke tests, site
-  builds, and pre-release packaging.
+  builds, and release packaging.

@@ -1,13 +1,13 @@
 ---
 title: CI, smoke tests and releases
 description: >-
-  Continuous integration matrices, opt-in live vendor smoke tests, documentation site builds and pre-release packaging.
+  Continuous integration matrices, opt-in live vendor smoke tests, documentation site builds and release packaging.
 order: 6
 ---
 
 # CI, smoke tests and releases
 
-This page covers the GitHub Actions workflows, dependency update policy, opt-in live vendor smoke tests, and pre-release
+This page covers the GitHub Actions workflows, dependency update policy, opt-in live vendor smoke tests, and release
 packaging coordinates. For conformance test mechanics, see [Conformance suite](tck.md). For making contract changes
 across all five languages, see [Changing behaviour](changing-behaviour.md).
 
@@ -122,5 +122,4 @@ release workflow accepts `dry_run=true` to verify packaging, signing, and metada
 `release.yml` builds `java/` on Temurin JDK 25 with the `central` and `sign` profiles, checks the signed bundle against
 `.github/scripts/check-central-bundle.sh` and `keys.openpgp.org`, uploads it via the Central Portal publisher API
 (`step=central`), and creates the GitHub release from `CHANGELOG.md` once `repo1.maven.org` serves the POM
-(`step=github-release`). Until a version is published, add any language from a local clone as described in
-[Getting started](../guide/getting-started.md).
+(`step=github-release`). See [Getting started](../guide/getting-started.md) for install commands for every language.
