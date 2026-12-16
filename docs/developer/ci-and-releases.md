@@ -15,14 +15,16 @@ across all five languages, see [Changing behaviour](changing-behaviour.md).
 
 The main workflow in `.github/workflows/ci.yml` runs on manual dispatch, and on pushes or pull requests targeting `main`
 that touch `spec/schemas/**`, `tck/**`, `rust/**`, `ts/**`, `python/**`, `java/**`, `go/**`, or
-`.github/workflows/ci.yml`, excluding all Markdown files (`!**/*.md`). Changes limited to Markdown files (including
-per-language `README.md` files), `docs/**`, `site/**`, `.github/renovate.json`, or `justfile` skip `ci.yml` completely.
+`.github/workflows/ci.yml`, excluding Markdown files (`!**/*.md`) except `ts/README.md` and `python/README.md` (whose
+quickstart tests parse those README files directly). Changes limited to other Markdown files, `docs/**`, `site/**`,
+`.github/renovate.json`, or `justfile` skip `ci.yml` completely.
 
-The `changes` job inspects the diff and enables only affected targets: a single-language code change runs that
-language's matrix alone, while changes to `spec/schemas/**`, `tck/**` (except `*.md`), `.github/workflows/ci.yml`, or
-manual dispatch enable `tck` and all five languages. When enabled, the `tck` job validates Draft 2020-12 JSON schemas,
-TCK vectors, wire scenarios, and `tck/manifest.json` with `tck/verify_parity.py --require-jsonschema`, and runs
-`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test --locked` on `tck/server`.
+The `changes` job inspects the diff and enables only affected targets: a single-language code change (or an edit to
+`ts/README.md` or `python/README.md`) runs that language's matrix alone, while changes to `spec/schemas/**`, `tck/**`
+(except `*.md`), `.github/workflows/ci.yml`, or manual dispatch enable `tck` and all five languages. When enabled, the
+`tck` job validates Draft 2020-12 JSON schemas, TCK vectors, wire scenarios, and `tck/manifest.json` with
+`tck/verify_parity.py --require-jsonschema`, and runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
+and `cargo test --locked` on `tck/server`.
 
 Five per-language jobs run after `changes` (and `tck` when `tck` is enabled). Each job checks formatting, linting,
 types, and unit plus conformance tests, and verifies its `tck-report-<lang>.json` against `tck/manifest.json`.
@@ -46,10 +48,11 @@ checks for a `-SNAPSHOT` version in `java/pom.xml`, obtains a 15-minute OIDC Cod
 
 ## Code scanning (CodeQL)
 
-`.github/workflows/codeql.yml` replaces GitHub's default setup so documentation and site changes do not trigger code
-scanning. Pushes and pull requests touching only Markdown files (`**/*.md`), `docs/**`, `site/**`, or non-code files
-skip CodeQL completely; code changes analyze only the affected language(s), while the weekly schedule and manual
-dispatch scan all six targets (`actions`, `go`, `java-kotlin`, `javascript-typescript`, `python`, `rust`).
+`.github/workflows/codeql.yml` replaces GitHub's default setup so documentation, site, and non-code changes do not
+trigger code scanning. Pushes and pull requests only start CodeQL when workflow or language source paths change (never
+for Markdown files, `docs/**`, `site/**`, or TCK JSON vectors) and analyze only the affected language(s). The weekly
+schedule and manual dispatch scan all six targets (`actions`, `go`, `java-kotlin`, `javascript-typescript`, `python`,
+`rust`), including scripts under `site/**` and `.claude/**`.
 
 ## Dependency updates
 
