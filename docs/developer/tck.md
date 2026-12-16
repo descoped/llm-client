@@ -1,6 +1,8 @@
 ---
 title: Conformance suite
-description: Layer 1 vectors, Layer 2 wire scenarios, the loopback server and the parity gate that hold all five languages alike.
+description: >-
+  Layer 1 vectors, Layer 2 wire scenarios, the loopback server and the parity gate that hold all five implementations
+  alike.
 order: 3
 ---
 
@@ -74,7 +76,7 @@ with `--reports`, any failed, skipped, missing, or unknown case ID exits non-zer
 Use `just` recipes at the repository root to validate fixtures, test the loopback server, or run full language gates.
 
 ```sh
-just check            # validate fixtures, test tck/server, run all five languages and parity gate
+just check            # validate fixtures, test tck/server, run all five implementations and parity gate
 just tck-validate     # run tck/verify_parity.py on schemas, manifest, vectors, and wire files
 just tck-server-test  # run unit tests for llm-client-tck-server
 just tck-rust         # lint, test, and verify parity for Rust (also tck-ts, tck-python, tck-java, tck-go)

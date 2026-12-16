@@ -6,8 +6,9 @@ order: 1
 
 # Getting started
 
-`llm-client` is published for all five languages on [crates.io](https://crates.io/crates/descoped-llm-client),
-[npm](https://www.npmjs.com/package/@descoped/llm-client), [PyPI](https://pypi.org/project/descoped-llm-client/),
+`llm-client` supports six languages across five packages (Kotlin uses the Java JVM 25+ artifact directly) on
+[crates.io](https://crates.io/crates/descoped-llm-client), [npm](https://www.npmjs.com/package/@descoped/llm-client),
+[PyPI](https://pypi.org/project/descoped-llm-client/),
 [Maven Central](https://central.sonatype.com/artifact/io.descoped.llm/llm-client), and the Go module proxy
 ([pkg.go.dev](https://pkg.go.dev/github.com/descoped/llm-client/go)).
 
@@ -93,4 +94,4 @@ For Anthropic, Gemini, Vertex AI, OpenRouter, Azure OpenAI, and credential rules
 - [Providers](providers.md) covers all five provider kinds, profiles, and credentials.
 - [Streaming](streaming.md) shows chunk streams and `collect_stream`.
 - Language guides show each concept in native idioms for [Rust](rust.md), [TypeScript](typescript.md),
-  [Python](python.md), [Java](java.md), and [Go](go.md).
+  [Python](python.md), [Java and Kotlin](java.md), and [Go](go.md).

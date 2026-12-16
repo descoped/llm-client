@@ -36,7 +36,7 @@ unadvertised capability with `capability_unsupported` before any network call. S
 
 A portable JSON file (`LlmCassette`) that maps each `request_digest` to a recorded unary `LlmResponse`.
 `RecordingProvider` writes successful `dispatch` exchanges to a cassette, and `ReplayProvider` replays them offline in
-any of the five languages. See [Cassettes](guide/cassettes.md).
+any of the six languages. See [Cassettes](guide/cassettes.md).
 
 ## Catalog
 
@@ -88,7 +88,8 @@ without affecting the call. See [Observer](guide/observer.md).
 
 ## Parity
 
-The requirement that Rust, TypeScript, Python, Java, and Go pass every scenario in `tck/manifest.json` with zero
+The requirement that all five implementations (Rust, TypeScript, Python, Java, and Go) pass every scenario in
+`tck/manifest.json` with zero
 failures and zero skips. `tck/verify_parity.py` checks each language's report file against the manifest in CI. See
 [TCK](developer/tck.md).
 
@@ -119,7 +120,7 @@ decoding or altering them. See [Reasoning](guide/reasoning.md).
 ## Request digest
 
 The lowercase hex SHA-256 hash of an `LlmRequest` serialized as RFC 8785 (JCS) canonical JSON. Identical key sorting
-and number formatting make `request_digest` match cassettes across all five languages. See
+and number formatting make `request_digest` match cassettes across all six languages. See
 [Cassettes](guide/cassettes.md).
 
 ## Safe header

@@ -117,4 +117,4 @@ provider=anthropic-main auth_mode=api_key
 - [Providers](providers.md) covers `ProviderKind`, `ProviderProfile`, and endpoint validation.
 - [Secrets](secrets.md) covers redaction, secret wiping, safe headers, and Java storage backends.
 - [Models and routing](models-and-routing.md) covers catalogs and routing multiple models to one provider.
-- [Names across languages](names.md) maps credential constructors and methods across all five languages.
+- [Names across languages](names.md) maps credential constructors and methods across all six languages.

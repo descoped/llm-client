@@ -1,6 +1,6 @@
 ---
 title: Secrets
-description: How llm-client isolates, redacts, sanitizes and wipes credentials in memory across all five languages.
+description: How llm-client isolates, redacts, sanitizes and wipes credentials in memory across all six languages.
 order: 14
 section: Reliability and security
 ---
@@ -16,7 +16,7 @@ Credentials never enter profiles, formatted output, JSON payloads, observer even
 ## Redaction invariant
 
 Every `ProviderCredential` formats as `<redacted:api_key>`, `<redacted:oauth_bearer>`, or `<redacted:gcp_adc>`. That
-marker applies to string, debug, `repr`, format, and `util.inspect` output across all five languages. Serialization to
+marker applies to string, debug, `repr`, format, and `util.inspect` output across all six languages. Serialization to
 JSON, text, dict, or pickle either fails closed or emits only `<redacted:kind>`.
 
 For health checks, logs, and status endpoints, read `auth_mode()` on a credential or provider. `ProviderAuthMode`
@@ -138,4 +138,4 @@ safe_headers={'x-request-id': 'req-42', 'retry-after': '5', 'x-ratelimit-remaini
 - [Observer](observer.md) covers `LlmObserver` events and how safe headers are reported per attempt.
 - [Errors](errors.md) lists every `LlmProviderError` variant, including `configuration` and `status`.
 - [Java](java.md) covers `SecretStorage`, `char[]` overloads, and module setup.
-- [Names across languages](names.md) maps credential, safe-header, and closing names across all five languages.
+- [Names across languages](names.md) maps credential, safe-header, and closing names across all six languages.

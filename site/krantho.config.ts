@@ -1,7 +1,7 @@
 import { defineKranthoConfig } from '@krantho/config'
 
 const description =
-  "A direct LLM client for Rust, TypeScript, Python, Java and Go: validated parameters and credentials in, the vendor's " +
+  "A direct LLM client for Rust, TypeScript, Python, Java, Kotlin and Go: validated parameters and credentials in, the vendor's " +
   'own wire request out, a typed response or a stream of typed chunks back.'
 
 /**

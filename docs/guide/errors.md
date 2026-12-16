@@ -14,7 +14,7 @@ parsing message text.
 
 ## Provider error variants
 
-All five languages expose the same twelve `LlmProviderError` kinds and fields. `upstream_timeout` carries a closed
+All six languages expose the same twelve `LlmProviderError` kinds and fields. `upstream_timeout` carries a closed
 `UpstreamTimeoutPhase` value (`request_deadline`, `awaiting_response`, or `stream_idle`).
 
 | Kind | Fields | Category | Retryable | When it occurs |

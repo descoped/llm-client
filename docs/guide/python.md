@@ -534,5 +534,5 @@ replayed: Pong
 
 ## Next
 
-- [Names across languages](names.md) lists every type, factory, option, and error name across all five languages.
+- [Names across languages](names.md) lists every type, factory, option, and error name across all six languages.
 - [Getting started](getting-started.md) covers sibling-clone setup for every language and a first loopback call.

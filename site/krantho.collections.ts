@@ -36,7 +36,7 @@ const landing = defineCollection({
   sections: [
     'One call that works with every vendor',
     'How a call travels from your code to the vendor',
-    'The same library in five languages',
+    'The same library in six languages',
     'What comes back is typed',
     'Streaming ends in the same response as a plain call',
     'Checked before anything is sent',

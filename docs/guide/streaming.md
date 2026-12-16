@@ -97,7 +97,7 @@ Each vendor adapter maps wire SSE frames into a closed set of twelve `StreamingC
 
 ## Aggregation rules
 
-`StreamAggregator` (defined in the [glossary](../glossary.md#aggregator)) enforces identical folding rules in all five
+`StreamAggregator` (defined in the [glossary](../glossary.md#aggregator)) enforces identical folding rules in all six
 languages.
 
 - **Validate before callback.** `collect_stream` calls `agg.push(chunk)` first and invokes `on_chunk` only when the

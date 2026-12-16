@@ -1,14 +1,16 @@
 ---
 title: Documentation
 description: >-
-  The documentation of llm-client: how to use the library in Rust, TypeScript, Python, Java and Go, and how it is built.
+  The documentation of llm-client: how to use the library in Rust, TypeScript, Python, Java, Kotlin and Go, and how it
+  is built.
 order: 0
 ---
 
 # Documentation
 
-llm-client is a direct client for model vendors in Rust, TypeScript, Python, Java and Go. These pages are written for
-developers, and for the AI assistants that work with them.
+llm-client is a direct client for model vendors in six languages: Rust, TypeScript, Python, Java, Kotlin and Go (five
+implementations; Kotlin uses the Java 25 artifact directly). These pages are written for developers, and for the AI
+assistants that work with them.
 
 ## Start here
 
@@ -18,7 +20,7 @@ developers, and for the AI assistants that work with them.
 
 ## Using llm-client
 
-- [Getting started](guide/getting-started.md): add llm-client from source and run a first call.
+- [Getting started](guide/getting-started.md): add llm-client to your project and run a first call.
 
 ### Core
 
@@ -51,16 +53,16 @@ developers, and for the AI assistants that work with them.
 
 ### Languages
 
-- [Names across languages](guide/names.md): every type, factory, method, option, and error across all five languages.
+- [Names across languages](guide/names.md): every type, factory, method, option, and error across all six languages.
 - [Rust](guide/rust.md): Rust 2024 idioms and runnable examples.
 - [TypeScript](guide/typescript.md): TypeScript and Node 24 idioms and runnable examples.
 - [Python](guide/python.md): Python 3.11 idioms and runnable examples.
-- [Java](guide/java.md): Java 25 JPMS idioms and runnable examples.
+- [Java and Kotlin](guide/java.md): Java 25 JPMS and Kotlin JVM 25 idioms with runnable examples.
 - [Go](guide/go.md): Go 1.26 standard-library idioms and runnable examples.
 
 ## Working on llm-client
 
-- [Architecture](developer/architecture.md): internal layers, five-language module layouts, and runtime dependencies.
+- [Architecture](developer/architecture.md): internal layers, five implementation layouts, and runtime dependencies.
 - [Specification](developer/specification.md): how `spec/v0.1.md` and `spec/schemas/` are structured and validated.
 - [Conformance suite](developer/tck.md): Layer 1 vectors, Layer 2 wire scenarios, loopback server, and parity gate.
 - [Wire adapters](developer/wire-adapters.md): adapter translation rules and every union touched by a new kind.

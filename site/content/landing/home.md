@@ -1,10 +1,10 @@
 ---
 title: "llm-client"
 description: >-
-  A direct LLM client for Rust, TypeScript, Python, Java and Go: validated parameters and credentials in, the vendor's
-  own wire request out, a typed response or a stream of typed chunks back.
-eyebrow: "A direct LLM client for Rust, TypeScript, Python, Java and Go"
-headline: "One call to every model vendor, the same in five languages"
+  A direct LLM client for Rust, TypeScript, Python, Java, Kotlin and Go: validated parameters and credentials in, the
+  vendor's own wire request out, a typed response or a stream of typed chunks back.
+eyebrow: "A direct LLM client for Rust, TypeScript, Python, Java, Kotlin and Go"
+headline: "One call to every model vendor, the same in six languages"
 subline: >-
   llm-client turns validated parameters and credentials into the vendor's own wire request, and returns a typed
   response or a stream of typed chunks. Anthropic, OpenAI, Gemini, OpenRouter and any OpenAI-compatible endpoint, with
@@ -64,19 +64,20 @@ Two optional wrappers sit at the edge. Cassettes record and replay unary calls o
 
 [Read how it works](/docs/how-it-works/)
 
-## The same library in five languages
+## The same library in six languages
 
-Each implementation uses its language's own concurrency, closing, and error idioms while passing the same shared
-conformance suite. Every language builds independently with minimal or zero runtime dependencies.
+Five independent implementations serve six languages (Kotlin uses the Java 25 artifact directly with optional JSpecify
+nullability annotations and exhaustive `when` over sealed interfaces). Each builds independently with minimal or zero
+runtime dependencies and passes the same shared conformance suite.
 
-[See every name across all five languages](/docs/guide/names/)
+[See every name across all six languages](/docs/guide/names/)
 
 | Language | Toolchain | Runtime dependencies | Call style | Secret cleanup |
 |---|---|---|---|---|
 | [Rust](/docs/guide/rust/) | Rust 2024 | `reqwest` (rustls), `tokio`, `zeroize` | `async` | Wiped on drop |
 | [TypeScript](/docs/guide/typescript/) | Node 24+ | None (`node:http`, `node:https`) | `Promise` | `close()` / `using` |
 | [Python](/docs/guide/python/) | Python 3.11+ | `httpx` | `async`/`await` | `aclose()` / `async with` |
-| [Java](/docs/guide/java/) | Java 25, JPMS | `jackson-databind`; optional `safe-buffers` | Blocking | `close()` / try-with-resources |
+| [Java & Kotlin](/docs/guide/java/) | Java 25+ / Kotlin JVM 25+ | `jackson-databind`; optional `safe-buffers` & `jspecify` | Blocking | `close()` / try-with-resources / `.use` |
 | [Go](/docs/guide/go/) | Go 1.26 | None (Go standard library) | Blocking + `context` | `Close()` |
 
 ## What comes back is typed
@@ -267,7 +268,7 @@ call ok attempts: 2
 
 Wrap any provider in `RecordingProvider` to capture successful unary exchanges into an `LlmCassette`, then replay them
 offline with `ReplayProvider`. Every entry is keyed by the SHA-256 hash of the RFC 8785 canonical JSON request, so a
-[cassette](/docs/glossary/#cassette) recorded in one language replays in all five.
+[cassette](/docs/glossary/#cassette) recorded in one language replays in all six.
 
 Replay serves matching digests in FIFO order and fails closed with `internal` on a miss. Cassettes cover unary calls
 only; `ReplayProvider` refuses `dispatch_stream` with `capability_unsupported` and `list_models` with `configuration`.
@@ -343,7 +344,7 @@ catalog. Your code runs tools, decides fallback policy, and supplies the catalog
 
 Every documentation page carries a one-sentence description indexed in [`/llms.txt`](/llms.txt), stable GitHub
 heading anchors, complete closed vocabularies, and examples run against the repository's own toolchains. Concept pages
-stay language-neutral and link to one authoritative name table plus dedicated pages for all five languages.
+stay language-neutral and link to one authoritative name table plus dedicated guides for all six languages.
 
 [Browse the documentation](/docs/)
 
@@ -351,8 +352,8 @@ stay language-neutral and link to one authoritative name table plus dedicated pa
 |---|---|
 | [`/llms.txt`](/llms.txt) | Machine-readable index of every page and its one-sentence description |
 | [Concept guides](/docs/guide/providers/) | One page per topic with closed tables, diagrams, and a runnable example |
-| [Names table](/docs/guide/names/) | Every type, factory, method, option, and error mapped across five languages |
-| [Language pages](/docs/guide/rust/) | Native idioms and compiled examples for Rust, TypeScript, Python, Java, and Go |
+| [Names table](/docs/guide/names/) | Every type, factory, method, option, and error mapped across six languages |
+| [Language pages](/docs/guide/rust/) | Native idioms and compiled examples for Rust, TypeScript, Python, Java, Kotlin, and Go |
 | [Glossary](/docs/glossary/) | Every library term defined once at a stable heading anchor |
 | [Specification guide](/docs/developer/specification/) | Map of `spec/v0.1.md` and every JSON Schema in `spec/schemas/` |
 

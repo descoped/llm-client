@@ -9,7 +9,7 @@ order: 6
 
 This page covers the GitHub Actions workflows, dependency update policy, opt-in live vendor smoke tests, and release
 packaging coordinates. For conformance test mechanics, see [Conformance suite](tck.md). For making contract changes
-across all five languages, see [Changing behaviour](changing-behaviour.md).
+across all five implementations, see [Changing behaviour](changing-behaviour.md).
 
 ## Continuous integration
 
@@ -21,8 +21,8 @@ quickstart tests parse those README files directly). Changes limited to other Ma
 
 The `changes` job inspects the diff and enables only affected targets: a single-language code change (or an edit to
 `ts/README.md` or `python/README.md`) runs that language's matrix alone, while changes to `spec/schemas/**`, `tck/**`
-(except `*.md`), `.github/workflows/ci.yml`, or manual dispatch enable `tck` and all five languages. When enabled, the
-`tck` job validates Draft 2020-12 JSON schemas, TCK vectors, wire scenarios, and `tck/manifest.json` with
+(except `*.md`), `.github/workflows/ci.yml`, or manual dispatch enable `tck` and all five implementations. When
+enabled, the `tck` job validates Draft 2020-12 JSON schemas, TCK vectors, wire scenarios, and `tck/manifest.json` with
 `tck/verify_parity.py --require-jsonschema`, and runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
 and `cargo test --locked` on `tck/server`.
 
@@ -59,16 +59,16 @@ schedule and manual dispatch scan all six targets (`actions`, `go`, `java-kotlin
 `.github/renovate.json` schedules weekly updates before 06:00 Monday (`Europe/Oslo`) and enforces a three-day
 `minimumReleaseAge` soak window. Digest updates, pin updates, and `@krantho/**` site packages are exempt from the soak.
 
-Non-major library updates across all five languages arrive in one grouped pull request (`non-major dependencies`).
-GitHub Actions stay in a separate pull request (`GitHub Actions`) pinned by full commit SHA.
+Non-major library updates across all five implementations arrive in one grouped pull request
+(`non-major dependencies`). GitHub Actions stay in a separate pull request (`GitHub Actions`) pinned by full commit SHA.
 
 Renovate does not bump language floor versions (`java-jdk` is disabled, and `typescript` stays on `<7`). Lockfile
 maintenance runs on the first day of each month and merges automatically once all CI checks pass.
 
 ## Live vendor smoke tests
 
-Live vendor smoke tests call real vendor endpoints and never run in pull requests or normal CI. Run all five languages
-with `just smoke`, or run a single language with `just smoke-rust`, `just smoke-ts`, `just smoke-python`,
+Live vendor smoke tests call real vendor endpoints and never run in pull requests or normal CI. Run all five
+implementations with `just smoke`, or run a single target with `just smoke-rust`, `just smoke-ts`, `just smoke-python`,
 `just smoke-java`, or `just smoke-go`.
 
 Every `just smoke-*` recipe sets `LLM_CLIENT_LIVE_SMOKE=1` and `SMOKE_REQUIRE_ANY=1`. If no vendor environment variables
@@ -118,8 +118,9 @@ links.
 ## Releases and packaging
 
 Public releases are triggered manually by the owner from `main` using the release workflows described in
-[`RELEASING.md`](../../RELEASING.md). Every release shares one `v<version>` tag across all five languages, and every
-release workflow accepts `dry_run=true` to verify packaging, signing, and metadata without publishing or pushing tags.
+[`RELEASING.md`](../../RELEASING.md). Every release shares one `v<version>` tag across all five packages (supporting six
+languages), and every release workflow accepts `dry_run=true` to verify packaging, signing, and metadata without
+publishing or pushing tags.
 
 | Language | Package or module coordinate | Release workflow | Registry target |
 |---|---|---|---|

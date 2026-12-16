@@ -1,18 +1,20 @@
 ---
 title: Names across languages
-description: Every llm-client type, factory, method, option and error name across Rust, TypeScript, Python, Java and Go.
+description: >-
+  Every llm-client type, factory, method, option and error name across Rust, TypeScript, Python, Java, Kotlin and Go.
 order: 17
 section: Languages
 ---
 
 # Names across languages
 
-All five implementations expose the same contract under each language's naming conventions. In Java, core types live in
+All five implementations expose the same contract across six languages (Kotlin uses the Java API directly with JSpecify
+nullability annotations and exhaustive `when` over sealed interfaces). In Java and Kotlin, core types live in
 `io.descoped.llm.client`; subpackage names appear in each section where they differ.
 
 ## Packages and modules
 
-| Concept | Rust | TypeScript | Python | Java | Go |
+| Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
 | Package or module | `descoped-llm-client` | `@descoped/llm-client` | `descoped-llm-client` | `io.descoped.llm:llm-client` | `github.com/descoped/llm-client/go` |
 | Import name | `descoped_llm_client` | `@descoped/llm-client` | `descoped_llm_client` | `io.descoped.llm.client` | `llmclient` |
