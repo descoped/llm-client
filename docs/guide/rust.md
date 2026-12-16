@@ -82,8 +82,9 @@ See [Requests](requests.md), [Responses](responses.md), and [Tool use](tool-use.
 and multi-turn tool replay.
 
 Construct requests with `LlmRequest::new(model, messages, max_tokens)` and chain consuming `.with_*` methods
-(`with_tools`, `with_tool_choice`, `with_response_format`, `with_sampling`, `with_reasoning`). `Message` offers
-`system`, `user`, `assistant`, `tool_result`, `tool_error`, and fallible `tool_results`.
+(`with_tools`, `with_tool_choice`, `with_response_format`, `with_sampling`, `with_reasoning`,
+`with_prompt_caching`). `Message` offers `system`, `user`, `assistant`, `tool_result`, `tool_error`, and fallible
+`tool_results`.
 
 On `LlmResponse`, `text()` and `thinking()` concatenate matching blocks into owned `String` values, `parse_json()`
 parses `text()` strictly into `serde_json::Value`, `tool_uses()` borrows `Vec<ToolUseRef<'_>>`, and
