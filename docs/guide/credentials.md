@@ -21,10 +21,11 @@ constructor names listed in [Names across languages](names.md).
 - `oauth_bearer` holds an OAuth bearer token string (`token`).
 - `gcp_adc` holds GCP `project`, `location`, and an optional `access_token`.
 
-Constructors validate all inputs immediately and fail with `LlmProviderError.configuration` when an input is invalid.
-Header secrets (`api_key`, `oauth_bearer`, and `gcp_adc.access_token` when present) must be non-empty, contain only
-printable ASCII bytes (`0x20` to `0x7E`), and have no leading or trailing spaces. Empty strings, whitespace-only
-strings, control characters, and non-ASCII bytes are refused.
+Constructors validate all inputs immediately and fail with `LlmProviderError.configuration` when an input is malformed.
+Header secrets (`api_key`, `oauth_bearer`, and `gcp_adc.access_token` when present) must be non-empty single-line ASCII
+(`0x20` to `0x7E`) with no leading or trailing spaces. Empty strings, whitespace-only strings, newlines, control
+characters, and non-ASCII bytes are refused upfront so a malformed key never reaches an HTTP client that might echo a
+rejected header value in an error message.
 
 `gcp_adc` validates `project` and `location` against `^[a-z0-9][a-z0-9-]{0,62}$`. Each value must be 1 to 63 lowercase
 ASCII letters, digits, or hyphens and start with a letter or digit.
