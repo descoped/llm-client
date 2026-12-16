@@ -1,26 +1,32 @@
 name: CI
 
 on:
+  # Keep the push paths, pull_request paths, and the `changes` job `case` list in sync.
   push:
     branches: [main]
-    paths-ignore:
-      - 'LICENSE'
-      - '.claude/**'
-      - '.github/workflows/claude.yml'
-      - '.gitignore'
-      - 'docs/**'
-      - 'site/**'
-      - '.github/workflows/pages.yml'
+    paths:
+      - 'spec/schemas/**'
+      - 'tck/**'
+      - '!tck/README.md'
+      - 'rust/**'
+      - 'ts/**'
+      - 'python/**'
+      - 'java/**'
+      - 'go/**'
+      - '.github/workflows/ci.yml'
+  # Keep in sync with `push.paths` above and the `changes` job `case` list below.
   pull_request:
     branches: [main]
-    paths-ignore:
-      - 'LICENSE'
-      - '.claude/**'
-      - '.github/workflows/claude.yml'
-      - '.gitignore'
-      - 'docs/**'
-      - 'site/**'
-      - '.github/workflows/pages.yml'
+    paths:
+      - 'spec/schemas/**'
+      - 'tck/**'
+      - '!tck/README.md'
+      - 'rust/**'
+      - 'ts/**'
+      - 'python/**'
+      - 'java/**'
+      - 'go/**'
+      - '.github/workflows/ci.yml'
   workflow_dispatch:
 
 permissions:
@@ -31,8 +37,92 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Detect affected targets
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tck: ${{ steps.filter.outputs.tck }}
+      rust: ${{ steps.filter.outputs.rust }}
+      ts: ${{ steps.filter.outputs.ts }}
+      python: ${{ steps.filter.outputs.python }}
+      java: ${{ steps.filter.outputs.java }}
+      go: ${{ steps.filter.outputs.go }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Determine changed targets
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_SHA: ${{ github.sha }}
+        run: |
+          tck=false
+          rust=false
+          ts=false
+          python=false
+          java=false
+          go=false
+
+          run_all() {
+            tck=true; rust=true; ts=true; python=true; java=true; go=true
+          }
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            run_all
+          else
+            if [ "$EVENT_NAME" = "pull_request" ]; then
+              if git rev-parse --verify "${PR_BASE}^{commit}" >/dev/null 2>&1 \
+                 && git rev-parse --verify "${PR_HEAD}^{commit}" >/dev/null 2>&1; then
+                files=$(git diff --name-only "${PR_BASE}...${PR_HEAD}")
+              else
+                run_all
+                files=""
+              fi
+            elif [ -z "$PUSH_BEFORE" ] || [ "$PUSH_BEFORE" = "0000000000000000000000000000000000000000" ] \
+                 || ! git rev-parse --verify "${PUSH_BEFORE}^{commit}" >/dev/null 2>&1; then
+              run_all
+              files=""
+            else
+              files=$(git diff --name-only "$PUSH_BEFORE" "$PUSH_SHA")
+            fi
+
+            # Keep in sync with `on.push.paths` and `on.pull_request.paths` above.
+            while IFS= read -r file; do
+              [ -z "$file" ] && continue
+              case "$file" in
+                tck/README.md) ;;
+                spec/schemas/*|tck/*|.github/workflows/ci.yml) run_all ;;
+                rust/*) rust=true ;;
+                ts/*) ts=true ;;
+                python/*) python=true ;;
+                java/*) java=true ;;
+                go/*) go=true ;;
+              esac
+            done <<< "$files"
+          fi
+
+          {
+            echo "tck=$tck"
+            echo "rust=$rust"
+            echo "ts=$ts"
+            echo "python=$python"
+            echo "java=$java"
+            echo "go=$go"
+          } >> "$GITHUB_OUTPUT"
+          echo "Targets: tck=$tck rust=$rust ts=$ts python=$python java=$java go=$go"
+
   tck:
     name: Spec & Conformance TCK
+    needs: changes
+    if: needs.changes.outputs.tck == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -56,7 +146,12 @@ jobs:
 
   rust:
     name: Rust North Star (100% TCK)
-    needs: tck
+    needs: [changes, tck]
+    if: >-
+      !cancelled()
+      && needs.changes.result == 'success'
+      && needs.changes.outputs.rust == 'true'
+      && (needs.tck.result == 'success' || needs.tck.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -84,7 +179,12 @@ jobs:
 
   ts:
     name: TypeScript, Node ${{ matrix.node-version }} (100% TCK)
-    needs: tck
+    needs: [changes, tck]
+    if: >-
+      !cancelled()
+      && needs.changes.result == 'success'
+      && needs.changes.outputs.ts == 'true'
+      && (needs.tck.result == 'success' || needs.tck.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -130,7 +230,12 @@ jobs:
 
   python:
     name: Python ${{ matrix.python-version }} (100% TCK)
-    needs: tck
+    needs: [changes, tck]
+    if: >-
+      !cancelled()
+      && needs.changes.result == 'success'
+      && needs.changes.outputs.python == 'true'
+      && (needs.tck.result == 'success' || needs.tck.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -172,7 +277,12 @@ jobs:
 
   java:
     name: Java ${{ matrix.java-version }} (100% TCK)
-    needs: tck
+    needs: [changes, tck]
+    if: >-
+      !cancelled()
+      && needs.changes.result == 'success'
+      && needs.changes.outputs.java == 'true'
+      && (needs.tck.result == 'success' || needs.tck.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -211,7 +321,12 @@ jobs:
 
   go:
     name: Go ${{ matrix.label }} (100% TCK)
-    needs: tck
+    needs: [changes, tck]
+    if: >-
+      !cancelled()
+      && needs.changes.result == 'success'
+      && needs.changes.outputs.go == 'true'
+      && (needs.tck.result == 'success' || needs.tck.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -259,10 +374,15 @@ jobs:
   # request. Should a release version still be built on main, the job skips the deploy and takes no credentials.
   snapshot:
     name: Publish Java SNAPSHOTs
-    needs: [tck, rust, ts, python, go, java]
+    needs: [changes, tck, rust, ts, python, go, java]
     if: >-
-      github.ref == 'refs/heads/main'
+      !cancelled()
+      && github.ref == 'refs/heads/main'
       && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      && needs.changes.result == 'success'
+      && needs.changes.outputs.java == 'true'
+      && !contains(needs.*.result, 'failure')
+      && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Two runs never interleave their uploads of maven-metadata.xml.
