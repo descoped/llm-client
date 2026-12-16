@@ -3,6 +3,7 @@ package io.descoped.llm.client;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.json.JsonValue;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Routing aggregator metadata (e.g. OpenRouter settled cost and provider receipt)
@@ -11,7 +12,8 @@ import java.util.Set;
  * @param settledCostUsd optional exact decimal string for vendor-reported settled USD cost
  * @param providerReceipt optional routed model or upstream receipt identifier
  */
-public record UpstreamRoute(String settledCostUsd, String providerReceipt) {
+@SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+public record UpstreamRoute(@Nullable String settledCostUsd, @Nullable String providerReceipt) {
     private static final Set<String> KNOWN_FIELDS = Set.of("settled_cost_usd", "provider_receipt");
 
     /**
@@ -56,7 +58,7 @@ public record UpstreamRoute(String settledCostUsd, String providerReceipt) {
         return new UpstreamRoute(cost, receipt);
     }
 
-    private static String optString(JsonValue v, String field) {
+    private static @Nullable String optString(@Nullable JsonValue v, String field) {
         if (v == null || v.isNull()) {
             return null;
         }

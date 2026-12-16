@@ -3,6 +3,7 @@ package io.descoped.llm.client.observer;
 import io.descoped.llm.client.json.JsonValue;
 import java.util.Map;
 import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 
 /**
  * One finished HTTP attempt ({@code spec/v0.1.md} §6.5). Carries closed data only: never a body, a
@@ -17,14 +18,15 @@ import java.util.Objects;
  * @param retry the wait that follows, or {@code null} unless this was a {@code 429} that will be
  *     retried
  */
+@SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record AttemptEndEvent(
         long callId,
         Operation operation,
         int attempt,
-        Integer httpStatus,
+        @Nullable Integer httpStatus,
         long durationMs,
         Map<String, String> safeHeaders,
-        RetryWait retry) {
+        @Nullable RetryWait retry) {
 
     /** Compact constructor validating and defensively copying. */
     public AttemptEndEvent {

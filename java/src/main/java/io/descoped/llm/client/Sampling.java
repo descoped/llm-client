@@ -3,6 +3,7 @@ package io.descoped.llm.client;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.json.JsonValue;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Optional sampling controls ({@code spec/v0.1.md} §2.4). Absent fields are omitted on wire.
@@ -11,7 +12,9 @@ import java.util.Set;
  * @param topP optional nucleus sampling top_p
  * @param topK optional top_k (Gemini / Anthropic only; rejected pre-flight on OpenAI-family)
  */
-public record Sampling(Double temperature, Double topP, Integer topK) {
+@SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+public record Sampling(
+        @Nullable Double temperature, @Nullable Double topP, @Nullable Integer topK) {
     /** Empty default sampling controls. */
     public static final Sampling EMPTY = new Sampling(null, null, null);
 
@@ -63,7 +66,7 @@ public record Sampling(Double temperature, Double topP, Integer topK) {
         return new Sampling(temp, topP, topK);
     }
 
-    private static Double optDouble(JsonValue v, String field) {
+    private static @Nullable Double optDouble(@Nullable JsonValue v, String field) {
         if (v == null || v.isNull()) {
             return null;
         }
@@ -76,7 +79,7 @@ public record Sampling(Double temperature, Double topP, Integer topK) {
                                         .toException());
     }
 
-    private static Integer optUnsignedInt(JsonValue v, String field) {
+    private static @Nullable Integer optUnsignedInt(@Nullable JsonValue v, String field) {
         if (v == null || v.isNull()) {
             return null;
         }

@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Immutable provider-agnostic LLM completion request ({@code spec/v0.1.md} §2.4).
@@ -22,15 +23,16 @@ import java.util.Set;
  * @param promptCaching ask the provider to cache the prompt (default {@code false}; omitted from
  *     the JSON form when {@code false})
  */
+@SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record LlmRequest(
         String model,
         List<Message> messages,
         int maxTokens,
         List<ToolDefinition> tools,
-        ToolChoice toolChoice,
+        @Nullable ToolChoice toolChoice,
         ResponseFormat responseFormat,
         Sampling sampling,
-        ReasoningEffort reasoning,
+        @Nullable ReasoningEffort reasoning,
         boolean promptCaching) {
 
     private static final Set<String> KNOWN_FIELDS =
@@ -106,7 +108,7 @@ public record LlmRequest(
      * @param map plain parameter map
      * @return parsed request
      */
-    public static LlmRequest fromMap(Map<String, ?> map) {
+    public static LlmRequest fromMap(Map<String, ? extends @Nullable Object> map) {
         Objects.requireNonNull(map, "map");
         return fromJson(JsonValue.fromJava(map));
     }
@@ -246,10 +248,10 @@ public record LlmRequest(
         private final List<Message> messages;
         private final int maxTokens;
         private List<ToolDefinition> tools = List.of();
-        private ToolChoice toolChoice;
+        private @Nullable ToolChoice toolChoice;
         private ResponseFormat responseFormat = ResponseFormat.AUTO;
         private Sampling sampling = Sampling.EMPTY;
-        private ReasoningEffort reasoning;
+        private @Nullable ReasoningEffort reasoning;
         private boolean promptCaching;
 
         private Builder(String model, List<Message> messages, int maxTokens) {
@@ -264,7 +266,7 @@ public record LlmRequest(
          * @param tools tool definitions
          * @return this builder
          */
-        public Builder tools(List<ToolDefinition> tools) {
+        public Builder tools(@Nullable List<ToolDefinition> tools) {
             this.tools = tools == null ? List.of() : List.copyOf(tools);
             return this;
         }
@@ -275,7 +277,7 @@ public record LlmRequest(
          * @param toolChoice tool choice
          * @return this builder
          */
-        public Builder toolChoice(ToolChoice toolChoice) {
+        public Builder toolChoice(@Nullable ToolChoice toolChoice) {
             this.toolChoice = toolChoice;
             return this;
         }
@@ -286,7 +288,7 @@ public record LlmRequest(
          * @param responseFormat response format
          * @return this builder
          */
-        public Builder responseFormat(ResponseFormat responseFormat) {
+        public Builder responseFormat(@Nullable ResponseFormat responseFormat) {
             this.responseFormat = responseFormat == null ? ResponseFormat.AUTO : responseFormat;
             return this;
         }
@@ -297,7 +299,7 @@ public record LlmRequest(
          * @param sampling sampling controls
          * @return this builder
          */
-        public Builder sampling(Sampling sampling) {
+        public Builder sampling(@Nullable Sampling sampling) {
             this.sampling = sampling == null ? Sampling.EMPTY : sampling;
             return this;
         }
@@ -308,7 +310,7 @@ public record LlmRequest(
          * @param reasoning reasoning effort
          * @return this builder
          */
-        public Builder reasoning(ReasoningEffort reasoning) {
+        public Builder reasoning(@Nullable ReasoningEffort reasoning) {
             this.reasoning = reasoning;
             return this;
         }

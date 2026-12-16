@@ -11,6 +11,7 @@ import java.time.temporal.ChronoField;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Deterministic {@code 429}-only retry delay calculations ({@code spec/v0.1.md} §6.2).
@@ -64,8 +65,9 @@ public final class RetryPolicy {
      * @param maxRetryAfter maximum delay cap
      * @return optional parsed delay
      */
+    @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
     public static Optional<Duration> parseRetryAfter(
-            String headerValue, Instant now, Duration maxRetryAfter) {
+            @Nullable String headerValue, Instant now, Duration maxRetryAfter) {
         Objects.requireNonNull(now, "now");
         Objects.requireNonNull(maxRetryAfter, "maxRetryAfter");
         if (headerValue == null) {

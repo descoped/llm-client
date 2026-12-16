@@ -7,6 +7,7 @@ import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.json.JsonValue;
 import java.util.Objects;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Closed 12-variant streaming chunk sum type ({@code spec/v0.1.md} §4.1).
@@ -252,7 +253,9 @@ public sealed interface StreamingChunk
      * @param finishReason optional finish reason
      * @param usage optional token usage
      */
-    record MessageDelta(FinishReason finishReason, TokenUsage usage) implements StreamingChunk {}
+    @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+    record MessageDelta(@Nullable FinishReason finishReason, @Nullable TokenUsage usage)
+            implements StreamingChunk {}
 
     /**
      * Wire-reported model ID update (latest wins).

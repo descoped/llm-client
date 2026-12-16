@@ -13,6 +13,7 @@
 module io.descoped.llm.client {
     requires java.net.http;
     requires static io.descoped.safe;
+    requires static org.jspecify;
     requires tools.jackson.databind;
 
     exports io.descoped.llm.client;

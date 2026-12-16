@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Objects;
 import java.util.function.Function;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Closed, redacting outbound provider credential ({@code spec/v0.1.md} §2.2).
@@ -212,7 +213,8 @@ public sealed interface ProviderCredential extends AutoCloseable
      * @param accessToken optional bearer access token
      * @return validated GCP ADC credential
      */
-    static GcpAdc gcpAdc(String project, String location, String accessToken) {
+    @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+    static GcpAdc gcpAdc(String project, String location, @Nullable String accessToken) {
         return gcpAdc(project, location, accessToken, SecretStorage.defaultStorage());
     }
 
@@ -226,8 +228,9 @@ public sealed interface ProviderCredential extends AutoCloseable
      * @param storage secret storage backend
      * @return validated GCP ADC credential
      */
+    @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
     static GcpAdc gcpAdc(
-            String project, String location, String accessToken, SecretStorage storage) {
+            String project, String location, @Nullable String accessToken, SecretStorage storage) {
         requireStorage(storage);
         if (!isValidGcpLabel(project)) {
             throw new LlmProviderError.Configuration(
@@ -258,7 +261,8 @@ public sealed interface ProviderCredential extends AutoCloseable
      * @param s candidate label
      * @return {@code true} if valid
      */
-    static boolean isValidGcpLabel(String s) {
+    @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+    static boolean isValidGcpLabel(@Nullable String s) {
         if (s == null || s.isEmpty() || s.length() > 63) {
             return false;
         }
@@ -429,14 +433,14 @@ public sealed interface ProviderCredential extends AutoCloseable
     final class GcpAdc implements ProviderCredential {
         private final String project;
         private final String location;
-        private final SecretBox accessTokenSecret;
+        private final @Nullable SecretBox accessTokenSecret;
         private final SecretStorage storage;
         private volatile boolean closed;
 
         GcpAdc(
                 String project,
                 String location,
-                SecretBox accessTokenSecret,
+                @Nullable SecretBox accessTokenSecret,
                 SecretStorage storage) {
             this.project = Objects.requireNonNull(project, "project");
             this.location = Objects.requireNonNull(location, "location");
@@ -444,7 +448,7 @@ public sealed interface ProviderCredential extends AutoCloseable
             this.storage = Objects.requireNonNull(storage, "storage");
         }
 
-        static GcpAdc fromChars(String project, String location, char[] accessToken) {
+        static GcpAdc fromChars(String project, String location, char @Nullable [] accessToken) {
             try {
                 SecretStorage storage = SecretStorage.defaultStorage();
                 requireStorage(storage);

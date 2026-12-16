@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Closed, immutable JSON value AST avoiding any third-party JSON library leakage in the public API.
@@ -164,7 +165,8 @@ public sealed interface JsonValue
      * @return converted JSON value
      * @throws IllegalArgumentException if an unsupported object type (including credentials) is passed
      */
-    static JsonValue fromJava(Object value) {
+    @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+    static JsonValue fromJava(@Nullable Object value) {
         if (value == null) {
             return NULL;
         }
@@ -224,11 +226,14 @@ public sealed interface JsonValue
      * wire parity.
      */
     final class JsonNumber implements JsonValue {
-        private final Long longVal;
-        private final Double doubleVal;
-        private final BigDecimal bigDecimalVal;
+        private final @Nullable Long longVal;
+        private final @Nullable Double doubleVal;
+        private final @Nullable BigDecimal bigDecimalVal;
 
-        private JsonNumber(Long longVal, Double doubleVal, BigDecimal bigDecimalVal) {
+        private JsonNumber(
+                @Nullable Long longVal,
+                @Nullable Double doubleVal,
+                @Nullable BigDecimal bigDecimalVal) {
             this.longVal = longVal;
             this.doubleVal = doubleVal;
             this.bigDecimalVal = bigDecimalVal;
@@ -484,7 +489,8 @@ public sealed interface JsonValue
          * @param key field name
          * @return field value or {@code null}
          */
-        public JsonValue get(String key) {
+        @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+        public @Nullable JsonValue get(String key) {
             return fields.get(key);
         }
 
@@ -596,7 +602,8 @@ public sealed interface JsonValue
              * @param value field value (null maps to {@link JsonValue#NULL})
              * @return this builder
              */
-            public Builder put(String key, JsonValue value) {
+            @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+            public Builder put(String key, @Nullable JsonValue value) {
                 map.put(Objects.requireNonNull(key, "key"), value == null ? NULL : value);
                 return this;
             }
@@ -608,7 +615,8 @@ public sealed interface JsonValue
              * @param value string value (null maps to {@link JsonValue#NULL})
              * @return this builder
              */
-            public Builder put(String key, String value) {
+            @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+            public Builder put(String key, @Nullable String value) {
                 return put(key, value == null ? NULL : new JsonString(value));
             }
 

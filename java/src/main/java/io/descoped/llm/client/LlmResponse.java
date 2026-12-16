@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Immutable provider-agnostic LLM completion response ({@code spec/v0.1.md} §2.4).
@@ -17,12 +18,13 @@ import java.util.Set;
  * @param modelId wire-reported model ID (or requested model if absent)
  * @param upstreamRoute optional routing aggregator metadata (e.g. OpenRouter)
  */
+@SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record LlmResponse(
         List<ContentBlock> content,
         FinishReason finishReason,
         TokenUsage usage,
         String modelId,
-        UpstreamRoute upstreamRoute) {
+        @Nullable UpstreamRoute upstreamRoute) {
 
     private static final Set<String> KNOWN_FIELDS =
             Set.of("content", "finish_reason", "usage", "model_id", "upstream_route");

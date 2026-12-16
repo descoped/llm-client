@@ -5,6 +5,7 @@ import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.error.UpstreamTimeoutPhase;
 import io.descoped.llm.client.json.JsonValue;
 import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 
 /**
  * One finished call ({@code spec/v0.1.md} §6.5), reported exactly once and after all of its
@@ -26,19 +27,20 @@ import java.util.Objects;
  *     {@link CallOutcome#ERROR}, else {@code null}
  * @param timeoutPhase the phase of an {@code upstream_timeout} error, else {@code null}
  */
+@SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record CallEndEvent(
         long callId,
         Operation operation,
         String provider,
         ProviderKind providerKind,
-        String model,
+        @Nullable String model,
         CallOutcome outcome,
         long durationMs,
         int attempts,
-        Long ttftMs,
-        TokenUsage usage,
-        String errorKind,
-        UpstreamTimeoutPhase timeoutPhase) {
+        @Nullable Long ttftMs,
+        @Nullable TokenUsage usage,
+        @Nullable String errorKind,
+        @Nullable UpstreamTimeoutPhase timeoutPhase) {
 
     /** Compact constructor validating required components. */
     public CallEndEvent {
