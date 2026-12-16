@@ -366,7 +366,7 @@ public sealed interface ProviderCredential extends AutoCloseable
             }
         }
 
-        <R> R withSecretBytes(Function<byte[], R> fn) {
+        <R extends @Nullable Object> R withSecretBytes(Function<byte[], R> fn) {
             if (closed) {
                 throw new IllegalStateException("ProviderCredential has been closed and wiped");
             }
@@ -416,7 +416,7 @@ public sealed interface ProviderCredential extends AutoCloseable
             }
         }
 
-        <R> R withSecretBytes(Function<byte[], R> fn) {
+        <R extends @Nullable Object> R withSecretBytes(Function<byte[], R> fn) {
             if (closed) {
                 throw new IllegalStateException("ProviderCredential has been closed and wiped");
             }
@@ -532,7 +532,7 @@ public sealed interface ProviderCredential extends AutoCloseable
             }
         }
 
-        <R> R withAccessTokenBytes(Function<byte[], R> fn) {
+        <R extends @Nullable Object> R withAccessTokenBytes(Function<byte[], R> fn) {
             if (closed) {
                 throw new IllegalStateException("ProviderCredential has been closed and wiped");
             }
