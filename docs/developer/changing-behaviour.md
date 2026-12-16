@@ -1,6 +1,7 @@
 ---
 title: Changing behaviour
-description: The strict order for any behaviour change across the specification, conformance suite and all five languages.
+description: >-
+  The strict order for any behaviour change across the specification, conformance suite and all five implementations.
 order: 5
 ---
 
@@ -28,7 +29,7 @@ flowchart LR
 3. Implement the change in `rust/` first until `just tck-rust` passes at full manifest parity.
 4. Port the change to `ts/`, `python/`, `java/`, and `go/` until every language passes its TCK target. See
    [Wire adapters](wire-adapters.md) when modifying vendor request or response mappings.
-5. Run `just check` from the repository root to verify schemas, `tck/server`, and all five languages together.
+5. Run `just check` from the repository root to verify schemas, `tck/server`, and all five implementations together.
 6. Update `docs/`, affected READMEs, and [`CHANGELOG.md`](../../CHANGELOG.md) before opening a pull request.
 
 ## Why Rust is the North Star
@@ -40,7 +41,7 @@ branches early.
 
 Conformance fixtures are never weakened or skipped to make one language pass. When an implementation disagrees with a
 vector or wire scenario, fix the implementation. A fixture changes only after the specification changes first, and all
-five languages move to the new rule in the same pull request.
+five implementations move to the new rule in the same pull request.
 
 ## Verification gate before opening a pull request
 

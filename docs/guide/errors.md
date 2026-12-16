@@ -14,7 +14,7 @@ parsing message text.
 
 ## Provider error variants
 
-All five languages expose the same twelve `LlmProviderError` kinds and fields. `upstream_timeout` carries a closed
+All six languages expose the same twelve `LlmProviderError` kinds and fields. `upstream_timeout` carries a closed
 `UpstreamTimeoutPhase` value (`request_deadline`, `awaiting_response`, or `stream_idle`).
 
 | Kind | Fields | Category | Retryable | When it occurs |
@@ -65,9 +65,10 @@ parsing message strings.
 ## Exhaustive matching across languages
 
 [Rust](rust.md) uses `enum` `match`, [TypeScript](typescript.md) pairs discriminated unions with `assertNever`,
-[Python](python.md) pairs `TypeAlias` unions with `typing.assert_never`, [Java](java.md) uses `sealed interface`
-switches over `record` variants, and [Go](go.md) exposes closed `LlmProviderErrorKind` constants with
-`AllLlmProviderErrorKinds()`. See [Names across languages](names.md) for every error data and exception class name.
+[Python](python.md) pairs `TypeAlias` unions with `typing.assert_never`, [Java and Kotlin](java.md) use
+`sealed interface` switches and exhaustive `when` over `record` variants, and [Go](go.md) exposes closed
+`LlmProviderErrorKind` constants with `AllLlmProviderErrorKinds()`. See [Names across languages](names.md) for every
+error data and exception class name.
 
 ## Example
 

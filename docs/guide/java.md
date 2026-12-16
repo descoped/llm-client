@@ -1,5 +1,5 @@
 ---
-title: Java
+title: Java and Kotlin
 description: >-
   Java 25 JPMS and Kotlin JVM 25 idioms with runnable examples for providers, requests, streaming, errors, cancellation
   and observers.
@@ -7,7 +7,7 @@ order: 21
 section: Languages
 ---
 
-# Java
+# Java and Kotlin
 
 The Java implementation targets Java 25 as the named JPMS module `io.descoped.llm.client`. Core types live in
 `io.descoped.llm.client`, with subpackages for JSON, errors, streaming, routing, schema, cassettes, egress, and observer
@@ -15,8 +15,9 @@ hooks.
 
 ## Installation and module setup
 
-`io.descoped.llm:llm-client` is published to [Maven Central](https://central.sonatype.com/artifact/io.descoped.llm/llm-client)
-and requires Java 25 or newer. Replace `<version>` with the latest release shown on Maven Central.
+`io.descoped.llm:llm-client` is published to
+[Maven Central](https://central.sonatype.com/artifact/io.descoped.llm/llm-client) and requires Java 25 or newer. Replace
+`<version>` with the latest release shown on Maven Central.
 
 ```xml
 <dependency>

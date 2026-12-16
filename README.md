@@ -1,13 +1,15 @@
 # llm-client
 
-A direct LLM client for Rust, TypeScript, Python, Java and Go. You hand it validated parameters and a credential, it
-sends the vendor's own wire request, and it returns a typed response or a stream of typed chunks. Anthropic, OpenAI,
-Gemini, OpenRouter and any OpenAI-compatible endpoint (Azure OpenAI deployments, local servers such as Ollama) are supported.
+A direct LLM client for six languages: Rust, TypeScript, Python, Java, Kotlin and Go. You hand it validated parameters
+and a credential, it sends the vendor's own wire request, and it returns a typed response or a stream of typed chunks.
+Anthropic, OpenAI, Gemini, OpenRouter and any OpenAI-compatible endpoint (Azure OpenAI deployments, local servers such
+as Ollama) are supported.
 
 llm-client stops at that boundary. It has no chains, prompt templates, agent loops, memory stores, retrieval pipelines,
-configuration-file loaders or proxy servers, and it adds no framework dependency. All five implementations follow one
-normative specification ([`spec/v0.1.md`](spec/v0.1.md)) and pass one shared executable test suite
-([`tck/`](tck/README.md)), so a program behaves the same in every language.
+configuration-file loaders or proxy servers, and it adds no framework dependency. Five independent implementations
+(Kotlin uses the Java 25 artifact directly with optional JSpecify nullability annotations) follow one normative
+specification ([`spec/v0.1.md`](spec/v0.1.md)) and pass one shared executable test suite ([`tck/`](tck/README.md)), so a
+program behaves the same in every language.
 
 ![How a call travels from your code to the vendor and back](docs/images/topology.svg)
 
@@ -71,7 +73,7 @@ async fn first_call() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 Then read the quickstart of your language: [Rust](rust/README.md), [TypeScript](ts/README.md),
-[Python](python/README.md), [Java](java/README.md), [Go](go/README.md).
+[Python](python/README.md), [Java / Kotlin](java/README.md), [Go](go/README.md).
 
 ## Build and test
 
@@ -89,7 +91,7 @@ Every language builds on its own. Each language's tests also build `tck/server` 
 [`just`](https://just.systems) runs everything:
 
 ```sh
-just check       # JSON schemas, the test suite's vectors and scenarios, and all five languages at 100% parity
+just check       # JSON schemas, the test suite's vectors and scenarios, and all five implementations at 100% parity
 just tck-rust    # fmt, clippy, tests and the parity gate for rust/
 just tck-ts      # typecheck, build, tests and the parity gate for ts/
 just tck-python  # ruff, ty, tests and the parity gate for python/
@@ -139,7 +141,7 @@ that write code against the library. The index lists every page.
 | [`docs/glossary.md`](docs/glossary.md) | Each term, defined once |
 | [`spec/v0.1.md`](spec/v0.1.md) | The normative specification, with JSON schemas in [`spec/schemas/`](spec/schemas) |
 | [`tck/README.md`](tck/README.md) | The shared test suite: vectors, wire scenarios and the loopback server |
-| Language READMEs | [Rust](rust/README.md), [TypeScript](ts/README.md), [Python](python/README.md), [Java](java/README.md), [Go](go/README.md) |
+| Language READMEs | [Rust](rust/README.md), [TypeScript](ts/README.md), [Python](python/README.md), [Java / Kotlin](java/README.md), [Go](go/README.md) |
 | [`CHANGELOG.md`](CHANGELOG.md) | What changed in each release |
 
 ## Contributing

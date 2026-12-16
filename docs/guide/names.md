@@ -1,18 +1,20 @@
 ---
 title: Names across languages
-description: Every llm-client type, factory, method, option and error name across Rust, TypeScript, Python, Java and Go.
+description: >-
+  Every llm-client type, factory, method, option and error name across Rust, TypeScript, Python, Java, Kotlin and Go.
 order: 17
 section: Languages
 ---
 
 # Names across languages
 
-All five implementations expose the same contract under each language's naming conventions. In Java, core types live in
+All five implementations expose the same contract across six languages (Kotlin uses the Java API directly with JSpecify
+nullability annotations and exhaustive `when` over sealed interfaces). In Java and Kotlin, core types live in
 `io.descoped.llm.client`; subpackage names appear in each section where they differ.
 
 ## Packages and modules
 
-| Concept | Rust | TypeScript | Python | Java | Go |
+| Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
 | Package or module | `descoped-llm-client` | `@descoped/llm-client` | `descoped-llm-client` | `io.descoped.llm:llm-client` | `github.com/descoped/llm-client/go` |
 | Import name | `descoped_llm_client` | `@descoped/llm-client` | `descoped_llm_client` | `io.descoped.llm.client` | `llmclient` |
@@ -23,7 +25,7 @@ Rust pairs each direct factory with a `*_with` variant for custom base URLs or `
 optional options object, and Python uses keyword arguments. Java overloads static methods on `LlmProviders` (including
 `char[]` overloads), and Go takes variadic `DirectOption` functions.
 
-| Concept | Rust | TypeScript | Python | Java | Go |
+| Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
 | Create from profile | `create_provider` | `createProvider` | `create_provider` | `LlmProviders.create` | `CreateProvider` |
 | OpenAI (Responses) | `openai`, `openai_with` | `openai` | `openai` | `LlmProviders.openai` | `OpenAI` |
@@ -40,7 +42,7 @@ optional options object, and Python uses keyword arguments. Java overloads stati
 In Python, `ProviderCredential` is a type alias for the three credential classes. Java adds `SecretStorage` (`HEAP`
 default, `SAFE_BUFFERS` opt-in) for selecting how secret bytes rest in memory.
 
-| Concept | Rust | TypeScript | Python | Java | Go |
+| Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
 | Wire protocol enum | `ProviderKind` | `ProviderKind` | `ProviderKind` | `ProviderKind` | `ProviderKind` |
 | Profile params | `ProviderProfileParams` | `ProviderProfileParams` | `ProviderProfileParams` | `ProviderProfileParams` | `ProviderProfileParams` |
@@ -60,7 +62,7 @@ default, `SAFE_BUFFERS` opt-in) for selecting how secret bytes rest in memory.
 Rust releases HTTP pools and zeroizes secrets automatically on `Drop`. TypeScript, Python, Java, and Go expose explicit
 closing methods and scoped resource syntax.
 
-| Concept | Rust | TypeScript | Python | Java | Go |
+| Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
 | Provider interface | `LlmProvider` | `LlmProvider` | `LlmProvider` | `LlmProvider` | `LlmProvider` |
 | Profile identifier | `name()` | `name()` | `name()` | `name()` | `Name()` |
@@ -78,7 +80,7 @@ closing methods and scoped resource syntax.
 
 ## Requests and messages
 
-| Concept | Rust | TypeScript | Python | Java | Go |
+| Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
 | Completion request | `LlmRequest` | `LlmRequest` | `LlmRequest` | `LlmRequest` | `LlmRequest` |
 | Request constructor | `LlmRequest::new` + `with_*` | `createRequest` | `LlmRequest(...)` | `LlmRequest.builder` | `LlmRequest{...}` |
@@ -103,7 +105,7 @@ TypeScript exposes response projections as free functions over plain `LlmRespons
 `thinking`, and `tool_uses` as properties. Go decodes response JSON into a caller-supplied destination pointer via
 `DecodeJSON`.
 
-| Concept | Rust | TypeScript | Python | Java | Go |
+| Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
 | Completion response | `LlmResponse` | `LlmResponse` | `LlmResponse` | `LlmResponse` | `LlmResponse` |
 | Concatenated text | `resp.text()` | `responseText(resp)` | `resp.text` | `resp.text()` | `resp.Text()` |
@@ -121,7 +123,7 @@ TypeScript exposes response projections as free functions over plain `LlmRespons
 Java streaming types live in `io.descoped.llm.client.streaming`. Java renames `StreamAggregator.finalize` to
 `finalizeResponse` and places `collect` directly on `ChunkStream`. Go capitalizes `SSE` in `SSEParser` and `SSEEvent`.
 
-| Concept | Rust | TypeScript | Python | Java | Go |
+| Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
 | Chunk stream | `ChunkStream` | `ChunkStream` | `ChunkStream` | `ChunkStream` | `*ChunkStream` |
 | Streaming chunk union | `StreamingChunk` | `StreamingChunk` | `StreamingChunk` | `StreamingChunk` | `StreamingChunk` |
@@ -139,7 +141,7 @@ Java streaming types live in `io.descoped.llm.client.streaming`. Java renames `S
 
 Java routing types and static functions live in `io.descoped.llm.client.routing`.
 
-| Concept | Rust | TypeScript | Python | Java | Go |
+| Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
 | Catalog model spec | `ModelSpec` | `ModelSpec` | `ModelSpec` | `ModelSpec` | `ModelSpec` |
 | Live listed model info | `ModelInfo` | `ModelInfo` | `ModelInfo` | `ModelInfo` | `ModelInfo` |
@@ -153,7 +155,7 @@ Java routing types and static functions live in `io.descoped.llm.client.routing`
 
 Java schema helpers live in `io.descoped.llm.client.schema`.
 
-| Concept | Rust | TypeScript | Python | Java | Go |
+| Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
 | Validate strict dialect | `validate_dialect` | `validateDialect` | `validate_dialect` | `SchemaValidator.validateDialect` | `ValidateDialect` |
 | Dialect violation value | `DialectViolation` | `DialectViolation` | `DialectViolation` | `DialectViolation` | `DialectViolation` |
@@ -171,7 +173,7 @@ In TypeScript, `ClientOptions` keys use camelCase with `Ms` suffixes. Observer e
 `CallEndEvent`, `RetryWait`) use snake_case fields matching the JSON format, and `RetrySource` is inlined on
 `RetryWait.source`.
 
-| Concept | Rust | TypeScript | Python | Java | Go |
+| Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
 | Client options type | `ClientOptions` | `ClientOptions` | `ClientOptions` | `ClientOptions` | `ClientOptions` |
 | Default options | `ClientOptions::default()` | `{}` (`resolveClientOptions`) | `ClientOptions()` | `ClientOptions.DEFAULTS` | `DefaultClientOptions()` |
@@ -197,7 +199,7 @@ In TypeScript, `ClientOptions` keys use camelCase with `Ms` suffixes. Observer e
 
 Java cassette types live in `io.descoped.llm.client.cassette`.
 
-| Concept | Rust | TypeScript | Python | Java | Go |
+| Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
 | Cassette document | `LlmCassette` | `LlmCassette` | `LlmCassette` | `LlmCassette` | `LlmCassette` |
 | Recorded entry | `CassetteEntry` | `CassetteEntry` | `CassetteEntry` | `CassetteEntry` | `CassetteEntry` |
@@ -232,6 +234,6 @@ Each language page covers installation, idioms, and runnable examples for its ec
 - [Rust](rust.md)
 - [TypeScript](typescript.md)
 - [Python](python.md)
-- [Java](java.md)
+- [Java and Kotlin](java.md)
 - [Go](go.md)
 - [Glossary](../glossary.md)

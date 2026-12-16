@@ -144,4 +144,4 @@ text=Pong
 - [Errors](errors.md) maps `upstream_timeout`, `rate_limited`, `status`, and `parse` variants.
 - [Cancellation](cancellation.md) explains cancel-biased races during HTTP calls, sleeps, and streams.
 - [Observer](observer.md) documents `AttemptEndEvent`, `CallEndEvent`, and `RetryWait`.
-- [Names across languages](names.md) lists every `ClientOptions` field name across all five languages.
+- [Names across languages](names.md) lists every `ClientOptions` field name across all six languages.

@@ -53,7 +53,7 @@ Pointer, or `""` for the root) and `reason`. Function tool schemas follow separa
 malformed JSON fail closed with `LlmProviderError` kind `parse`.
 
 In Go, `DecodeJSON(&dst)` decodes directly into a caller-supplied pointer; see [Names across languages](names.md) for
-all five language spellings.
+every language spelling.
 
 ## Example
 
