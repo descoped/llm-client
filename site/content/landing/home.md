@@ -172,9 +172,9 @@ advertise them.
 
 ### Credentials and secrets
 
-Secrets never appear in logs, errors, formatted strings, or JSON — every credential redacts to `<redacted:kind>` and
-incompatible auth kinds fail closed as `configuration`. Malformed keys (newlines, control characters, or
-leading/trailing spaces) are rejected upfront before they can reach an HTTP stack. Each provider owns its own copy of
+Secrets never appear in logs, errors, formatted strings, or JSON. Every credential redacts to `<redacted:kind>`, and
+incompatible auth kinds fail closed as `configuration`. Malformed keys (newlines, control characters, non-ASCII bytes,
+or leading/trailing spaces) are rejected upfront before they can reach an HTTP stack. Each provider owns its own copy of
 the secret bytes, wipes them on close or drop, and refuses subsequent calls.
 
 [Read secrets handling](/docs/guide/secrets/)
