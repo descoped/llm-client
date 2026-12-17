@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -42,6 +43,9 @@ def _is_loopback_authority(authority: str) -> bool:
     return host.lower() == "localhost" or host in ("127.0.0.1", "[::1]")
 
 
+_URL_DELIMITERS = frozenset("@?#:/\\%")
+
+
 def validate_and_normalize_base_url(raw: str) -> tuple[str, bool]:
     if not raw or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in raw):
         # Messages never echo `raw`: it may carry `user:password@` userinfo.
@@ -63,6 +67,14 @@ def validate_and_normalize_base_url(raw: str) -> tuple[str, bool]:
     hostname = parsed.hostname
     if not hostname:
         raise ProfileError.invalid_base_url("base_url must have a host")
+    # IDNA maps a compatibility form such as the full-width at sign (U+FF20) to the ASCII
+    # delimiter (spec §2.3); urlsplit's own check covers only / ? # @ :.
+    if not hostname.isascii() and any(
+        ch in _URL_DELIMITERS for ch in unicodedata.normalize("NFKC", hostname)
+    ):
+        raise ProfileError.invalid_base_url(
+            "base_url host contains a compatibility form of a URL delimiter"
+        )
 
     loopback = _is_loopback_authority(parsed.netloc)
     scheme = parsed.scheme.lower()

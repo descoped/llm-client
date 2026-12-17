@@ -396,6 +396,15 @@ func isLoopbackAuthority(authority string) bool {
 	return strings.EqualFold(host, "localhost") || host == "127.0.0.1" || host == "[::1]"
 }
 
+// compatibilityDelimiters holds every code point whose compatibility mapping (NFKC, which IDNA applies to
+// a host before it is sent) contains a URL delimiter @ ? # : / \ or %, such as the full-width ＠ (U+FF20). The other
+// languages' URL parsers refuse such a host because the mapped delimiter is not allowed in a host name; net/url keeps
+// it as part of the host, so it is refused here before net/http's IDNA mapping could fail on it at send time. The set
+// is complete under Unicode 15.1 and 16.0 (spec §2.3).
+const compatibilityDelimiters = "\u2047\u2048\u2049\u2100\u2101\u2105\u2106\u2a74" +
+	"\ufe13\ufe16\ufe55\ufe56\ufe5f\ufe68\ufe6a\ufe6b" +
+	"\uff03\uff05\uff0f\uff1a\uff1f\uff20\uff3c"
+
 func validateAndNormalizeBaseURL(raw string) (string, bool, error) {
 	if strings.TrimSpace(raw) == "" {
 		return "", false, &ProfileError{
@@ -434,6 +443,12 @@ func validateAndNormalizeBaseURL(raw string) (string, bool, error) {
 		return "", false, &ProfileError{
 			Kind:   ProfileErrInvalidBaseURL,
 			Detail: "base_url must have a host",
+		}
+	}
+	if strings.ContainsAny(host, compatibilityDelimiters) {
+		return "", false, &ProfileError{
+			Kind:   ProfileErrInvalidBaseURL,
+			Detail: "base_url host contains a compatibility form of a URL delimiter",
 		}
 	}
 	if portStr := parsed.Port(); portStr != "" {

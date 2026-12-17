@@ -438,12 +438,17 @@ public final class ProviderProfile {
         String port = colon >= 0 ? authority.substring(colon) : "";
         int at = raw.indexOf("://") + 3;
         try {
+            // STD3 rules refuse a host that maps to an ASCII delimiter: IDNA's NFKC mapping turns a
+            // full-width @ ? # or : into the real one, which would add userinfo, a query, a
+            // fragment or a port the checks above never saw.
+            String asciiHost = IDN.toASCII(host, IDN.USE_STD3_ASCII_RULES);
             String ascii =
-                    raw.substring(0, at)
-                            + IDN.toASCII(host)
-                            + port
-                            + raw.substring(at + authority.length());
-            if (new URI(ascii).getHost() != null) {
+                    raw.substring(0, at) + asciiHost + port + raw.substring(at + authority.length());
+            URI reparsed = new URI(ascii);
+            if (asciiHost.equalsIgnoreCase(reparsed.getHost())
+                    && reparsed.getRawUserInfo() == null
+                    && reparsed.getRawQuery() == null
+                    && reparsed.getRawFragment() == null) {
                 return ascii;
             }
         } catch (IllegalArgumentException | URISyntaxException ex) {

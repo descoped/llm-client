@@ -267,6 +267,97 @@
       }
     },
     {
+      "id": "vectors/profile/err-fullwidth-at-userinfo",
+      "description": "A full-width @ (U+FF20) in the host, which IDNA maps to @, must not become userinfo: refused as invalid_base_url",
+      "input": {
+        "id": "fullwidth-host",
+        "kind": "openai_compatible",
+        "base_url": "https://user\uff20evil.com"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-fullwidth-question-query",
+      "description": "A full-width ? (U+FF1F) in the host, which IDNA maps to ?, must not become a query: refused as invalid_base_url",
+      "input": {
+        "id": "fullwidth-host",
+        "kind": "openai_compatible",
+        "base_url": "https://good.com\uff1fq=1"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-fullwidth-number-sign-fragment",
+      "description": "A full-width # (U+FF03) in the host, which IDNA maps to #, must not become a fragment: refused as invalid_base_url",
+      "input": {
+        "id": "fullwidth-host",
+        "kind": "openai_compatible",
+        "base_url": "https://good.com\uff03frag"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-fullwidth-colon-port",
+      "description": "A full-width : (U+FF1A) in the host, which IDNA maps to :, must not become an out-of-range port: refused as invalid_base_url",
+      "input": {
+        "id": "fullwidth-host",
+        "kind": "openai_compatible",
+        "base_url": "https://evil.com\uff1a99999"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-fullwidth-solidus-path",
+      "description": "A full-width / (U+FF0F) in the host, which IDNA maps to /, must not become a path: refused as invalid_base_url",
+      "input": {
+        "id": "fullwidth-host",
+        "kind": "openai_compatible",
+        "base_url": "https://good.com\uff0fevil"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-fullwidth-reverse-solidus",
+      "description": "A full-width \\ (U+FF3C) in the host, which IDNA maps to \\, must not become a path separator: refused as invalid_base_url",
+      "input": {
+        "id": "fullwidth-host",
+        "kind": "openai_compatible",
+        "base_url": "https://good.com\uff3cevil"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-fullwidth-percent-sign",
+      "description": "A full-width % (U+FF05) in the host, which IDNA maps to %, must not become a percent-encoding: refused as invalid_base_url",
+      "input": {
+        "id": "fullwidth-host",
+        "kind": "openai_compatible",
+        "base_url": "https://good\uff05.com"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
       "id": "vectors/profile/err-loopback-other-127-address",
       "description": "http:// to 127.0.0.2 is not the exact loopback host and is refused",
       "input": {
