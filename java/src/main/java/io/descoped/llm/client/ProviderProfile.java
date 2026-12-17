@@ -392,6 +392,10 @@ public final class ProviderProfile {
             throw new ProfileError.InvalidBaseUrl("base_url must not contain whitespace")
                     .toException();
         }
+        if (raw.chars().anyMatch(c -> c < 0x20 || c == 0x7F)) {
+            throw new ProfileError.InvalidBaseUrl("base_url must not contain control characters")
+                    .toException();
+        }
         URI uri;
         try {
             uri = new URI(raw);

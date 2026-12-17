@@ -90,6 +90,12 @@ function isLoopbackAuthority(authority: string): boolean {
   return host.toLowerCase() === "localhost" || host === "127.0.0.1" || host === "[::1]";
 }
 
+// Blank and surrounding whitespace are the Unicode White_Space property (spec §2.5), not
+// `String.prototype.trim`'s set (which strips U+FEFF and keeps U+0085).
+const WHITE_SPACE = /\p{White_Space}/u;
+const WHITE_SPACE_ONLY = /^\p{White_Space}*$/u;
+const WHITE_SPACE_EDGES = /^\p{White_Space}+|\p{White_Space}+$/gu;
+
 function validateAndNormalizeBaseUrl(raw: string): { normalized: string; loopback: boolean } {
   if (raw.length === 0) {
     throw new ProfileValidationError({
@@ -98,7 +104,7 @@ function validateAndNormalizeBaseUrl(raw: string): { normalized: string; loopbac
     });
   }
   // Whitespace is the Unicode White_Space property (spec §2.5).
-  if (/\p{White_Space}/u.test(raw)) {
+  if (WHITE_SPACE.test(raw)) {
     throw new ProfileValidationError({
       kind: "invalid_base_url",
       detail: "base_url must not contain whitespace",
@@ -287,16 +293,13 @@ export class ProviderProfile {
     let apiVersion: string | undefined;
     let deployment: string | undefined;
     if (rawApiVersion !== undefined && rawDeployment !== undefined) {
-      // Blank and surrounding whitespace are the Unicode White_Space property (spec §2.5), not
-      // `String.prototype.trim`'s set.
-      const whiteSpaceOnly = /^\p{White_Space}*$/u;
-      if (whiteSpaceOnly.test(rawApiVersion) || whiteSpaceOnly.test(rawDeployment)) {
+      if (WHITE_SPACE_ONLY.test(rawApiVersion) || WHITE_SPACE_ONLY.test(rawDeployment)) {
         throw new ProfileValidationError({
           kind: "invalid_azure_config",
           detail: "api_version and deployment must be non-empty",
         });
       }
-      const deploymentCore = rawDeployment.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
+      const deploymentCore = rawDeployment.replace(WHITE_SPACE_EDGES, "");
       if (deploymentCore === "." || deploymentCore === "..") {
         throw new ProfileValidationError({
           kind: "invalid_azure_config",

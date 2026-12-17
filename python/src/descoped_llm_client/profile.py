@@ -16,6 +16,7 @@ WHITE_SPACE = frozenset(
     "\t\n\v\f\r \u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008"
     "\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
 )
+_WHITE_SPACE_CHARS = "".join(sorted(WHITE_SPACE))
 
 _IDENT_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$", re.ASCII)
 _KNOWN_PROFILE_FIELDS: frozenset[str] = frozenset(
@@ -148,12 +149,13 @@ class ProviderProfile:
         if self.api_version is not None and self.deployment is not None:
             # Blank and surrounding whitespace are the Unicode White_Space property (spec §2.5),
             # not str.strip's set.
-            white_space = "".join(WHITE_SPACE)
-            if not self.api_version.strip(white_space) or not self.deployment.strip(white_space):
+            if not self.api_version.strip(_WHITE_SPACE_CHARS) or not self.deployment.strip(
+                _WHITE_SPACE_CHARS
+            ):
                 raise ProfileError.invalid_azure_config(
                     "api_version and deployment must be non-empty"
                 )
-            if self.deployment.strip(white_space) in {".", ".."}:
+            if self.deployment.strip(_WHITE_SPACE_CHARS) in {".", ".."}:
                 raise ProfileError.invalid_azure_config("deployment must not be '.' or '..'")
         elif self.api_version is not None or self.deployment is not None:
             raise ProfileError.invalid_azure_config(
