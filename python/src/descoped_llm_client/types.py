@@ -833,11 +833,14 @@ class TokenUsage:
         _check_unknown_keys(
             data, frozenset({"input_tokens", "output_tokens", "cached_tokens"}), "TokenUsage"
         )
-        return cls(
-            input_tokens=_require_int(data, "input_tokens", "TokenUsage"),
-            output_tokens=_require_int(data, "output_tokens", "TokenUsage"),
-            cached_tokens=_require_int(data, "cached_tokens", "TokenUsage"),
-        )
+        counts = {
+            key: _require_int(data, key, "TokenUsage")
+            for key in ("input_tokens", "output_tokens", "cached_tokens")
+        }
+        for key, count in counts.items():
+            if count < 0:
+                raise _config_error(f"TokenUsage.{key} must be non-negative")
+        return cls(**counts)
 
 
 @dataclass(frozen=True, slots=True)

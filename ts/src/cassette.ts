@@ -4,17 +4,21 @@ import { LlmClientError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
 import type { ProviderKind } from "./profile.js";
 import type { ChunkStream, LlmProvider } from "./provider.js";
-import type {
-  ContentBlock,
-  JsonObject,
-  JsonValue,
-  LlmRequest,
-  LlmResponse,
-  ModelInfo,
-  ProviderCapability,
-  ResponseFormat,
-  Sampling,
-  ToolChoice,
+import {
+  type ContentBlock,
+  isPlainObject,
+  type JsonObject,
+  type JsonValue,
+  type LlmRequest,
+  type LlmResponse,
+  type ModelInfo,
+  parseLlmResponse,
+  parseProviderCapability,
+  type ProviderCapability,
+  type ResponseFormat,
+  rejectUnknownKeys,
+  type Sampling,
+  type ToolChoice,
 } from "./types.js";
 
 /**
@@ -234,6 +238,9 @@ export class RecordingProvider implements LlmProvider {
   }
 }
 
+const CASSETTE_KEYS: ReadonlySet<string> = new Set(["scenario", "capabilities", "entries"]);
+const CASSETTE_ENTRY_KEYS: ReadonlySet<string> = new Set(["request_digest", "response"]);
+
 export class ReplayProvider implements LlmProvider {
   readonly #kind: ProviderKind;
   readonly #capabilities: ReadonlySet<ProviderCapability>;
@@ -250,17 +257,49 @@ export class ReplayProvider implements LlmProvider {
     this.#queues = queues;
   }
 
+  /**
+   * Loads a cassette, typically `JSON.parse`d from a file recorded in any language. Loading is strict
+   * (spec §1.5, §6.4): an unknown key, a capability or response outside the vocabulary, or a missing
+   * field fails closed with `configuration`.
+   */
   static fromCassette(kind: ProviderKind, cassette: LlmCassette): ReplayProvider {
+    const value: unknown = cassette;
+    if (!isPlainObject(value)) {
+      throw LlmClientError.configuration("LlmCassette must be a JSON object");
+    }
+    rejectUnknownKeys(value, CASSETTE_KEYS, "LlmCassette");
+    if (typeof value["scenario"] !== "string") {
+      throw LlmClientError.configuration("LlmCassette.scenario must be a string");
+    }
+    const rawCaps = value["capabilities"];
+    if (!Array.isArray(rawCaps)) {
+      throw LlmClientError.configuration("LlmCassette.capabilities must be an array");
+    }
+    const capabilities = new Set<ProviderCapability>(rawCaps.map(parseProviderCapability));
+    const rawEntries = value["entries"];
+    if (!Array.isArray(rawEntries)) {
+      throw LlmClientError.configuration("LlmCassette.entries must be an array");
+    }
     const queues = new Map<string, LlmResponse[]>();
-    for (const entry of cassette.entries) {
-      let q = queues.get(entry.request_digest);
+    for (const entry of rawEntries as unknown[]) {
+      if (!isPlainObject(entry)) {
+        throw LlmClientError.configuration("CassetteEntry must be a JSON object");
+      }
+      rejectUnknownKeys(entry, CASSETTE_ENTRY_KEYS, "CassetteEntry");
+      const digest = entry["request_digest"];
+      if (typeof digest !== "string") {
+        throw LlmClientError.configuration("CassetteEntry.request_digest must be a string");
+      }
+      let q = queues.get(digest);
       if (q === undefined) {
         q = [];
-        queues.set(entry.request_digest, q);
+        queues.set(digest, q);
       }
-      q.push(structuredClone(entry.response));
+      // parseLlmResponse keeps references to the caller's tool inputs: copy, so a later change to
+      // the caller's cassette object never reaches the queue.
+      q.push(structuredClone(parseLlmResponse(entry["response"])));
     }
-    return new ReplayProvider(kind, new Set(cassette.capabilities), queues);
+    return new ReplayProvider(kind, capabilities, queues);
   }
 
   name(): string {

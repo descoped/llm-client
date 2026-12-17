@@ -253,7 +253,11 @@ if errors.As(err, &pe) {
     case llmclient.ErrKindUpstreamTimeout:
         fmt.Printf("upstream_timeout phase=%s\n", pe.Phase)
     case llmclient.ErrKindRateLimited:
-        fmt.Printf("rate_limited retry_after=%v\n", pe.RetryAfterSeconds)
+        if s := pe.RetryAfterSeconds; s != nil { // nil when the final 429 had no Retry-After
+            fmt.Printf("rate_limited retry_after=%ds\n", *s)
+        } else {
+            fmt.Println("rate_limited")
+        }
     case llmclient.ErrKindContextExceeded:
         fmt.Printf("context_exceeded model=%s\n", pe.Model)
     case llmclient.ErrKindStatus, llmclient.ErrKindTransient:

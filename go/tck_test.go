@@ -696,6 +696,9 @@ func runCassetteVectors(t *testing.T, root string, passed, failed *[]string) {
 	cases, _ := jsonSlice(doc, "cases")
 	for _, rawCase := range cases {
 		c := rawCase.(map[string]any)
+		if _, isReplay := c["cassette"]; isReplay {
+			continue
+		}
 		id, _ := jsonString(c, "id")
 		reqBytes, _ := marshalJSONNoEscape(c["request"])
 		var req LlmRequest
@@ -747,6 +750,118 @@ func runRequestDecodingVectors(t *testing.T, root string, passed, failed *[]stri
 			*failed = append(*failed, id)
 		}
 	}
+}
+
+// runCassetteReplayVectors runs the cassette replay cases (spec §6.4): the cassette is loaded through
+// its strict JSON form, then each step runs against a ReplayProvider.
+func runCassetteReplayVectors(t *testing.T, root string, passed, failed *[]string) {
+	doc := loadJSONFile(t, filepath.Join(root, "tck", "vectors", "cassette-digest.json"))
+	cases, _ := jsonSlice(doc, "cases")
+	for _, rawCase := range cases {
+		c := rawCase.(map[string]any)
+		if _, isReplay := c["cassette"]; !isReplay {
+			continue
+		}
+		id, _ := jsonString(c, "id")
+		if err := runCassetteReplayCase(c); err != nil {
+			t.Logf("FAIL %s: %v", id, err)
+			*failed = append(*failed, id)
+		} else {
+			*passed = append(*passed, id)
+		}
+	}
+}
+
+func runCassetteReplayCase(c map[string]any) error {
+	raw, err := marshalJSONNoEscape(c["cassette"])
+	if err != nil {
+		return err
+	}
+	var cassette LlmCassette
+	loadErr := json.Unmarshal(raw, &cassette)
+	if refused, _ := c["expected_refused"].(bool); refused {
+		if loadErr == nil {
+			return fmt.Errorf("cassette loaded, expected a refusal")
+		}
+		return nil
+	}
+	if loadErr != nil {
+		return fmt.Errorf("cassette refused: %w", loadErr)
+	}
+	kind, _ := jsonString(c, "provider_kind")
+	replayer := NewReplayProvider(ProviderKind(kind), cassette)
+	steps, _ := jsonSlice(c, "steps")
+	for i, rawStep := range steps {
+		step := rawStep.(map[string]any)
+		op, _ := jsonString(step, "op")
+		if op == "close" {
+			if err := replayer.Close(); err != nil {
+				return fmt.Errorf("step %d: close: %w", i, err)
+			}
+			continue
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		if cancelled, _ := step["cancelled"].(bool); cancelled {
+			cancel()
+		}
+		var req LlmRequest
+		if reqVal, hasReq := step["request"]; hasReq {
+			reqBytes, _ := marshalJSONNoEscape(reqVal)
+			if err := json.Unmarshal(reqBytes, &req); err != nil {
+				cancel()
+				return fmt.Errorf("step %d: unmarshal LlmRequest: %w", i, err)
+			}
+		}
+		var resp *LlmResponse
+		var callErr error
+		switch op {
+		case "dispatch":
+			resp, callErr = replayer.Dispatch(ctx, req)
+		case "dispatch_stream":
+			var stream *ChunkStream
+			stream, callErr = replayer.DispatchStream(ctx, req)
+			if stream != nil {
+				_ = stream.Close()
+			}
+		case "list_models":
+			_, callErr = replayer.ListModels(ctx)
+		default:
+			callErr = fmt.Errorf("unknown op %q", op)
+		}
+		cancel()
+		expResp, wantsResp := step["expected_response"]
+		expErr, wantsErr := jsonMap(step, "expected_error")
+		switch {
+		case callErr != nil && wantsErr:
+			if err := verifyExpectedProviderError(callErr, expErr); err != nil {
+				return fmt.Errorf("step %d: %w", i, err)
+			}
+		case callErr != nil:
+			return fmt.Errorf("step %d: failed with %v, expected %v", i, callErr, step)
+		case !wantsResp || resp == nil:
+			return fmt.Errorf("step %d: succeeded, expected %v", i, step)
+		default:
+			got, err := json.Marshal(resp)
+			if err != nil {
+				return err
+			}
+			want, err := marshalJSONNoEscape(expResp)
+			if err != nil {
+				return err
+			}
+			var gotVal, wantVal any
+			if err := json.Unmarshal(got, &gotVal); err != nil {
+				return err
+			}
+			if err := json.Unmarshal(want, &wantVal); err != nil {
+				return err
+			}
+			if !reflect.DeepEqual(gotVal, wantVal) {
+				return fmt.Errorf("step %d: response\ngot: %s\nexp: %s", i, got, want)
+			}
+		}
+	}
+	return nil
 }
 
 func runResponseHelperVectors(t *testing.T, root string, passed, failed *[]string) {
@@ -1321,7 +1436,11 @@ func checkObserver(rec *recordingObserver, exp map[string]any, secret string) er
 		if err != nil {
 			return err
 		}
-		if !isSubset(expAttempt, got) {
+		// safe_headers is compared exactly: a header outside the allowlist must be absent (§6.3).
+		expObj, _ := expAttempt.(map[string]any)
+		expHeaders, statesHeaders := expObj["safe_headers"]
+		headersDiffer := statesHeaders && !reflect.DeepEqual(expHeaders, got["safe_headers"])
+		if headersDiffer || !isSubset(expAttempt, got) {
 			return fmt.Errorf("observer: attempt[%d] mismatch\ngot: %v\nexp: %v", i, got, expAttempt)
 		}
 	}
@@ -1425,6 +1544,7 @@ func TestTCKConformance100Percent(t *testing.T) {
 	runSafeHeaderVectors(t, root, &passed, &failed)
 	runCassetteVectors(t, root, &passed, &failed)
 	runRequestDecodingVectors(t, root, &passed, &failed)
+	runCassetteReplayVectors(t, root, &passed, &failed)
 	runResponseHelperVectors(t, root, &passed, &failed)
 	runMessageHelperVectors(t, root, &passed, &failed)
 	runWireSuites(t, root, serverURL, &passed, &failed)
@@ -1542,31 +1662,7 @@ func TestCassetteRecordingAndReplayRoundtrip(t *testing.T) {
 	if !canonicalEqual(liveResp, replayResp) {
 		t.Fatalf("replay mismatch:\nlive:   %+v\nreplay: %+v", liveResp, replayResp)
 	}
-
-	// Exhausted FIFO queue fails closed with internal error.
-	_, missErr := replayer.Dispatch(context.Background(), req)
-	var pe *LlmProviderError
-	if !errors.As(missErr, &pe) || pe.Kind != ErrKindInternal {
-		t.Fatalf("expected internal error on cassette miss, got: %v", missErr)
-	}
-
-	// Cancelled context fails closed with cancelled.
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	_, cancelErr := replayer.Dispatch(ctx, req)
-	if !errors.As(cancelErr, &pe) || pe.Kind != ErrKindCancelled {
-		t.Fatalf("expected cancelled error, got: %v", cancelErr)
-	}
-
-	// ReplayProvider.ListModels fails closed with configuration (and cancellation wins).
-	_, lmErr := replayer.ListModels(context.Background())
-	if !errors.As(lmErr, &pe) || pe.Kind != ErrKindConfiguration {
-		t.Fatalf("expected configuration error on ReplayProvider.ListModels, got: %v", lmErr)
-	}
-	_, lmCancelErr := replayer.ListModels(ctx)
-	if !errors.As(lmCancelErr, &pe) || pe.Kind != ErrKindCancelled {
-		t.Fatalf("expected cancelled error on cancelled ReplayProvider.ListModels, got: %v", lmCancelErr)
-	}
+	// Replay itself (FIFO, the miss, the refusals) is pinned by the cassette replay vectors.
 }
 
 func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {

@@ -642,7 +642,12 @@ fn run_safe_header_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut V
 
 fn run_cassette_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<String>) {
     let doc = load_json(&root.join("tck/vectors/cassette-digest.json"));
-    for case in doc["cases"].as_array().unwrap() {
+    for case in doc["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c.get("cassette").is_none())
+    {
         let id = case["id"].as_str().unwrap().to_string();
         let req: LlmRequest = serde_json::from_value(case["request"].clone()).unwrap();
         let raw_val = serde_json::to_value(&req).unwrap();
@@ -674,6 +679,85 @@ fn run_request_decoding_vectors(root: &Path, passed: &mut Vec<String>, failed: &
             failed.push(id);
         }
     }
+}
+
+/// Cassette replay cases (spec §6.4): the cassette is loaded through its strict JSON form, then
+/// each step runs against a `ReplayProvider`.
+async fn run_cassette_replay_vectors(
+    root: &Path,
+    passed: &mut Vec<String>,
+    failed: &mut Vec<String>,
+) {
+    let doc = load_json(&root.join("tck/vectors/cassette-digest.json"));
+    for case in doc["cases"].as_array().unwrap() {
+        if case.get("cassette").is_none() {
+            continue;
+        }
+        let id = case["id"].as_str().unwrap().to_string();
+        match run_cassette_replay_case(case).await {
+            Ok(()) => passed.push(id),
+            Err(msg) => {
+                eprintln!("FAIL {id}: {msg}");
+                failed.push(id);
+            }
+        }
+    }
+}
+
+async fn run_cassette_replay_case(case: &Value) -> Result<(), String> {
+    let loaded = serde_json::from_value::<LlmCassette>(case["cassette"].clone());
+    if case.get("expected_refused").and_then(Value::as_bool) == Some(true) {
+        // Rust refuses with serde's decode error, not an LlmProviderError (spec §6.4).
+        return match loaded {
+            Err(_) => Ok(()),
+            Ok(_) => Err("cassette loaded, expected a refusal".into()),
+        };
+    }
+    let cassette = loaded.map_err(|e| format!("cassette refused: {e}"))?;
+    let kind: ProviderKind = serde_json::from_value(case["provider_kind"].clone()).unwrap();
+    let replayer = ReplayProvider::from_cassette(kind, &cassette);
+    for (i, step) in case["steps"].as_array().unwrap().iter().enumerate() {
+        let cancel = CancellationToken::new();
+        if step.get("cancelled").and_then(Value::as_bool) == Some(true) {
+            cancel.cancel();
+        }
+        let request = || serde_json::from_value::<LlmRequest>(step["request"].clone()).unwrap();
+        let result: Result<Option<LlmResponse>, LlmProviderError> =
+            match step["op"].as_str().unwrap() {
+                "dispatch" => replayer.dispatch(request(), &cancel).await.map(Some),
+                "dispatch_stream" => replayer
+                    .dispatch_stream(request(), &cancel)
+                    .await
+                    .map(|_| None),
+                "list_models" => replayer.list_models(&cancel).await.map(|_| None),
+                // Rust has no explicit close (spec §2.5): the provider is dropped, and ownership
+                // makes any later call a compile error, so the steps after close hold by
+                // construction and the case ends here (its description says so).
+                "close" => {
+                    drop(replayer);
+                    return Ok(());
+                }
+                other => return Err(format!("step {i}: unknown op {other}")),
+            };
+        match (
+            result,
+            step.get("expected_response"),
+            step.get("expected_error"),
+        ) {
+            (Ok(Some(resp)), Some(exp), None) => {
+                let got = serde_json::to_value(&resp).unwrap();
+                if &got != exp {
+                    return Err(format!("step {i}: response\ngot: {got}\nexp: {exp}"));
+                }
+            }
+            (Err(e), None, Some(exp)) => {
+                verify_expected_error(&e, exp).map_err(|m| format!("step {i}: {m}"))?;
+            }
+            (Ok(_), _, _) => return Err(format!("step {i}: succeeded, expected {step}")),
+            (Err(e), _, _) => return Err(format!("step {i}: failed with {e:?}, expected {step}")),
+        }
+    }
+    Ok(())
 }
 
 async fn run_wire_suites(
@@ -769,7 +853,11 @@ fn check_observer(
     }
     for (i, (exp, got)) in exp_attempts.iter().zip(&attempts).enumerate() {
         let got = serde_json::to_value(got).unwrap();
-        if !is_subset(exp, &got) {
+        // safe_headers is compared exactly: a header outside the allowlist must be absent (§6.3).
+        let headers_differ = exp
+            .get("safe_headers")
+            .is_some_and(|h| got.get("safe_headers") != Some(h));
+        if headers_differ || !is_subset(exp, &got) {
             return Err(format!(
                 "observer: attempt[{i}] mismatch\ngot: {got}\nexp: {exp}"
             ));
@@ -1337,6 +1425,7 @@ async fn tck_conformance_100_percent() {
     run_safe_header_vectors(&root, &mut passed, &mut failed);
     run_cassette_vectors(&root, &mut passed, &mut failed);
     run_request_decoding_vectors(&root, &mut passed, &mut failed);
+    run_cassette_replay_vectors(&root, &mut passed, &mut failed).await;
     run_response_helper_vectors(&root, &mut passed, &mut failed);
     run_message_helper_vectors(&root, &mut passed, &mut failed);
     run_wire_suites(&root, &server.base_url, &mut passed, &mut failed).await;
@@ -1439,20 +1528,9 @@ async fn cassette_recording_and_replay_roundtrip() {
 
     let cassette = recorder.into_cassette("local-echo");
     let replayer = ReplayProvider::from_cassette(ProviderKind::OpenaiCompatible, &cassette);
-    let replay_resp = replayer.dispatch(req.clone(), &cancel).await.unwrap();
+    let replay_resp = replayer.dispatch(req, &cancel).await.unwrap();
     assert_eq!(live_resp, replay_resp);
-
-    // Exhausted FIFO queue fails closed with internal error.
-    let miss = replayer.dispatch(req, &cancel).await.unwrap_err();
-    assert_eq!(miss.kind_str(), "internal");
-
-    // ReplayProvider.list_models fails closed with configuration (and cancellation wins).
-    let lm_err = replayer.list_models(&cancel).await.unwrap_err();
-    assert_eq!(lm_err.kind_str(), "configuration");
-    let cancelled = CancellationToken::new();
-    cancelled.cancel();
-    let lm_cancel = replayer.list_models(&cancelled).await.unwrap_err();
-    assert_eq!(lm_cancel.kind_str(), "cancelled");
+    // Replay itself (FIFO, the miss, the refusals) is pinned by the cassette replay vectors.
 }
 
 #[test]

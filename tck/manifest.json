@@ -10,7 +10,19 @@
         "vectors/cassette/jcs-prompt-caching-request",
         "vectors/cassette/jcs-tool-and-reasoning-request",
         "vectors/cassette/jcs-float-and-utf16-key-order",
-        "vectors/cassette/jcs-numbers-above-2-pow-53"
+        "vectors/cassette/jcs-numbers-above-2-pow-53",
+        "vectors/cassette/replay-fifo-per-digest",
+        "vectors/cassette/replay-miss-internal",
+        "vectors/cassette/replay-dispatch-stream-unsupported",
+        "vectors/cassette/replay-list-models-configuration",
+        "vectors/cassette/replay-cancellation-first",
+        "vectors/cassette/replay-closed-configuration",
+        "vectors/cassette/err-unknown-key-in-cassette",
+        "vectors/cassette/err-unknown-key-in-entry",
+        "vectors/cassette/err-unknown-key-in-response",
+        "vectors/cassette/err-unknown-finish-reason",
+        "vectors/cassette/err-negative-usage",
+        "vectors/cassette/err-unknown-capability"
       ]
     },
     {
