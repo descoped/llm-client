@@ -21,7 +21,7 @@ type GeminiProvider struct {
 	authMode       ProviderAuthMode
 	authHeaderName string
 	mu             sync.RWMutex
-	authHeaderVal  []byte
+	authHeaderVal  *secretBytes
 	closed         bool
 	isVertex       bool
 	vertexProject  string
@@ -93,7 +93,7 @@ func NewGeminiProvider(
 		profile:        profile,
 		authMode:       cred.AuthMode(),
 		authHeaderName: authHeaderName,
-		authHeaderVal:  authHeaderVal,
+		authHeaderVal:  newSecretBytes(authHeaderVal),
 		isVertex:       isVertex,
 		vertexProject:  vertexProject,
 		vertexLocation: vertexLocation,
@@ -107,7 +107,7 @@ func (p *GeminiProvider) Close() error {
 	p.mu.Lock()
 	p.closed = true
 	if p.authHeaderVal != nil {
-		clear(p.authHeaderVal)
+		clear(p.authHeaderVal.b)
 		p.authHeaderVal = nil
 	}
 	p.mu.Unlock()
@@ -205,7 +205,7 @@ func (p *GeminiProvider) applyAuthHeader(req *http.Request) error {
 		p.mu.RUnlock()
 		return NewConfigurationError("provider has been closed")
 	}
-	val := string(p.authHeaderVal)
+	val := string(p.authHeaderVal.b)
 	p.mu.RUnlock()
 	req.Header.Set(p.authHeaderName, val)
 	return nil

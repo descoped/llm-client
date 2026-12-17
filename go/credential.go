@@ -81,15 +81,29 @@ const (
 	credKindGCPADC
 )
 
+// secretBytes keeps secret bytes behind a pointer. fmt prints a pointer it meets inside another value
+// only as an address, so no verb can reach the bytes by reflection: not through a provider wrapper,
+// a caller struct holding a provider or credential in an unexported field, or a bad verb's re-print.
+type secretBytes struct{ b []byte }
+
+// newSecretBytes wraps b; a nil b (no secret) gives a nil holder.
+func newSecretBytes(b []byte) *secretBytes {
+	if b == nil {
+		return nil
+	}
+	return &secretBytes{b: b}
+}
+
 // ProviderCredential holds outbound provider authentication material.
 //
-// Secret bytes are stored in mutable []byte slices and zeroed in-place on Close() via clear(...).
+// Secret bytes are stored in mutable []byte slices, each behind a pointer, and zeroed in-place on
+// Close() via clear(...).
 // String(), GoString(), Format(), and LogValue() always emit <redacted:kind> and never reveal
 // secret bytes. MarshalJSON() and MarshalText() always return an error.
 type ProviderCredential struct {
 	mu       sync.RWMutex
 	kind     credentialKind
-	secret   []byte
+	secret   *secretBytes
 	hasToken bool
 	project  string
 	location string
@@ -103,7 +117,7 @@ func NewAPIKeyCredential(key string) (*ProviderCredential, error) {
 	}
 	return &ProviderCredential{
 		kind:     credKindAPIKey,
-		secret:   []byte(key),
+		secret:   &secretBytes{b: []byte(key)},
 		hasToken: true,
 	}, nil
 }
@@ -115,7 +129,7 @@ func NewOAuthBearerCredential(token string) (*ProviderCredential, error) {
 	}
 	return &ProviderCredential{
 		kind:     credKindOAuthBearer,
-		secret:   []byte(token),
+		secret:   &secretBytes{b: []byte(token)},
 		hasToken: true,
 	}, nil
 }
@@ -128,13 +142,13 @@ func NewGCPADCCredential(project, location string, accessToken *string) (*Provid
 	if !isValidGCPLabel(location) {
 		return nil, NewConfigurationError("gcp_adc location must match ^[a-z0-9][a-z0-9-]{0,62}$")
 	}
-	var secret []byte
+	var secret *secretBytes
 	var hasToken bool
 	if accessToken != nil {
 		if err := validateHeaderSecret(*accessToken, "gcp_adc.access_token"); err != nil {
 			return nil, err
 		}
-		secret = []byte(*accessToken)
+		secret = &secretBytes{b: []byte(*accessToken)}
 		hasToken = true
 	}
 	return &ProviderCredential{
@@ -216,7 +230,7 @@ func (c *ProviderCredential) Close() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.secret != nil {
-		clear(c.secret)
+		clear(c.secret.b)
 		c.secret = nil
 	}
 	c.hasToken = false
@@ -234,8 +248,8 @@ func (c *ProviderCredential) exposeAPIKey() ([]byte, bool) {
 	if c.closed || c.kind != credKindAPIKey || !c.hasToken {
 		return nil, false
 	}
-	out := make([]byte, len(c.secret))
-	copy(out, c.secret)
+	out := make([]byte, len(c.secret.b))
+	copy(out, c.secret.b)
 	return out, true
 }
 
@@ -249,8 +263,8 @@ func (c *ProviderCredential) exposeOAuthBearer() ([]byte, bool) {
 	if c.closed || c.kind != credKindOAuthBearer || !c.hasToken {
 		return nil, false
 	}
-	out := make([]byte, len(c.secret))
-	copy(out, c.secret)
+	out := make([]byte, len(c.secret.b))
+	copy(out, c.secret.b)
 	return out, true
 }
 
@@ -265,8 +279,8 @@ func (c *ProviderCredential) exposeGCPADC() (project, location string, token []b
 		return "", "", nil, false, false
 	}
 	if c.hasToken {
-		tok := make([]byte, len(c.secret))
-		copy(tok, c.secret)
+		tok := make([]byte, len(c.secret.b))
+		copy(tok, c.secret.b)
 		return c.project, c.location, tok, true, true
 	}
 	return c.project, c.location, nil, false, true

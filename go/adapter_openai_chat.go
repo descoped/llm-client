@@ -29,7 +29,7 @@ type OpenAIChatProvider struct {
 	profile      *ProviderProfile
 	authMode     ProviderAuthMode
 	mu           sync.RWMutex
-	authHeader   []byte
+	authHeader   *secretBytes
 	hasAuth      bool
 	closed       bool
 	dialect      chatDialect
@@ -94,7 +94,7 @@ func NewOpenAICompatibleProvider(
 	return &OpenAIChatProvider{
 		profile:      profile,
 		authMode:     authMode,
-		authHeader:   authHeader,
+		authHeader:   newSecretBytes(authHeader),
 		hasAuth:      hasAuth,
 		dialect:      dialect,
 		egress:       newHTTPEgress(options),
@@ -143,7 +143,7 @@ func NewOpenRouterProvider(
 	return &OpenAIChatProvider{
 		profile:      profile,
 		authMode:     cred.AuthMode(),
-		authHeader:   authHeader,
+		authHeader:   newSecretBytes(authHeader),
 		hasAuth:      true,
 		dialect:      chatDialectOpenRouter,
 		egress:       newHTTPEgress(options),
@@ -156,7 +156,7 @@ func (p *OpenAIChatProvider) Close() error {
 	p.mu.Lock()
 	p.closed = true
 	if p.authHeader != nil {
-		clear(p.authHeader)
+		clear(p.authHeader.b)
 		p.authHeader = nil
 	}
 	p.mu.Unlock()
@@ -283,7 +283,7 @@ func (p *OpenAIChatProvider) applyAuthAndVendorHeaders(req *http.Request) error 
 			p.mu.RUnlock()
 			return NewConfigurationError("provider has been closed")
 		}
-		authVal = string(p.authHeader)
+		authVal = string(p.authHeader.b)
 	}
 	p.mu.RUnlock()
 

@@ -224,6 +224,7 @@ fn run_credential_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Ve
                 Err(e) => {
                     !exp["ok"].as_bool().unwrap()
                         && e.kind_str() == exp["error_kind"].as_str().unwrap()
+                        && refusal_hides_secret(&e, exp)
                 }
                 Ok(_) => exp["ok"].as_bool().unwrap(),
             }
@@ -244,7 +245,10 @@ fn run_credential_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Ve
             }
         } else {
             match parse_credential(&case["credential"]) {
-                Err(e) => e.kind_str() == exp["error_kind"].as_str().unwrap(),
+                Err(e) => {
+                    e.kind_str() == exp["error_kind"].as_str().unwrap()
+                        && refusal_hides_secret(&e, exp)
+                }
                 Ok(_) => false,
             }
         };
@@ -254,6 +258,14 @@ fn run_credential_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Ve
             eprintln!("FAIL {id}");
             failed.push(id);
         }
+    }
+}
+
+/// A refused credential's error must not echo the secret in its display or debug text.
+fn refusal_hides_secret(e: &LlmProviderError, exp: &Value) -> bool {
+    match exp.get("must_not_contain").and_then(Value::as_str) {
+        Some(secret) => !format!("{e}").contains(secret) && !format!("{e:?}").contains(secret),
+        None => true,
     }
 }
 

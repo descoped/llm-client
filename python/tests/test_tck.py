@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import dataclasses
 import json
 import pathlib
+import pickle
 import subprocess
 import sys
 import threading
@@ -226,6 +228,23 @@ def _run_profile_vectors(root: pathlib.Path, passed: list[str], failed: list[str
                 failed.append(cid)
 
 
+def _refuses_serialization(cred: object) -> bool:
+    """JSON, pickle, copy and deepcopy of a credential all fail closed with TypeError."""
+    for serialize in (json.dumps, pickle.dumps, copy.copy, copy.deepcopy):
+        try:
+            serialize(cred)
+        except TypeError:
+            continue
+        return False
+    return True
+
+
+def _refusal_hides_secret(err: LlmProviderError, exp: dict[str, Any]) -> bool:
+    """A refused credential's error must not echo the secret in its text."""
+    secret = exp.get("must_not_contain")
+    return secret is None or secret not in f"{err} {err!r} {err.args!r}"
+
+
 def _run_credential_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -> None:
     doc = _load_json(root / "tck" / "vectors" / "credential-redaction.json")
     for case in doc["cases"]:
@@ -256,7 +275,11 @@ def _run_credential_vectors(root: pathlib.Path, passed: list[str], failed: list[
                 )
                 (passed if exp["ok"] else failed).append(cid)
             except LlmProviderError as err:
-                if not exp["ok"] and err.kind == exp["error_kind"]:
+                if (
+                    not exp["ok"]
+                    and err.kind == exp["error_kind"]
+                    and _refusal_hides_secret(err, exp)
+                ):
                     passed.append(cid)
                 else:
                     failed.append(cid)
@@ -268,20 +291,17 @@ def _run_credential_vectors(root: pathlib.Path, passed: list[str], failed: list[
                 continue
             s_val = str(cred)
             r_val = repr(cred)
+            formatted = [f"{cred}", f"{cred:>40}", "%s" % cred, "%r" % cred, format(cred, "")]  # noqa: UP031
             secret = exp["must_not_contain"]
             expected_redacted = exp["redacted_string"]
-            json_refused = False
-            try:
-                json.dumps(cred)
-            except TypeError:
-                json_refused = True
             ok = (
                 cred.auth_mode().value == exp["auth_mode"]
                 and s_val == expected_redacted
                 and r_val == expected_redacted
+                and all(text == expected_redacted for text in formatted)
                 and secret not in s_val
                 and secret not in r_val
-                and json_refused
+                and _refuses_serialization(cred)
             )
             if ok:
                 passed.append(cid)
@@ -292,7 +312,7 @@ def _run_credential_vectors(root: pathlib.Path, passed: list[str], failed: list[
                 credential_from_dict(case["credential"])
                 failed.append(cid)
             except LlmProviderError as err:
-                if err.kind == exp["error_kind"]:
+                if err.kind == exp["error_kind"] and _refusal_hides_secret(err, exp):
                     passed.append(cid)
                 else:
                     failed.append(cid)

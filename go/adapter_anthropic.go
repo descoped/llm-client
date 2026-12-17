@@ -25,7 +25,7 @@ type AnthropicProvider struct {
 	authMode       ProviderAuthMode
 	authHeaderName string
 	mu             sync.RWMutex
-	authHeaderVal  []byte
+	authHeaderVal  *secretBytes
 	closed         bool
 	sendOAuthBeta  bool
 	egress         *httpEgress
@@ -86,7 +86,7 @@ func NewAnthropicProvider(
 		profile:        profile,
 		authMode:       cred.AuthMode(),
 		authHeaderName: authHeaderName,
-		authHeaderVal:  authHeaderVal,
+		authHeaderVal:  newSecretBytes(authHeaderVal),
 		sendOAuthBeta:  sendOAuthBeta,
 		egress:         newHTTPEgress(options),
 		capabilities:   caps,
@@ -98,7 +98,7 @@ func (p *AnthropicProvider) Close() error {
 	p.mu.Lock()
 	p.closed = true
 	if p.authHeaderVal != nil {
-		clear(p.authHeaderVal)
+		clear(p.authHeaderVal.b)
 		p.authHeaderVal = nil
 	}
 	p.mu.Unlock()
@@ -178,7 +178,7 @@ func (p *AnthropicProvider) applyAuthAndVersionHeaders(req *http.Request) error 
 		p.mu.RUnlock()
 		return NewConfigurationError("provider has been closed")
 	}
-	val := string(p.authHeaderVal)
+	val := string(p.authHeaderVal.b)
 	p.mu.RUnlock()
 
 	req.Header.Set("anthropic-version", AnthropicVersion)

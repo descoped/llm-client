@@ -1985,7 +1985,7 @@ func TestReviewRegressionsFailClosed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAPIKeyCredential: %v", err)
 	}
-	backingRef := cred.secret
+	backingRef := cred.secret.b
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logBuf, nil))
 	logger.Info("testing cred", "cred", cred)

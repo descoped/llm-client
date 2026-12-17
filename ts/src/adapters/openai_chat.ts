@@ -72,15 +72,16 @@ export class OpenAiChatProvider implements LlmProvider {
     dialect: ChatDialect,
     options: ResolvedClientOptions,
   ) {
+    // The egress refuses an observer; build it before the secret is copied, so a refusal leaves no copy.
+    this.#egress = new HttpEgress(options);
     this.#profile = profile;
-    this.#credential = credential;
+    this.#credential = credential === undefined ? undefined : cloneCredential(credential);
     this.#authMode = authMode;
     this.#dialect = dialect;
     this.#capabilities =
       options.capabilitiesOverride !== undefined
         ? new Set(options.capabilitiesOverride)
         : new Set(DEFAULT_CHAT_CAPABILITIES);
-    this.#egress = new HttpEgress(options);
   }
 
   static newCompatible(
@@ -110,9 +111,7 @@ export class OpenAiChatProvider implements LlmProvider {
       authMode = credential.authMode();
     }
     const resolved = resolveClientOptions(options);
-    const ownedCred =
-      credential !== null && credential !== undefined ? cloneCredential(credential) : undefined;
-    return new OpenAiChatProvider(profile, ownedCred, authMode, dialect, resolved);
+    return new OpenAiChatProvider(profile, credential ?? undefined, authMode, dialect, resolved);
   }
 
   static newOpenRouter(
@@ -135,11 +134,10 @@ export class OpenAiChatProvider implements LlmProvider {
       );
     }
     const resolved = resolveClientOptions(options);
-    const ownedCred = cloneCredential(credential);
     return new OpenAiChatProvider(
       profile,
-      ownedCred,
-      ownedCred.authMode(),
+      credential,
+      credential.authMode(),
       "openrouter",
       resolved,
     );

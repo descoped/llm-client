@@ -481,6 +481,70 @@ func TestProviderRedactionCanary(t *testing.T) {
 			}
 		})
 	}
+
+	// fmt cannot call String or Format on a value reached through an unexported field, so it
+	// formats what it finds there by reflection. A provider wrapped by the observer or by
+	// NewRecordingProvider, and a caller struct holding a provider or a credential in an
+	// unexported field, must still never print the secret, as text, decimal or hex bytes.
+	const key = "sk-fmt-canary-31337"
+	opts := DefaultClientOptions()
+	opts.Observer = &recordingObserver{}
+	observed := func(name string, build func(...DirectOption) (LlmProvider, error)) holderCase {
+		prov, err := build(WithClientOptions(opts))
+		if err != nil {
+			t.Fatalf("%s with observer: %v", name, err)
+		}
+		t.Cleanup(func() { _ = prov.Close() })
+		return holderCase{name + "+observer", prov}
+	}
+	createCred, _ := NewAPIKeyCredential(key)
+	defer createCred.Close()
+	created, err := CreateProvider(anthProf, createCred, opts)
+	if err != nil {
+		t.Fatalf("CreateProvider with observer: %v", err)
+	}
+	defer created.Close()
+	plain, _ := Anthropic(key)
+	defer plain.Close()
+	holderCred, _ := NewAPIKeyCredential(key)
+	defer holderCred.Close()
+	type callerWithProvider struct{ prov LlmProvider }
+	type callerWithCredential struct{ cred *ProviderCredential }
+	holders := []holderCase{
+		observed("OpenAI", func(o ...DirectOption) (LlmProvider, error) { return OpenAI(key, o...) }),
+		observed("Gemini", func(o ...DirectOption) (LlmProvider, error) { return Gemini(key, o...) }),
+		observed("GeminiVertex", func(o ...DirectOption) (LlmProvider, error) {
+			return GeminiVertex("demo-proj", "europe-west4", key, o...)
+		}),
+		observed("Anthropic", func(o ...DirectOption) (LlmProvider, error) { return Anthropic(key, o...) }),
+		observed("OpenRouter", func(o ...DirectOption) (LlmProvider, error) { return OpenRouter(key, o...) }),
+		observed("OpenAICompatible", func(o ...DirectOption) (LlmProvider, error) {
+			return OpenAICompatible("https://compat.example.com", key, o...)
+		}),
+		observed("AzureOpenAI", func(o ...DirectOption) (LlmProvider, error) {
+			return AzureOpenAI("https://example.openai.azure.com", "dep", "2024-10-21", key, o...)
+		}),
+		{"CreateProvider+observer", created},
+		{"RecordingProvider", NewRecordingProvider(plain)},
+		{"caller struct with provider", callerWithProvider{plain}},
+		{"caller struct with credential", callerWithCredential{holderCred}},
+	}
+	renderings := []string{key, strings.Trim(fmt.Sprint([]byte(key)), "[]"), fmt.Sprintf("%x", key)}
+	for _, h := range holders {
+		for _, verb := range []string{"%s", "%q", "%v", "%+v", "%#v", "%d", "%x"} {
+			got := fmt.Sprintf(verb, h.value)
+			for _, r := range renderings {
+				if strings.Contains(got, r) {
+					t.Errorf("%s: fmt %s prints the secret (%q): %s", h.name, verb, r, got)
+				}
+			}
+		}
+	}
+}
+
+type holderCase struct {
+	name  string
+	value any
 }
 
 func TestStrictJSONProfileCassetteAndDuplicateKeys(t *testing.T) {
@@ -960,7 +1024,7 @@ func TestDirectVendorFactoriesAndSecretZeroing(t *testing.T) {
 	if !openaiProv.Capabilities().Has(CapabilityBasicCompletion) || openaiProv.Capabilities().Has(CapabilityStreaming) {
 		t.Fatalf("expected CapabilitiesOverride to apply on OpenAI factory, got %v", openaiProv.Capabilities().Sorted())
 	}
-	openaiBacking := openaiProv.(*OpenAIResponsesProvider).authHeader
+	openaiBacking := openaiProv.(*OpenAIResponsesProvider).authHeader.b
 	_ = openaiProv.Close()
 	for i, b := range openaiBacking {
 		if b != 0 {
@@ -975,7 +1039,7 @@ func TestDirectVendorFactoriesAndSecretZeroing(t *testing.T) {
 	if geminiProv.Kind() != ProviderKindGemini || geminiProv.AuthMode() != AuthModeAPIKey {
 		t.Fatalf("unexpected Gemini metadata: kind=%s auth=%s", geminiProv.Kind(), geminiProv.AuthMode())
 	}
-	gemBacking := geminiProv.(*GeminiProvider).authHeaderVal
+	gemBacking := geminiProv.(*GeminiProvider).authHeaderVal.b
 	_ = geminiProv.Close()
 	for i, b := range gemBacking {
 		if b != 0 {
@@ -990,7 +1054,7 @@ func TestDirectVendorFactoriesAndSecretZeroing(t *testing.T) {
 	if vertexProv.Kind() != ProviderKindGemini || vertexProv.AuthMode() != AuthModeGCPADC {
 		t.Fatalf("unexpected GeminiVertex metadata: kind=%s auth=%s", vertexProv.Kind(), vertexProv.AuthMode())
 	}
-	vertexBacking := vertexProv.(*GeminiProvider).authHeaderVal
+	vertexBacking := vertexProv.(*GeminiProvider).authHeaderVal.b
 	_ = vertexProv.Close()
 	for i, b := range vertexBacking {
 		if b != 0 {
@@ -1005,7 +1069,7 @@ func TestDirectVendorFactoriesAndSecretZeroing(t *testing.T) {
 	if anthProv.Kind() != ProviderKindAnthropic || anthProv.AuthMode() != AuthModeAPIKey {
 		t.Fatalf("unexpected Anthropic metadata: kind=%s auth=%s", anthProv.Kind(), anthProv.AuthMode())
 	}
-	anthBacking := anthProv.(*AnthropicProvider).authHeaderVal
+	anthBacking := anthProv.(*AnthropicProvider).authHeaderVal.b
 	_ = anthProv.Close()
 	for i, b := range anthBacking {
 		if b != 0 {
@@ -1020,7 +1084,7 @@ func TestDirectVendorFactoriesAndSecretZeroing(t *testing.T) {
 	if orProv.Kind() != ProviderKindOpenRouter || orProv.AuthMode() != AuthModeAPIKey {
 		t.Fatalf("unexpected OpenRouter metadata: kind=%s auth=%s", orProv.Kind(), orProv.AuthMode())
 	}
-	orBacking := orProv.(*OpenAIChatProvider).authHeader
+	orBacking := orProv.(*OpenAIChatProvider).authHeader.b
 	_ = orProv.Close()
 	for i, b := range orBacking {
 		if b != 0 {
@@ -1045,7 +1109,7 @@ func TestDirectVendorFactoriesAndSecretZeroing(t *testing.T) {
 	if remoteCompat.AuthMode() != AuthModeAPIKey {
 		t.Fatalf("expected AuthModeAPIKey, got %s", remoteCompat.AuthMode())
 	}
-	compatBacking := remoteCompat.(*OpenAIChatProvider).authHeader
+	compatBacking := remoteCompat.(*OpenAIChatProvider).authHeader.b
 	_ = remoteCompat.Close()
 	for i, b := range compatBacking {
 		if b != 0 {
@@ -1060,7 +1124,7 @@ func TestDirectVendorFactoriesAndSecretZeroing(t *testing.T) {
 	if azureProv.Kind() != ProviderKindOpenAICompatible || azureProv.AuthMode() != AuthModeAPIKey {
 		t.Fatalf("unexpected AzureOpenAI metadata: kind=%s auth=%s", azureProv.Kind(), azureProv.AuthMode())
 	}
-	azureBacking := azureProv.(*OpenAIChatProvider).authHeader
+	azureBacking := azureProv.(*OpenAIChatProvider).authHeader.b
 	_ = azureProv.Close()
 	for i, b := range azureBacking {
 		if b != 0 {

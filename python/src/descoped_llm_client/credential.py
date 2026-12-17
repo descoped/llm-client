@@ -17,15 +17,15 @@ def is_valid_gcp_label(value: str) -> bool:
 def _validate_header_secret(val: str, label: str) -> bytes:
     if not isinstance(val, str) or not val.strip():
         raise LlmProviderError.configuration(f"{label} must not be empty or whitespace")
-    encoded = val.encode("utf-8")
-    for b in encoded:
-        if b < 0x20 or b >= 0x7F:
-            raise LlmProviderError.configuration(
-                f"{label} must contain only printable ASCII characters (0x20..0x7E)"
-            )
-    if encoded[0] == 0x20 or encoded[-1] == 0x20:
+    # Check the characters before encoding: an encode error (a lone surrogate from os.environ) would
+    # carry the whole secret in its `.object`.
+    if any(not 0x20 <= ord(ch) <= 0x7E for ch in val):
+        raise LlmProviderError.configuration(
+            f"{label} must contain only printable ASCII characters (0x20..0x7E)"
+        )
+    if val[0] == " " or val[-1] == " ":
         raise LlmProviderError.configuration(f"{label} must not start or end with a space")
-    return encoded
+    return val.encode("ascii")
 
 
 def _wipe_bytearray(buf: bytearray | None) -> None:

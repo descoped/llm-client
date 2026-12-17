@@ -1,12 +1,29 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AnthropicProvider,
+  GeminiProvider,
   LlmClientError,
+  OpenAiChatProvider,
+  OpenAiResponsesProvider,
   ProviderCredential,
   ProviderProfile,
   createProvider,
   resolveClientOptions,
 } from "../src/index.js";
+
+// Records every provider-owned copy of a credential, so a test can see whether it was wiped.
+const clones = vi.hoisted(() => [] as ProviderCredential[]);
+vi.mock("../src/credential.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/credential.js")>();
+  return {
+    ...actual,
+    cloneCredential: (credential: ProviderCredential): ProviderCredential => {
+      const copy = actual.cloneCredential(credential);
+      clones.push(copy);
+      return copy;
+    },
+  };
+});
 
 // ClientOptions validation (spec §6.1): unusable options fail closed before any provider exists.
 describe("resolveClientOptions", () => {
@@ -53,6 +70,64 @@ describe("observer on a concrete adapter", () => {
     }
     expect(error).toBeInstanceOf(LlmClientError);
     expect((error as LlmClientError).error.kind).toBe("configuration");
+  });
+
+  describe("leaves no unwiped copy of the secret", () => {
+    beforeEach(() => {
+      clones.length = 0;
+    });
+    const observer = { onAttemptEnd() {}, onCallEnd() {} };
+    const compat = ProviderProfile.create({
+      id: "c",
+      kind: "openai_compatible",
+      base_url: "https://example.com",
+    });
+    it.each([
+      [
+        "AnthropicProvider",
+        (cred: ProviderCredential) =>
+          new AnthropicProvider(ProviderProfile.create({ id: "a", kind: "anthropic" }), cred, {
+            observer,
+          }),
+      ],
+      [
+        "GeminiProvider",
+        (cred: ProviderCredential) =>
+          new GeminiProvider(ProviderProfile.create({ id: "g", kind: "gemini" }), cred, {
+            observer,
+          }),
+      ],
+      [
+        "OpenAiResponsesProvider",
+        (cred: ProviderCredential) =>
+          new OpenAiResponsesProvider(ProviderProfile.create({ id: "o", kind: "openai" }), cred, {
+            observer,
+          }),
+      ],
+      [
+        "OpenAiChatProvider.newCompatible",
+        (cred: ProviderCredential) => OpenAiChatProvider.newCompatible(compat, cred, { observer }),
+      ],
+      [
+        "OpenAiChatProvider.newOpenRouter",
+        (cred: ProviderCredential) =>
+          OpenAiChatProvider.newOpenRouter(
+            ProviderProfile.create({ id: "r", kind: "openrouter" }),
+            cred,
+            { observer },
+          ),
+      ],
+    ])("%s", (_name, build) => {
+      using cred = ProviderCredential.apiKey("sk-observer-refusal-canary");
+      let error: unknown;
+      try {
+        build(cred);
+      } catch (e) {
+        error = e;
+      }
+      expect((error as LlmClientError).error.kind).toBe("configuration");
+      expect(clones.every((copy) => copy.isClosed)).toBe(true);
+    });
   });
 
   it("is accepted by createProvider", () => {
