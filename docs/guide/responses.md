@@ -80,9 +80,9 @@ sets `finish_reason` to `filtered` with `safety`. When Gemini returns `promptFee
 ## Token usage accounting
 
 `TokenUsage` reports `input_tokens`, `output_tokens`, and `cached_tokens` as non-negative integers, defaulting to `0`
-when unreported. A count that is negative, fractional or above `2^53 - 1` counts as unreported; a summed count above
-`2^53 - 1` is `2^53 - 1`. `cached_tokens` is the prompt-cache subset already counted inside `input_tokens`, never added
-on top.
+when unreported. A count that is negative, fractional, written with a fraction or an exponent (`12.0`, `1e2`) or above
+`2^53 - 1` counts as unreported; a summed count above `2^53 - 1` is `2^53 - 1`. `cached_tokens` is the prompt-cache
+subset already counted inside `input_tokens`, never added on top.
 
 | Dialect | `input_tokens` | `output_tokens` | `cached_tokens` |
 | --- | --- | --- | --- |

@@ -1,7 +1,13 @@
 import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
 import type { LlmProvider } from "../provider.js";
-import { isPlainObject, type Message, type ModelInfo, parseWireJson } from "../types.js";
+import {
+  isPlainObject,
+  type Message,
+  type ModelInfo,
+  parseWireJson,
+  writtenAsInteger,
+} from "../types.js";
 
 const lossyDecoder = new TextDecoder("utf-8", { fatal: false });
 
@@ -21,8 +27,16 @@ export function asNonEmptyString(val: unknown): string | undefined {
   return typeof val === "string" && val.length > 0 ? val : undefined;
 }
 
-/** A non-negative safe integer, or `undefined` for anything else (a negative or fractional count is unreported). */
-export function asNonNegInt(val: unknown): number | undefined {
+/**
+ * `obj[key]` as a non-negative safe integer, or `undefined` for anything else: a negative or
+ * fractional number, or one written with a fraction or an exponent (`12.0`, `1e2`), is not an
+ * integer (spec §7).
+ */
+export function nonNegIntField(obj: object | undefined, key: string): number | undefined {
+  if (obj === undefined || !writtenAsInteger(obj, key)) {
+    return undefined;
+  }
+  const val: unknown = (obj as Record<string, unknown>)[key];
   if (typeof val === "number" && Number.isSafeInteger(val) && val >= 0) {
     return val;
   }
@@ -38,13 +52,6 @@ export function sumTokenCounts(...counts: number[]): number {
     counts.reduce((sum, n) => sum + n, 0),
     MAX_TOKEN_COUNT,
   );
-}
-
-export function asNonNegSafeInt(val: unknown): number | undefined {
-  if (typeof val === "number" && Number.isSafeInteger(val) && val >= 0) {
-    return val;
-  }
-  return undefined;
 }
 
 /** Parses OpenAI / OpenAI-compatible / Azure / OpenRouter `{ data: [{ id, ... }] }` model lists. */
@@ -78,7 +85,7 @@ export function parseOpenAiModelsList(
     }
     const displayName = includeOpenRouterFields ? asNonEmptyString(obj["name"]) : undefined;
     const contextWindow = includeOpenRouterFields
-      ? asNonNegSafeInt(obj["context_length"])
+      ? nonNegIntField(obj, "context_length")
       : undefined;
     models.push({
       id,

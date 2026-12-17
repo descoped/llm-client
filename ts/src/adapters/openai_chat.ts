@@ -35,11 +35,11 @@ import {
 } from "../types.js";
 import {
   asNonEmptyString,
-  asNonNegInt,
   asRecord,
   asString,
   decodeUtf8Lossy,
   encodePathSegment,
+  nonNegIntField,
   parseOpenAiError,
   parseOpenAiModelsList,
 } from "./shared.js";
@@ -648,10 +648,10 @@ function parseChatUsage(usageVal: unknown): TokenUsage {
   if (u === undefined) {
     return { input_tokens: 0, output_tokens: 0, cached_tokens: 0 };
   }
-  const input_tokens = asNonNegInt(u["prompt_tokens"]) ?? 0;
-  const output_tokens = asNonNegInt(u["completion_tokens"]) ?? 0;
+  const input_tokens = nonNegIntField(u, "prompt_tokens") ?? 0;
+  const output_tokens = nonNegIntField(u, "completion_tokens") ?? 0;
   const details = asRecord(u["prompt_tokens_details"]);
-  const cached_tokens = asNonNegInt(details?.["cached_tokens"]) ?? 0;
+  const cached_tokens = nonNegIntField(details, "cached_tokens") ?? 0;
   return { input_tokens, output_tokens, cached_tokens };
 }
 
@@ -827,7 +827,7 @@ function classifyChatErrorObject(
   const code = asNonEmptyString(errObj["code"]);
   const ty = asNonEmptyString(errObj["type"]);
   const msg = asString(errObj["message"]) ?? "upstream stream error";
-  const statusNum = asNonNegInt(errObj["code"]) ?? asNonNegInt(errObj["status"]);
+  const statusNum = nonNegIntField(errObj, "code") ?? nonNegIntField(errObj, "status");
   if (isOpenRouter && statusNum !== undefined) {
     const orErr = classifyOpenRouterError(statusNum, rawBody);
     if (orErr !== undefined) {
@@ -952,7 +952,7 @@ class ChatStreamTranslator {
             if (tc === undefined) {
               continue;
             }
-            const idx = asNonNegInt(tc["index"]) ?? 0;
+            const idx = nonNegIntField(tc, "index") ?? 0;
             const rawId = asNonEmptyString(tc["id"]);
             const func = asRecord(tc["function"]);
             const name = asNonEmptyString(func?.["name"]);
