@@ -9,7 +9,6 @@ import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.error.ProfileError;
 import io.descoped.llm.client.error.ProfileException;
-import io.descoped.llm.client.internal.AsciiHosts;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -113,27 +112,6 @@ class ErrorTextTest {
                             () -> LlmProviders.openaiCompatible(raw).close(),
                             raw);
             assertInstanceOf(LlmProviderError.Configuration.class, direct.error(), raw);
-        }
-    }
-
-    @Test
-    void internationalizedBaseUrlHostIsSentInItsAsciiForm() {
-        ProviderProfile profile =
-                ProviderProfile.of(
-                        ProviderProfileParams.builder("p", ProviderKind.OPENAI_COMPATIBLE)
-                                .baseUrl("https://ex\u00e4mple.com:8443/api/")
-                                .build());
-        // The profile keeps the host as written, as the other languages do (spec §2.3).
-        assertEquals("https://ex\u00e4mple.com:8443/api", profile.baseUrl().orElseThrow());
-        // The request is built from the IDNA ASCII form, which java.net.http accepts.
-        String requestBase =
-                AsciiHosts.requestBase(profile.baseUrl().orElseThrow());
-        assertEquals("https://xn--exmple-cua.com:8443/api", requestBase);
-        java.net.http.HttpRequest.newBuilder(
-                java.net.URI.create(requestBase + "/v1/chat/completions"));
-        try (LlmProvider provider =
-                LlmProviders.openaiCompatible("https://ex\u00e4mple.com", "sk-test")) {
-            assertEquals(ProviderKind.OPENAI_COMPATIBLE, provider.kind());
         }
     }
 }

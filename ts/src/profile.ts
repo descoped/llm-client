@@ -95,6 +95,7 @@ function isLoopbackAuthority(authority: string): boolean {
 const WHITE_SPACE = /\p{White_Space}/u;
 const WHITE_SPACE_ONLY = /^\p{White_Space}*$/u;
 const WHITE_SPACE_EDGES = /^\p{White_Space}+|\p{White_Space}+$/gu;
+const NON_ASCII = /[^\x00-\x7f]/;
 
 function validateAndNormalizeBaseUrl(raw: string): { normalized: string; loopback: boolean } {
   if (raw.length === 0) {
@@ -130,6 +131,25 @@ function validateAndNormalizeBaseUrl(raw: string): { normalized: string; loopbac
     });
   }
 
+  // The authority is judged as written, so it must be what the URL parser connects to: ASCII only
+  // (an IDNA mapping would turn it into another host), and no `\` (read as a path delimiter) or
+  // `%` (decoded into the host).
+  const afterScheme = raw.slice(schemeEnd + 3);
+  const authorityEnd = afterScheme.search(/[/?#]/);
+  const authority = authorityEnd === -1 ? afterScheme : afterScheme.slice(0, authorityEnd);
+  if (NON_ASCII.test(authority)) {
+    throw new ProfileValidationError({
+      kind: "invalid_base_url",
+      detail: "base_url host must be ASCII; write an internationalized host in its IDNA form (xn--)",
+    });
+  }
+  if (authority.includes("\\") || authority.includes("%")) {
+    throw new ProfileValidationError({
+      kind: "invalid_base_url",
+      detail: "base_url authority must not contain '\\' or '%'",
+    });
+  }
+
   let parsed: URL;
   try {
     parsed = new URL(raw);
@@ -148,9 +168,6 @@ function validateAndNormalizeBaseUrl(raw: string): { normalized: string; loopbac
     });
   }
   // The authority as written, so a bare `@` (`https://@example.com`) is userinfo too.
-  const afterScheme = raw.slice(schemeEnd + 3);
-  const authorityEnd = afterScheme.search(/[/?#]/);
-  const authority = authorityEnd === -1 ? afterScheme : afterScheme.slice(0, authorityEnd);
   if (authority.includes("@")) {
     throw new ProfileValidationError({
       kind: "invalid_base_url",

@@ -401,9 +401,9 @@ class HttpEgress:
             try:
                 req = build_request(client)
             except (httpx.InvalidURL, UnicodeError) as exc:
-                # A URL httpx refuses (a bad IPv6 literal, an IDNA host); nothing is sent. The body
-                # is encoded by the adapters (json_body). Raised outside the handler so the builtin
-                # error, which holds the URL, is not chained.
+                # A URL httpx refuses (a bad IPv6 literal, an xn-- label that is not IDNA); nothing
+                # is sent. The body is encoded by the adapters (json_body). Raised outside the
+                # handler so the builtin error, which holds the URL, is not chained.
                 url_error = type(exc).__name__
             if url_error is not None:
                 raise LlmProviderError.configuration(f"request URL is not usable: {url_error}")

@@ -21,7 +21,6 @@ import io.descoped.llm.client.ToolChoice;
 import io.descoped.llm.client.ToolDefinition;
 import io.descoped.llm.client.UpstreamRoute;
 import io.descoped.llm.client.error.LlmProviderError;
-import io.descoped.llm.client.internal.AsciiHosts;
 import io.descoped.llm.client.internal.egress.HttpEgress;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
@@ -105,13 +104,12 @@ public final class OpenAiChatProvider implements LlmProvider {
                         : DEFAULT_CAPABILITIES;
     }
 
-    URI endpointUri() {
+    private URI endpointUri() {
         String url =
                 switch (dialect) {
                     case AZURE -> {
                         String base =
                                 profile.baseUrl()
-                                        .map(AsciiHosts::requestBase)
                                         .orElseThrow(
                                                 () ->
                                                         new LlmProviderError.Configuration(
@@ -140,7 +138,6 @@ public final class OpenAiChatProvider implements LlmProvider {
                     case GENERIC_COMPAT -> {
                         String base =
                                 profile.baseUrl()
-                                        .map(AsciiHosts::requestBase)
                                         .orElseThrow(
                                                 () ->
                                                         new LlmProviderError.Configuration(
@@ -149,22 +146,19 @@ public final class OpenAiChatProvider implements LlmProvider {
                         yield base + "/v1/chat/completions";
                     }
                     case OPENROUTER -> {
-                        String base =
-                                AsciiHosts.requestBase(
-                                        profile.baseUrl().orElse(OPENROUTER_DEFAULT_BASE_URL));
+                        String base = profile.baseUrl().orElse(OPENROUTER_DEFAULT_BASE_URL);
                         yield base + "/chat/completions";
                     }
                 };
         return URI.create(url);
     }
 
-    URI modelsUri() {
+    private URI modelsUri() {
         String url =
                 switch (dialect) {
                     case AZURE -> {
                         String base =
                                 profile.baseUrl()
-                                        .map(AsciiHosts::requestBase)
                                         .orElseThrow(
                                                 () ->
                                                         new LlmProviderError.Configuration(
@@ -184,7 +178,6 @@ public final class OpenAiChatProvider implements LlmProvider {
                     case GENERIC_COMPAT -> {
                         String base =
                                 profile.baseUrl()
-                                        .map(AsciiHosts::requestBase)
                                         .orElseThrow(
                                                 () ->
                                                         new LlmProviderError.Configuration(
@@ -193,9 +186,7 @@ public final class OpenAiChatProvider implements LlmProvider {
                         yield base + "/v1/models";
                     }
                     case OPENROUTER -> {
-                        String base =
-                                AsciiHosts.requestBase(
-                                        profile.baseUrl().orElse(OPENROUTER_DEFAULT_BASE_URL));
+                        String base = profile.baseUrl().orElse(OPENROUTER_DEFAULT_BASE_URL);
                         yield base + "/models";
                     }
                 };

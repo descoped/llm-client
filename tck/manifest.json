@@ -110,7 +110,12 @@
       "file": "vectors/profile-validation.json",
       "cases": [
         "vectors/profile/valid-openai-minimal",
-        "vectors/profile/valid-internationalized-host-kept-as-written",
+        "vectors/profile/valid-idna-ascii-host-as-written",
+        "vectors/profile/err-non-ascii-host",
+        "vectors/profile/err-non-ascii-host-deviation-character",
+        "vectors/profile/err-non-ascii-host-c1-control",
+        "vectors/profile/err-backslash-in-authority",
+        "vectors/profile/err-percent-escape-in-authority",
         "vectors/profile/valid-trailing-slash-normalized",
         "vectors/profile/valid-loopback-authless",
         "vectors/profile/valid-loopback-ipv6",
