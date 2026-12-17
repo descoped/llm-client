@@ -359,6 +359,78 @@
       }
     },
     {
+      "id": "wire/list-models/gemini-limits-written-with-fraction-or-exponent-unreported",
+      "description": "A Gemini token limit written with a fraction or an exponent (1e6, 8192.0) is not an integer, so context_window and max_output are unreported (null)",
+      "mode": "list_models",
+      "profile": {
+        "id": "gemini-models",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "gem-tck-key"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1beta/models",
+            "query": {
+              "pageSize": "1000"
+            },
+            "required_headers": {
+              "x-goog-api-key": "gem-tck-key"
+            },
+            "forbidden_headers": [
+              "authorization"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "models": [
+                {
+                  "name": "models/gemini-3.5-flash-lite",
+                  "displayName": "Gemini 3.5 Flash Lite",
+                  "inputTokenLimit": 1e6,
+                  "outputTokenLimit": 8192.0
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "models": [
+          {
+            "id": "gemini-3.5-flash-lite",
+            "display_name": "Gemini 3.5 Flash Lite",
+            "context_window": null,
+            "max_output": null
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "list_models",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "list_models",
+            "outcome": "ok",
+            "attempts": 1,
+            "has_usage": false
+          }
+        }
+      }
+    },
+    {
       "id": "wire/list-models/anthropic-oauth-paginated",
       "description": "Anthropic paginates GET /v1/models?limit=1000 via URL-encoded after_id with anthropic-version and OAuth beta headers",
       "mode": "list_models",

@@ -1001,6 +1001,95 @@
       }
     },
     {
+      "id": "wire/gemini/usage-counts-written-with-fraction-or-exponent-unreported",
+      "description": "A Gemini usage count written with a fraction or an exponent (9.0, 1e1, 2.0) is not an integer and counts as unreported (0) in each bucket of the sum",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 128,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "text": "ok"
+                      }
+                    ]
+                  },
+                  "finishReason": "STOP"
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 9.0,
+                "candidatesTokenCount": 5,
+                "thoughtsTokenCount": 1e1,
+                "cachedContentTokenCount": 2.0
+              },
+              "modelVersion": "gemini-3.8-flash"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "ok"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 0,
+            "output_tokens": 5,
+            "cached_tokens": 0
+          },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
       "id": "wire/gemini/usage-beyond-2-53-unreported-and-sum-capped",
       "description": "A Gemini count above 2^53 - 1 is unreported, and candidates + thoughts above 2^53 - 1 is 2^53 - 1",
       "mode": "unary",

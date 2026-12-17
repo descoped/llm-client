@@ -322,6 +322,18 @@ export function parseWireJson(text: string): unknown {
  */
 const NON_INTEGER_LEXEMES = new WeakMap<object, Set<string>>();
 
+// `parseWireJson` needs the written form of each number (`JSON.parse` source text access, Node.js
+// 24 and later). A runtime without it would read `12.0` as an integer, unlike every other
+// language, so loading fails there instead.
+if (
+  JSON.parse(
+    "1.0",
+    (_key: string, _value: unknown, context?: { source?: string }): unknown => context?.source,
+  ) !== "1.0"
+) {
+  throw new Error("@descoped/llm-client needs JSON.parse source text access (Node.js 24 or later)");
+}
+
 function isObject(value: unknown): value is object {
   return typeof value === "object" && value !== null;
 }
