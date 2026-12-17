@@ -9,6 +9,7 @@ import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.error.ProfileError;
 import io.descoped.llm.client.error.ProfileException;
+import io.descoped.llm.client.internal.AsciiHosts;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -126,8 +127,7 @@ class ErrorTextTest {
         assertEquals("https://ex\u00e4mple.com:8443/api", profile.baseUrl().orElseThrow());
         // The request is built from the IDNA ASCII form, which java.net.http accepts.
         String requestBase =
-                io.descoped.llm.client.internal.AsciiHosts.requestBase(
-                        profile.baseUrl().orElseThrow());
+                AsciiHosts.requestBase(profile.baseUrl().orElseThrow());
         assertEquals("https://xn--exmple-cua.com:8443/api", requestBase);
         java.net.http.HttpRequest.newBuilder(
                 java.net.URI.create(requestBase + "/v1/chat/completions"));

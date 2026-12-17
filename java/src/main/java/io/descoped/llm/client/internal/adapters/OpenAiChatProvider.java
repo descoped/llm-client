@@ -1,7 +1,5 @@
 package io.descoped.llm.client.internal.adapters;
 
-import io.descoped.llm.client.internal.AsciiHosts;
-
 import io.descoped.llm.client.CancellationToken;
 import io.descoped.llm.client.ClientOptions;
 import io.descoped.llm.client.ContentBlock;
@@ -22,8 +20,9 @@ import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.ToolChoice;
 import io.descoped.llm.client.ToolDefinition;
 import io.descoped.llm.client.UpstreamRoute;
-import io.descoped.llm.client.internal.egress.HttpEgress;
 import io.descoped.llm.client.error.LlmProviderError;
+import io.descoped.llm.client.internal.AsciiHosts;
+import io.descoped.llm.client.internal.egress.HttpEgress;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
 import io.descoped.llm.client.schema.SchemaValidator;
@@ -106,12 +105,13 @@ public final class OpenAiChatProvider implements LlmProvider {
                         : DEFAULT_CAPABILITIES;
     }
 
-    private URI endpointUri() {
+    URI endpointUri() {
         String url =
                 switch (dialect) {
                     case AZURE -> {
                         String base =
                                 profile.baseUrl()
+                                        .map(AsciiHosts::requestBase)
                                         .orElseThrow(
                                                 () ->
                                                         new LlmProviderError.Configuration(
@@ -140,6 +140,7 @@ public final class OpenAiChatProvider implements LlmProvider {
                     case GENERIC_COMPAT -> {
                         String base =
                                 profile.baseUrl()
+                                        .map(AsciiHosts::requestBase)
                                         .orElseThrow(
                                                 () ->
                                                         new LlmProviderError.Configuration(
@@ -148,19 +149,22 @@ public final class OpenAiChatProvider implements LlmProvider {
                         yield base + "/v1/chat/completions";
                     }
                     case OPENROUTER -> {
-                        String base = profile.baseUrl().orElse(OPENROUTER_DEFAULT_BASE_URL);
+                        String base =
+                                AsciiHosts.requestBase(
+                                        profile.baseUrl().orElse(OPENROUTER_DEFAULT_BASE_URL));
                         yield base + "/chat/completions";
                     }
                 };
-        return URI.create(AsciiHosts.requestBase(url));
+        return URI.create(url);
     }
 
-    private URI modelsUri() {
+    URI modelsUri() {
         String url =
                 switch (dialect) {
                     case AZURE -> {
                         String base =
                                 profile.baseUrl()
+                                        .map(AsciiHosts::requestBase)
                                         .orElseThrow(
                                                 () ->
                                                         new LlmProviderError.Configuration(
@@ -180,6 +184,7 @@ public final class OpenAiChatProvider implements LlmProvider {
                     case GENERIC_COMPAT -> {
                         String base =
                                 profile.baseUrl()
+                                        .map(AsciiHosts::requestBase)
                                         .orElseThrow(
                                                 () ->
                                                         new LlmProviderError.Configuration(
@@ -188,11 +193,13 @@ public final class OpenAiChatProvider implements LlmProvider {
                         yield base + "/v1/models";
                     }
                     case OPENROUTER -> {
-                        String base = profile.baseUrl().orElse(OPENROUTER_DEFAULT_BASE_URL);
+                        String base =
+                                AsciiHosts.requestBase(
+                                        profile.baseUrl().orElse(OPENROUTER_DEFAULT_BASE_URL));
                         yield base + "/models";
                     }
                 };
-        return URI.create(AsciiHosts.requestBase(url));
+        return URI.create(url);
     }
 
     private void checkNotClosed() {

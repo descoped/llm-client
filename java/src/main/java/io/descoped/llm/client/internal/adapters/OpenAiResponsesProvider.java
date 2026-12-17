@@ -1,7 +1,5 @@
 package io.descoped.llm.client.internal.adapters;
 
-import io.descoped.llm.client.internal.AsciiHosts;
-
 import io.descoped.llm.client.CancellationToken;
 import io.descoped.llm.client.ClientOptions;
 import io.descoped.llm.client.ContentBlock;
@@ -22,8 +20,9 @@ import io.descoped.llm.client.SafetyCategory;
 import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.ToolChoice;
 import io.descoped.llm.client.ToolDefinition;
-import io.descoped.llm.client.internal.egress.HttpEgress;
 import io.descoped.llm.client.error.LlmProviderError;
+import io.descoped.llm.client.internal.AsciiHosts;
+import io.descoped.llm.client.internal.egress.HttpEgress;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
 import io.descoped.llm.client.schema.SchemaValidator;

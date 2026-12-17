@@ -1,5 +1,6 @@
 package io.descoped.llm.client.internal;
 
+import io.descoped.llm.client.error.LlmProviderError;
 import java.net.IDN;
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -8,7 +9,7 @@ import java.util.Optional;
 /**
  * The form of a {@code base_url} that {@code java.net.http} can send to. A profile keeps its
  * {@code base_url} as written, as the other languages do (spec §2.3); only the request is built
- * from this form.
+ * from this form. Internal: this package is not exported and is not API.
  */
 public final class AsciiHosts {
 
@@ -59,9 +60,17 @@ public final class AsciiHosts {
         return Optional.empty();
     }
 
-    /** The request form of a {@code base_url} a profile has already validated. */
+    /**
+     * The request form of a {@code base_url} a profile has already validated, so it always has
+     * one; should it not, the call fails as {@code configuration}, never outside the closed error
+     * set.
+     */
     public static String requestBase(String validatedUrl) {
         return requestForm(validatedUrl)
-                .orElseThrow(() -> new IllegalStateException("base_url was not validated"));
+                .orElseThrow(
+                        () ->
+                                new LlmProviderError.Configuration(
+                                                "base_url host has no form java.net.http can send to")
+                                        .toException());
     }
 }
