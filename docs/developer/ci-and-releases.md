@@ -60,14 +60,17 @@ schedule and manual dispatch scan all six targets (`actions`, `go`, `java-kotlin
 
 ## Dependency updates
 
-`.github/renovate.json` schedules weekly updates before 06:00 Monday (`Europe/Oslo`) and enforces a three-day
-`minimumReleaseAge` soak window. Digest updates, pin updates, and `@krantho/**` site packages are exempt from the soak.
+`.github/renovate.json` schedules weekly updates before 06:00 Monday (`Europe/Oslo`) and holds each version update
+for a three-day `minimumReleaseAge` soak. Digest updates, pin updates, and `@krantho/**` site packages are exempt from
+the soak.
 
 Non-major library updates across all five implementations arrive in one grouped pull request
 (`non-major dependencies`). GitHub Actions stay in a separate pull request (`GitHub Actions`) pinned by full commit SHA.
 
 Renovate does not bump language floor versions (`java-jdk` is disabled, and `typescript` stays on `<7`). Lockfile
-maintenance runs on the first day of each month and merges automatically once all CI checks pass.
+maintenance runs on the first day of each month and merges automatically once all CI checks pass. The soak does not
+hold it: the package managers regenerate the lockfiles, so Renovate does not check the release age of each transitive
+package they pick (the npm preset turns the soak off for it explicitly).
 
 ## Live vendor smoke tests
 
