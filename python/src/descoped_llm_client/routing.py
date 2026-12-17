@@ -38,23 +38,32 @@ def resolve_model_route(
     listing_providers: set[str] = set()
     explicit_matches: dict[str, set[str]] = {}
     wildcard_matches: dict[str, set[str]] = {}
+    # Surviving profiles are counted by position, not by id: two profiles that share an id
+    # are two competitors (spec §5.1).
+    explicit_profiles: set[int] = set()
+    wildcard_profiles: set[int] = set()
 
     for spec in matching_specs:
         listing_providers.add(spec.provider)
-        for profile in profiles:
+        for index, profile in enumerate(profiles):
             if profile.kind.catalog_provider() != spec.provider:
                 continue
             if not profile.serves:
+                wildcard_profiles.add(index)
                 wildcard_matches.setdefault(profile.id, set()).add(spec.id)
             elif spec.id in profile.serves:
+                explicit_profiles.add(index)
                 explicit_matches.setdefault(profile.id, set()).add(spec.id)
 
-    winners = explicit_matches if explicit_matches else wildcard_matches
+    if explicit_matches:
+        winners, competitors = explicit_matches, len(explicit_profiles)
+    else:
+        winners, competitors = wildcard_matches, len(wildcard_profiles)
 
     if not winners:
         raise ModelRouteError.no_configured_provider(model, tuple(sorted(listing_providers)))
 
-    if len(winners) == 1:
+    if competitors == 1:
         profile_id, canonical_models = next(iter(winners.items()))
         if len(canonical_models) > 1:
             raise ModelRouteError.ambiguous_provider(model, (profile_id,))

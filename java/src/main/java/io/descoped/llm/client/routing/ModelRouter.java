@@ -9,9 +9,11 @@ import io.descoped.llm.client.ProviderProfile;
 import io.descoped.llm.client.error.ModelRouteError;
 import io.descoped.llm.client.error.ModelRouteException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 
@@ -54,18 +56,25 @@ public final class ModelRouter {
         TreeSet<String> listingProviders = new TreeSet<>(CODE_POINT_ORDER);
         TreeMap<String, TreeSet<String>> explicitMatches = new TreeMap<>(CODE_POINT_ORDER);
         TreeMap<String, TreeSet<String>> wildcardMatches = new TreeMap<>(CODE_POINT_ORDER);
+        // Surviving profiles are counted by position, not by id: two profiles that share an id
+        // are two competitors (spec §5.1).
+        Set<Integer> explicitProfiles = new HashSet<>();
+        Set<Integer> wildcardProfiles = new HashSet<>();
 
         for (ModelSpec spec : matchingSpecs) {
             listingProviders.add(spec.provider());
-            for (ProviderProfile profile : profiles) {
+            for (int index = 0; index < profiles.size(); index++) {
+                ProviderProfile profile = profiles.get(index);
                 if (!profile.kind().catalogProvider().equals(spec.provider())) {
                     continue;
                 }
                 if (profile.serves().isEmpty()) {
+                    wildcardProfiles.add(index);
                     wildcardMatches
                             .computeIfAbsent(profile.id(), _ -> new TreeSet<>(CODE_POINT_ORDER))
                             .add(spec.id());
                 } else if (profile.serves().contains(spec.id())) {
+                    explicitProfiles.add(index);
                     explicitMatches
                             .computeIfAbsent(profile.id(), _ -> new TreeSet<>(CODE_POINT_ORDER))
                             .add(spec.id());
@@ -73,14 +82,15 @@ public final class ModelRouter {
             }
         }
 
-        TreeMap<String, TreeSet<String>> winners =
-                !explicitMatches.isEmpty() ? explicitMatches : wildcardMatches;
+        boolean explicit = !explicitMatches.isEmpty();
+        TreeMap<String, TreeSet<String>> winners = explicit ? explicitMatches : wildcardMatches;
+        int competitors = explicit ? explicitProfiles.size() : wildcardProfiles.size();
 
         if (winners.isEmpty()) {
             throw new ModelRouteError.NoConfiguredProvider(model, List.copyOf(listingProviders))
                     .toException();
         }
-        if (winners.size() == 1) {
+        if (competitors == 1) {
             Map.Entry<String, TreeSet<String>> entry = winners.firstEntry();
             String profileId = entry.getKey();
             TreeSet<String> canonicalModels = entry.getValue();

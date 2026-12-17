@@ -48,14 +48,19 @@ export function resolveModelRoute(
   const listingProviders = new Set<string>();
   const explicitMatches = new Map<string, Set<string>>();
   const wildcardMatches = new Map<string, Set<string>>();
+  // Surviving profiles are counted by position, not by id: two profiles that share an id
+  // are two competitors (spec §5.1).
+  const explicitProfiles = new Set<number>();
+  const wildcardProfiles = new Set<number>();
 
   for (const spec of matchingSpecs) {
     listingProviders.add(spec.provider);
-    for (const profile of profiles) {
+    for (const [index, profile] of profiles.entries()) {
       if (catalogProviderForKind(profile.kind) !== spec.provider) {
         continue;
       }
       if (profile.serves.length === 0) {
+        wildcardProfiles.add(index);
         let models = wildcardMatches.get(profile.id);
         if (models === undefined) {
           models = new Set<string>();
@@ -63,6 +68,7 @@ export function resolveModelRoute(
         }
         models.add(spec.id);
       } else if (profile.serves.includes(spec.id)) {
+        explicitProfiles.add(index);
         let models = explicitMatches.get(profile.id);
         if (models === undefined) {
           models = new Set<string>();
@@ -73,7 +79,10 @@ export function resolveModelRoute(
     }
   }
 
-  const winners = explicitMatches.size > 0 ? explicitMatches : wildcardMatches;
+  const [winners, competitors] =
+    explicitMatches.size > 0
+      ? [explicitMatches, explicitProfiles.size]
+      : [wildcardMatches, wildcardProfiles.size];
 
   if (winners.size === 0) {
     throw new ModelRoutingError({
@@ -83,7 +92,7 @@ export function resolveModelRoute(
     });
   }
 
-  if (winners.size === 1) {
+  if (competitors === 1) {
     const firstEntry = winners.entries().next().value;
     if (firstEntry === undefined) {
       throw new ModelRoutingError({

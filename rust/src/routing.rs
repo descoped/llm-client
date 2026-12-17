@@ -33,19 +33,25 @@ pub fn resolve_model_route(
     let mut listing_providers = BTreeSet::new();
     let mut explicit_matches: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut wildcard_matches: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    // Surviving profiles are counted by position, not by id: two profiles that share an id
+    // are two competitors (spec §5.1).
+    let mut explicit_profiles = BTreeSet::new();
+    let mut wildcard_profiles = BTreeSet::new();
 
     for spec in &matching_specs {
         listing_providers.insert(spec.provider.clone());
-        for profile in profiles {
+        for (index, profile) in profiles.iter().enumerate() {
             if profile.kind().catalog_provider() != spec.provider {
                 continue;
             }
             if profile.serves().is_empty() {
+                wildcard_profiles.insert(index);
                 wildcard_matches
                     .entry(profile.id().to_string())
                     .or_default()
                     .insert(spec.id.clone());
             } else if profile.serves().iter().any(|s| s == &spec.id) {
+                explicit_profiles.insert(index);
                 explicit_matches
                     .entry(profile.id().to_string())
                     .or_default()
@@ -54,13 +60,13 @@ pub fn resolve_model_route(
         }
     }
 
-    let winners = if !explicit_matches.is_empty() {
-        explicit_matches
+    let (winners, competitors) = if explicit_matches.is_empty() {
+        (wildcard_matches, wildcard_profiles.len())
     } else {
-        wildcard_matches
+        (explicit_matches, explicit_profiles.len())
     };
 
-    match winners.len() {
+    match competitors {
         0 => Err(ModelRouteError::NoConfiguredProvider {
             model: model.to_string(),
             providers: listing_providers.into_iter().collect(),

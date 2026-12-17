@@ -54,6 +54,32 @@
       "max_output": 64000,
       "capabilities": ["basic_completion", "streaming", "tool_use"],
       "supported_reasoning": []
+    },
+    {
+      "provider": "anthropic",
+      "id": "claude-haiku-4-5",
+      "aliases": [
+        "haiku"
+      ],
+      "context_window": 200000,
+      "max_output": 64000,
+      "capabilities": [
+        "basic_completion",
+        "streaming"
+      ],
+      "supported_reasoning": []
+    },
+    {
+      "provider": "anthropic",
+      "id": "haiku",
+      "aliases": [],
+      "context_window": 200000,
+      "max_output": 64000,
+      "capabilities": [
+        "basic_completion",
+        "streaming"
+      ],
+      "supported_reasoning": []
     }
   ],
   "cases": [
@@ -140,6 +166,52 @@
         "error_kind": "ambiguous_provider",
         "model": "gemini-3.8-flash",
         "profiles": ["gem-a", "gem-b"]
+      }
+    },
+    {
+      "id": "vectors/routing/err-ambiguous-one-profile-two-canonical-models",
+      "description": "One wildcard profile that binds two matched specs (an alias of one is the id of the other) MUST fail closed; profiles names that profile",
+      "model": "haiku",
+      "profiles": [
+        {
+          "id": "anthropic-main",
+          "kind": "anthropic",
+          "serves": []
+        }
+      ],
+      "expected": {
+        "ok": false,
+        "error_kind": "ambiguous_provider",
+        "model": "haiku",
+        "profiles": [
+          "anthropic-main"
+        ]
+      }
+    },
+    {
+      "id": "vectors/routing/err-ambiguous-two-profiles-one-id",
+      "description": "Two distinct profiles that share an id are two competitors and MUST fail closed; profiles lists the id once",
+      "model": "gpt-6.2-sol",
+      "profiles": [
+        {
+          "id": "openai-x",
+          "kind": "openai",
+          "serves": []
+        },
+        {
+          "id": "openai-x",
+          "kind": "openai_compatible",
+          "base_url": "https://example.com/v1",
+          "serves": []
+        }
+      ],
+      "expected": {
+        "ok": false,
+        "error_kind": "ambiguous_provider",
+        "model": "gpt-6.2-sol",
+        "profiles": [
+          "openai-x"
+        ]
       }
     },
     {

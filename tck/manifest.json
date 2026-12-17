@@ -81,6 +81,8 @@
         "vectors/routing/err-no-configured-provider",
         "vectors/routing/err-ambiguous-no-namesake-tiebreak",
         "vectors/routing/err-ambiguous-two-explicit-serves",
+        "vectors/routing/err-ambiguous-one-profile-two-canonical-models",
+        "vectors/routing/err-ambiguous-two-profiles-one-id",
         "vectors/routing/one-key-many-models-anthropic",
         "vectors/routing/one-key-many-models-openai",
         "vectors/routing/one-key-many-models-google",

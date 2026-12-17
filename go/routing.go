@@ -34,20 +34,26 @@ func ResolveModelRoute(model string, catalog []ModelSpec, profiles []*ProviderPr
 	listingProviders := make(map[string]struct{})
 	explicitMatches := make(map[string]map[string]struct{})
 	wildcardMatches := make(map[string]map[string]struct{})
+	// Surviving profiles are counted by position, not by id: two profiles that share an id
+	// are two competitors (spec §5.1).
+	explicitProfiles := make(map[int]struct{})
+	wildcardProfiles := make(map[int]struct{})
 
 	for _, spec := range matchingSpecs {
 		listingProviders[spec.Provider] = struct{}{}
-		for _, profile := range profiles {
+		for index, profile := range profiles {
 			if profile.Kind().CatalogProvider() != spec.Provider {
 				continue
 			}
 			serves := profile.Serves()
 			if len(serves) == 0 {
+				wildcardProfiles[index] = struct{}{}
 				if wildcardMatches[profile.ID()] == nil {
 					wildcardMatches[profile.ID()] = make(map[string]struct{})
 				}
 				wildcardMatches[profile.ID()][spec.ID] = struct{}{}
 			} else if slices.Contains(serves, spec.ID) {
+				explicitProfiles[index] = struct{}{}
 				if explicitMatches[profile.ID()] == nil {
 					explicitMatches[profile.ID()] = make(map[string]struct{})
 				}
@@ -56,12 +62,12 @@ func ResolveModelRoute(model string, catalog []ModelSpec, profiles []*ProviderPr
 		}
 	}
 
-	winners := wildcardMatches
+	winners, competitors := wildcardMatches, len(wildcardProfiles)
 	if len(explicitMatches) > 0 {
-		winners = explicitMatches
+		winners, competitors = explicitMatches, len(explicitProfiles)
 	}
 
-	switch len(winners) {
+	switch competitors {
 	case 0:
 		providers := make([]string, 0, len(listingProviders))
 		for p := range listingProviders {
