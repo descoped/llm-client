@@ -8,7 +8,10 @@
  * {@code io.descoped.safe:safe-buffers} ({@code -Dio.descoped.llm.client.safeBuffers=true} or
  * {@link io.descoped.llm.client.SecretStorage#SAFE_BUFFERS}), which requires
  * {@code --enable-native-access=io.descoped.safe} (module path) or
- * {@code --enable-native-access=ALL-UNNAMED} (classpath) on JDK 25+.
+ * {@code --enable-native-access=ALL-UNNAMED} (classpath) on JDK 25+. On the module path the
+ * application must also resolve the optional module, with {@code requires io.descoped.safe;} in
+ * its own {@code module-info.java} or {@code --add-modules io.descoped.safe}: the {@code requires
+ * static} below never resolves it.
  */
 module io.descoped.llm.client {
     requires java.net.http;

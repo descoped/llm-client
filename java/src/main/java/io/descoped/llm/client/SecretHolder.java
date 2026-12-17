@@ -15,8 +15,9 @@ import java.util.function.Supplier;
 final class SecretHolder {
     private static final String SAFE_BUFFERS_MISSING_MSG =
             "SecretStorage.SAFE_BUFFERS is enabled, but optional dependency"
-                    + " 'io.descoped.safe:safe-buffers' is not available on the module path or"
-                    + " classpath";
+                    + " 'io.descoped.safe:safe-buffers' is not available: put it on the classpath,"
+                    + " or on the module path and resolve it with 'requires io.descoped.safe' or"
+                    + " '--add-modules io.descoped.safe'";
 
     private SecretHolder() {}
 

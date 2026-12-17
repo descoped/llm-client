@@ -24,8 +24,9 @@ public enum SecretStorage {
      * io.descoped.safe:safe-buffers} dependency. Requires {@code io.descoped.safe:safe-buffers} on
      * the module path or classpath and JDK native access ({@code
      * --enable-native-access=io.descoped.safe} on the module path, or {@code
-     * --enable-native-access=ALL-UNNAMED} on the classpath). Fails closed with {@link
-     * LlmProviderError.Configuration} when unavailable.
+     * --enable-native-access=ALL-UNNAMED} on the classpath). On the module path the application
+     * must also resolve the module, with {@code requires io.descoped.safe;} or {@code --add-modules
+     * io.descoped.safe}. Fails closed with {@link LlmProviderError.Configuration} when unavailable.
      */
     SAFE_BUFFERS;
 

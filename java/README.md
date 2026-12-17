@@ -50,7 +50,7 @@ If you want off-heap guarded native memory (`mlock` / guard pages via JDK FFM), 
 
 1. Add `io.descoped.safe:safe-buffers` to your application's `pom.xml`.
 2. Grant JDK 25+ native access on the JVM command line:
-   - **Module path:** `--enable-native-access=io.descoped.safe`
+   - **Module path:** `--enable-native-access=io.descoped.safe`, and resolve the optional module: add `requires io.descoped.safe;` to your application's `module-info.java` or pass `--add-modules io.descoped.safe` (the library's `requires static` never resolves it)
    - **Classpath:** `--enable-native-access=ALL-UNNAMED`
 3. Opt in either globally via `-Dio.descoped.llm.client.safeBuffers=true` or per credential via `ProviderCredential.apiKey(key, SecretStorage.SAFE_BUFFERS)` (and matching `oauthBearer` / `gcpAdc` overloads).
 
