@@ -266,7 +266,7 @@ func (p *OpenAIResponsesProvider) DispatchStream(ctx context.Context, req LlmReq
 	translator := &responsesStreamTranslator{
 		model:     req.Model,
 		openItems: make(map[uint64]string),
-		callArgs:  make(map[uint64]string),
+		callArgs:  make(map[uint64]*strings.Builder),
 	}
 	return p.egress.spawnSSEStream(ctx, resp, cancelReq, initial, translator.translate), nil
 }
@@ -539,13 +539,10 @@ func parseResponsesBody(val map[string]any, fallbackModel string) (*LlmResponse,
 				}
 				name, _ := jsonString(item, "name")
 				argsStr, _ := jsonString(item, "arguments")
-				if itemStatus, _ := jsonString(item, "status"); itemStatus == "incomplete" || !toolArgsComplete(argsStr) {
+				input, complete := toolArgsObject(argsStr)
+				if itemStatus, _ := jsonString(item, "status"); itemStatus == "incomplete" || !complete {
 					sawCutCall = true
 					continue
-				}
-				input := map[string]any{}
-				if argsStr != "" {
-					input, _ = decodeJSONMap([]byte(argsStr))
 				}
 				sawToolCall = true
 				content = append(content, ToolUseBlock{
@@ -648,19 +645,19 @@ type responsesStreamTranslator struct {
 	model     string
 	openItems map[uint64]string
 	// callArgs holds the joined argument deltas of each open function_call, by output index.
-	callArgs    map[uint64]string
+	callArgs    map[uint64]*strings.Builder
 	sawRefusal  bool
 	sawToolCall bool
 }
 
-// toolArgsComplete reports whether tool arguments are empty or a JSON object, judged as the
-// aggregator parses them.
-func toolArgsComplete(args string) bool {
+// toolArgsObject parses tool arguments as the aggregator does: empty arguments are an empty
+// object, and false means they are not a JSON object.
+func toolArgsObject(args string) (map[string]any, bool) {
 	if args == "" {
-		return true
+		return map[string]any{}, true
 	}
-	_, err := decodeJSONMap([]byte(args))
-	return err == nil
+	input, err := decodeJSONMap([]byte(args))
+	return input, err == nil
 }
 
 func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) {
@@ -705,7 +702,7 @@ func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 					id = "openai-call:" + mintUUIDv7()
 				}
 				name, _ := jsonString(item, "name")
-				t.callArgs[idx] = ""
+				t.callArgs[idx] = &strings.Builder{}
 				chunks = append(chunks, ToolUseStartChunk{ID: id, Name: name})
 			}
 		}
@@ -718,11 +715,14 @@ func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 				if item, ok := jsonMap(val, "item"); ok {
 					itemStatus, _ = jsonString(item, "status")
 				}
-				args := t.callArgs[idx]
+				args := ""
+				if b, open := t.callArgs[idx]; open {
+					args = b.String()
+				}
 				delete(t.callArgs, idx)
 				// An incomplete or cut-off call stays open: the aggregator discards it under
 				// max_tokens or filtered and fails closed otherwise (spec §7).
-				if itemStatus != "incomplete" && toolArgsComplete(args) {
+				if _, complete := toolArgsObject(args); itemStatus != "incomplete" && complete {
 					t.sawToolCall = true
 					chunks = append(chunks, ToolUseStopChunk{})
 				}
@@ -746,8 +746,8 @@ func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 	case "response.function_call_arguments.delta":
 		if delta, ok := jsonString(val, "delta"); ok && delta != "" {
 			idx, _ := jsonUint64(val, "output_index")
-			if args, open := t.callArgs[idx]; open {
-				t.callArgs[idx] = args + delta
+			if b, open := t.callArgs[idx]; open {
+				b.WriteString(delta)
 			}
 			chunks = append(chunks, ToolUseDeltaChunk{PartialArgs: delta})
 		}

@@ -486,10 +486,10 @@ def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
                 name = raw_name if isinstance(raw_name, str) else ""
                 raw_args = item.get("arguments")
                 args_str = raw_args if isinstance(raw_args, str) else ""
-                if item.get("status") == "incomplete" or not _tool_args_complete(args_str):
+                inp = _tool_args_object(args_str)
+                if item.get("status") == "incomplete" or inp is None:
                     saw_cut_call = True
                     continue
-                inp: dict[str, Any] = _loads_strict_json(args_str) if args_str else {}
                 saw_tool_call = True
                 content.append(ToolUseBlock(id=call_id, name=name, input=inp, signature=None))
             elif ty == "refusal":
@@ -534,14 +534,18 @@ def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
     )
 
 
-def _tool_args_complete(args: str) -> bool:
-    """Whether tool arguments are empty or a JSON object, judged as the aggregator parses them."""
+def _tool_args_object(args: str) -> dict[str, Any] | None:
+    """Tool arguments parsed as the aggregator parses them.
+
+    Empty arguments are ``{}``; None means they are not a JSON object.
+    """
     if not args:
-        return True
+        return {}
     try:
-        return isinstance(_loads_strict_json(args), dict)
+        parsed = _loads_strict_json(args)
     except (ValueError, RecursionError):
-        return False
+        return None
+    return parsed if isinstance(parsed, dict) else None
 
 
 class _ResponsesStreamTranslator:
@@ -549,7 +553,7 @@ class _ResponsesStreamTranslator:
         self._model = model
         self._open_items: dict[int, str] = {}
         # The joined argument deltas of each open function_call, by output index.
-        self._call_args: dict[int, str] = {}
+        self._call_args: dict[int, list[str]] = {}
         self._saw_refusal: bool = False
         self._saw_tool_call: bool = False
 
@@ -625,7 +629,7 @@ class _ResponsesStreamTranslator:
                     )
                     raw_name = item.get("name")
                     name = raw_name if isinstance(raw_name, str) else ""
-                    self._call_args[idx] = ""
+                    self._call_args[idx] = []
                     chunks.append(ToolUseStartChunk(id=call_id, name=name))
         elif event_name == "response.output_item.done":
             idx = as_nonneg_int(val.get("output_index"))
@@ -633,10 +637,10 @@ class _ResponsesStreamTranslator:
             item = val.get("item")
             if ty_str == "function_call":
                 item_status = item.get("status") if isinstance(item, dict) else None
-                args = self._call_args.pop(idx, "")
+                args = "".join(self._call_args.pop(idx, []))
                 # An incomplete or cut-off call stays open: the aggregator discards it under
                 # max_tokens or filtered and fails closed otherwise (spec §7).
-                if item_status != "incomplete" and _tool_args_complete(args):
+                if item_status != "incomplete" and _tool_args_object(args) is not None:
                     self._saw_tool_call = True
                     chunks.append(ToolUseStopChunk())
             elif ty_str == "reasoning" and isinstance(item, dict):
@@ -657,7 +661,7 @@ class _ResponsesStreamTranslator:
             if isinstance(delta, str) and delta:
                 idx = as_nonneg_int(val.get("output_index"))
                 if idx in self._call_args:
-                    self._call_args[idx] += delta
+                    self._call_args[idx].append(delta)
                 chunks.append(ToolUseDeltaChunk(partial_args=delta))
         elif event_name == "response.reasoning_summary_text.delta":
             delta = val.get("delta")
