@@ -1,14 +1,30 @@
 //! `ClientOptions` validation (spec §6.1): unusable options fail closed before any provider exists.
 
-use descoped_llm_client::egress::HttpEgress;
-use descoped_llm_client::{ClientOptions, LlmProviderError};
+use descoped_llm_client::adapters::openai_chat::OpenAiChatProvider;
+use descoped_llm_client::{
+    ClientOptions, LlmProviderError, ProviderCredential, ProviderKind, ProviderProfile,
+    ProviderProfileParams,
+};
 use std::time::Duration;
 
 fn assert_configuration(options: ClientOptions) {
-    match HttpEgress::new(options) {
+    match options.validate() {
         Err(LlmProviderError::Configuration { .. }) => {}
         other => panic!("expected configuration error, got {:?}", other.err()),
     }
+}
+
+fn loopback_profile() -> ProviderProfile {
+    ProviderProfile::new(
+        ProviderProfileParams::new("loopback", ProviderKind::OpenaiCompatible)
+            .with_base_url("http://127.0.0.1:1"),
+    )
+    .unwrap()
+}
+
+/// A concrete adapter, the only public way to build the egress.
+fn build_adapter(options: ClientOptions) -> Result<OpenAiChatProvider, LlmProviderError> {
+    OpenAiChatProvider::new_compatible(loopback_profile(), None, options)
 }
 
 #[test]
@@ -43,7 +59,8 @@ fn blank_or_multiline_openrouter_headers_are_refused() {
 
 #[test]
 fn defaults_and_zero_backoff_are_accepted() {
-    assert!(HttpEgress::new(ClientOptions::default()).is_ok());
+    assert!(ClientOptions::default().validate().is_ok());
+    assert!(build_adapter(ClientOptions::default()).is_ok());
     let options = ClientOptions {
         retry_backoff_base: Duration::ZERO,
         max_rate_limit_retries: 0,
@@ -51,7 +68,8 @@ fn defaults_and_zero_backoff_are_accepted() {
         openrouter_title: Some("My App".into()),
         ..ClientOptions::default()
     };
-    assert!(HttpEgress::new(options).is_ok());
+    assert!(options.validate().is_ok());
+    assert!(build_adapter(options).is_ok());
 }
 
 #[derive(Debug)]
@@ -64,17 +82,12 @@ fn a_concrete_adapter_refuses_an_observer_the_factory_would_attach() {
         observer: Some(std::sync::Arc::new(Silent)),
         ..ClientOptions::default()
     };
-    assert_configuration(options.clone());
+    match build_adapter(options.clone()) {
+        Err(LlmProviderError::Configuration { .. }) => {}
+        other => panic!("expected configuration error, got {:?}", other.err()),
+    }
 
     // The factory strips it before building the adapter and wraps the result instead.
-    let profile = descoped_llm_client::ProviderProfile::new(
-        descoped_llm_client::ProviderProfileParams::new(
-            "loopback",
-            descoped_llm_client::ProviderKind::OpenaiCompatible,
-        )
-        .with_base_url("http://127.0.0.1:1"),
-    )
-    .unwrap();
-    let credential = descoped_llm_client::ProviderCredential::api_key("k").unwrap();
-    descoped_llm_client::create_provider(profile, Some(credential), options).unwrap();
+    let credential = ProviderCredential::api_key("k").unwrap();
+    descoped_llm_client::create_provider(loopback_profile(), Some(credential), options).unwrap();
 }

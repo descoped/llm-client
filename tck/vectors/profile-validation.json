@@ -367,6 +367,58 @@
       }
     },
     {
+      "id": "vectors/profile/err-invalid-base-url-authority-after-path",
+      "description": "A '://' after the host (http:evil.example/://localhost) does not make localhost the authority: the scheme is not followed by //, so the URL is refused",
+      "input": {
+        "id": "bad-url-form",
+        "kind": "openai_compatible",
+        "base_url": "http:evil.example/://localhost"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-single-slash",
+      "description": "http:/evil.example/://localhost, with one slash after the scheme, is refused rather than read as loopback",
+      "input": {
+        "id": "bad-url-form",
+        "kind": "openai_compatible",
+        "base_url": "http:/evil.example/://localhost"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-backslash-authority",
+      "description": "http:\\\\evil.example/://localhost, with backslashes after the scheme, is refused rather than read as loopback",
+      "input": {
+        "id": "bad-url-form",
+        "kind": "openai_compatible",
+        "base_url": "http:\\\\evil.example/://localhost"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-empty-authority",
+      "description": "https:///api.example.com has an empty authority and is refused, although a lenient parser would take the host from the path",
+      "input": {
+        "id": "bad-url-form",
+        "kind": "openai_compatible",
+        "base_url": "https:///api.example.com"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
       "id": "vectors/profile/err-invalid-base-url-port-not-numeric",
       "description": "A non-numeric port is refused",
       "input": {

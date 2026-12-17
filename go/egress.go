@@ -162,6 +162,16 @@ type httpEgress struct {
 	options ClientOptions
 }
 
+// proxyUnlessPlainHTTP sends a plain http:// request, which can only reach a loopback host
+// (spec §2.3), direct; it never goes through a proxy, whatever HTTP_PROXY, ALL_PROXY or NO_PROXY
+// say (spec §6.1). https:// requests keep http.ProxyFromEnvironment.
+func proxyUnlessPlainHTTP(r *http.Request) (*url.URL, error) {
+	if r.URL.Scheme == "http" {
+		return nil, nil
+	}
+	return http.ProxyFromEnvironment(r)
+}
+
 func newHTTPEgress(options ClientOptions) *httpEgress {
 	opts := options.withDefaults()
 	dialer := &net.Dialer{
@@ -169,7 +179,7 @@ func newHTTPEgress(options ClientOptions) *httpEgress {
 		KeepAlive: 30 * time.Second,
 	}
 	transport := &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
+		Proxy:                 proxyUnlessPlainHTTP,
 		DialContext:           dialer.DialContext,
 		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          100,

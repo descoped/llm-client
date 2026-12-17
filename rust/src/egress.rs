@@ -192,20 +192,30 @@ pub struct HttpEgress {
 }
 
 impl HttpEgress {
-    pub fn new(options: ClientOptions) -> Result<Self, LlmProviderError> {
+    /// An egress for a provider's `base_url`. A plain `http://` base URL (loopback only, §2.3)
+    /// is sent direct: environment proxy variables are ignored for it (spec §6.1).
+    pub(crate) fn for_base_url(
+        options: ClientOptions,
+        base_url: Option<&str>,
+    ) -> Result<Self, LlmProviderError> {
         options.validate()?;
         if options.observer.is_some() {
             return Err(LlmProviderError::configuration(
                 "an observer is attached by create_provider or a direct vendor factory, not by a concrete adapter",
             ));
         }
-        let client = Client::builder()
+        let mut builder = Client::builder()
             .connect_timeout(options.connect_timeout)
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|e| {
-                LlmProviderError::configuration(format!("build HTTP client failed: {e}"))
-            })?;
+            .redirect(reqwest::redirect::Policy::none());
+        if base_url
+            .and_then(|url| url.get(..7))
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://"))
+        {
+            builder = builder.no_proxy();
+        }
+        let client = builder.build().map_err(|e| {
+            LlmProviderError::configuration(format!("build HTTP client failed: {e}"))
+        })?;
         Ok(Self { client, options })
     }
 

@@ -330,7 +330,7 @@ except LlmProviderError as err:
 
 ### Environment proxies and certificates
 
-The transport is `httpx` with its default `trust_env`, so the standard environment applies to every call: `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` route requests through a proxy, and `SSL_CERT_FILE` / `SSL_CERT_DIR` select the CA bundle. This is what corporate networks usually need; the loopback exception for plain `http://` is judged on the configured `base_url`, not on the proxy. The other languages follow their own platform defaults (Go and Rust read the proxy variables, Java uses its system properties, Node's `fetch` ignores them unless configured).
+The transport is `httpx` with its default `trust_env`, so the standard environment applies to every call: `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` route requests through a proxy, and `SSL_CERT_FILE` / `SSL_CERT_DIR` select the CA bundle. This is what corporate networks usually need. A plain `http://` request, which only a loopback `base_url` allows, never goes through a proxy: it is sent direct, so the key and prompt never leave the machine in clear text. The other languages follow the same rule and their own platform defaults for `https://` (Go and Rust read the proxy variables, Java uses its default `ProxySelector`, Node uses them only under `NODE_USE_ENV_PROXY`).
 
 ## Live Smoke Test
 

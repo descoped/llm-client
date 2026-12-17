@@ -268,7 +268,11 @@ class HttpEgress:
             write=options.connect_timeout,
             pool=options.connect_timeout,
         )
-        self._client = httpx.AsyncClient(timeout=timeout, follow_redirects=False)
+        # Plain http:// reaches only loopback (spec §2.3) and never goes through a proxy
+        # (spec §6.1): the `None` mount sends it direct whatever HTTP_PROXY or ALL_PROXY say.
+        self._client = httpx.AsyncClient(
+            timeout=timeout, follow_redirects=False, mounts={"http://": None}
+        )
 
     @property
     def options(self) -> ClientOptions:

@@ -21,6 +21,12 @@ export const MAX_RESPONSE_BODY_BYTES = 33_554_432;
  */
 const MAX_TIMER_MS = 2_147_483_647;
 
+/**
+ * The agent for plain `http://` requests, which reach only loopback (spec §2.3). It has no proxy,
+ * so `HTTP_PROXY` under `NODE_USE_ENV_PROXY` never routes them (spec §6.1).
+ */
+const DIRECT_HTTP_AGENT = new http.Agent({ keepAlive: true });
+
 const CANCEL_SENTINEL = Symbol("cancel");
 const TIMEOUT_SENTINEL = Symbol("timeout");
 
@@ -434,6 +440,7 @@ function sendNodeHttpRequest(
       const httpOpts = urlToHttpOptions(parsedUrl);
       clientReq = transport.request({
         ...httpOpts,
+        ...(isHttps ? {} : { agent: DIRECT_HTTP_AGENT }),
         path: extractRawRequestTarget(req.url, parsedUrl),
         method: req.method,
         headers,

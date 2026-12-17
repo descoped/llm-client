@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -108,8 +108,49 @@ class ProviderProfile:
     serves: tuple[str, ...]
     default_model: str | None
     default_reasoning: ReasoningEffort | None
-    allows_authless: bool
+    allows_authless: bool = field(init=False)
     """Whether a provider may be built without a credential: loopback `openai_compatible` only."""
+
+    def __post_init__(self) -> None:
+        # Every construction path (create, from_dict, the constructor, dataclasses.replace)
+        # runs the same rules, so an unvalidated profile cannot exist.
+        if not is_valid_identifier(self.id):
+            raise ProfileError.invalid_id("id must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
+
+        # Azure fields allowed ONLY on openai_compatible
+        if self.kind is not ProviderKind.OPENAI_COMPATIBLE:
+            if self.api_version is not None:
+                raise ProfileError.field_not_honoured("api_version", self.kind)
+            if self.deployment is not None:
+                raise ProfileError.field_not_honoured("deployment", self.kind)
+
+        if self.api_version is not None and self.deployment is not None:
+            if not self.api_version.strip() or not self.deployment.strip():
+                raise ProfileError.invalid_azure_config(
+                    "api_version and deployment must be non-empty"
+                )
+            if self.deployment.strip() in {".", ".."}:
+                raise ProfileError.invalid_azure_config("deployment must not be '.' or '..'")
+        elif self.api_version is not None or self.deployment is not None:
+            raise ProfileError.invalid_azure_config(
+                "api_version and deployment must both be set or both omitted"
+            )
+
+        is_loopback = False
+        if self.base_url is not None:
+            base_url, is_loopback = validate_and_normalize_base_url(self.base_url)
+            object.__setattr__(self, "base_url", base_url)
+        elif self.kind is ProviderKind.OPENAI_COMPATIBLE:
+            raise ProfileError.missing_base_url(self.id)
+
+        object.__setattr__(self, "serves", tuple(dict.fromkeys(self.serves)))
+        object.__setattr__(
+            self,
+            "allows_authless",
+            self.kind is ProviderKind.OPENAI_COMPATIBLE
+            and is_loopback
+            and self.api_version is None,
+        )
 
     @property
     def is_azure(self) -> bool:
@@ -117,58 +158,15 @@ class ProviderProfile:
 
     @classmethod
     def create(cls, params: ProviderProfileParams) -> ProviderProfile:
-        if not is_valid_identifier(params.id):
-            raise ProfileError.invalid_id("id must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
-
-        # Azure fields allowed ONLY on openai_compatible
-        if params.kind is not ProviderKind.OPENAI_COMPATIBLE:
-            if params.api_version is not None:
-                raise ProfileError.field_not_honoured("api_version", params.kind)
-            if params.deployment is not None:
-                raise ProfileError.field_not_honoured("deployment", params.kind)
-
-        api_version: str | None
-        deployment: str | None
-        if params.api_version is not None and params.deployment is not None:
-            if not params.api_version.strip() or not params.deployment.strip():
-                raise ProfileError.invalid_azure_config(
-                    "api_version and deployment must be non-empty"
-                )
-            if params.deployment.strip() in {".", ".."}:
-                raise ProfileError.invalid_azure_config("deployment must not be '.' or '..'")
-            api_version = params.api_version
-            deployment = params.deployment
-        elif params.api_version is None and params.deployment is None:
-            api_version = None
-            deployment = None
-        else:
-            raise ProfileError.invalid_azure_config(
-                "api_version and deployment must both be set or both omitted"
-            )
-
-        base_url: str | None
-        is_loopback = False
-        if params.base_url is not None:
-            base_url, is_loopback = validate_and_normalize_base_url(params.base_url)
-        else:
-            if params.kind is ProviderKind.OPENAI_COMPATIBLE:
-                raise ProfileError.missing_base_url(params.id)
-            base_url = None
-
-        allows_authless = (
-            params.kind is ProviderKind.OPENAI_COMPATIBLE and is_loopback and api_version is None
-        )
-
         return cls(
             id=params.id,
             kind=params.kind,
-            base_url=base_url,
-            api_version=api_version,
-            deployment=deployment,
-            serves=tuple(dict.fromkeys(params.serves)),
+            base_url=params.base_url,
+            api_version=params.api_version,
+            deployment=params.deployment,
+            serves=tuple(params.serves),
             default_model=params.default_model,
             default_reasoning=params.default_reasoning,
-            allows_authless=allows_authless,
         )
 
     @classmethod

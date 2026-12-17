@@ -15,6 +15,10 @@ import io.descoped.llm.client.streaming.SseEvent;
 import io.descoped.llm.client.streaming.SseParser;
 import io.descoped.llm.client.streaming.StreamingChunk;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.net.Proxy;
+import java.net.ProxySelector;
+import java.net.SocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpConnectTimeoutException;
@@ -42,6 +46,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Shared internal HTTP egress engine implementing configurable timeouts, no automatic redirects,
@@ -69,7 +74,36 @@ public final class HttpEgress implements AutoCloseable {
                 HttpClient.newBuilder()
                         .connectTimeout(options.connectTimeout())
                         .followRedirects(HttpClient.Redirect.NEVER)
+                        .proxy(new DirectForPlainHttp(ProxySelector.getDefault()))
                         .build();
+    }
+
+    /**
+     * Sends a plain {@code http://} request, which can only reach a loopback host (spec §2.3),
+     * direct: it never goes through a proxy, whatever the default selector says (spec §6.1).
+     * {@code https://} requests keep the default selector.
+     */
+    private static final class DirectForPlainHttp extends ProxySelector {
+        private final @Nullable ProxySelector system;
+
+        DirectForPlainHttp(@Nullable ProxySelector system) {
+            this.system = system;
+        }
+
+        @Override
+        public List<Proxy> select(URI uri) {
+            if (system == null || "http".equalsIgnoreCase(uri.getScheme())) {
+                return List.of(Proxy.NO_PROXY);
+            }
+            return system.select(uri);
+        }
+
+        @Override
+        public void connectFailed(URI uri, SocketAddress sa, IOException ioe) {
+            if (system != null) {
+                system.connectFailed(uri, sa, ioe);
+            }
+        }
     }
 
     /**
