@@ -74,8 +74,10 @@ Select `SecretStorage.SAFE_BUFFERS` per credential with `ProviderCredential.apiK
 the provider's owned copy.
 
 On JDK 25+, grant native access with `--enable-native-access=io.descoped.safe` on the module path or
-`--enable-native-access=ALL-UNNAMED` on the classpath. If `io.descoped.safe:safe-buffers` is missing, native access is
-denied, or guarded allocation fails, construction fails closed with `LlmProviderError.Configuration`. See
+`--enable-native-access=ALL-UNNAMED` on the classpath. On the module path the application must also resolve the optional
+module, with `requires io.descoped.safe;` in its own `module-info.java` or `--add-modules io.descoped.safe`: the
+library's `requires static io.descoped.safe` never resolves it. If `io.descoped.safe:safe-buffers` is missing, native
+access is denied, or guarded allocation fails, construction fails closed with `LlmProviderError.Configuration`. See
 [Java and Kotlin](java.md) for setup details.
 
 ## Example

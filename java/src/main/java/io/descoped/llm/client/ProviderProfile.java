@@ -2,6 +2,7 @@ package io.descoped.llm.client;
 
 import io.descoped.llm.client.error.ProfileError;
 import io.descoped.llm.client.json.JsonValue;
+import java.net.IDN;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
@@ -292,7 +293,8 @@ public final class ProviderProfile {
     }
 
     /**
-     * Returns the optional normalized base URL (trailing slashes stripped).
+     * Returns the optional normalized base URL (trailing slashes stripped, an internationalized
+     * host in its IDNA ASCII form).
      *
      * @return optional base URL
      */
@@ -415,11 +417,40 @@ public final class ProviderProfile {
                     throw new ProfileError.InvalidBaseUrl("unsupported scheme '" + scheme + "'")
                             .toException();
         }
-        int end = raw.length();
-        while (end > 0 && raw.charAt(end - 1) == '/') {
+        String url = uri.getHost() != null ? raw : withAsciiHost(raw, authority);
+        int end = url.length();
+        while (end > 0 && url.charAt(end - 1) == '/') {
             end--;
         }
-        return new ValidatedUrl(raw.substring(0, end), loopback);
+        return new ValidatedUrl(url.substring(0, end), loopback);
+    }
+
+    /**
+     * {@code java.net.URI} falls back to a registry-based authority (no host) for a name it cannot
+     * parse as a server name, and {@code java.net.http} refuses to send to it. An internationalized
+     * host ({@code exämple.com}) is written in its IDNA ASCII form ({@code xn--exmple-cua.com}), as
+     * the other languages' HTTP stacks send it; any other such host (an underscore, an empty
+     * label) is refused.
+     */
+    private static String withAsciiHost(String raw, String authority) {
+        int colon = authority.lastIndexOf(':');
+        String host = colon >= 0 ? authority.substring(0, colon) : authority;
+        String port = colon >= 0 ? authority.substring(colon) : "";
+        int at = raw.indexOf("://") + 3;
+        try {
+            String ascii =
+                    raw.substring(0, at)
+                            + IDN.toASCII(host)
+                            + port
+                            + raw.substring(at + authority.length());
+            if (new URI(ascii).getHost() != null) {
+                return ascii;
+            }
+        } catch (IllegalArgumentException | URISyntaxException ex) {
+            // Falls through to the refusal below.
+        }
+        throw new ProfileError.InvalidBaseUrl("base_url host is not a valid server name")
+                .toException();
     }
 
     /**

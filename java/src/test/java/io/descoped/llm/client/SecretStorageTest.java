@@ -271,6 +271,27 @@ final class SecretStorageTest {
                         "-cp",
                         fullClasspath),
                 "present-optin-ok");
+
+        // 6. Present safe-buffers JAR on the JPMS module path, set up as documented: the optional
+        // module is resolved (`requires static` alone never resolves it), native access is granted
+        // to it, and the opt-in property selects SAFE_BUFFERS.
+        if (modulePathRaw != null && !modulePathRaw.isBlank()) {
+            runChildProbe(
+                    javaBin,
+                    List.of(
+                            "--add-modules",
+                            "io.descoped.safe",
+                            "--enable-native-access=io.descoped.safe",
+                            "-D" + SecretStorage.SYSTEM_PROPERTY + "=true",
+                            "--module-path",
+                            modulePathRaw,
+                            "--patch-module",
+                            "io.descoped.llm.client=" + testClasses,
+                            "-m",
+                            "io.descoped.llm.client/" + ChildProbe.class.getName()),
+                    "present-optin-ok",
+                    true);
+        }
     }
 
     private static void runChildProbe(String javaBin, List<String> jvmArgs, String mode)

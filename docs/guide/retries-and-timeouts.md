@@ -33,6 +33,10 @@ options fail closed with `LlmProviderError` (`configuration`) before any network
 select defaults, so `ClientOptions` adds `RetryBackoffBaseSet` and `MaxRateLimitRetriesSet` to distinguish an explicit
 zero from an unset field; see [Go](go.md) and [Names across languages](names.md).
 
+Two runtimes bound a very long timeout. Java refuses a `Duration` above `Duration.ofNanos(Long.MAX_VALUE)` (about 292
+years) with `configuration`, because the egress counts time in `long` nanoseconds. TypeScript arms a timer longer than
+`2^31 - 1` ms (about 24.8 days) at that length, because Node.js would otherwise fire it after 1 ms.
+
 ## Bounded 429 retries
 
 Every `dispatch`, `dispatch_stream`, and `list_models` call runs through the same `429`-only retry loop. HTTP `5xx`,

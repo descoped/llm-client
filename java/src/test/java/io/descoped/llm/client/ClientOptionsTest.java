@@ -1,9 +1,14 @@
 package io.descoped.llm.client;
 
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
 import java.time.Duration;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.function.BiFunction;
 import org.junit.jupiter.api.Test;
 
 /** ClientOptions validation (spec section 6.1): unusable options fail closed before any provider exists. */
@@ -59,6 +64,34 @@ class ClientOptionsTest {
                 .maxRateLimitRetries(0)
                 .openrouterReferer("https://example.test/app")
                 .openrouterTitle("My App")
+                .build();
+    }
+
+    @Test
+    void durationsBeyondTheNanosecondRangeAreRefused() {
+        List<BiFunction<ClientOptions.Builder, Duration, ClientOptions.Builder>> setters =
+                List.of(
+                        ClientOptions.Builder::connectTimeout,
+                        ClientOptions.Builder::unaryDeadline,
+                        ClientOptions.Builder::awaitingResponse,
+                        ClientOptions.Builder::streamIdle,
+                        ClientOptions.Builder::retryBackoffBase,
+                        ClientOptions.Builder::retryBackoffCeiling,
+                        ClientOptions.Builder::maxRetryAfter);
+        for (Duration value :
+                List.of(Duration.ofSeconds(Long.MAX_VALUE), ChronoUnit.FOREVER.getDuration())) {
+            for (var set : setters) {
+                LlmProviderException ex =
+                        assertThrows(
+                                LlmProviderException.class,
+                                () -> set.apply(ClientOptions.builder(), value).build());
+                assertInstanceOf(LlmProviderError.Configuration.class, ex.error());
+            }
+        }
+        // The largest representable value is still accepted.
+        ClientOptions.builder()
+                .unaryDeadline(Duration.ofNanos(Long.MAX_VALUE))
+                .streamIdle(Duration.ofNanos(Long.MAX_VALUE))
                 .build();
     }
 }

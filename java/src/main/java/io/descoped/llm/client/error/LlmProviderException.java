@@ -17,7 +17,7 @@ public final class LlmProviderException extends RuntimeException {
      * @param error provider error
      */
     public LlmProviderException(LlmProviderError error) {
-        super(Objects.requireNonNull(error, "error").message());
+        super(describe(Objects.requireNonNull(error, "error")));
         this.error = error;
     }
 
@@ -29,8 +29,35 @@ public final class LlmProviderException extends RuntimeException {
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
     public LlmProviderException(LlmProviderError error, @Nullable Throwable cause) {
-        super(Objects.requireNonNull(error, "error").message(), cause);
+        super(describe(Objects.requireNonNull(error, "error")), cause);
         this.error = error;
+    }
+
+    /**
+     * Renders the diagnostic for every variant. It lives here, not in {@link
+     * LlmProviderError#message()}, because the {@code message} component accessors of {@link
+     * LlmProviderError.Configuration} and {@link LlmProviderError.Status} override that default.
+     */
+    static String describe(LlmProviderError error) {
+        return switch (error) {
+            case LlmProviderError.Cancelled _ -> "request cancelled";
+            case LlmProviderError.Configuration(var msg) -> "configuration error: " + msg;
+            case LlmProviderError.CapabilityUnsupported(var cap) ->
+                    "capability unsupported: " + cap.wireValue();
+            case LlmProviderError.ContextExceeded(var model, _, _) ->
+                    "context window exceeded for model " + model;
+            case LlmProviderError.Filtered(var reason) -> "request filtered: " + reason;
+            case LlmProviderError.RateLimited _ -> "rate limited";
+            case LlmProviderError.Transient(var status, var detail) ->
+                    "transient upstream error (" + status + "): " + detail;
+            case LlmProviderError.UpstreamTimeout(var phase) ->
+                    "upstream timeout during " + phase.wireValue();
+            case LlmProviderError.Status(var status, var msg) ->
+                    "unexpected HTTP status " + status + ": " + msg;
+            case LlmProviderError.Parse(var detail) -> "parse error: " + detail;
+            case LlmProviderError.Http(var detail) -> "HTTP transport error: " + detail;
+            case LlmProviderError.Internal(var detail) -> "internal invariant error: " + detail;
+        };
     }
 
     /**

@@ -61,6 +61,9 @@ public record ClientOptions(
     /** Default max 429 retries (6 -> 7 total attempts). */
     public static final int DEFAULT_MAX_RATE_LIMIT_RETRIES = 6;
 
+    /** The largest duration the egress can arm: it counts time in {@code long} nanoseconds. */
+    private static final Duration MAX_DURATION = Duration.ofNanos(Long.MAX_VALUE);
+
     /** Default {@link ClientOptions} instance. */
     public static final ClientOptions DEFAULTS = builder().build();
 
@@ -103,11 +106,21 @@ public record ClientOptions(
         if (d.isZero() || d.isNegative()) {
             throw new LlmProviderError.Configuration(name + " must be positive").toException();
         }
+        requireFinite(d, name);
     }
 
     private static void requireNonNegativeDuration(Duration d, String name) {
         if (d.isNegative()) {
             throw new LlmProviderError.Configuration(name + " must not be negative").toException();
+        }
+        requireFinite(d, name);
+    }
+
+    private static void requireFinite(Duration d, String name) {
+        if (d.compareTo(MAX_DURATION) > 0) {
+            throw new LlmProviderError.Configuration(
+                            name + " must be finite (at most " + MAX_DURATION + ")")
+                    .toException();
         }
     }
 
