@@ -90,6 +90,8 @@ export class AnthropicProvider implements LlmProvider {
     }
 
     const resolved = resolveClientOptions(options);
+    // The egress refuses an observer; build it before the secret is copied, so a refusal leaves no copy.
+    this.#egress = new HttpEgress(resolved);
     this.#profile = profile;
     this.#credential = cloneCredential(credential);
     this.#authMode = authMode;
@@ -97,7 +99,6 @@ export class AnthropicProvider implements LlmProvider {
       resolved.capabilitiesOverride !== undefined
         ? new Set(resolved.capabilitiesOverride)
         : new Set(DEFAULT_ANTHROPIC_CAPABILITIES);
-    this.#egress = new HttpEgress(resolved);
   }
 
   name(): string {

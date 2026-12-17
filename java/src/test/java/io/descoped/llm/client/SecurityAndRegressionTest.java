@@ -31,6 +31,7 @@ import io.descoped.llm.client.streaming.ChunkStream;
 import io.descoped.llm.client.streaming.SseEvent;
 import io.descoped.llm.client.streaming.SseParser;
 import io.descoped.llm.client.streaming.StreamingChunk;
+import java.lang.reflect.Field;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -39,10 +40,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -243,6 +247,135 @@ final class SecurityAndRegressionTest {
             assertInstanceOf(LlmProviderError.Configuration.class, afterProviderClose.error());
             assertFalse(afterProviderClose.getMessage().contains("sk-ant-tck"));
         }
+    }
+
+    /**
+     * Closing reaches the bytes: the caller's credential box, and each provider's own copy of the
+     * secret, are zero-filled on close for every adapter and every auth-header branch. The
+     * closed-flag checks elsewhere cannot see a dropped wipe; this test reads the bytes.
+     */
+    @Test
+    void providerCloseZeroesOwnedCopyForEveryKind() throws ReflectiveOperationException {
+        record WipeCase(
+                String name, ProviderProfile profile, Supplier<ProviderCredential> credential) {}
+        ProviderProfile compat =
+                ProviderProfile.of(
+                        ProviderProfileParams.builder("wipe-compat", ProviderKind.OPENAI_COMPATIBLE)
+                                .baseUrl("https://example.com")
+                                .build());
+        ProviderProfile azure =
+                ProviderProfile.of(
+                        ProviderProfileParams.builder("wipe-azure", ProviderKind.OPENAI_COMPATIBLE)
+                                .baseUrl("http://127.0.0.1:11434")
+                                .apiVersion("2024-10-21")
+                                .deployment("wipe-deployment")
+                                .build());
+        ProviderProfile openai =
+                ProviderProfile.of(
+                        ProviderProfileParams.builder("wipe-openai", ProviderKind.OPENAI).build());
+        ProviderProfile openrouter =
+                ProviderProfile.of(
+                        ProviderProfileParams.builder("wipe-or", ProviderKind.OPENROUTER).build());
+        ProviderProfile gemini =
+                ProviderProfile.of(
+                        ProviderProfileParams.builder("wipe-gemini", ProviderKind.GEMINI).build());
+        ProviderProfile anthropic =
+                ProviderProfile.of(
+                        ProviderProfileParams.builder("wipe-anthropic", ProviderKind.ANTHROPIC)
+                                .build());
+        String secret = "sk-wipe-canary-4711";
+        List<WipeCase> cases =
+                List.of(
+                        new WipeCase(
+                                "openai api_key",
+                                openai,
+                                () -> ProviderCredential.apiKey(secret, SecretStorage.HEAP)),
+                        new WipeCase(
+                                "openai_compatible api_key",
+                                compat,
+                                () -> ProviderCredential.apiKey(secret, SecretStorage.HEAP)),
+                        new WipeCase(
+                                "azure api-key",
+                                azure,
+                                () -> ProviderCredential.apiKey(secret, SecretStorage.HEAP)),
+                        new WipeCase(
+                                "openrouter api_key",
+                                openrouter,
+                                () -> ProviderCredential.apiKey(secret, SecretStorage.HEAP)),
+                        new WipeCase(
+                                "gemini api_key",
+                                gemini,
+                                () -> ProviderCredential.apiKey(secret, SecretStorage.HEAP)),
+                        new WipeCase(
+                                "gemini oauth_bearer",
+                                gemini,
+                                () -> ProviderCredential.oauthBearer(secret, SecretStorage.HEAP)),
+                        new WipeCase(
+                                "gemini gcp_adc",
+                                gemini,
+                                () ->
+                                        ProviderCredential.gcpAdc(
+                                                "demo-proj",
+                                                "europe-west4",
+                                                secret,
+                                                SecretStorage.HEAP)),
+                        new WipeCase(
+                                "anthropic api_key",
+                                anthropic,
+                                () -> ProviderCredential.apiKey(secret, SecretStorage.HEAP)),
+                        new WipeCase(
+                                "anthropic oauth_bearer",
+                                anthropic,
+                                () -> ProviderCredential.oauthBearer(secret, SecretStorage.HEAP)));
+        List<String> failures = new ArrayList<>();
+        for (WipeCase c : cases) {
+            ProviderCredential credential = c.credential().get();
+            byte[] credentialBytes =
+                    heapBytes(
+                            credential instanceof ProviderCredential.GcpAdc
+                                    ? field(credential, "accessTokenSecret")
+                                    : field(credential, "secret"));
+            LlmProvider provider = LlmProviders.create(c.profile(), credential);
+            credential.close();
+            if (!allZero(credentialBytes)) {
+                failures.add(c.name() + ": credential close must zero its bytes");
+            }
+            byte[] ownedBytes = heapBytes(field(field(provider, "authApplier"), "ownedSecret"));
+            if (allZero(ownedBytes)) {
+                failures.add(c.name() + ": the provider's copy must hold the secret before close");
+            }
+            provider.close();
+            if (!allZero(ownedBytes)) {
+                failures.add(c.name() + ": provider close must zero its own copy");
+            }
+        }
+        assertEquals(List.of(), failures);
+    }
+
+    private static Object field(Object target, String name) throws ReflectiveOperationException {
+        for (Class<?> type = target.getClass(); type != null; type = type.getSuperclass()) {
+            for (Field f : type.getDeclaredFields()) {
+                if (f.getName().equals(name)) {
+                    f.setAccessible(true);
+                    return Objects.requireNonNull(f.get(target), name);
+                }
+            }
+        }
+        throw new NoSuchFieldException(target.getClass().getName() + "." + name);
+    }
+
+    private static byte[] heapBytes(Object box) throws ReflectiveOperationException {
+        assertInstanceOf(HeapSecretBox.class, box);
+        return (byte[]) field(box, "bytes");
+    }
+
+    private static boolean allZero(byte[] bytes) {
+        for (byte b : bytes) {
+            if (b != 0) {
+                return false;
+            }
+        }
+        return true;
     }
 
     @Test

@@ -77,6 +77,7 @@ import {
   type FinishReason,
   type JsonValue,
   type LlmCassette,
+  type LlmProvider,
   type LlmProviderError,
   type LlmResponse,
   type ModelInfo,
@@ -286,6 +287,14 @@ function runProfileVectors(passed: string[], failed: string[]): void {
   }
 }
 
+/** A refused credential's error must not echo the secret in its message, string or inspect text. */
+function refusalHidesSecret(err: LlmClientError, secret: string | undefined): boolean {
+  if (secret === undefined) {
+    return true;
+  }
+  return [err.message, String(err), inspect(err)].every((text) => !text.includes(secret));
+}
+
 function runCredentialVectors(passed: string[], failed: string[]): void {
   const doc = loadJson(join(REPO_ROOT, "tck/vectors/credential-redaction.json")) as {
     cases: Array<{
@@ -331,7 +340,10 @@ function runCredentialVectors(passed: string[], failed: string[]): void {
         ok = c.expected.ok;
       } catch (err) {
         ok =
-          !c.expected.ok && err instanceof LlmClientError && err.kind === c.expected.error_kind;
+          !c.expected.ok &&
+          err instanceof LlmClientError &&
+          err.kind === c.expected.error_kind &&
+          refusalHidesSecret(err, c.expected.must_not_contain);
       }
       cred?.close();
     } else if (c.expected.ok) {
@@ -359,7 +371,10 @@ function runCredentialVectors(passed: string[], failed: string[]): void {
         parseCredentialFixture(c.credential as Record<string, unknown>);
         ok = false;
       } catch (err) {
-        ok = err instanceof LlmClientError && err.kind === c.expected.error_kind;
+        ok =
+          err instanceof LlmClientError &&
+          err.kind === c.expected.error_kind &&
+          refusalHidesSecret(err, c.expected.must_not_contain);
       }
     }
     if (ok) {
@@ -1658,6 +1673,54 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
         expect((err as LlmClientError).kind).toBe("configuration");
         expect((err as LlmClientError).message).not.toContain("sk-wipe-canary-secret");
       }
+    }
+
+    // The wipe itself: closing a provider, or leaving its `using` block, zero-fills the provider's own
+    // copy of the secret. Every zero-fill of a Uint8Array is recorded with the bytes it overwrote.
+    const typedArrayProto = Object.getPrototypeOf(Uint8Array.prototype) as {
+      fill: (this: Uint8Array, value: number, start?: number, end?: number) => Uint8Array;
+    };
+    const originalFill = typedArrayProto.fill;
+    const wiped: string[] = [];
+    const decoder = new TextDecoder();
+    typedArrayProto.fill = function (this: Uint8Array, value, start, end) {
+      if (value === 0) {
+        wiped.push(decoder.decode(this));
+      }
+      return originalFill.call(this, value, start, end);
+    };
+    try {
+      const factories: Array<[string, (secret: string) => LlmProvider]> = [
+        ["openai", (secret) => openai(secret)],
+        ["gemini", (secret) => gemini(secret)],
+        ["geminiVertex", (secret) => geminiVertex("demo-proj", "europe-west4", secret)],
+        ["anthropic", (secret) => anthropic(secret)],
+        ["openrouter", (secret) => openrouter(secret)],
+        ["openaiCompatible", (secret) => openaiCompatible("https://compat.example.com", secret)],
+        [
+          "azureOpenai",
+          (secret) =>
+            azureOpenai("https://example.openai.azure.com", "gpt-6-luna", "2024-10-21", secret),
+        ],
+      ];
+      for (const [name, build] of factories) {
+        const closeCanary = `sk-${name}-close-wipe-canary`;
+        const provider = build(closeCanary);
+        wiped.length = 0;
+        provider.close();
+        expect(wiped, `${name}: close() wipes the provider's copy`).toContain(closeCanary);
+
+        const disposeCanary = `sk-${name}-dispose-wipe-canary`;
+        {
+          using _disposed = build(disposeCanary);
+          wiped.length = 0;
+        }
+        expect(wiped, `${name}: [Symbol.dispose]() wipes the provider's copy`).toContain(
+          disposeCanary,
+        );
+      }
+    } finally {
+      typedArrayProto.fill = originalFill;
     }
   });
 

@@ -257,7 +257,8 @@ final class TckConformanceTest {
                                 !expectOk
                                         && ex.error()
                                                 .kind()
-                                                .equals(exp.getString("error_kind").orElseThrow());
+                                                .equals(exp.getString("error_kind").orElseThrow())
+                                        && refusalHidesSecret(ex, exp);
                     }
                 } finally {
                     if (cred != null) {
@@ -287,7 +288,9 @@ final class TckConformanceTest {
                         parseCredential(c.getObject("credential").orElseThrow())) {
                     ok = false;
                 } catch (LlmProviderException ex) {
-                    ok = ex.error().kind().equals(exp.getString("error_kind").orElseThrow());
+                    ok =
+                            ex.error().kind().equals(exp.getString("error_kind").orElseThrow())
+                                    && refusalHidesSecret(ex, exp);
                 }
             }
             if (!ok) {
@@ -295,6 +298,17 @@ final class TckConformanceTest {
             }
             (ok ? passed : failed).add(id);
         }
+    }
+
+    /** A refused credential's error must not echo the secret in its message or string form. */
+    private static boolean refusalHidesSecret(LlmProviderException ex, JsonValue.JsonObject exp) {
+        return exp.getString("must_not_contain")
+                .map(
+                        secret ->
+                                !String.valueOf(ex.getMessage()).contains(secret)
+                                        && !ex.toString().contains(secret)
+                                        && !ex.error().toString().contains(secret))
+                .orElse(true);
     }
 
     private static void runReconcileVectors(Path root, List<String> passed, List<String> failed)

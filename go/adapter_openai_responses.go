@@ -20,7 +20,7 @@ type OpenAIResponsesProvider struct {
 	profile      *ProviderProfile
 	authMode     ProviderAuthMode
 	mu           sync.RWMutex
-	authHeader   []byte
+	authHeader   *secretBytes
 	closed       bool
 	egress       *httpEgress
 	capabilities CapabilitySet
@@ -68,7 +68,7 @@ func NewOpenAIResponsesProvider(
 	return &OpenAIResponsesProvider{
 		profile:      profile,
 		authMode:     cred.AuthMode(),
-		authHeader:   authHeader,
+		authHeader:   newSecretBytes(authHeader),
 		egress:       newHTTPEgress(options),
 		capabilities: caps,
 	}, nil
@@ -79,7 +79,7 @@ func (p *OpenAIResponsesProvider) Close() error {
 	p.mu.Lock()
 	p.closed = true
 	if p.authHeader != nil {
-		clear(p.authHeader)
+		clear(p.authHeader.b)
 		p.authHeader = nil
 	}
 	p.mu.Unlock()
@@ -158,7 +158,7 @@ func (p *OpenAIResponsesProvider) authHeaderString() (string, error) {
 	if p.closed || p.authHeader == nil {
 		return "", NewConfigurationError("provider has been closed")
 	}
-	return string(p.authHeader), nil
+	return string(p.authHeader.b), nil
 }
 
 func (p *OpenAIResponsesProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {

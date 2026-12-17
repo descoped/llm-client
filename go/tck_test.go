@@ -228,7 +228,7 @@ func runCredentialVectors(t *testing.T, root string, passed, failed *[]string) {
 				} else {
 					var pe *LlmProviderError
 					wantKind, _ := jsonString(exp, "error_kind")
-					ok = !wantOK && errors.As(cerr, &pe) && pe.KindStr() == wantKind
+					ok = !wantOK && errors.As(cerr, &pe) && pe.KindStr() == wantKind && refusalHidesSecret(cerr, exp)
 				}
 			}
 		} else if wantOK, _ := jsonBool(exp, "ok"); wantOK {
@@ -258,7 +258,7 @@ func runCredentialVectors(t *testing.T, root string, passed, failed *[]string) {
 			_, err := parseTCKCredential(credMap)
 			var pe *LlmProviderError
 			wantKind, _ := jsonString(exp, "error_kind")
-			ok = errors.As(err, &pe) && pe.KindStr() == wantKind
+			ok = errors.As(err, &pe) && pe.KindStr() == wantKind && refusalHidesSecret(err, exp)
 		}
 
 		if ok {
@@ -268,6 +268,20 @@ func runCredentialVectors(t *testing.T, root string, passed, failed *[]string) {
 			*failed = append(*failed, id)
 		}
 	}
+}
+
+// refusalHidesSecret reports whether a refused credential's error keeps the secret out of its text.
+func refusalHidesSecret(err error, exp map[string]any) bool {
+	secret, has := jsonString(exp, "must_not_contain")
+	if !has {
+		return true
+	}
+	for _, text := range []string{err.Error(), fmt.Sprintf("%v", err), fmt.Sprintf("%+v", err), fmt.Sprintf("%#v", err)} {
+		if strings.Contains(text, secret) {
+			return false
+		}
+	}
+	return true
 }
 
 func runReconcileVectors(t *testing.T, root string, passed, failed *[]string) {
@@ -1985,7 +1999,7 @@ func TestReviewRegressionsFailClosed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAPIKeyCredential: %v", err)
 	}
-	backingRef := cred.secret
+	backingRef := cred.secret.b
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logBuf, nil))
 	logger.Info("testing cred", "cred", cred)

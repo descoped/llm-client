@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import httpx
 import pytest
 
 from descoped_llm_client import (
     ApiKeyCredential,
+    GcpAdcCredential,
     LlmProviderError,
+    OauthBearerCredential,
     ProfileError,
     ProviderKind,
     ProviderProfile,
     ProviderProfileParams,
+    credential_from_dict,
     openai_compatible,
 )
 from descoped_llm_client.adapters._common import parse_openai_models_list
@@ -53,6 +58,31 @@ def test_header_secret_with_edge_space_is_refused_without_echo(key: str) -> None
     with pytest.raises(LlmProviderError) as info:
         ApiKeyCredential(key)
     assert CANARY not in f"{info.value} {info.value!r}"
+
+
+# On POSIX, os.environ decodes a byte that is not UTF-8 as a lone surrogate (PEP 383), so a key
+# read from the environment can carry one. It is refused as configuration, and no exception holds
+# the key.
+@pytest.mark.parametrize(
+    "build",
+    [
+        ApiKeyCredential,
+        OauthBearerCredential,
+        lambda secret: GcpAdcCredential("demo-proj", "us-central1", access_token=secret),
+        lambda secret: credential_from_dict({"kind": "api_key", "key": secret}),
+    ],
+)
+def test_header_secret_with_lone_surrogate_is_refused_without_echo(
+    build: Callable[[str], object],
+) -> None:
+    secret = f"sk-{CANARY}\udcff-tail"
+    with pytest.raises(LlmProviderError) as info:
+        build(secret)
+    err = info.value
+    assert err.kind == "configuration"
+    assert CANARY not in f"{err} {err!r}"
+    assert err.__context__ is None
+    assert err.__cause__ is None
 
 
 @pytest.mark.parametrize("body", [b"\xff\xfe\x00not-utf8", b"[" * 100_000])
