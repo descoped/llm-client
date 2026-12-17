@@ -289,11 +289,29 @@ export function toAssistantMessage(resp: LlmResponse): Message {
 }
 
 /**
- * Parses JSON read from a vendor: a body, an SSE event's data, or tool arguments. A number no
- * finite double can hold (`1e400`, which `JSON.parse` turns into `Infinity`) throws, so callers
- * fail it as malformed JSON (spec §7, common response rules).
+ * Parses JSON that is the caller's data: tool arguments, or the response text `responseParseJson`
+ * reads. A number no finite double can hold (`1e400`, which `JSON.parse` turns into `Infinity`)
+ * throws, so callers fail it as malformed JSON (spec §7, common response rules).
+ */
+export function parseJson(text: string): unknown {
+  return JSON.parse(text, (_key: string, value: unknown): unknown => {
+    if (typeof value === "number" && !Number.isFinite(value)) {
+      throw new SyntaxError("JSON number out of range for a double");
+    }
+    return value;
+  });
+}
+
+/**
+ * Parses a vendor body or an SSE event's data like `parseJson`, and also records each whole number
+ * written with a fraction or an exponent (`12.0`, `1e2`), so `writtenAsInteger` can refuse it as a
+ * count (spec §7).
  */
 export function parseWireJson(text: string): unknown {
+  sourceTextAccess ??= hasSourceTextAccess();
+  if (!sourceTextAccess) {
+    throw new Error("@descoped/llm-client needs JSON.parse source text access (Node.js 24 or later)");
+  }
   return JSON.parse(
     text,
     function (this: unknown, key: string, value: unknown, context?: { source?: string }): unknown {
@@ -301,7 +319,8 @@ export function parseWireJson(text: string): unknown {
         if (!Number.isFinite(value)) {
           throw new SyntaxError("JSON number out of range for a double");
         }
-        if (context?.source !== undefined && /[.eE]/.test(context.source) && isObject(this)) {
+        // Only a whole number can pass for an integer; any other number is refused by its value.
+        if (Number.isInteger(value) && /[.eE]/.test(context?.source ?? "") && isObject(this)) {
           let keys = NON_INTEGER_LEXEMES.get(this);
           if (keys === undefined) {
             keys = new Set();
@@ -324,14 +343,16 @@ const NON_INTEGER_LEXEMES = new WeakMap<object, Set<string>>();
 
 // `parseWireJson` needs the written form of each number (`JSON.parse` source text access, Node.js
 // 24 and later). A runtime without it would read `12.0` as an integer, unlike every other
-// language, so loading fails there instead.
-if (
-  JSON.parse(
-    "1.0",
-    (_key: string, _value: unknown, context?: { source?: string }): unknown => context?.source,
-  ) !== "1.0"
-) {
-  throw new Error("@descoped/llm-client needs JSON.parse source text access (Node.js 24 or later)");
+// language, so the first vendor body parsed there fails instead. Checked once, on first use.
+let sourceTextAccess: boolean | undefined;
+
+function hasSourceTextAccess(): boolean {
+  return (
+    JSON.parse(
+      "1.0",
+      (_key: string, _value: unknown, context?: { source?: string }): unknown => context?.source,
+    ) === "1.0"
+  );
 }
 
 function isObject(value: unknown): value is object {
@@ -353,7 +374,7 @@ export function responseParseJson(resp: LlmResponse): JsonValue {
     throw LlmClientError.parse("response contains no JSON text");
   }
   try {
-    return parseWireJson(raw) as JsonValue;
+    return parseJson(raw) as JsonValue;
   } catch (err) {
     throw LlmClientError.parse(
       `invalid JSON in response text: ${err instanceof Error ? err.message : String(err)}`,

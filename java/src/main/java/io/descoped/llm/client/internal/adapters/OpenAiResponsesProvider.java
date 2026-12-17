@@ -531,15 +531,13 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                         .orElse("");
                         String name = item.getString("name").orElse("");
                         String argsStr = item.getString("arguments").orElse("");
+                        Optional<JsonValue.JsonObject> parsed = toolArgsObject(argsStr);
                         if ("incomplete".equals(item.getString("status").orElse(null))
-                                || !toolArgsComplete(argsStr)) {
+                                || parsed.isEmpty()) {
                             sawCutCall = true;
                             break;
                         }
-                        JsonValue.JsonObject input =
-                                argsStr.isEmpty()
-                                        ? JsonValue.emptyObject()
-                                        : JsonCodec.parse(argsStr).asObject().orElseThrow();
+                        JsonValue.JsonObject input = parsed.get();
                         sawToolCall = true;
                         content.add(new ContentBlock.ToolUse(id, name, input, null));
                     }
@@ -599,15 +597,18 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         };
     }
 
-    /** Whether tool arguments are empty or a JSON object, judged as the aggregator parses them. */
-    private static boolean toolArgsComplete(String args) {
+    /**
+     * Tool arguments parsed as the aggregator parses them: empty arguments are an empty object,
+     * and empty means they are not a JSON object.
+     */
+    private static Optional<JsonValue.JsonObject> toolArgsObject(String args) {
         if (args.isEmpty()) {
-            return true;
+            return Optional.of(JsonValue.emptyObject());
         }
         try {
-            return JsonCodec.parse(args).asObject().isPresent();
+            return JsonCodec.parse(args).asObject();
         } catch (IllegalArgumentException ex) {
-            return false;
+            return Optional.empty();
         }
     }
 
@@ -698,7 +699,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                         String joined = args == null ? "" : args.toString();
                         // An incomplete or cut-off call stays open: the aggregator discards it
                         // under max_tokens or filtered and fails closed otherwise (spec §7).
-                        if (!"incomplete".equals(itemStatus) && toolArgsComplete(joined)) {
+                        if (!"incomplete".equals(itemStatus) && toolArgsObject(joined).isPresent()) {
                             sawToolCall = true;
                             chunks.add(StreamingChunk.TOOL_USE_STOP);
                         }

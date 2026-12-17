@@ -537,7 +537,7 @@ func jsonTokenCount(m map[string]any, key string) (uint64, bool) {
 func sumTokenCounts(counts ...uint64) uint64 {
 	var sum uint64
 	for _, n := range counts {
-		if sum > maxTokenCount-n {
+		if n > maxTokenCount-sum {
 			return maxTokenCount
 		}
 		sum += n

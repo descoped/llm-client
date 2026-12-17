@@ -31,6 +31,7 @@ import {
   type StreamingChunk,
   type TokenUsage,
   type UpstreamRoute,
+  parseJson,
   parseWireJson,
 } from "../types.js";
 import {
@@ -722,7 +723,7 @@ function isCompleteJsonObject(raw: string): boolean {
     return true;
   }
   try {
-    return isPlainObject(parseWireJson(raw));
+    return isPlainObject(parseJson(raw));
   } catch {
     return false;
   }
@@ -770,7 +771,7 @@ function parseChatBody(val: unknown, fallbackModel: string, isOpenRouter: boolea
           } else {
             let parsed: unknown;
             try {
-              parsed = parseWireJson(argsStr);
+              parsed = parseJson(argsStr);
             } catch {
               if (rawFinishReason === "length") {
                 continue;

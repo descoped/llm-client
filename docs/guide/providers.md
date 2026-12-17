@@ -47,7 +47,7 @@ Validation enforces these rules at construction and refuses violations with `Pro
   is the host the request goes to: write an internationalized host in its IDNA ASCII form (`xn--exmple-cua.com`, not
   `exämple.com`). Path prefixes are preserved, and trailing `/` characters are stripped.
 - `deployment` and `api_version` are valid only on `openai_compatible` and must both be set or both be omitted. Both
-  must be non-empty, and `deployment` cannot be `.` or `..`.
+  must be non-blank (not empty or only Unicode `White_Space`), and `deployment` cannot be `.` or `..`.
 - `serves` stores deduplicated canonical model IDs in first-seen order for [Models and routing](models-and-routing.md).
 - JSON and map parsers refuse any unknown key with `ProfileError`.
 

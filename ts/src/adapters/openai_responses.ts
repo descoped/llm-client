@@ -29,6 +29,7 @@ import {
   type ProviderCapability,
   type StreamingChunk,
   type TokenUsage,
+  parseJson,
   parseWireJson,
 } from "../types.js";
 import {
@@ -513,11 +514,11 @@ function parseResponsesBody(val: unknown, fallbackModel: string): LlmResponse {
         const id = asString(item["call_id"]) ?? asString(item["id"]) ?? "";
         const name = asString(item["name"]) ?? "";
         const argsStr = asString(item["arguments"]) ?? "";
-        if (asString(item["status"]) === "incomplete" || !isCompleteJsonObject(argsStr)) {
+        const input = toolArgsObject(argsStr);
+        if (asString(item["status"]) === "incomplete" || input === undefined) {
           sawCutCall = true;
           continue;
         }
-        const input = (argsStr === "" ? {} : parseWireJson(argsStr)) as JsonObject;
         sawToolCall = true;
         content.push({ kind: "tool_use", id, name, input });
       } else if (ty === "refusal") {
@@ -569,14 +570,16 @@ function parseResponsesBody(val: unknown, fallbackModel: string): LlmResponse {
   };
 }
 
-function isCompleteJsonObject(raw: string): boolean {
+/** Tool arguments parsed as the aggregator parses them: empty is `{}`; undefined if not a JSON object. */
+function toolArgsObject(raw: string): JsonObject | undefined {
   if (raw === "") {
-    return true;
+    return {};
   }
   try {
-    return isPlainObject(parseWireJson(raw));
+    const parsed = parseJson(raw);
+    return isPlainObject(parsed) ? (parsed as JsonObject) : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -648,7 +651,7 @@ class ResponsesStreamTranslator {
         if (open?.kind === "function_call") {
           // An incomplete or cut-off call stays open: the aggregator discards it under max_tokens
           // or filtered and fails closed otherwise (spec §7).
-          if (itemStatus !== "incomplete" && isCompleteJsonObject(open.args)) {
+          if (itemStatus !== "incomplete" && toolArgsObject(open.args) !== undefined) {
             this.#sawToolCall = true;
             chunks.push({ kind: "tool_use_stop" });
           }
