@@ -24,6 +24,7 @@ All notable changes to `descoped/llm-client` are documented here.
 - **All languages:** one SSE event's data is now bounded. `data:` lines that never reach a blank line used to grow one event without limit (no chunk reached the caller and `stream_idle` never fired, since bytes kept arriving); the parser now fails with `parse` as soon as an event's data passes `MAX_SSE_EVENT_BYTES` (33,554,432 bytes, the unary body cap, so a stream accepts every response `dispatch` accepts). `SseParseError` gains the variant `event_too_large` (Go: `ErrSSEEventTooLarge`) (spec §3).
 - **All languages:** an OpenAI Responses stream that the content filter cuts in the middle of a tool call now ends like `dispatch` of the same reply: the text with `filtered { safety }`. It failed with `parse` ("unterminated tool_use block"), because the stream had already sent the cut call's start and only `max_tokens` let the aggregator drop it. The `openai` stream now holds each `function_call` until the vendor finishes it and drops one that is incomplete, so its tool chunks arrive when the call ends rather than as the arguments stream. Spec §7 now states the incomplete-reason mapping (`content_filter` is `filtered { safety }`) that the code and docs already followed.
 - **TypeScript, Python, Java and Go:** a Chat Completions `dispatch` whose reply carries tool calls with `finish_reason: "content_filter"` (or any reason other than `stop`, `length` and `tool_calls`) now reports `filtered` as the stream of the same reply does, instead of `tool_use`, which hid the vendor's content-filter flag from a caller about to run the tool. Only `end_turn` becomes `tool_use`, as in the aggregator and in Rust (spec §7).
+- **Python, Java and Go:** a mid-stream OpenAI Responses `error` event with no code whose message names the context length (for example "maximum context length") now fails with `context_exceeded`, as the same text in a `400` body does. Python checked only the code and type there, and Java and Go read the event's own `type: "error"` as an error type, which turned off the message check. Go and Python now apply one overflow predicate to error bodies and stream events alike (spec §7).
 
 ### Added
 
@@ -34,6 +35,7 @@ All notable changes to `descoped/llm-client` are documented here.
 - **TCK:** `wire/openai-responses/err-request-deadline-slow-body` pins that `unary_deadline` bounds the full body read and not only the wait for headers: the headers arrive at once and the body stalls halfway (spec §6.1).
 - **TCK:** `wire/openai-responses/unary-incomplete-content-filter-tool` and `streaming-incomplete-content-filter-tool`, the same incomplete reply cut by `content_filter` in unary and streaming mode.
 - **TCK:** `wire/openai-chat/unary-content-filter-with-tool-call` and `streaming-content-filter-with-tool-call`, one Chat reply with a complete tool call and `finish_reason: "content_filter"` in both modes.
+- **TCK:** `wire/openai-responses/err-stream-error-event-context-exceeded` and `err-stream-error-event-context-exceeded-by-message`, the first wire cases with a Responses mid-stream `error` event.
 
 ## 0.1.1 - 2026-12-17
 

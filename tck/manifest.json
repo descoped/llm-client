@@ -340,6 +340,8 @@
         "wire/openai-responses/streaming-tool-call-parity",
         "wire/openai-responses/retry-429-then-ok",
         "wire/openai-responses/err-context-exceeded-400",
+        "wire/openai-responses/err-stream-error-event-context-exceeded",
+        "wire/openai-responses/err-stream-error-event-context-exceeded-by-message",
         "wire/openai-responses/err-transient-503-no-retry",
         "wire/openai-responses/err-stream-idle-timeout",
         "wire/openai-responses/stream-keepalive-resets-idle",

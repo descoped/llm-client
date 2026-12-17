@@ -355,6 +355,22 @@ func encodePathSegment(segment string) string {
 	return out.String()
 }
 
+// isOpenAIContextOverflow is the spec §7 OpenAI context-overflow rule, shared by error bodies and
+// mid-stream Responses error events.
+func isOpenAIContextOverflow(code, ty, msg string) bool {
+	if code == "context_length_exceeded" || ty == "exceed_context_size_error" {
+		return true
+	}
+	if code != "" || ty != "" {
+		return false
+	}
+	lower := strings.ToLower(msg)
+	return strings.Contains(lower, "exceeds the available context size") ||
+		strings.Contains(lower, "maximum context length") ||
+		strings.Contains(lower, "context window") ||
+		strings.Contains(lower, "n_ctx")
+}
+
 // parseOpenAIError classifies OpenAI-family { error: { code, type, message } } error bodies.
 // Returns (providerErr, "", true) if deterministically classified (e.g. context_exceeded),
 // or (nil, formattedMessage, false) to defer to classifyGenericStatus.
@@ -372,18 +388,8 @@ func parseOpenAIError(status int, body []byte, model string) (*LlmProviderError,
 		msg = raw
 	}
 
-	if status == 400 {
-		lower := strings.ToLower(msg)
-		isOverflow := code == "context_length_exceeded" ||
-			ty == "exceed_context_size_error" ||
-			(code == "" && ty == "" &&
-				(strings.Contains(lower, "exceeds the available context size") ||
-					strings.Contains(lower, "maximum context length") ||
-					strings.Contains(lower, "context window") ||
-					strings.Contains(lower, "n_ctx")))
-		if isOverflow {
-			return NewContextExceededError(model, nil, nil), "", true
-		}
+	if status == 400 && isOpenAIContextOverflow(code, ty, msg) {
+		return NewContextExceededError(model, nil, nil), "", true
 	}
 
 	if code != "" {

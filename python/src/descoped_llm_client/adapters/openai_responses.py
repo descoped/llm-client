@@ -11,6 +11,7 @@ import httpx
 from descoped_llm_client.adapters._common import (
     as_nonneg_int,
     extract_single_system_text,
+    is_openai_context_overflow,
     parse_openai_error,
     parse_openai_models_list,
 )
@@ -579,7 +580,7 @@ class _ResponsesStreamTranslator:
                 if isinstance(raw_status, int) and not isinstance(raw_status, bool)
                 else None
             )
-            if code == "context_length_exceeded" or err_ty == "exceed_context_size_error":
+            if is_openai_context_overflow(code, err_ty, message):
                 raise LlmProviderError.context_exceeded(model=self._model)
             if code == "rate_limit_exceeded" or err_ty == "rate_limit_error" or status == 429:
                 raise LlmProviderError.rate_limited()

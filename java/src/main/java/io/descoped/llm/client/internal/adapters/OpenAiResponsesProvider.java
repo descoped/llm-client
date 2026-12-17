@@ -780,7 +780,9 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                 case "error" -> {
                     JsonValue.JsonObject errObj = val.getObject("error").orElse(val);
                     String code = errObj.getString("code").orElse("");
-                    String type = errObj.getString("type").orElse("");
+                    // The event's own type "error" is not an error type.
+                    String type =
+                            errObj.getString("type").filter(t -> !"error".equals(t)).orElse("");
                     String message = errObj.getString("message").orElse(data);
                     String lower = message.toLowerCase(Locale.ROOT);
                     if ("context_length_exceeded".equals(code)

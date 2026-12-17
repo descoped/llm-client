@@ -57,6 +57,22 @@ def as_nonneg_int(val: Any) -> int:
     return 0
 
 
+def is_openai_context_overflow(code: str | None, ty: str | None, message: str) -> bool:
+    """The spec §7 OpenAI context-overflow rule, shared by error bodies and mid-stream
+    Responses error events."""
+    if code == "context_length_exceeded" or ty == "exceed_context_size_error":
+        return True
+    if code is not None or ty is not None:
+        return False
+    lower = message.lower()
+    return (
+        "exceeds the available context size" in lower
+        or "maximum context length" in lower
+        or "context window" in lower
+        or "n_ctx" in lower
+    )
+
+
 def parse_openai_error(status: int, body: bytes, model: str) -> LlmProviderError | str:
     """Classify OpenAI-family `{ error: { code, type, message } }` error bodies."""
     raw = body.decode("utf-8", errors="replace")
@@ -76,24 +92,8 @@ def parse_openai_error(status: int, body: bytes, model: str) -> LlmProviderError
     raw_msg = err_dict.get("message")
     message = raw_msg if isinstance(raw_msg, str) else raw
 
-    if status == 400:
-        lower = message.lower()
-        is_overflow = (
-            code == "context_length_exceeded"
-            or ty == "exceed_context_size_error"
-            or (
-                code is None
-                and ty is None
-                and (
-                    "exceeds the available context size" in lower
-                    or "maximum context length" in lower
-                    or "context window" in lower
-                    or "n_ctx" in lower
-                )
-            )
-        )
-        if is_overflow:
-            return LlmProviderError.context_exceeded(model=model)
+    if status == 400 and is_openai_context_overflow(code, ty, message):
+        return LlmProviderError.context_exceeded(model=model)
 
     if code:
         return f"{code}: {message}"

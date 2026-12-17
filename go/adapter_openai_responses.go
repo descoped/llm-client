@@ -616,18 +616,15 @@ func classifyResponsesStreamError(val map[string]any, model string) *LlmProvider
 	}
 	code, _ := jsonString(errObj, "code")
 	ty, _ := jsonString(errObj, "type")
+	if ty == "error" {
+		// The event's own type, not an error type.
+		ty = ""
+	}
 	msg, _ := jsonString(errObj, "message")
 	if msg == "" {
 		msg = "upstream Responses stream error"
 	}
-	lower := strings.ToLower(msg)
-	if code == "context_length_exceeded" ||
-		ty == "exceed_context_size_error" ||
-		(code == "" && ty == "" &&
-			(strings.Contains(lower, "exceeds the available context size") ||
-				strings.Contains(lower, "maximum context length") ||
-				strings.Contains(lower, "context window") ||
-				strings.Contains(lower, "n_ctx"))) {
+	if isOpenAIContextOverflow(code, ty, msg) {
 		return NewContextExceededError(model, nil, nil)
 	}
 	if code == "rate_limit_exceeded" || ty == "rate_limit_error" {
