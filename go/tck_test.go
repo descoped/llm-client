@@ -686,6 +686,26 @@ func runCassetteVectors(t *testing.T, root string, passed, failed *[]string) {
 	}
 }
 
+func runRequestDecodingVectors(t *testing.T, root string, passed, failed *[]string) {
+	doc := loadJSONFile(t, filepath.Join(root, "tck", "vectors", "request-decoding.json"))
+	cases, _ := jsonSlice(doc, "cases")
+	for _, rawCase := range cases {
+		c := rawCase.(map[string]any)
+		id, _ := jsonString(c, "id")
+		reqBytes, _ := marshalJSONNoEscape(c["request"])
+		var req LlmRequest
+		err := json.Unmarshal(reqBytes, &req)
+		exp, _ := jsonMap(c, "expected")
+		wantOK, _ := jsonBool(exp, "ok")
+		if (err == nil) == wantOK {
+			*passed = append(*passed, id)
+		} else {
+			t.Logf("FAIL %s: unmarshal error %v", id, err)
+			*failed = append(*failed, id)
+		}
+	}
+}
+
 func runResponseHelperVectors(t *testing.T, root string, passed, failed *[]string) {
 	doc := loadJSONFile(t, filepath.Join(root, "tck", "vectors", "response-helpers.json"))
 	cases, _ := jsonSlice(doc, "cases")
@@ -1357,6 +1377,7 @@ func TestTCKConformance100Percent(t *testing.T) {
 	runRetryVectors(t, root, &passed, &failed)
 	runSafeHeaderVectors(t, root, &passed, &failed)
 	runCassetteVectors(t, root, &passed, &failed)
+	runRequestDecodingVectors(t, root, &passed, &failed)
 	runResponseHelperVectors(t, root, &passed, &failed)
 	runMessageHelperVectors(t, root, &passed, &failed)
 	runWireSuites(t, root, serverURL, &passed, &failed)

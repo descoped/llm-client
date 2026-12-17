@@ -110,6 +110,7 @@ final class TckConformanceTest {
             runRetryVectors(root, passed, failed);
             runSafeHeaderVectors(root, passed, failed);
             runCassetteVectors(root, passed, failed);
+            runRequestDecodingVectors(root, passed, failed);
             runResponseHelperVectors(root, passed, failed);
             runMessageHelperVectors(root, passed, failed);
             runWireSuites(root, controlHttp, server.baseUrl(), passed, failed);
@@ -648,6 +649,33 @@ final class TckConformanceTest {
                                 + c.getString("expected_canonical_json").orElse("")
                                 + "\nsha got: "
                                 + sha);
+            }
+            (ok ? passed : failed).add(id);
+        }
+    }
+
+    private static void runRequestDecodingVectors(
+            Path root, List<String> passed, List<String> failed) throws IOException {
+        JsonValue.JsonObject doc =
+                loadJsonObject(root.resolve("tck/vectors/request-decoding.json"));
+        for (JsonValue caseVal : doc.getArray("cases").orElseThrow().elements()) {
+            JsonValue.JsonObject c = caseVal.asObject().orElseThrow();
+            String id = c.getString("id").orElseThrow();
+            boolean decoded;
+            try {
+                LlmRequest.fromJson(c.get("request"));
+                decoded = true;
+            } catch (LlmProviderException ex) {
+                decoded = false;
+            }
+            boolean ok =
+                    decoded
+                            == c.getObject("expected")
+                                    .orElseThrow()
+                                    .getBoolean("ok")
+                                    .orElseThrow();
+            if (!ok) {
+                System.err.println("FAIL " + id + ": decoded=" + decoded);
             }
             (ok ? passed : failed).add(id);
         }

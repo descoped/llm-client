@@ -1,9 +1,10 @@
 //! Unit variants of the internally tagged enums refuse unknown keys (spec §1.5), like their
-//! struct variants do.
+//! struct variants do. The request's own cases are TCK vectors (`tck/vectors/request-decoding.json`);
+//! these cover the enums a request does not carry.
 
 use descoped_llm_client::error::LlmProviderError;
 use descoped_llm_client::types::{
-    FinishReason, LlmRequest, ResponseFormat, SafetyCategory, StreamingChunk, ToolChoice,
+    FinishReason, ResponseFormat, SafetyCategory, StreamingChunk, ToolChoice,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -44,29 +45,6 @@ fn unit_variants_refuse_unknown_keys() {
     }
     refused::<StreamingChunk>(json!({ "kind": "tool_use_stop", "id": "call_1" }));
     refused::<LlmProviderError>(json!({ "kind": "cancelled", "x": 1 }));
-}
-
-#[test]
-fn a_request_with_a_mis_shaped_tool_choice_or_response_format_is_refused() {
-    let base = json!({
-        "model": "m",
-        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "hi" }] }],
-        "max_tokens": 16
-    });
-    let mut with_tool_choice = base.clone();
-    with_tool_choice["tool_choice"] = json!({ "kind": "auto", "name": "get_weather" });
-    refused::<LlmRequest>(with_tool_choice);
-
-    let mut with_format = base.clone();
-    with_format["response_format"] = json!({ "kind": "auto", "name": "n", "schema": {} });
-    refused::<LlmRequest>(with_format);
-
-    let mut clean = base;
-    clean["tool_choice"] = json!({ "kind": "auto" });
-    clean["response_format"] = json!({ "kind": "auto" });
-    let req: LlmRequest = serde_json::from_value(clean).unwrap();
-    assert_eq!(req.tool_choice, Some(ToolChoice::Auto));
-    assert_eq!(req.response_format, ResponseFormat::Auto);
 }
 
 #[test]

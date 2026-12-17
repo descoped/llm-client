@@ -123,6 +123,20 @@
       ]
     },
     {
+      "name": "request-decoding",
+      "layer": "vectors",
+      "file": "vectors/request-decoding.json",
+      "cases": [
+        "vectors/request/ok-unit-variants",
+        "vectors/request/ok-struct-variants",
+        "vectors/request/err-unknown-key-on-tool-choice-auto",
+        "vectors/request/err-unknown-key-on-tool-choice-none",
+        "vectors/request/err-unknown-key-on-tool-choice-required",
+        "vectors/request/err-unknown-key-on-response-format-auto",
+        "vectors/request/err-unknown-key-on-tool-choice-tool"
+      ]
+    },
+    {
       "name": "response-helpers",
       "layer": "vectors",
       "file": "vectors/response-helpers.json",

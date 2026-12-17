@@ -717,6 +717,30 @@ function runCassetteVectors(passed: string[], failed: string[]): void {
   }
 }
 
+function runRequestDecodingVectors(passed: string[], failed: string[]): void {
+  const doc = loadJson(join(REPO_ROOT, "tck/vectors/request-decoding.json")) as {
+    cases: Array<{ id: string; request: unknown; expected: { ok: boolean } }>;
+  };
+  for (const c of doc.cases) {
+    let decoded: boolean;
+    try {
+      parseLlmRequest(c.request);
+      decoded = true;
+    } catch (err) {
+      if (!(err instanceof LlmClientError)) {
+        throw err;
+      }
+      decoded = false;
+    }
+    if (decoded === c.expected.ok) {
+      passed.push(c.id);
+    } else {
+      console.error(`FAIL ${c.id}: decoded=${decoded}`);
+      failed.push(c.id);
+    }
+  }
+}
+
 function runResponseHelperVectors(passed: string[], failed: string[]): void {
   const doc = loadJson(join(REPO_ROOT, "tck/vectors/response-helpers.json")) as {
     cases: Array<{
@@ -1307,6 +1331,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
       runRetryVectors(passed, failed);
       runSafeHeaderVectors(passed, failed);
       runCassetteVectors(passed, failed);
+      runRequestDecodingVectors(passed, failed);
       runResponseHelperVectors(passed, failed);
       runMessageHelperVectors(passed, failed);
       await runWireSuites(server.baseUrl, passed, failed);

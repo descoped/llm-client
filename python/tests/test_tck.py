@@ -504,6 +504,21 @@ def _run_cassette_vectors(root: pathlib.Path, passed: list[str], failed: list[st
             failed.append(cid)
 
 
+def _run_request_decoding_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -> None:
+    doc = _load_json(root / "tck" / "vectors" / "request-decoding.json")
+    for case in doc["cases"]:
+        cid: str = case["id"]
+        try:
+            LlmRequest.from_dict(case["request"])
+            decoded = True
+        except LlmProviderError:
+            decoded = False
+        if decoded == case["expected"]["ok"]:
+            passed.append(cid)
+        else:
+            failed.append(cid)
+
+
 def _run_response_helper_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -> None:
     doc = _load_json(root / "tck" / "vectors" / "response-helpers.json")
     for case in doc["cases"]:
@@ -932,6 +947,7 @@ async def test_tck_conformance_100_percent() -> None:
         _run_retry_vectors(root, passed, failed)
         _run_safe_header_vectors(root, passed, failed)
         _run_cassette_vectors(root, passed, failed)
+        _run_request_decoding_vectors(root, passed, failed)
         _run_response_helper_vectors(root, passed, failed)
         _run_message_helper_vectors(root, passed, failed)
         await _run_wire_suites(root, server.base_url, passed, failed)

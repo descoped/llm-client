@@ -26,6 +26,7 @@ Files under `tck/vectors/` hold deterministic test cases that each language exec
 | `message-helpers.json` | `tool_result`, `tool_error`, and `tool_results` user-message builders, including refusal of empty tool-result lists. |
 | `model-routing.json` | `resolve_model_route` canonical and alias matching, explicit `serves` precedence, fail-closed ambiguity errors, and the `refuse_ambiguous_routes` start-up check (a case names it in `operation`). |
 | `profile-validation.json` | `ProviderProfile` normalization, loopback `http://` rules, Azure field pairing, and `ProfileError` rejections. |
+| `request-decoding.json` | The strict JSON form of `LlmRequest`: unknown keys on `tool_choice` and `response_format` variants, unit variants included, are refused. |
 | `response-helpers.json` | `text`, `thinking`, `tool_uses`, verbatim `to_assistant_message` signature preservation, and strict `parse_json`. |
 | `retry-policy.json` | Exponential backoff delays and `Retry-After` parsing for integer seconds, RFC 9110 HTTP-dates, caps, and invalid values. |
 | `safe-headers.json` | `capture_safe_headers` allowlist matching, secret omission, duplicate value joining, and `<non-ascii>` rendering. |
