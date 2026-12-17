@@ -6,8 +6,9 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
-- **TCK server:** verification is strict. The method matches case-sensitively; a header or query key sent twice
-  fails; the request body must be UTF-8 JSON in the RFC 8259 grammar (`064`, `64.`, `\u+041` and duplicate keys are
+- **TCK server:** verification is strict. The method matches case-sensitively; a header or query key sent twice, a
+  malformed or non-UTF-8 query escape, or whitespace before a header's colon fails; a `delay_ms` or
+  `delay_headers_ms` that is not a non-negative integer fails the scenario instead of meaning no delay; the request body must be UTF-8 JSON in the RFC 8259 grammar (`064`, `64.`, `\u+041` and duplicate keys are
   refused); numbers compare exactly, so an integer never matches `64.0`, and fixtures' numbers are served as written.
   An empty `stream_chunks[].data`, which framed as the HTTP last-chunk, is refused by the schema and the server.
 - OpenRouter error metadata whose `reasons` or `provider_name` is JSON `null` now counts as absent in every

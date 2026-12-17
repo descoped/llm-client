@@ -68,9 +68,11 @@ struct ParsedHttpRequest {
     path: String,
     query: BTreeMap<String, String>,
     headers: BTreeMap<String, String>,
-    /// Query keys and header names sent more than once: a repeat would otherwise hide behind the
-    /// last value, so verification fails on any.
-    repeated: Vec<String>,
+    /// What the request got wrong before any expectation is checked: a query key or header name
+    /// sent more than once (a repeat would otherwise hide behind the last value), a malformed
+    /// percent-escape or non-UTF-8 query, a space before a header's colon. Verification fails on
+    /// any.
+    problems: Vec<String>,
     body: Vec<u8>,
 }
 
@@ -147,10 +149,7 @@ fn parse_scenario(val: &JsonValue) -> Result<Scenario, String> {
             .ok()
             .filter(|code| (100..=599).contains(code))
             .ok_or_else(|| format!("response status out of HTTP range: {status_raw}"))?;
-        let delay_headers_ms = resp_v
-            .get("delay_headers_ms")
-            .and_then(JsonValue::as_u64)
-            .unwrap_or(0);
+        let delay_headers_ms = optional_u64(resp_v, "delay_headers_ms")?;
         let headers = string_map(resp_v.get("headers"), true)?;
         let mut body_bytes = if let Some(bj) = resp_v.get("body_json") {
             Some(bj.to_json_string().into_bytes())
@@ -170,7 +169,7 @@ fn parse_scenario(val: &JsonValue) -> Result<Scenario, String> {
             if let Some(arr) = resp_v.get("stream_chunks").and_then(JsonValue::as_array) {
                 let mut chunks = Vec::with_capacity(arr.len());
                 for c in arr {
-                    let delay_ms = c.get("delay_ms").and_then(JsonValue::as_u64).unwrap_or(0);
+                    let delay_ms = optional_u64(c, "delay_ms")?;
                     let data = c
                         .get("data")
                         .and_then(JsonValue::as_str)
@@ -266,7 +265,7 @@ fn read_http_request(stream: &TcpStream) -> Result<Option<ParsedHttpRequest>, St
     }
     // Methods are case-sensitive (RFC 9110 §9.1): compared as sent.
     let method = parts[0].to_string();
-    let mut repeated = Vec::new();
+    let mut problems = Vec::new();
     let target = parts[1];
     let (raw_path, raw_query) = match target.split_once('?') {
         Some((p, q)) => (p.to_string(), Some(q)),
@@ -279,9 +278,15 @@ fn read_http_request(stream: &TcpStream) -> Result<Option<ParsedHttpRequest>, St
                 continue;
             }
             let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-            let key = percent_decode(k);
-            if query.insert(key.clone(), percent_decode(v)).is_some() {
-                repeated.push(format!("query param '{key}'"));
+            match (percent_decode(k), percent_decode(v)) {
+                (Ok(key), Ok(value)) => {
+                    if query.insert(key.clone(), value).is_some() {
+                        problems.push(format!("query param '{key}' was sent more than once"));
+                    }
+                }
+                _ => problems.push(format!(
+                    "query pair {pair:?} is not valid percent-encoded UTF-8"
+                )),
             }
         }
     }
@@ -299,13 +304,17 @@ fn read_http_request(stream: &TcpStream) -> Result<Option<ParsedHttpRequest>, St
         if trimmed.is_empty() {
             break;
         }
-        if let Some((name, value)) = trimmed.split_once(':') {
-            let name = name.trim().to_ascii_lowercase();
+        if let Some((raw_name, value)) = trimmed.split_once(':') {
+            // RFC 9112 §5.1: no whitespace between a field name and its colon.
+            if raw_name != raw_name.trim() {
+                problems.push(format!("header name {raw_name:?} has whitespace around it"));
+            }
+            let name = raw_name.trim().to_ascii_lowercase();
             if headers
                 .insert(name.clone(), value.trim().to_string())
                 .is_some()
             {
-                repeated.push(format!("header '{name}'"));
+                problems.push(format!("header '{name}' was sent more than once"));
             }
         }
     }
@@ -353,33 +362,53 @@ fn read_http_request(stream: &TcpStream) -> Result<Option<ParsedHttpRequest>, St
         path: raw_path,
         query,
         headers,
-        repeated,
+        problems,
         body,
     }))
 }
 
-fn percent_decode(s: &str) -> String {
+/// Decodes a query component: `+` is a space and `%` takes exactly two hex digits
+/// (`from_str_radix` alone would take `%+4`). The bytes must be UTF-8.
+fn percent_decode(s: &str) -> Result<String, ()> {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3])
-                && let Ok(val) = u8::from_str_radix(hex, 16)
-            {
-                out.push(val);
+        match bytes[i] {
+            b'%' => {
+                let hex = bytes.get(i + 1..i + 3).ok_or(())?;
+                if !hex.iter().all(u8::is_ascii_hexdigit) {
+                    return Err(());
+                }
+                let hex = std::str::from_utf8(hex).map_err(|_| ())?;
+                out.push(u8::from_str_radix(hex, 16).map_err(|_| ())?);
                 i += 3;
-                continue;
             }
-        } else if bytes[i] == b'+' {
-            out.push(b' ');
-            i += 1;
-            continue;
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
         }
-        out.push(bytes[i]);
-        i += 1;
     }
-    String::from_utf8_lossy(&out).into_owned()
+    String::from_utf8(out).map_err(|_| ())
+}
+
+/// An optional non-negative integer field: absent is `0`; present but not a `u64` (`1e3`,
+/// `250.0`, `-1`) fails the scenario instead of silently meaning no delay.
+fn optional_u64(obj: &JsonValue, key: &str) -> Result<u64, String> {
+    match obj.get(key) {
+        None => Ok(0),
+        Some(v) => v.as_u64().ok_or_else(|| {
+            format!(
+                "{key} must be a non-negative integer, got {}",
+                v.to_json_string()
+            )
+        }),
+    }
 }
 
 fn status_reason(code: u16) -> &'static str {
@@ -430,8 +459,8 @@ fn verify_request_against_expectation(
             expected.path
         ));
     }
-    for name in &actual.repeated {
-        errs.push(format!("exchange[{idx}]: {name} was sent more than once"));
+    for problem in &actual.problems {
+        errs.push(format!("exchange[{idx}]: {problem}"));
     }
     for (k, v) in &expected.query {
         match actual.query.get(k) {
@@ -993,6 +1022,29 @@ mod tests {
             "{errs:?}"
         );
 
+        let bad_escape = sent("POST", "?a=%+1 HTTP/1.1\r\nx-k: v");
+        let errs = verify_request_against_expectation(0, &exp, &bad_escape, "/v1/x");
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("not valid percent-encoded UTF-8")),
+            "{errs:?}"
+        );
+
+        let bad_utf8 = sent("POST", "?a=%ff HTTP/1.1\r\nx-k: v");
+        let errs = verify_request_against_expectation(0, &exp, &bad_utf8, "/v1/x");
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("not valid percent-encoded UTF-8")),
+            "{errs:?}"
+        );
+
+        let space_before_colon = sent("POST", "?a=1 HTTP/1.1\r\nx-k : v");
+        let errs = verify_request_against_expectation(0, &exp, &space_before_colon, "/v1/x");
+        assert!(
+            errs.iter().any(|e| e.contains("has whitespace around it")),
+            "{errs:?}"
+        );
+
         let lower = sent("post", "?a=1 HTTP/1.1\r\nx-k: v");
         let errs = verify_request_against_expectation(0, &exp, &lower, "/v1/x");
         assert!(
@@ -1011,6 +1063,25 @@ mod tests {
         .unwrap();
         let err = parse_scenario(&scenario).unwrap_err();
         assert!(err.contains("stream_chunk data must not be empty"), "{err}");
+    }
+
+    #[test]
+    fn scenario_with_a_delay_that_is_not_a_u64_is_refused() {
+        for (field, value) in [("delay_headers_ms", "1e3"), ("delay_headers_ms", "250.0")] {
+            let scenario = json::parse(&format!(
+                r#"{{"id":"s","exchanges":[{{"expect_request":{{"method":"POST","path":"/p"}},
+                "response":{{"status":200,"{field}":{value}}}}}]}}"#
+            ))
+            .unwrap();
+            let err = parse_scenario(&scenario).unwrap_err();
+            assert!(err.contains("must be a non-negative integer"), "{err}");
+        }
+        let scenario = json::parse(
+            r#"{"id":"s","exchanges":[{"expect_request":{"method":"POST","path":"/p"},
+            "response":{"status":200,"stream_chunks":[{"data":"x","delay_ms":-1}]}}]}"#,
+        )
+        .unwrap();
+        assert!(parse_scenario(&scenario).unwrap_err().contains("delay_ms"));
     }
 
     #[test]
