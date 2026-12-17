@@ -326,7 +326,20 @@ func runRoutingVectors(t *testing.T, root string, passed, failed *[]string) {
 			}
 			profiles = append(profiles, p)
 		}
-		res, err := ResolveModelRoute(model, catalog, profiles)
+		operation, hasOp := jsonString(c, "operation")
+		if !hasOp {
+			operation = "resolve_model_route"
+		}
+		var res ResolvedModelRoute
+		var err error
+		switch operation {
+		case "resolve_model_route":
+			res, err = ResolveModelRoute(model, catalog, profiles)
+		case "refuse_ambiguous_routes":
+			err = RefuseAmbiguousRoutes(catalog, profiles)
+		default:
+			t.Fatalf("%s: unknown model-routing operation %q", id, operation)
+		}
 		exp, _ := jsonMap(c, "expected")
 		wantOK, _ := jsonBool(exp, "ok")
 

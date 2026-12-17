@@ -345,16 +345,35 @@ final class TckConformanceTest {
             JsonValue.JsonObject exp = c.getObject("expected").orElseThrow();
             boolean expectOk = exp.getBoolean("ok").orElseThrow();
             boolean ok;
+            String operation = c.getString("operation").orElse("resolve_model_route");
             try {
-                ResolvedModelRoute route =
-                        ModelRouter.resolveModelRoute(
-                                c.getString("model").orElseThrow(), catalog, profiles);
                 ok =
-                        expectOk
-                                && route.profileId()
-                                        .equals(exp.getString("profile_id").orElseThrow())
-                                && route.canonicalModel()
-                                        .equals(exp.getString("canonical_model").orElseThrow());
+                        switch (operation) {
+                            case "resolve_model_route" -> {
+                                ResolvedModelRoute route =
+                                        ModelRouter.resolveModelRoute(
+                                                c.getString("model").orElseThrow(),
+                                                catalog,
+                                                profiles);
+                                yield expectOk
+                                        && route.profileId()
+                                                .equals(exp.getString("profile_id").orElseThrow())
+                                        && route.canonicalModel()
+                                                .equals(
+                                                        exp.getString("canonical_model")
+                                                                .orElseThrow());
+                            }
+                            case "refuse_ambiguous_routes" -> {
+                                ModelRouter.refuseAmbiguousRoutes(catalog, profiles);
+                                yield expectOk && !exp.containsKey("profile_id");
+                            }
+                            default ->
+                                    throw new IllegalStateException(
+                                            "unknown model-routing operation '"
+                                                    + operation
+                                                    + "' in "
+                                                    + id);
+                        };
             } catch (ModelRouteException ex) {
                 if (expectOk) {
                     ok = false;

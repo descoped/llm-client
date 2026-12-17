@@ -401,7 +401,8 @@ function runRoutingVectors(passed: string[], failed: string[]): void {
     catalog: unknown[];
     cases: Array<{
       id: string;
-      model: string;
+      operation?: "resolve_model_route" | "refuse_ambiguous_routes";
+      model?: string;
       profiles: unknown[];
       expected: {
         ok: boolean;
@@ -419,11 +420,22 @@ function runRoutingVectors(passed: string[], failed: string[]): void {
     const profiles = c.profiles.map((p) => ProviderProfile.fromJson(p));
     let ok = false;
     try {
-      const route = resolveModelRoute(c.model, catalog, profiles);
-      if (c.expected.ok) {
-        ok =
-          route.profile_id === c.expected.profile_id &&
-          route.canonical_model === c.expected.canonical_model;
+      const operation = c.operation ?? "resolve_model_route";
+      switch (operation) {
+        case "resolve_model_route": {
+          const route = resolveModelRoute(c.model ?? "", catalog, profiles);
+          ok =
+            c.expected.ok &&
+            route.profile_id === c.expected.profile_id &&
+            route.canonical_model === c.expected.canonical_model;
+          break;
+        }
+        case "refuse_ambiguous_routes":
+          refuseAmbiguousRoutes(catalog, profiles);
+          ok = c.expected.ok && c.expected.profile_id === undefined;
+          break;
+        default:
+          assertNever(operation);
       }
     } catch (err) {
       if (!c.expected.ok && err instanceof ModelRoutingError) {

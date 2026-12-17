@@ -14,7 +14,9 @@ use descoped_llm_client::error::{
 };
 use descoped_llm_client::profile::{ProviderKind, ProviderProfile, ProviderProfileParams};
 use descoped_llm_client::provider::{ChunkStream, ClientOptions, LlmProvider, collect_stream};
-use descoped_llm_client::routing::{reconcile_catalog, resolve_model_route};
+use descoped_llm_client::routing::{
+    reconcile_catalog, refuse_ambiguous_routes, resolve_model_route,
+};
 use descoped_llm_client::schema::{
     coerce_via_tool_use, extract_coerced_response, is_strict_conformant, validate_dialect,
 };
@@ -297,14 +299,23 @@ fn run_routing_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<S
             .iter()
             .map(|p| ProviderProfile::from_json_value(p).unwrap())
             .collect();
-        let res = resolve_model_route(case["model"].as_str().unwrap(), &catalog, &profiles);
+        let res = match case["operation"].as_str().unwrap_or("resolve_model_route") {
+            "resolve_model_route" => {
+                resolve_model_route(case["model"].as_str().unwrap(), &catalog, &profiles).map(Some)
+            }
+            "refuse_ambiguous_routes" => {
+                refuse_ambiguous_routes(&catalog, &profiles).map(|()| None)
+            }
+            other => panic!("unknown model-routing operation '{other}' in {id}"),
+        };
         let exp = &case["expected"];
         let ok = if exp["ok"].as_bool().unwrap() {
             match res {
-                Ok(r) => {
+                Ok(Some(r)) => {
                     r.profile_id == exp["profile_id"].as_str().unwrap()
                         && r.canonical_model == exp["canonical_model"].as_str().unwrap()
                 }
+                Ok(None) => exp.get("profile_id").is_none(),
                 Err(_) => false,
             }
         } else {

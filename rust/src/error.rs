@@ -31,6 +31,7 @@ impl UpstreamTimeoutPhase {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum LlmProviderError {
     #[error("request cancelled")]
+    #[serde(deserialize_with = "crate::types::no_fields")]
     Cancelled,
     #[error("configuration error: {message}")]
     Configuration { message: String },

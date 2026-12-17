@@ -326,11 +326,16 @@ func PreflightCheck(ctx context.Context, provider LlmProvider, req LlmRequest, s
 	return refuseNonValueVariants(req)
 }
 
-// refuseNonValueVariants fails closed on request values that satisfy a closed interface but that no
+// refuseNonValueVariants fails closed on request values that satisfy a closed type but that no
 // adapter matches. The sum types (ToolChoice, ResponseFormat, ContentBlock) are matched as values, so
-// &ToolChoiceNone{} would satisfy ToolChoice, match no case, and be silently ignored. Go-only, so it
-// runs after the normative guards and changes none of their order.
+// &ToolChoiceNone{} would satisfy ToolChoice, match no case, and be silently ignored. Role and
+// ReasoningEffort are string types, so a Go literal can hold a value outside their vocabulary that
+// an adapter would drop or send as another value. Go-only, so it runs after the normative guards and
+// changes none of their order.
 func refuseNonValueVariants(req LlmRequest) error {
+	if req.Reasoning != nil && !req.Reasoning.IsValid() {
+		return NewConfigurationError("request.reasoning must be a ReasoningEffort of the closed vocabulary")
+	}
 	if isPointerVariant(req.ToolChoice) {
 		return NewConfigurationError("request.tool_choice must be a ToolChoice value, not a pointer")
 	}
@@ -338,6 +343,9 @@ func refuseNonValueVariants(req LlmRequest) error {
 		return NewConfigurationError("request.response_format must be a ResponseFormat value, not a pointer")
 	}
 	for _, msg := range req.Messages {
+		if !msg.Role.IsValid() {
+			return NewConfigurationError("message role must be system, user or assistant")
+		}
 		for _, block := range msg.Content {
 			if block == nil || isPointerVariant(block) {
 				return NewConfigurationError("message content must be ContentBlock values, not nil or pointers")

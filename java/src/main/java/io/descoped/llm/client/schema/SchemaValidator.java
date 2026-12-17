@@ -311,38 +311,38 @@ public final class SchemaValidator {
                 return Optional.of(
                         new DialectViolation(path, "unsupported JSON Schema type '" + ty + "'"));
             }
-            if ("object".equals(ty)) {
-                if (!Boolean.FALSE.equals(obj.getBoolean("additionalProperties").orElse(null))) {
-                    return Optional.of(
-                            new DialectViolation(
-                                    path,
-                                    "object schema must specify additionalProperties: false"));
+            if ("object".equals(ty)
+                    && !Boolean.FALSE.equals(obj.getBoolean("additionalProperties").orElse(null))) {
+                return Optional.of(
+                        new DialectViolation(
+                                path, "object schema must specify additionalProperties: false"));
+            }
+        }
+
+        // `properties` holds schema nodes whatever the node's `type` (or its absence).
+        Optional<JsonValue.JsonObject> propsOpt = obj.getObject("properties");
+        if (propsOpt.isPresent()) {
+            Set<String> required = new HashSet<>();
+            obj.getArray("required")
+                    .ifPresent(
+                            arr -> {
+                                for (JsonValue v : arr.elements()) {
+                                    v.asString().ifPresent(required::add);
+                                }
+                            });
+            String propsBase = childPointer(path, "properties");
+            for (Map.Entry<String, JsonValue> entry : propsOpt.get().fields().entrySet()) {
+                if (!required.contains(entry.getKey())) {
+                    counts.optionalCount++;
                 }
-                Set<String> required = new HashSet<>();
-                obj.getArray("required")
-                        .ifPresent(
-                                arr -> {
-                                    for (JsonValue v : arr.elements()) {
-                                        v.asString().ifPresent(required::add);
-                                    }
-                                });
-                Optional<JsonValue.JsonObject> propsOpt = obj.getObject("properties");
-                if (propsOpt.isPresent()) {
-                    String propsBase = childPointer(path, "properties");
-                    for (Map.Entry<String, JsonValue> entry : propsOpt.get().fields().entrySet()) {
-                        if (!required.contains(entry.getKey())) {
-                            counts.optionalCount++;
-                        }
-                        Optional<DialectViolation> childErr =
-                                walkDialect(
-                                        entry.getValue(),
-                                        childPointer(propsBase, entry.getKey()),
-                                        defs,
-                                        counts);
-                        if (childErr.isPresent()) {
-                            return childErr;
-                        }
-                    }
+                Optional<DialectViolation> childErr =
+                        walkDialect(
+                                entry.getValue(),
+                                childPointer(propsBase, entry.getKey()),
+                                defs,
+                                counts);
+                if (childErr.isPresent()) {
+                    return childErr;
                 }
             }
         }

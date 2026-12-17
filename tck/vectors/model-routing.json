@@ -177,6 +177,33 @@
         { "id": "gemini-main", "kind": "gemini", "serves": [] }
       ],
       "expected": { "ok": true, "profile_id": "or-main", "canonical_model": "google/gemini-3.8-flash" }
+    },
+    {
+      "id": "vectors/routing/refuse-ambiguous-routes-fails-on-first-sorted",
+      "description": "refuse_ambiguous_routes walks canonical ids in code-point order and fails on the first ambiguous one (gemini-3.8-flash sorts before gpt-6.2-sol, which comes first in the catalog)",
+      "operation": "refuse_ambiguous_routes",
+      "profiles": [
+        { "id": "openai-b", "kind": "openai", "serves": [] },
+        { "id": "openai-a", "kind": "openai", "serves": [] },
+        { "id": "gem-b", "kind": "gemini", "serves": [] },
+        { "id": "gem-a", "kind": "gemini", "serves": [] }
+      ],
+      "expected": {
+        "ok": false,
+        "error_kind": "ambiguous_provider",
+        "model": "gemini-3.8-flash",
+        "profiles": ["gem-a", "gem-b"]
+      }
+    },
+    {
+      "id": "vectors/routing/refuse-ambiguous-routes-allows-unserved",
+      "description": "refuse_ambiguous_routes passes when every served model has one profile; catalog models no profile serves are allowed",
+      "operation": "refuse_ambiguous_routes",
+      "profiles": [
+        { "id": "openai-main", "kind": "openai", "serves": [] },
+        { "id": "gemini-main", "kind": "gemini", "serves": [] }
+      ],
+      "expected": { "ok": true }
     }
   ]
 }

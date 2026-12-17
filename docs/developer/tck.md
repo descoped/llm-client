@@ -24,12 +24,12 @@ Files under `tck/vectors/` hold deterministic test cases that each language exec
 | `catalog-reconciliation.json` | `reconcile_catalog` diffing against live model lists, code-point sorting, deduplication, and alias exclusion. |
 | `credential-redaction.json` | `<redacted:kind>` formatting, `auth_mode`, header-injection refusal, incompatible or absent credentials, and OpenRouter header checks. |
 | `message-helpers.json` | `tool_result`, `tool_error`, and `tool_results` user-message builders, including refusal of empty tool-result lists. |
-| `model-routing.json` | `resolve_model_route` canonical and alias matching, explicit `serves` precedence, and fail-closed ambiguity errors. |
+| `model-routing.json` | `resolve_model_route` canonical and alias matching, explicit `serves` precedence, fail-closed ambiguity errors, and the `refuse_ambiguous_routes` start-up check (a case names it in `operation`). |
 | `profile-validation.json` | `ProviderProfile` normalization, loopback `http://` rules, Azure field pairing, and `ProfileError` rejections. |
 | `response-helpers.json` | `text`, `thinking`, `tool_uses`, verbatim `to_assistant_message` signature preservation, and strict `parse_json`. |
 | `retry-policy.json` | Exponential backoff delays and `Retry-After` parsing for integer seconds, RFC 9110 HTTP-dates, caps, and invalid values. |
 | `safe-headers.json` | `capture_safe_headers` allowlist matching, secret omission, duplicate value joining, and `<non-ascii>` rendering. |
-| `schema-dialect.json` | `validate_dialect`, OpenAI `is_strict_conformant`, and `coerce_via_tool_use` / `extract_coerced_response` round-trips. |
+| `schema-dialect.json` | `validate_dialect` (each refused keyword, format, `$ref` rule and limit, at its JSON pointer), OpenAI `is_strict_conformant`, and `coerce_via_tool_use` / `extract_coerced_response` round-trips. |
 | `sse-parser.json` | LF and CRLF framing, split chunks, multi-line `data:`, comments, BOM handling, EOF flush, and `>1 MiB` line refusal. |
 | `stream-aggregator.json` | `StreamAggregator` state machine, split deltas, signed thinking, tool-use promotion, and `AggregatorError` variants. |
 
@@ -45,7 +45,7 @@ Files under `tck/wire/` script real HTTP and SSE exchanges against a standalone 
 | `openai-chat.json` | Chat Completions over loopback and Azure deployment URLs, streaming usage, tool-name deduplication, refusal parity, and body size caps. |
 | `openai-responses.json` | Responses API unary and SSE calls, `429` retry and exhaustion, timeouts, keep-alives, cancellation, `302` refusal, observer events, and stream abandonment. |
 | `openrouter.json` | Attribution headers, provider preferences, `upstream_route` cost and receipt projection, `402` configuration errors, and `502` transient errors. |
-| `preflight.json` | Zero-network (`exchanges: []`) preflight refusals for cancellation, empty models, `min_output_tokens`, duplicate tools, schema dialect, `top_k`, and capabilities. |
+| `preflight.json` | Zero-network (`exchanges: []`) preflight refusals for cancellation, empty models, `min_output_tokens`, blank and duplicate tool names, schema dialect, `top_k` on each OpenAI-family kind, and capabilities. |
 
 Each language runner starts `llm-client-tck-server --wire-dir tck/wire --port 0`, reads `TCK_SERVER_URL` from stdout,
 and runs every scenario through an isolated HTTP session.

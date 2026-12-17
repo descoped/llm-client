@@ -214,32 +214,32 @@ function walkDialect(
     if (!ALLOWED_SCHEMA_TYPES.has(ty)) {
       throw new SchemaDialectError({ path, reason: `unsupported JSON Schema type '${ty}'` });
     }
-    if (ty === "object") {
-      if (node["additionalProperties"] !== false) {
-        throw new SchemaDialectError({
-          path,
-          reason: "object schema must specify additionalProperties: false",
-        });
-      }
-      const required = new Set<string>();
-      const rawReq = node["required"];
-      if (Array.isArray(rawReq)) {
-        for (const item of rawReq) {
-          if (typeof item === "string") {
-            required.add(item);
-          }
+    if (ty === "object" && node["additionalProperties"] !== false) {
+      throw new SchemaDialectError({
+        path,
+        reason: "object schema must specify additionalProperties: false",
+      });
+    }
+  }
+
+  // `properties` holds schema nodes whatever the node's `type` (or its absence).
+  const props = node["properties"];
+  if (isPlainObject(props)) {
+    const required = new Set<string>();
+    const rawReq = node["required"];
+    if (Array.isArray(rawReq)) {
+      for (const item of rawReq) {
+        if (typeof item === "string") {
+          required.add(item);
         }
       }
-      const props = node["properties"];
-      if (isPlainObject(props)) {
-        for (const propName of Object.keys(props).sort()) {
-          if (!required.has(propName)) {
-            counters.optionalCount += 1;
-          }
-          const propPath = childPointer(childPointer(path, "properties"), propName);
-          walkDialect(props[propName], propPath, defs, counters);
-        }
+    }
+    for (const propName of Object.keys(props).sort()) {
+      if (!required.has(propName)) {
+        counters.optionalCount += 1;
       }
+      const propPath = childPointer(childPointer(path, "properties"), propName);
+      walkDialect(props[propName], propPath, defs, counters);
     }
   }
 

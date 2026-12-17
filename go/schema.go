@@ -72,9 +72,24 @@ func childPointer(base, segment string) string {
 	return base + "/" + escapeJSONPointer(segment)
 }
 
+// schemaAsJSON returns the schema as the adapters send it: json.Marshal, decoded back into
+// map[string]any, []any and json.Number. Both schema checks judge that form, so every Go
+// spelling of one schema (typed maps, structs, json.RawMessage) gets the same verdict.
+func schemaAsJSON(schema any) (any, error) {
+	raw, err := json.Marshal(schema)
+	if err != nil {
+		return nil, err
+	}
+	return decodeAnyPreserveNumbers(raw)
+}
+
 // ValidateDialect checks a JSON Schema against the cross-provider strict dialect (spec §5.2).
 // Returns nil if valid or the first depth-first *DialectViolation.
 func ValidateDialect(schema any) *DialectViolation {
+	schema, err := schemaAsJSON(schema)
+	if err != nil {
+		return &DialectViolation{Path: "", Reason: "schema must marshal to JSON"}
+	}
 	root, ok := schema.(map[string]any)
 	if !ok || root == nil {
 		return &DialectViolation{Path: "", Reason: "schema must be a JSON object"}
@@ -126,11 +141,9 @@ func collectRefs(node any, out *[]string) {
 				collectRefs(n[k], out)
 			}
 		}
-	default:
-		if items, ok := asSchemaSlice(node); ok {
-			for _, item := range items {
-				collectRefs(item, out)
-			}
+	case []any:
+		for _, item := range n {
+			collectRefs(item, out)
 		}
 	}
 }
@@ -257,22 +270,24 @@ func walkDialect(
 					Reason: "object schema must specify additionalProperties: false",
 				}
 			}
-			required := make(map[string]struct{})
-			if reqArr, ok := asStringSlice(obj["required"]); ok {
-				for _, s := range reqArr {
-					required[s] = struct{}{}
-				}
+		}
+	}
+
+	// `properties` holds schema nodes whatever the node's `type` (or its absence).
+	if props, ok := obj["properties"].(map[string]any); ok {
+		required := make(map[string]struct{})
+		if reqArr, ok := asStringSlice(obj["required"]); ok {
+			for _, s := range reqArr {
+				required[s] = struct{}{}
 			}
-			if props, ok := obj["properties"].(map[string]any); ok {
-				for _, propName := range sortedMapKeys(props) {
-					if _, isReq := required[propName]; !isReq {
-						*optionalCount++
-					}
-					propPath := childPointer(childPointer(path, "properties"), propName)
-					if v := walkDialect(props[propName], propPath, defs, optionalCount, anyOfCount); v != nil {
-						return v
-					}
-				}
+		}
+		for _, propName := range sortedMapKeys(props) {
+			if _, isReq := required[propName]; !isReq {
+				*optionalCount++
+			}
+			propPath := childPointer(childPointer(path, "properties"), propName)
+			if v := walkDialect(props[propName], propPath, defs, optionalCount, anyOfCount); v != nil {
+				return v
 			}
 		}
 	}
@@ -283,7 +298,7 @@ func walkDialect(
 		}
 	}
 
-	if anyOf, ok := asSchemaSlice(obj["anyOf"]); ok {
+	if anyOf, ok := obj["anyOf"].([]any); ok {
 		*anyOfCount += len(anyOf)
 		for idx, branch := range anyOf {
 			bPath := childPointer(childPointer(path, "anyOf"), strconv.Itoa(idx))
@@ -311,6 +326,10 @@ func walkDialect(
 
 // IsStrictConformant reports whether a function tool schema meets OpenAI's strict subset (spec §5.3).
 func IsStrictConformant(schema any) bool {
+	schema, err := schemaAsJSON(schema)
+	if err != nil {
+		return false
+	}
 	root, ok := schema.(map[string]any)
 	if !ok || root == nil {
 		return false
@@ -377,7 +396,7 @@ func checkOpenAIStrictNode(node any) bool {
 	}
 
 	if anyOf, exists := obj["anyOf"]; exists {
-		arr, ok := asSchemaSlice(anyOf)
+		arr, ok := anyOf.([]any)
 		if !ok {
 			return false
 		}
@@ -467,35 +486,17 @@ func sortedMapKeys[V any](m map[string]V) []string {
 }
 
 func asStringSlice(v any) ([]string, bool) {
-	switch s := v.(type) {
-	case []string:
-		return s, true
-	case []any:
-		out := make([]string, 0, len(s))
-		for _, item := range s {
-			if str, ok := item.(string); ok {
-				out = append(out, str)
-			}
-		}
-		return out, true
-	default:
+	s, ok := v.([]any)
+	if !ok {
 		return nil, false
 	}
-}
-
-func asSchemaSlice(v any) ([]any, bool) {
-	switch s := v.(type) {
-	case []any:
-		return s, true
-	case []map[string]any:
-		out := make([]any, len(s))
-		for i, m := range s {
-			out[i] = m
+	out := make([]string, 0, len(s))
+	for _, item := range s {
+		if str, ok := item.(string); ok {
+			out = append(out, str)
 		}
-		return out, true
-	default:
-		return nil, false
 	}
+	return out, true
 }
 
 func asNonNegInt(v any) (uint64, bool) {

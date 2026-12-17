@@ -58,7 +58,7 @@
     },
     {
       "id": "vectors/schema/dialect-err-recursive-ref-cycle",
-      "description": "Recursive $ref cycle fails closed",
+      "description": "Recursive $ref cycle fails closed at the pointer of the definition where the cycle is found",
       "operation": "validate_dialect",
       "schema": {
         "type": "object",
@@ -74,7 +74,255 @@
           }
         }
       },
-      "expected": { "ok": false }
+      "expected": { "ok": false, "path": "/$defs/Node" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-disallowed-keyword-one-of",
+      "description": "Disallowed keyword oneOf fails at exact JSON pointer",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["choice"],
+        "properties": { "choice": { "oneOf": [{ "type": "string" }, { "type": "integer" }] } }
+      },
+      "expected": { "ok": false, "path": "/properties/choice" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-disallowed-keyword-minimum",
+      "description": "Disallowed keyword minimum fails at exact JSON pointer",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["count"],
+        "properties": { "count": { "type": "integer", "minimum": 0 } }
+      },
+      "expected": { "ok": false, "path": "/properties/count" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-disallowed-keyword-maximum",
+      "description": "Disallowed keyword maximum fails at exact JSON pointer",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["count"],
+        "properties": { "count": { "type": "integer", "maximum": 100 } }
+      },
+      "expected": { "ok": false, "path": "/properties/count" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-disallowed-keyword-exclusive-minimum",
+      "description": "Disallowed keyword exclusiveMinimum fails at exact JSON pointer",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ratio"],
+        "properties": { "ratio": { "type": "number", "exclusiveMinimum": 0 } }
+      },
+      "expected": { "ok": false, "path": "/properties/ratio" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-disallowed-keyword-exclusive-maximum",
+      "description": "Disallowed keyword exclusiveMaximum fails at exact JSON pointer",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ratio"],
+        "properties": { "ratio": { "type": "number", "exclusiveMaximum": 1 } }
+      },
+      "expected": { "ok": false, "path": "/properties/ratio" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-disallowed-keyword-multiple-of",
+      "description": "Disallowed keyword multipleOf fails at exact JSON pointer",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["step"],
+        "properties": { "step": { "type": "integer", "multipleOf": 5 } }
+      },
+      "expected": { "ok": false, "path": "/properties/step" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-disallowed-keyword-min-length",
+      "description": "Disallowed keyword minLength fails at exact JSON pointer",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code"],
+        "properties": { "code": { "type": "string", "minLength": 2 } }
+      },
+      "expected": { "ok": false, "path": "/properties/code" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-disallowed-keyword-max-length",
+      "description": "Disallowed keyword maxLength fails at exact JSON pointer",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code"],
+        "properties": { "code": { "type": "string", "maxLength": 8 } }
+      },
+      "expected": { "ok": false, "path": "/properties/code" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-disallowed-keyword-max-items",
+      "description": "Disallowed keyword maxItems fails at exact JSON pointer",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["tags"],
+        "properties": { "tags": { "type": "array", "maxItems": 3, "items": { "type": "string" } } }
+      },
+      "expected": { "ok": false, "path": "/properties/tags" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-disallowed-keyword-unique-items",
+      "description": "Disallowed keyword uniqueItems fails at exact JSON pointer",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["tags"],
+        "properties": { "tags": { "type": "array", "uniqueItems": true, "items": { "type": "string" } } }
+      },
+      "expected": { "ok": false, "path": "/properties/tags" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-unsupported-format",
+      "description": "A string format outside the allowed list (regex) fails at exact JSON pointer",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["expr"],
+        "properties": { "expr": { "type": "string", "format": "regex" } }
+      },
+      "expected": { "ok": false, "path": "/properties/expr" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-external-ref",
+      "description": "A $ref that does not start with #/ is an external target and fails at exact JSON pointer",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["owner"],
+        "properties": { "owner": { "$ref": "https://example.com/person.json" } }
+      },
+      "expected": { "ok": false, "path": "/properties/owner" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-unresolved-internal-ref",
+      "description": "An internal $ref with no matching root $defs or definitions entry fails at exact JSON pointer",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["owner"],
+        "properties": { "owner": { "$ref": "#/$defs/Person" } }
+      },
+      "expected": { "ok": false, "path": "/properties/owner" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-min-items-two",
+      "description": "minItems outside { 0, 1 } fails at exact JSON pointer",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["tags"],
+        "properties": { "tags": { "type": "array", "minItems": 2, "items": { "type": "string" } } }
+      },
+      "expected": { "ok": false, "path": "/properties/tags" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-optional-properties-over-limit",
+      "description": "25 optional object properties exceed MAX_OPTIONAL_PARAMETERS = 24 and fail at the root pointer",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": { "p01": { "type": "string" }, "p02": { "type": "string" }, "p03": { "type": "string" }, "p04": { "type": "string" }, "p05": { "type": "string" }, "p06": { "type": "string" }, "p07": { "type": "string" }, "p08": { "type": "string" }, "p09": { "type": "string" }, "p10": { "type": "string" }, "p11": { "type": "string" }, "p12": { "type": "string" }, "p13": { "type": "string" }, "p14": { "type": "string" }, "p15": { "type": "string" }, "p16": { "type": "string" }, "p17": { "type": "string" }, "p18": { "type": "string" }, "p19": { "type": "string" }, "p20": { "type": "string" }, "p21": { "type": "string" }, "p22": { "type": "string" }, "p23": { "type": "string" }, "p24": { "type": "string" }, "p25": { "type": "string" } }
+      },
+      "expected": { "ok": false, "path": "" }
+    },
+    {
+      "id": "vectors/schema/dialect-valid-optional-properties-at-limit",
+      "description": "24 optional object properties are exactly MAX_OPTIONAL_PARAMETERS and pass",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": { "p01": { "type": "string" }, "p02": { "type": "string" }, "p03": { "type": "string" }, "p04": { "type": "string" }, "p05": { "type": "string" }, "p06": { "type": "string" }, "p07": { "type": "string" }, "p08": { "type": "string" }, "p09": { "type": "string" }, "p10": { "type": "string" }, "p11": { "type": "string" }, "p12": { "type": "string" }, "p13": { "type": "string" }, "p14": { "type": "string" }, "p15": { "type": "string" }, "p16": { "type": "string" }, "p17": { "type": "string" }, "p18": { "type": "string" }, "p19": { "type": "string" }, "p20": { "type": "string" }, "p21": { "type": "string" }, "p22": { "type": "string" }, "p23": { "type": "string" }, "p24": { "type": "string" } }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/schema/dialect-err-any-of-branches-over-limit",
+      "description": "17 anyOf branches exceed MAX_ANY_OF_PARAMETERS = 16 and fail at the root pointer",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["value"],
+        "properties": { "value": { "anyOf": [{ "type": "string" }, { "type": "integer" }, { "type": "string" }, { "type": "integer" }, { "type": "string" }, { "type": "integer" }, { "type": "string" }, { "type": "integer" }, { "type": "string" }, { "type": "integer" }, { "type": "string" }, { "type": "integer" }, { "type": "string" }, { "type": "integer" }, { "type": "string" }, { "type": "integer" }, { "type": "string" }] } }
+      },
+      "expected": { "ok": false, "path": "" }
+    },
+    {
+      "id": "vectors/schema/dialect-valid-any-of-branches-at-limit",
+      "description": "16 anyOf branches are exactly MAX_ANY_OF_PARAMETERS and pass",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["value"],
+        "properties": { "value": { "anyOf": [{ "type": "string" }, { "type": "integer" }, { "type": "string" }, { "type": "integer" }, { "type": "string" }, { "type": "integer" }, { "type": "string" }, { "type": "integer" }, { "type": "string" }, { "type": "integer" }, { "type": "string" }, { "type": "integer" }, { "type": "string" }, { "type": "integer" }, { "type": "string" }, { "type": "integer" }] } }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/schema/dialect-err-disallowed-keyword-under-untyped-properties",
+      "description": "properties of a node without type are walked: a disallowed keyword there fails at exact JSON pointer",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["item"],
+        "properties": {
+          "item": {
+            "additionalProperties": false,
+            "required": ["qty"],
+            "properties": { "qty": { "type": "integer", "minimum": 0 } }
+          }
+        }
+      },
+      "expected": { "ok": false, "path": "/properties/item/properties/qty" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-open-object-under-untyped-properties",
+      "description": "properties of a node without type are walked: a type object schema there without additionalProperties: false fails at exact JSON pointer",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["a"],
+        "properties": {
+          "a": { "required": ["b"], "properties": { "b": { "type": "object" } } }
+        }
+      },
+      "expected": { "ok": false, "path": "/properties/a/properties/b" }
     },
     {
       "id": "vectors/schema/openai-strict-conformant-true",
