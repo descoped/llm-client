@@ -414,6 +414,8 @@ fn parse_responses_body(
     let mut content = Vec::new();
     let mut saw_refusal = false;
     let mut saw_tool_call = false;
+    // A function_call cut off (incomplete, or arguments not an object): the stream leaves it open.
+    let mut saw_cut_call = false;
     let response_status = val.get("status").and_then(Value::as_str);
     let is_incomplete = response_status == Some("incomplete");
 
@@ -470,8 +472,12 @@ fn parse_responses_body(
                     }
                 }
                 "function_call" => {
-                    if item.get("status").and_then(Value::as_str) == Some("incomplete") {
-                        continue;
+                    // A cut-off call can only be the last one: the stream fails a later start as
+                    // overlapping_tool_use_start (spec §7).
+                    if saw_cut_call {
+                        return Err(LlmProviderError::parse(
+                            "OpenAI function_call item after a cut-off function_call",
+                        ));
                     }
                     let id = item
                         .get("call_id")
@@ -485,24 +491,17 @@ fn parse_responses_body(
                         .unwrap_or("")
                         .to_string();
                     let args_str = item.get("arguments").and_then(Value::as_str).unwrap_or("");
-                    let input = if args_str.is_empty() {
-                        Map::new()
+                    let input = if item.get("status").and_then(Value::as_str) == Some("incomplete")
+                    {
+                        None
+                    } else if args_str.is_empty() {
+                        Some(Map::new())
                     } else {
-                        match serde_json::from_str::<Value>(args_str) {
-                            Ok(Value::Object(m)) => m,
-                            Ok(_) if is_incomplete => continue,
-                            Ok(_) => {
-                                return Err(LlmProviderError::parse(
-                                    "OpenAI function_call arguments must be a JSON object",
-                                ));
-                            }
-                            Err(_) if is_incomplete => continue,
-                            Err(e) => {
-                                return Err(LlmProviderError::parse(format!(
-                                    "invalid OpenAI function_call arguments JSON: {e}"
-                                )));
-                            }
-                        }
+                        serde_json::from_str::<Map<String, Value>>(args_str).ok()
+                    };
+                    let Some(input) = input else {
+                        saw_cut_call = true;
+                        continue;
                     };
                     saw_tool_call = true;
                     content.push(ContentBlock::ToolUse {
@@ -546,6 +545,18 @@ fn parse_responses_body(
     } else {
         FinishReason::EndTurn
     };
+    // As the aggregator does with a call still open: dropped under max_tokens or filtered, refused
+    // otherwise, since a completed response with a cut-off call contradicts itself (spec §7).
+    if saw_cut_call {
+        match finish_reason {
+            FinishReason::MaxTokens | FinishReason::Filtered { .. } => {}
+            FinishReason::EndTurn | FinishReason::ToolUse | FinishReason::StopSequence => {
+                return Err(LlmProviderError::parse(
+                    "OpenAI function_call cut off in a completed response",
+                ));
+            }
+        }
+    }
 
     let model_id = val
         .get("model")
@@ -581,39 +592,15 @@ fn map_incomplete_reason(reason: Option<&str>) -> FinishReason {
 struct ResponsesStreamTranslator {
     model: String,
     open_items: BTreeMap<u64, String>,
-    /// `function_call` items held until `response.output_item.done`, so an incomplete call is
-    /// dropped as unary drops it (spec §7).
-    pending_calls: BTreeMap<u64, PendingCall>,
+    /// The joined argument deltas of each open `function_call`, by output index.
+    call_args: BTreeMap<u64, String>,
     saw_refusal: bool,
     saw_tool_call: bool,
 }
 
-struct PendingCall {
-    id: String,
-    name: String,
-    deltas: Vec<String>,
-}
-
-impl PendingCall {
-    /// Whether the arguments are empty or a whole JSON object, as the aggregator requires at stop.
-    fn args_complete(&self) -> bool {
-        let args = self.deltas.concat();
-        args.is_empty() || serde_json::from_str::<Map<String, Value>>(&args).is_ok()
-    }
-
-    /// The call's `tool_use_start` and argument deltas, followed by `tool_use_stop` when `stop`.
-    fn into_chunks(self, stop: bool) -> impl Iterator<Item = StreamingChunk> {
-        std::iter::once(StreamingChunk::ToolUseStart {
-            id: self.id,
-            name: self.name,
-        })
-        .chain(
-            self.deltas
-                .into_iter()
-                .map(|partial_args| StreamingChunk::ToolUseDelta { partial_args }),
-        )
-        .chain(stop.then_some(StreamingChunk::ToolUseStop))
-    }
+/// Whether tool arguments are empty or a JSON object, judged as the aggregator parses them.
+fn tool_args_complete(args: &str) -> bool {
+    args.is_empty() || serde_json::from_str::<Map<String, Value>>(args).is_ok()
 }
 
 impl ResponsesStreamTranslator {
@@ -664,14 +651,8 @@ impl ResponsesStreamTranslator {
                             .and_then(Value::as_str)
                             .unwrap_or("")
                             .to_string();
-                        self.pending_calls.insert(
-                            idx,
-                            PendingCall {
-                                id,
-                                name,
-                                deltas: Vec::new(),
-                            },
-                        );
+                        self.call_args.insert(idx, String::new());
+                        chunks.push(StreamingChunk::ToolUseStart { id, name });
                     }
                 }
             }
@@ -683,18 +664,12 @@ impl ResponsesStreamTranslator {
                             .get("item")
                             .and_then(|i| i.get("status"))
                             .and_then(Value::as_str);
-                        match self.pending_calls.remove(&idx) {
-                            Some(call) if item_status == Some("incomplete") => drop(call),
-                            Some(call) if call.args_complete() => {
-                                self.saw_tool_call = true;
-                                chunks.extend(call.into_chunks(true));
-                            }
-                            // Truncated arguments: held to the terminal event, which drops the
-                            // call on an incomplete response.
-                            Some(call) => {
-                                self.pending_calls.insert(idx, call);
-                            }
-                            None => {}
+                        let args = self.call_args.remove(&idx).unwrap_or_default();
+                        // An incomplete or cut-off call stays open: the aggregator discards it
+                        // under max_tokens or filtered and fails closed otherwise (spec §7).
+                        if item_status != Some("incomplete") && tool_args_complete(&args) {
+                            self.saw_tool_call = true;
+                            chunks.push(StreamingChunk::ToolUseStop);
                         }
                     } else if ty == "reasoning"
                         && let Some(enc) = val
@@ -733,13 +708,12 @@ impl ResponsesStreamTranslator {
                     && !delta.is_empty()
                 {
                     let idx = val.get("output_index").and_then(Value::as_u64).unwrap_or(0);
-                    match self.pending_calls.get_mut(&idx) {
-                        Some(call) => call.deltas.push(delta.to_string()),
-                        // No open call: the aggregator refuses the stray delta.
-                        None => chunks.push(StreamingChunk::ToolUseDelta {
-                            partial_args: delta.to_string(),
-                        }),
+                    if let Some(args) = self.call_args.get_mut(&idx) {
+                        args.push_str(delta);
                     }
+                    chunks.push(StreamingChunk::ToolUseDelta {
+                        partial_args: delta.to_string(),
+                    });
                 }
             }
             "response.reasoning_summary_text.delta" => {
@@ -762,13 +736,6 @@ impl ResponsesStreamTranslator {
                 }
                 let status = resp.get("status").and_then(Value::as_str).unwrap_or("");
                 let incomplete = status == "incomplete" || event_name == "response.incomplete";
-                // A call never finished is dropped on an incomplete response, as unary drops it;
-                // otherwise it stays open so the aggregator fails closed.
-                for (_, call) in std::mem::take(&mut self.pending_calls) {
-                    if !incomplete {
-                        chunks.extend(call.into_chunks(false));
-                    }
-                }
                 let finish_reason = if self.saw_refusal {
                     FinishReason::Filtered {
                         reason: SafetyCategory::Safety,

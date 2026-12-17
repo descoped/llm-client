@@ -179,9 +179,9 @@ func (a *StreamAggregator) Finalize() (*LlmResponse, error) {
 
 	if a.toolUseBuf != nil {
 		switch finishReason.(type) {
-		case FinishReasonMaxTokens, FinishReasonStopSequence:
+		case FinishReasonMaxTokens, FinishReasonStopSequence, FinishReasonFiltered:
 			a.toolUseBuf = nil
-		case FinishReasonEndTurn, FinishReasonToolUse, FinishReasonFiltered:
+		case FinishReasonEndTurn, FinishReasonToolUse:
 			return nil, &AggregatorError{Kind: AggErrUnterminatedToolUse}
 		}
 	}

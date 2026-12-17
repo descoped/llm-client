@@ -105,7 +105,7 @@ languages.
 - **Tool calls complete at stop.** A tool call accumulates `partial_args` until `tool_use_stop`, where empty arguments
   become `{}` and non-empty arguments must parse as a JSON object.
 - **Truncated tool calls.** If a tool call is still open at `finalize`, it is dropped when `finish_reason` is
-  `max_tokens` or `stop_sequence`, and rejected otherwise.
+  `max_tokens`, `stop_sequence` or `filtered`, and rejected otherwise.
 - **Finish reason parity.** When at least one tool call completes and `finish_reason` is `end_turn`, `finalize`
   normalizes `finish_reason` to `tool_use` to match `dispatch`.
 - **Aggregator errors.** All seven `AggregatorError` variants (`overlapping_tool_use_start`, `unstarted_tool_use_delta`,

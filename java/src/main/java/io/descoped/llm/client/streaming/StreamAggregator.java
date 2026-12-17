@@ -165,10 +165,11 @@ public final class StreamAggregator {
 
         if (toolUseBuf != null) {
             switch (fr) {
-                case FinishReason.MaxTokens _, FinishReason.StopSequence _ -> toolUseBuf = null;
-                case FinishReason.EndTurn _,
-                        FinishReason.ToolUse _,
+                case FinishReason.MaxTokens _,
+                        FinishReason.StopSequence _,
                         FinishReason.Filtered _ ->
+                        toolUseBuf = null;
+                case FinishReason.EndTurn _, FinishReason.ToolUse _ ->
                         throw new AggregatorError.UnterminatedToolUse().toException();
             }
         }

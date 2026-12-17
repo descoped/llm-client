@@ -156,11 +156,11 @@ export class StreamAggregator {
       switch (finishReason.kind) {
         case "max_tokens":
         case "stop_sequence":
+        case "filtered":
           this.#toolUseBuf = undefined;
           break;
         case "end_turn":
         case "tool_use":
-        case "filtered":
           throw new StreamAggregatorError({ kind: "unterminated_tool_use" });
         default:
           assertNever(finishReason, "unhandled FinishReason");

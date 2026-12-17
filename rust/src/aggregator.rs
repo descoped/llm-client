@@ -152,10 +152,12 @@ impl StreamAggregator {
 
         if self.tool_use_buf.is_some() {
             match finish_reason {
-                FinishReason::MaxTokens | FinishReason::StopSequence => {
+                FinishReason::MaxTokens
+                | FinishReason::StopSequence
+                | FinishReason::Filtered { .. } => {
                     self.tool_use_buf = None;
                 }
-                FinishReason::EndTurn | FinishReason::ToolUse | FinishReason::Filtered { .. } => {
+                FinishReason::EndTurn | FinishReason::ToolUse => {
                     return Err(AggregatorError::UnterminatedToolUse);
                 }
             }
