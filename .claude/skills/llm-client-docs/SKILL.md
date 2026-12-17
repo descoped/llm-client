@@ -122,9 +122,9 @@ The code is the source. A README, a comment, an older page or a memory is a lead
   output from a hosted vendor that was not run.
 - A hosted vendor claim stays at what the shared tests prove: the wire request and response shapes. Do not write that a
   vendor was tested live unless that run happened and is recorded.
-- Nothing is published to a registry yet. Installation sections say so, show the from-source form
-  (the root `README.md` has the five verified commands) and are rewritten in the release's follow-up change. Do not
-  invent a version or a registry command.
+- Installation sections show the registry commands of the root `README.md` (the Getting started table), which name no
+  version except where the tool needs one. Do not invent a version or a registry command, and do not promise that
+  every package has the same latest version: a release publishes only the packages it changes.
 - No case counts, test counts, dates of changes or version of llm-client in a page. Versions of languages and
   toolchains stay (Rust 2024, Node 24, Python 3.11, Java 25, Go 1.26).
 - No private repository names, paths, internal URLs, people or secrets, and nothing about how the repository is worked
