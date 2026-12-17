@@ -13,7 +13,8 @@ name: Claude
 # Needs the secret CLAUDE_CODE_OAUTH_TOKEN (set for the descoped organisation)
 # and the Claude GitHub app installed on this repository.
 on:
-  issue_comment:
+  # `respond` acts on a comment only from the owner, a member or a collaborator; `review` never runs on it.
+  issue_comment:  # zizmor: ignore[dangerous-triggers]
     types: [created]
   pull_request_review_comment:
     types: [created]
@@ -64,6 +65,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 1
+          persist-credentials: false
 
       # Comments Claude creates or edits from here on belong to this review.
       - name: Note when the review starts
@@ -147,6 +149,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 1
+          # claude-code-action gives git its own token for the pushes of a fix.
+          persist-credentials: false
 
       # The same toolchains as ci.yml, so a fix is checked before it is
       # pushed. python3 (for the parity gate) is on the runner.
