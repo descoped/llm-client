@@ -21,7 +21,10 @@ quickstart tests parse those README files directly). Changes limited to other Ma
 
 The `changes` job inspects the diff and enables only affected targets: a single-language code change (or an edit to
 `ts/README.md` or `python/README.md`) runs that language's matrix alone, while changes to `spec/schemas/**`, `tck/**`
-(except `*.md`), `.github/workflows/ci.yml`, or manual dispatch enable `tck` and all five implementations. When
+(except `*.md`), `.github/workflows/ci.yml`, or manual dispatch enable `tck` and all five implementations. A pull
+request diffs against its base. A push to `main` diffs from the head commit of the last successful `ci.yml` run on
+`main`, so the commits of a run that was cancelled (a newer push replaces a pending run) or that failed are tested
+again until a run covering them succeeds; when that commit cannot be found, every target runs. When
 enabled, the `tck` job validates Draft 2020-12 JSON schemas, TCK vectors, wire scenarios, and `tck/manifest.json` with
 `tck/verify_parity.py --require-jsonschema`, and runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
 and `cargo test --locked` on `tck/server`.
@@ -50,7 +53,8 @@ checks for a `-SNAPSHOT` version in `java/pom.xml`, obtains a 15-minute OIDC Cod
 
 `.github/workflows/codeql.yml` replaces GitHub's default setup so documentation, site, and non-code changes do not
 trigger code scanning. Pushes and pull requests only start CodeQL when workflow or language source paths change (never
-for Markdown files, `docs/**`, `site/**`, or TCK JSON vectors) and analyze only the affected language(s). The weekly
+for Markdown files, `docs/**`, `site/**`, or TCK JSON vectors) and analyze only the affected language(s), a push to
+`main` diffing from the head commit of the last successful CodeQL run on `main` as `ci.yml` does. The weekly
 schedule and manual dispatch scan all six targets (`actions`, `go`, `java-kotlin`, `javascript-typescript`, `python`,
 `rust`), including scripts under `site/**` and `.claude/**`.
 
@@ -129,11 +133,15 @@ without publishing or pushing tags.
 |---|---|---|---|
 | Rust | [`descoped-llm-client`](https://crates.io/crates/descoped-llm-client) (library `descoped_llm_client`) | `.github/workflows/publish-rust.yml` | crates.io (environment `crates-io`, OIDC trusted publishing or token) |
 | TypeScript | [`@descoped/llm-client`](https://www.npmjs.com/package/@descoped/llm-client) | `.github/workflows/publish-ts.yml` | npm (environment `npm`, `--provenance`, OIDC trusted publishing or token) |
-| Python | [`descoped-llm-client`](https://pypi.org/project/descoped-llm-client/) (import `descoped_llm_client`) | `.github/workflows/publish-python.yml` | PyPI (environment `pypi`, OIDC trusted publishing or token) |
+| Python | [`descoped-llm-client`](https://pypi.org/project/descoped-llm-client/) (import `descoped_llm_client`) | `.github/workflows/publish-python.yml` | PyPI (environment `pypi`, OIDC trusted publishing, PEP 740 attestations) |
 | Java / Kotlin | [`io.descoped.llm:llm-client`](https://central.sonatype.com/artifact/io.descoped.llm/llm-client) (module `io.descoped.llm.client`) | `.github/workflows/release.yml` | Maven Central (and SNAPSHOTs on `https://maven.descoped.io/` from `main`) |
 | Go | [`github.com/descoped/llm-client/go`](https://pkg.go.dev/github.com/descoped/llm-client/go) | `.github/workflows/publish-go.yml` | Go module proxy via tag `go/v<version>` (environment `go`) |
 
 `release.yml` builds `java/` on Temurin JDK 25 with the `central` and `sign` profiles, checks the signed bundle against
 `.github/scripts/check-central-bundle.sh` and `keys.openpgp.org`, uploads it via the Central Portal publisher API
 (`step=central`), and creates the GitHub release from `CHANGELOG.md` once `repo1.maven.org` serves the POM
-(`step=github-release`). See [Getting started](../guide/getting-started.md) for install commands for every language.
+(`step=github-release`). `publish-rust.yml` and `publish-ts.yml` build and pack in a job without their registry
+environment or `id-token`, and publish from a second job that compiles and installs nothing
+(`cargo publish --no-verify` of the verified commit, `npm publish` of the packed tarball), as `publish-python.yml`
+uploads the wheel and sdist built in its own `build` job. See [Getting started](../guide/getting-started.md) for
+install commands for every language.

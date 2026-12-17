@@ -66,12 +66,12 @@ before it builds anything, and refuses a package the line does not name. This ho
   - `GPG_SIGNING_KEY`, `GPG_PASSPHRASE` (signing subkey of primary key `91AC8EF67A3C2615B47B68C7D25CC8C8B6DAF1D4`,
     whose public key with subkey and verified user ID is on `keys.openpgp.org`), `CENTRAL_TOKEN_USER`,
     `CENTRAL_TOKEN_PASSWORD` for `release.yml`.
-  - `PYPI_API_TOKEN` (account-scoped, org-wide) for `publish-python.yml` (falls back to PyPI trusted publishing OIDC
-    if unset).
   - `CRATES_IO_TOKEN` (for initial crate creation) or crates.io trusted publishing OIDC (`publish-rust.yml`,
     environment `crates-io`) for `publish-rust.yml`.
   - `NPM_TOKEN` (for initial package creation) or npm trusted publishing OIDC (`publish-ts.yml`, environment `npm`,
     with `--provenance --access public`) for `publish-ts.yml`.
+  - none for `publish-python.yml`: it publishes through PyPI trusted publishing OIDC (`publish-python.yml`,
+    environment `pypi`).
 - GitHub environments `maven-central`, `crates-io`, `npm`, `pypi`, and `go` exist with deployment branch policies
   restricted to `main` and `v*` tags.
 - When the release publishes Java, the Central Portal's Usage Center has room this month: one release of
@@ -160,12 +160,16 @@ gh workflow run publish-python.yml --ref main -f version="${version:?}"
 gh workflow run publish-go.yml --ref main -f version="${version:?}"
 ```
 
-- **Rust (`publish-rust.yml`):** skips if `descoped-llm-client` `$version` is already on crates.io; uses
-  `CRATES_IO_TOKEN` when present (initial creation) or `rust-lang/crates-io-auth-action` OIDC trusted publishing.
-- **TypeScript (`publish-ts.yml`):** builds and packs `@descoped/llm-client`, skips if already on npm, and publishes
-  with `--provenance --access public` using `NPM_TOKEN` when present or npm OIDC trusted publishing when unset.
+- **Rust (`publish-rust.yml`):** skips if `descoped-llm-client` `$version` is already on crates.io; packages and builds
+  the crate in a job without the `crates-io` environment, then publishes that commit with `cargo publish --no-verify`
+  (nothing is compiled where the token exists), using `CRATES_IO_TOKEN` when present (initial creation) or
+  `rust-lang/crates-io-auth-action` OIDC trusted publishing.
+- **TypeScript (`publish-ts.yml`):** builds and packs `@descoped/llm-client` in a job without the `npm` environment,
+  then, in a job that runs no pnpm or build, skips if already on npm and publishes the packed tarball with
+  `--provenance --access public` using `NPM_TOKEN` when present or npm OIDC trusted publishing when unset.
 - **Python (`publish-python.yml`):** builds wheel and sdist with `uv build`, validates with `twine check --strict`,
-  verifies wheel import, and uploads via `pypa/gh-action-pypi-publish` (`skip-existing: true`).
+  verifies wheel import, and uploads via `pypa/gh-action-pypi-publish` (`skip-existing: true`) through PyPI trusted
+  publishing, with PEP 740 attestations.
 - **Go (`publish-go.yml`):** verifies `go/go.mod` module path, `gofmt`, `go vet`, and `go build`, creates and pushes
   annotated tag `go/v$version` on the commit of `v$version`, and warms `https://proxy.golang.org`.
 

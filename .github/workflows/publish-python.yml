@@ -6,8 +6,8 @@ name: Publish the Python client
 #   gh workflow run publish-python.yml -f version=0.1.0
 #
 # Builds the wheel and sdist with uv, checks metadata with twine, verifies wheel installation/import, and publishes
-# through PyPI trusted publishing (OIDC) with PEP 740 attestations. The PyPI project descoped-llm-client needs a trusted
-# publisher for owner descoped, repository llm-client, workflow publish-python.yml and environment pypi (RELEASING.md).
+# through PyPI trusted publishing (OIDC) for this repository, workflow, and the pypi environment, with PEP 740
+# attestations. It reads no PyPI token.
 #
 # dry_run builds and verifies the wheel and sdist from main without running the publish job.
 on:
