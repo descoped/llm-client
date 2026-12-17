@@ -173,7 +173,8 @@ final class TckConformanceTest {
             try {
                 ProviderProfile profile = ProviderProfile.fromJson(c.get("input"));
                 if (expectOk) {
-                    ok = profile.toJson().equals(exp.get("normalized"));
+                    // A case without `normalized` pins acceptance only.
+                    ok = exp.get("normalized") == null || profile.toJson().equals(exp.get("normalized"));
                     if (!ok) {
                         System.err.println(
                                 id + ": normalized mismatch\ngot: " + profile.toJson() + "\nexp: " + exp.get("normalized"));

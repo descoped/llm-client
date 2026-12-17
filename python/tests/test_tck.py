@@ -205,7 +205,8 @@ def _run_profile_vectors(root: pathlib.Path, passed: list[str], failed: list[str
         exp = case["expected"]
         try:
             prof = ProviderProfile.from_dict(case["input"])
-            if exp["ok"] and prof.to_dict() == exp["normalized"]:
+            # A case without `normalized` pins acceptance only.
+            if exp["ok"] and ("normalized" not in exp or prof.to_dict() == exp["normalized"]):
                 passed.append(cid)
             else:
                 failed.append(cid)

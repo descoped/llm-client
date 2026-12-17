@@ -131,7 +131,9 @@ func runProfileVectors(t *testing.T, root string, passed, failed *[]string) {
 			} else {
 				gotBytes, _ := json.Marshal(prof)
 				gotMap, _ := decodeJSONMap(gotBytes)
-				ok = canonicalEqual(gotMap, exp["normalized"])
+				// A case without `normalized` pins acceptance only.
+				_, pinned := exp["normalized"]
+				ok = !pinned || canonicalEqual(gotMap, exp["normalized"])
 				if !ok {
 					t.Logf("%s: normalized mismatch\ngot: %s\nexp: %v", id, string(gotBytes), exp["normalized"])
 				}
