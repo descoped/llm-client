@@ -74,20 +74,30 @@ package they pick (the npm preset turns the soak off for it explicitly).
 
 ## Live vendor smoke tests
 
-Live vendor smoke tests call real vendor endpoints and never run in pull requests or normal CI. Run all five
-implementations with `just smoke`, or run a single target with `just smoke-rust`, `just smoke-ts`, `just smoke-python`,
-`just smoke-java`, or `just smoke-go`.
-
-Every `just smoke-*` recipe sets `LLM_CLIENT_LIVE_SMOKE=1` and `SMOKE_REQUIRE_ANY=1`. If no vendor environment variables
-are configured, the harness prints the expected variable groups and fails instead of passing without a live call.
+Live vendor smoke tests call real vendor endpoints with your own credentials. `tck/live_smoke.py` runs them on a
+developer machine only and refuses to start when `CI` or `GITHUB_ACTIONS` is set. `just smoke` runs every vendor that
+has credentials in all five languages; name vendors and languages to run fewer, and `--dry-run` shows what would run
+and the most paid calls it can make, without calling anything.
 
 ```sh
-just smoke-python
+just smoke --dry-run
+just smoke anthropic --lang rust,ts
+just smoke-go anthropic
 ```
 
-```console
-Failed: SMOKE_REQUIRE_ANY is set, but no live smoke vendor environment variables are configured.
-```
+A vendor runs when every variable it needs is set, either in the environment or as a file of the same purpose in
+`~/.config/llm-client/secrets` (`LLM_CLIENT_SECRETS_DIR` moves it). The file holds the value alone, and the runner
+skips a file that other users can read. A vendor without its credentials is skipped with the names it needs, so
+vendors can be added one at a time.
+
+| Target | Required (variable or file) | Optional (variable or file) |
+|---|---|---|
+| `openai` | `OPENAI_API_KEY` or `openai-api-key` | `SMOKE_OPENAI_MODEL` or `openai-model`, `SMOKE_OPENAI_BASE_URL` or `openai-base-url` |
+| `gemini` | `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) or `gemini-api-key` | `SMOKE_GEMINI_MODEL` or `gemini-model`, `SMOKE_GEMINI_BASE_URL` or `gemini-base-url` |
+| `anthropic` | `ANTHROPIC_API_KEY` or `anthropic-api-key` | `SMOKE_ANTHROPIC_MODEL` or `anthropic-model`, `SMOKE_ANTHROPIC_BASE_URL` or `anthropic-base-url` |
+| `openrouter` | `OPENROUTER_API_KEY` or `openrouter-api-key` | `SMOKE_OPENROUTER_MODEL` or `openrouter-model`, `SMOKE_OPENROUTER_BASE_URL` or `openrouter-base-url` |
+| `azure` | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT` (or `azure-openai-api-key`, `azure-openai-endpoint`, `azure-openai-deployment`) | `SMOKE_AZURE_MODEL` or `azure-model`, `SMOKE_AZURE_API_VERSION` or `azure-api-version` |
+| `compat` | `SMOKE_COMPAT_BASE_URL` or `compat-base-url`, `SMOKE_COMPAT_MODEL` or `compat-model` | `SMOKE_COMPAT_API_KEY` or `compat-api-key` |
 
 Each configured target runs five checks in order.
 
@@ -101,16 +111,19 @@ Each configured target runs five checks in order.
    `answer: 42`.
 5. `list_models`: live model listing verifying at least one entry with non-empty `id` and `capabilities`.
 
-Every language reads the same environment variables and default models.
+Each target makes five paid calls per language, and a target stops at its first failed check. A target that fails in
+one language is skipped in the languages after it, so a wrong key or a retired model costs one call
+(`--keep-going` runs it in every language). The run ends with a summary of each language and target, the tokens they
+used, and whether the cassettes agree.
 
-| Target | Required variables | Optional overrides (default) |
-|---|---|---|
-| `openai` | `OPENAI_API_KEY` | `SMOKE_OPENAI_MODEL` (`gpt-6-luna`), `SMOKE_OPENAI_BASE_URL` |
-| `gemini` | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | `SMOKE_GEMINI_MODEL` (`gemini-3.5-flash-lite`), `SMOKE_GEMINI_BASE_URL` |
-| `anthropic` | `ANTHROPIC_API_KEY` | `SMOKE_ANTHROPIC_MODEL` (`claude-sonnet-4-6`), `SMOKE_ANTHROPIC_BASE_URL` |
-| `openrouter` | `OPENROUTER_API_KEY` | `SMOKE_OPENROUTER_MODEL` (`openai/gpt-6-luna`), `SMOKE_OPENROUTER_BASE_URL` |
-| `azure` | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT` | `SMOKE_AZURE_MODEL` (`AZURE_OPENAI_DEPLOYMENT`), `SMOKE_AZURE_API_VERSION` (`2025-04-01-preview`) |
-| `compat` | `SMOKE_COMPAT_BASE_URL`, `SMOKE_COMPAT_MODEL` | `SMOKE_COMPAT_API_KEY` |
+Every passing target leaves a cassette of its unary replies in `target/live-smoke/<language>-<target>.json`, recorded
+by wrapping the provider in a `RecordingProvider`, so it costs no extra call. A cassette holds request digests and
+`LlmResponse` values only: no headers, credentials or hosts. The runner compares the digests of the requests built from
+fixed inputs across languages, so every language must turn the same smoke request into the same canonical request.
+
+The default models, used when no model is given, are the same in every language: `gpt-6-luna` (`openai`),
+`gemini-3.5-flash-lite` (`gemini`), `claude-haiku-5-5` (`anthropic`), `openai/gpt-6-luna` (`openrouter`), the
+deployment name (`azure`), and API version `2025-04-01-preview` (`azure`).
 
 ## Documentation site
 

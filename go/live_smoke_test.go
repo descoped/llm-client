@@ -108,8 +108,13 @@ func runSmokeTarget(t *testing.T, ctx context.Context, provider LlmProvider, tar
 				targetName, resp.Usage.InputTokens, resp.Usage.OutputTokens)
 		}
 		assertTextFinishReason(t, targetName, "unary_text", resp.FinishReason)
+		logSmokeOK(t, targetName, model, "unary_text", resp.Usage)
 	})
 
+	// A failed check ends the target: the calls after it would cost money and show nothing new.
+	if t.Failed() {
+		return
+	}
 	t.Run("stream_text", func(t *testing.T) {
 		stream, err := provider.DispatchStream(ctx, textReq)
 		if err != nil {
@@ -149,8 +154,13 @@ func runSmokeTarget(t *testing.T, ctx context.Context, provider LlmProvider, tar
 			t.Fatalf("%s/stream_text: expected non-empty text response", targetName)
 		}
 		assertTextFinishReason(t, targetName, "stream_text", resp.FinishReason)
+		logSmokeOK(t, targetName, model, "stream_text", resp.Usage)
 	})
 
+	// A failed check ends the target: the calls after it would cost money and show nothing new.
+	if t.Failed() {
+		return
+	}
 	t.Run("tool_roundtrip", func(t *testing.T) {
 		getWeather := smokeWeatherTool()
 		turn1Req := LlmRequest{
@@ -223,8 +233,13 @@ func runSmokeTarget(t *testing.T, ctx context.Context, provider LlmProvider, tar
 			t.Fatalf("%s/tool_roundtrip: turn 2 returned empty text", targetName)
 		}
 		assertTextFinishReason(t, targetName, "tool_roundtrip", turn2Resp.FinishReason)
+		logSmokeOK(t, targetName, model, "tool_roundtrip", turn1Resp.Usage, turn2Resp.Usage)
 	})
 
+	// A failed check ends the target: the calls after it would cost money and show nothing new.
+	if t.Failed() {
+		return
+	}
 	t.Run("structured_output", func(t *testing.T) {
 		req := LlmRequest{
 			Model: model,
@@ -272,8 +287,13 @@ func runSmokeTarget(t *testing.T, ctx context.Context, provider LlmProvider, tar
 		if err != nil || intVal != 42 {
 			t.Fatalf("%s/structured_output: expected answer=42, got %q in %q", targetName, numVal.String(), rawText)
 		}
+		logSmokeOK(t, targetName, model, "structured_output", resp.Usage)
 	})
 
+	// A failed check ends the target: the calls after it would cost money and show nothing new.
+	if t.Failed() {
+		return
+	}
 	t.Run("list_models", func(t *testing.T) {
 		models, err := provider.ListModels(ctx)
 		if err != nil {
@@ -290,7 +310,37 @@ func runSmokeTarget(t *testing.T, ctx context.Context, provider LlmProvider, tar
 				t.Fatalf("%s/list_models: %q has no capabilities", targetName, info.ID)
 			}
 		}
+		t.Logf("[smoke] target=%s model=%s check=list_models ok models=%d", targetName, model, len(models))
 	})
+}
+
+// logSmokeOK reports a passed check with the tokens of its calls, in the line every runner prints.
+func logSmokeOK(t *testing.T, targetName, model, check string, usages ...TokenUsage) {
+	t.Helper()
+	var in, out uint64
+	for _, u := range usages {
+		in += u.InputTokens
+		out += u.OutputTokens
+	}
+	t.Logf("[smoke] target=%s model=%s check=%s ok input_tokens=%d output_tokens=%d", targetName, model, check, in, out)
+}
+
+// writeSmokeCassette writes the cassette to SMOKE_CASSETTE_DIR/go-<target>.json when that is set.
+func writeSmokeCassette(t *testing.T, recorder *RecordingProvider, targetName string) {
+	t.Helper()
+	dir := envTrimmed("SMOKE_CASSETTE_DIR")
+	if dir == "" {
+		return
+	}
+	data, err := json.MarshalIndent(recorder.IntoCassette("smoke/"+targetName), "", "  ")
+	if err != nil {
+		t.Fatalf("%s: cassette: %v", targetName, err)
+	}
+	path := filepath.Join(dir, "go-"+targetName+".json")
+	if err := os.WriteFile(path, append(data, '\n'), 0o644); err != nil {
+		t.Fatalf("%s: cassette: %v", targetName, err)
+	}
+	t.Logf("[smoke] target=%s cassette=%s", targetName, path)
 }
 
 func startSmokeTCKServer(t *testing.T, root string) string {
@@ -535,7 +585,7 @@ func configuredLiveSmokeTargets() []liveSmokeTarget {
 			name:      "anthropic",
 			profileID: "smoke-live-anthropic",
 			kind:      ProviderKindAnthropic,
-			model:     envOrDefault("SMOKE_ANTHROPIC_MODEL", "claude-sonnet-4-6"),
+			model:     envOrDefault("SMOKE_ANTHROPIC_MODEL", "claude-haiku-5-5"),
 			apiKey:    key,
 			baseURL:   envTrimmed("SMOKE_ANTHROPIC_BASE_URL"),
 		})
@@ -647,10 +697,16 @@ func TestLiveVendorSmoke(t *testing.T) {
 			if err != nil {
 				t.Fatalf("CreateProvider(%s): %v", target.name, err)
 			}
-			defer provider.Close()
+			// The recorder passes every call through and keeps the unary replies, so a passing
+			// target leaves a cassette at no extra cost.
+			recorder := NewRecordingProvider(provider)
 
-			t.Logf("running live smoke target=%s model=%s", target.name, target.model)
-			runSmokeTarget(t, t.Context(), provider, target.name, target.model)
+			runSmokeTarget(t, t.Context(), recorder, target.name, target.model)
+			if t.Failed() {
+				t.Logf("[smoke] FAIL %s: see the failure above", target.name)
+				return
+			}
+			writeSmokeCassette(t, recorder, target.name)
 		})
 	}
 }

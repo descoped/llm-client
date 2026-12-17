@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import io.descoped.llm.client.cassette.RecordingProvider;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
 import io.descoped.llm.client.streaming.ChunkStream;
@@ -14,7 +15,10 @@ import io.descoped.llm.client.streaming.StreamingChunk;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -116,6 +120,7 @@ final class LiveSmokeTest {
                                 + " [unary_text]: expected positive token usage, got "
                                 + unaryResp.usage());
         assertNormalFinishReason(unaryResp.finishReason(), targetName + " [unary_text]");
+        reportOk(targetName, model, "unary_text", unaryResp.usage());
 
         // 2. stream_text
         StreamAggregator aggregator = new StreamAggregator();
@@ -158,6 +163,7 @@ final class LiveSmokeTest {
                 streamText.isEmpty(),
                 () -> targetName + " [stream_text]: expected non-empty assistant text");
         assertNormalFinishReason(streamResp.finishReason(), targetName + " [stream_text]");
+        reportOk(targetName, model, "stream_text", streamResp.usage());
 
         // 3. tool_roundtrip (Turn 1 -> Turn 2)
         Message systemMsg = Message.system(SYSTEM_PROMPT);
@@ -210,6 +216,7 @@ final class LiveSmokeTest {
                 turn2Text.isEmpty(),
                 () -> targetName + " [tool_roundtrip/turn2]: expected non-empty assistant text");
         assertNormalFinishReason(turn2Resp.finishReason(), targetName + " [tool_roundtrip/turn2]");
+        reportOk(targetName, model, "tool_roundtrip", turn1Resp.usage(), turn2Resp.usage());
 
         // 4. structured_output
         LlmRequest structuredReq =
@@ -254,6 +261,7 @@ final class LiveSmokeTest {
                         targetName
                                 + " [structured_output]: expected answer=42, got: "
                                 + structuredText);
+        reportOk(targetName, model, "structured_output", structuredResp.usage());
 
         // 5. list_models
         List<ModelInfo> models = provider.listModels();
@@ -265,6 +273,50 @@ final class LiveSmokeTest {
                     info.capabilities().isEmpty(),
                     () -> targetName + " [list_models]: " + info.id() + " has no capabilities");
         }
+        System.out.println(
+                "[smoke] target="
+                        + targetName
+                        + " model="
+                        + model
+                        + " check=list_models ok models="
+                        + models.size());
+    }
+
+    /** Reports a passed check with the tokens of its calls, in the line every runner prints. */
+    private static void reportOk(String targetName, String model, String check, TokenUsage... usages) {
+        long in = 0;
+        long out = 0;
+        for (TokenUsage usage : usages) {
+            in += usage.inputTokens();
+            out += usage.outputTokens();
+        }
+        System.out.println(
+                "[smoke] target="
+                        + targetName
+                        + " model="
+                        + model
+                        + " check="
+                        + check
+                        + " ok input_tokens="
+                        + in
+                        + " output_tokens="
+                        + out);
+    }
+
+    /** Writes the cassette to {@code SMOKE_CASSETTE_DIR/java-<target>.json} when that is set. */
+    private static void writeCassette(RecordingProvider recorder, String targetName) {
+        String dir = System.getenv("SMOKE_CASSETTE_DIR");
+        if (dir == null || dir.isBlank()) {
+            return;
+        }
+        Path path = Path.of(dir.strip(), "java-" + targetName + ".json");
+        String json = JsonCodec.stringifyPretty(recorder.toCassette("smoke/" + targetName).toJson());
+        try {
+            Files.writeString(path, json + "\n");
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        System.out.println("[smoke] target=" + targetName + " cassette=" + path);
     }
 
     @Test
@@ -406,7 +458,7 @@ final class LiveSmokeTest {
                     No live smoke targets configured. Set LLM_CLIENT_LIVE_SMOKE=1 together with one or more vendor env sets:
                       openai:     OPENAI_API_KEY [SMOKE_OPENAI_MODEL=gpt-6-luna] [SMOKE_OPENAI_BASE_URL]
                       gemini:     GEMINI_API_KEY or GOOGLE_API_KEY [SMOKE_GEMINI_MODEL=gemini-3.5-flash-lite] [SMOKE_GEMINI_BASE_URL]
-                      anthropic:  ANTHROPIC_API_KEY [SMOKE_ANTHROPIC_MODEL=claude-sonnet-4-6] [SMOKE_ANTHROPIC_BASE_URL]
+                      anthropic:  ANTHROPIC_API_KEY [SMOKE_ANTHROPIC_MODEL=claude-haiku-5-5] [SMOKE_ANTHROPIC_BASE_URL]
                       openrouter: OPENROUTER_API_KEY [SMOKE_OPENROUTER_MODEL=openai/gpt-6-luna] [SMOKE_OPENROUTER_BASE_URL]
                       azure:      AZURE_OPENAI_API_KEY + AZURE_OPENAI_ENDPOINT + AZURE_OPENAI_DEPLOYMENT [SMOKE_AZURE_API_VERSION=2025-04-01-preview] [SMOKE_AZURE_MODEL=<deployment>]
                       compat:     SMOKE_COMPAT_BASE_URL + SMOKE_COMPAT_MODEL [SMOKE_COMPAT_API_KEY]
@@ -422,13 +474,13 @@ final class LiveSmokeTest {
 
         List<String> failures = new ArrayList<>();
         for (SmokeTarget target : targets) {
-            System.out.println(
-                    "[live-smoke] running target=" + target.name() + " model=" + target.model());
+            // The recorder passes every call through and keeps the unary replies, so a passing
+            // target leaves a cassette at no extra cost.
             try (ProviderCredential credential = target.openCredential();
-                    LlmProvider provider = LlmProviders.create(target.profile(), credential)) {
-                runSmokeTarget(provider, target.name(), target.model());
-                System.out.println(
-                        "[live-smoke] PASS target=" + target.name() + " model=" + target.model());
+                    RecordingProvider recorder =
+                            new RecordingProvider(LlmProviders.create(target.profile(), credential))) {
+                runSmokeTarget(recorder, target.name(), target.model());
+                writeCassette(recorder, target.name());
             } catch (RuntimeException | AssertionError e) {
                 String msg =
                         target.name()
@@ -436,7 +488,7 @@ final class LiveSmokeTest {
                                 + target.model()
                                 + "): "
                                 + (e.getMessage() != null ? e.getMessage() : e.toString());
-                System.err.println("[live-smoke] FAIL " + msg);
+                System.out.println("[smoke] FAIL " + msg);
                 failures.add(msg);
             }
         }
@@ -489,7 +541,7 @@ final class LiveSmokeTest {
 
         // 3. anthropic
         if (envOrNull("ANTHROPIC_API_KEY") != null) {
-            String model = envOrDefault("SMOKE_ANTHROPIC_MODEL", "claude-sonnet-4-6");
+            String model = envOrDefault("SMOKE_ANTHROPIC_MODEL", "claude-haiku-5-5");
             String baseUrl = envOrNull("SMOKE_ANTHROPIC_BASE_URL");
             ProviderProfile profile =
                     ProviderProfile.of(

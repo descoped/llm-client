@@ -65,29 +65,29 @@ tck-go:
     go -C go test -race -count=1 ./...
     python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --reports tck-report-go.json
 
-# Run opt-in live vendor smoke tests across all 5 languages (only configured env-var vendors run, and at least one must be
-# configured: a run with no keys fails instead of passing without a single live call; never used in PR CI).
-smoke: smoke-rust smoke-ts smoke-python smoke-java smoke-go
+# Live vendor smoke tests, local only: `just smoke [VENDOR ...] [--lang rust,ts,...] [--keep-going] [--dry-run]`.
+smoke *args:
+    python3 tck/live_smoke.py {{args}}
 
-# Run opt-in live vendor smoke tests for Rust.
-smoke-rust:
-    LLM_CLIENT_LIVE_SMOKE=1 SMOKE_REQUIRE_ANY=1 cargo test --manifest-path rust/Cargo.toml --test live_smoke -- --ignored --nocapture
+# Run the live vendor smoke tests for Rust only.
+smoke-rust *args:
+    python3 tck/live_smoke.py --lang rust {{args}}
 
-# Run opt-in live vendor smoke tests for TypeScript.
-smoke-ts:
-    LLM_CLIENT_LIVE_SMOKE=1 SMOKE_REQUIRE_ANY=1 pnpm --dir ts exec vitest run tests/live-smoke.test.ts -t "live vendor smoke"
+# Run the live vendor smoke tests for TypeScript only.
+smoke-ts *args:
+    python3 tck/live_smoke.py --lang ts {{args}}
 
-# Run opt-in live vendor smoke tests for Python.
-smoke-python:
-    LLM_CLIENT_LIVE_SMOKE=1 SMOKE_REQUIRE_ANY=1 uv --directory python run pytest -s tests/test_live_smoke.py -k test_live_vendor_smoke
+# Run the live vendor smoke tests for Python only.
+smoke-python *args:
+    python3 tck/live_smoke.py --lang python {{args}}
 
-# Run opt-in live vendor smoke tests for Java 25.
-smoke-java:
-    LLM_CLIENT_LIVE_SMOKE=1 SMOKE_REQUIRE_ANY=1 ./java/mvnw -B -f java/pom.xml -Dtest=LiveSmokeTest#liveVendorSmoke test
+# Run the live vendor smoke tests for Java only.
+smoke-java *args:
+    python3 tck/live_smoke.py --lang java {{args}}
 
-# Run opt-in live vendor smoke tests for Go.
-smoke-go:
-    LLM_CLIENT_LIVE_SMOKE=1 SMOKE_REQUIRE_ANY=1 go -C go test -v -race -count=1 -run TestLiveVendorSmoke ./...
+# Run the live vendor smoke tests for Go only.
+smoke-go *args:
+    python3 tck/live_smoke.py --lang go {{args}}
 
 # Run the documentation site (site/, krantho static, docs/ as pages) on http://localhost:3000.
 site-dev:
