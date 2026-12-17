@@ -63,8 +63,9 @@ async def _drain_and_discard(
 async def _drain_cancel_task(cancel_task: asyncio.Task[None]) -> None:
     if not cancel_task.done():
         cancel_task.cancel()
-    with contextlib.suppress(asyncio.CancelledError):
-        await cancel_task
+    # asyncio.wait never raises cancel_task's own cancellation, but a cancel aimed at the caller
+    # while it waits here still propagates (suppressing CancelledError would swallow it).
+    await asyncio.wait((cancel_task,))
 
 
 async def cancel_or(
@@ -270,8 +271,13 @@ class HttpEgress:
         )
         # Plain http:// reaches only loopback (spec §2.3) and never goes through a proxy
         # (spec §6.1): the `None` mount sends it direct whatever HTTP_PROXY or ALL_PROXY say.
+        # No client-side connection cap (httpx defaults to 100): a call past it would wait for a
+        # free connection and fail as upstream_timeout without being sent.
         self._client = httpx.AsyncClient(
-            timeout=timeout, follow_redirects=False, mounts={"http://": None}
+            timeout=timeout,
+            follow_redirects=False,
+            mounts={"http://": None},
+            limits=httpx.Limits(max_connections=None, max_keepalive_connections=20),
         )
 
     @property
@@ -377,6 +383,9 @@ class HttpEgress:
         while True:
             if cancel is not None and cancel.is_cancelled:
                 raise LlmProviderError.cancelled()
+            if client.is_closed:
+                # Closed while waiting out a 429: fail like any call on a closed provider.
+                raise LlmProviderError.configuration("provider has been closed")
 
             if overall_deadline is not None:
                 step_timeout = overall_deadline - loop.time()
@@ -385,7 +394,15 @@ class HttpEgress:
             else:
                 step_timeout = self._options.awaiting_response
 
-            req = build_request(client)
+            encode_error: str | None = None
+            try:
+                req = build_request(client)
+            except (ValueError, TypeError) as exc:
+                # A lone surrogate, NaN or non-JSON value in the request; nothing is sent. Raised
+                # outside the handler so the builtin error (which holds the body) is not chained.
+                encode_error = type(exc).__name__
+            if encode_error is not None:
+                raise LlmProviderError.configuration(f"request is not encodable: {encode_error}")
             sent_at = time.monotonic()
             try:
                 resp = await cancel_or(

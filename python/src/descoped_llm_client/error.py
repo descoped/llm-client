@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Literal, TypeAlias, assert_never
+from typing import Any, Literal, TypeAlias, assert_never
 
 from descoped_llm_client.types import ProviderCapability, ProviderKind, SafetyCategory
 
@@ -143,6 +143,10 @@ class LlmProviderError(Exception):
     def __init__(self, detail: LlmProviderErrorDetail) -> None:
         self.detail: LlmProviderErrorDetail = detail
         super().__init__(_format_provider_error(detail))
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        # args holds only the message: rebuild from the detail so pickle and copy work.
+        return (type(self), (self.detail,))
 
     @property
     def kind(self) -> str:
@@ -309,6 +313,10 @@ class ProfileError(Exception):
         self.detail: ProfileErrorDetail = detail
         super().__init__(_format_profile_error(detail))
 
+    def __reduce__(self) -> tuple[Any, ...]:
+        # args holds only the message: rebuild from the detail so pickle and copy work.
+        return (type(self), (self.detail,))
+
     @property
     def kind(self) -> str:
         match self.detail:
@@ -400,6 +408,10 @@ class ModelRouteError(Exception):
     def __init__(self, detail: ModelRouteErrorDetail) -> None:
         self.detail: ModelRouteErrorDetail = detail
         super().__init__(_format_route_error(detail))
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        # args holds only the message: rebuild from the detail so pickle and copy work.
+        return (type(self), (self.detail,))
 
     @property
     def kind(self) -> str:
@@ -503,6 +515,10 @@ class AggregatorError(Exception):
         self.detail: AggregatorErrorDetail = detail
         super().__init__(_format_aggregator_error(detail))
 
+    def __reduce__(self) -> tuple[Any, ...]:
+        # args holds only the message: rebuild from the detail so pickle and copy work.
+        return (type(self), (self.detail,))
+
     @property
     def kind(self) -> str:
         match self.detail:
@@ -557,6 +573,10 @@ class CoercionError(Exception):
     def __init__(self, detail: CoercionErrorDetail) -> None:
         self.detail: CoercionErrorDetail = detail
         super().__init__(_format_coercion_error(detail))
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        # args holds only the message: rebuild from the detail so pickle and copy work.
+        return (type(self), (self.detail,))
 
     @property
     def kind(self) -> str:

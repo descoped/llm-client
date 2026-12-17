@@ -141,8 +141,14 @@ def _optional_number(data: Mapping[str, Any], key: str, context: str) -> float |
     if val is None:
         return None
     if not isinstance(val, (int, float)) or isinstance(val, bool):
-        raise _config_error(f"{context}.{key} must be a number or null")
-    return float(val)
+        raise _config_error(f"{context}.{key} must be a finite number or null")
+    try:
+        num = float(val)
+    except OverflowError:
+        num = math.inf
+    if not math.isfinite(num):
+        raise _config_error(f"{context}.{key} must be a finite number or null")
+    return num
 
 
 def _require_bool(data: Mapping[str, Any], key: str, context: str) -> bool:

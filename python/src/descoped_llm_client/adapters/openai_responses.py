@@ -14,6 +14,7 @@ from descoped_llm_client.adapters._common import (
     is_openai_context_overflow,
     parse_openai_error,
     parse_openai_models_list,
+    tool_input_json,
 )
 from descoped_llm_client.credential import (
     ApiKeyCredential,
@@ -301,7 +302,7 @@ def _build_responses_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
                             "type": "function_call",
                             "call_id": id_,
                             "name": name,
-                            "arguments": json.dumps(inp),
+                            "arguments": tool_input_json(inp),
                         }
                     )
                 case ToolResultBlock(tool_use_id=tid, output=output, is_error=is_error):

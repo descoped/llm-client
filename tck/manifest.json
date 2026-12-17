@@ -266,6 +266,7 @@
         "vectors/aggregator/err-unstarted-tool-use-signature",
         "vectors/aggregator/err-unstarted-tool-use-stop",
         "vectors/aggregator/err-invalid-tool-args-non-object",
+        "vectors/aggregator/err-invalid-tool-args-non-finite",
         "vectors/aggregator/err-unterminated-tool-use-on-end-turn",
         "vectors/aggregator/err-missing-finish-reason",
         "vectors/aggregator/err-invalid-tool-args-number-overflows-double"
@@ -287,7 +288,8 @@
         "wire/anthropic/reasoning-merges-with-json-schema",
         "wire/anthropic/err-reasoning-rejected-by-legacy-model",
         "wire/anthropic/err-unary-tool-input-number-overflows-double",
-        "wire/anthropic/err-400-body-number-overflows-double-classified-from-raw-text"
+        "wire/anthropic/err-400-body-number-overflows-double-classified-from-raw-text",
+        "wire/anthropic/err-unary-tool-input-non-finite"
       ]
     },
     {
@@ -348,6 +350,7 @@
         "wire/openai-chat/streaming-refusal-parity",
         "wire/openai-chat/err-streaming-content-encoded",
         "wire/openai-chat/err-unary-body-exceeds-cap",
+        "wire/openai-chat/err-unary-tool-args-non-finite",
         "wire/openai-chat/err-unary-error-body-truncated",
         "wire/openai-chat/err-200-error-body-server-error-transient",
         "wire/openai-chat/streaming-null-error-field-not-an-error",

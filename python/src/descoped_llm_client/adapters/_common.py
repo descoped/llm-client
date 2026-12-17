@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+import json
+from collections.abc import Mapping, Sequence
 from typing import Any, assert_never
 from urllib.parse import quote
 
@@ -17,6 +18,15 @@ from descoped_llm_client.types import (
     ToolUseBlock,
     _loads_strict_json,
 )
+
+
+def tool_input_json(inp: Mapping[str, Any]) -> str:
+    """Serialize a tool input as an `arguments` string; NaN or a non-JSON value is configuration."""
+    try:
+        return json.dumps(inp, allow_nan=False)
+    except (ValueError, TypeError) as exc:
+        error = type(exc).__name__
+    raise LlmProviderError.configuration(f"request is not encodable: {error}")
 
 
 def extract_single_system_text(messages: Sequence[Message]) -> str | None:
