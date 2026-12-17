@@ -204,6 +204,16 @@ pub fn preflight_check(
             ))
         })?;
     }
+    for (field, value) in [
+        ("temperature", request.sampling.temperature),
+        ("top_p", request.sampling.top_p),
+    ] {
+        if value.is_some_and(|v| !v.is_finite()) {
+            return Err(LlmProviderError::configuration(format!(
+                "sampling.{field} must be a finite number"
+            )));
+        }
+    }
     match provider.kind() {
         ProviderKind::Openai | ProviderKind::OpenaiCompatible | ProviderKind::Openrouter => {
             if request.sampling.top_k.is_some() {

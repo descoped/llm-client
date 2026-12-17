@@ -325,6 +325,52 @@
       "expected": { "ok": false, "path": "/properties/a/properties/b" }
     },
     {
+      "id": "vectors/schema/dialect-err-first-violation-in-property-name-order",
+      "description": "With two bad properties, the first violation is the one whose name comes first in code-point order, not the first written",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["zeta", "alpha"],
+        "properties": {
+          "zeta": { "type": "string", "pattern": "^z" },
+          "alpha": { "type": "integer", "minimum": 0 }
+        }
+      },
+      "expected": { "ok": false, "path": "/properties/alpha" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-first-violation-in-code-point-order",
+      "description": "Property names are ordered by code point, not UTF-16 code unit: U+FF5E comes before U+1F600 although its UTF-16 unit is higher",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["\ud83d\ude00", "\uff5e"],
+        "properties": {
+          "\ud83d\ude00": { "type": "string", "maxLength": 4 },
+          "\uff5e": { "type": "string", "minLength": 1 }
+        }
+      },
+      "expected": { "ok": false, "path": "/properties/\uff5e" }
+    },
+    {
+      "id": "vectors/schema/dialect-err-first-violation-in-defs-name-order",
+      "description": "Root $defs entries are walked in code-point order of their names: the first violation is in the definition whose name sorts first",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {},
+        "$defs": {
+          "Zed": { "type": "string", "pattern": "^z" },
+          "Alpha": { "type": "number", "multipleOf": 2 }
+        }
+      },
+      "expected": { "ok": false, "path": "/$defs/Alpha" }
+    },
+    {
       "id": "vectors/schema/openai-strict-conformant-true",
       "description": "Strict OpenAI tool schema with all properties required and additionalProperties: false returns true",
       "operation": "is_strict_conformant",

@@ -54,14 +54,15 @@ message for portability.
 ## Sampling parameters
 
 `Sampling` carries three optional fields: `temperature`, `top_p`, and `top_k`. `temperature` and `top_p` map natively on
-every provider kind. `top_k` is supported on `gemini` and `anthropic`, and preflight refuses `top_k` with
-`configuration` on `openai`, `openai_compatible`, and `openrouter`.
+every provider kind; preflight refuses a NaN or infinite value with `configuration` (Java's `Sampling` refuses it when
+it is built). `top_k` is supported on `gemini` and `anthropic`, and preflight refuses `top_k` with `configuration` on
+`openai`, `openai_compatible`, and `openrouter`.
 
 ## Preflight checks and capabilities
 
 Before any HTTP request leaves the client, every provider runs local guards in a fixed order. Cancellation is checked
 first, followed by the closed-provider check in TypeScript, Python, Java, and Go (Rust enforces ownership via `Drop`).
-`preflight_check` then validates the request fields, capabilities, schema dialect, and `sampling.top_k`.
+`preflight_check` then validates the request fields, capabilities, schema dialect, and `sampling`.
 
 ```mermaid
 flowchart LR

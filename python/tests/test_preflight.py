@@ -1,0 +1,49 @@
+"""A non-finite sampling value is refused pre-flight (spec §2.5 step 7): JSON cannot carry it."""
+
+from __future__ import annotations
+
+import math
+
+import pytest
+
+from descoped_llm_client import (
+    LlmProviderError,
+    LlmRequest,
+    Message,
+    Sampling,
+    anthropic,
+    openai_compatible,
+    preflight_check,
+)
+
+
+@pytest.mark.parametrize(
+    "sampling",
+    [
+        Sampling(temperature=math.nan),
+        Sampling(temperature=math.inf),
+        Sampling(top_p=-math.inf),
+        Sampling(top_p=math.nan),
+    ],
+)
+@pytest.mark.parametrize(
+    "make",
+    [lambda: openai_compatible("http://127.0.0.1:1"), lambda: anthropic("sk-ant-preflight-test")],
+)
+def test_non_finite_sampling_is_refused_as_configuration(sampling: Sampling, make) -> None:
+    provider = make()
+    request = LlmRequest(model="m", messages=[Message.user("hi")], max_tokens=16, sampling=sampling)
+    with pytest.raises(LlmProviderError) as exc:
+        preflight_check(provider, request, False)
+    assert exc.value.kind == "configuration"
+
+
+def test_finite_sampling_passes() -> None:
+    provider = openai_compatible("http://127.0.0.1:1")
+    request = LlmRequest(
+        model="m",
+        messages=[Message.user("hi")],
+        max_tokens=16,
+        sampling=Sampling(temperature=0.7, top_p=1.0),
+    )
+    preflight_check(provider, request, False)

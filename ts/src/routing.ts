@@ -3,8 +3,8 @@ import { assertNever } from "./exhaustive.js";
 import { catalogProviderForKind, type ProviderKind, type ProviderProfile } from "./profile.js";
 import type { ModelInfo, ModelSpec } from "./types.js";
 
-/** Orders strings by Unicode code point, as the other four languages do (spec §5.1). */
-function compareCodePoints(a: string, b: string): number {
+/** Orders strings by Unicode code point, as the other four languages do (spec §5.1, §5.2). */
+export function compareCodePoints(a: string, b: string): number {
   const left = a[Symbol.iterator]();
   const right = b[Symbol.iterator]();
   for (;;) {

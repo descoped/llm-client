@@ -209,6 +209,9 @@
         "vectors/schema/dialect-valid-any-of-branches-at-limit",
         "vectors/schema/dialect-err-disallowed-keyword-under-untyped-properties",
         "vectors/schema/dialect-err-open-object-under-untyped-properties",
+        "vectors/schema/dialect-err-first-violation-in-property-name-order",
+        "vectors/schema/dialect-err-first-violation-in-code-point-order",
+        "vectors/schema/dialect-err-first-violation-in-defs-name-order",
         "vectors/schema/openai-strict-conformant-true",
         "vectors/schema/openai-strict-conformant-false-optional-prop",
         "vectors/schema/coerce-via-tool-use-roundtrip"

@@ -1,5 +1,7 @@
 package io.descoped.llm.client.routing;
 
+import static io.descoped.llm.client.internal.CodePointOrder.CODE_POINT_ORDER;
+
 import io.descoped.llm.client.ModelInfo;
 import io.descoped.llm.client.ModelSpec;
 import io.descoped.llm.client.ProviderKind;
@@ -7,7 +9,6 @@ import io.descoped.llm.client.ProviderProfile;
 import io.descoped.llm.client.error.ModelRouteError;
 import io.descoped.llm.client.error.ModelRouteException;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -19,23 +20,6 @@ import java.util.TreeSet;
  */
 public final class ModelRouter {
     private ModelRouter() {}
-
-    /** Orders strings by Unicode code point, as the other four languages do (spec §5.1). */
-    private static final Comparator<String> CODE_POINT_ORDER =
-            (a, b) -> {
-                int i = 0;
-                int j = 0;
-                while (i < a.length() && j < b.length()) {
-                    int ca = a.codePointAt(i);
-                    int cb = b.codePointAt(j);
-                    if (ca != cb) {
-                        return Integer.compare(ca, cb);
-                    }
-                    i += Character.charCount(ca);
-                    j += Character.charCount(cb);
-                }
-                return Integer.compare(a.length() - i, b.length() - j);
-            };
 
     /**
      * Resolves a canonical model ID or alias to a single configured {@link ProviderProfile}.

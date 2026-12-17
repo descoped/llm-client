@@ -43,7 +43,8 @@ polyfilling the schema. It checks the following rules:
   `multipleOf`, `minLength`, `maxLength`, `pattern`, `maxItems`, and `uniqueItems`.
 
 On failure, `validate_dialect` reports the first depth-first `DialectViolation` containing `path` (an RFC 6901 JSON
-Pointer, or `""` for the root) and `reason`. Function tool schemas follow separate strictness rules via
+Pointer, or `""` for the root) and `reason`. Properties and root `$defs` entries are walked in code-point order of their
+names, so every language reports the same violation whatever order the schema's keys were written in. Function tool schemas follow separate strictness rules via
 `is_strict_conformant`; see [Tool use](tool-use.md).
 
 ## Strict JSON parsing

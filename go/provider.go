@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"iter"
+	"math"
 	"reflect"
 	"strings"
 	"sync"
@@ -315,6 +316,12 @@ func PreflightCheck(ctx context.Context, provider LlmProvider, req LlmRequest, s
 				v.Path, v.Reason,
 			))
 		}
+	}
+	if v := req.Sampling.Temperature; v != nil && (math.IsNaN(*v) || math.IsInf(*v, 0)) {
+		return NewConfigurationError("sampling.temperature must be a finite number")
+	}
+	if v := req.Sampling.TopP; v != nil && (math.IsNaN(*v) || math.IsInf(*v, 0)) {
+		return NewConfigurationError("sampling.top_p must be a finite number")
 	}
 	switch provider.Kind() {
 	case ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindOpenRouter:

@@ -1,4 +1,5 @@
 import { ToolCoercionError } from "./error.js";
+import { compareCodePoints } from "./routing.js";
 import {
   isPlainObject,
   type JsonObject,
@@ -104,7 +105,7 @@ function collectRefs(node: unknown, out: string[]): void {
 function checkRefCycles(defs: ReadonlyMap<string, unknown>): void {
   // 0 = unvisited, 1 = visiting, 2 = visited
   const color = new Map<string, number>();
-  const sortedKeys = [...defs.keys()].sort();
+  const sortedKeys = [...defs.keys()].sort(compareCodePoints);
   for (const start of sortedKeys) {
     if ((color.get(start) ?? 0) !== 0) {
       continue;
@@ -234,7 +235,7 @@ function walkDialect(
         }
       }
     }
-    for (const propName of Object.keys(props).sort()) {
+    for (const propName of Object.keys(props).sort(compareCodePoints)) {
       if (!required.has(propName)) {
         counters.optionalCount += 1;
       }
@@ -260,7 +261,7 @@ function walkDialect(
     for (const container of ["$defs", "definitions"] as const) {
       const map = node[container];
       if (isPlainObject(map)) {
-        for (const name of Object.keys(map).sort()) {
+        for (const name of Object.keys(map).sort(compareCodePoints)) {
           const dPath = childPointer(childPointer(path, container), name);
           walkDialect(map[name], dPath, defs, counters);
         }

@@ -1461,6 +1461,35 @@ func TestOneCredentialBuildsManyProviders(t *testing.T) {
 // would be silently ignored (&ToolChoiceNone{} would not forbid tools). Requests that carry one, or a
 // nil content block, fail closed before any network call; a stream that carries one is a parse error,
 // not a panic.
+// A non-finite sampling value is refused pre-flight (spec §2.5 step 7): JSON cannot carry it, and
+// json.Marshal would otherwise fail when the request is sent.
+func TestNonFiniteSamplingFailsPreflight(t *testing.T) {
+	prov, err := OpenAICompatible("http://127.0.0.1:1", "")
+	if err != nil {
+		t.Fatalf("OpenAICompatible: %v", err)
+	}
+	defer prov.Close()
+	nan, inf, negInf := math.NaN(), math.Inf(1), math.Inf(-1)
+	for name, sampling := range map[string]Sampling{
+		"NaN temperature":      {Temperature: &nan},
+		"infinite temperature": {Temperature: &inf},
+		"-infinite top_p":      {TopP: &negInf},
+		"NaN top_p":            {TopP: &nan},
+	} {
+		req := LlmRequest{Model: "m", MaxTokens: 16, Messages: []Message{UserMessage("hi")}, Sampling: sampling}
+		err := PreflightCheck(context.Background(), prov, req, false)
+		var pe *LlmProviderError
+		if !errors.As(err, &pe) || pe.KindStr() != "configuration" {
+			t.Errorf("%s: expected a configuration error, got %v", name, err)
+		}
+	}
+	temp, topP := 0.7, 1.0
+	req := LlmRequest{Model: "m", MaxTokens: 16, Messages: []Message{UserMessage("hi")}, Sampling: Sampling{Temperature: &temp, TopP: &topP}}
+	if err := PreflightCheck(context.Background(), prov, req, false); err != nil {
+		t.Errorf("finite sampling values must pass: %v", err)
+	}
+}
+
 func TestPointerVariantsOfClosedTypesFailClosed(t *testing.T) {
 	cred, err := NewAPIKeyCredential("sk-ant-pointer-variants-1")
 	if err != nil {

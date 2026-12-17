@@ -1,5 +1,7 @@
 package io.descoped.llm.client.schema;
 
+import static io.descoped.llm.client.internal.CodePointOrder.CODE_POINT_ORDER;
+
 import io.descoped.llm.client.json.JsonValue;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -85,7 +87,7 @@ public final class SchemaValidator {
         }
         JsonValue.JsonObject root = rootOpt.get();
 
-        TreeMap<String, JsonValue> defs = new TreeMap<>();
+        TreeMap<String, JsonValue> defs = new TreeMap<>(CODE_POINT_ORDER);
         for (String container : List.of("$defs", "definitions")) {
             Optional<JsonValue.JsonObject> mapOpt = root.getObject(container);
             if (mapOpt.isPresent()) {
@@ -331,7 +333,7 @@ public final class SchemaValidator {
                                 }
                             });
             String propsBase = childPointer(path, "properties");
-            for (Map.Entry<String, JsonValue> entry : propsOpt.get().fields().entrySet()) {
+            for (Map.Entry<String, JsonValue> entry : byCodePoint(propsOpt.get()).entrySet()) {
                 if (!required.contains(entry.getKey())) {
                     counts.optionalCount++;
                 }
@@ -379,7 +381,7 @@ public final class SchemaValidator {
                 Optional<JsonValue.JsonObject> mapOpt = obj.getObject(container);
                 if (mapOpt.isPresent()) {
                     String defBase = childPointer(path, container);
-                    for (Map.Entry<String, JsonValue> entry : mapOpt.get().fields().entrySet()) {
+                    for (Map.Entry<String, JsonValue> entry : byCodePoint(mapOpt.get()).entrySet()) {
                         Optional<DialectViolation> defErr =
                                 walkDialect(
                                         entry.getValue(),
@@ -395,6 +397,13 @@ public final class SchemaValidator {
         }
 
         return Optional.empty();
+    }
+
+    /** The object's fields in code-point order of their names, the walk order of spec §5.2. */
+    private static TreeMap<String, JsonValue> byCodePoint(JsonValue.JsonObject obj) {
+        TreeMap<String, JsonValue> sorted = new TreeMap<>(CODE_POINT_ORDER);
+        sorted.putAll(obj.fields());
+        return sorted;
     }
 
     private static Optional<DialectViolation> checkRefCycles(TreeMap<String, JsonValue> defs) {
