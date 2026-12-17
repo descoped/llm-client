@@ -1,10 +1,9 @@
-import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   ALL_PROVIDER_AUTH_MODES,
   ALL_PROVIDER_CAPABILITIES,
@@ -89,6 +88,7 @@ import {
   type StreamingChunk,
   type ToolChoice,
 } from "../src/index.js";
+import { TckServerGuard } from "./tck-server-guard.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, "../..");
@@ -131,97 +131,6 @@ function deepEqual(a: unknown, b: unknown): boolean {
     return true;
   }
   return false;
-}
-
-class TckServerGuard {
-  readonly #child: ChildProcess;
-  readonly baseUrl: string;
-
-  private constructor(child: ChildProcess, baseUrl: string) {
-    this.#child = child;
-    this.baseUrl = baseUrl;
-  }
-
-  static async start(repoRoot: string): Promise<TckServerGuard> {
-    const manifest = join(repoRoot, "tck/server/Cargo.toml");
-    const bin = join(repoRoot, "tck/server/target/debug/llm-client-tck-server");
-    execFileSync("cargo", ["build", "--quiet", "--locked", "--manifest-path", manifest], {
-      stdio: "inherit",
-    });
-
-    const wireDir = join(repoRoot, "tck/wire");
-    const child = existsSync(bin)
-      ? spawn(bin, ["--wire-dir", wireDir, "--port", "0"], {
-          stdio: ["ignore", "pipe", "pipe"],
-        })
-      : spawn(
-          "cargo",
-          [
-            "run",
-            "--quiet",
-            "--locked",
-            "--manifest-path",
-            manifest,
-            "--",
-            "--wire-dir",
-            wireDir,
-            "--port",
-            "0",
-          ],
-          { stdio: ["ignore", "pipe", "pipe"] },
-        );
-
-    const stdout = child.stdout;
-    if (stdout === null || child.stderr === null) {
-      child.kill();
-      throw new Error("tck-server stdio unavailable");
-    }
-    // Forwarded, never inherited: an inherited stderr is the vitest worker's pipe to the vitest main process, and a
-    // server that outlives a terminated worker would keep that pipe open, so the run would never end.
-    child.stderr.pipe(process.stderr);
-
-    const url = await new Promise<string>((resolveUrl, rejectUrl) => {
-      const rl = createInterface({ input: stdout });
-      const cleanup = (): void => {
-        rl.close();
-        child.off("exit", onExit);
-        child.off("error", onError);
-      };
-      const onExit = (code: number | null): void => {
-        cleanup();
-        rejectUrl(new Error(`tck-server exited early with code ${String(code)}`));
-      };
-      const onError = (err: Error): void => {
-        cleanup();
-        rejectUrl(err);
-      };
-      child.once("exit", onExit);
-      child.once("error", onError);
-      rl.once("line", (line) => {
-        cleanup();
-        const trimmed = line.trim();
-        if (!trimmed.startsWith("TCK_SERVER_URL=")) {
-          rejectUrl(new Error(`unexpected tck-server startup line: ${JSON.stringify(line)}`));
-          return;
-        }
-        resolveUrl(trimmed.slice("TCK_SERVER_URL=".length));
-      });
-    });
-
-    const guard = new TckServerGuard(child, url);
-    // Also when the test times out: its own `finally` never runs while it is stuck.
-    onTestFinished(() => guard.stop());
-    return guard;
-  }
-
-  async stop(): Promise<void> {
-    if (this.#child.exitCode === null && !this.#child.killed) {
-      this.#child.kill("SIGKILL");
-      await new Promise<void>((res) => {
-        this.#child.once("exit", () => res());
-      });
-    }
-  }
 }
 
 function parseCredentialFixture(val: Record<string, unknown>): ProviderCredential {
@@ -1499,7 +1408,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
     };
     const expectedTotal = manifest.suites.reduce((sum, s) => sum + s.cases.length, 0);
 
-    const server = await TckServerGuard.start(REPO_ROOT);
+    const server = await TckServerGuard.start(REPO_ROOT, join(REPO_ROOT, "tck/wire"));
     const passed: string[] = [];
     const failed: string[] = [];
 
@@ -1554,7 +1463,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
   });
 
   it("records a live call and replays it from the cassette", async () => {
-    const server = await TckServerGuard.start(REPO_ROOT);
+    const server = await TckServerGuard.start(REPO_ROOT, join(REPO_ROOT, "tck/wire"));
     try {
       const beginRes = await fetch(`${server.baseUrl}/__tck/session`, {
         method: "POST",
