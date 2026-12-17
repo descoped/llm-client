@@ -115,7 +115,7 @@ Every language reads the same environment variables and default models.
 ## Documentation site
 
 `.github/workflows/pages.yml` runs on pushes and pull requests to `main` touching `docs/**`, `site/**`, or
-`.github/workflows/pages.yml`. It installs `site/` with `pnpm` on Node 24 using full git history and builds the static
+`.github/workflows/pages.yml`. It installs `site/` with `pnpm` on Node 26 using full git history and builds the static
 output for `https://llmc.descoped.io`. The job then runs `pnpm run check-links` so any broken link fails the run.
 
 On non-pull-request runs on `main`, the `deploy` job publishes `site/out` to GitHub Pages when the repository variable
