@@ -60,8 +60,7 @@ properties and `anyOf` branches. See [Structured output](guide/structured-output
 
 The shared HTTP transport layer beneath every adapter (internal, not public API). It enforces timeouts, retries only
 HTTP `429`, refuses `3xx` redirects, bounds response bodies, SSE lines and SSE events, and honours cooperative
-cancellation. See
-[Architecture](developer/architecture.md).
+cancellation. See [Architecture](developer/architecture.md).
 
 ## Finish reason
 
