@@ -250,6 +250,110 @@
       }
     },
     {
+      "id": "vectors/profile/err-invalid-base-url-fragment",
+      "description": "base_url containing a fragment is refused",
+      "input": {
+        "id": "bad-fragment",
+        "kind": "openai_compatible",
+        "base_url": "https://api.example.com/v1#frag"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-leading-whitespace",
+      "description": "base_url with leading whitespace is refused, not trimmed",
+      "input": {
+        "id": "bad-space",
+        "kind": "openai_compatible",
+        "base_url": "  https://api.example.com/v1"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-trailing-whitespace",
+      "description": "base_url with trailing whitespace is refused, not trimmed",
+      "input": {
+        "id": "bad-space",
+        "kind": "openai_compatible",
+        "base_url": "https://api.example.com/v1\t"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-inner-whitespace",
+      "description": "base_url with whitespace in its path is refused",
+      "input": {
+        "id": "bad-space",
+        "kind": "openai_compatible",
+        "base_url": "https://api.example.com/v 1"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-inner-unicode-whitespace",
+      "description": "base_url with a Unicode White_Space character (U+3000) in its path is refused",
+      "input": {
+        "id": "bad-space",
+        "kind": "openai_compatible",
+        "base_url": "https://api.example.com/v\u30001"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-edge-control-character",
+      "description": "base_url with a C0 control character at its edge is refused, not stripped",
+      "input": {
+        "id": "bad-control",
+        "kind": "openai_compatible",
+        "base_url": "\u0001https://api.example.com/v1"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-inner-control-character",
+      "description": "base_url with a C0 control character in its path is refused, not percent-encoded",
+      "input": {
+        "id": "bad-control",
+        "kind": "openai_compatible",
+        "base_url": "https://api.example.com/v\u00011"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
+      "id": "vectors/profile/err-invalid-base-url-delete-character",
+      "description": "base_url with DEL (U+007F) is refused",
+      "input": {
+        "id": "bad-control",
+        "kind": "openai_compatible",
+        "base_url": "https://api.example.com/v1\u007f"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_base_url"
+      }
+    },
+    {
       "id": "vectors/profile/err-loopback-short-ipv4-form",
       "description": "http:// to the short IPv4 form 127.1 is not the exact loopback host and is refused",
       "input": {
@@ -580,6 +684,51 @@
         "base_url": "https://example.openai.azure.com",
         "api_version": "2025-04-01-preview",
         "deployment": ".."
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_azure_config"
+      }
+    },
+    {
+      "id": "vectors/profile/err-azure-single-dot-deployment",
+      "description": "Azure deployment '.' dot-segment is refused as invalid_azure_config",
+      "input": {
+        "id": "azure-edge",
+        "kind": "openai_compatible",
+        "base_url": "https://example.openai.azure.com",
+        "api_version": "2025-04-01-preview",
+        "deployment": "."
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_azure_config"
+      }
+    },
+    {
+      "id": "vectors/profile/err-azure-blank-deployment",
+      "description": "A whitespace-only Azure deployment (Unicode White_Space, here U+3000 and U+0085) is blank: refused as invalid_azure_config",
+      "input": {
+        "id": "azure-edge",
+        "kind": "openai_compatible",
+        "base_url": "https://example.openai.azure.com",
+        "api_version": "2025-04-01-preview",
+        "deployment": " \u3000\u0085 "
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_azure_config"
+      }
+    },
+    {
+      "id": "vectors/profile/err-azure-blank-api-version",
+      "description": "A whitespace-only Azure api_version is blank: refused as invalid_azure_config",
+      "input": {
+        "id": "azure-edge",
+        "kind": "openai_compatible",
+        "base_url": "https://example.openai.azure.com",
+        "api_version": " \t ",
+        "deployment": "gpt-prod"
       },
       "expected": {
         "ok": false,
