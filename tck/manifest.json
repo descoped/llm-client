@@ -343,6 +343,8 @@
         "wire/openai-responses/err-cancel-in-flight",
         "wire/openai-responses/err-awaiting-response-timeout",
         "wire/openai-responses/err-request-deadline-timeout",
+        "wire/openai-responses/unary-deadline-above-32-bit-ms",
+        "wire/openai-responses/stream-timeouts-above-32-bit-ms",
         "wire/openai-responses/err-retry-429-exhausted-7-attempts",
         "wire/openai-responses/err-cancel-during-retry-sleep",
         "wire/openai-responses/unary-incomplete-truncated-tool",

@@ -15,6 +15,12 @@ export const MAX_ERROR_BODY_BYTES = 1_048_576;
 /** Largest unary response body that is buffered (spec §6.1); a larger one fails closed as `parse`. */
 export const MAX_RESPONSE_BODY_BYTES = 33_554_432;
 
+/**
+ * Node fires a `setTimeout` delay above 2^31-1 ms after 1 ms, so every timer is capped here. About 24.8 days
+ * cannot be told apart from a longer limit for an HTTP call.
+ */
+const MAX_TIMER_MS = 2_147_483_647;
+
 const CANCEL_SENTINEL = Symbol("cancel");
 const TIMEOUT_SENTINEL = Symbol("timeout");
 
@@ -237,7 +243,7 @@ function sleepCancellable(ms: number, signal?: AbortSignal): Promise<void> {
     const timer = setTimeout(() => {
       signal?.removeEventListener("abort", onAbort);
       resolve();
-    }, ms);
+    }, Math.min(ms, MAX_TIMER_MS));
     signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
@@ -459,7 +465,7 @@ function sendNodeHttpRequest(
       clientReq.destroy(new Error("timeout"));
     };
 
-    stepTimer = setTimeout(triggerTimeout, stepTimeoutMs);
+    stepTimer = setTimeout(triggerTimeout, Math.min(stepTimeoutMs, MAX_TIMER_MS));
 
     clientReq.on("socket", (socket) => {
       if (settled) {
@@ -472,7 +478,7 @@ function sendNodeHttpRequest(
             connectTimer = undefined;
           }
         };
-        connectTimer = setTimeout(triggerTimeout, connectTimeoutMs);
+        connectTimer = setTimeout(triggerTimeout, Math.min(connectTimeoutMs, MAX_TIMER_MS));
         if (isHttps) {
           socket.once("secureConnect", clearConnectTimer);
         } else {
@@ -1072,7 +1078,7 @@ async function readChunkWithTimeout(
       cleanup();
       controller.abort(TIMEOUT_SENTINEL);
       reject(LlmClientError.upstreamTimeout(timeoutPhase));
-    }, timeoutMs);
+    }, Math.min(timeoutMs, MAX_TIMER_MS));
 
     signal?.addEventListener("abort", onAbort, { once: true });
 
