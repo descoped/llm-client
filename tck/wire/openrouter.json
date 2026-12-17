@@ -161,6 +161,131 @@
       }
     },
     {
+      "id": "wire/openrouter/err-502-null-provider-name-configuration",
+      "description": "OpenRouter 502 whose provider_name is JSON null counts as without provider_name: configuration",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Upstream down"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions"
+          },
+          "response": {
+            "status": 502,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "Upstream error",
+                "metadata": {
+                  "provider_name": null
+                }
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/openrouter/err-403-null-reasons-status",
+      "description": "OpenRouter 403 whose moderation reasons is JSON null is not moderation: status",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Upstream down"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions"
+          },
+          "response": {
+            "status": 403,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "Forbidden",
+                "metadata": {
+                  "reasons": null
+                }
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 403
+        }
+      }
+    },
+    {
       "id": "wire/openrouter/err-200-error-body-upstream-transient",
       "description": "A 200 OK whose body holds only an error object (the upstream provider failed after headers) is an upstream failure, classified like the stream's error chunk: 502 with provider_name is transient",
       "mode": "unary",

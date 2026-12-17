@@ -489,16 +489,22 @@ fn parse_anthropic_usage(usage_val: Option<&Value>) -> TokenUsage {
     let Some(u) = usage_val.and_then(Value::as_object) else {
         return TokenUsage::default();
     };
-    let base_in = u.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
+    let base_in = u
+        .get("input_tokens")
+        .and_then(super::token_count)
+        .unwrap_or(0);
     let cache_create = u
         .get("cache_creation_input_tokens")
-        .and_then(Value::as_u64)
+        .and_then(super::token_count)
         .unwrap_or(0);
     let cache_read = u
         .get("cache_read_input_tokens")
-        .and_then(Value::as_u64)
+        .and_then(super::token_count)
         .unwrap_or(0);
-    let output_tokens = u.get("output_tokens").and_then(Value::as_u64).unwrap_or(0);
+    let output_tokens = u
+        .get("output_tokens")
+        .and_then(super::token_count)
+        .unwrap_or(0);
     TokenUsage {
         input_tokens: base_in
             .saturating_add(cache_create)
@@ -753,7 +759,7 @@ impl AnthropicStreamTranslator {
                     stop_reason.map(|sr| map_anthropic_stop_reason(Some(sr), stop_details));
                 let usage = val.get("usage").map(|u| {
                     let mut combined = self.base_usage;
-                    if let Some(out) = u.get("output_tokens").and_then(Value::as_u64) {
+                    if let Some(out) = u.get("output_tokens").and_then(super::token_count) {
                         combined.output_tokens = out;
                     }
                     combined

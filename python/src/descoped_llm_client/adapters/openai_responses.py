@@ -9,6 +9,7 @@ import httpx
 
 from descoped_llm_client.adapters._common import (
     as_nonneg_int,
+    as_token_count,
     extract_single_system_text,
     is_openai_context_overflow,
     json_body,
@@ -399,10 +400,10 @@ def _parse_responses_usage(usage_val: Any) -> TokenUsage:
     if not isinstance(usage_val, dict):
         return TokenUsage()
     # OpenAI output_tokens ALREADY includes reasoning_tokens — never double-count!
-    input_tokens = as_nonneg_int(usage_val.get("input_tokens"))
-    output_tokens = as_nonneg_int(usage_val.get("output_tokens"))
+    input_tokens = as_token_count(usage_val.get("input_tokens"))
+    output_tokens = as_token_count(usage_val.get("output_tokens"))
     details = usage_val.get("input_tokens_details")
-    cached_tokens = as_nonneg_int(details.get("cached_tokens")) if isinstance(details, dict) else 0
+    cached_tokens = as_token_count(details.get("cached_tokens")) if isinstance(details, dict) else 0
     return TokenUsage(
         input_tokens=input_tokens,
         output_tokens=output_tokens,

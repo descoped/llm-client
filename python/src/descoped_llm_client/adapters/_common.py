@@ -85,6 +85,18 @@ def as_nonneg_int(val: Any) -> int:
     return 0
 
 
+# The largest token count a vendor body can carry exactly in every language: 2**53 - 1, the
+# I-JSON interoperable range (RFC 7493 §2.2).
+MAX_TOKEN_COUNT = 2**53 - 1
+
+
+def as_token_count(val: Any) -> int:
+    """A vendor usage count: a non-negative integer up to MAX_TOKEN_COUNT; anything else is
+    unreported and contributes 0 (spec §7)."""
+    n = as_nonneg_int(val)
+    return n if n <= MAX_TOKEN_COUNT else 0
+
+
 def is_openai_context_overflow(code: str | None, ty: str | None, message: str) -> bool:
     """The spec §7 OpenAI context-overflow rule, shared by error bodies and mid-stream
     Responses error events."""

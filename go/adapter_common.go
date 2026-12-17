@@ -519,6 +519,20 @@ func jsonUint64(m map[string]any, key string) (uint64, bool) {
 	return asNonNegInt(v)
 }
 
+// maxTokenCount is the largest token count a vendor body can carry exactly in every language:
+// 2^53 - 1, the I-JSON interoperable range (RFC 7493 §2.2). A larger count is unreported (spec §7).
+const maxTokenCount = 1<<53 - 1
+
+// jsonTokenCount reads a vendor usage count: a non-negative integer up to maxTokenCount, else
+// unreported.
+func jsonTokenCount(m map[string]any, key string) (uint64, bool) {
+	n, ok := jsonUint64(m, key)
+	if !ok || n > maxTokenCount {
+		return 0, false
+	}
+	return n, true
+}
+
 func saturatingAddUint64(a, b uint64) uint64 {
 	sum := a + b
 	if sum < a {

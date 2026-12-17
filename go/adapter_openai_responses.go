@@ -454,11 +454,11 @@ func parseResponsesUsage(usageVal map[string]any) TokenUsage {
 		return TokenUsage{}
 	}
 	// OpenAI output_tokens ALREADY includes reasoning_tokens — never double-count!
-	inputTokens, _ := jsonUint64(usageVal, "input_tokens")
-	outputTokens, _ := jsonUint64(usageVal, "output_tokens")
+	inputTokens, _ := jsonTokenCount(usageVal, "input_tokens")
+	outputTokens, _ := jsonTokenCount(usageVal, "output_tokens")
 	var cachedTokens uint64
 	if details, ok := jsonMap(usageVal, "input_tokens_details"); ok {
-		cachedTokens, _ = jsonUint64(details, "cached_tokens")
+		cachedTokens, _ = jsonTokenCount(details, "cached_tokens")
 	}
 	return TokenUsage{
 		InputTokens:  inputTokens,

@@ -400,7 +400,10 @@ fn classify_openrouter_error(status: u16, raw_body: &[u8]) -> Option<LlmProvider
     match status {
         402 => Some(LlmProviderError::configuration(msg)),
         403 => {
-            if meta.and_then(|m| m.get("reasons")).is_some() {
+            if meta
+                .and_then(|m| m.get("reasons"))
+                .is_some_and(|v| !v.is_null())
+            {
                 Some(LlmProviderError::Filtered {
                     reason: SafetyCategory::Safety,
                 })
@@ -413,7 +416,10 @@ fn classify_openrouter_error(status: u16, raw_body: &[u8]) -> Option<LlmProvider
             detail: format!("408: {msg}"),
         }),
         502 => {
-            if meta.and_then(|m| m.get("provider_name")).is_some() {
+            if meta
+                .and_then(|m| m.get("provider_name"))
+                .is_some_and(|v| !v.is_null())
+            {
                 Some(LlmProviderError::Transient {
                     status,
                     detail: format!("502: {msg}"),
@@ -620,15 +626,18 @@ fn parse_chat_usage(usage_val: Option<&Value>) -> TokenUsage {
     let Some(u) = usage_val.and_then(Value::as_object) else {
         return TokenUsage::default();
     };
-    let input_tokens = u.get("prompt_tokens").and_then(Value::as_u64).unwrap_or(0);
+    let input_tokens = u
+        .get("prompt_tokens")
+        .and_then(super::token_count)
+        .unwrap_or(0);
     let output_tokens = u
         .get("completion_tokens")
-        .and_then(Value::as_u64)
+        .and_then(super::token_count)
         .unwrap_or(0);
     let cached_tokens = u
         .get("prompt_tokens_details")
         .and_then(|d| d.get("cached_tokens"))
-        .and_then(Value::as_u64)
+        .and_then(super::token_count)
         .unwrap_or(0);
     TokenUsage {
         input_tokens,

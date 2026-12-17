@@ -525,10 +525,10 @@ func parseAnthropicUsage(usageVal map[string]any) TokenUsage {
 	if usageVal == nil {
 		return TokenUsage{}
 	}
-	baseIn, _ := jsonUint64(usageVal, "input_tokens")
-	cacheCreate, _ := jsonUint64(usageVal, "cache_creation_input_tokens")
-	cacheRead, _ := jsonUint64(usageVal, "cache_read_input_tokens")
-	outputTokens, _ := jsonUint64(usageVal, "output_tokens")
+	baseIn, _ := jsonTokenCount(usageVal, "input_tokens")
+	cacheCreate, _ := jsonTokenCount(usageVal, "cache_creation_input_tokens")
+	cacheRead, _ := jsonTokenCount(usageVal, "cache_read_input_tokens")
+	outputTokens, _ := jsonTokenCount(usageVal, "output_tokens")
 	return TokenUsage{
 		InputTokens:  saturatingAddUint64(saturatingAddUint64(baseIn, cacheCreate), cacheRead),
 		OutputTokens: outputTokens,
@@ -721,7 +721,7 @@ func (t *anthropicStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 		var usage *TokenUsage
 		if uMap, ok := jsonMap(val, "usage"); ok {
 			combined := t.baseUsage
-			if out, ok := jsonUint64(uMap, "output_tokens"); ok {
+			if out, ok := jsonTokenCount(uMap, "output_tokens"); ok {
 				combined.OutputTokens = out
 			}
 			usage = &combined

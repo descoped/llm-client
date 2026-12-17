@@ -602,10 +602,10 @@ func parseGeminiUsage(usageVal map[string]any) TokenUsage {
 	if usageVal == nil {
 		return TokenUsage{}
 	}
-	inputTokens, _ := jsonUint64(usageVal, "promptTokenCount")
-	cand, _ := jsonUint64(usageVal, "candidatesTokenCount")
-	thoughts, _ := jsonUint64(usageVal, "thoughtsTokenCount")
-	cachedTokens, _ := jsonUint64(usageVal, "cachedContentTokenCount")
+	inputTokens, _ := jsonTokenCount(usageVal, "promptTokenCount")
+	cand, _ := jsonTokenCount(usageVal, "candidatesTokenCount")
+	thoughts, _ := jsonTokenCount(usageVal, "thoughtsTokenCount")
+	cachedTokens, _ := jsonTokenCount(usageVal, "cachedContentTokenCount")
 	return TokenUsage{
 		InputTokens:  inputTokens,
 		OutputTokens: saturatingAddUint64(cand, thoughts),

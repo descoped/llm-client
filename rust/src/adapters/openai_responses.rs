@@ -393,12 +393,18 @@ fn parse_responses_usage(usage_val: Option<&Value>) -> TokenUsage {
         return TokenUsage::default();
     };
     // OpenAI output_tokens ALREADY includes reasoning_tokens — never double-count!
-    let input_tokens = u.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
-    let output_tokens = u.get("output_tokens").and_then(Value::as_u64).unwrap_or(0);
+    let input_tokens = u
+        .get("input_tokens")
+        .and_then(super::token_count)
+        .unwrap_or(0);
+    let output_tokens = u
+        .get("output_tokens")
+        .and_then(super::token_count)
+        .unwrap_or(0);
     let cached_tokens = u
         .get("input_tokens_details")
         .and_then(|d| d.get("cached_tokens"))
-        .and_then(Value::as_u64)
+        .and_then(super::token_count)
         .unwrap_or(0);
     TokenUsage {
         input_tokens,

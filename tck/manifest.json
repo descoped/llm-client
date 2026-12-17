@@ -369,6 +369,7 @@
         "wire/openai-chat/streaming-null-error-field-not-an-error",
         "wire/openai-chat/err-unary-tool-args-number-overflows-double",
         "wire/openai-chat/usage-counts-not-non-negative-integers-unreported",
+        "wire/openai-chat/usage-counts-beyond-2-53-unreported",
         "wire/openai-chat/err-400-body-number-overflows-double-classified-from-raw-text"
       ]
     },
@@ -429,6 +430,8 @@
         "wire/openrouter/unary-preferences-and-settled-cost",
         "wire/openrouter/err-402-insufficient-credits",
         "wire/openrouter/err-502-upstream-transient",
+        "wire/openrouter/err-502-null-provider-name-configuration",
+        "wire/openrouter/err-403-null-reasons-status",
         "wire/openrouter/err-200-error-body-upstream-transient",
         "wire/openrouter/err-200-error-body-402-configuration",
         "wire/openrouter/settled-cost-plain-decimal-unary",

@@ -7,7 +7,9 @@ from urllib.parse import quote
 import httpx
 
 from descoped_llm_client.adapters._common import (
+    MAX_TOKEN_COUNT,
     as_nonneg_int,
+    as_token_count,
     extract_single_system_text,
     json_body,
 )
@@ -469,10 +471,10 @@ def _build_anthropic_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
 def _parse_anthropic_usage(usage_val: Any) -> TokenUsage:
     if not isinstance(usage_val, dict):
         return TokenUsage()
-    base_in = as_nonneg_int(usage_val.get("input_tokens"))
-    cache_create = as_nonneg_int(usage_val.get("cache_creation_input_tokens"))
-    cache_read = as_nonneg_int(usage_val.get("cache_read_input_tokens"))
-    output_tokens = as_nonneg_int(usage_val.get("output_tokens"))
+    base_in = as_token_count(usage_val.get("input_tokens"))
+    cache_create = as_token_count(usage_val.get("cache_creation_input_tokens"))
+    cache_read = as_token_count(usage_val.get("cache_read_input_tokens"))
+    output_tokens = as_token_count(usage_val.get("output_tokens"))
     return TokenUsage(
         input_tokens=base_in + cache_create + cache_read,
         output_tokens=output_tokens,
@@ -649,7 +651,9 @@ class _AnthropicStreamTranslator:
                 out_tok = usage_val.get("output_tokens")
                 output_tokens = (
                     out_tok
-                    if isinstance(out_tok, int) and not isinstance(out_tok, bool) and out_tok >= 0
+                    if isinstance(out_tok, int)
+                    and not isinstance(out_tok, bool)
+                    and 0 <= out_tok <= MAX_TOKEN_COUNT
                     else self._base_usage.output_tokens
                 )
                 usage = TokenUsage(
