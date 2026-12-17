@@ -374,15 +374,19 @@ public final class GeminiProvider implements LlmProvider {
         }
     }
 
+    /**
+     * A minted id is {@code gemini:<name>:<uuid>}. The name may itself contain colons and a UUID
+     * never does, so the UUID is the text after the last colon.
+     */
     private static boolean isMintedGeminiId(String id) {
         if (!id.startsWith("gemini:")) {
             return false;
         }
-        int secondColon = id.indexOf(':', 7);
-        if (secondColon <= 7) {
+        int lastColon = id.lastIndexOf(':');
+        if (lastColon <= 7) {
             return false;
         }
-        String rest = id.substring(secondColon + 1);
+        String rest = id.substring(lastColon + 1);
         try {
             UUID.fromString(rest);
             return true;

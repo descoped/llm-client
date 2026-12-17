@@ -58,7 +58,8 @@ non-`tool_result` block to `Message.tool_results` fails with `configuration`.
 - **Automatic `strict` flag on OpenAI-family adapters.** On `openai` (Responses), `openai_compatible`, and `openrouter`
   (Chat Completions), each tool's wire `strict` field is set from `is_strict_conformant(tool.input_schema)`.
 - **Gemini minted IDs and tool-name lookup.** When Gemini omits `functionCall.id`, the adapter mints
-  `gemini:<name>:<uuid>` locally so results correlate, then strips minted IDs on replay. It recovers each
+  `gemini:<name>:<uuid>` locally so results correlate, then strips minted IDs on replay, also when the tool name
+  contains a colon (`ns:get_weather`). It recovers each
   `functionResponse.name` from prior `tool_use` blocks and fails with `internal` if a `tool_use_id` is unknown.
 - **Truncated tool calls and finish reasons.** A tool call cut off by `max_tokens` (or `stop_sequence` while streaming)
   is dropped, and the response keeps that finish reason. Unterminated streaming tool calls under any other finish

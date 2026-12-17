@@ -361,18 +361,17 @@ export class GeminiProvider implements LlmProvider {
   }
 }
 
+/**
+ * A minted id is `gemini:<name>:<uuid>`. The name may itself contain colons and a UUID never does, so the UUID is
+ * the text after the last colon.
+ */
 function isMintedGeminiId(id: string): boolean {
-  const firstColon = id.indexOf(":");
-  if (firstColon === -1 || id.slice(0, firstColon) !== "gemini") {
+  const prefix = "gemini:";
+  if (!id.startsWith(prefix)) {
     return false;
   }
-  const secondColon = id.indexOf(":", firstColon + 1);
-  if (secondColon === -1) {
-    return false;
-  }
-  const name = id.slice(firstColon + 1, secondColon);
-  const rest = id.slice(secondColon + 1);
-  return name.length > 0 && UUID_RE.test(rest);
+  const lastColon = id.lastIndexOf(":");
+  return lastColon > prefix.length && UUID_RE.test(id.slice(lastColon + 1));
 }
 
 function outboundCallId(id: string): string | undefined {

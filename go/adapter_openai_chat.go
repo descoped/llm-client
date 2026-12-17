@@ -376,6 +376,11 @@ func (p *OpenAIChatProvider) Dispatch(ctx context.Context, req LlmRequest) (*Llm
 	if err != nil {
 		return nil, NewParseError(fmt.Sprintf("invalid Chat Completions JSON: %v", err))
 	}
+	// A 2xx body can carry a top-level error instead of a completion (OpenRouter sends one when the upstream
+	// provider fails after the headers went out); it is classified like the same error in a stream chunk.
+	if errObj, ok := jsonMap(val, "error"); ok {
+		return nil, classifyChatStreamError(val, errObj, req.Model, p.dialect == chatDialectOpenRouter)
+	}
 	return parseChatBody(val, req.Model, p.dialect == chatDialectOpenRouter)
 }
 
@@ -702,8 +707,10 @@ func parseOpenRouterRoute(val map[string]any) *UpstreamRoute {
 					settledCost = &s
 				}
 			case json.Number:
-				s := c.String()
-				settledCost = &s
+				if f, err := c.Float64(); err == nil {
+					s := strconv.FormatFloat(f, 'f', -1, 64)
+					settledCost = &s
+				}
 			case float64:
 				s := strconv.FormatFloat(c, 'f', -1, 64)
 				settledCost = &s

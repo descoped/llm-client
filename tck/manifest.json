@@ -242,7 +242,10 @@
         "wire/gemini/err-context-exceeded-400",
         "wire/gemini/streaming-prompt-blocked-filtered",
         "wire/gemini/path-segment-dot-dot-percent-encoded",
-        "wire/gemini/path-segment-dot-percent-encoded"
+        "wire/gemini/path-segment-dot-percent-encoded",
+        "wire/gemini/replay-strips-minted-ids-tool-name-with-colon",
+        "wire/gemini/vertex-gcp-adc-streaming-path-and-bearer",
+        "wire/gemini/developer-oauth-bearer-unary"
       ]
     },
     {
@@ -316,7 +319,11 @@
       "cases": [
         "wire/openrouter/unary-preferences-and-settled-cost",
         "wire/openrouter/err-402-insufficient-credits",
-        "wire/openrouter/err-502-upstream-transient"
+        "wire/openrouter/err-502-upstream-transient",
+        "wire/openrouter/err-200-error-body-upstream-transient",
+        "wire/openrouter/err-200-error-body-402-configuration",
+        "wire/openrouter/settled-cost-plain-decimal-unary",
+        "wire/openrouter/settled-cost-plain-decimal-stream"
       ]
     },
     {

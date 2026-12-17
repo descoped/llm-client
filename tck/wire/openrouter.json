@@ -159,6 +159,182 @@
         "outcome": "error",
         "error": { "kind": "transient", "status": 502 }
       }
+    },
+    {
+      "id": "wire/openrouter/err-200-error-body-upstream-transient",
+      "description": "A 200 OK whose body holds only an error object (the upstream provider failed after headers) is an upstream failure, classified like the stream's error chunk: 502 with provider_name is transient",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": { "kind": "api_key", "key": "sk-or-tck" },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Upstream drops" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/api/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "gen-or-failed",
+              "error": {
+                "code": 502,
+                "message": "Provider disconnected unexpectedly",
+                "metadata": { "provider_name": "OpenAI" }
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "transient", "status": 502 }
+      }
+    },
+    {
+      "id": "wire/openrouter/err-200-error-body-402-configuration",
+      "description": "A 200 OK whose body holds only an error object goes through OpenRouter's error mapping with error.code as the status: 402 is configuration",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": { "kind": "api_key", "key": "sk-or-tck" },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Credits run out" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/api/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "gen-or-failed",
+              "error": { "code": 402, "message": "Insufficient credits" }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "configuration" }
+      }
+    },
+    {
+      "id": "wire/openrouter/settled-cost-plain-decimal-unary",
+      "description": "A small usage.cost is projected into settled_cost_usd as a plain decimal string, never in exponent form",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": { "kind": "api_key", "key": "sk-or-tck" },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Short" }] }],
+        "max_tokens": 8,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/api/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "gen-or-cheap",
+              "model": "openai/gpt-6.2-sol",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": { "role": "assistant", "content": "Cheap" },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": { "prompt_tokens": 3, "completion_tokens": 1, "cost": 0.0000002 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "Cheap" }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 3, "output_tokens": 1, "cached_tokens": 0 },
+          "model_id": "openai/gpt-6.2-sol",
+          "upstream_route": {
+            "settled_cost_usd": "0.0000002",
+            "provider_receipt": "gen-or-cheap"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openrouter/settled-cost-plain-decimal-stream",
+      "description": "A usage.cost the wire writes in exponent form with a trailing zero (1.10e-7) is projected into settled_cost_usd as the plain decimal \"0.00000011\"",
+      "mode": "stream",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": { "kind": "api_key", "key": "sk-or-tck" },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Short" }] }],
+        "max_tokens": 8,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/api/v1/chat/completions", "body_contains": { "stream": true } },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              { "data": "data: {\"id\":\"gen-or-cheap\",\"model\":\"openai/gpt-6.2-sol\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Cheap\"},\"finish_reason\":null}]}\n\n" },
+              { "data": "data: {\"id\":\"gen-or-cheap\",\"model\":\"openai/gpt-6.2-sol\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" },
+              { "data": "data: {\"id\":\"gen-or-cheap\",\"model\":\"openai/gpt-6.2-sol\",\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1,\"cost\":1.10e-7}}\n\n" },
+              { "data": "data: [DONE]\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "Cheap" }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 3, "output_tokens": 1, "cached_tokens": 0 },
+          "model_id": "openai/gpt-6.2-sol",
+          "upstream_route": {
+            "settled_cost_usd": "0.00000011",
+            "provider_receipt": "gen-or-cheap"
+          }
+        }
+      }
     }
   ]
 }

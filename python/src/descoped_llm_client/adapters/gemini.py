@@ -366,11 +366,18 @@ class GeminiProvider(LlmProvider):
 
 
 def _is_minted_gemini_id(id_: str) -> bool:
-    parts = id_.split(":", 2)
-    if len(parts) != 3 or parts[0] != "gemini" or not parts[1]:
+    """A minted id is ``gemini:<name>:<uuid>``.
+
+    The name may itself contain colons and a UUID never does, so the UUID is the text after
+    the last colon.
+    """
+    if not id_.startswith("gemini:"):
+        return False
+    name, sep, tail = id_.removeprefix("gemini:").rpartition(":")
+    if not sep or not name:
         return False
     try:
-        uuid.UUID(parts[2])
+        uuid.UUID(tail)
     except ValueError:
         return False
     return True
