@@ -18,6 +18,11 @@ All notable changes to `descoped/llm-client` are documented here.
   refused only edge whitespace, and TypeScript, Python and Java accepted inner non-ASCII whitespace such as U+3000. A blank Azure `api_version` or
   `deployment` is one that is empty or `White_Space` only (spec §2.5): Java read U+3000 as not blank, TypeScript
   U+0085. Profile vectors now also pin a plain fragment and a `.` deployment.
+- `resolve_model_route` and `refuse_ambiguous_routes` count competing profiles as profiles, not as ids, in every
+  language (spec §5.1): two distinct profiles that share an id and both serve a model are `ambiguous_provider`, with
+  that id listed once. Every language used to merge them into one route. The spec now also states that one profile
+  binding two canonical models (an alias of one is the id of another) is `ambiguous_provider`, as every language
+  already did, and two routing cases pin both.
 - **Python:** an adapter refused for its observer wipes the copy of the secret it made, so none is left behind unwiped.
 - **CI:** a re-run on main of a commit whose run already succeeded tests every language instead of diffing the commit against itself and testing nothing (CI and CodeQL).
 - **Java, Go and Python:** a `base_url` host with a full-width or other compatibility form of a URL delimiter (`https://user＠evil.com`, `https://good.com？q=1`, `https://good.com＃frag`, `https://evil.com：99999`) is refused with `invalid_base_url`, as Rust and TypeScript already did. In Java the IDNA conversion of an internationalized host turned such a character into the real delimiter after the userinfo, query, fragment and port checks had run; it now applies the STD3 rules and checks the converted URL again. Go accepted the profile and failed only when sending. Python's `urlsplit` caught only the full-width `@ ? # : /`, not `\` or `%`. Spec §2.3 now states the rule; TCK vectors `vectors/profile/err-fullwidth-*` (full-width `@ ? # : / \ %`) pin it in every language.

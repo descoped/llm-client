@@ -79,6 +79,7 @@ deployments with different active providers.
 - `not_in_catalog` (`model`): no `ModelSpec` matches `model` by `id` or `aliases`.
 - `no_configured_provider` (`model`, `providers`): catalog entries match, but zero configured profiles serve them.
 - `ambiguous_provider` (`model`, `profiles`): multiple profiles survive, or one profile matches multiple canonical IDs.
+  Two profiles that share an id still count as two, and `profiles` lists that id once.
 
 ## Reconciling catalogs
 
