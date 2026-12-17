@@ -11,7 +11,7 @@
    - `credential-redaction.json` — `<redacted:kind>`, `auth_mode`, header-injection refusal, incompatible credential refusal
    - `model-routing.json` — canonical/alias matching, explicit `serves` precedence, strict fail-closed ambiguity
    - `catalog-reconciliation.json` — a platform's listed models compared with the caller's catalog
-   - `sse-parser.json` — LF/CRLF framing, split chunks, multi-line `data:`, `:comment` keep-alives, EOF flush, `>1 MiB` refusal
+   - `sse-parser.json` — LF/CRLF framing, split chunks, multi-line `data:`, `:comment` keep-alives, EOF flush, `>1 MiB` line refusal (also unterminated), 32 MiB event cap
    - `stream-aggregator.json` — full `StreamAggregator` state machine and all 7 `AggregatorError` variants
    - `schema-dialect.json` — `validate_dialect`, OpenAI `is_strict_conformant`, `coerce_via_tool_use` / `extract_coerced_response`
    - `retry-policy.json` — `Retry-After` delta-seconds + RFC 9110 HTTP-date + cap + deterministic exponential backoff

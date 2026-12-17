@@ -470,15 +470,43 @@ function runRoutingVectors(passed: string[], failed: string[]): void {
   }
 }
 
+/** Push size for a generated SSE case (spec §8.1). */
+const SSE_GENERATED_PUSH_BYTES = 65_536;
+
+/**
+ * Builds a generated SSE case: `lines` lines of `data: ` padded with `a` to `line_bytes` bytes,
+ * each followed by `\n` except the last when `terminated` is false.
+ */
+function generatedSseInput(generated: {
+  line_bytes: number;
+  lines: number;
+  terminated: boolean;
+}): Uint8Array {
+  const { line_bytes: lineBytes, lines, terminated } = generated;
+  const input = new Uint8Array((lineBytes + 1) * lines - (terminated ? 0 : 1));
+  let offset = 0;
+  for (let i = 0; i < lines; i++) {
+    input.set(new TextEncoder().encode("data: "), offset);
+    input.fill(0x61, offset + 6, offset + lineBytes);
+    offset += lineBytes;
+    if (terminated || i + 1 < lines) {
+      input[offset] = 0x0a;
+      offset += 1;
+    }
+  }
+  return input;
+}
+
 function runSseVectors(passed: string[], failed: string[]): void {
   const doc = loadJson(join(REPO_ROOT, "tck/vectors/sse-parser.json")) as {
     cases: Array<{
       id: string;
       chunks?: string[];
-      oversized_line_bytes?: number;
+      generated?: { line_bytes: number; lines: number; terminated: boolean };
       expected: {
         ok: boolean;
         events?: Array<{ event: string | null; data: string }>;
+        event_data_bytes?: number[];
         error_kind?: string;
       };
     }>;
@@ -490,26 +518,36 @@ function runSseVectors(passed: string[], failed: string[]): void {
     let ok = false;
     try {
       const all: Array<{ event: string | null; data: string }> = [];
-      if (c.oversized_line_bytes !== undefined) {
-        const buf = new Uint8Array(c.oversized_line_bytes + 1);
-        buf.set(encoder.encode("data: "), 0);
-        buf.fill(0x61, 6, c.oversized_line_bytes);
-        buf[c.oversized_line_bytes] = 0x0a;
-        for (const ev of parser.pushBytes(buf)) {
-          all.push({ event: ev.event ?? null, data: ev.data });
+      const pushes: Uint8Array[] = [];
+      if (c.generated !== undefined) {
+        const input = generatedSseInput(c.generated);
+        for (let start = 0; start < input.length; start += SSE_GENERATED_PUSH_BYTES) {
+          pushes.push(input.subarray(start, start + SSE_GENERATED_PUSH_BYTES));
         }
       } else {
         for (const ch of c.chunks ?? []) {
-          for (const ev of parser.pushBytes(encoder.encode(ch))) {
-            all.push({ event: ev.event ?? null, data: ev.data });
-          }
+          pushes.push(encoder.encode(ch));
         }
+      }
+      for (const bytes of pushes) {
+        for (const ev of parser.pushBytes(bytes)) {
+          all.push({ event: ev.event ?? null, data: ev.data });
+        }
+      }
+      // A generated case that expects an error must fail in a push, so `finish` is not called.
+      if (c.expected.ok || c.generated === undefined) {
         for (const ev of parser.finish()) {
           all.push({ event: ev.event ?? null, data: ev.data });
         }
       }
       if (c.expected.ok) {
-        ok = deepEqual(all, c.expected.events);
+        ok =
+          c.expected.event_data_bytes !== undefined
+            ? deepEqual(
+                all.map((ev) => Buffer.byteLength(ev.data, "utf8")),
+                c.expected.event_data_bytes,
+              )
+            : deepEqual(all, c.expected.events);
       }
     } catch (err) {
       if (!c.expected.ok && err instanceof SseParserError) {

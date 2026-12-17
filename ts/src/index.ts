@@ -115,6 +115,7 @@ export {
   type DialectViolation,
 } from "./schema.js";
 export {
+  MAX_SSE_EVENT_BYTES,
   MAX_SSE_LINE_BYTES,
   SseParser,
   SseParserError,

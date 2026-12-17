@@ -358,6 +358,19 @@ def _run_routing_vectors(root: pathlib.Path, passed: list[str], failed: list[str
                 failed.append(cid)
 
 
+# Push size for a generated SSE case (spec §8.1).
+_SSE_GENERATED_PUSH_BYTES = 65_536
+
+
+def _generated_sse_input(generated: dict[str, Any]) -> bytes:
+    """Build a generated SSE case: `lines` lines of `data: ` padded with `a` to `line_bytes` bytes,
+    each followed by `\\n` except the last when `terminated` is false."""
+    line = b"data: " + b"a" * (int(generated["line_bytes"]) - 6)
+    lines = int(generated["lines"])
+    data = b"\n".join([line] * lines)
+    return data + b"\n" if generated["terminated"] else data
+
+
 def _run_sse_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -> None:
     doc = _load_json(root / "tck" / "vectors" / "sse-parser.json")
     for case in doc["cases"]:
@@ -365,18 +378,32 @@ def _run_sse_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -
         exp = case["expected"]
         parser = SseParser()
         try:
-            if "oversized_line_bytes" in case:
-                n = int(case["oversized_line_bytes"])
-                buf = b"data: " + (b"a" * (n - 6)) + b"\n"
-                events = parser.push_bytes(buf)
+            generated = case.get("generated")
+            if generated is not None:
+                data = _generated_sse_input(generated)
+                pushes = [
+                    data[i : i + _SSE_GENERATED_PUSH_BYTES]
+                    for i in range(0, len(data), _SSE_GENERATED_PUSH_BYTES)
+                ]
             else:
-                events = []
-                for chunk in case["chunks"]:
-                    events.extend(parser.push_bytes(chunk.encode("utf-8")))
+                pushes = [chunk.encode("utf-8") for chunk in case["chunks"]]
+            events: list[SseEvent] = []
+            for push in pushes:
+                events.extend(parser.push_bytes(push))
+            # A generated case that expects an error must fail in a push, so finish is not called.
+            if exp["ok"] or generated is None:
                 events.extend(parser.finish())
             if exp["ok"]:
-                expected_evs = [SseEvent(event=e["event"], data=e["data"]) for e in exp["events"]]
-                if events == expected_evs:
+                if "event_data_bytes" in exp:
+                    matched = [len(ev.data.encode("utf-8")) for ev in events] == exp[
+                        "event_data_bytes"
+                    ]
+                else:
+                    expected_evs = [
+                        SseEvent(event=e["event"], data=e["data"]) for e in exp["events"]
+                    ]
+                    matched = events == expected_evs
+                if matched:
                     passed.append(cid)
                 else:
                     failed.append(cid)

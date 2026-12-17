@@ -227,6 +227,9 @@
         "vectors/sse/comments-and-unknown-fields-ignored",
         "vectors/sse/eof-flushes-unterminated-event",
         "vectors/sse/err-line-exceeds-1mib",
+        "vectors/sse/err-unterminated-line-exceeds-1mib",
+        "vectors/sse/event-of-32-full-lines-accepted",
+        "vectors/sse/err-event-exceeds-32mib",
         "vectors/sse/leading-bom-discarded",
         "vectors/sse/bom-only-at-stream-start"
       ]

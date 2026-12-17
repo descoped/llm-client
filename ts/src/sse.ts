@@ -3,19 +3,29 @@ import { assertNever } from "./exhaustive.js";
 
 export const MAX_SSE_LINE_BYTES = 1_048_576;
 
+/**
+ * Caps one event's data (its `data:` values joined with `\n`) in UTF-8 bytes; equal to the unary
+ * body cap so a stream accepts every response that `dispatch` accepts (spec §3).
+ */
+export const MAX_SSE_EVENT_BYTES = 33_554_432;
+
 export interface SseEvent {
   readonly event?: string;
   readonly data: string;
 }
 
-export type SseParseError = { readonly kind: "line_too_long" };
+export type SseParseError =
+  | { readonly kind: "line_too_long" }
+  | { readonly kind: "event_too_large" };
 
 function formatSseParseError(error: SseParseError): string {
   switch (error.kind) {
     case "line_too_long":
       return "SSE line exceeded maximum length of 1,048,576 bytes";
+    case "event_too_large":
+      return "SSE event data exceeded maximum size of 33,554,432 bytes";
     default:
-      return assertNever(error.kind, "unhandled SseParseError");
+      return assertNever(error, "unhandled SseParseError");
   }
 }
 
@@ -43,6 +53,8 @@ export class SseParser {
   #started = false;
   #event: string | undefined;
   #dataLines: string[] = [];
+  /** UTF-8 bytes of `#dataLines` joined with `\n`. */
+  #dataBytes = 0;
 
   /**
    * Feed raw bytes and return any completed `SseEvent`s.
@@ -181,6 +193,10 @@ export class SseParser {
       rawVal = after.startsWith(" ") ? after.slice(1) : after;
     }
     if (field === "data") {
+      this.#dataBytes += (this.#dataLines.length > 0 ? 1 : 0) + Buffer.byteLength(rawVal, "utf8");
+      if (this.#dataBytes > MAX_SSE_EVENT_BYTES) {
+        throw new SseParserError({ kind: "event_too_large" });
+      }
       this.#dataLines.push(rawVal);
     } else if (field === "event") {
       this.#event = rawVal;
@@ -194,6 +210,7 @@ export class SseParser {
     }
     const data = this.#dataLines.join("\n");
     this.#dataLines = [];
+    this.#dataBytes = 0;
     const event = this.#event;
     this.#event = undefined;
     return event !== undefined ? { event, data } : { data };

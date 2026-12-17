@@ -98,7 +98,7 @@ Every concrete provider shares one egress layer with explicit bounds. Default ti
 a unary deadline, 600 s awaiting response headers, and 600 s for raw-byte stream idle. `RateLimitRetry` retries only
 HTTP `429` up to 6 times using `Retry-After` capped at 60 s or backoff from 0.5 s to 8 s.
 
-Egress caps SSE lines at 1 MiB and unary response bodies at 32 MiB. It never follows HTTP `3xx` redirects so
+Egress caps SSE lines at 1 MiB, one SSE event's data at 32 MiB, and unary response bodies at 32 MiB. It never follows HTTP `3xx` redirects so
 authorization headers cannot leak across origins or downgrade to `http://`. Cooperative cancellation wins same-poll
 ties and surfaces as `cancelled`, as detailed in [Errors](guide/errors.md).
 

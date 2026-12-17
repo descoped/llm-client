@@ -240,8 +240,9 @@ for {
 See [Errors](errors.md) for the closed error vocabulary and retry guidance.
 
 Provider calls return `*llmclient.LlmProviderError`. Unwrap with `errors.As` and switch on `pe.Kind` using the
-`ErrKind...` constants. Profile parsing, routing, stream aggregation, coercion, and SSE line limits return
-`*ProfileError`, `*ModelRouteError`, `*AggregatorError`, `*CoercionError`, and `ErrSSELineTooLong`.
+`ErrKind...` constants. Profile parsing, routing, stream aggregation, coercion, and SSE line and event limits return
+`*ProfileError`, `*ModelRouteError`, `*AggregatorError`, `*CoercionError`, and `ErrSSELineTooLong` or
+`ErrSSEEventTooLarge`.
 
 ```go
 var pe *llmclient.LlmProviderError

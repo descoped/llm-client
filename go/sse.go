@@ -8,8 +8,15 @@ import (
 // MaxSSELineBytes caps a single SSE line length in UTF-8 bytes excluding the line terminator (1 MiB).
 const MaxSSELineBytes = 1_048_576
 
+// MaxSSEEventBytes caps one event's data (its data: values joined with \n) in UTF-8 bytes; it
+// equals the unary body cap so a stream accepts every response that Dispatch accepts (spec §3).
+const MaxSSEEventBytes = 33_554_432
+
 // ErrSSELineTooLong is returned when an SSE line exceeds MaxSSELineBytes.
 var ErrSSELineTooLong = errors.New("SSE line exceeded maximum length of 1,048,576 bytes")
+
+// ErrSSEEventTooLarge is returned when one event's data exceeds MaxSSEEventBytes.
+var ErrSSEEventTooLarge = errors.New("SSE event data exceeded maximum size of 33,554,432 bytes")
 
 // SSEEvent is a parsed Server-Sent Event frame.
 type SSEEvent struct {
@@ -23,6 +30,8 @@ type SSEParser struct {
 	started   bool
 	event     *string
 	dataLines []string
+	// dataBytes is the UTF-8 length of dataLines joined with \n.
+	dataBytes int
 }
 
 // NewSSEParser creates a new SSEParser.
@@ -45,7 +54,11 @@ func (p *SSEParser) PushBytes(data []byte) ([]SSEEvent, error) {
 			}
 			line := strings.ToValidUTF8(string(p.lineBuf), "\uFFFD")
 			p.lineBuf = p.lineBuf[:0]
-			if ev, ok := p.processLine(line); ok {
+			ev, ok, err := p.processLine(line)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
 				events = append(events, ev)
 			}
 		} else {
@@ -73,7 +86,11 @@ func (p *SSEParser) Finish() ([]SSEEvent, error) {
 		}
 		line := strings.ToValidUTF8(string(p.lineBuf), "\uFFFD")
 		p.lineBuf = p.lineBuf[:0]
-		if ev, ok := p.processLine(line); ok {
+		ev, ok, err := p.processLine(line)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
 			events = append(events, ev)
 		}
 	}
@@ -83,17 +100,18 @@ func (p *SSEParser) Finish() ([]SSEEvent, error) {
 	return events, nil
 }
 
-func (p *SSEParser) processLine(line string) (SSEEvent, bool) {
+func (p *SSEParser) processLine(line string) (SSEEvent, bool, error) {
 	// A byte order mark is discarded at the very start of the stream, nowhere else (WHATWG).
 	if !p.started {
 		p.started = true
 		line = strings.TrimPrefix(line, "\ufeff")
 	}
 	if line == "" {
-		return p.flushEvent()
+		ev, ok := p.flushEvent()
+		return ev, ok, nil
 	}
 	if strings.HasPrefix(line, ":") {
-		return SSEEvent{}, false
+		return SSEEvent{}, false, nil
 	}
 	field, rawVal, found := strings.Cut(line, ":")
 	if found {
@@ -103,12 +121,19 @@ func (p *SSEParser) processLine(line string) (SSEEvent, bool) {
 	}
 	switch field {
 	case "data":
+		if len(p.dataLines) > 0 {
+			p.dataBytes++
+		}
+		p.dataBytes += len(rawVal)
+		if p.dataBytes > MaxSSEEventBytes {
+			return SSEEvent{}, false, ErrSSEEventTooLarge
+		}
 		p.dataLines = append(p.dataLines, rawVal)
 	case "event":
 		ev := rawVal
 		p.event = &ev
 	}
-	return SSEEvent{}, false
+	return SSEEvent{}, false, nil
 }
 
 func (p *SSEParser) flushEvent() (SSEEvent, bool) {
@@ -117,6 +142,7 @@ func (p *SSEParser) flushEvent() (SSEEvent, bool) {
 	}
 	data := strings.Join(p.dataLines, "\n")
 	p.dataLines = p.dataLines[:0]
+	p.dataBytes = 0
 	ev := p.event
 	p.event = nil
 	return SSEEvent{Event: ev, Data: data}, true
@@ -125,6 +151,9 @@ func (p *SSEParser) flushEvent() (SSEEvent, bool) {
 func sseErrorToProviderError(err error) *LlmProviderError {
 	if errors.Is(err, ErrSSELineTooLong) {
 		return NewParseError(ErrSSELineTooLong.Error())
+	}
+	if errors.Is(err, ErrSSEEventTooLarge) {
+		return NewParseError(ErrSSEEventTooLarge.Error())
 	}
 	return NewParseError(err.Error())
 }

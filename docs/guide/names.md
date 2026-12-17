@@ -136,6 +136,7 @@ Java streaming types live in `io.descoped.llm.client.streaming`. Java renames `S
 | Flush SSE at EOF | `finish` | `finish` | `finish` | `finish` | `Finish` |
 | SSE event frame | `SseEvent` | `SseEvent` | `SseEvent` | `SseEvent` | `SSEEvent` |
 | Max SSE line constant | `MAX_SSE_LINE_BYTES` | `MAX_SSE_LINE_BYTES` | `MAX_SSE_LINE_BYTES` | `SseParser.MAX_SSE_LINE_BYTES` | `MaxSSELineBytes` |
+| Max SSE event constant | `MAX_SSE_EVENT_BYTES` | `MAX_SSE_EVENT_BYTES` | `MAX_SSE_EVENT_BYTES` | `SseParser.MAX_SSE_EVENT_BYTES` | `MaxSSEEventBytes` |
 
 ## Routing and catalogs
 
@@ -224,7 +225,7 @@ live in `io.descoped.llm.client.error`.
 | Model routing error | `ModelRouteError` | `ModelRouteError` / `ModelRoutingError` | `ModelRouteError` | `ModelRouteError` / `ModelRouteException` | `*ModelRouteError` |
 | Stream aggregator error | `AggregatorError` | `AggregatorError` / `StreamAggregatorError` | `AggregatorError` | `AggregatorError` / `AggregatorException` | `*AggregatorError` |
 | Tool coercion error | `CoercionError` | `CoercionError` / `ToolCoercionError` | `CoercionError` | `CoercionError` / `CoercionException` | `*CoercionError` |
-| SSE line-limit error | `SseParseError` | `SseParseError` / `SseParserError` | `SseParseError` | `SseParseError` / `SseParseException` | `ErrSSELineTooLong` |
+| SSE line- and event-limit error | `SseParseError` | `SseParseError` / `SseParserError` | `SseParseError` | `SseParseError` / `SseParseException` | `ErrSSELineTooLong` / `ErrSSEEventTooLarge` |
 | Dialect violation error | `DialectViolation` | `DialectViolation` / `SchemaDialectError` | `DialectViolationError` | `Optional<DialectViolation>` | `*DialectViolation` |
 
 ## Next

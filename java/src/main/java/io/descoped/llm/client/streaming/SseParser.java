@@ -13,17 +13,28 @@ import java.util.Objects;
  *
  * <p>Enforces {@link #MAX_SSE_LINE_BYTES} (1 MiB) excluding the trailing {@code \r\n} or {@code \n}
  * terminator so exact 1 MiB CRLF lines succeed while 1 MiB + 1 byte fails immediately with
- * {@link SseParseError#LINE_TOO_LONG}.
+ * {@link SseParseError#LINE_TOO_LONG}, and {@link #MAX_SSE_EVENT_BYTES} (32 MiB) on one event's
+ * data so a stream of {@code data:} lines with no blank line fails with {@link
+ * SseParseError#EVENT_TOO_LARGE}.
  */
 public final class SseParser {
     /** Maximum line length in UTF-8 bytes excluding line terminator (1 MiB). */
     public static final int MAX_SSE_LINE_BYTES = 1_048_576;
+
+    /**
+     * Maximum UTF-8 bytes of one event's data (its {@code data:} values joined with {@code \n}),
+     * equal to the unary body cap so a stream accepts every response that dispatch accepts (32
+     * MiB).
+     */
+    public static final int MAX_SSE_EVENT_BYTES = 33_554_432;
 
     private final ByteArrayOutputStream lineBuf = new ByteArrayOutputStream(256);
     private byte lastByte = 0;
     private boolean started;
     private @Nullable String event;
     private final List<String> dataLines = new ArrayList<>();
+    // UTF-8 bytes of dataLines joined with "\n".
+    private long dataBytes;
 
     /** Creates a fresh incremental SSE parser. */
     public SseParser() {}
@@ -33,7 +44,8 @@ public final class SseParser {
      *
      * @param bytes raw wire bytes
      * @return list of completed SSE events
-     * @throws io.descoped.llm.client.error.SseParseException if any line exceeds 1 MiB
+     * @throws io.descoped.llm.client.error.SseParseException if any line exceeds 1 MiB or an event's
+     *     data exceeds 32 MiB
      */
     public List<SseEvent> pushBytes(byte[] bytes) {
         Objects.requireNonNull(bytes, "bytes");
@@ -47,7 +59,8 @@ public final class SseParser {
      * @param offset start offset
      * @param length number of bytes
      * @return list of completed SSE events
-     * @throws io.descoped.llm.client.error.SseParseException if any line exceeds 1 MiB
+     * @throws io.descoped.llm.client.error.SseParseException if any line exceeds 1 MiB or an event's
+     *     data exceeds 32 MiB
      */
     public List<SseEvent> pushBytes(byte[] bytes, int offset, int length) {
         Objects.requireNonNull(bytes, "bytes");
@@ -91,7 +104,8 @@ public final class SseParser {
      * Flushes any buffered unterminated line and buffered event at EOF.
      *
      * @return remaining SSE events
-     * @throws io.descoped.llm.client.error.SseParseException if the buffered line exceeds 1 MiB
+     * @throws io.descoped.llm.client.error.SseParseException if the buffered line exceeds 1 MiB or
+     *     the event's data exceeds 32 MiB
      */
     public List<SseEvent> finish() {
         List<SseEvent> events = new ArrayList<>();
@@ -148,7 +162,15 @@ public final class SseParser {
             rawVal = "";
         }
         switch (field) {
-            case "data" -> dataLines.add(rawVal);
+            case "data" -> {
+                dataBytes +=
+                        (dataLines.isEmpty() ? 0 : 1)
+                                + rawVal.getBytes(StandardCharsets.UTF_8).length;
+                if (dataBytes > MAX_SSE_EVENT_BYTES) {
+                    throw SseParseError.EVENT_TOO_LARGE.toException();
+                }
+                dataLines.add(rawVal);
+            }
             case "event" -> event = rawVal;
             default -> {}
         }
@@ -161,6 +183,7 @@ public final class SseParser {
         }
         String data = String.join("\n", dataLines);
         dataLines.clear();
+        dataBytes = 0;
         String ev = event;
         event = null;
         return new SseEvent(ev, data);
