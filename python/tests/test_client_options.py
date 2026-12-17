@@ -68,3 +68,61 @@ def test_concrete_adapter_refuses_an_observer_instead_of_dropping_it() -> None:
             options=ClientOptions(observer=_NoopObserver()),
         )
     assert isinstance(info.value.detail, ConfigurationErrorDetail)
+
+
+@pytest.mark.parametrize(
+    ("module", "kind", "cls"),
+    [
+        ("openai_responses", "OPENAI", "OpenAiResponsesProvider"),
+        ("openai_chat", "OPENAI_COMPATIBLE", "OpenAiChatProvider"),
+        ("openai_chat", "OPENROUTER", "OpenAiChatProvider"),
+        ("anthropic", "ANTHROPIC", "AnthropicProvider"),
+        ("gemini", "GEMINI", "GeminiProvider"),
+    ],
+)
+def test_adapter_refusing_an_observer_leaves_no_unwiped_secret(
+    monkeypatch: pytest.MonkeyPatch, module: str, kind: str, cls: str
+) -> None:
+    """A provider refused for its observer wipes the copy of the secret it made, so none is left
+    behind unwiped. Without an observer the same build makes exactly one copy, still open, so the
+    recording hook is shown to be live."""
+    import importlib
+
+    from descoped_llm_client import (
+        ApiKeyCredential,
+        ProviderCredential,
+        ProviderKind,
+        ProviderProfile,
+    )
+    from descoped_llm_client.profile import ProviderProfileParams
+
+    adapter_module = importlib.import_module(f"descoped_llm_client.adapters.{module}")
+    real_clone = adapter_module._clone_credential
+    clones: list[ProviderCredential] = []
+
+    def recording_clone(credential: ProviderCredential) -> ProviderCredential:
+        cloned = real_clone(credential)
+        clones.append(cloned)
+        return cloned
+
+    monkeypatch.setattr(adapter_module, "_clone_credential", recording_clone)
+    params: dict[str, Any] = {"id": "p", "kind": ProviderKind[kind]}
+    if kind == "OPENAI_COMPATIBLE":
+        params["base_url"] = "https://example.test/v1"
+    profile = ProviderProfile.create(ProviderProfileParams(**params))
+    provider_cls = getattr(adapter_module, cls)
+
+    with pytest.raises(LlmProviderError) as info:
+        provider_cls(
+            profile=profile,
+            credential=ApiKeyCredential("sk-test"),
+            options=ClientOptions(observer=_NoopObserver()),
+        )
+    assert isinstance(info.value.detail, ConfigurationErrorDetail)
+    assert clones, "the recording hook saw no copy"
+    assert all(c.is_closed for c in clones)
+
+    clones.clear()
+    provider_cls(profile=profile, credential=ApiKeyCredential("sk-test"), options=ClientOptions())
+    assert len(clones) == 1
+    assert not clones[0].is_closed

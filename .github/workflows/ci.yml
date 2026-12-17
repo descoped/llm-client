@@ -96,11 +96,13 @@ jobs:
             else
               # A push diffs from the head of the last successful run on main, not from the previous push: a newer
               # push replaces a pending run in the concurrency group, and a failed run is followed by a newer one,
-              # so their commits are diffed again here until a run covering them succeeds.
+              # so their commits are diffed again here until a run covering them succeeds. A re-run of a commit that
+              # already succeeded has nothing to diff against, so it tests everything.
               base=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --status success \
                        --limit 20 --json headSha,event \
                        --jq '[.[] | select(.event != "pull_request")][0].headSha // empty') || base=""
-              if [ -n "$base" ] && git rev-parse --verify "${base}^{commit}" >/dev/null 2>&1 \
+              if [ -n "$base" ] && [ "$base" != "$PUSH_SHA" ] \
+                 && git rev-parse --verify "${base}^{commit}" >/dev/null 2>&1 \
                  && git merge-base --is-ancestor "$base" "$PUSH_SHA"; then
                 files=$(git diff --name-only "$base" "$PUSH_SHA")
               else

@@ -154,7 +154,13 @@ class OpenAiChatProvider(LlmProvider):
             if opts.capabilities_override is not None
             else _DEFAULT_CAPABILITIES
         )
-        self._egress = HttpEgress(opts)
+        try:
+            self._egress = HttpEgress(opts)
+        except BaseException:
+            # The egress refuses an observer (spec §6.5); wipe the copy of the secret made above.
+            if api_key_cred is not None:
+                api_key_cred.close()
+            raise
         self._closed: bool = False
 
     @classmethod
