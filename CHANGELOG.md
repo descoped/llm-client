@@ -4,6 +4,13 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ## Unreleased
 
+## 0.1.1 - 2026-12-17
+
+Published: Python, Go
+
+A patch release of the Go and Python clients. Rust, TypeScript and Java have no change in this release, so they stay at
+0.1.0 on their registries; from this version on, a release publishes only the packages it changes.
+
 ### Fixed
 
 - **Go:** cancelling a stream now stops it at once. `ChunkStream.Next` and `All` check the caller's context before every chunk, so no chunk already buffered (up to 32) and no other error is delivered after a cancel, as in the other languages (spec §1.7).
