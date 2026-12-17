@@ -1,7 +1,6 @@
 package io.descoped.llm.client;
 
 import io.descoped.llm.client.error.ProfileError;
-import io.descoped.llm.client.internal.AsciiHosts;
 import io.descoped.llm.client.json.JsonValue;
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -396,6 +395,20 @@ public final class ProviderProfile {
             throw new ProfileError.InvalidBaseUrl("base_url must not contain control characters")
                     .toException();
         }
+        // The authority is judged as written, so it must be what the request connects to (spec
+        // §2.3): ASCII only, since an IDNA mapping would turn it into another host, and no '\' or
+        // '%', which URL parsers read as a path delimiter or decode into the host.
+        String writtenAuthority = writtenAuthority(raw);
+        if (writtenAuthority.chars().anyMatch(c -> c > 0x7F)) {
+            throw new ProfileError.InvalidBaseUrl(
+                            "base_url host must be ASCII; write an internationalized host in its"
+                                    + " IDNA form (xn--)")
+                    .toException();
+        }
+        if (writtenAuthority.indexOf('\\') >= 0 || writtenAuthority.indexOf('%') >= 0) {
+            throw new ProfileError.InvalidBaseUrl("base_url authority must not contain '\\' or '%'")
+                    .toException();
+        }
         URI uri;
         try {
             uri = new URI(raw);
@@ -438,7 +451,9 @@ public final class ProviderProfile {
                     throw new ProfileError.InvalidBaseUrl("unsupported scheme '" + scheme + "'")
                             .toException();
         }
-        if (AsciiHosts.requestForm(raw).isEmpty()) {
+        // java.net.http sends only to a server-based authority; java.net.URI reads one it cannot
+        // address (my_host.example.com, a..b, -a.com) as registry-based, with no host.
+        if (uri.getHost() == null) {
             throw new ProfileError.InvalidBaseUrl("base_url host is not a valid server name")
                     .toException();
         }
@@ -448,6 +463,24 @@ public final class ProviderProfile {
             end--;
         }
         return new ValidatedUrl(url.substring(0, end), loopback);
+    }
+
+    /** The authority of {@code raw} as written: between {@code ://} and the first /, ? or #. */
+    private static String writtenAuthority(String raw) {
+        int start = raw.indexOf("://");
+        if (start < 0) {
+            return "";
+        }
+        String rest = raw.substring(start + 3);
+        int end = rest.length();
+        for (int i = 0; i < rest.length(); i++) {
+            char c = rest.charAt(i);
+            if (c == '/' || c == '?' || c == '#') {
+                end = i;
+                break;
+            }
+        }
+        return rest.substring(0, end);
     }
 
     /**

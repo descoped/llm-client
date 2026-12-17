@@ -20,9 +20,8 @@ import io.descoped.llm.client.SafetyCategory;
 import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.ToolChoice;
 import io.descoped.llm.client.ToolDefinition;
-import io.descoped.llm.client.error.LlmProviderError;
-import io.descoped.llm.client.internal.AsciiHosts;
 import io.descoped.llm.client.internal.egress.HttpEgress;
+import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
 import io.descoped.llm.client.streaming.ChunkStream;
@@ -115,7 +114,7 @@ public final class GeminiProvider implements LlmProvider {
                     "global".equals(vertexTarget.location())
                             ? "https://aiplatform.googleapis.com"
                             : "https://" + vertexTarget.location() + "-aiplatform.googleapis.com";
-            String base = AsciiHosts.requestBase(profile.baseUrl().orElse(defaultVertex));
+            String base = profile.baseUrl().orElse(defaultVertex);
             return URI.create(
                     base
                             + "/v1/projects/"
@@ -127,12 +126,12 @@ public final class GeminiProvider implements LlmProvider {
                             + ":"
                             + action);
         }
-        String base = AsciiHosts.requestBase(profile.baseUrl().orElse(DEFAULT_BASE_URL));
+        String base = profile.baseUrl().orElse(DEFAULT_BASE_URL);
         return URI.create(base + "/v1beta/models/" + encodedModel + ":" + action);
     }
 
     private URI modelsUri(String pageToken) {
-        String base = AsciiHosts.requestBase(profile.baseUrl().orElse(DEFAULT_BASE_URL));
+        String base = profile.baseUrl().orElse(DEFAULT_BASE_URL);
         if (pageToken == null) {
             return URI.create(base + "/v1beta/models?pageSize=1000");
         }

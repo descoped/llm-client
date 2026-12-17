@@ -372,11 +372,25 @@ fn validate_and_normalize_base_url(raw: &str) -> Result<(String, bool), ProfileE
             detail: "base_url must be an absolute URL with scheme://authority".into(),
         });
     }
+    // The authority is judged as written, so it must be what the URL parser connects to: ASCII
+    // only (an IDNA mapping would turn it into another host), and no `\` (read as a path
+    // delimiter) or `%` (decoded into the host).
+    let authority = raw_authority(raw);
+    if !authority.is_ascii() {
+        return Err(ProfileError::InvalidBaseUrl {
+            detail: "base_url host must be ASCII; write an internationalized host in its IDNA form (xn--)"
+                .into(),
+        });
+    }
+    if authority.contains(['\\', '%']) {
+        return Err(ProfileError::InvalidBaseUrl {
+            detail: "base_url authority must not contain '\\' or '%'".into(),
+        });
+    }
     // The message never echoes `raw`: it may carry `user:password@` userinfo.
     let parsed = Url::parse(raw).map_err(|_| ProfileError::InvalidBaseUrl {
         detail: "malformed URL".into(),
     })?;
-    let authority = raw_authority(raw);
     if !parsed.username().is_empty() || parsed.password().is_some() || authority.contains('@') {
         return Err(ProfileError::InvalidBaseUrl {
             detail: "base_url must not contain userinfo".into(),
