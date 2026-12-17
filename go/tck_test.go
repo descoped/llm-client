@@ -345,9 +345,15 @@ func runRoutingVectors(t *testing.T, root string, passed, failed *[]string) {
 
 		ok := false
 		if wantOK {
-			wantPID, _ := jsonString(exp, "profile_id")
-			wantCM, _ := jsonString(exp, "canonical_model")
-			ok = err == nil && res.ProfileID == wantPID && res.CanonicalModel == wantCM
+			switch operation {
+			case "resolve_model_route":
+				wantPID, hasPID := jsonString(exp, "profile_id")
+				wantCM, hasCM := jsonString(exp, "canonical_model")
+				ok = err == nil && hasPID && hasCM && res.ProfileID == wantPID && res.CanonicalModel == wantCM
+			case "refuse_ambiguous_routes":
+				_, hasPID := exp["profile_id"]
+				ok = err == nil && !hasPID
+			}
 		} else {
 			var re *ModelRouteError
 			if errors.As(err, &re) {
