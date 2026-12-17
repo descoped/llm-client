@@ -623,6 +623,232 @@
           "model_id": "."
         }
       }
+    },
+    {
+      "id": "wire/gemini/replay-strips-minted-ids-tool-name-with-colon",
+      "description": "Minted gemini:<name>:<uuid> call ids are stripped from functionCall and functionResponse on replay, also when the tool name itself contains a colon",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Weather and news for Oslo" }] },
+          {
+            "role": "assistant",
+            "content": [
+              { "kind": "tool_use", "id": "gemini:lookup:3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b", "name": "lookup", "input": { "q": "Oslo" } },
+              { "kind": "tool_use", "id": "gemini:ns:get_weather:7d9e0f1a-2b3c-4d5e-8f6a-7b8c9d0e1f2a", "name": "ns:get_weather", "input": { "city": "Oslo" } }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              { "kind": "tool_result", "tool_use_id": "gemini:lookup:3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b", "output": "No news", "is_error": false },
+              { "kind": "tool_result", "tool_use_id": "gemini:ns:get_weather:7d9e0f1a-2b3c-4d5e-8f6a-7b8c9d0e1f2a", "output": "Sunny 18C", "is_error": false }
+            ]
+          }
+        ],
+        "max_tokens": 128,
+        "tools": [
+          {
+            "name": "lookup",
+            "description": "Look up news",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["q"],
+              "properties": { "q": { "type": "string" } }
+            }
+          },
+          {
+            "name": "ns:get_weather",
+            "description": "Get weather",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["city"],
+              "properties": { "city": { "type": "string" } }
+            }
+          }
+        ],
+        "tool_choice": { "kind": "auto" },
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent",
+            "required_headers": { "x-goog-api-key": "AIza-tck-secret" },
+            "body_contains": {
+              "contents": [
+                { "role": "user", "parts": [{ "text": "Weather and news for Oslo" }] },
+                {
+                  "role": "model",
+                  "parts": [
+                    { "functionCall": { "name": "lookup", "args": { "q": "Oslo" } } },
+                    { "functionCall": { "name": "ns:get_weather", "args": { "city": "Oslo" } } }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "parts": [
+                    { "functionResponse": { "name": "lookup", "response": { "name": "lookup", "content": "No news" } } },
+                    {
+                      "functionResponse": {
+                        "name": "ns:get_weather",
+                        "response": { "name": "ns:get_weather", "content": "Sunny 18C" }
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            "body_absent_keys": [
+              "contents.1.parts.0.functionCall.id",
+              "contents.1.parts.1.functionCall.id",
+              "contents.2.parts.0.functionResponse.id",
+              "contents.2.parts.1.functionResponse.id"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "modelVersion": "gemini-3.8-flash",
+              "candidates": [
+                {
+                  "content": { "role": "model", "parts": [{ "text": "Sunny, no news." }] },
+                  "finishReason": "STOP"
+                }
+              ],
+              "usageMetadata": { "promptTokenCount": 40, "candidatesTokenCount": 5 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "Sunny, no news." }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 40, "output_tokens": 5, "cached_tokens": 0 },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/vertex-gcp-adc-streaming-path-and-bearer",
+      "description": "Vertex AI (gcp_adc) streams from the project/location publisher path with alt=sse and sends the access token only as Authorization: Bearer",
+      "mode": "stream",
+      "profile": {
+        "id": "gemini-vertex",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "gcp_adc",
+        "project": "tck-proj",
+        "location": "europe-west4",
+        "access_token": "ya29.tck-vertex-token"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Capital of Norway?" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/projects/tck-proj/locations/europe-west4/publishers/google/models/gemini-3.8-flash:streamGenerateContent",
+            "query": { "alt": "sse" },
+            "required_headers": {
+              "authorization": "Bearer ya29.tck-vertex-token",
+              "content-type": "application/json",
+              "accept": "text/event-stream"
+            },
+            "forbidden_headers": ["x-goog-api-key", "x-api-key", "api-key"]
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              { "data": "data: {\"modelVersion\":\"gemini-3.8-flash\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Oslo\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":6,\"candidatesTokenCount\":1}}\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "Oslo" }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 6, "output_tokens": 1, "cached_tokens": 0 },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/developer-oauth-bearer-unary",
+      "description": "Gemini Developer API with an oauth_bearer credential sends the token only as Authorization: Bearer, never as x-goog-api-key",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": { "kind": "oauth_bearer", "token": "ya29.tck-oauth-token" },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Capital of Norway?" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent",
+            "required_headers": {
+              "authorization": "Bearer ya29.tck-oauth-token",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["x-goog-api-key", "x-api-key", "api-key"]
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "modelVersion": "gemini-3.8-flash",
+              "candidates": [
+                {
+                  "content": { "role": "model", "parts": [{ "text": "Oslo" }] },
+                  "finishReason": "STOP"
+                }
+              ],
+              "usageMetadata": { "promptTokenCount": 6, "candidatesTokenCount": 1 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "Oslo" }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 6, "output_tokens": 1, "cached_tokens": 0 },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
     }
   ]
 }

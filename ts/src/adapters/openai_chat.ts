@@ -200,6 +200,15 @@ export class OpenAiChatProvider implements LlmProvider {
         `invalid Chat Completions JSON: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
+    const errObj = asRecord(asRecord(val)?.["error"]);
+    if (errObj !== undefined) {
+      throw classifyChatErrorObject(
+        errObj,
+        resp.body,
+        request.model,
+        this.#dialect === "openrouter",
+      );
+    }
     return parseChatBody(val, request.model, this.#dialect === "openrouter");
   }
 
@@ -647,14 +656,40 @@ function parseChatUsage(usageVal: unknown): TokenUsage {
   return { input_tokens, output_tokens, cached_tokens };
 }
 
+/**
+ * Writes a finite number as a plain decimal: the shortest digits that read back as the same double (as `String`
+ * gives them), never in exponent form, with no trailing fractional zeros.
+ */
+function plainDecimal(n: number): string {
+  const text = String(n);
+  const e = text.indexOf("e");
+  if (e === -1) {
+    return text;
+  }
+  const sign = text.startsWith("-") ? "-" : "";
+  const [whole = "", fraction = ""] = text.slice(sign.length, e).split(".");
+  const digits = whole + fraction;
+  const point = whole.length + Number(text.slice(e + 1));
+  if (point <= 0) {
+    return `${sign}0.${"0".repeat(-point)}${digits}`;
+  }
+  if (point >= digits.length) {
+    return `${sign}${digits}${"0".repeat(point - digits.length)}`;
+  }
+  return `${sign}${digits.slice(0, point)}.${digits.slice(point)}`;
+}
+
 function parseOpenRouterRoute(root: Record<string, unknown>): UpstreamRoute | undefined {
   const usage = asRecord(root["usage"]);
   const rawCost = usage?.["cost"];
   let settledCostUsd: string | undefined;
   if (typeof rawCost === "string") {
     settledCostUsd = rawCost;
-  } else if (typeof rawCost === "number" && Number.isFinite(rawCost)) {
-    settledCostUsd = String(rawCost);
+  } else if (typeof rawCost === "number") {
+    if (!Number.isFinite(rawCost)) {
+      throw LlmClientError.parse("OpenRouter usage.cost is not a finite number");
+    }
+    settledCostUsd = plainDecimal(rawCost);
   }
   const providerReceipt = asNonEmptyString(root["id"]);
   if (settledCostUsd !== undefined || providerReceipt !== undefined) {
@@ -781,6 +816,55 @@ function parseChatBody(val: unknown, fallbackModel: string, isOpenRouter: boolea
   };
 }
 
+/**
+ * Classifies a top-level `error` object sent in place of a completion: a mid-stream error chunk, or a unary `2xx`
+ * body (OpenRouter sends one when the upstream provider fails after the headers went out). Both forms of one failure
+ * get one kind (spec §7, Chat Completions).
+ */
+function classifyChatErrorObject(
+  errObj: Record<string, unknown>,
+  rawBody: Uint8Array,
+  model: string,
+  isOpenRouter: boolean,
+): LlmClientError {
+  const code = asString(errObj["code"]);
+  const ty = asString(errObj["type"]);
+  const msg = asString(errObj["message"]) ?? "upstream stream error";
+  const statusNum = asNonNegInt(errObj["code"]) ?? asNonNegInt(errObj["status"]);
+  if (isOpenRouter && statusNum !== undefined) {
+    const orErr = classifyOpenRouterError(statusNum, rawBody);
+    if (orErr !== undefined) {
+      return orErr;
+    }
+  }
+  const lower = msg.toLowerCase();
+  if (
+    code === "context_length_exceeded" ||
+    ty === "exceed_context_size_error" ||
+    (code === undefined &&
+      ty === undefined &&
+      (lower.includes("exceeds the available context size") ||
+        lower.includes("maximum context length") ||
+        lower.includes("context window") ||
+        lower.includes("n_ctx")))
+  ) {
+    return LlmClientError.contextExceeded(model);
+  }
+  if (ty === "rate_limit_error" || code === "rate_limit_exceeded" || statusNum === 429) {
+    return LlmClientError.rateLimited();
+  }
+  if (
+    ty === "server_error" ||
+    ty === "overloaded_error" ||
+    (statusNum !== undefined && statusNum >= 500 && statusNum <= 599)
+  ) {
+    const st = statusNum ?? 500;
+    return LlmClientError.transient(st, `${st}: ${msg}`);
+  }
+  const formatted = code !== undefined && code.length > 0 ? `${code}: ${msg}` : msg;
+  return LlmClientError.status(statusNum ?? 400, formatted);
+}
+
 class ChatStreamTranslator {
   readonly #isOpenRouter: boolean;
   readonly #model: string;
@@ -831,36 +915,12 @@ class ChatStreamTranslator {
 
     const errObj = asRecord(root["error"]);
     if (errObj !== undefined) {
-      const code = asString(errObj["code"]);
-      const ty = asString(errObj["type"]);
-      const msg = asString(errObj["message"]) ?? "upstream stream error";
-      const statusNum = asNonNegInt(errObj["code"]) ?? asNonNegInt(errObj["status"]);
-      const lower = msg.toLowerCase();
-      if (
-        code === "context_length_exceeded" ||
-        ty === "exceed_context_size_error" ||
-        (code === undefined &&
-          ty === undefined &&
-          (lower.includes("exceeds the available context size") ||
-            lower.includes("maximum context length") ||
-            lower.includes("context window") ||
-            lower.includes("n_ctx")))
-      ) {
-        throw LlmClientError.contextExceeded(this.#model);
-      }
-      if (ty === "rate_limit_error" || code === "rate_limit_exceeded" || statusNum === 429) {
-        throw LlmClientError.rateLimited();
-      }
-      if (
-        ty === "server_error" ||
-        ty === "overloaded_error" ||
-        (statusNum !== undefined && statusNum >= 500 && statusNum <= 599)
-      ) {
-        const st = statusNum ?? 500;
-        throw LlmClientError.transient(st, `${st}: ${msg}`);
-      }
-      const formatted = code !== undefined && code.length > 0 ? `${code}: ${msg}` : msg;
-      throw LlmClientError.status(statusNum ?? 400, formatted);
+      throw classifyChatErrorObject(
+        errObj,
+        new TextEncoder().encode(data),
+        this.#model,
+        this.#isOpenRouter,
+      );
     }
 
     const m = asNonEmptyString(root["model"]);

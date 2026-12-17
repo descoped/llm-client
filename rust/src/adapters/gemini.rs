@@ -335,12 +335,12 @@ impl LlmProvider for GeminiProvider {
     }
 }
 
+/// A minted id is `gemini:<name>:<uuid>`. The name may itself contain colons and a UUID never does, so the UUID is the
+/// text after the last colon.
 fn is_minted_gemini_id(id: &str) -> bool {
-    let mut parts = id.splitn(3, ':');
-    matches!(
-        (parts.next(), parts.next(), parts.next()),
-        (Some("gemini"), Some(name), Some(rest)) if !name.is_empty() && uuid::Uuid::parse_str(rest).is_ok()
-    )
+    id.strip_prefix("gemini:")
+        .and_then(|rest| rest.rsplit_once(':'))
+        .is_some_and(|(name, uuid)| !name.is_empty() && uuid::Uuid::parse_str(uuid).is_ok())
 }
 
 fn outbound_call_id(id: &str) -> Option<&str> {

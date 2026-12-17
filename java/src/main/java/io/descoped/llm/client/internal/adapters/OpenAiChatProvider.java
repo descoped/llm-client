@@ -28,6 +28,7 @@ import io.descoped.llm.client.schema.SchemaValidator;
 import io.descoped.llm.client.streaming.ChunkStream;
 import io.descoped.llm.client.streaming.SseEvent;
 import io.descoped.llm.client.streaming.StreamingChunk;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
@@ -294,6 +295,15 @@ public final class OpenAiChatProvider implements LlmProvider {
             val = JsonCodec.parse(resp.body());
         } catch (IllegalArgumentException ex) {
             throw new LlmProviderError.Parse("invalid Chat Completions JSON: " + ex.getMessage())
+                    .toException();
+        }
+        Optional<JsonValue.JsonObject> errObj = val.asObject().flatMap(o -> o.getObject("error"));
+        if (errObj.isPresent()) {
+            throw classifyErrorObject(
+                            errObj.get(),
+                            resp.body(),
+                            request.model(),
+                            dialect == ChatDialect.OPENROUTER)
                     .toException();
         }
         return parseBody(val, request.model(), dialect == ChatDialect.OPENROUTER);
@@ -608,7 +618,8 @@ public final class OpenAiChatProvider implements LlmProvider {
             if (c instanceof JsonValue.JsonString(var s)) {
                 settledCostUsd = s;
             } else if (c instanceof JsonValue.JsonNumber n) {
-                settledCostUsd = n.decimalString();
+                settledCostUsd =
+                        new BigDecimal(n.decimalString()).stripTrailingZeros().toPlainString();
             }
         }
         String providerReceipt = val.getString("id").filter(s -> !s.isEmpty()).orElse(null);
@@ -728,6 +739,44 @@ public final class OpenAiChatProvider implements LlmProvider {
                 isOpenRouter ? parseOpenRouterRoute(obj) : null);
     }
 
+    /**
+     * Classifies a top-level {@code error} object sent in place of a completion: a mid-stream
+     * error chunk, or a unary {@code 2xx} body (OpenRouter sends one when the upstream provider
+     * fails after the headers went out). Both forms of one failure get one kind (spec §7, Chat
+     * Completions).
+     */
+    private static LlmProviderError classifyErrorObject(
+            JsonValue.JsonObject err, byte[] rawBytes, String requestedModel, boolean isOpenRouter) {
+        String type = err.getString("type").orElse("");
+        String codeStr = err.getString("code").orElse("");
+        Optional<Long> codeNum = err.getLong("code");
+        if (isOpenRouter && codeNum.isPresent()) {
+            Optional<LlmProviderError> orErr =
+                    classifyOpenRouterError(codeNum.get().intValue(), rawBytes);
+            if (orErr.isPresent()) {
+                return orErr.get();
+            }
+        }
+        int status = codeNum.map(Long::intValue).orElse(0);
+        if (status == 429
+                || "rate_limit_error".equals(type)
+                || "rate_limit_exceeded".equals(codeStr)) {
+            return new LlmProviderError.RateLimited(null);
+        }
+        AdapterSupport.OpenAiErrorParse parsedErr =
+                AdapterSupport.parseOpenAiError(
+                        status == 0 ? 400 : status, rawBytes, requestedModel);
+        if (parsedErr.classified() != null) {
+            return parsedErr.classified();
+        }
+        if ((status >= 500 && status <= 599) || "server_error".equals(type)) {
+            int s = (status >= 500 && status <= 599) ? status : 500;
+            return new LlmProviderError.Transient(s, s + ": " + parsedErr.fallbackMessage());
+        }
+        int s = (status >= 400 && status <= 499) ? status : 400;
+        return new LlmProviderError.Status(s, parsedErr.fallbackMessage());
+    }
+
     private static final class ChatStreamTranslator {
         private final boolean isOpenRouter;
         private final String requestedModel;
@@ -781,7 +830,12 @@ public final class OpenAiChatProvider implements LlmProvider {
 
             Optional<JsonValue.JsonObject> midErr = val.getObject("error");
             if (midErr.isPresent()) {
-                throw classifyMidStreamError(midErr.get(), data).toException();
+                throw classifyErrorObject(
+                                midErr.get(),
+                                data.getBytes(StandardCharsets.UTF_8),
+                                requestedModel,
+                                isOpenRouter)
+                        .toException();
             }
 
             val.getString("model")
@@ -882,38 +936,6 @@ public final class OpenAiChatProvider implements LlmProvider {
             }
 
             return chunks;
-        }
-
-        private LlmProviderError classifyMidStreamError(JsonValue.JsonObject err, String rawData) {
-            byte[] rawBytes = rawData.getBytes(StandardCharsets.UTF_8);
-            String type = err.getString("type").orElse("");
-            String codeStr = err.getString("code").orElse("");
-            Optional<Long> codeNum = err.getLong("code");
-            if (isOpenRouter && codeNum.isPresent()) {
-                Optional<LlmProviderError> orErr =
-                        classifyOpenRouterError(codeNum.get().intValue(), rawBytes);
-                if (orErr.isPresent()) {
-                    return orErr.get();
-                }
-            }
-            int status = codeNum.map(Long::intValue).orElse(0);
-            if (status == 429
-                    || "rate_limit_error".equals(type)
-                    || "rate_limit_exceeded".equals(codeStr)) {
-                return new LlmProviderError.RateLimited(null);
-            }
-            AdapterSupport.OpenAiErrorParse parsedErr =
-                    AdapterSupport.parseOpenAiError(
-                            status == 0 ? 400 : status, rawBytes, requestedModel);
-            if (parsedErr.classified() != null) {
-                return parsedErr.classified();
-            }
-            if ((status >= 500 && status <= 599) || "server_error".equals(type)) {
-                int s = (status >= 500 && status <= 599) ? status : 500;
-                return new LlmProviderError.Transient(s, s + ": " + parsedErr.fallbackMessage());
-            }
-            int s = (status >= 400 && status <= 499) ? status : 400;
-            return new LlmProviderError.Status(s, parsedErr.fallbackMessage());
         }
     }
 }

@@ -376,6 +376,11 @@ func (p *OpenAIChatProvider) Dispatch(ctx context.Context, req LlmRequest) (*Llm
 	if err != nil {
 		return nil, NewParseError(fmt.Sprintf("invalid Chat Completions JSON: %v", err))
 	}
+	// A 2xx body can carry a top-level error instead of a completion (OpenRouter sends one when the upstream
+	// provider fails after the headers went out); it is classified like the same error in a stream chunk.
+	if errObj, ok := jsonMap(val, "error"); ok {
+		return nil, classifyChatStreamError(val, errObj, req.Model, p.dialect == chatDialectOpenRouter)
+	}
 	return parseChatBody(val, req.Model, p.dialect == chatDialectOpenRouter)
 }
 
@@ -691,7 +696,7 @@ func parseChatUsage(usageVal map[string]any) TokenUsage {
 	}
 }
 
-func parseOpenRouterRoute(val map[string]any) *UpstreamRoute {
+func parseOpenRouterRoute(val map[string]any) (*UpstreamRoute, error) {
 	var settledCost *string
 	if usage, ok := jsonMap(val, "usage"); ok {
 		if cost, exists := usage["cost"]; exists && cost != nil {
@@ -702,7 +707,11 @@ func parseOpenRouterRoute(val map[string]any) *UpstreamRoute {
 					settledCost = &s
 				}
 			case json.Number:
-				s := c.String()
+				f, err := c.Float64()
+				if err != nil {
+					return nil, NewParseError("OpenRouter usage.cost is not a finite number")
+				}
+				s := strconv.FormatFloat(f, 'f', -1, 64)
 				settledCost = &s
 			case float64:
 				s := strconv.FormatFloat(c, 'f', -1, 64)
@@ -716,12 +725,12 @@ func parseOpenRouterRoute(val map[string]any) *UpstreamRoute {
 		receipt = &s
 	}
 	if settledCost == nil && receipt == nil {
-		return nil
+		return nil, nil
 	}
 	return &UpstreamRoute{
 		SettledCostUSD:  settledCost,
 		ProviderReceipt: receipt,
-	}
+	}, nil
 }
 
 func mapChatFinishReason(raw string, hasRaw bool) FinishReason {
@@ -818,7 +827,10 @@ func parseChatBody(val map[string]any, fallbackModel string, isOpenRouter bool) 
 
 	var route *UpstreamRoute
 	if isOpenRouter {
-		route = parseOpenRouterRoute(val)
+		var err error
+		if route, err = parseOpenRouterRoute(val); err != nil {
+			return nil, err
+		}
 	}
 
 	return &LlmResponse{
@@ -908,7 +920,11 @@ func (t *chatStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) 
 		chunks = append(chunks, ModelIDChunk{Model: m})
 	}
 	if t.isOpenRouter {
-		if route := parseOpenRouterRoute(val); route != nil {
+		route, err := parseOpenRouterRoute(val)
+		if err != nil {
+			return nil, err
+		}
+		if route != nil {
 			chunks = append(chunks, UpstreamRouteChunk{Route: *route})
 		}
 	}

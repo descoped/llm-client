@@ -307,6 +307,14 @@ impl LlmProvider for OpenAiChatProvider {
 
         let val: Value = serde_json::from_slice(&raw_body)
             .map_err(|e| LlmProviderError::parse(format!("invalid Chat Completions JSON: {e}")))?;
+        if val.get("error").is_some_and(Value::is_object) {
+            return Err(classify_chat_error_body(
+                &val,
+                &raw_body,
+                &request.model,
+                self.dialect == ChatDialect::OpenRouter,
+            ));
+        }
         parse_chat_body(
             &val,
             &request.model,
@@ -773,6 +781,70 @@ fn parse_chat_body(
     })
 }
 
+/// Classifies a body that carries a top-level `error` instead of a completion: a mid-stream error chunk, or a
+/// unary `2xx` body (OpenRouter sends one when the upstream provider fails after the headers went out). Both forms
+/// of one failure get one kind (spec §7, Chat Completions).
+fn classify_chat_error_body(
+    val: &Value,
+    raw: &[u8],
+    model: &str,
+    is_openrouter: bool,
+) -> LlmProviderError {
+    if is_openrouter {
+        let status = val
+            .get("error")
+            .and_then(|e| e.get("code"))
+            .and_then(Value::as_u64)
+            .and_then(|c| u16::try_from(c).ok())
+            .unwrap_or(500);
+        if let Some(err) = classify_openrouter_error(status, raw) {
+            return err;
+        }
+    }
+    match parse_openai_error(400, raw, model) {
+        Ok(err) => err,
+        Err(msg) => {
+            let err_obj = val.get("error").and_then(Value::as_object);
+            let code_u16 = err_obj
+                .and_then(|o| o.get("code"))
+                .and_then(Value::as_u64)
+                .and_then(|c| u16::try_from(c).ok());
+            let code_str = err_obj.and_then(|o| o.get("code")).and_then(Value::as_str);
+            let ty = err_obj.and_then(|o| o.get("type")).and_then(Value::as_str);
+            if code_u16 == Some(429)
+                || code_str == Some("rate_limit_exceeded")
+                || ty == Some("rate_limit_error")
+            {
+                LlmProviderError::RateLimited {
+                    retry_after_seconds: None,
+                }
+            } else if let Some(s) = code_u16
+                && (500..=599).contains(&s)
+            {
+                LlmProviderError::Transient {
+                    status: s,
+                    detail: format!("{s}: {msg}"),
+                }
+            } else if matches!(ty, Some("server_error" | "api_error" | "overloaded_error")) {
+                let s = if ty == Some("overloaded_error") {
+                    529
+                } else {
+                    500
+                };
+                LlmProviderError::Transient {
+                    status: s,
+                    detail: format!("{s}: {msg}"),
+                }
+            } else {
+                LlmProviderError::Status {
+                    status: code_u16.unwrap_or(400),
+                    message: msg,
+                }
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 struct ChatStreamTranslator {
     is_openrouter: bool,
@@ -813,61 +885,13 @@ impl ChatStreamTranslator {
         let val: Value = serde_json::from_str(data)
             .map_err(|e| LlmProviderError::parse(format!("invalid Chat SSE JSON: {e}")))?;
 
-        if val.get("error").is_some() {
-            if self.is_openrouter {
-                let status = val
-                    .get("error")
-                    .and_then(|e| e.get("code"))
-                    .and_then(Value::as_u64)
-                    .and_then(|c| u16::try_from(c).ok())
-                    .unwrap_or(500);
-                if let Some(err) = classify_openrouter_error(status, data.as_bytes()) {
-                    return Err(err);
-                }
-            }
-            return match parse_openai_error(400, data.as_bytes(), &self.model) {
-                Ok(err) => Err(err),
-                Err(msg) => {
-                    let err_obj = val.get("error").and_then(Value::as_object);
-                    let code_u16 = err_obj
-                        .and_then(|o| o.get("code"))
-                        .and_then(Value::as_u64)
-                        .and_then(|c| u16::try_from(c).ok());
-                    let code_str = err_obj.and_then(|o| o.get("code")).and_then(Value::as_str);
-                    let ty = err_obj.and_then(|o| o.get("type")).and_then(Value::as_str);
-                    if code_u16 == Some(429)
-                        || code_str == Some("rate_limit_exceeded")
-                        || ty == Some("rate_limit_error")
-                    {
-                        Err(LlmProviderError::RateLimited {
-                            retry_after_seconds: None,
-                        })
-                    } else if let Some(s) = code_u16
-                        && (500..=599).contains(&s)
-                    {
-                        Err(LlmProviderError::Transient {
-                            status: s,
-                            detail: format!("{s}: {msg}"),
-                        })
-                    } else if matches!(ty, Some("server_error" | "api_error" | "overloaded_error"))
-                    {
-                        let s = if ty == Some("overloaded_error") {
-                            529
-                        } else {
-                            500
-                        };
-                        Err(LlmProviderError::Transient {
-                            status: s,
-                            detail: format!("{s}: {msg}"),
-                        })
-                    } else {
-                        Err(LlmProviderError::Status {
-                            status: code_u16.unwrap_or(400),
-                            message: msg,
-                        })
-                    }
-                }
-            };
+        if val.get("error").is_some_and(Value::is_object) {
+            return Err(classify_chat_error_body(
+                &val,
+                data.as_bytes(),
+                &self.model,
+                self.is_openrouter,
+            ));
         }
 
         if let Some(m) = val.get("model").and_then(Value::as_str)

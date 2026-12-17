@@ -466,11 +466,15 @@ fn verify_request_against_expectation(
 }
 
 /// True when `path` names a key present in `body`: a top-level key (`tools`) or a dotted path through nested
-/// objects (`thinking.budget_tokens`).
+/// objects (`thinking.budget_tokens`), where a numeric segment indexes an array (`contents.1.parts.0.functionCall.id`).
 fn body_has_path(body: &JsonValue, path: &str) -> bool {
     let mut current = body;
     for key in path.split('.') {
-        match current.get(key) {
+        let next = match current {
+            JsonValue::Array(items) => key.parse::<usize>().ok().and_then(|i| items.get(i)),
+            _ => current.get(key),
+        };
+        match next {
             Some(next) => current = next,
             None => return false,
         }
@@ -925,6 +929,20 @@ mod tests {
         assert!(!body_has_path(&body, "thinking.budget_tokens"));
         assert!(!body_has_path(&body, "stream"));
         assert!(!body_has_path(&body, "tools.length"));
+    }
+
+    #[test]
+    fn absent_keys_index_arrays_with_numeric_segments() {
+        let body =
+            json::parse(r#"{"contents":[{"parts":[{"functionCall":{"id":"x","name":"f"}}]}]}"#)
+                .expect("parse");
+        assert!(body_has_path(&body, "contents.0.parts.0.functionCall.id"));
+        assert!(!body_has_path(&body, "contents.1.parts.0.functionCall.id"));
+        assert!(!body_has_path(
+            &body,
+            "contents.0.parts.0.functionResponse.id"
+        ));
+        assert!(!body_has_path(&body, "contents.x.parts"));
     }
 
     #[test]

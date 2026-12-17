@@ -32,6 +32,11 @@ All six languages expose the same twelve `LlmProviderError` kinds and fields. `u
 | `http` | `detail` | Network transport | Caller decides | Transport failure such as DNS failure, TLS error, or connection reset |
 | `internal` | `detail` | Caller/invariant | No | Invariant violation such as unknown `tool_use_id`, multiple `system` messages, or cassette miss |
 
+A `2xx` Chat Completions body (`openai_compatible`, `openrouter`) that holds an `error` object instead of a
+completion is never returned as a response: it gets the kind the same error would get in a stream chunk. OpenRouter
+sends such a body when the upstream provider fails after the headers went out; its `error.code` goes through
+OpenRouter's mapping, so `502` with a `provider_name` is `transient` and `402` is `configuration`.
+
 In-call egress retries only HTTP `429` responses. `transient`, `upstream_timeout`, and `http` return immediately so
 callers apply their own retry policy; see [Retries and timeouts](retries-and-timeouts.md).
 

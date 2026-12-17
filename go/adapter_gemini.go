@@ -411,9 +411,15 @@ func (p *GeminiProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 	return nil, NewParseError(fmt.Sprintf("Gemini models list exceeded maximum of %d pages", MaxModelListPages))
 }
 
+// isMintedGeminiID reports whether id has the minted shape gemini:<name>:<uuid>. The name may itself contain colons
+// and a UUID never does, so the UUID is the text after the last colon.
 func isMintedGeminiID(id string) bool {
-	parts := strings.SplitN(id, ":", 3)
-	return len(parts) == 3 && parts[0] == "gemini" && parts[1] != "" && isValidUUID(parts[2])
+	rest, ok := strings.CutPrefix(id, "gemini:")
+	if !ok {
+		return false
+	}
+	last := strings.LastIndex(rest, ":")
+	return last > 0 && isValidUUID(rest[last+1:])
 }
 
 func outboundCallID(id string) (string, bool) {

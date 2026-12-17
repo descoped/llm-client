@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import uuid
 from collections.abc import Mapping
 from decimal import Decimal
@@ -311,6 +312,14 @@ class OpenAiChatProvider(LlmProvider):
             raise LlmProviderError.parse(f"invalid Chat Completions JSON: {exc}") from exc
         if not isinstance(val, dict):
             raise LlmProviderError.parse("invalid Chat Completions JSON: root must be object")
+        err_obj = val.get("error")
+        if isinstance(err_obj, dict):
+            raise _classify_chat_error_object(
+                err_obj,
+                raw_body.decode("utf-8", errors="replace"),
+                model=req.model,
+                is_openrouter=self._dialect is _ChatDialect.OPENROUTER,
+            )
         return _parse_chat_body(
             val, req.model, is_openrouter=self._dialect is _ChatDialect.OPENROUTER
         )
@@ -590,6 +599,8 @@ def _format_decimal_cost(cost: Any) -> str | None:
     if isinstance(cost, str):
         return cost
     if isinstance(cost, (int, float)) and not isinstance(cost, bool):
+        if isinstance(cost, float) and not math.isfinite(cost):
+            raise LlmProviderError.parse("OpenRouter usage.cost is not a finite number")
         return format(Decimal(str(cost)).normalize(), "f")
     return None
 
@@ -709,6 +720,45 @@ def _parse_chat_body(
     )
 
 
+def _classify_chat_error_object(
+    err_obj: dict[str, Any], raw: str, *, model: str, is_openrouter: bool
+) -> LlmProviderError:
+    """Classify a top-level ``error`` object sent in place of a completion.
+
+    It arrives as a mid-stream error chunk or as a unary ``2xx`` body (OpenRouter sends one
+    when the upstream provider fails after the headers went out). Both forms of one failure
+    get one kind (spec §7, Chat Completions).
+    """
+    raw_code = err_obj.get("code")
+    code = raw_code if isinstance(raw_code, str) else None
+    status = raw_code if isinstance(raw_code, int) and not isinstance(raw_code, bool) else None
+    raw_ty = err_obj.get("type")
+    err_ty = raw_ty if isinstance(raw_ty, str) else None
+    raw_msg = err_obj.get("message")
+    msg = raw_msg if isinstance(raw_msg, str) else raw
+    if is_openrouter and status is not None:
+        or_err = _classify_openrouter_error(status, raw.encode("utf-8"))
+        if or_err is not None:
+            return or_err
+    if code == "context_length_exceeded" or err_ty == "exceed_context_size_error":
+        return LlmProviderError.context_exceeded(model=model)
+    if status == 429 or err_ty == "rate_limit_error" or code == "rate_limit_exceeded":
+        return LlmProviderError.rate_limited()
+    if (status is not None and 500 <= status <= 599) or err_ty in (
+        "server_error",
+        "overloaded_error",
+    ):
+        return LlmProviderError.transient(
+            status=status if status is not None else 500,
+            detail=msg,
+        )
+    formatted = f"{code}: {msg}" if code else msg
+    return LlmProviderError.status_error(
+        status=status if status is not None else 400,
+        message=formatted,
+    )
+
+
 class _ChatStreamTranslator:
     def __init__(self, *, is_openrouter: bool, model: str) -> None:
         self._is_openrouter = is_openrouter
@@ -745,35 +795,8 @@ class _ChatStreamTranslator:
 
         err_obj = val.get("error")
         if isinstance(err_obj, dict):
-            raw_code = err_obj.get("code")
-            code = raw_code if isinstance(raw_code, str) else None
-            status = (
-                raw_code if isinstance(raw_code, int) and not isinstance(raw_code, bool) else None
-            )
-            raw_ty = err_obj.get("type")
-            err_ty = raw_ty if isinstance(raw_ty, str) else None
-            raw_msg = err_obj.get("message")
-            msg = raw_msg if isinstance(raw_msg, str) else data
-            if self._is_openrouter and status is not None:
-                or_err = _classify_openrouter_error(status, data.encode("utf-8"))
-                if or_err is not None:
-                    raise or_err
-            if code == "context_length_exceeded" or err_ty == "exceed_context_size_error":
-                raise LlmProviderError.context_exceeded(model=self._model)
-            if status == 429 or err_ty == "rate_limit_error" or code == "rate_limit_exceeded":
-                raise LlmProviderError.rate_limited()
-            if (status is not None and 500 <= status <= 599) or err_ty in (
-                "server_error",
-                "overloaded_error",
-            ):
-                raise LlmProviderError.transient(
-                    status=status if status is not None else 500,
-                    detail=msg,
-                )
-            formatted = f"{code}: {msg}" if code else msg
-            raise LlmProviderError.status_error(
-                status=status if status is not None else 400,
-                message=formatted,
+            raise _classify_chat_error_object(
+                err_obj, data, model=self._model, is_openrouter=self._is_openrouter
             )
 
         m = val.get("model")
