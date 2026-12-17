@@ -132,7 +132,9 @@ from descoped_llm_client.schema import (
     validate_dialect,
 )
 from descoped_llm_client.sse import (
+    MAX_SSE_EVENT_BYTES,
     MAX_SSE_LINE_BYTES,
+    EventTooLargeDetail,
     LineTooLongDetail,
     SseEvent,
     SseParseError,
@@ -227,6 +229,7 @@ __all__ = [
     "MAX_ERROR_BODY_BYTES",
     "MAX_MODEL_LIST_PAGES",
     "MAX_RATE_LIMIT_RETRIES",
+    "MAX_SSE_EVENT_BYTES",
     "MAX_SSE_LINE_BYTES",
     "OPENAI_DEFAULT_BASE_URL",
     "OPENROUTER_DEFAULT_BASE_URL",
@@ -252,6 +255,7 @@ __all__ = [
     "ContextExceededErrorDetail",
     "DialectViolation",
     "DialectViolationError",
+    "EventTooLargeDetail",
     "FieldNotHonouredErrorDetail",
     "FilteredErrorDetail",
     "FinishReason",

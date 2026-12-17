@@ -413,6 +413,32 @@ final class TckConformanceTest {
         }
     }
 
+    /** Push size for a generated SSE case (spec §8.1). */
+    private static final int SSE_GENERATED_PUSH_BYTES = 65_536;
+
+    /**
+     * Builds a generated SSE case: {@code lines} lines of {@code data: } padded with {@code a} to
+     * {@code line_bytes} bytes, each followed by {@code \n} except the last when {@code
+     * terminated} is false.
+     */
+    private static byte[] generatedSseInput(JsonValue.JsonObject generated) {
+        int lineBytes = generated.getLong("line_bytes").orElseThrow().intValue();
+        int lines = generated.getLong("lines").orElseThrow().intValue();
+        boolean terminated = generated.getBoolean("terminated").orElseThrow();
+        byte[] prefix = "data: ".getBytes(StandardCharsets.UTF_8);
+        byte[] input = new byte[(lineBytes + 1) * lines - (terminated ? 0 : 1)];
+        int offset = 0;
+        for (int i = 0; i < lines; i++) {
+            System.arraycopy(prefix, 0, input, offset, prefix.length);
+            Arrays.fill(input, offset + prefix.length, offset + lineBytes, (byte) 'a');
+            offset += lineBytes;
+            if (terminated || i + 1 < lines) {
+                input[offset++] = '\n';
+            }
+        }
+        return input;
+    }
+
     private static void runSseVectors(Path root, List<String> passed, List<String> failed)
             throws IOException {
         JsonValue.JsonObject doc = loadJsonObject(root.resolve("tck/vectors/sse-parser.json"));
@@ -425,15 +451,18 @@ final class TckConformanceTest {
             boolean ok;
             try {
                 List<SseEvent> events = new ArrayList<>();
-                Optional<Long> oversized = c.getLong("oversized_line_bytes");
-                if (oversized.isPresent()) {
-                    int n = oversized.get().intValue();
-                    byte[] buf = new byte[n + 1];
-                    byte[] prefix = "data: ".getBytes(StandardCharsets.UTF_8);
-                    System.arraycopy(prefix, 0, buf, 0, prefix.length);
-                    Arrays.fill(buf, prefix.length, n, (byte) 'a');
-                    buf[n] = '\n';
-                    events.addAll(parser.pushBytes(buf));
+                Optional<JsonValue.JsonObject> generated = c.getObject("generated");
+                if (generated.isPresent()) {
+                    byte[] input = generatedSseInput(generated.get());
+                    for (int start = 0; start < input.length; start += SSE_GENERATED_PUSH_BYTES) {
+                        int length = Math.min(SSE_GENERATED_PUSH_BYTES, input.length - start);
+                        events.addAll(parser.pushBytes(input, start, length));
+                    }
+                    // A generated case that expects an error must fail in a push, so finish is
+                    // not called.
+                    if (expectOk) {
+                        events.addAll(parser.finish());
+                    }
                 } else {
                     for (JsonValue ch : c.getArray("chunks").orElseThrow().elements()) {
                         events.addAll(
@@ -442,7 +471,18 @@ final class TckConformanceTest {
                     }
                     events.addAll(parser.finish());
                 }
-                if (expectOk) {
+                Optional<JsonValue.JsonArray> eventDataBytes = exp.getArray("event_data_bytes");
+                if (expectOk && eventDataBytes.isPresent()) {
+                    List<Long> want = new ArrayList<>();
+                    for (JsonValue n : eventDataBytes.get().elements()) {
+                        want.add(n.asNumber().orElseThrow().exactLong().orElseThrow());
+                    }
+                    List<Long> got = new ArrayList<>();
+                    for (SseEvent ev : events) {
+                        got.add((long) ev.data().getBytes(StandardCharsets.UTF_8).length);
+                    }
+                    ok = got.equals(want);
+                } else if (expectOk) {
                     List<SseEvent> expectedEvents = new ArrayList<>();
                     for (JsonValue evVal : exp.getArray("events").orElseThrow().elements()) {
                         JsonValue.JsonObject e = evVal.asObject().orElseThrow();
@@ -1120,6 +1160,23 @@ final class TckConformanceTest {
         AtomicInteger chunkCount = new AtomicInteger(0);
         LlmResponse actualResp = null;
         LlmProviderError actualErr = null;
+        // drop_after_ms: the calling thread is interrupted, Java's native task cancellation.
+        Long dropAfterMs = sc.getLong("drop_after_ms").orElse(null);
+        Thread interrupter = null;
+        if (dropAfterMs != null) {
+            Thread caller = Thread.currentThread();
+            interrupter =
+                    Thread.ofVirtual()
+                            .start(
+                                    () -> {
+                                        try {
+                                            Thread.sleep(dropAfterMs);
+                                            caller.interrupt();
+                                        } catch (InterruptedException ignored) {
+                                            // The call ended first.
+                                        }
+                                    });
+        }
 
         try (ProviderCredential _ = credential;
                 LlmProvider provider =
@@ -1153,6 +1210,12 @@ final class TckConformanceTest {
         } finally {
             if (cancelThread != null) {
                 cancelThread.interrupt();
+            }
+            if (interrupter != null) {
+                interrupter.interrupt();
+                interrupter.join();
+                // Clear an interrupt that arrived after the call ended.
+                Thread.interrupted();
             }
         }
 

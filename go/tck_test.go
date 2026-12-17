@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -396,6 +397,26 @@ func toStringSlice(v any) []string {
 	return out
 }
 
+// sseGeneratedPushBytes is the push size for a generated SSE case (spec §8.1).
+const sseGeneratedPushBytes = 65_536
+
+// generatedSSEInput builds a generated SSE case: `lines` lines of `data: ` padded with `a` to
+// `line_bytes` bytes, each followed by \n except the last when `terminated` is false.
+func generatedSSEInput(generated map[string]any) []byte {
+	lineBytes, _ := jsonUint64(generated, "line_bytes")
+	lines, _ := jsonUint64(generated, "lines")
+	terminated, _ := jsonBool(generated, "terminated")
+	line := append([]byte("data: "), bytes.Repeat([]byte{'a'}, int(lineBytes)-6)...)
+	var input []byte
+	for i := range int(lines) {
+		input = append(input, line...)
+		if terminated || i+1 < int(lines) {
+			input = append(input, '\n')
+		}
+	}
+	return input
+}
+
 func runSSEVectors(t *testing.T, root string, passed, failed *[]string) {
 	doc := loadJSONFile(t, filepath.Join(root, "tck", "vectors", "sse-parser.json"))
 	cases, _ := jsonSlice(doc, "cases")
@@ -405,38 +426,54 @@ func runSSEVectors(t *testing.T, root string, passed, failed *[]string) {
 		exp, _ := jsonMap(c, "expected")
 		parser := NewSSEParser()
 
-		var gotEvents []SSEEvent
-		var parseErr error
-		if n, hasOversized := jsonUint64(c, "oversized_line_bytes"); hasOversized {
-			buf := make([]byte, int(n)+1)
-			copy(buf, "data: ")
-			for i := 6; i < int(n); i++ {
-				buf[i] = 'a'
+		wantOK, _ := jsonBool(exp, "ok")
+		generated, isGenerated := jsonMap(c, "generated")
+		var pushes [][]byte
+		if isGenerated {
+			input := generatedSSEInput(generated)
+			for start := 0; start < len(input); start += sseGeneratedPushBytes {
+				pushes = append(pushes, input[start:min(start+sseGeneratedPushBytes, len(input))])
 			}
-			buf[int(n)] = '\n'
-			gotEvents, parseErr = parser.PushBytes(buf)
 		} else {
 			chunks, _ := jsonSlice(c, "chunks")
 			for _, ch := range chunks {
-				evs, err := parser.PushBytes([]byte(ch.(string)))
-				if err != nil {
-					parseErr = err
-					break
-				}
-				gotEvents = append(gotEvents, evs...)
+				pushes = append(pushes, []byte(ch.(string)))
 			}
-			if parseErr == nil {
-				rem, err := parser.Finish()
-				if err != nil {
-					parseErr = err
-				} else {
-					gotEvents = append(gotEvents, rem...)
-				}
+		}
+		var gotEvents []SSEEvent
+		var parseErr error
+		for _, push := range pushes {
+			evs, err := parser.PushBytes(push)
+			if err != nil {
+				parseErr = err
+				break
+			}
+			gotEvents = append(gotEvents, evs...)
+		}
+		// A generated case that expects an error must fail in a push, so Finish is not called.
+		if parseErr == nil && (wantOK || !isGenerated) {
+			rem, err := parser.Finish()
+			if err != nil {
+				parseErr = err
+			} else {
+				gotEvents = append(gotEvents, rem...)
 			}
 		}
 
 		ok := false
-		if wantOK, _ := jsonBool(exp, "ok"); wantOK {
+		if wantLengths, hasLengths := jsonSlice(exp, "event_data_bytes"); wantOK && hasLengths {
+			if parseErr == nil {
+				got := make([]string, 0, len(gotEvents))
+				for _, ev := range gotEvents {
+					got = append(got, strconv.Itoa(len(ev.Data)))
+				}
+				want := make([]string, 0, len(wantLengths))
+				for _, n := range wantLengths {
+					want = append(want, n.(json.Number).String())
+				}
+				ok = reflect.DeepEqual(got, want)
+			}
+		} else if wantOK {
 			if parseErr == nil {
 				expRaw, _ := jsonSlice(exp, "events")
 				expEvs := make([]SSEEvent, 0, len(expRaw))
@@ -1024,6 +1061,10 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 			delay := time.Duration(*cancelAfterMs) * time.Millisecond
 			time.AfterFunc(delay, cancel)
 		}
+	}
+	// drop_after_ms: Go's native task cancellation is its context.
+	if dropAfterMs, ok := jsonUint64(sc, "drop_after_ms"); ok {
+		time.AfterFunc(time.Duration(dropAfterMs)*time.Millisecond, cancel)
 	}
 
 	mode, _ := jsonString(sc, "mode")

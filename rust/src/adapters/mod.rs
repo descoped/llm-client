@@ -347,12 +347,15 @@ pub(crate) fn parse_openai_error(
         return Err(raw.into_owned());
     };
     let err_obj = val.get("error").and_then(serde_json::Value::as_object);
+    // An empty code or type counts as absent (spec §7).
     let code = err_obj
         .and_then(|o| o.get("code"))
-        .and_then(serde_json::Value::as_str);
+        .and_then(serde_json::Value::as_str)
+        .filter(|c| !c.is_empty());
     let ty = err_obj
         .and_then(|o| o.get("type"))
-        .and_then(serde_json::Value::as_str);
+        .and_then(serde_json::Value::as_str)
+        .filter(|t| !t.is_empty());
     let message = err_obj
         .and_then(|o| o.get("message"))
         .and_then(serde_json::Value::as_str)

@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -264,8 +266,9 @@ func (p *OpenAIResponsesProvider) DispatchStream(ctx context.Context, req LlmReq
 
 	initial := []StreamingChunk{ModelIDChunk{Model: req.Model}}
 	translator := &responsesStreamTranslator{
-		model:     req.Model,
-		openItems: make(map[uint64]string),
+		model:        req.Model,
+		openItems:    make(map[uint64]string),
+		pendingCalls: make(map[uint64]*pendingCall),
 	}
 	return p.egress.spawnSSEStream(ctx, resp, cancelReq, initial, translator.translate), nil
 }
@@ -613,18 +616,15 @@ func classifyResponsesStreamError(val map[string]any, model string) *LlmProvider
 	}
 	code, _ := jsonString(errObj, "code")
 	ty, _ := jsonString(errObj, "type")
+	if ty == "error" {
+		// The event's own type, not an error type.
+		ty = ""
+	}
 	msg, _ := jsonString(errObj, "message")
 	if msg == "" {
-		msg = "upstream Responses stream error"
+		msg = "upstream stream error"
 	}
-	lower := strings.ToLower(msg)
-	if code == "context_length_exceeded" ||
-		ty == "exceed_context_size_error" ||
-		(code == "" && ty == "" &&
-			(strings.Contains(lower, "exceeds the available context size") ||
-				strings.Contains(lower, "maximum context length") ||
-				strings.Contains(lower, "context window") ||
-				strings.Contains(lower, "n_ctx"))) {
+	if isOpenAIContextOverflow(code, ty, msg) {
 		return NewContextExceededError(model, nil, nil)
 	}
 	if code == "rate_limit_exceeded" || ty == "rate_limit_error" {
@@ -640,10 +640,42 @@ func classifyResponsesStreamError(val map[string]any, model string) *LlmProvider
 }
 
 type responsesStreamTranslator struct {
-	model       string
-	openItems   map[uint64]string
-	sawRefusal  bool
-	sawToolCall bool
+	model     string
+	openItems map[uint64]string
+	// pendingCalls holds function_call items until response.output_item.done, so an incomplete
+	// call is dropped as unary drops it (spec §7).
+	pendingCalls map[uint64]*pendingCall
+	sawRefusal   bool
+	sawToolCall  bool
+}
+
+type pendingCall struct {
+	id     string
+	name   string
+	deltas []string
+}
+
+// argsComplete reports whether the arguments are empty or a whole JSON object, as the aggregator
+// requires at tool_use_stop.
+func (c *pendingCall) argsComplete() bool {
+	args := strings.Join(c.deltas, "")
+	if args == "" {
+		return true
+	}
+	_, err := decodeJSONMap([]byte(args))
+	return err == nil
+}
+
+// chunks returns the call's tool_use_start and argument deltas, then tool_use_stop when stop.
+func (c *pendingCall) chunks(stop bool) []StreamingChunk {
+	out := []StreamingChunk{ToolUseStartChunk{ID: c.id, Name: c.name}}
+	for _, d := range c.deltas {
+		out = append(out, ToolUseDeltaChunk{PartialArgs: d})
+	}
+	if stop {
+		out = append(out, ToolUseStopChunk{})
+	}
+	return out
 }
 
 func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) {
@@ -688,7 +720,7 @@ func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 					id = "openai-call:" + mintUUIDv7()
 				}
 				name, _ := jsonString(item, "name")
-				chunks = append(chunks, ToolUseStartChunk{ID: id, Name: name})
+				t.pendingCalls[idx] = &pendingCall{id: id, name: name}
 			}
 		}
 	case "response.output_item.done":
@@ -700,9 +732,17 @@ func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 				if item, ok := jsonMap(val, "item"); ok {
 					itemStatus, _ = jsonString(item, "status")
 				}
-				if itemStatus != "incomplete" {
-					t.sawToolCall = true
-					chunks = append(chunks, ToolUseStopChunk{})
+				call, pending := t.pendingCalls[idx]
+				delete(t.pendingCalls, idx)
+				if pending && itemStatus != "incomplete" {
+					if call.argsComplete() {
+						t.sawToolCall = true
+						chunks = append(chunks, call.chunks(true)...)
+					} else {
+						// Truncated arguments: held to the terminal event, which drops the call
+						// on an incomplete response.
+						t.pendingCalls[idx] = call
+					}
 				}
 			} else if ty == "reasoning" {
 				if item, ok := jsonMap(val, "item"); ok {
@@ -723,7 +763,13 @@ func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 		}
 	case "response.function_call_arguments.delta":
 		if delta, ok := jsonString(val, "delta"); ok && delta != "" {
-			chunks = append(chunks, ToolUseDeltaChunk{PartialArgs: delta})
+			idx, _ := jsonUint64(val, "output_index")
+			if call, pending := t.pendingCalls[idx]; pending {
+				call.deltas = append(call.deltas, delta)
+			} else {
+				// No open call: the aggregator refuses the stray delta.
+				chunks = append(chunks, ToolUseDeltaChunk{PartialArgs: delta})
+			}
 		}
 	case "response.reasoning_summary_text.delta":
 		if delta, ok := jsonString(val, "delta"); ok && delta != "" {
@@ -738,13 +784,20 @@ func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 			chunks = append(chunks, ModelIDChunk{Model: m})
 		}
 		status, _ := jsonString(resp, "status")
+		incomplete := status == "incomplete" || eventName == "response.incomplete"
+		// A call never finished is dropped on an incomplete response, as unary drops it;
+		// otherwise it stays open so the aggregator fails closed.
+		for _, idx := range slices.Sorted(maps.Keys(t.pendingCalls)) {
+			if !incomplete {
+				chunks = append(chunks, t.pendingCalls[idx].chunks(false)...)
+			}
+		}
+		clear(t.pendingCalls)
 		var finishReason FinishReason
 		switch {
 		case t.sawRefusal:
 			finishReason = FinishReasonFiltered{Reason: SafetyCategorySafety{}}
-		case t.sawToolCall && status == "completed":
-			finishReason = FinishReasonToolUse{}
-		case status == "incomplete" || eventName == "response.incomplete":
+		case incomplete:
 			var reason string
 			if details, ok := jsonMap(resp, "incomplete_details"); ok {
 				reason, _ = jsonString(details, "reason")
@@ -752,6 +805,8 @@ func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 			finishReason = mapIncompleteReason(reason)
 		case eventName == "response.failed":
 			finishReason = FinishReasonFiltered{Reason: SafetyCategoryOther{Reason: "response.failed"}}
+		case t.sawToolCall && status == "completed":
+			finishReason = FinishReasonToolUse{}
 		default:
 			finishReason = FinishReasonEndTurn{}
 		}

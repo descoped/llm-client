@@ -808,15 +808,14 @@ func parseChatBody(val map[string]any, fallbackModel string, isOpenRouter bool) 
 	}
 
 	var finishReason FinishReason
-	switch {
-	case sawRefusal:
+	if sawRefusal {
 		finishReason = FinishReasonFiltered{Reason: SafetyCategorySafety{}}
-	case frRaw == "length":
-		finishReason = FinishReasonMaxTokens{}
-	case sawToolCall:
-		finishReason = FinishReasonToolUse{}
-	default:
+	} else {
 		finishReason = mapChatFinishReason(frRaw, hasFR)
+	}
+	// As the stream aggregator does (spec §4.2): only end_turn becomes tool_use.
+	if _, endTurn := finishReason.(FinishReasonEndTurn); endTurn && sawToolCall {
+		finishReason = FinishReasonToolUse{}
 	}
 
 	modelID, ok := jsonString(val, "model")

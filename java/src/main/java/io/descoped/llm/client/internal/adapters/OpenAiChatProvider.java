@@ -719,15 +719,13 @@ public final class OpenAiChatProvider implements LlmProvider {
             }
         }
 
-        FinishReason finishReason;
-        if (sawRefusal) {
-            finishReason = FinishReason.filtered(SafetyCategory.SAFETY);
-        } else if (isLength) {
-            finishReason = FinishReason.MAX_TOKENS;
-        } else if (sawToolCall) {
+        FinishReason finishReason =
+                sawRefusal
+                        ? FinishReason.filtered(SafetyCategory.SAFETY)
+                        : mapFinishReason(rawFinish);
+        // As the stream aggregator does (spec §4.2): only end_turn becomes tool_use.
+        if (sawToolCall && finishReason instanceof FinishReason.EndTurn) {
             finishReason = FinishReason.TOOL_USE;
-        } else {
-            finishReason = mapFinishReason(rawFinish);
         }
 
         String modelId = obj.getString("model").filter(s -> !s.isEmpty()).orElse(fallbackModel);

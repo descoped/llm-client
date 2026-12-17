@@ -356,48 +356,71 @@ fn run_sse_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<Strin
     for case in doc["cases"].as_array().unwrap() {
         let id = case["id"].as_str().unwrap().to_string();
         let exp = &case["expected"];
+        let expect_ok = exp["ok"].as_bool().unwrap();
         let mut parser = SseParser::new();
-        let outcome: Result<Vec<SseEvent>, SseParseError> =
-            if let Some(n) = case.get("oversized_line_bytes").and_then(Value::as_u64) {
-                let mut buf = b"data: ".to_vec();
-                buf.resize(n as usize, b'a');
-                buf.push(b'\n');
-                parser.push_bytes(&buf)
-            } else {
-                let mut all = Vec::new();
-                let mut err = None;
-                for ch in case["chunks"].as_array().unwrap() {
-                    match parser.push_bytes(ch.as_str().unwrap().as_bytes()) {
-                        Ok(mut evs) => all.append(&mut evs),
-                        Err(e) => {
-                            err = Some(e);
-                            break;
-                        }
+        // A generated case is fed in fixed pushes; an expected error must come from a push, so
+        // `finish` runs only when the case expects success (spec §8.1).
+        let pushes: Vec<Vec<u8>> = match case.get("generated") {
+            Some(generated) => generated_sse_input(generated)
+                .chunks(SSE_GENERATED_PUSH_BYTES)
+                .map(<[u8]>::to_vec)
+                .collect(),
+            None => case["chunks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|ch| ch.as_str().unwrap().as_bytes().to_vec())
+                .collect(),
+        };
+        let mut outcome: Result<Vec<SseEvent>, SseParseError> = Ok(Vec::new());
+        for bytes in &pushes {
+            match parser.push_bytes(bytes) {
+                Ok(mut evs) => {
+                    if let Ok(all) = outcome.as_mut() {
+                        all.append(&mut evs);
                     }
                 }
-                match err {
-                    Some(e) => Err(e),
-                    None => parser.finish().map(|mut rem| {
-                        all.append(&mut rem);
-                        all
-                    }),
+                Err(e) => {
+                    outcome = Err(e);
+                    break;
                 }
-            };
+            }
+        }
+        if outcome.is_ok() && (expect_ok || case.get("generated").is_none()) {
+            outcome = parser.finish().and_then(|mut rem| {
+                outcome.map(|mut all| {
+                    all.append(&mut rem);
+                    all
+                })
+            });
+        }
 
-        let ok = if exp["ok"].as_bool().unwrap() {
+        let ok = if expect_ok {
             match outcome {
-                Ok(evs) => {
-                    let expected_evs: Vec<SseEvent> = exp["events"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .map(|e| SseEvent {
-                            event: e["event"].as_str().map(ToOwned::to_owned),
-                            data: e["data"].as_str().unwrap().to_string(),
-                        })
-                        .collect();
-                    evs == expected_evs
-                }
+                Ok(evs) => match exp.get("event_data_bytes") {
+                    Some(lengths) => {
+                        let want: Vec<u64> = lengths
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|n| n.as_u64().unwrap())
+                            .collect();
+                        let got: Vec<u64> = evs.iter().map(|ev| ev.data.len() as u64).collect();
+                        got == want
+                    }
+                    None => {
+                        let expected_evs: Vec<SseEvent> = exp["events"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|e| SseEvent {
+                                event: e["event"].as_str().map(ToOwned::to_owned),
+                                data: e["data"].as_str().unwrap().to_string(),
+                            })
+                            .collect();
+                        evs == expected_evs
+                    }
+                },
                 Err(_) => false,
             }
         } else {
@@ -416,6 +439,27 @@ fn run_sse_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<Strin
             failed.push(id);
         }
     }
+}
+
+/// Push size for a generated SSE case (spec §8.1).
+const SSE_GENERATED_PUSH_BYTES: usize = 65_536;
+
+/// Builds a generated SSE case: `lines` lines of `data: ` padded with `a` to `line_bytes` bytes,
+/// each followed by `\n` except the last when `terminated` is false.
+fn generated_sse_input(generated: &Value) -> Vec<u8> {
+    let line_bytes = generated["line_bytes"].as_u64().unwrap() as usize;
+    let lines = generated["lines"].as_u64().unwrap() as usize;
+    let terminated = generated["terminated"].as_bool().unwrap();
+    let mut line = b"data: ".to_vec();
+    line.resize(line_bytes, b'a');
+    let mut input = Vec::with_capacity((line_bytes + 1) * lines);
+    for i in 0..lines {
+        input.extend_from_slice(&line);
+        if terminated || i + 1 < lines {
+            input.push(b'\n');
+        }
+    }
+    input
 }
 
 fn run_aggregator_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<String>) {
@@ -978,9 +1022,25 @@ async fn execute_wire_scenario(
 
     let mut chunk_count = 0usize;
     let mut abandoned = false;
+    // drop_after_ms: the call's future is dropped, Rust's native task cancellation; the runner
+    // records the abandoned call as cancelled.
+    let drop_after = sc
+        .get("drop_after_ms")
+        .and_then(Value::as_u64)
+        .map(Duration::from_millis);
     let call_outcome: Result<LlmResponse, LlmProviderError> = match mode {
-        "unary" => provider.dispatch(request, &cancel).await,
-        "stream" => match provider.dispatch_stream(request, &cancel).await {
+        "unary" => match drop_after {
+            Some(after) => tokio::time::timeout(after, provider.dispatch(request, &cancel))
+                .await
+                .unwrap_or(Err(LlmProviderError::Cancelled)),
+            None => provider.dispatch(request, &cancel).await,
+        },
+        "stream" => match match drop_after {
+            Some(after) => tokio::time::timeout(after, provider.dispatch_stream(request, &cancel))
+                .await
+                .unwrap_or(Err(LlmProviderError::Cancelled)),
+            None => provider.dispatch_stream(request, &cancel).await,
+        } {
             Err(e) => Err(e),
             Ok(mut stream) => {
                 if let Some(n) = sc.get("abandon_after_chunks").and_then(Value::as_u64) {

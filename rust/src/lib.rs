@@ -42,7 +42,7 @@ pub use schema::{
     DialectViolation, coerce_via_tool_use, extract_coerced_response, is_strict_conformant,
     validate_dialect,
 };
-pub use sse::{MAX_SSE_LINE_BYTES, SseEvent, SseParseError, SseParser};
+pub use sse::{MAX_SSE_EVENT_BYTES, MAX_SSE_LINE_BYTES, SseEvent, SseParseError, SseParser};
 pub use tokio_util::sync::CancellationToken;
 pub use types::{
     ContentBlock, FinishReason, LlmRequest, LlmResponse, Message, ModelInfo, ModelSpec,

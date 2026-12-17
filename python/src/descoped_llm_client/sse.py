@@ -6,6 +6,9 @@ from typing import Literal, TypeAlias, assert_never
 from descoped_llm_client.error import LlmProviderError
 
 MAX_SSE_LINE_BYTES: int = 1_048_576
+# Caps one event's data (its `data:` values joined with `\n`) in UTF-8 bytes; equal to the unary
+# body cap so a stream accepts every response that dispatch accepts (spec §3).
+MAX_SSE_EVENT_BYTES: int = 33_554_432
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,7 +22,12 @@ class LineTooLongDetail:
     kind: Literal["line_too_long"] = "line_too_long"
 
 
-SseParseErrorDetail: TypeAlias = LineTooLongDetail
+@dataclass(frozen=True, slots=True)
+class EventTooLargeDetail:
+    kind: Literal["event_too_large"] = "event_too_large"
+
+
+SseParseErrorDetail: TypeAlias = LineTooLongDetail | EventTooLargeDetail
 
 
 class SseParseError(Exception):
@@ -30,6 +38,8 @@ class SseParseError(Exception):
         match detail:
             case LineTooLongDetail():
                 msg = "SSE line exceeded maximum length of 1,048,576 bytes"
+            case EventTooLargeDetail():
+                msg = "SSE event data exceeded maximum size of 33,554,432 bytes"
             case _:
                 assert_never(detail)
         super().__init__(msg)
@@ -46,6 +56,8 @@ class SseParser:
         self._started = False
         self._event: str | None = None
         self._data_lines: list[str] = []
+        # UTF-8 bytes of _data_lines joined with "\n".
+        self._data_bytes = 0
 
     def push_bytes(self, data: bytes | bytearray | memoryview) -> list[SseEvent]:
         """Feed raw bytes and emit any completed SseEvents.
@@ -122,6 +134,9 @@ class SseParser:
             val = ""
 
         if field_name == "data":
+            self._data_bytes += (1 if self._data_lines else 0) + len(val.encode("utf-8"))
+            if self._data_bytes > MAX_SSE_EVENT_BYTES:
+                raise SseParseError(EventTooLargeDetail())
             self._data_lines.append(val)
         elif field_name == "event":
             self._event = val
@@ -132,6 +147,7 @@ class SseParser:
             return None
         data = "\n".join(self._data_lines)
         self._data_lines.clear()
+        self._data_bytes = 0
         event = self._event
         self._event = None
         return SseEvent(event=event, data=data)

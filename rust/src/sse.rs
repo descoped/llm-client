@@ -2,6 +2,10 @@ use crate::error::LlmProviderError;
 
 pub const MAX_SSE_LINE_BYTES: usize = 1_048_576;
 
+/// Caps one event's data (its `data:` values joined with `\n`) in UTF-8 bytes; equal to the
+/// unary body cap so a stream accepts every response that `dispatch` accepts (spec §3).
+pub const MAX_SSE_EVENT_BYTES: usize = 33_554_432;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SseEvent {
     pub event: Option<String>,
@@ -11,6 +15,7 @@ pub struct SseEvent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SseParseError {
     LineTooLong,
+    EventTooLarge,
 }
 
 impl From<SseParseError> for LlmProviderError {
@@ -18,6 +23,9 @@ impl From<SseParseError> for LlmProviderError {
         match err {
             SseParseError::LineTooLong => {
                 LlmProviderError::parse("SSE line exceeded maximum length of 1,048,576 bytes")
+            }
+            SseParseError::EventTooLarge => {
+                LlmProviderError::parse("SSE event data exceeded maximum size of 33,554,432 bytes")
             }
         }
     }
@@ -30,6 +38,8 @@ pub struct SseParser {
     started: bool,
     event: Option<String>,
     data_lines: Vec<String>,
+    /// UTF-8 bytes of `data_lines` joined with `\n`.
+    data_bytes: usize,
 }
 
 impl SseParser {
@@ -52,7 +62,7 @@ impl SseParser {
                 }
                 let line = String::from_utf8_lossy(&self.line_buf).into_owned();
                 self.line_buf.clear();
-                if let Some(ev) = self.process_line(&line) {
+                if let Some(ev) = self.process_line(&line)? {
                     events.push(ev);
                 }
             } else {
@@ -81,7 +91,7 @@ impl SseParser {
             }
             let line = String::from_utf8_lossy(&self.line_buf).into_owned();
             self.line_buf.clear();
-            if let Some(ev) = self.process_line(&line) {
+            if let Some(ev) = self.process_line(&line)? {
                 events.push(ev);
             }
         }
@@ -91,7 +101,7 @@ impl SseParser {
         Ok(events)
     }
 
-    fn process_line(&mut self, line: &str) -> Option<SseEvent> {
+    fn process_line(&mut self, line: &str) -> Result<Option<SseEvent>, SseParseError> {
         // A byte order mark is discarded at the very start of the stream, nowhere else (WHATWG).
         let line = if self.started {
             line
@@ -100,21 +110,28 @@ impl SseParser {
             line.strip_prefix('\u{feff}').unwrap_or(line)
         };
         if line.is_empty() {
-            return self.flush_event();
+            return Ok(self.flush_event());
         }
         if line.starts_with(':') {
-            return None;
+            return Ok(None);
         }
         let (field, raw_val) = match line.split_once(':') {
             Some((f, v)) => (f, v.strip_prefix(' ').unwrap_or(v)),
             None => (line, ""),
         };
         match field {
-            "data" => self.data_lines.push(raw_val.to_string()),
+            "data" => {
+                let separator = usize::from(!self.data_lines.is_empty());
+                self.data_bytes += separator + raw_val.len();
+                if self.data_bytes > MAX_SSE_EVENT_BYTES {
+                    return Err(SseParseError::EventTooLarge);
+                }
+                self.data_lines.push(raw_val.to_string());
+            }
             "event" => self.event = Some(raw_val.to_string()),
             _ => {}
         }
-        None
+        Ok(None)
     }
 
     fn flush_event(&mut self) -> Option<SseEvent> {
@@ -123,6 +140,7 @@ impl SseParser {
         }
         let data = self.data_lines.join("\n");
         self.data_lines.clear();
+        self.data_bytes = 0;
         let event = self.event.take();
         Some(SseEvent { event, data })
     }

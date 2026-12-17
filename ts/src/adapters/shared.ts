@@ -160,8 +160,9 @@ export function parseOpenAiError(
   }
   const root = asRecord(val);
   const errObj = asRecord(root?.["error"]);
-  const code = asString(errObj?.["code"]);
-  const ty = asString(errObj?.["type"]);
+  // An empty code or type counts as absent (spec §7).
+  const code = asNonEmptyString(errObj?.["code"]);
+  const ty = asNonEmptyString(errObj?.["type"]);
   const message = asString(errObj?.["message"]) ?? raw;
 
   if (status === 400) {

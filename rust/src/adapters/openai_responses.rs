@@ -581,8 +581,39 @@ fn map_incomplete_reason(reason: Option<&str>) -> FinishReason {
 struct ResponsesStreamTranslator {
     model: String,
     open_items: BTreeMap<u64, String>,
+    /// `function_call` items held until `response.output_item.done`, so an incomplete call is
+    /// dropped as unary drops it (spec §7).
+    pending_calls: BTreeMap<u64, PendingCall>,
     saw_refusal: bool,
     saw_tool_call: bool,
+}
+
+struct PendingCall {
+    id: String,
+    name: String,
+    deltas: Vec<String>,
+}
+
+impl PendingCall {
+    /// Whether the arguments are empty or a whole JSON object, as the aggregator requires at stop.
+    fn args_complete(&self) -> bool {
+        let args = self.deltas.concat();
+        args.is_empty() || serde_json::from_str::<Map<String, Value>>(&args).is_ok()
+    }
+
+    /// The call's `tool_use_start` and argument deltas, followed by `tool_use_stop` when `stop`.
+    fn into_chunks(self, stop: bool) -> impl Iterator<Item = StreamingChunk> {
+        std::iter::once(StreamingChunk::ToolUseStart {
+            id: self.id,
+            name: self.name,
+        })
+        .chain(
+            self.deltas
+                .into_iter()
+                .map(|partial_args| StreamingChunk::ToolUseDelta { partial_args }),
+        )
+        .chain(stop.then_some(StreamingChunk::ToolUseStop))
+    }
 }
 
 impl ResponsesStreamTranslator {
@@ -633,7 +664,14 @@ impl ResponsesStreamTranslator {
                             .and_then(Value::as_str)
                             .unwrap_or("")
                             .to_string();
-                        chunks.push(StreamingChunk::ToolUseStart { id, name });
+                        self.pending_calls.insert(
+                            idx,
+                            PendingCall {
+                                id,
+                                name,
+                                deltas: Vec::new(),
+                            },
+                        );
                     }
                 }
             }
@@ -645,9 +683,18 @@ impl ResponsesStreamTranslator {
                             .get("item")
                             .and_then(|i| i.get("status"))
                             .and_then(Value::as_str);
-                        if item_status != Some("incomplete") {
-                            self.saw_tool_call = true;
-                            chunks.push(StreamingChunk::ToolUseStop);
+                        match self.pending_calls.remove(&idx) {
+                            Some(call) if item_status == Some("incomplete") => drop(call),
+                            Some(call) if call.args_complete() => {
+                                self.saw_tool_call = true;
+                                chunks.extend(call.into_chunks(true));
+                            }
+                            // Truncated arguments: held to the terminal event, which drops the
+                            // call on an incomplete response.
+                            Some(call) => {
+                                self.pending_calls.insert(idx, call);
+                            }
+                            None => {}
                         }
                     } else if ty == "reasoning"
                         && let Some(enc) = val
@@ -685,9 +732,14 @@ impl ResponsesStreamTranslator {
                 if let Some(delta) = val.get("delta").and_then(Value::as_str)
                     && !delta.is_empty()
                 {
-                    chunks.push(StreamingChunk::ToolUseDelta {
-                        partial_args: delta.to_string(),
-                    });
+                    let idx = val.get("output_index").and_then(Value::as_u64).unwrap_or(0);
+                    match self.pending_calls.get_mut(&idx) {
+                        Some(call) => call.deltas.push(delta.to_string()),
+                        // No open call: the aggregator refuses the stray delta.
+                        None => chunks.push(StreamingChunk::ToolUseDelta {
+                            partial_args: delta.to_string(),
+                        }),
+                    }
                 }
             }
             "response.reasoning_summary_text.delta" => {
@@ -709,11 +761,19 @@ impl ResponsesStreamTranslator {
                     });
                 }
                 let status = resp.get("status").and_then(Value::as_str).unwrap_or("");
+                let incomplete = status == "incomplete" || event_name == "response.incomplete";
+                // A call never finished is dropped on an incomplete response, as unary drops it;
+                // otherwise it stays open so the aggregator fails closed.
+                for (_, call) in std::mem::take(&mut self.pending_calls) {
+                    if !incomplete {
+                        chunks.extend(call.into_chunks(false));
+                    }
+                }
                 let finish_reason = if self.saw_refusal {
                     FinishReason::Filtered {
                         reason: SafetyCategory::Safety,
                     }
-                } else if status == "incomplete" || event_name == "response.incomplete" {
+                } else if incomplete {
                     map_incomplete_reason(
                         resp.get("incomplete_details")
                             .and_then(|d| d.get("reason"))
@@ -741,11 +801,15 @@ impl ResponsesStreamTranslator {
                     .get("error")
                     .and_then(Value::as_object)
                     .or_else(|| val.as_object());
-                let code = err_obj.and_then(|o| o.get("code")).and_then(Value::as_str);
+                // An empty code or type counts as absent, and the event's own type is no error type.
+                let code = err_obj
+                    .and_then(|o| o.get("code"))
+                    .and_then(Value::as_str)
+                    .filter(|c| !c.is_empty());
                 let ty = err_obj
                     .and_then(|o| o.get("type"))
                     .and_then(Value::as_str)
-                    .filter(|t| *t != "error");
+                    .filter(|t| !t.is_empty() && *t != "error");
                 let msg = err_obj
                     .and_then(|o| o.get("message"))
                     .and_then(Value::as_str)

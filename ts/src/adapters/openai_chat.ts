@@ -793,15 +793,12 @@ function parseChatBody(val: unknown, fallbackModel: string, isOpenRouter: boolea
     }
   }
 
-  let finishReason: FinishReason;
-  if (sawRefusal) {
-    finishReason = { kind: "filtered", reason: { kind: "safety" } };
-  } else if (rawFinishReason === "length") {
-    finishReason = { kind: "max_tokens" };
-  } else if (sawToolCall) {
+  let finishReason: FinishReason = sawRefusal
+    ? { kind: "filtered", reason: { kind: "safety" } }
+    : mapChatFinishReason(rawFinishReason);
+  // As the stream aggregator does (spec §4.2): only end_turn becomes tool_use.
+  if (sawToolCall && finishReason.kind === "end_turn") {
     finishReason = { kind: "tool_use" };
-  } else {
-    finishReason = mapChatFinishReason(rawFinishReason);
   }
 
   const modelId = asNonEmptyString(root["model"]) ?? fallbackModel;
@@ -827,8 +824,9 @@ function classifyChatErrorObject(
   model: string,
   isOpenRouter: boolean,
 ): LlmClientError {
-  const code = asString(errObj["code"]);
-  const ty = asString(errObj["type"]);
+  // An empty code or type counts as absent (spec §7).
+  const code = asNonEmptyString(errObj["code"]);
+  const ty = asNonEmptyString(errObj["type"]);
   const msg = asString(errObj["message"]) ?? "upstream stream error";
   const statusNum = asNonNegInt(errObj["code"]) ?? asNonNegInt(errObj["status"]);
   if (isOpenRouter && statusNum !== undefined) {

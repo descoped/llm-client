@@ -161,23 +161,30 @@ struct ObservedProvider {
     next_call_id: AtomicU64,
 }
 
-/// One call in flight: its state, its clock, and what is needed to report how it ended.
+/// One call in flight: its state, its clock, and what is needed to report how it ended. A call
+/// dropped before it reports (its future dropped, Rust's native task cancellation) reports
+/// `error` with kind `cancelled`.
 struct Call {
     state: Arc<CallState>,
     provider: String,
     provider_kind: ProviderKind,
     model: Option<String>,
     started: Instant,
+    finished: bool,
 }
 
 impl Call {
+    /// Reports the call's end, once; a later call is a no-op.
     fn finish(
-        &self,
+        &mut self,
         outcome: CallOutcome,
         error: Option<&LlmProviderError>,
         ttft: Option<Duration>,
         usage: Option<TokenUsage>,
     ) {
+        if std::mem::replace(&mut self.finished, true) {
+            return;
+        }
         let event = CallEndEvent {
             call_id: self.state.call_id,
             operation: self.state.operation,
@@ -199,7 +206,7 @@ impl Call {
     }
 
     fn finish_result<T>(
-        &self,
+        &mut self,
         result: &Result<T, LlmProviderError>,
         usage: impl FnOnce(&T) -> Option<TokenUsage>,
     ) {
@@ -224,7 +231,19 @@ impl ObservedProvider {
             provider_kind: self.inner.kind(),
             model,
             started: Instant::now(),
+            finished: false,
         }
+    }
+}
+
+impl Drop for Call {
+    fn drop(&mut self) {
+        self.finish(
+            CallOutcome::Error,
+            Some(&LlmProviderError::Cancelled),
+            None,
+            None,
+        );
     }
 }
 
@@ -259,7 +278,7 @@ impl LlmProvider for ObservedProvider {
         request: LlmRequest,
         cancel: &CancellationToken,
     ) -> Result<LlmResponse, LlmProviderError> {
-        let call = self.begin(Operation::Dispatch, Some(request.model.clone()));
+        let mut call = self.begin(Operation::Dispatch, Some(request.model.clone()));
         let result = CALL
             .scope(
                 Arc::clone(&call.state),
@@ -275,7 +294,7 @@ impl LlmProvider for ObservedProvider {
         request: LlmRequest,
         cancel: &CancellationToken,
     ) -> Result<ChunkStream, LlmProviderError> {
-        let call = self.begin(Operation::DispatchStream, Some(request.model.clone()));
+        let mut call = self.begin(Operation::DispatchStream, Some(request.model.clone()));
         let result = CALL
             .scope(
                 Arc::clone(&call.state),
@@ -288,7 +307,6 @@ impl LlmProvider for ObservedProvider {
                 call,
                 first_output: None,
                 usage: TokenUsage::default(),
-                finished: false,
             })),
             Err(e) => {
                 call.finish(CallOutcome::Error, Some(&e), None, None);
@@ -301,7 +319,7 @@ impl LlmProvider for ObservedProvider {
         &self,
         cancel: &CancellationToken,
     ) -> Result<Vec<ModelInfo>, LlmProviderError> {
-        let call = self.begin(Operation::ListModels, None);
+        let mut call = self.begin(Operation::ListModels, None);
         let result = CALL
             .scope(Arc::clone(&call.state), self.inner.list_models(cancel))
             .await;
@@ -318,7 +336,6 @@ struct ObservedStream {
     first_output: Option<Duration>,
     /// The latest non-null `usage` of a `message_delta` chunk: what `StreamAggregator` keeps.
     usage: TokenUsage,
-    finished: bool,
 }
 
 fn is_output(chunk: &StreamingChunk) -> bool {
@@ -355,15 +372,13 @@ impl Stream for ObservedStream {
                     self.usage = *usage;
                 }
             }
-            Poll::Ready(Some(Err(e))) if !self.finished => {
-                self.finished = true;
-                self.call
-                    .finish(CallOutcome::Error, Some(e), self.first_output, None);
+            Poll::Ready(Some(Err(e))) => {
+                let ttft = self.first_output;
+                self.call.finish(CallOutcome::Error, Some(e), ttft, None);
             }
-            Poll::Ready(None) if !self.finished => {
-                self.finished = true;
-                self.call
-                    .finish(CallOutcome::Ok, None, self.first_output, Some(self.usage));
+            Poll::Ready(None) => {
+                let (ttft, usage) = (self.first_output, self.usage);
+                self.call.finish(CallOutcome::Ok, None, ttft, Some(usage));
             }
             _ => {}
         }
@@ -373,9 +388,7 @@ impl Stream for ObservedStream {
 
 impl Drop for ObservedStream {
     fn drop(&mut self) {
-        if !self.finished {
-            self.call
-                .finish(CallOutcome::Abandoned, None, self.first_output, None);
-        }
+        let ttft = self.first_output;
+        self.call.finish(CallOutcome::Abandoned, None, ttft, None);
     }
 }

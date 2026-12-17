@@ -42,6 +42,25 @@ where
     }
 }
 
+/// An HTTP attempt awaiting its response head. If the call's future is dropped first (Rust's native
+/// task cancellation), dropping the guard reports the attempt without a status (`spec/v0.1.md` §6.5).
+struct InFlightAttempt(Option<std::time::Instant>);
+
+impl InFlightAttempt {
+    /// The attempt ended normally and is reported by its caller.
+    fn disarm(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for InFlightAttempt {
+    fn drop(&mut self) {
+        if let Some(sent_at) = self.0 {
+            observer::attempt_end(None, None, sent_at, None);
+        }
+    }
+}
+
 /// Deterministic exponential backoff curve: `min(base * 2^attempt, ceiling)` (`spec/v0.1.md` §6.2).
 pub fn exponential_backoff(attempt: usize, base: Duration, ceiling: Duration) -> Duration {
     let shift = attempt.min(62) as u32;
@@ -336,6 +355,7 @@ impl HttpEgress {
 
             let req = build_req()?;
             let sent_at = std::time::Instant::now();
+            let in_flight = InFlightAttempt(Some(sent_at));
             let sent = cancel_or(cancel, async {
                 match tokio::time::timeout(step_timeout, req.send()).await {
                     Ok(Ok(r)) => Ok(r),
@@ -354,6 +374,7 @@ impl HttpEgress {
                 }
             })
             .await;
+            in_flight.disarm();
             let resp = match sent {
                 Ok(resp) => resp,
                 Err(e) => {
