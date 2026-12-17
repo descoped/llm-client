@@ -87,7 +87,7 @@ just smoke-go anthropic
 
 A vendor runs when every variable it needs is set, either in the environment or as a file of the same purpose in
 `~/.config/llm-client/secrets` (`LLM_CLIENT_SECRETS_DIR` moves it). The file holds the value alone, and the runner
-skips a file that other users can read. A vendor without its credentials is skipped with the names it needs, so
+skips a vendor whose file other users can read. A vendor without its credentials is skipped with the names it needs, so
 vendors can be added one at a time.
 
 | Target | Required (variable or file) | Optional (variable or file) |

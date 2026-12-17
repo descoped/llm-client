@@ -311,7 +311,9 @@ def main() -> int:
         results[lang] = outcomes
         exits[lang] = code
         for name, outcome in outcomes.items():
-            if outcome.failed_at is not None or outcome.checks < len(CHECKS):
+            # A target with no check reported and no failure never ran (a build that failed, a
+            # toolchain missing): the exit code tells, and the vendor still runs in other languages.
+            if outcome.failed_at is not None or 0 < outcome.checks < len(CHECKS):
                 failed.setdefault(name, lang)
 
     print("\n=== summary")

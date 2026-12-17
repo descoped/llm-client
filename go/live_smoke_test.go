@@ -700,6 +700,8 @@ func TestLiveVendorSmoke(t *testing.T) {
 			// The recorder passes every call through and keeps the unary replies, so a passing
 			// target leaves a cassette at no extra cost.
 			recorder := NewRecordingProvider(provider)
+			// Closing the recorder closes the provider, which wipes its copy of the key.
+			defer recorder.Close()
 
 			runSmokeTarget(t, t.Context(), recorder, target.name, target.model)
 			if t.Failed() {

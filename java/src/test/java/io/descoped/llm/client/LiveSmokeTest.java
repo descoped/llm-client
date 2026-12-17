@@ -12,11 +12,11 @@ import io.descoped.llm.client.json.JsonValue;
 import io.descoped.llm.client.streaming.ChunkStream;
 import io.descoped.llm.client.streaming.StreamAggregator;
 import io.descoped.llm.client.streaming.StreamingChunk;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -283,7 +283,8 @@ final class LiveSmokeTest {
     }
 
     /** Reports a passed check with the tokens of its calls, in the line every runner prints. */
-    private static void reportOk(String targetName, String model, String check, TokenUsage... usages) {
+    private static void reportOk(
+            String targetName, String model, String check, TokenUsage... usages) {
         long in = 0;
         long out = 0;
         for (TokenUsage usage : usages) {
