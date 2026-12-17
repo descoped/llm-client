@@ -265,7 +265,7 @@
                 "required": ["data"],
                 "properties": {
                   "delay_ms": { "type": "integer", "minimum": 0 },
-                  "data": { "type": "string" }
+                  "data": { "type": "string", "minLength": 1 }
                 }
               }
             }

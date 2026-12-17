@@ -68,6 +68,9 @@ struct ParsedHttpRequest {
     path: String,
     query: BTreeMap<String, String>,
     headers: BTreeMap<String, String>,
+    /// Query keys and header names sent more than once: a repeat would otherwise hide behind the
+    /// last value, so verification fails on any.
+    repeated: Vec<String>,
     body: Vec<u8>,
 }
 
@@ -121,7 +124,7 @@ fn parse_scenario(val: &JsonValue) -> Result<Scenario, String> {
             .get("method")
             .and_then(JsonValue::as_str)
             .ok_or("expect_request missing method")?
-            .to_ascii_uppercase();
+            .to_string();
         let path = req_v
             .get("path")
             .and_then(JsonValue::as_str)
@@ -173,6 +176,12 @@ fn parse_scenario(val: &JsonValue) -> Result<Scenario, String> {
                         .and_then(JsonValue::as_str)
                         .ok_or("stream_chunk missing data")?
                         .to_string();
+                    // An empty chunk would frame as the HTTP last-chunk and end the body early.
+                    if data.is_empty() {
+                        return Err(format!(
+                            "scenario {id}: stream_chunk data must not be empty"
+                        ));
+                    }
                     chunks.push(StreamChunkSpec { delay_ms, data });
                 }
                 Some(chunks)
@@ -255,7 +264,9 @@ fn read_http_request(stream: &TcpStream) -> Result<Option<ParsedHttpRequest>, St
     if parts.len() < 2 {
         return Err(format!("malformed request line: {request_line:?}"));
     }
-    let method = parts[0].to_ascii_uppercase();
+    // Methods are case-sensitive (RFC 9110 §9.1): compared as sent.
+    let method = parts[0].to_string();
+    let mut repeated = Vec::new();
     let target = parts[1];
     let (raw_path, raw_query) = match target.split_once('?') {
         Some((p, q)) => (p.to_string(), Some(q)),
@@ -268,7 +279,10 @@ fn read_http_request(stream: &TcpStream) -> Result<Option<ParsedHttpRequest>, St
                 continue;
             }
             let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-            query.insert(percent_decode(k), percent_decode(v));
+            let key = percent_decode(k);
+            if query.insert(key.clone(), percent_decode(v)).is_some() {
+                repeated.push(format!("query param '{key}'"));
+            }
         }
     }
 
@@ -286,7 +300,13 @@ fn read_http_request(stream: &TcpStream) -> Result<Option<ParsedHttpRequest>, St
             break;
         }
         if let Some((name, value)) = trimmed.split_once(':') {
-            headers.insert(name.trim().to_ascii_lowercase(), value.trim().to_string());
+            let name = name.trim().to_ascii_lowercase();
+            if headers
+                .insert(name.clone(), value.trim().to_string())
+                .is_some()
+            {
+                repeated.push(format!("header '{name}'"));
+            }
         }
     }
 
@@ -333,6 +353,7 @@ fn read_http_request(stream: &TcpStream) -> Result<Option<ParsedHttpRequest>, St
         path: raw_path,
         query,
         headers,
+        repeated,
         body,
     }))
 }
@@ -409,6 +430,9 @@ fn verify_request_against_expectation(
             expected.path
         ));
     }
+    for name in &actual.repeated {
+        errs.push(format!("exchange[{idx}]: {name} was sent more than once"));
+    }
     for (k, v) in &expected.query {
         match actual.query.get(k) {
             Some(av) if av == v => {}
@@ -438,8 +462,10 @@ fn verify_request_against_expectation(
         }
     }
     if expected.body_contains.is_some() || !expected.body_absent_keys.is_empty() {
-        let body_str = String::from_utf8_lossy(&actual.body);
-        match json::parse(&body_str) {
+        match std::str::from_utf8(&actual.body)
+            .map_err(|e| format!("not UTF-8: {e}"))
+            .and_then(|body| json::parse(body).map_err(|e| e.to_string()))
+        {
             Ok(actual_json) => {
                 if let Some(ref exp_body) = expected.body_contains {
                     assert_contains(
@@ -500,7 +526,7 @@ fn handle_connection(mut stream: TcpStream, state: Arc<ServerState>) {
         m.insert("ok".into(), JsonValue::Bool(true));
         m.insert(
             "scenarios".into(),
-            JsonValue::Number(state.scenarios.len() as f64),
+            JsonValue::Number(state.scenarios.len().to_string()),
         );
         write_json_response(&mut stream, 200, &JsonValue::Object(m));
         return;
@@ -583,7 +609,7 @@ fn handle_connection(mut stream: TcpStream, state: Arc<ServerState>) {
         m.insert("ok".into(), JsonValue::Bool(ok));
         m.insert(
             "exchanges_completed".into(),
-            JsonValue::Number(sess.next_exchange as f64),
+            JsonValue::Number(sess.next_exchange.to_string()),
         );
         m.insert(
             "errors".into(),
@@ -917,8 +943,74 @@ mod tests {
         assert_eq!(pf_v_json.get("ok"), Some(&JsonValue::Bool(true)));
         assert_eq!(
             pf_v_json.get("exchanges_completed"),
-            Some(&JsonValue::Number(0.0))
+            Some(&JsonValue::Number("0".into()))
         );
+    }
+
+    fn expect_post(path: &str) -> ExpectRequest {
+        ExpectRequest {
+            method: "POST".into(),
+            path: path.into(),
+            query: BTreeMap::new(),
+            required_headers: BTreeMap::new(),
+            forbidden_headers: Vec::new(),
+            body_contains: None,
+            body_absent_keys: Vec::new(),
+        }
+    }
+
+    fn sent(method: &str, raw_head: &str) -> ParsedHttpRequest {
+        let head = format!("{method} /v1/x{raw_head}\r\n\r\n");
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut client = TcpStream::connect(addr).unwrap();
+        client.write_all(head.as_bytes()).unwrap();
+        let (server_side, _) = listener.accept().unwrap();
+        read_http_request(&server_side).unwrap().unwrap()
+    }
+
+    #[test]
+    fn verify_refuses_a_repeated_header_or_query_key_and_a_lower_case_method() {
+        let ok = sent("POST", "?a=1 HTTP/1.1\r\nx-k: v");
+        let mut exp = expect_post("/v1/x");
+        exp.query.insert("a".into(), "1".into());
+        exp.required_headers.insert("x-k".into(), "v".into());
+        assert!(verify_request_against_expectation(0, &exp, &ok, "/v1/x").is_empty());
+
+        let repeated_query = sent("POST", "?a=1&a=1 HTTP/1.1\r\nx-k: v");
+        let errs = verify_request_against_expectation(0, &exp, &repeated_query, "/v1/x");
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("query param 'a' was sent more than once")),
+            "{errs:?}"
+        );
+
+        let repeated_header = sent("POST", "?a=1 HTTP/1.1\r\nx-k: v\r\nX-K: v");
+        let errs = verify_request_against_expectation(0, &exp, &repeated_header, "/v1/x");
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("header 'x-k' was sent more than once")),
+            "{errs:?}"
+        );
+
+        let lower = sent("post", "?a=1 HTTP/1.1\r\nx-k: v");
+        let errs = verify_request_against_expectation(0, &exp, &lower, "/v1/x");
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("expected method POST, got post")),
+            "{errs:?}"
+        );
+    }
+
+    #[test]
+    fn scenario_with_an_empty_stream_chunk_is_refused() {
+        let scenario = json::parse(
+            r#"{"id":"s","exchanges":[{"expect_request":{"method":"POST","path":"/p"},
+            "response":{"status":200,"stream_chunks":[{"data":"data: x\n\n"},{"data":""}]}}]}"#,
+        )
+        .unwrap();
+        let err = parse_scenario(&scenario).unwrap_err();
+        assert!(err.contains("stream_chunk data must not be empty"), "{err}");
     }
 
     #[test]
