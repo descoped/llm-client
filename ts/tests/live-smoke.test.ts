@@ -1,7 +1,4 @@
-import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
@@ -12,12 +9,14 @@ import {
   StreamAggregator,
   systemMessage,
   userMessage,
+  type ClientOptions,
   type ContentBlock,
   type FinishReason,
   type JsonObject,
   type LlmProvider,
   type ToolDefinition,
 } from "../src/index.js";
+import { TckServerGuard } from "./tck-server-guard.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, "../..");
@@ -75,90 +74,6 @@ function envNonEmpty(name: string): string | undefined {
   }
   const trimmed = raw.trim();
   return trimmed.length > 0 ? trimmed : undefined;
-}
-
-class TckServerGuard {
-  readonly #child: ChildProcess;
-  readonly baseUrl: string;
-
-  private constructor(child: ChildProcess, baseUrl: string) {
-    this.#child = child;
-    this.baseUrl = baseUrl;
-  }
-
-  static async start(repoRoot: string, wireDir: string): Promise<TckServerGuard> {
-    const manifest = join(repoRoot, "tck/server/Cargo.toml");
-    const bin = join(repoRoot, "tck/server/target/debug/llm-client-tck-server");
-    execFileSync("cargo", ["build", "--quiet", "--locked", "--manifest-path", manifest], {
-      stdio: "inherit",
-    });
-
-    const child = existsSync(bin)
-      ? spawn(bin, ["--wire-dir", wireDir, "--port", "0"], {
-          stdio: ["ignore", "pipe", "inherit"],
-        })
-      : spawn(
-          "cargo",
-          [
-            "run",
-            "--quiet",
-            "--locked",
-            "--manifest-path",
-            manifest,
-            "--",
-            "--wire-dir",
-            wireDir,
-            "--port",
-            "0",
-          ],
-          { stdio: ["ignore", "pipe", "inherit"] },
-        );
-
-    const stdout = child.stdout;
-    if (stdout === null) {
-      child.kill();
-      throw new Error("tck-server stdout unavailable");
-    }
-
-    const url = await new Promise<string>((resolveUrl, rejectUrl) => {
-      const rl = createInterface({ input: stdout });
-      const cleanup = (): void => {
-        rl.close();
-        child.off("exit", onExit);
-        child.off("error", onError);
-      };
-      const onExit = (code: number | null): void => {
-        cleanup();
-        rejectUrl(new Error(`tck-server exited early with code ${String(code)}`));
-      };
-      const onError = (err: Error): void => {
-        cleanup();
-        rejectUrl(err);
-      };
-      child.once("exit", onExit);
-      child.once("error", onError);
-      rl.once("line", (line) => {
-        cleanup();
-        const trimmed = line.trim();
-        if (!trimmed.startsWith("TCK_SERVER_URL=")) {
-          rejectUrl(new Error(`unexpected tck-server startup line: ${JSON.stringify(line)}`));
-          return;
-        }
-        resolveUrl(trimmed.slice("TCK_SERVER_URL=".length));
-      });
-    });
-
-    return new TckServerGuard(child, url);
-  }
-
-  async stop(): Promise<void> {
-    if (this.#child.exitCode === null && !this.#child.killed) {
-      this.#child.kill("SIGKILL");
-      await new Promise<void>((res) => {
-        this.#child.once("exit", () => res());
-      });
-    }
-  }
 }
 
 export async function runSmokeTarget(
@@ -523,6 +438,16 @@ function discoverLiveTargets(): LiveTargetConfig[] {
   return targets;
 }
 
+// Each loopback step answers in milliseconds. Bounding every call well inside the test's timeout makes a stall fail
+// with the step and phase it stopped at (`upstream_timeout`, an aborted fetch), not with the bare test timeout.
+const SELFTEST_STEP_MS = 5_000;
+const SELFTEST_OPTIONS: ClientOptions = {
+  connectTimeoutMs: SELFTEST_STEP_MS,
+  awaitingResponseMs: SELFTEST_STEP_MS,
+  streamIdleMs: SELFTEST_STEP_MS,
+  unaryDeadlineMs: SELFTEST_STEP_MS,
+};
+
 describe("@descoped/llm-client live smoke harness", () => {
   it(
     "smoke harness loopback selftest",
@@ -535,6 +460,7 @@ describe("@descoped/llm-client live smoke harness", () => {
         for (const scenario of SELFTEST_SCENARIOS) {
           const beginRes = await fetch(`${server.baseUrl}/__tck/session`, {
             method: "POST",
+            signal: AbortSignal.timeout(SELFTEST_STEP_MS),
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ scenario_id: scenario.scenarioId }),
           });
@@ -547,7 +473,7 @@ describe("@descoped/llm-client live smoke harness", () => {
 
           const { profile, credential } = scenario.build(begin.base_url);
           try {
-            using provider = createProvider(profile, credential);
+            using provider = createProvider(profile, credential, SELFTEST_OPTIONS);
             await runSmokeTarget(provider, scenario.targetName, scenario.model);
           } finally {
             credential?.close();
@@ -555,7 +481,7 @@ describe("@descoped/llm-client live smoke harness", () => {
 
           const verifyRes = await fetch(
             `${server.baseUrl}/__tck/session/${begin.session_id}/verify`,
-            { method: "POST" },
+            { method: "POST", signal: AbortSignal.timeout(SELFTEST_STEP_MS) },
           );
           const verify = (await verifyRes.json()) as { ok?: boolean; errors?: unknown[] };
           expect(
