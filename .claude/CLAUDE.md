@@ -10,8 +10,9 @@ North Star), TypeScript (`@descoped/llm-client`), Python (`descoped-llm-client` 
 boundary: **validated parameters & credentials → vendor wire request → typed response or chunk stream**. There are no
 chains, prompt templates, agent loops, memory stores, RAG pipelines, config-file loaders, or proxy/gateway servers.
 
-**Status:** pre-release. All five implementations pass 100% of `tck/manifest.json`. Nothing is published to a package
-registry yet; Java `0.1.0-SNAPSHOT` builds go to `maven.descoped.io` from CI.
+**Status:** released. All five implementations pass 100% of `tck/manifest.json`. The packages are on crates.io, npm,
+PyPI, Maven Central and the Go module proxy; a release publishes only the packages it changes (`RELEASING.md`), and
+Java SNAPSHOT builds go to `maven.descoped.io` from CI.
 
 ## Repository layout
 
@@ -30,7 +31,7 @@ java/     io.descoped.llm:llm-client       # Java 25 (CI runs 25 and 27), ./mvnw
 go/       github.com/descoped/llm-client/go # Go 1.26 (CI runs 1.26 and the latest), stdlib-only (zero external runtime deps)
 ```
 
-The registry names are publishing targets; none is published yet. Every language's tests build `tck/server` with `cargo`
+The registry names are where each package is published. Every language's tests build `tck/server` with `cargo`
 and run `tck/verify_parity.py` with `python3`, so a Rust toolchain and Python 3 are needed next to the language's own.
 
 Every language builds on its own and MUST pass **100% of `tck/manifest.json`** (`tck/verify_parity.py`). When a language
