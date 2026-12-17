@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import math
@@ -179,7 +180,7 @@ class RecordingProvider(LlmProvider):
         return LlmCassette(
             scenario=scenario,
             capabilities=self._inner.capabilities(),
-            entries=tuple(self._entries),
+            entries=tuple(copy.deepcopy(self._entries)),
         )
 
     def name(self) -> str:
@@ -208,7 +209,9 @@ class RecordingProvider(LlmProvider):
         req = coerce_request(request)
         digest = request_digest(req)
         resp = await self._inner.dispatch(req, cancel=cancel)
-        self._entries.append(CassetteEntry(request_digest=digest, response=resp))
+        # The cassette owns a copy: a caller's change to resp never reaches the recording
+        # (docs/guide/cassettes.md).
+        self._entries.append(CassetteEntry(request_digest=digest, response=copy.deepcopy(resp)))
         return resp
 
     async def dispatch_stream(
@@ -237,7 +240,8 @@ class ReplayProvider(LlmProvider):
         self._queues: dict[str, deque[LlmResponse]] = {}
         self._closed = False
         for entry in cassette.entries:
-            self._queues.setdefault(entry.request_digest, deque()).append(entry.response)
+            queue = self._queues.setdefault(entry.request_digest, deque())
+            queue.append(copy.deepcopy(entry.response))
 
     @classmethod
     def from_cassette(cls, kind: ProviderKind, cassette: LlmCassette) -> ReplayProvider:
@@ -268,7 +272,7 @@ class ReplayProvider(LlmProvider):
         digest = request_digest(req)
         q = self._queues.get(digest)
         if q:
-            return q.popleft()
+            return copy.deepcopy(q.popleft())
         raise LlmProviderError.internal(f"cassette miss for request digest {digest}")
 
     async def dispatch_stream(

@@ -391,7 +391,9 @@ func (p *RecordingProvider) IntoCassette(scenario string) LlmCassette {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	copied := make([]CassetteEntry, len(p.entries))
-	copy(copied, p.entries)
+	for i, entry := range p.entries {
+		copied[i] = CassetteEntry{RequestDigest: entry.RequestDigest, Response: cloneResponse(entry.Response)}
+	}
 	return LlmCassette{
 		Scenario:     scenario,
 		Capabilities: p.inner.Capabilities(),
@@ -420,7 +422,7 @@ func (p *RecordingProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmR
 	p.mu.Lock()
 	p.entries = append(p.entries, CassetteEntry{
 		RequestDigest: digest,
-		Response:      *resp,
+		Response:      cloneResponse(*resp),
 	})
 	p.mu.Unlock()
 	return resp, nil
@@ -450,7 +452,7 @@ type ReplayProvider struct {
 func NewReplayProvider(kind ProviderKind, cassette LlmCassette) *ReplayProvider {
 	queues := make(map[string][]LlmResponse)
 	for _, entry := range cassette.Entries {
-		queues[entry.RequestDigest] = append(queues[entry.RequestDigest], entry.Response)
+		queues[entry.RequestDigest] = append(queues[entry.RequestDigest], cloneResponse(entry.Response))
 	}
 	return &ReplayProvider{
 		kind:         kind,
@@ -488,7 +490,7 @@ func (p *ReplayProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResp
 	}
 	q := p.queues[digest]
 	if len(q) > 0 {
-		resp := q[0]
+		resp := cloneResponse(q[0])
 		p.queues[digest] = q[1:]
 		return &resp, nil
 	}
@@ -526,4 +528,72 @@ func (p *ReplayProvider) Close() error {
 	p.closed = true
 	p.mu.Unlock()
 	return nil
+}
+
+// cloneResponse deep-copies a response: a cassette owns its responses, so a caller's change to a response it was
+// given never reaches a recorded entry, a cassette or a later replay (docs/guide/cassettes.md).
+func cloneResponse(r LlmResponse) LlmResponse {
+	out := r
+	if r.Content != nil {
+		out.Content = make([]ContentBlock, len(r.Content))
+		for i, block := range r.Content {
+			out.Content[i] = cloneBlock(block)
+		}
+	}
+	if r.UpstreamRoute != nil {
+		out.UpstreamRoute = &UpstreamRoute{
+			SettledCostUSD:  cloneString(r.UpstreamRoute.SettledCostUSD),
+			ProviderReceipt: cloneString(r.UpstreamRoute.ProviderReceipt),
+		}
+	}
+	return out
+}
+
+func cloneBlock(block ContentBlock) ContentBlock {
+	switch b := block.(type) {
+	case ToolUseBlock:
+		b.Input = cloneJSONObject(b.Input)
+		b.Signature = cloneString(b.Signature)
+		return b
+	case ThinkingBlock:
+		b.Signature = cloneString(b.Signature)
+		b.Encrypted = cloneString(b.Encrypted)
+		return b
+	case TextBlock, ToolResultBlock, RedactedThinkingBlock:
+		return b
+	}
+	return block // a pointer variant, refused before it reaches a cassette
+}
+
+func cloneString(s *string) *string {
+	if s == nil {
+		return nil
+	}
+	v := *s
+	return &v
+}
+
+func cloneJSONObject(m map[string]any) map[string]any {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[k] = cloneJSONValue(v)
+	}
+	return out
+}
+
+func cloneJSONValue(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		return cloneJSONObject(x)
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = cloneJSONValue(e)
+		}
+		return out
+	}
+	return v // strings, numbers, booleans and null are values
 }

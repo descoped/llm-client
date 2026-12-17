@@ -1108,14 +1108,22 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 			_ = stream.Close()
 			abandoned = true
 		} else {
+			// pause_after_first_chunk_ms: the consumer stops pulling for that long after the first chunk.
+			pauseMs, pause := jsonUint64(sc, "pause_after_first_chunk_ms")
 			callResp, callErr = CollectStream(stream, func(StreamingChunk) {
 				chunkCount++
+				if pause && chunkCount == 1 {
+					time.Sleep(time.Duration(pauseMs) * time.Millisecond)
+				}
 			})
 		}
 	default:
 		return fmt.Errorf("unknown mode %q", mode)
 	}
 
+	if maxC, ok := jsonUint64(exp, "max_chunks"); ok && uint64(chunkCount) > maxC {
+		return fmt.Errorf("expected at most %d stream chunks, got %d", maxC, chunkCount)
+	}
 	if abandoned {
 		outcome = "abandoned"
 	}

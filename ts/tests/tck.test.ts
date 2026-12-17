@@ -1058,7 +1058,22 @@ async function executeWireScenario(
         await iterator.return?.();
         abandoned = true;
       } else {
-        response = await collectStream(stream, () => {
+        // pause_after_first_chunk_ms: the consumer stops pulling for that long after the first chunk.
+        const pauseMs = sc["pause_after_first_chunk_ms"];
+        const consumed =
+          typeof pauseMs === "number"
+            ? (async function* () {
+                let first = true;
+                for await (const chunk of stream) {
+                  yield chunk;
+                  if (first) {
+                    first = false;
+                    await new Promise((resolve) => setTimeout(resolve, pauseMs));
+                  }
+                }
+              })()
+            : stream;
+        response = await collectStream(consumed, () => {
           chunkCount += 1;
         });
       }
@@ -1080,6 +1095,9 @@ async function executeWireScenario(
   }
 
   const exp = sc["expected"] as Record<string, unknown>;
+  if (typeof exp["max_chunks"] === "number" && chunkCount > exp["max_chunks"]) {
+    throw new Error(`expected at most ${exp["max_chunks"]} stream chunks, got ${chunkCount}`);
+  }
   const outcome = abandoned ? "abandoned" : String(exp["outcome"]);
   if (outcome === "abandoned") {
     // The stream was closed on purpose; there is no response to compare.

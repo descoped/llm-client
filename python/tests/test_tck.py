@@ -624,6 +624,19 @@ class _FaultyObserver:
         raise RuntimeError("faulty observer")
 
 
+async def _pause_after_first(stream: Any, pause_ms: int) -> Any:
+    """Yield the stream's chunks, pausing pause_ms after the first; always closes the stream."""
+    try:
+        first = True
+        async for chunk in stream:
+            yield chunk
+            if first:
+                first = False
+                await asyncio.sleep(pause_ms / 1000)
+    finally:
+        await stream.aclose()
+
+
 def _is_subset(expected: Any, actual: Any) -> bool:
     if isinstance(expected, dict) and isinstance(actual, dict):
         return all(k in actual and _is_subset(v, actual[k]) for k, v in expected.items())
@@ -834,6 +847,10 @@ async def _execute_wire_scenario(
                         nonlocal chunk_count
                         chunk_count += 1
 
+                    pause_ms: int | None = sc.get("pause_after_first_chunk_ms")
+                    if pause_ms is not None:
+                        # The consumer stops pulling for pause_ms after the first chunk.
+                        stream = _pause_after_first(stream, pause_ms)
                     call_resp = await collect_stream(stream, _count_chunk)
                 except LlmProviderError as err:
                     call_err = err
@@ -843,6 +860,10 @@ async def _execute_wire_scenario(
         if cancel_task is not None and not cancel_task.done():
             cancel_task.cancel()
 
+    if "max_chunks" in exp:
+        assert chunk_count <= exp["max_chunks"], (
+            f"expected at most {exp['max_chunks']} chunks, got {chunk_count}"
+        )
     if abandoned:
         pass
     elif exp["outcome"] == "ok":

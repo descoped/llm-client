@@ -4,6 +4,16 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ## Unreleased
 
+### Fixed
+
+- **Go:** cancelling a stream now stops it at once. `ChunkStream.Next` and `All` check the caller's context before every chunk, so no chunk already buffered (up to 32) and no other error is delivered after a cancel, as in the other languages (spec §1.7).
+- **Go:** a slow consumer no longer gets a spurious `upstream_timeout { phase: "stream_idle" }`. The idle timer is reset after a read's chunks are handed over, so only silence on the wire counts (spec §6.1).
+- **Go and Python:** `RecordingProvider` and `ReplayProvider` keep their own copy of each response. A caller's change to a response it was given (a tool input, a signature) no longer changes a recording, a cassette or a later replay, as `docs/guide/cassettes.md` promises and Rust, TypeScript and Java already did.
+
+### Added
+
+- **TCK:** `pause_after_first_chunk_ms` (the runner stops pulling a stream for that long after the first chunk) and `expected.max_chunks`, with the wire cases `stream-slow-consumer-not-idle` and `err-cancel-mid-stream-no-stale-chunks`. The spec now states both rules in words: no chunk after a cancel (§1.7), and time the caller takes is not wire silence (§6.1).
+
 ## 0.1.0 - 2026-12-16
 
 Initial public release of `descoped/llm-client`: a direct, zero-framework LLM wire client across five native implementations bound by one shared specification (`spec/v0.1.md`) and one executable conformance suite (`tck/`).

@@ -971,6 +971,23 @@ async fn execute_wire_scenario(
                     abandoned = true;
                     Err(LlmProviderError::Cancelled)
                 } else {
+                    // pause_after_first_chunk_ms: the consumer stops pulling for that long after the first chunk.
+                    let stream: ChunkStream =
+                        match sc.get("pause_after_first_chunk_ms").and_then(Value::as_u64) {
+                            Some(ms) => {
+                                let mut first = true;
+                                Box::pin(stream.then(move |item| {
+                                    let pause = std::mem::take(&mut first);
+                                    async move {
+                                        if pause {
+                                            tokio::time::sleep(Duration::from_millis(ms)).await;
+                                        }
+                                        item
+                                    }
+                                }))
+                            }
+                            None => stream,
+                        };
                     collect_stream(stream, |_| {
                         chunk_count += 1;
                     })
@@ -980,6 +997,14 @@ async fn execute_wire_scenario(
         },
         other => return Err(format!("unknown mode {other}")),
     };
+
+    if let Some(max_c) = exp.get("max_chunks").and_then(Value::as_u64)
+        && (chunk_count as u64) > max_c
+    {
+        return Err(format!(
+            "expected at most {max_c} stream chunks, got {chunk_count}"
+        ));
+    }
 
     match if abandoned {
         "abandoned"

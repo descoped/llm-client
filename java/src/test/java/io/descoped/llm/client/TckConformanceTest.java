@@ -1088,9 +1088,16 @@ final class TckConformanceTest {
                     }
                 }
             } else if ("stream".equals(mode)) {
+                // pause_after_first_chunk_ms: the consumer stops pulling for that long after the first chunk.
+                Long pauseMs = sc.getLong("pause_after_first_chunk_ms").orElse(null);
                 actualResp =
                         provider.dispatchStream(request, cancel)
-                                .collect(_ -> chunkCount.incrementAndGet());
+                                .collect(
+                                        _ -> {
+                                            if (chunkCount.incrementAndGet() == 1 && pauseMs != null) {
+                                                pause(pauseMs);
+                                            }
+                                        });
             } else {
                 throw new IllegalStateException("Unknown mode: " + mode);
             }
@@ -1102,6 +1109,11 @@ final class TckConformanceTest {
             }
         }
 
+        Optional<Long> maxC = exp.getLong("max_chunks");
+        if (maxC.isPresent() && chunkCount.get() > maxC.get()) {
+            throw new AssertionError(
+                    "expected at most " + maxC.get() + " stream chunks, got " + chunkCount.get());
+        }
         if ("ok".equals(outcome)) {
             if (actualErr != null) {
                 throw new AssertionError("expected ok, got error: " + actualErr);
@@ -1212,6 +1224,15 @@ final class TckConformanceTest {
             if (all.contains(secret)) {
                 throw new AssertionError("observer events carry the credential");
             }
+        }
+    }
+
+    /** The consumer's pause after the first stream chunk; an interrupt ends it early and is kept. */
+    private static void pause(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
         }
     }
 
