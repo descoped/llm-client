@@ -67,7 +67,9 @@
         "vectors/routing/err-ambiguous-two-explicit-serves",
         "vectors/routing/one-key-many-models-anthropic",
         "vectors/routing/one-key-many-models-openai",
-        "vectors/routing/one-key-many-models-google"
+        "vectors/routing/one-key-many-models-google",
+        "vectors/routing/refuse-ambiguous-routes-fails-on-first-sorted",
+        "vectors/routing/refuse-ambiguous-routes-allows-unserved"
       ]
     },
     {
@@ -118,6 +120,20 @@
         "vectors/profile/err-azure-dot-segment-deployment",
         "vectors/profile/err-azure-on-openai-not-honoured",
         "vectors/profile/err-azure-on-gemini-not-honoured"
+      ]
+    },
+    {
+      "name": "request-decoding",
+      "layer": "vectors",
+      "file": "vectors/request-decoding.json",
+      "cases": [
+        "vectors/request/ok-unit-variants",
+        "vectors/request/ok-struct-variants",
+        "vectors/request/err-unknown-key-on-tool-choice-auto",
+        "vectors/request/err-unknown-key-on-tool-choice-none",
+        "vectors/request/err-unknown-key-on-tool-choice-required",
+        "vectors/request/err-unknown-key-on-response-format-auto",
+        "vectors/request/err-unknown-key-on-tool-choice-tool"
       ]
     },
     {
@@ -173,6 +189,29 @@
         "vectors/schema/dialect-err-missing-additional-properties",
         "vectors/schema/dialect-err-disallowed-keyword-pattern",
         "vectors/schema/dialect-err-recursive-ref-cycle",
+        "vectors/schema/dialect-err-disallowed-keyword-one-of",
+        "vectors/schema/dialect-err-disallowed-keyword-minimum",
+        "vectors/schema/dialect-err-disallowed-keyword-maximum",
+        "vectors/schema/dialect-err-disallowed-keyword-exclusive-minimum",
+        "vectors/schema/dialect-err-disallowed-keyword-exclusive-maximum",
+        "vectors/schema/dialect-err-disallowed-keyword-multiple-of",
+        "vectors/schema/dialect-err-disallowed-keyword-min-length",
+        "vectors/schema/dialect-err-disallowed-keyword-max-length",
+        "vectors/schema/dialect-err-disallowed-keyword-max-items",
+        "vectors/schema/dialect-err-disallowed-keyword-unique-items",
+        "vectors/schema/dialect-err-unsupported-format",
+        "vectors/schema/dialect-err-external-ref",
+        "vectors/schema/dialect-err-unresolved-internal-ref",
+        "vectors/schema/dialect-err-min-items-two",
+        "vectors/schema/dialect-err-optional-properties-over-limit",
+        "vectors/schema/dialect-valid-optional-properties-at-limit",
+        "vectors/schema/dialect-err-any-of-branches-over-limit",
+        "vectors/schema/dialect-valid-any-of-branches-at-limit",
+        "vectors/schema/dialect-err-disallowed-keyword-under-untyped-properties",
+        "vectors/schema/dialect-err-open-object-under-untyped-properties",
+        "vectors/schema/dialect-err-first-violation-in-property-name-order",
+        "vectors/schema/dialect-err-first-violation-in-code-point-order",
+        "vectors/schema/dialect-err-first-violation-in-defs-name-order",
         "vectors/schema/openai-strict-conformant-true",
         "vectors/schema/openai-strict-conformant-false-optional-prop",
         "vectors/schema/coerce-via-tool-use-roundtrip"
@@ -339,8 +378,11 @@
         "wire/preflight/err-openai-below-min-output-tokens",
         "wire/preflight/err-compat-below-min-output-tokens",
         "wire/preflight/err-duplicate-tool-names",
+        "wire/preflight/err-blank-tool-name",
         "wire/preflight/err-validate-dialect-failure",
         "wire/preflight/err-openai-unsupported-top-k",
+        "wire/preflight/err-compat-unsupported-top-k",
+        "wire/preflight/err-openrouter-unsupported-top-k",
         "wire/preflight/err-capability-unsupported-tool-use",
         "wire/preflight/err-capability-unsupported-prompt-caching",
         "wire/preflight/err-capability-unsupported-streaming",

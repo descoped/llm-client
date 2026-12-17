@@ -627,6 +627,89 @@ func TestSchemaGoNativeSlicesAndIntTypes(t *testing.T) {
 	}
 }
 
+// ValidateDialect and IsStrictConformant judge the JSON the adapters send, whatever Go
+// types spell the schema.
+func TestSchemaJudgedByWireForm(t *testing.T) {
+	roundTrip := func(t *testing.T, schema any) any {
+		t.Helper()
+		b, err := json.Marshal(schema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := decodeAnyPreserveNumbers(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	path := func(v *DialectViolation) string {
+		if v == nil {
+			return "<valid>"
+		}
+		return v.Path
+	}
+
+	typedPattern := map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"required":             []string{"a"},
+		"properties": map[string]map[string]any{
+			"a": {"type": "string", "pattern": "^x$"},
+		},
+	}
+	typedOpenObject := map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"required":             []string{"a"},
+		"properties":           map[string]map[string]any{"a": {"type": "object"}},
+	}
+	typedOptional := map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties":           map[string]map[string]any{"a": {"type": "string"}},
+	}
+	typedDefs := map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"required":             []string{"tag"},
+		"properties":           map[string]any{"tag": map[string]any{"$ref": "#/$defs/Tag"}},
+		"$defs":                map[string]map[string]any{"Tag": {"type": "string"}},
+	}
+	rawRoot := json.RawMessage(`{"type":"object","additionalProperties":false,"required":["a"],"properties":{"a":{"type":"string"}}}`)
+
+	for name, schema := range map[string]any{
+		"typed properties with pattern":     typedPattern,
+		"typed properties with open object": typedOpenObject,
+		"typed properties, none required":   typedOptional,
+		"typed $defs":                       typedDefs,
+		"json.RawMessage root":              rawRoot,
+	} {
+		wire := roundTrip(t, schema)
+		if got, want := path(ValidateDialect(schema)), path(ValidateDialect(wire)); got != want {
+			t.Errorf("%s: ValidateDialect = %s, its JSON form gives %s", name, got, want)
+		}
+		if got, want := IsStrictConformant(schema), IsStrictConformant(wire); got != want {
+			t.Errorf("%s: IsStrictConformant = %v, its JSON form gives %v", name, got, want)
+		}
+	}
+
+	if v := ValidateDialect(typedPattern); v == nil || v.Path != "/properties/a" {
+		t.Fatalf("typed properties with pattern: got %v, want a violation at /properties/a", v)
+	}
+	if IsStrictConformant(typedOptional) {
+		t.Fatal("typed properties with an optional field must not be strict")
+	}
+	if v := ValidateDialect(rawRoot); v != nil {
+		t.Fatalf("json.RawMessage root: got %v, want valid", v)
+	}
+	if v := ValidateDialect(func() {}); v == nil || v.Path != "" {
+		t.Fatalf("a schema that does not marshal: got %v, want a violation at the root", v)
+	}
+	if IsStrictConformant(func() {}) {
+		t.Fatal("a schema that does not marshal must not be strict")
+	}
+}
+
 func TestParseRetryAfterSubSecondAndZeroCaps(t *testing.T) {
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 	cases := []struct {
@@ -1378,6 +1461,35 @@ func TestOneCredentialBuildsManyProviders(t *testing.T) {
 // would be silently ignored (&ToolChoiceNone{} would not forbid tools). Requests that carry one, or a
 // nil content block, fail closed before any network call; a stream that carries one is a parse error,
 // not a panic.
+// A non-finite sampling value is refused pre-flight (spec §2.5 step 7): JSON cannot carry it, and
+// json.Marshal would otherwise fail when the request is sent.
+func TestNonFiniteSamplingFailsPreflight(t *testing.T) {
+	prov, err := OpenAICompatible("http://127.0.0.1:1", "")
+	if err != nil {
+		t.Fatalf("OpenAICompatible: %v", err)
+	}
+	defer prov.Close()
+	nan, inf, negInf := math.NaN(), math.Inf(1), math.Inf(-1)
+	for name, sampling := range map[string]Sampling{
+		"NaN temperature":      {Temperature: &nan},
+		"infinite temperature": {Temperature: &inf},
+		"-infinite top_p":      {TopP: &negInf},
+		"NaN top_p":            {TopP: &nan},
+	} {
+		req := LlmRequest{Model: "m", MaxTokens: 16, Messages: []Message{UserMessage("hi")}, Sampling: sampling}
+		err := PreflightCheck(context.Background(), prov, req, false)
+		var pe *LlmProviderError
+		if !errors.As(err, &pe) || pe.KindStr() != "configuration" {
+			t.Errorf("%s: expected a configuration error, got %v", name, err)
+		}
+	}
+	temp, topP := 0.7, 1.0
+	req := LlmRequest{Model: "m", MaxTokens: 16, Messages: []Message{UserMessage("hi")}, Sampling: Sampling{Temperature: &temp, TopP: &topP}}
+	if err := PreflightCheck(context.Background(), prov, req, false); err != nil {
+		t.Errorf("finite sampling values must pass: %v", err)
+	}
+}
+
 func TestPointerVariantsOfClosedTypesFailClosed(t *testing.T) {
 	cred, err := NewAPIKeyCredential("sk-ant-pointer-variants-1")
 	if err != nil {
@@ -1404,6 +1516,16 @@ func TestPointerVariantsOfClosedTypesFailClosed(t *testing.T) {
 			r.Messages = []Message{{Role: RoleUser, Content: []ContentBlock{&TextBlock{Text: "hi"}}}}
 		},
 		"nil content block": func(r *LlmRequest) { r.Messages = []Message{{Role: RoleUser, Content: []ContentBlock{nil}}} },
+		"unknown role": func(r *LlmRequest) {
+			r.Messages = append(r.Messages, Message{Role: Role("tool"), Content: []ContentBlock{TextBlock{Text: "x"}}})
+		},
+		"empty role": func(r *LlmRequest) {
+			r.Messages = append(r.Messages, Message{Content: []ContentBlock{TextBlock{Text: "and tomorrow?"}}})
+		},
+		"unknown reasoning": func(r *LlmRequest) {
+			effort := ReasoningEffort("xhigh")
+			r.Reasoning = &effort
+		},
 	}
 	for name, mutate := range cases {
 		req := base()

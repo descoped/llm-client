@@ -252,27 +252,27 @@ fn walk_dialect(
                 ));
             }
         }
-        if ty_str == "object" {
-            if obj.get("additionalProperties") != Some(&Value::Bool(false)) {
-                return Err(DialectViolation::new(
-                    path,
-                    "object schema must specify additionalProperties: false",
-                ));
+        if ty_str == "object" && obj.get("additionalProperties") != Some(&Value::Bool(false)) {
+            return Err(DialectViolation::new(
+                path,
+                "object schema must specify additionalProperties: false",
+            ));
+        }
+    }
+
+    // `properties` holds schema nodes whatever the node's `type` (or its absence).
+    if let Some(props) = obj.get("properties").and_then(Value::as_object) {
+        let required: HashSet<&str> = obj
+            .get("required")
+            .and_then(Value::as_array)
+            .map(|arr| arr.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        for (prop_name, prop_schema) in props {
+            if !required.contains(prop_name.as_str()) {
+                *optional_count += 1;
             }
-            let required: HashSet<&str> = obj
-                .get("required")
-                .and_then(Value::as_array)
-                .map(|arr| arr.iter().filter_map(Value::as_str).collect())
-                .unwrap_or_default();
-            if let Some(props) = obj.get("properties").and_then(Value::as_object) {
-                for (prop_name, prop_schema) in props {
-                    if !required.contains(prop_name.as_str()) {
-                        *optional_count += 1;
-                    }
-                    let prop_path = child_pointer(&child_pointer(path, "properties"), prop_name);
-                    walk_dialect(prop_schema, &prop_path, defs, optional_count, any_of_count)?;
-                }
-            }
+            let prop_path = child_pointer(&child_pointer(path, "properties"), prop_name);
+            walk_dialect(prop_schema, &prop_path, defs, optional_count, any_of_count)?;
         }
     }
 

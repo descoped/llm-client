@@ -401,7 +401,8 @@ function runRoutingVectors(passed: string[], failed: string[]): void {
     catalog: unknown[];
     cases: Array<{
       id: string;
-      model: string;
+      operation?: "resolve_model_route" | "refuse_ambiguous_routes";
+      model?: string;
       profiles: unknown[];
       expected: {
         ok: boolean;
@@ -419,11 +420,22 @@ function runRoutingVectors(passed: string[], failed: string[]): void {
     const profiles = c.profiles.map((p) => ProviderProfile.fromJson(p));
     let ok = false;
     try {
-      const route = resolveModelRoute(c.model, catalog, profiles);
-      if (c.expected.ok) {
-        ok =
-          route.profile_id === c.expected.profile_id &&
-          route.canonical_model === c.expected.canonical_model;
+      const operation = c.operation ?? "resolve_model_route";
+      switch (operation) {
+        case "resolve_model_route": {
+          const route = resolveModelRoute(c.model ?? "", catalog, profiles);
+          ok =
+            c.expected.ok &&
+            route.profile_id === c.expected.profile_id &&
+            route.canonical_model === c.expected.canonical_model;
+          break;
+        }
+        case "refuse_ambiguous_routes":
+          refuseAmbiguousRoutes(catalog, profiles);
+          ok = c.expected.ok && c.expected.profile_id === undefined;
+          break;
+        default:
+          assertNever(operation);
       }
     } catch (err) {
       if (!c.expected.ok && err instanceof ModelRoutingError) {
@@ -700,6 +712,30 @@ function runCassetteVectors(passed: string[], failed: string[]): void {
       console.error(
         `FAIL ${c.id}\ncanon got: ${canon}\ncanon exp: ${c.expected_canonical_json}\nsha got: ${sha}`,
       );
+      failed.push(c.id);
+    }
+  }
+}
+
+function runRequestDecodingVectors(passed: string[], failed: string[]): void {
+  const doc = loadJson(join(REPO_ROOT, "tck/vectors/request-decoding.json")) as {
+    cases: Array<{ id: string; request: unknown; expected: { ok: boolean } }>;
+  };
+  for (const c of doc.cases) {
+    let decoded: boolean;
+    try {
+      parseLlmRequest(c.request);
+      decoded = true;
+    } catch (err) {
+      if (!(err instanceof LlmClientError)) {
+        throw err;
+      }
+      decoded = false;
+    }
+    if (decoded === c.expected.ok) {
+      passed.push(c.id);
+    } else {
+      console.error(`FAIL ${c.id}: decoded=${decoded}`);
       failed.push(c.id);
     }
   }
@@ -1295,6 +1331,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
       runRetryVectors(passed, failed);
       runSafeHeaderVectors(passed, failed);
       runCassetteVectors(passed, failed);
+      runRequestDecodingVectors(passed, failed);
       runResponseHelperVectors(passed, failed);
       runMessageHelperVectors(passed, failed);
       await runWireSuites(server.baseUrl, passed, failed);

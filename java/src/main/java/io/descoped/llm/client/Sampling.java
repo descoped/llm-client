@@ -21,6 +21,29 @@ public record Sampling(
     private static final Set<String> KNOWN_FIELDS = Set.of("temperature", "top_p", "top_k");
 
     /**
+     * Validates the sampling controls: a JSON number is finite, and {@code top_k} is never
+     * negative.
+     *
+     * @throws io.descoped.llm.client.error.LlmProviderException {@link
+     *     LlmProviderError.Configuration} for a non-finite {@code temperature} or {@code top_p}, or
+     *     a negative {@code top_k}
+     */
+    public Sampling {
+        if (temperature != null && !Double.isFinite(temperature)) {
+            throw new LlmProviderError.Configuration("sampling.temperature must be a finite number")
+                    .toException();
+        }
+        if (topP != null && !Double.isFinite(topP)) {
+            throw new LlmProviderError.Configuration("sampling.top_p must be a finite number")
+                    .toException();
+        }
+        if (topK != null && topK < 0) {
+            throw new LlmProviderError.Configuration("sampling.top_k must not be negative")
+                    .toException();
+        }
+    }
+
+    /**
      * Serializes non-null sampling fields to JSON.
      *
      * @return JSON object

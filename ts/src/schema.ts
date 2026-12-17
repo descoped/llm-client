@@ -1,4 +1,5 @@
 import { ToolCoercionError } from "./error.js";
+import { compareCodePoints } from "./routing.js";
 import {
   isPlainObject,
   type JsonObject,
@@ -104,7 +105,7 @@ function collectRefs(node: unknown, out: string[]): void {
 function checkRefCycles(defs: ReadonlyMap<string, unknown>): void {
   // 0 = unvisited, 1 = visiting, 2 = visited
   const color = new Map<string, number>();
-  const sortedKeys = [...defs.keys()].sort();
+  const sortedKeys = [...defs.keys()].sort(compareCodePoints);
   for (const start of sortedKeys) {
     if ((color.get(start) ?? 0) !== 0) {
       continue;
@@ -214,32 +215,32 @@ function walkDialect(
     if (!ALLOWED_SCHEMA_TYPES.has(ty)) {
       throw new SchemaDialectError({ path, reason: `unsupported JSON Schema type '${ty}'` });
     }
-    if (ty === "object") {
-      if (node["additionalProperties"] !== false) {
-        throw new SchemaDialectError({
-          path,
-          reason: "object schema must specify additionalProperties: false",
-        });
-      }
-      const required = new Set<string>();
-      const rawReq = node["required"];
-      if (Array.isArray(rawReq)) {
-        for (const item of rawReq) {
-          if (typeof item === "string") {
-            required.add(item);
-          }
+    if (ty === "object" && node["additionalProperties"] !== false) {
+      throw new SchemaDialectError({
+        path,
+        reason: "object schema must specify additionalProperties: false",
+      });
+    }
+  }
+
+  // `properties` holds schema nodes whatever the node's `type` (or its absence).
+  const props = node["properties"];
+  if (isPlainObject(props)) {
+    const required = new Set<string>();
+    const rawReq = node["required"];
+    if (Array.isArray(rawReq)) {
+      for (const item of rawReq) {
+        if (typeof item === "string") {
+          required.add(item);
         }
       }
-      const props = node["properties"];
-      if (isPlainObject(props)) {
-        for (const propName of Object.keys(props).sort()) {
-          if (!required.has(propName)) {
-            counters.optionalCount += 1;
-          }
-          const propPath = childPointer(childPointer(path, "properties"), propName);
-          walkDialect(props[propName], propPath, defs, counters);
-        }
+    }
+    for (const propName of Object.keys(props).sort(compareCodePoints)) {
+      if (!required.has(propName)) {
+        counters.optionalCount += 1;
       }
+      const propPath = childPointer(childPointer(path, "properties"), propName);
+      walkDialect(props[propName], propPath, defs, counters);
     }
   }
 
@@ -260,7 +261,7 @@ function walkDialect(
     for (const container of ["$defs", "definitions"] as const) {
       const map = node[container];
       if (isPlainObject(map)) {
-        for (const name of Object.keys(map).sort()) {
+        for (const name of Object.keys(map).sort(compareCodePoints)) {
           const dPath = childPointer(childPointer(path, container), name);
           walkDialect(map[name], dPath, defs, counters);
         }

@@ -319,13 +319,21 @@ def _run_routing_vectors(root: pathlib.Path, passed: list[str], failed: list[str
         cid: str = case["id"]
         profiles = [ProviderProfile.from_dict(p) for p in case["profiles"]]
         exp = case["expected"]
+        operation = case.get("operation", "resolve_model_route")
         try:
-            route = resolve_model_route(case["model"], catalog, profiles)
-            if (
-                exp["ok"]
-                and route.profile_id == exp["profile_id"]
-                and route.canonical_model == exp["canonical_model"]
-            ):
+            if operation == "refuse_ambiguous_routes":
+                refuse_ambiguous_routes(catalog, profiles)
+                ok = exp["ok"] and "profile_id" not in exp
+            elif operation == "resolve_model_route":
+                route = resolve_model_route(case["model"], catalog, profiles)
+                ok = (
+                    exp["ok"]
+                    and route.profile_id == exp["profile_id"]
+                    and route.canonical_model == exp["canonical_model"]
+                )
+            else:
+                raise AssertionError(f"unknown model-routing operation {operation!r} in {cid}")
+            if ok:
                 passed.append(cid)
             else:
                 failed.append(cid)
@@ -491,6 +499,21 @@ def _run_cassette_vectors(root: pathlib.Path, passed: list[str], failed: list[st
         canon = jcs_canonicalize(req.to_dict())
         sha = request_digest(req)
         if canon == case["expected_canonical_json"] and sha == case["expected_sha256_hex"]:
+            passed.append(cid)
+        else:
+            failed.append(cid)
+
+
+def _run_request_decoding_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -> None:
+    doc = _load_json(root / "tck" / "vectors" / "request-decoding.json")
+    for case in doc["cases"]:
+        cid: str = case["id"]
+        try:
+            LlmRequest.from_dict(case["request"])
+            decoded = True
+        except LlmProviderError:
+            decoded = False
+        if decoded == case["expected"]["ok"]:
             passed.append(cid)
         else:
             failed.append(cid)
@@ -924,6 +947,7 @@ async def test_tck_conformance_100_percent() -> None:
         _run_retry_vectors(root, passed, failed)
         _run_safe_header_vectors(root, passed, failed)
         _run_cassette_vectors(root, passed, failed)
+        _run_request_decoding_vectors(root, passed, failed)
         _run_response_helper_vectors(root, passed, failed)
         _run_message_helper_vectors(root, passed, failed)
         await _run_wire_suites(root, server.base_url, passed, failed)

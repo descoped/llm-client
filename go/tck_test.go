@@ -326,15 +326,34 @@ func runRoutingVectors(t *testing.T, root string, passed, failed *[]string) {
 			}
 			profiles = append(profiles, p)
 		}
-		res, err := ResolveModelRoute(model, catalog, profiles)
+		operation, hasOp := jsonString(c, "operation")
+		if !hasOp {
+			operation = "resolve_model_route"
+		}
+		var res ResolvedModelRoute
+		var err error
+		switch operation {
+		case "resolve_model_route":
+			res, err = ResolveModelRoute(model, catalog, profiles)
+		case "refuse_ambiguous_routes":
+			err = RefuseAmbiguousRoutes(catalog, profiles)
+		default:
+			t.Fatalf("%s: unknown model-routing operation %q", id, operation)
+		}
 		exp, _ := jsonMap(c, "expected")
 		wantOK, _ := jsonBool(exp, "ok")
 
 		ok := false
 		if wantOK {
-			wantPID, _ := jsonString(exp, "profile_id")
-			wantCM, _ := jsonString(exp, "canonical_model")
-			ok = err == nil && res.ProfileID == wantPID && res.CanonicalModel == wantCM
+			switch operation {
+			case "resolve_model_route":
+				wantPID, hasPID := jsonString(exp, "profile_id")
+				wantCM, hasCM := jsonString(exp, "canonical_model")
+				ok = err == nil && hasPID && hasCM && res.ProfileID == wantPID && res.CanonicalModel == wantCM
+			case "refuse_ambiguous_routes":
+				_, hasPID := exp["profile_id"]
+				ok = err == nil && !hasPID
+			}
 		} else {
 			var re *ModelRouteError
 			if errors.As(err, &re) {
@@ -668,6 +687,26 @@ func runCassetteVectors(t *testing.T, root string, passed, failed *[]string) {
 			*passed = append(*passed, id)
 		} else {
 			t.Logf("FAIL %s\ncanon got: %s\ncanon exp: %s\nsha got: %s\nsha exp: %s", id, canon, expCanon, sha, expSha)
+			*failed = append(*failed, id)
+		}
+	}
+}
+
+func runRequestDecodingVectors(t *testing.T, root string, passed, failed *[]string) {
+	doc := loadJSONFile(t, filepath.Join(root, "tck", "vectors", "request-decoding.json"))
+	cases, _ := jsonSlice(doc, "cases")
+	for _, rawCase := range cases {
+		c := rawCase.(map[string]any)
+		id, _ := jsonString(c, "id")
+		reqBytes, _ := marshalJSONNoEscape(c["request"])
+		var req LlmRequest
+		err := json.Unmarshal(reqBytes, &req)
+		exp, _ := jsonMap(c, "expected")
+		wantOK, _ := jsonBool(exp, "ok")
+		if (err == nil) == wantOK {
+			*passed = append(*passed, id)
+		} else {
+			t.Logf("FAIL %s: unmarshal error %v", id, err)
 			*failed = append(*failed, id)
 		}
 	}
@@ -1344,6 +1383,7 @@ func TestTCKConformance100Percent(t *testing.T) {
 	runRetryVectors(t, root, &passed, &failed)
 	runSafeHeaderVectors(t, root, &passed, &failed)
 	runCassetteVectors(t, root, &passed, &failed)
+	runRequestDecodingVectors(t, root, &passed, &failed)
 	runResponseHelperVectors(t, root, &passed, &failed)
 	runMessageHelperVectors(t, root, &passed, &failed)
 	runWireSuites(t, root, serverURL, &passed, &failed)

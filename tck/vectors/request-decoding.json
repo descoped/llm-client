@@ -1,0 +1,102 @@
+{
+  "suite": "request-decoding",
+  "cases": [
+    {
+      "id": "vectors/request/ok-unit-variants",
+      "description": "The JSON form of an LlmRequest whose tool_choice and response_format are unit variants carrying only kind decodes",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hello" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "tool_choice": { "kind": "auto" },
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/request/ok-struct-variants",
+      "description": "The JSON form of an LlmRequest whose tool_choice and response_format are struct variants with exactly their fields decodes",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hello" }] }],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Lookup weather",
+            "input_schema": { "type": "object", "additionalProperties": false, "required": [], "properties": {} }
+          }
+        ],
+        "tool_choice": { "kind": "tool", "name": "get_weather" },
+        "response_format": {
+          "kind": "json_schema",
+          "name": "reply",
+          "schema": { "type": "object", "additionalProperties": false, "required": [], "properties": {} }
+        },
+        "sampling": {}
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/request/err-unknown-key-on-tool-choice-auto",
+      "description": "tool_choice of kind auto with a name is refused, not read as auto",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hello" }] }],
+        "max_tokens": 64,
+        "tool_choice": { "kind": "auto", "name": "get_weather" }
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/request/err-unknown-key-on-tool-choice-none",
+      "description": "tool_choice of kind none with a stray key is refused",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hello" }] }],
+        "max_tokens": 64,
+        "tool_choice": { "name": "get_weather", "kind": "none" }
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/request/err-unknown-key-on-tool-choice-required",
+      "description": "tool_choice of kind required with a name is refused, not read as required",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hello" }] }],
+        "max_tokens": 64,
+        "tool_choice": { "kind": "required", "name": "get_weather" }
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/request/err-unknown-key-on-response-format-auto",
+      "description": "response_format of kind auto with a name and schema is refused, not read as auto",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hello" }] }],
+        "max_tokens": 64,
+        "response_format": {
+          "kind": "auto",
+          "name": "reply",
+          "schema": { "type": "object", "additionalProperties": false, "required": [], "properties": {} }
+        }
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/request/err-unknown-key-on-tool-choice-tool",
+      "description": "tool_choice of kind tool with a key beyond name is refused",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hello" }] }],
+        "max_tokens": 64,
+        "tool_choice": { "kind": "tool", "name": "get_weather", "strict": true }
+      },
+      "expected": { "ok": false }
+    }
+  ]
+}

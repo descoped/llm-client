@@ -702,4 +702,21 @@ final class SecurityAndRegressionTest {
                         new StreamingChunk.UpstreamRouteChunk(new UpstreamRoute("0.01", "id")));
         assertEquals(12, chunks.size());
     }
+
+    @Test
+    void nonFiniteOrNegativeSamplingIsRefusedAsConfiguration() {
+        List<Runnable> invalid =
+                List.of(
+                        () -> new Sampling(Double.NaN, null, null),
+                        () -> new Sampling(Double.POSITIVE_INFINITY, null, null),
+                        () -> new Sampling(null, Double.NEGATIVE_INFINITY, null),
+                        () -> new Sampling(null, Double.NaN, null),
+                        () -> new Sampling(null, null, -1));
+        for (Runnable build : invalid) {
+            LlmProviderException ex = assertThrows(LlmProviderException.class, build::run);
+            assertInstanceOf(LlmProviderError.Configuration.class, ex.error());
+        }
+        Sampling ok = new Sampling(0.7, 1.0, 0);
+        assertEquals(0, ok.topK());
+    }
 }

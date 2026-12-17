@@ -281,6 +281,12 @@ export function preflightCheck(
       throw err;
     }
   }
+  for (const field of ["temperature", "top_p"] as const) {
+    const value = request.sampling[field];
+    if (value !== undefined && !Number.isFinite(value)) {
+      throw LlmClientError.configuration(`sampling.${field} must be a finite number`);
+    }
+  }
   const kind = provider.kind();
   switch (kind) {
     case "openai":

@@ -3,6 +3,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 
+/// Refuses every key but `kind` on a unit variant of an internally tagged enum: the enum's
+/// `deny_unknown_fields` does not reach its unit variants (spec §1.5).
+pub(crate) fn no_fields<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<(), D::Error> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct NoFields {}
+    NoFields::deserialize(deserializer).map(|_| ())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
@@ -164,16 +173,22 @@ pub struct ToolDefinition {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ToolChoice {
+    #[serde(deserialize_with = "no_fields")]
     Auto,
+    #[serde(deserialize_with = "no_fields")]
     None,
+    #[serde(deserialize_with = "no_fields")]
     Required,
-    Tool { name: String },
+    Tool {
+        name: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ResponseFormat {
     #[default]
+    #[serde(deserialize_with = "no_fields")]
     Auto,
     JsonSchema {
         name: String,
@@ -284,27 +299,45 @@ impl LlmRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SafetyCategory {
+    #[serde(deserialize_with = "no_fields")]
     Safety,
+    #[serde(deserialize_with = "no_fields")]
     Recitation,
+    #[serde(deserialize_with = "no_fields")]
     Blocklist,
+    #[serde(deserialize_with = "no_fields")]
     ProhibitedContent,
+    #[serde(deserialize_with = "no_fields")]
     SensitivePii,
+    #[serde(deserialize_with = "no_fields")]
     MalformedToolCall,
+    #[serde(deserialize_with = "no_fields")]
     Cyber,
+    #[serde(deserialize_with = "no_fields")]
     Bio,
+    #[serde(deserialize_with = "no_fields")]
     FrontierLlm,
+    #[serde(deserialize_with = "no_fields")]
     GeneralHarms,
-    Other { reason: String },
+    Other {
+        reason: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum FinishReason {
+    #[serde(deserialize_with = "no_fields")]
     EndTurn,
+    #[serde(deserialize_with = "no_fields")]
     MaxTokens,
+    #[serde(deserialize_with = "no_fields")]
     StopSequence,
+    #[serde(deserialize_with = "no_fields")]
     ToolUse,
-    Filtered { reason: SafetyCategory },
+    Filtered {
+        reason: SafetyCategory,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -475,6 +508,7 @@ pub enum StreamingChunk {
     ToolUseSignature {
         signature: String,
     },
+    #[serde(deserialize_with = "no_fields")]
     ToolUseStop,
     MessageDelta {
         #[serde(default, skip_serializing_if = "Option::is_none")]

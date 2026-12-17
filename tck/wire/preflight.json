@@ -143,6 +143,35 @@
       }
     },
     {
+      "id": "wire/preflight/err-blank-tool-name",
+      "description": "A whitespace-only tool name in request.tools fails closed as configuration before egress",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Use tools" }] }],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "  ",
+            "description": "Blank name",
+            "input_schema": { "type": "object", "additionalProperties": false, "properties": {} }
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "configuration" }
+      }
+    },
+    {
       "id": "wire/preflight/err-validate-dialect-failure",
       "description": "Invalid ResponseFormat json_schema (missing additionalProperties: false) fails closed before egress",
       "mode": "unary",
@@ -183,6 +212,52 @@
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "request": {
         "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": { "top_k": 40 }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "configuration" }
+      }
+    },
+    {
+      "id": "wire/preflight/err-compat-unsupported-top-k",
+      "description": "Passing sampling.top_k to openai_compatible (Chat Completions) fails closed as configuration before egress",
+      "mode": "unary",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": { "top_k": 40 }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "configuration" }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openrouter-unsupported-top-k",
+      "description": "Passing sampling.top_k to openrouter fails closed as configuration before egress",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter"
+      },
+      "credential": { "kind": "api_key", "key": "sk-or-tck" },
+      "request": {
+        "model": "anthropic/claude-sonnet-4-5",
         "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
         "max_tokens": 32,
         "tools": [],

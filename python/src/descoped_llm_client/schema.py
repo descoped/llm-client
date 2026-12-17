@@ -251,27 +251,29 @@ def _walk_dialect(
             raise DialectViolationError(
                 DialectViolation(path=path, reason=f"unsupported JSON Schema type '{ty}'")
             )
-        if ty == "object":
-            if node.get("additionalProperties") is not False:
-                raise DialectViolationError(
-                    DialectViolation(
-                        path=path,
-                        reason="object schema must specify additionalProperties: false",
-                    )
+        if ty == "object" and node.get("additionalProperties") is not False:
+            raise DialectViolationError(
+                DialectViolation(
+                    path=path,
+                    reason="object schema must specify additionalProperties: false",
                 )
-            req_raw = node.get("required")
-            required: set[str] = (
-                {item for item in req_raw if isinstance(item, str)}
-                if isinstance(req_raw, list)
-                else set()
             )
-            props = node.get("properties")
-            if isinstance(props, Mapping):
-                for prop_name, prop_schema in props.items():
-                    if prop_name not in required:
-                        counts[0] += 1
-                    prop_path = _child_pointer(_child_pointer(path, "properties"), str(prop_name))
-                    _walk_dialect(prop_schema, prop_path, defs, counts)
+
+    # `properties` holds schema nodes whatever the node's `type` (or its absence).
+    props = node.get("properties")
+    if isinstance(props, Mapping):
+        req_raw = node.get("required")
+        required: set[str] = (
+            {item for item in req_raw if isinstance(item, str)}
+            if isinstance(req_raw, list)
+            else set()
+        )
+        # Names in code-point order (spec §5.2); Python orders str by code point.
+        for prop_name in sorted(props):
+            if prop_name not in required:
+                counts[0] += 1
+            prop_path = _child_pointer(_child_pointer(path, "properties"), str(prop_name))
+            _walk_dialect(props[prop_name], prop_path, defs, counts)
 
     if "items" in node:
         _walk_dialect(node["items"], _child_pointer(path, "items"), defs, counts)
@@ -287,9 +289,9 @@ def _walk_dialect(
         for container in ("$defs", "definitions"):
             sub = node.get(container)
             if isinstance(sub, Mapping):
-                for name, def_schema in sub.items():
+                for name in sorted(sub):
                     d_path = _child_pointer(_child_pointer(path, container), str(name))
-                    _walk_dialect(def_schema, d_path, defs, counts)
+                    _walk_dialect(sub[name], d_path, defs, counts)
 
 
 def is_strict_conformant(schema: Any) -> bool:

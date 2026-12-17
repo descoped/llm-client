@@ -254,6 +254,12 @@ def preflight_check(
                 f"response_format schema violation at '{v.path}': {v.reason}"
             ) from exc
 
+    for field, value in (
+        ("temperature", request.sampling.temperature),
+        ("top_p", request.sampling.top_p),
+    ):
+        if value is not None and not math.isfinite(value):
+            raise LlmProviderError.configuration(f"sampling.{field} must be a finite number")
     kind = provider.kind()
     match kind:
         case ProviderKind.OPENAI | ProviderKind.OPENAI_COMPATIBLE | ProviderKind.OPENROUTER:
