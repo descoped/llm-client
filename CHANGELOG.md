@@ -21,7 +21,6 @@ All notable changes to `descoped/llm-client` are documented here.
 - **Java:** `ClientOptions` refuses a duration the egress cannot count in `long` nanoseconds (above about 292 years, such as `ChronoUnit.FOREVER.getDuration()` or Kotlin's `Duration.INFINITE`) with `configuration`. Such a value used to build and then throw `ArithmeticException` from `dispatch`, and from a stream only after the request was sent (spec §6.1).
 - **Java:** `ProviderProfile` refuses a `base_url` whose host `java.net.URI` cannot parse as a server name (`my_host.example.com`, a non-ASCII or percent-encoded name, `a..b`) with `invalid_base_url`. Such a profile used to build, and every call then threw `IllegalArgumentException` from `java.net.http`.
 - **TypeScript:** a timeout or retry wait above `2^31 - 1` ms no longer fires after 1 ms. Node.js clamps such a `setTimeout` to 1 ms, so a very long `streamIdleMs`, `unaryDeadlineMs` or `awaitingResponseMs` failed every call with `upstream_timeout`; timers are now armed at most `2^31 - 1` ms. TCK wire cases `unary-deadline-above-32-bit-ms` and `stream-timeouts-above-32-bit-ms` pin it in every language.
-- **TypeScript:** `ReplayProvider.fromCassette` validates the cassette strictly, as the other languages' cassette loaders do (spec §1.5): an unknown key, a capability, finish reason or usage outside the vocabulary, or a missing field fails with `configuration` instead of being replayed as a valid response or failing later as a `TypeError`.
 
 ### Added
 
