@@ -91,10 +91,17 @@ function isLoopbackAuthority(authority: string): boolean {
 }
 
 function validateAndNormalizeBaseUrl(raw: string): { normalized: string; loopback: boolean } {
-  if (raw.length === 0 || raw !== raw.trim()) {
+  if (raw.length === 0) {
     throw new ProfileValidationError({
       kind: "invalid_base_url",
-      detail: "base_url must not be empty or have leading/trailing whitespace",
+      detail: "base_url must not be empty",
+    });
+  }
+  // Whitespace is the Unicode White_Space property (spec §2.5).
+  if (/\p{White_Space}/u.test(raw)) {
+    throw new ProfileValidationError({
+      kind: "invalid_base_url",
+      detail: "base_url must not contain whitespace",
     });
   }
   for (let i = 0; i < raw.length; i++) {
@@ -280,13 +287,17 @@ export class ProviderProfile {
     let apiVersion: string | undefined;
     let deployment: string | undefined;
     if (rawApiVersion !== undefined && rawDeployment !== undefined) {
-      if (rawApiVersion.trim().length === 0 || rawDeployment.trim().length === 0) {
+      // Blank and surrounding whitespace are the Unicode White_Space property (spec §2.5), not
+      // `String.prototype.trim`'s set.
+      const whiteSpaceOnly = /^\p{White_Space}*$/u;
+      if (whiteSpaceOnly.test(rawApiVersion) || whiteSpaceOnly.test(rawDeployment)) {
         throw new ProfileValidationError({
           kind: "invalid_azure_config",
           detail: "api_version and deployment must be non-empty",
         });
       }
-      if (rawDeployment.trim() === "." || rawDeployment.trim() === "..") {
+      const deploymentCore = rawDeployment.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
+      if (deploymentCore === "." || deploymentCore === "..") {
         throw new ProfileValidationError({
           kind: "invalid_azure_config",
           detail: "deployment must not be '.' or '..'",

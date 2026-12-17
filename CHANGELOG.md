@@ -13,6 +13,11 @@ All notable changes to `descoped/llm-client` are documented here.
   every language (spec §7), as TypeScript already treated it; Rust, Python, Java and Go reported it. A total of
   several counts (Anthropic `input_tokens`, Gemini `output_tokens`) above `2^53 - 1` is `2^53 - 1` in every language;
   TypeScript rounded it and the others returned it exactly.
+- A `base_url` with Unicode `White_Space` anywhere in it, or a C0 control or DEL, is refused as `invalid_base_url` in
+  every language (spec §2.3); it is never trimmed. Rust refused only edge whitespace and percent-encoded the rest;
+  TypeScript, Python and Java accepted inner non-ASCII whitespace such as U+3000. A blank Azure `api_version` or
+  `deployment` is one that is empty or `White_Space` only (spec §2.5): Java read U+3000 as not blank, TypeScript
+  U+0085. Profile vectors now also pin a plain fragment and a `.` deployment.
 - **Python:** an adapter refused for its observer wipes the copy of the secret it made, so none is left behind unwiped.
 - **CI:** a re-run on main of a commit whose run already succeeded tests every language instead of diffing the commit against itself and testing nothing (CI and CodeQL).
 - **Java, Go and Python:** a `base_url` host with a full-width or other compatibility form of a URL delimiter (`https://user＠evil.com`, `https://good.com？q=1`, `https://good.com＃frag`, `https://evil.com：99999`) is refused with `invalid_base_url`, as Rust and TypeScript already did. In Java the IDNA conversion of an internationalized host turned such a character into the real delimiter after the userinfo, query, fragment and port checks had run; it now applies the STD3 rules and checks the converted URL again. Go accepted the profile and failed only when sending. Python's `urlsplit` caught only the full-width `@ ? # : /`, not `\` or `%`. Spec §2.3 now states the rule; TCK vectors `vectors/profile/err-fullwidth-*` (full-width `@ ? # : / \ %`) pin it in every language.

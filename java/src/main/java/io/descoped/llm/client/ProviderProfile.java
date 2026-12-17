@@ -12,12 +12,19 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
 /**
  * Validated, immutable, secret-free provider profile ({@code spec/v0.1.md} §2.3).
  */
 public final class ProviderProfile {
+    /** The Unicode White_Space property (spec §2.5). */
+    private static final Pattern WHITE_SPACE = Pattern.compile("\\p{IsWhite_Space}");
+
+    private static final Pattern WHITE_SPACE_EDGES =
+            Pattern.compile("^\\p{IsWhite_Space}+|\\p{IsWhite_Space}+$");
+
     private static final Set<String> KNOWN_FIELDS =
             Set.of(
                     "id",
@@ -89,12 +96,13 @@ public final class ProviderProfile {
         String apiVersion = null;
         String deployment = null;
         if (params.apiVersion() != null && params.deployment() != null) {
-            if (params.apiVersion().trim().isEmpty() || params.deployment().trim().isEmpty()) {
+            if (stripWhiteSpace(params.apiVersion()).isEmpty()
+                    || stripWhiteSpace(params.deployment()).isEmpty()) {
                 throw new ProfileError.InvalidAzureConfig(
                                 "api_version and deployment must be non-empty")
                         .toException();
             }
-            String trimmedDeployment = params.deployment().trim();
+            String trimmedDeployment = stripWhiteSpace(params.deployment());
             if (trimmedDeployment.equals(".") || trimmedDeployment.equals("..")) {
                 throw new ProfileError.InvalidAzureConfig("deployment must not be '.' or '..'")
                         .toException();
@@ -368,12 +376,21 @@ public final class ProviderProfile {
                                         .toException());
     }
 
+    /** {@code s} without surrounding Unicode White_Space (spec §2.5), unlike {@code trim}. */
+    private static String stripWhiteSpace(String s) {
+        return WHITE_SPACE_EDGES.matcher(s).replaceAll("");
+    }
+
     private record ValidatedUrl(String normalized, boolean loopback) {}
 
     private static ValidatedUrl validateAndNormalizeBaseUrl(String raw) {
-        if (raw.isEmpty() || !raw.equals(raw.trim())) {
+        if (raw.isEmpty()) {
             // Messages never echo raw: it may carry user:password@ userinfo.
             throw new ProfileError.InvalidBaseUrl("malformed URL").toException();
+        }
+        if (WHITE_SPACE.matcher(raw).find()) {
+            throw new ProfileError.InvalidBaseUrl("base_url must not contain whitespace")
+                    .toException();
         }
         URI uri;
         try {

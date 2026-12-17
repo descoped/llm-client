@@ -13,6 +13,7 @@ from typing import Any, Self, assert_never
 from descoped_llm_client.aggregator import StreamAggregator
 from descoped_llm_client.error import AggregatorError, LlmProviderError
 from descoped_llm_client.observer import LlmObserver
+from descoped_llm_client.profile import WHITE_SPACE
 from descoped_llm_client.schema import DialectViolationError, validate_dialect
 from descoped_llm_client.types import (
     LlmRequest,
@@ -201,17 +202,9 @@ class LlmProvider(ABC):
         await self.aclose()
 
 
-# The Unicode White_Space property (PropList.txt). str.isspace is a different set: it also takes
-# U+001C..U+001F, which are not White_Space.
-_WHITE_SPACE = frozenset(
-    "\t\n\v\f\r \u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008"
-    "\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
-)
-
-
 def _is_blank(text: str) -> bool:
     """Empty or whitespace-only, whitespace being the Unicode White_Space property (spec §2.5)."""
-    return all(ch in _WHITE_SPACE for ch in text)
+    return all(ch in WHITE_SPACE for ch in text)
 
 
 def preflight_check(

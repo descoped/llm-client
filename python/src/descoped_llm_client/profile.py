@@ -10,6 +10,13 @@ from urllib.parse import urlsplit
 from descoped_llm_client.error import ProfileError
 from descoped_llm_client.types import ProviderKind, ReasoningEffort
 
+# The Unicode White_Space property (PropList.txt, spec §2.5). str.isspace is a different set: it
+# also takes U+001C..U+001F, which are not White_Space.
+WHITE_SPACE = frozenset(
+    "\t\n\v\f\r \u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008"
+    "\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+)
+
 _IDENT_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$", re.ASCII)
 _KNOWN_PROFILE_FIELDS: frozenset[str] = frozenset(
     {
@@ -50,6 +57,8 @@ def validate_and_normalize_base_url(raw: str) -> tuple[str, bool]:
     if not raw or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in raw):
         # Messages never echo `raw`: it may carry `user:password@` userinfo.
         raise ProfileError.invalid_base_url("malformed URL")
+    if any(ch in WHITE_SPACE for ch in raw):
+        raise ProfileError.invalid_base_url("base_url must not contain whitespace")
     if "?" in raw or "#" in raw:
         raise ProfileError.invalid_base_url("base_url must not contain query or fragment")
     try:
@@ -137,11 +146,14 @@ class ProviderProfile:
                 raise ProfileError.field_not_honoured("deployment", self.kind)
 
         if self.api_version is not None and self.deployment is not None:
-            if not self.api_version.strip() or not self.deployment.strip():
+            # Blank and surrounding whitespace are the Unicode White_Space property (spec §2.5),
+            # not str.strip's set.
+            white_space = "".join(WHITE_SPACE)
+            if not self.api_version.strip(white_space) or not self.deployment.strip(white_space):
                 raise ProfileError.invalid_azure_config(
                     "api_version and deployment must be non-empty"
                 )
-            if self.deployment.strip() in {".", ".."}:
+            if self.deployment.strip(white_space) in {".", ".."}:
                 raise ProfileError.invalid_azure_config("deployment must not be '.' or '..'")
         elif self.api_version is not None or self.deployment is not None:
             raise ProfileError.invalid_azure_config(

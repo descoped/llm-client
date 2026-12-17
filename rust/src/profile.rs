@@ -350,9 +350,16 @@ fn is_bare_scheme(s: &str) -> bool {
 }
 
 fn validate_and_normalize_base_url(raw: &str) -> Result<(String, bool), ProfileError> {
-    if raw.trim() != raw {
+    // `char::is_whitespace` is the Unicode White_Space property (spec §2.5). The URL parser
+    // would strip or percent-encode both these and the C0 controls and DEL, never refuse them.
+    if raw.chars().any(char::is_whitespace) {
         return Err(ProfileError::InvalidBaseUrl {
-            detail: "base_url must not contain leading or trailing whitespace".into(),
+            detail: "base_url must not contain whitespace".into(),
+        });
+    }
+    if raw.chars().any(|c| c.is_ascii_control()) {
+        return Err(ProfileError::InvalidBaseUrl {
+            detail: "base_url must not contain control characters".into(),
         });
     }
     // The scheme must be followed directly by `//`: the authority judged below is then the
