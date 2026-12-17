@@ -83,6 +83,14 @@ jobs:
             exit 1
           fi
 
+      # A release publishes only the packages its CHANGELOG.md section names, and every package must carry the version
+      # (RELEASING.md): a release that does not publish Rust stops here. A dry run on main only warns.
+      - name: The release publishes Rust
+        if: steps.published.outputs.yes != 'true'
+        working-directory: .
+        run: |
+          .github/scripts/check-release.sh "$VERSION" Rust || { [ "$DRY_RUN" = true ] && echo "::warning::a real release stops here"; }
+
       - name: Verify crate version and package
         if: steps.published.outputs.yes != 'true'
         run: |

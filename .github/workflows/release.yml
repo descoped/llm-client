@@ -13,8 +13,10 @@ name: Release
 #    publisher API (CENTRAL_TOKEN_USER, CENTRAL_TOKEN_PASSWORD) and waits until the Portal has validated it; the Portal
 #    then publishes it automatically (publishingType=AUTOMATIC). A version already on Central is skipped. No tests run
 #    here: release:prepare ran them. Only a tag in main's history is released.
-# 2. GitHub release: only if the version is on repo1.maven.org (fails immediately if not; rerun later), creates or
-#    updates the GitHub release v<version> with the version's CHANGELOG.md section as its notes.
+# 2. GitHub release: when the release publishes Java, only once the version is on repo1.maven.org (fails immediately if
+#    not; rerun later); creates or updates the GitHub release v<version> with the version's CHANGELOG.md section as its
+#    notes. A release publishes only the packages its CHANGELOG.md section names on its 'Published:' line
+#    (.github/scripts/check-release.sh); step central refuses a release that does not publish Java.
 #
 # dry_run builds, signs and verifies the Central bundle from main at the given version without uploading or publishing:
 # it never receives the Central Portal token.
@@ -91,23 +93,13 @@ jobs:
             exit 1
           fi
 
-      # Before anything is signed or uploaded: the GitHub release uses this section as its notes, so a missing section
-      # stops a release here rather than halfway.
-      - name: The version's CHANGELOG section
+      # Before anything is signed or uploaded: every package carries the version, and the version's CHANGELOG.md section
+      # (the GitHub release's notes) names Java among the packages it publishes (RELEASING.md). A release that does not
+      # publish Java stops here, so it spends nothing of Central's monthly file budget. A dry run on main only warns.
+      - name: The release publishes Java
         if: steps.published.outputs.yes != 'true'
         run: |
-          section="$(awk -v v="$VERSION" '
-            $0 ~ "^## " { if (found) exit; if ($2 == v) { found = 1; next } }
-            found { print }
-          ' CHANGELOG.md)"
-          if ! grep -q '[^[:space:]]' <<< "$section"; then
-            if [ "$DRY_RUN" = true ]; then
-              echo "::warning::CHANGELOG.md has no section '## $VERSION' yet; a real release stops here"
-            else
-              echo "::error::CHANGELOG.md has no section '## $VERSION'; add it on main before release:prepare"
-              exit 1
-            fi
-          fi
+          .github/scripts/check-release.sh "$VERSION" Java || { [ "$DRY_RUN" = true ] && echo "::warning::a real release stops here"; }
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
         if: steps.published.outputs.yes != 'true'
@@ -203,9 +195,9 @@ jobs:
           echo "::error::Deployment $id was not validated in 30 minutes: inspect it in the Central Portal"
           exit 1
 
-  # Step github-release: checked first so nothing runs while the version is not yet on Maven Central.
+  # Step github-release: checked first so nothing runs while a release that publishes Java is not yet on Maven Central.
   on-central:
-    name: On Maven Central
+    name: The release, and Java on Maven Central
     if: inputs.step == 'github-release'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -213,7 +205,7 @@ jobs:
       VERSION: ${{ inputs.version }}
       DRY_RUN: ${{ inputs.dry_run }}
     steps:
-      - name: Is the version on repo1.maven.org
+      - name: The version and the branch
         run: |
           if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::version must be like 0.1.0, was '$VERSION'"
@@ -226,6 +218,20 @@ jobs:
           if [ "$GITHUB_REF" != refs/heads/main ]; then
             echo "::error::a release runs from main only: run it with --ref main, not $GITHUB_REF"
             exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: refs/tags/v${{ inputs.version }}
+          persist-credentials: false
+
+      # A release that does not publish Java has nothing to wait for: its packages are published in any order.
+      - name: Is Java on repo1.maven.org, when the release publishes it
+        run: |
+          published="$(.github/scripts/check-release.sh "$VERSION")"
+          if ! grep -qx Java <<< "$published"; then
+            echo "$VERSION does not publish Java (Published: $(paste -sd' ' <<< "$published"))"
+            exit 0
           fi
           pom="https://repo1.maven.org/maven2/io/descoped/llm/llm-client/$VERSION/llm-client-$VERSION.pom"
           if ! curl --silent --fail --head --output /dev/null "$pom"; then

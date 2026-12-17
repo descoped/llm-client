@@ -99,3 +99,7 @@ site-build:
     pnpm --dir site install --frozen-lockfile
     pnpm --dir site build
     pnpm --dir site check-links
+
+# Check a release before release:prepare: every package at the version, and CHANGELOG.md names what it publishes.
+release-check version:
+    .github/scripts/check-release.sh {{version}}

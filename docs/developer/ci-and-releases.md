@@ -119,8 +119,11 @@ links.
 
 Public releases are triggered manually by the owner from `main` using the release workflows described in
 [`RELEASING.md`](../../RELEASING.md). Every release shares one `v<version>` tag across all five packages (supporting six
-languages), and every release workflow accepts `dry_run=true` to verify packaging, signing, and metadata without
-publishing or pushing tags.
+languages) and bumps all five to that version, but publishes only the packages it changes: the `Published:` line of the
+version's `CHANGELOG.md` section names them, and each release workflow refuses any other
+(`.github/scripts/check-release.sh`, `just release-check <version>`). A package that is not published skips that
+version on its registry. Every release workflow accepts `dry_run=true` to verify packaging, signing, and metadata
+without publishing or pushing tags.
 
 | Language | Package or module coordinate | Release workflow | Registry target |
 |---|---|---|---|

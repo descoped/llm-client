@@ -15,11 +15,13 @@ program behaves the same in every language.
 
 [How it works](docs/how-it-works.md) goes through each part, and how the repository keeps the five implementations alike.
 
-> **Packages:** `0.1.0` is published on [crates.io](https://crates.io/crates/descoped-llm-client),
+> **Packages:** published on [crates.io](https://crates.io/crates/descoped-llm-client),
 > [npm](https://www.npmjs.com/package/@descoped/llm-client), [PyPI](https://pypi.org/project/descoped-llm-client/),
 > [Maven Central](https://central.sonatype.com/artifact/io.descoped.llm/llm-client), and the Go module proxy
-> ([pkg.go.dev](https://pkg.go.dev/github.com/descoped/llm-client/go), tag `go/v0.1.0`). Java development `SNAPSHOT`
-> builds are published from `main` to `https://maven.descoped.io/`.
+> ([pkg.go.dev](https://pkg.go.dev/github.com/descoped/llm-client/go), tags `go/v<version>`). The five share one version
+> number, and a release publishes only the packages it changes, so a package can skip a version; each `CHANGELOG.md`
+> section says which packages it published. Java development `SNAPSHOT` builds are published from `main` to
+> `https://maven.descoped.io/`.
 
 ## What it does
 
@@ -142,7 +144,8 @@ that write code against the library. The index lists every page.
 | [`spec/v0.1.md`](spec/v0.1.md) | The normative specification, with JSON schemas in [`spec/schemas/`](spec/schemas) |
 | [`tck/README.md`](tck/README.md) | The shared test suite: vectors, wire scenarios and the loopback server |
 | Language READMEs | [Rust](rust/README.md), [TypeScript](ts/README.md), [Python](python/README.md), [Java / Kotlin](java/README.md), [Go](go/README.md) |
-| [`CHANGELOG.md`](CHANGELOG.md) | What changed in each release |
+| [`CHANGELOG.md`](CHANGELOG.md) | What changed in each release, and which packages it published |
+| [`RELEASING.md`](RELEASING.md) | How a release is made: one version for all five packages, published only where it changed |
 
 ## Contributing
 
