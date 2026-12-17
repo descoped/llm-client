@@ -195,6 +195,16 @@ def validate_cassette_digests(path: pathlib.Path, doc: dict[str, Any]) -> list[s
     errors: list[str] = []
     for case in doc.get("cases", []):
         cid = case.get("id", "<missing>")
+        if "cassette" in case:
+            # A replay case: every step expected to replay a response must hit a recorded digest.
+            recorded = {e.get("request_digest") for e in case["cassette"].get("entries", [])}
+            for i, step in enumerate(case.get("steps", [])):
+                if "expected_response" not in step:
+                    continue
+                digest = hashlib.sha256(jcs_dumps(step["request"]).encode("utf-8")).hexdigest()
+                if digest not in recorded:
+                    errors.append(f"{path} ({cid}): step {i} request digest {digest} is not recorded")
+            continue
         canonical = jcs_dumps(case["request"])
         digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
         if canonical != case.get("expected_canonical_json"):

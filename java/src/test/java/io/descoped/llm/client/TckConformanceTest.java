@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.descoped.llm.client.cassette.JcsCanonicalizer;
+import io.descoped.llm.client.cassette.LlmCassette;
+import io.descoped.llm.client.cassette.ReplayProvider;
 import io.descoped.llm.client.egress.RetryPolicy;
 import io.descoped.llm.client.egress.SafeHeaders;
 import io.descoped.llm.client.error.AggregatorException;
@@ -111,6 +113,7 @@ final class TckConformanceTest {
             runSafeHeaderVectors(root, passed, failed);
             runCassetteVectors(root, passed, failed);
             runRequestDecodingVectors(root, passed, failed);
+            runCassetteReplayVectors(root, passed, failed);
             runResponseHelperVectors(root, passed, failed);
             runMessageHelperVectors(root, passed, failed);
             runWireSuites(root, controlHttp, server.baseUrl(), passed, failed);
@@ -672,6 +675,9 @@ final class TckConformanceTest {
         JsonValue.JsonObject doc = loadJsonObject(root.resolve("tck/vectors/cassette-digest.json"));
         for (JsonValue caseVal : doc.getArray("cases").orElseThrow().elements()) {
             JsonValue.JsonObject c = caseVal.asObject().orElseThrow();
+            if (c.containsKey("cassette")) {
+                continue;
+            }
             String id = c.getString("id").orElseThrow();
             LlmRequest req = LlmRequest.fromJson(c.get("request"));
             String canon = JcsCanonicalizer.canonicalize(req.toJson());
@@ -718,6 +724,92 @@ final class TckConformanceTest {
                 System.err.println("FAIL " + id + ": decoded=" + decoded);
             }
             (ok ? passed : failed).add(id);
+        }
+    }
+
+    /**
+     * Cassette replay cases (spec §6.4): the cassette is loaded through its strict JSON form, then
+     * each step runs against a {@link ReplayProvider}.
+     */
+    private static void runCassetteReplayVectors(
+            Path root, List<String> passed, List<String> failed) throws IOException {
+        JsonValue.JsonObject doc = loadJsonObject(root.resolve("tck/vectors/cassette-digest.json"));
+        for (JsonValue caseVal : doc.getArray("cases").orElseThrow().elements()) {
+            JsonValue.JsonObject c = caseVal.asObject().orElseThrow();
+            if (!c.containsKey("cassette")) {
+                continue;
+            }
+            String id = c.getString("id").orElseThrow();
+            try {
+                runCassetteReplayCase(c);
+                passed.add(id);
+            } catch (AssertionError | LlmProviderException ex) {
+                System.err.println("FAIL " + id + ": " + ex);
+                failed.add(id);
+            }
+        }
+    }
+
+    private static void runCassetteReplayCase(JsonValue.JsonObject c) {
+        if (c.containsKey("expected_refused")) {
+            try {
+                LlmCassette.fromJson(c.get("cassette"));
+            } catch (LlmProviderException expected) {
+                return;
+            }
+            throw new AssertionError("cassette loaded, expected a refusal");
+        }
+        ProviderKind kind = ProviderKind.fromWireValue(c.getString("provider_kind").orElseThrow());
+        ReplayProvider replayer =
+                ReplayProvider.fromCassette(kind, LlmCassette.fromJson(c.get("cassette")));
+        List<JsonValue> steps = c.getArray("steps").orElseThrow().elements();
+        for (int i = 0; i < steps.size(); i++) {
+            JsonValue.JsonObject step = steps.get(i).asObject().orElseThrow();
+            String op = step.getString("op").orElseThrow();
+            if (op.equals("close")) {
+                replayer.close();
+                continue;
+            }
+            CancellationToken cancel = CancellationToken.create();
+            if (step.getBoolean("cancelled").orElse(false)) {
+                cancel.cancel();
+            }
+            JsonValue got;
+            try {
+                got =
+                        switch (op) {
+                            case "dispatch" ->
+                                    replayer.dispatch(LlmRequest.fromJson(step.get("request")), cancel)
+                                            .toJson();
+                            case "dispatch_stream" -> {
+                                replayer.dispatchStream(
+                                                LlmRequest.fromJson(step.get("request")), cancel)
+                                        .close();
+                                yield null;
+                            }
+                            case "list_models" -> {
+                                replayer.listModels(cancel);
+                                yield null;
+                            }
+                            default -> throw new AssertionError("step " + i + ": unknown op " + op);
+                        };
+            } catch (LlmProviderException ex) {
+                Optional<JsonValue.JsonObject> expErr = step.getObject("expected_error");
+                if (expErr.isEmpty()) {
+                    throw new AssertionError(
+                            "step " + i + ": failed with " + ex + ", expected " + step);
+                }
+                verifyExpectedError(ex.error(), expErr.get());
+                continue;
+            }
+            if (got == null || !step.containsKey("expected_response")) {
+                throw new AssertionError("step " + i + ": succeeded, expected " + step);
+            }
+            if (!got.equals(step.get("expected_response"))) {
+                throw new AssertionError(
+                        "step " + i + ": response\ngot: " + got + "\nexp: "
+                                + step.get("expected_response"));
+            }
         }
     }
 

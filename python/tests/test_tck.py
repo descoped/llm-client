@@ -521,6 +521,8 @@ def _run_retry_vectors(root: pathlib.Path, passed: list[str], failed: list[str])
 def _run_cassette_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -> None:
     doc = _load_json(root / "tck" / "vectors" / "cassette-digest.json")
     for case in doc["cases"]:
+        if "cassette" in case:
+            continue
         cid: str = case["id"]
         req = LlmRequest.from_dict(case["request"])
         canon = jcs_canonicalize(req.to_dict())
@@ -544,6 +546,65 @@ def _run_request_decoding_vectors(root: pathlib.Path, passed: list[str], failed:
             passed.append(cid)
         else:
             failed.append(cid)
+
+
+async def _run_cassette_replay_vectors(
+    root: pathlib.Path, passed: list[str], failed: list[str]
+) -> None:
+    """Cassette replay cases (spec §6.4): load through the strict JSON form, then run each step."""
+    doc = _load_json(root / "tck" / "vectors" / "cassette-digest.json")
+    for case in doc["cases"]:
+        if "cassette" not in case:
+            continue
+        cid: str = case["id"]
+        try:
+            await _run_cassette_replay_case(case)
+        except (AssertionError, LlmProviderError) as exc:
+            print(f"FAIL {cid}: {exc!r}")
+            failed.append(cid)
+        else:
+            passed.append(cid)
+
+
+async def _run_cassette_replay_case(case: dict[str, Any]) -> None:
+    if case.get("expected_refused"):
+        try:
+            LlmCassette.from_dict(case["cassette"])
+        except LlmProviderError:
+            return
+        raise AssertionError("cassette loaded, expected a refusal")
+    replayer = ReplayProvider.from_cassette(
+        ProviderKind(case["provider_kind"]), LlmCassette.from_dict(case["cassette"])
+    )
+    for i, step in enumerate(case["steps"]):
+        op = step["op"]
+        if op == "close":
+            await replayer.aclose()
+            continue
+        cancel = CancellationToken()
+        if step.get("cancelled"):
+            cancel.cancel()
+        try:
+            if op == "dispatch":
+                got: dict[str, Any] | None = (
+                    await replayer.dispatch(step["request"], cancel=cancel)
+                ).to_dict()
+            elif op == "dispatch_stream":
+                await replayer.dispatch_stream(step["request"], cancel=cancel)
+                got = None
+            elif op == "list_models":
+                await replayer.list_models(cancel=cancel)
+                got = None
+            else:
+                raise AssertionError(f"step {i}: unknown op {op}")
+        except LlmProviderError as err:
+            assert "expected_error" in step, f"step {i}: failed with {err!r}, expected {step}"
+            _verify_expected_error(err, step["expected_error"])
+            continue
+        assert "expected_response" in step, f"step {i}: succeeded, expected {step}"
+        assert got == step["expected_response"], (
+            f"step {i}: response\ngot: {got}\nexp: {step['expected_response']}"
+        )
 
 
 def _run_response_helper_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -> None:
@@ -990,6 +1051,7 @@ async def test_tck_conformance_100_percent() -> None:
         _run_safe_header_vectors(root, passed, failed)
         _run_cassette_vectors(root, passed, failed)
         _run_request_decoding_vectors(root, passed, failed)
+        await _run_cassette_replay_vectors(root, passed, failed)
         _run_response_helper_vectors(root, passed, failed)
         _run_message_helper_vectors(root, passed, failed)
         await _run_wire_suites(root, server.base_url, passed, failed)
@@ -1070,21 +1132,7 @@ async def test_cassette_recording_and_replay_roundtrip() -> None:
         replayer = ReplayProvider.from_cassette(ProviderKind.OPENAI_COMPATIBLE, reloaded)
         replay_resp = await replayer.dispatch(req_dict)
         assert replay_resp == live_resp
-
-        # Exhausted FIFO queue fails closed with internal error.
-        with pytest.raises(LlmProviderError) as exc_info:
-            await replayer.dispatch(req_dict)
-        assert exc_info.value.kind == "internal"
-
-        # Open ReplayProvider.list_models fails closed with configuration; cancel wins.
-        with pytest.raises(LlmProviderError) as lm_err:
-            await replayer.list_models()
-        assert lm_err.value.kind == "configuration"
-        cancelled = CancellationToken()
-        cancelled.cancel()
-        with pytest.raises(LlmProviderError) as lm_cancel:
-            await replayer.list_models(cancel=cancelled)
-        assert lm_cancel.value.kind == "cancelled"
+        # Replay itself (FIFO, the miss, the refusals) is pinned by the cassette replay vectors.
 
 
 def test_closed_vocabulary_exhaustive_canaries() -> None:

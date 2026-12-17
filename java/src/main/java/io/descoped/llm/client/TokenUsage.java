@@ -32,7 +32,7 @@ public record TokenUsage(long inputTokens, long outputTokens, long cachedTokens)
     }
 
     /**
-     * Strictly parses {@link TokenUsage} from JSON, refusing unknown fields.
+     * Strictly parses {@link TokenUsage} from JSON, refusing unknown fields and negative counts.
      *
      * @param value JSON object
      * @return token usage
@@ -73,6 +73,10 @@ public record TokenUsage(long inputTokens, long outputTokens, long cachedTokens)
                                         new LlmProviderError.Configuration(
                                                         "TokenUsage missing integer 'cached_tokens'")
                                                 .toException());
+        if (in < 0 || out < 0 || cached < 0) {
+            throw new LlmProviderError.Configuration("TokenUsage counts must be non-negative")
+                    .toException();
+        }
         return new TokenUsage(in, out, cached);
     }
 }

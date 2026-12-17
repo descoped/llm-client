@@ -209,6 +209,977 @@
       },
       "expected_canonical_json": "{\"max_tokens\":64,\"messages\":[{\"content\":[{\"kind\":\"text\",\"text\":\"JCS big numbers\"}],\"role\":\"user\"}],\"model\":\"gpt-6.2-sol\",\"response_format\":{\"kind\":\"auto\"},\"sampling\":{},\"tools\":[{\"description\":\"Tests ECMAScript number formatting above 2^53\",\"input_schema\":{\"additionalProperties\":false,\"properties\":{\"n\":{\"default\":9007199254740994,\"exclusiveMaximum\":1e+21,\"maximum\":1152921504606847000,\"minimum\":-9007199254740992,\"multipleOf\":123456789012345680000,\"type\":\"integer\"}},\"required\":[\"n\"],\"type\":\"object\"},\"name\":\"big_numbers\"}]}",
       "expected_sha256_hex": "2692d75733d674eb245b2afb16277a17a4fc779d4c7d598882f4376629f8ba16"
+    },
+    {
+      "id": "vectors/cassette/replay-fifo-per-digest",
+      "description": "Entries replay in recorded order per request digest; each response comes back exactly as recorded, opaque values included; a digest's exhausted queue is a miss (internal)",
+      "provider_kind": "openai",
+      "cassette": {
+        "scenario": "tck-replay",
+        "capabilities": [
+          "basic_completion",
+          "streaming"
+        ],
+        "entries": [
+          {
+            "request_digest": "66b8377cbacf3c04a99cad3fdec2c001828140cae0d7a9ca6b6717b688c8ac50",
+            "response": {
+              "content": [
+                {
+                  "kind": "thinking",
+                  "text": "Plan the lookup.",
+                  "signature": "sig-th-1",
+                  "encrypted": "enc-blob-1"
+                },
+                {
+                  "kind": "redacted_thinking",
+                  "data": "opaque-redacted-1"
+                },
+                {
+                  "kind": "text",
+                  "text": "Looking it up."
+                },
+                {
+                  "kind": "tool_use",
+                  "id": "call_1",
+                  "name": "lookup",
+                  "input": {
+                    "q": "weather",
+                    "opts": {
+                      "units": "metric",
+                      "days": [
+                        1,
+                        2
+                      ]
+                    }
+                  },
+                  "signature": "sig-tu-1"
+                }
+              ],
+              "finish_reason": {
+                "kind": "tool_use"
+              },
+              "usage": {
+                "input_tokens": 12,
+                "output_tokens": 34,
+                "cached_tokens": 5
+              },
+              "model_id": "gpt-6.2-sol-2026-11-01",
+              "upstream_route": {
+                "settled_cost_usd": "0.00000011",
+                "provider_receipt": "gen-123"
+              }
+            }
+          },
+          {
+            "request_digest": "4bb83c4be9a2be744c4e7cb8bfdf2405745f9e7fd65df2f3499cade634585432",
+            "response": {
+              "content": [
+                {
+                  "kind": "text",
+                  "text": "other answer"
+                }
+              ],
+              "finish_reason": {
+                "kind": "end_turn"
+              },
+              "usage": {
+                "input_tokens": 3,
+                "output_tokens": 2,
+                "cached_tokens": 0
+              },
+              "model_id": "gpt-6.2-sol"
+            }
+          },
+          {
+            "request_digest": "66b8377cbacf3c04a99cad3fdec2c001828140cae0d7a9ca6b6717b688c8ac50",
+            "response": {
+              "content": [
+                {
+                  "kind": "text",
+                  "text": "second answer"
+                }
+              ],
+              "finish_reason": {
+                "kind": "filtered",
+                "reason": {
+                  "kind": "other",
+                  "reason": "vendor-specific"
+                }
+              },
+              "usage": {
+                "input_tokens": 3,
+                "output_tokens": 2,
+                "cached_tokens": 0
+              },
+              "model_id": "gpt-6.2-sol"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "op": "dispatch",
+          "request": {
+            "model": "gpt-6.2-sol",
+            "messages": [
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "kind": "text",
+                    "text": "Hello"
+                  }
+                ]
+              }
+            ],
+            "max_tokens": 256,
+            "tools": [],
+            "response_format": {
+              "kind": "auto"
+            },
+            "sampling": {}
+          },
+          "expected_response": {
+            "content": [
+              {
+                "kind": "thinking",
+                "text": "Plan the lookup.",
+                "signature": "sig-th-1",
+                "encrypted": "enc-blob-1"
+              },
+              {
+                "kind": "redacted_thinking",
+                "data": "opaque-redacted-1"
+              },
+              {
+                "kind": "text",
+                "text": "Looking it up."
+              },
+              {
+                "kind": "tool_use",
+                "id": "call_1",
+                "name": "lookup",
+                "input": {
+                  "q": "weather",
+                  "opts": {
+                    "units": "metric",
+                    "days": [
+                      1,
+                      2
+                    ]
+                  }
+                },
+                "signature": "sig-tu-1"
+              }
+            ],
+            "finish_reason": {
+              "kind": "tool_use"
+            },
+            "usage": {
+              "input_tokens": 12,
+              "output_tokens": 34,
+              "cached_tokens": 5
+            },
+            "model_id": "gpt-6.2-sol-2026-11-01",
+            "upstream_route": {
+              "settled_cost_usd": "0.00000011",
+              "provider_receipt": "gen-123"
+            }
+          }
+        },
+        {
+          "op": "dispatch",
+          "request": {
+            "model": "gpt-6.2-sol",
+            "messages": [
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "kind": "text",
+                    "text": "Hello again"
+                  }
+                ]
+              }
+            ],
+            "max_tokens": 256,
+            "tools": [],
+            "response_format": {
+              "kind": "auto"
+            },
+            "sampling": {}
+          },
+          "expected_response": {
+            "content": [
+              {
+                "kind": "text",
+                "text": "other answer"
+              }
+            ],
+            "finish_reason": {
+              "kind": "end_turn"
+            },
+            "usage": {
+              "input_tokens": 3,
+              "output_tokens": 2,
+              "cached_tokens": 0
+            },
+            "model_id": "gpt-6.2-sol"
+          }
+        },
+        {
+          "op": "dispatch",
+          "request": {
+            "model": "gpt-6.2-sol",
+            "messages": [
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "kind": "text",
+                    "text": "Hello"
+                  }
+                ]
+              }
+            ],
+            "max_tokens": 256,
+            "tools": [],
+            "response_format": {
+              "kind": "auto"
+            },
+            "sampling": {}
+          },
+          "expected_response": {
+            "content": [
+              {
+                "kind": "text",
+                "text": "second answer"
+              }
+            ],
+            "finish_reason": {
+              "kind": "filtered",
+              "reason": {
+                "kind": "other",
+                "reason": "vendor-specific"
+              }
+            },
+            "usage": {
+              "input_tokens": 3,
+              "output_tokens": 2,
+              "cached_tokens": 0
+            },
+            "model_id": "gpt-6.2-sol"
+          }
+        },
+        {
+          "op": "dispatch",
+          "request": {
+            "model": "gpt-6.2-sol",
+            "messages": [
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "kind": "text",
+                    "text": "Hello"
+                  }
+                ]
+              }
+            ],
+            "max_tokens": 256,
+            "tools": [],
+            "response_format": {
+              "kind": "auto"
+            },
+            "sampling": {}
+          },
+          "expected_error": {
+            "kind": "internal"
+          }
+        }
+      ]
+    },
+    {
+      "id": "vectors/cassette/replay-miss-internal",
+      "description": "A request whose digest no entry carries fails closed with internal",
+      "provider_kind": "openai",
+      "cassette": {
+        "scenario": "tck-replay",
+        "capabilities": [
+          "basic_completion",
+          "streaming"
+        ],
+        "entries": [
+          {
+            "request_digest": "66b8377cbacf3c04a99cad3fdec2c001828140cae0d7a9ca6b6717b688c8ac50",
+            "response": {
+              "content": [
+                {
+                  "kind": "text",
+                  "text": "answer"
+                }
+              ],
+              "finish_reason": {
+                "kind": "end_turn"
+              },
+              "usage": {
+                "input_tokens": 3,
+                "output_tokens": 2,
+                "cached_tokens": 0
+              },
+              "model_id": "gpt-6.2-sol"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "op": "dispatch",
+          "request": {
+            "model": "gpt-6.2-sol",
+            "messages": [
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "kind": "text",
+                    "text": "Never recorded"
+                  }
+                ]
+              }
+            ],
+            "max_tokens": 256,
+            "tools": [],
+            "response_format": {
+              "kind": "auto"
+            },
+            "sampling": {}
+          },
+          "expected_error": {
+            "kind": "internal"
+          }
+        }
+      ]
+    },
+    {
+      "id": "vectors/cassette/replay-dispatch-stream-unsupported",
+      "description": "Cassettes cover unary responses only: dispatch_stream fails closed with capability_unsupported (streaming), even when the cassette lists streaming",
+      "provider_kind": "openai",
+      "cassette": {
+        "scenario": "tck-replay",
+        "capabilities": [
+          "basic_completion",
+          "streaming"
+        ],
+        "entries": [
+          {
+            "request_digest": "66b8377cbacf3c04a99cad3fdec2c001828140cae0d7a9ca6b6717b688c8ac50",
+            "response": {
+              "content": [
+                {
+                  "kind": "text",
+                  "text": "answer"
+                }
+              ],
+              "finish_reason": {
+                "kind": "end_turn"
+              },
+              "usage": {
+                "input_tokens": 3,
+                "output_tokens": 2,
+                "cached_tokens": 0
+              },
+              "model_id": "gpt-6.2-sol"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "op": "dispatch_stream",
+          "request": {
+            "model": "gpt-6.2-sol",
+            "messages": [
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "kind": "text",
+                    "text": "Hello"
+                  }
+                ]
+              }
+            ],
+            "max_tokens": 256,
+            "tools": [],
+            "response_format": {
+              "kind": "auto"
+            },
+            "sampling": {}
+          },
+          "expected_error": {
+            "kind": "capability_unsupported",
+            "capability": "streaming"
+          }
+        },
+        {
+          "op": "dispatch",
+          "request": {
+            "model": "gpt-6.2-sol",
+            "messages": [
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "kind": "text",
+                    "text": "Hello"
+                  }
+                ]
+              }
+            ],
+            "max_tokens": 256,
+            "tools": [],
+            "response_format": {
+              "kind": "auto"
+            },
+            "sampling": {}
+          },
+          "expected_response": {
+            "content": [
+              {
+                "kind": "text",
+                "text": "answer"
+              }
+            ],
+            "finish_reason": {
+              "kind": "end_turn"
+            },
+            "usage": {
+              "input_tokens": 3,
+              "output_tokens": 2,
+              "cached_tokens": 0
+            },
+            "model_id": "gpt-6.2-sol"
+          }
+        }
+      ]
+    },
+    {
+      "id": "vectors/cassette/replay-list-models-configuration",
+      "description": "list_models fails closed with configuration, never an empty list",
+      "provider_kind": "openai",
+      "cassette": {
+        "scenario": "tck-replay",
+        "capabilities": [
+          "basic_completion",
+          "streaming"
+        ],
+        "entries": [
+          {
+            "request_digest": "66b8377cbacf3c04a99cad3fdec2c001828140cae0d7a9ca6b6717b688c8ac50",
+            "response": {
+              "content": [
+                {
+                  "kind": "text",
+                  "text": "answer"
+                }
+              ],
+              "finish_reason": {
+                "kind": "end_turn"
+              },
+              "usage": {
+                "input_tokens": 3,
+                "output_tokens": 2,
+                "cached_tokens": 0
+              },
+              "model_id": "gpt-6.2-sol"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "op": "list_models",
+          "expected_error": {
+            "kind": "configuration"
+          }
+        }
+      ]
+    },
+    {
+      "id": "vectors/cassette/replay-cancellation-first",
+      "description": "Every call checks cancellation first: a cancelled call fails with cancelled and consumes no entry",
+      "provider_kind": "openai",
+      "cassette": {
+        "scenario": "tck-replay",
+        "capabilities": [
+          "basic_completion",
+          "streaming"
+        ],
+        "entries": [
+          {
+            "request_digest": "66b8377cbacf3c04a99cad3fdec2c001828140cae0d7a9ca6b6717b688c8ac50",
+            "response": {
+              "content": [
+                {
+                  "kind": "text",
+                  "text": "answer"
+                }
+              ],
+              "finish_reason": {
+                "kind": "end_turn"
+              },
+              "usage": {
+                "input_tokens": 3,
+                "output_tokens": 2,
+                "cached_tokens": 0
+              },
+              "model_id": "gpt-6.2-sol"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "op": "dispatch",
+          "request": {
+            "model": "gpt-6.2-sol",
+            "messages": [
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "kind": "text",
+                    "text": "Hello"
+                  }
+                ]
+              }
+            ],
+            "max_tokens": 256,
+            "tools": [],
+            "response_format": {
+              "kind": "auto"
+            },
+            "sampling": {}
+          },
+          "cancelled": true,
+          "expected_error": {
+            "kind": "cancelled"
+          }
+        },
+        {
+          "op": "dispatch_stream",
+          "request": {
+            "model": "gpt-6.2-sol",
+            "messages": [
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "kind": "text",
+                    "text": "Hello"
+                  }
+                ]
+              }
+            ],
+            "max_tokens": 256,
+            "tools": [],
+            "response_format": {
+              "kind": "auto"
+            },
+            "sampling": {}
+          },
+          "cancelled": true,
+          "expected_error": {
+            "kind": "cancelled"
+          }
+        },
+        {
+          "op": "list_models",
+          "cancelled": true,
+          "expected_error": {
+            "kind": "cancelled"
+          }
+        },
+        {
+          "op": "dispatch",
+          "request": {
+            "model": "gpt-6.2-sol",
+            "messages": [
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "kind": "text",
+                    "text": "Hello"
+                  }
+                ]
+              }
+            ],
+            "max_tokens": 256,
+            "tools": [],
+            "response_format": {
+              "kind": "auto"
+            },
+            "sampling": {}
+          },
+          "expected_response": {
+            "content": [
+              {
+                "kind": "text",
+                "text": "answer"
+              }
+            ],
+            "finish_reason": {
+              "kind": "end_turn"
+            },
+            "usage": {
+              "input_tokens": 3,
+              "output_tokens": 2,
+              "cached_tokens": 0
+            },
+            "model_id": "gpt-6.2-sol"
+          }
+        }
+      ]
+    },
+    {
+      "id": "vectors/cassette/replay-closed-configuration",
+      "description": "After close (languages with explicit closing), every call fails with configuration, after the cancellation check",
+      "provider_kind": "openai",
+      "cassette": {
+        "scenario": "tck-replay",
+        "capabilities": [
+          "basic_completion",
+          "streaming"
+        ],
+        "entries": [
+          {
+            "request_digest": "66b8377cbacf3c04a99cad3fdec2c001828140cae0d7a9ca6b6717b688c8ac50",
+            "response": {
+              "content": [
+                {
+                  "kind": "text",
+                  "text": "answer"
+                }
+              ],
+              "finish_reason": {
+                "kind": "end_turn"
+              },
+              "usage": {
+                "input_tokens": 3,
+                "output_tokens": 2,
+                "cached_tokens": 0
+              },
+              "model_id": "gpt-6.2-sol"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "op": "close"
+        },
+        {
+          "op": "dispatch",
+          "request": {
+            "model": "gpt-6.2-sol",
+            "messages": [
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "kind": "text",
+                    "text": "Hello"
+                  }
+                ]
+              }
+            ],
+            "max_tokens": 256,
+            "tools": [],
+            "response_format": {
+              "kind": "auto"
+            },
+            "sampling": {}
+          },
+          "cancelled": true,
+          "expected_error": {
+            "kind": "cancelled"
+          }
+        },
+        {
+          "op": "dispatch",
+          "request": {
+            "model": "gpt-6.2-sol",
+            "messages": [
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "kind": "text",
+                    "text": "Hello"
+                  }
+                ]
+              }
+            ],
+            "max_tokens": 256,
+            "tools": [],
+            "response_format": {
+              "kind": "auto"
+            },
+            "sampling": {}
+          },
+          "expected_error": {
+            "kind": "configuration"
+          }
+        },
+        {
+          "op": "dispatch_stream",
+          "request": {
+            "model": "gpt-6.2-sol",
+            "messages": [
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "kind": "text",
+                    "text": "Hello"
+                  }
+                ]
+              }
+            ],
+            "max_tokens": 256,
+            "tools": [],
+            "response_format": {
+              "kind": "auto"
+            },
+            "sampling": {}
+          },
+          "expected_error": {
+            "kind": "configuration"
+          }
+        },
+        {
+          "op": "list_models",
+          "expected_error": {
+            "kind": "configuration"
+          }
+        }
+      ]
+    },
+    {
+      "id": "vectors/cassette/err-unknown-key-in-cassette",
+      "description": "An unknown key on the cassette object is refused at load (§1.5)",
+      "provider_kind": "openai",
+      "cassette": {
+        "scenario": "tck-replay",
+        "capabilities": [
+          "basic_completion",
+          "streaming"
+        ],
+        "entries": [
+          {
+            "request_digest": "66b8377cbacf3c04a99cad3fdec2c001828140cae0d7a9ca6b6717b688c8ac50",
+            "response": {
+              "content": [
+                {
+                  "kind": "text",
+                  "text": "answer"
+                }
+              ],
+              "finish_reason": {
+                "kind": "end_turn"
+              },
+              "usage": {
+                "input_tokens": 3,
+                "output_tokens": 2,
+                "cached_tokens": 0
+              },
+              "model_id": "gpt-6.2-sol"
+            }
+          }
+        ],
+        "recorded_by": "someone"
+      },
+      "expected_refused": true
+    },
+    {
+      "id": "vectors/cassette/err-unknown-key-in-entry",
+      "description": "An unknown key on a cassette entry is refused at load (§1.5)",
+      "provider_kind": "openai",
+      "cassette": {
+        "scenario": "tck-replay",
+        "capabilities": [
+          "basic_completion",
+          "streaming"
+        ],
+        "entries": [
+          {
+            "request_digest": "66b8377cbacf3c04a99cad3fdec2c001828140cae0d7a9ca6b6717b688c8ac50",
+            "response": {
+              "content": [
+                {
+                  "kind": "text",
+                  "text": "answer"
+                }
+              ],
+              "finish_reason": {
+                "kind": "end_turn"
+              },
+              "usage": {
+                "input_tokens": 3,
+                "output_tokens": 2,
+                "cached_tokens": 0
+              },
+              "model_id": "gpt-6.2-sol"
+            },
+            "extra": true
+          }
+        ]
+      },
+      "expected_refused": true
+    },
+    {
+      "id": "vectors/cassette/err-unknown-key-in-response",
+      "description": "An unknown key on an entry's LlmResponse is refused at load (§1.5)",
+      "provider_kind": "openai",
+      "cassette": {
+        "scenario": "tck-replay",
+        "capabilities": [
+          "basic_completion",
+          "streaming"
+        ],
+        "entries": [
+          {
+            "request_digest": "66b8377cbacf3c04a99cad3fdec2c001828140cae0d7a9ca6b6717b688c8ac50",
+            "response": {
+              "content": [
+                {
+                  "kind": "text",
+                  "text": "answer"
+                }
+              ],
+              "finish_reason": {
+                "kind": "end_turn"
+              },
+              "usage": {
+                "input_tokens": 3,
+                "output_tokens": 2,
+                "cached_tokens": 0
+              },
+              "model_id": "gpt-6.2-sol",
+              "surprise": 1
+            }
+          }
+        ]
+      },
+      "expected_refused": true
+    },
+    {
+      "id": "vectors/cassette/err-unknown-finish-reason",
+      "description": "A finish_reason kind outside the closed union is refused at load",
+      "provider_kind": "openai",
+      "cassette": {
+        "scenario": "tck-replay",
+        "capabilities": [
+          "basic_completion",
+          "streaming"
+        ],
+        "entries": [
+          {
+            "request_digest": "66b8377cbacf3c04a99cad3fdec2c001828140cae0d7a9ca6b6717b688c8ac50",
+            "response": {
+              "content": [
+                {
+                  "kind": "text",
+                  "text": "answer"
+                }
+              ],
+              "finish_reason": {
+                "kind": "made_up"
+              },
+              "usage": {
+                "input_tokens": 3,
+                "output_tokens": 2,
+                "cached_tokens": 0
+              },
+              "model_id": "gpt-6.2-sol"
+            }
+          }
+        ]
+      },
+      "expected_refused": true
+    },
+    {
+      "id": "vectors/cassette/err-negative-usage",
+      "description": "TokenUsage counts are non-negative integers: a negative count is refused at load",
+      "provider_kind": "openai",
+      "cassette": {
+        "scenario": "tck-replay",
+        "capabilities": [
+          "basic_completion",
+          "streaming"
+        ],
+        "entries": [
+          {
+            "request_digest": "66b8377cbacf3c04a99cad3fdec2c001828140cae0d7a9ca6b6717b688c8ac50",
+            "response": {
+              "content": [
+                {
+                  "kind": "text",
+                  "text": "answer"
+                }
+              ],
+              "finish_reason": {
+                "kind": "end_turn"
+              },
+              "usage": {
+                "input_tokens": -3,
+                "output_tokens": 2,
+                "cached_tokens": 0
+              },
+              "model_id": "gpt-6.2-sol"
+            }
+          }
+        ]
+      },
+      "expected_refused": true
+    },
+    {
+      "id": "vectors/cassette/err-unknown-capability",
+      "description": "A capability outside the closed ProviderCapability enum is refused at load",
+      "provider_kind": "openai",
+      "cassette": {
+        "scenario": "tck-replay",
+        "capabilities": [
+          "basic_completion",
+          "telepathy"
+        ],
+        "entries": [
+          {
+            "request_digest": "66b8377cbacf3c04a99cad3fdec2c001828140cae0d7a9ca6b6717b688c8ac50",
+            "response": {
+              "content": [
+                {
+                  "kind": "text",
+                  "text": "answer"
+                }
+              ],
+              "finish_reason": {
+                "kind": "end_turn"
+              },
+              "usage": {
+                "input_tokens": 3,
+                "output_tokens": 2,
+                "cached_tokens": 0
+              },
+              "model_id": "gpt-6.2-sol"
+            }
+          }
+        ]
+      },
+      "expected_refused": true
     }
   ]
 }

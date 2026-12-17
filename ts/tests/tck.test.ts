@@ -76,6 +76,7 @@ import {
   type ContentBlock,
   type FinishReason,
   type JsonValue,
+  type LlmCassette,
   type LlmProviderError,
   type LlmResponse,
   type ModelInfo,
@@ -740,6 +741,9 @@ function runCassetteVectors(passed: string[], failed: string[]): void {
   };
 
   for (const c of doc.cases) {
+    if ("cassette" in c) {
+      continue;
+    }
     const req = parseLlmRequest(c.request);
     const canon = jcsCanonicalize(requestToJson(req));
     const sha = requestDigest(req);
@@ -775,6 +779,111 @@ function runRequestDecodingVectors(passed: string[], failed: string[]): void {
     } else {
       console.error(`FAIL ${c.id}: decoded=${decoded}`);
       failed.push(c.id);
+    }
+  }
+}
+
+interface CassetteReplayStep {
+  op: "dispatch" | "dispatch_stream" | "list_models" | "close";
+  request?: unknown;
+  cancelled?: boolean;
+  expected_response?: unknown;
+  expected_error?: Record<string, unknown>;
+}
+
+/**
+ * Cassette replay cases (spec §6.4): the cassette is loaded from its JSON form, then each step runs
+ * against a ReplayProvider.
+ */
+async function runCassetteReplayVectors(passed: string[], failed: string[]): Promise<void> {
+  const doc = loadJson(join(REPO_ROOT, "tck/vectors/cassette-digest.json")) as {
+    cases: Array<{
+      id: string;
+      provider_kind?: ProviderKind;
+      cassette?: unknown;
+      expected_refused?: boolean;
+      steps?: CassetteReplayStep[];
+    }>;
+  };
+  for (const c of doc.cases) {
+    if (c.cassette === undefined) {
+      continue;
+    }
+    try {
+      await runCassetteReplayCase(c.provider_kind!, c.cassette, c.expected_refused, c.steps);
+      passed.push(c.id);
+    } catch (err) {
+      console.error(`FAIL ${c.id}: ${err instanceof Error ? err.message : inspect(err)}`);
+      failed.push(c.id);
+    }
+  }
+}
+
+async function runCassetteReplayCase(
+  kind: ProviderKind,
+  cassette: unknown,
+  expectedRefused: boolean | undefined,
+  steps: CassetteReplayStep[] | undefined,
+): Promise<void> {
+  if (expectedRefused === true) {
+    try {
+      ReplayProvider.fromCassette(kind, cassette as LlmCassette);
+    } catch (err) {
+      if (err instanceof LlmClientError) {
+        return;
+      }
+      throw err;
+    }
+    throw new Error("cassette loaded, expected a refusal");
+  }
+  const replayer = ReplayProvider.fromCassette(kind, cassette as LlmCassette);
+  for (const [i, step] of (steps ?? []).entries()) {
+    if (step.op === "close") {
+      replayer.close();
+      continue;
+    }
+    const ac = new AbortController();
+    if (step.cancelled === true) {
+      ac.abort();
+    }
+    let got: LlmResponse | undefined;
+    try {
+      switch (step.op) {
+        case "dispatch":
+          got = await replayer.dispatch(parseLlmRequest(step.request), ac.signal);
+          break;
+        case "dispatch_stream":
+          await replayer.dispatchStream(parseLlmRequest(step.request), ac.signal);
+          break;
+        case "list_models":
+          await replayer.listModels(ac.signal);
+          break;
+        default:
+          assertNever(step.op);
+      }
+    } catch (err) {
+      const exp = step.expected_error;
+      if (!(err instanceof LlmClientError) || exp === undefined) {
+        throw new Error(`step ${i}: failed with ${inspect(err)}, expected ${JSON.stringify(step)}`);
+      }
+      if (err.kind !== exp["kind"]) {
+        throw new Error(`step ${i}: error kind ${err.kind}, expected ${String(exp["kind"])}`);
+      }
+      const e: LlmProviderError = err.error;
+      if (e.kind === "capability_unsupported" && e.capability !== exp["capability"]) {
+        throw new Error(
+          `step ${i}: capability ${e.capability}, expected ${String(exp["capability"])}`,
+        );
+      }
+      continue;
+    }
+    if (got === undefined || step.expected_response === undefined) {
+      throw new Error(`step ${i}: succeeded, expected ${JSON.stringify(step)}`);
+    }
+    if (!deepEqual(got, step.expected_response)) {
+      throw new Error(
+        `step ${i}: response\ngot: ${JSON.stringify(got)}\nexp: ${JSON.stringify(step.expected_response)}`,
+      );
     }
   }
 }
@@ -1379,6 +1488,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
       runSafeHeaderVectors(passed, failed);
       runCassetteVectors(passed, failed);
       runRequestDecodingVectors(passed, failed);
+      await runCassetteReplayVectors(passed, failed);
       runResponseHelperVectors(passed, failed);
       runMessageHelperVectors(passed, failed);
       await runWireSuites(server.baseUrl, passed, failed);
@@ -1416,7 +1526,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
     expect(out.trim()).toContain("1 language report(s) at 100% parity");
   });
 
-  it("records and replays cassettes with FIFO miss failing closed", async () => {
+  it("records a live call and replays it from the cassette", async () => {
     const server = await TckServerGuard.start(REPO_ROOT);
     try {
       const beginRes = await fetch(`${server.baseUrl}/__tck/session`, {
@@ -1448,26 +1558,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
       using replayer = ReplayProvider.fromCassette("openai_compatible", cassette);
       const replayResp = await replayer.dispatch(req);
       expect(replayResp).toEqual(liveResp);
-
-      // Exhausted FIFO queue fails closed with internal error.
-      await expect(replayer.dispatch(req)).rejects.toSatisfy(
-        (err: unknown) => err instanceof LlmClientError && err.kind === "internal",
-      );
-
-      // Pre-cancelled replay fails closed with cancelled.
-      const ac = new AbortController();
-      ac.abort();
-      await expect(replayer.dispatch(req, ac.signal)).rejects.toSatisfy(
-        (err: unknown) => err instanceof LlmClientError && err.kind === "cancelled",
-      );
-
-      // ReplayProvider.listModels fails closed with configuration (and cancellation wins).
-      await expect(replayer.listModels()).rejects.toSatisfy(
-        (err: unknown) => err instanceof LlmClientError && err.kind === "configuration",
-      );
-      await expect(replayer.listModels(ac.signal)).rejects.toSatisfy(
-        (err: unknown) => err instanceof LlmClientError && err.kind === "cancelled",
-      );
+      // Replay itself (FIFO, the miss, the refusals) is pinned by the cassette replay vectors.
     } finally {
       await server.stop();
     }
