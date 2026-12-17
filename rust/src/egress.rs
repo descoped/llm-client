@@ -192,10 +192,6 @@ pub struct HttpEgress {
 }
 
 impl HttpEgress {
-    pub fn new(options: ClientOptions) -> Result<Self, LlmProviderError> {
-        Self::for_base_url(options, None)
-    }
-
     /// An egress for a provider's `base_url`. A plain `http://` base URL (loopback only, §2.3)
     /// is sent direct: environment proxy variables are ignored for it (spec §6.1).
     pub(crate) fn for_base_url(

@@ -53,6 +53,8 @@ fn loopback_http_request_bypasses_environment_proxy() {
     let request = LlmRequest::new("m", vec![Message::user("hi")], 16);
     let result = runtime.block_on(provider.dispatch(request, &CancellationToken::new()));
 
+    // serve_once sends the request head on its channel before it writes the 500, so once
+    // block_on has returned, a listener that got the request has already reported it.
     assert!(
         proxy_rx.try_recv().is_err(),
         "the loopback request reached the proxy"
