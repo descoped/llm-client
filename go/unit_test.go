@@ -359,7 +359,7 @@ func TestSpawnSSEStreamEarlyParseErrorNoDeadlock(t *testing.T) {
 		Header:     http.Header{"Content-Type": {"text/event-stream"}},
 		Body:       body,
 	}
-	// As the adapters wire it: the caller's context, and a request context derived from it that the stream cancels.
+	// The stream is given the caller's context, as the adapters do; cancelReq stands in for the request's cancel.
 	callerCtx := context.Background()
 	_, cancelReq := context.WithCancel(callerCtx)
 	defer cancelReq()

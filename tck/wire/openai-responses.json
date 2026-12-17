@@ -559,8 +559,8 @@
         "kind": "openai"
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
-      "client_options": { "awaiting_response_ms": 2000, "stream_idle_ms": 100 },
-      "pause_after_first_chunk_ms": 300,
+      "client_options": { "awaiting_response_ms": 2000, "stream_idle_ms": 250 },
+      "pause_after_first_chunk_ms": 750,
       "request": {
         "model": "gpt-6.2-sol",
         "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Sixty" }] }],

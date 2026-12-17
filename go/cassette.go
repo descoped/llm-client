@@ -562,7 +562,7 @@ func cloneBlock(block ContentBlock) ContentBlock {
 	case TextBlock, ToolResultBlock, RedactedThinkingBlock:
 		return b
 	}
-	return block // a pointer variant, refused before it reaches a cassette
+	return block // a pointer to a variant (no adapter or decoded cassette makes one): passed through unchanged
 }
 
 func cloneString(s *string) *string {
