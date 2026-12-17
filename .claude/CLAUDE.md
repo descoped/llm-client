@@ -23,7 +23,7 @@ tck/vectors/*.json                         # Layer 1 pure conformance vectors
 tck/wire/*.json, tck/server/               # Layer 2 declarative HTTP+SSE scenarios + loopback Rust server
 tck/smoke-selftest/                        # loopback scenarios that self-test the opt-in live smoke runners
 docs/                                      # developer documentation (docs/guide: using the library, docs/developer: working on it), plain Markdown
-site/     krantho static site                # landing page + docs/ as pages, GitHub Pages at llmc.descoped.io (pnpm, Node 24)
+site/     krantho static site                # landing page + docs/ as pages, GitHub Pages at llmc.descoped.io (pnpm, Node 26)
 rust/     descoped-llm-client (crates.io)  # Rust 2024 North Star
 ts/       @descoped/llm-client (npm)       # Node >=24 (CI runs 24 and 26), pnpm, Vitest, strict ESM TS, zero runtime deps
 python/   descoped-llm-client (PyPI)       # Python >=3.11, uv, httpx only, pytest, ruff + ty (import descoped_llm_client)
