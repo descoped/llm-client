@@ -342,13 +342,25 @@ fn is_loopback_authority(authority: &str) -> bool {
     host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "[::1]"
 }
 
+/// An RFC 3986 scheme: an ASCII letter, then ASCII letters, digits, `+`, `-` or `.`.
+fn is_bare_scheme(s: &str) -> bool {
+    let mut chars = s.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+}
+
 fn validate_and_normalize_base_url(raw: &str) -> Result<(String, bool), ProfileError> {
     if raw.trim() != raw {
         return Err(ProfileError::InvalidBaseUrl {
             detail: "base_url must not contain leading or trailing whitespace".into(),
         });
     }
-    if !raw.contains("://") {
+    // The scheme must be followed directly by `//`: the authority judged below is then the
+    // one the URL parser connects to (`http:evil.example/://localhost` is refused).
+    if !raw
+        .split_once("://")
+        .is_some_and(|(scheme, _)| is_bare_scheme(scheme))
+    {
         return Err(ProfileError::InvalidBaseUrl {
             detail: "base_url must be an absolute URL with scheme://authority".into(),
         });
@@ -368,7 +380,7 @@ fn validate_and_normalize_base_url(raw: &str) -> Result<(String, bool), ProfileE
             detail: "base_url must not contain query or fragment".into(),
         });
     }
-    if parsed.host().is_none() {
+    if parsed.host().is_none() || authority.is_empty() {
         return Err(ProfileError::InvalidBaseUrl {
             detail: "base_url must have a host".into(),
         });

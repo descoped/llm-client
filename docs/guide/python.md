@@ -22,9 +22,9 @@ uv add descoped-llm-client
 pip install descoped-llm-client
 ```
 
-`httpx` is the sole runtime dependency. Because the transport keeps `httpx`'s default `trust_env=True`, every call
-honours `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, and `SSL_CERT_DIR`. The loopback exception for plain
-`http://` URLs applies to the configured `base_url` and ignores proxy settings.
+`httpx` is the sole runtime dependency. Because the transport keeps `httpx`'s default `trust_env=True`, `https://` calls
+honour `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, and `SSL_CERT_DIR`. A plain `http://`
+call, which only a loopback `base_url` allows, always goes direct and never through a proxy.
 
 ## Building a provider and closing
 

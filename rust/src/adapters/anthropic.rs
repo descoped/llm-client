@@ -53,7 +53,7 @@ impl AnthropicProvider {
                 ProviderCapability::PromptCaching,
             ])
         });
-        let egress = HttpEgress::new(options)?;
+        let egress = HttpEgress::for_base_url(options, profile.base_url())?;
         Ok(Self {
             profile,
             credential: cred,

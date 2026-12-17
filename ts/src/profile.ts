@@ -107,7 +107,10 @@ function validateAndNormalizeBaseUrl(raw: string): { normalized: string; loopbac
     }
   }
 
-  if (!raw.includes("://")) {
+  // The scheme must be followed directly by `//`: the authority judged below is then the one
+  // the URL parser connects to (`http:evil.example/://localhost` is refused).
+  const schemeEnd = raw.indexOf("://");
+  if (schemeEnd === -1 || !/^[A-Za-z][A-Za-z0-9+.-]*$/.test(raw.slice(0, schemeEnd))) {
     throw new ProfileValidationError({
       kind: "invalid_base_url",
       detail: "base_url must be an absolute URL with scheme://authority",
@@ -132,7 +135,7 @@ function validateAndNormalizeBaseUrl(raw: string): { normalized: string; loopbac
     });
   }
   // The authority as written, so a bare `@` (`https://@example.com`) is userinfo too.
-  const afterScheme = raw.slice(raw.indexOf("://") + 3);
+  const afterScheme = raw.slice(schemeEnd + 3);
   const authorityEnd = afterScheme.search(/[/?#]/);
   const authority = authorityEnd === -1 ? afterScheme : afterScheme.slice(0, authorityEnd);
   if (authority.includes("@")) {
@@ -149,7 +152,7 @@ function validateAndNormalizeBaseUrl(raw: string): { normalized: string; loopbac
     });
   }
 
-  if (!parsed.hostname) {
+  if (!parsed.hostname || authority === "") {
     throw new ProfileValidationError({
       kind: "invalid_base_url",
       detail: "base_url must have a host",

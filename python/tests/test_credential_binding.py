@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 
 from descoped_llm_client import (
     ApiKeyCredential,
     LlmProviderError,
+    ProfileError,
     ProviderKind,
     ProviderProfile,
     ProviderProfileParams,
@@ -49,3 +52,26 @@ async def test_one_credential_builds_two_providers() -> None:
     )
     async with create_provider(first, credential), create_provider(second, credential):
         pass
+
+
+def test_profile_constructor_and_replace_validate() -> None:
+    profile = _profile(ProviderKind.OPENAI_COMPATIBLE, "https://gw.example.com/")
+    assert dataclasses.replace(profile) == profile
+    with pytest.raises(ProfileError) as err:
+        dataclasses.replace(profile, base_url="http://api.example.com")
+    assert err.value.kind == "insecure_base_url"
+    with pytest.raises(ProfileError) as err:
+        ProviderProfile(
+            id="p",
+            kind=ProviderKind.OPENAI_COMPATIBLE,
+            base_url="http://127.1",
+            api_version=None,
+            deployment=None,
+            serves=(),
+            default_model=None,
+            default_reasoning=None,
+        )
+    assert err.value.kind == "insecure_base_url"
+    # The computed field cannot be set: ValueError before Python 3.13, TypeError since.
+    with pytest.raises((TypeError, ValueError)):
+        dataclasses.replace(profile, allows_authless=True)

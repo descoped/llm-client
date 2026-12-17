@@ -39,7 +39,9 @@ Validation enforces these rules at construction and refuses violations with `Pro
 - `id` matches `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`.
 - `base_url` is required for `openai_compatible` and optional for the other four kinds.
 - `base_url` must use `https://`, or `http://` only on exact loopback hosts (`localhost` case-insensitive, `127.0.0.1`,
-  or `[::1]`) judged on the host as written.
+  or `[::1]`) judged on the host as written. A plain `http://` request is always sent direct, never through a proxy.
+- `base_url` must be written `scheme://authority` with a non-empty authority, so `http:localhost`, `http:/host`,
+  `https:///host`, and `http:evil.example/://localhost` are refused as `invalid_base_url`.
 - `base_url` rejects leading or trailing whitespace, userinfo (`@`), query strings (`?`), and fragments (`#`). Path
   prefixes are preserved, and trailing `/` characters are stripped.
 - `deployment` and `api_version` are valid only on `openai_compatible` and must both be set or both be omitted. Both
