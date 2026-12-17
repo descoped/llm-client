@@ -129,6 +129,7 @@ jobs:
           name: npm-tarball
           path: ${{ env.PACK }}
           if-no-files-found: error
+          retention-days: 1
 
       - name: Dry-run npm publish
         if: inputs.dry_run

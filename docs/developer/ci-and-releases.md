@@ -141,7 +141,7 @@ without publishing or pushing tags.
 `.github/scripts/check-central-bundle.sh` and `keys.openpgp.org`, uploads it via the Central Portal publisher API
 (`step=central`), and creates the GitHub release from `CHANGELOG.md` once `repo1.maven.org` serves the POM
 (`step=github-release`). `publish-rust.yml` and `publish-ts.yml` build and pack in a job without their registry
-environment or `id-token`, and publish from a second job that compiles and installs nothing
+environment or `id-token`, and publish from a second job that compiles nothing and runs no dependency code
 (`cargo publish --no-verify` of the verified commit, `npm publish` of the packed tarball), as `publish-python.yml`
 uploads the wheel and sdist built in its own `build` job. See [Getting started](../guide/getting-started.md) for
 install commands for every language.

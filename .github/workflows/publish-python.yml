@@ -99,6 +99,7 @@ jobs:
           name: python-dist
           path: ${{ runner.temp }}/dist
           if-no-files-found: error
+          retention-days: 1
 
   publish:
     name: PyPI
