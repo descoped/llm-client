@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // ProviderKind identifies the wire protocol adapter (closed 5-variant enum).
@@ -412,10 +413,11 @@ func validateAndNormalizeBaseURL(raw string) (string, bool, error) {
 			Detail: "base_url must not be empty",
 		}
 	}
-	if raw != strings.TrimSpace(raw) {
+	// unicode.IsSpace is the Unicode White_Space property (spec §2.5); a base_url is never trimmed.
+	if strings.ContainsFunc(raw, unicode.IsSpace) {
 		return "", false, &ProfileError{
 			Kind:   ProfileErrInvalidBaseURL,
-			Detail: "base_url must not contain leading or trailing whitespace",
+			Detail: "base_url must not contain whitespace",
 		}
 	}
 	parsed, err := url.Parse(raw)

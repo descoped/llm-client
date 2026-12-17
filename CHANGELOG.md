@@ -14,8 +14,8 @@ All notable changes to `descoped/llm-client` are documented here.
   several counts (Anthropic `input_tokens`, Gemini `output_tokens`) above `2^53 - 1` is `2^53 - 1` in every language;
   TypeScript rounded it and the others returned it exactly.
 - A `base_url` with Unicode `White_Space` anywhere in it, or a C0 control or DEL, is refused as `invalid_base_url` in
-  every language (spec §2.3); it is never trimmed. Rust refused only edge whitespace and percent-encoded the rest;
-  TypeScript, Python and Java accepted inner non-ASCII whitespace such as U+3000. A blank Azure `api_version` or
+  every language (spec §2.3); it is never trimmed. Rust refused only edge whitespace and percent-encoded the rest, Go
+  refused only edge whitespace, and TypeScript, Python and Java accepted inner non-ASCII whitespace such as U+3000. A blank Azure `api_version` or
   `deployment` is one that is empty or `White_Space` only (spec §2.5): Java read U+3000 as not blank, TypeScript
   U+0085. Profile vectors now also pin a plain fragment and a `.` deployment.
 - **Python:** an adapter refused for its observer wipes the copy of the secret it made, so none is left behind unwiped.
