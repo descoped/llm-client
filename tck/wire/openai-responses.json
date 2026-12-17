@@ -2157,6 +2157,64 @@
       }
     },
     {
+      "id": "wire/openai-responses/stream-tool-call-chunks-arrive-live",
+      "description": "tool_use_start and each argument delta reach the caller as they arrive, before the item's output_item.done: the runner takes three chunks and closes the stream while the vendor still holds output_item.done back past stream_idle",
+      "mode": "stream",
+      "abandon_after_chunks": 3,
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "client_options": { "stream_idle_ms": 500 },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Weather" }] }],
+        "max_tokens": 32,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Weather",
+            "input_schema": { "type": "object", "additionalProperties": false, "required": ["city"], "properties": { "city": { "type": "string" } } }
+          }
+        ],
+        "tool_choice": { "kind": "auto" },
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              { "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"call_id\":\"call_live_1\",\"name\":\"get_weather\"}}\n\n" },
+              { "data": "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"output_index\":0,\"delta\":\"{\\\"city\\\":\"}\n\n" },
+              { "delay_ms": 3000, "data": "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"output_index\":0,\"delta\":\"\\\"Oslo\\\"}\"}\n\nevent: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"call_id\":\"call_live_1\",\"name\":\"get_weather\",\"status\":\"completed\"}}\n\n" },
+              { "data": "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"model\":\"gpt-6.2-sol\",\"status\":\"completed\"}}\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "observer": {
+          "attempts": [{ "operation": "dispatch_stream", "attempt": 1, "http_status": 200 }],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "abandoned",
+            "attempts": 1,
+            "has_ttft": true,
+            "has_usage": false
+          }
+        }
+      }
+    },
+    {
       "id": "wire/openai-responses/err-unary-tool-args-number-overflows-double",
       "description": "A function_call whose arguments hold 1e400, a number no finite double can hold, fails closed with parse",
       "mode": "unary",

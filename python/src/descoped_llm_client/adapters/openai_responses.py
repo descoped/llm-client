@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass, field
 from typing import Any, assert_never
 
 import httpx
@@ -530,39 +529,22 @@ def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
     )
 
 
-@dataclass(slots=True)
-class _PendingCall:
-    """A function_call item held until response.output_item.done, so an incomplete call is
-    dropped as unary drops it (spec §7)."""
-
-    id: str
-    name: str
-    deltas: list[str] = field(default_factory=list)
-
-    def args_complete(self) -> bool:
-        """Whether the arguments are empty or a whole JSON object, as the aggregator requires."""
-        args = "".join(self.deltas)
-        if not args:
-            return True
-        try:
-            return isinstance(_loads_strict_json(args), dict)
-        except (ValueError, RecursionError):
-            return False
-
-    def chunks(self, *, stop: bool) -> list[StreamingChunk]:
-        """The call's tool_use_start and argument deltas, then tool_use_stop when stop."""
-        out: list[StreamingChunk] = [ToolUseStartChunk(id=self.id, name=self.name)]
-        out.extend(ToolUseDeltaChunk(partial_args=d) for d in self.deltas)
-        if stop:
-            out.append(ToolUseStopChunk())
-        return out
+def _tool_args_complete(args: str) -> bool:
+    """Whether tool arguments are empty or a JSON object, judged as the aggregator parses them."""
+    if not args:
+        return True
+    try:
+        return isinstance(_loads_strict_json(args), dict)
+    except (ValueError, RecursionError):
+        return False
 
 
 class _ResponsesStreamTranslator:
     def __init__(self, *, model: str) -> None:
         self._model = model
         self._open_items: dict[int, str] = {}
-        self._pending_calls: dict[int, _PendingCall] = {}
+        # The joined argument deltas of each open function_call, by output index.
+        self._call_args: dict[int, str] = {}
         self._saw_refusal: bool = False
         self._saw_tool_call: bool = False
 
@@ -638,22 +620,20 @@ class _ResponsesStreamTranslator:
                     )
                     raw_name = item.get("name")
                     name = raw_name if isinstance(raw_name, str) else ""
-                    self._pending_calls[idx] = _PendingCall(id=call_id, name=name)
+                    self._call_args[idx] = ""
+                    chunks.append(ToolUseStartChunk(id=call_id, name=name))
         elif event_name == "response.output_item.done":
             idx = as_nonneg_int(val.get("output_index"))
             ty_str = self._open_items.pop(idx, None)
             item = val.get("item")
             if ty_str == "function_call":
                 item_status = item.get("status") if isinstance(item, dict) else None
-                call = self._pending_calls.pop(idx, None)
-                if call is not None and item_status != "incomplete":
-                    if call.args_complete():
-                        self._saw_tool_call = True
-                        chunks.extend(call.chunks(stop=True))
-                    else:
-                        # Truncated arguments: held to the terminal event, which drops the call
-                        # on an incomplete response.
-                        self._pending_calls[idx] = call
+                args = self._call_args.pop(idx, "")
+                # An incomplete or cut-off call stays open: the aggregator discards it under
+                # max_tokens or filtered and fails closed otherwise (spec §7).
+                if item_status != "incomplete" and _tool_args_complete(args):
+                    self._saw_tool_call = True
+                    chunks.append(ToolUseStopChunk())
             elif ty_str == "reasoning" and isinstance(item, dict):
                 enc = item.get("encrypted_content")
                 if isinstance(enc, str) and enc:
@@ -670,12 +650,10 @@ class _ResponsesStreamTranslator:
         elif event_name == "response.function_call_arguments.delta":
             delta = val.get("delta")
             if isinstance(delta, str) and delta:
-                pending = self._pending_calls.get(as_nonneg_int(val.get("output_index")))
-                if pending is not None:
-                    pending.deltas.append(delta)
-                else:
-                    # No open call: the aggregator refuses the stray delta.
-                    chunks.append(ToolUseDeltaChunk(partial_args=delta))
+                idx = as_nonneg_int(val.get("output_index"))
+                if idx in self._call_args:
+                    self._call_args[idx] += delta
+                chunks.append(ToolUseDeltaChunk(partial_args=delta))
         elif event_name == "response.reasoning_summary_text.delta":
             delta = val.get("delta")
             if isinstance(delta, str) and delta:
@@ -688,12 +666,6 @@ class _ResponsesStreamTranslator:
                 chunks.append(ModelIdChunk(model=m))
             status = resp.get("status")
             incomplete = status == "incomplete" or event_name == "response.incomplete"
-            # A call never finished is dropped on an incomplete response, as unary drops it;
-            # otherwise it stays open so the aggregator fails closed.
-            for call in self._pending_calls.values():
-                if not incomplete:
-                    chunks.extend(call.chunks(stop=False))
-            self._pending_calls.clear()
             finish_reason: FinishReason
             if self._saw_refusal:
                 finish_reason = FinishReasonFiltered(reason=SafetyCategorySafety())

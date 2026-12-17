@@ -6,9 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 )
@@ -266,9 +264,9 @@ func (p *OpenAIResponsesProvider) DispatchStream(ctx context.Context, req LlmReq
 
 	initial := []StreamingChunk{ModelIDChunk{Model: req.Model}}
 	translator := &responsesStreamTranslator{
-		model:        req.Model,
-		openItems:    make(map[uint64]string),
-		pendingCalls: make(map[uint64]*pendingCall),
+		model:     req.Model,
+		openItems: make(map[uint64]string),
+		callArgs:  make(map[uint64]string),
 	}
 	return p.egress.spawnSSEStream(ctx, resp, cancelReq, initial, translator.translate), nil
 }
@@ -642,40 +640,20 @@ func classifyResponsesStreamError(val map[string]any, model string) *LlmProvider
 type responsesStreamTranslator struct {
 	model     string
 	openItems map[uint64]string
-	// pendingCalls holds function_call items until response.output_item.done, so an incomplete
-	// call is dropped as unary drops it (spec §7).
-	pendingCalls map[uint64]*pendingCall
-	sawRefusal   bool
-	sawToolCall  bool
+	// callArgs holds the joined argument deltas of each open function_call, by output index.
+	callArgs    map[uint64]string
+	sawRefusal  bool
+	sawToolCall bool
 }
 
-type pendingCall struct {
-	id     string
-	name   string
-	deltas []string
-}
-
-// argsComplete reports whether the arguments are empty or a whole JSON object, as the aggregator
-// requires at tool_use_stop.
-func (c *pendingCall) argsComplete() bool {
-	args := strings.Join(c.deltas, "")
+// toolArgsComplete reports whether tool arguments are empty or a JSON object, judged as the
+// aggregator parses them.
+func toolArgsComplete(args string) bool {
 	if args == "" {
 		return true
 	}
 	_, err := decodeJSONMap([]byte(args))
 	return err == nil
-}
-
-// chunks returns the call's tool_use_start and argument deltas, then tool_use_stop when stop.
-func (c *pendingCall) chunks(stop bool) []StreamingChunk {
-	out := []StreamingChunk{ToolUseStartChunk{ID: c.id, Name: c.name}}
-	for _, d := range c.deltas {
-		out = append(out, ToolUseDeltaChunk{PartialArgs: d})
-	}
-	if stop {
-		out = append(out, ToolUseStopChunk{})
-	}
-	return out
 }
 
 func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) {
@@ -720,7 +698,8 @@ func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 					id = "openai-call:" + mintUUIDv7()
 				}
 				name, _ := jsonString(item, "name")
-				t.pendingCalls[idx] = &pendingCall{id: id, name: name}
+				t.callArgs[idx] = ""
+				chunks = append(chunks, ToolUseStartChunk{ID: id, Name: name})
 			}
 		}
 	case "response.output_item.done":
@@ -732,17 +711,13 @@ func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 				if item, ok := jsonMap(val, "item"); ok {
 					itemStatus, _ = jsonString(item, "status")
 				}
-				call, pending := t.pendingCalls[idx]
-				delete(t.pendingCalls, idx)
-				if pending && itemStatus != "incomplete" {
-					if call.argsComplete() {
-						t.sawToolCall = true
-						chunks = append(chunks, call.chunks(true)...)
-					} else {
-						// Truncated arguments: held to the terminal event, which drops the call
-						// on an incomplete response.
-						t.pendingCalls[idx] = call
-					}
+				args := t.callArgs[idx]
+				delete(t.callArgs, idx)
+				// An incomplete or cut-off call stays open: the aggregator discards it under
+				// max_tokens or filtered and fails closed otherwise (spec §7).
+				if itemStatus != "incomplete" && toolArgsComplete(args) {
+					t.sawToolCall = true
+					chunks = append(chunks, ToolUseStopChunk{})
 				}
 			} else if ty == "reasoning" {
 				if item, ok := jsonMap(val, "item"); ok {
@@ -764,12 +739,10 @@ func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 	case "response.function_call_arguments.delta":
 		if delta, ok := jsonString(val, "delta"); ok && delta != "" {
 			idx, _ := jsonUint64(val, "output_index")
-			if call, pending := t.pendingCalls[idx]; pending {
-				call.deltas = append(call.deltas, delta)
-			} else {
-				// No open call: the aggregator refuses the stray delta.
-				chunks = append(chunks, ToolUseDeltaChunk{PartialArgs: delta})
+			if args, open := t.callArgs[idx]; open {
+				t.callArgs[idx] = args + delta
 			}
+			chunks = append(chunks, ToolUseDeltaChunk{PartialArgs: delta})
 		}
 	case "response.reasoning_summary_text.delta":
 		if delta, ok := jsonString(val, "delta"); ok && delta != "" {
@@ -785,14 +758,6 @@ func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 		}
 		status, _ := jsonString(resp, "status")
 		incomplete := status == "incomplete" || eventName == "response.incomplete"
-		// A call never finished is dropped on an incomplete response, as unary drops it;
-		// otherwise it stays open so the aggregator fails closed.
-		for _, idx := range slices.Sorted(maps.Keys(t.pendingCalls)) {
-			if !incomplete {
-				chunks = append(chunks, t.pendingCalls[idx].chunks(false)...)
-			}
-		}
-		clear(t.pendingCalls)
 		var finishReason FinishReason
 		switch {
 		case t.sawRefusal:

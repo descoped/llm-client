@@ -581,39 +581,15 @@ fn map_incomplete_reason(reason: Option<&str>) -> FinishReason {
 struct ResponsesStreamTranslator {
     model: String,
     open_items: BTreeMap<u64, String>,
-    /// `function_call` items held until `response.output_item.done`, so an incomplete call is
-    /// dropped as unary drops it (spec §7).
-    pending_calls: BTreeMap<u64, PendingCall>,
+    /// The joined argument deltas of each open `function_call`, by output index.
+    call_args: BTreeMap<u64, String>,
     saw_refusal: bool,
     saw_tool_call: bool,
 }
 
-struct PendingCall {
-    id: String,
-    name: String,
-    deltas: Vec<String>,
-}
-
-impl PendingCall {
-    /// Whether the arguments are empty or a whole JSON object, as the aggregator requires at stop.
-    fn args_complete(&self) -> bool {
-        let args = self.deltas.concat();
-        args.is_empty() || serde_json::from_str::<Map<String, Value>>(&args).is_ok()
-    }
-
-    /// The call's `tool_use_start` and argument deltas, followed by `tool_use_stop` when `stop`.
-    fn into_chunks(self, stop: bool) -> impl Iterator<Item = StreamingChunk> {
-        std::iter::once(StreamingChunk::ToolUseStart {
-            id: self.id,
-            name: self.name,
-        })
-        .chain(
-            self.deltas
-                .into_iter()
-                .map(|partial_args| StreamingChunk::ToolUseDelta { partial_args }),
-        )
-        .chain(stop.then_some(StreamingChunk::ToolUseStop))
-    }
+/// Whether tool arguments are empty or a JSON object, judged as the aggregator parses them.
+fn tool_args_complete(args: &str) -> bool {
+    args.is_empty() || serde_json::from_str::<Map<String, Value>>(args).is_ok()
 }
 
 impl ResponsesStreamTranslator {
@@ -664,14 +640,8 @@ impl ResponsesStreamTranslator {
                             .and_then(Value::as_str)
                             .unwrap_or("")
                             .to_string();
-                        self.pending_calls.insert(
-                            idx,
-                            PendingCall {
-                                id,
-                                name,
-                                deltas: Vec::new(),
-                            },
-                        );
+                        self.call_args.insert(idx, String::new());
+                        chunks.push(StreamingChunk::ToolUseStart { id, name });
                     }
                 }
             }
@@ -683,18 +653,12 @@ impl ResponsesStreamTranslator {
                             .get("item")
                             .and_then(|i| i.get("status"))
                             .and_then(Value::as_str);
-                        match self.pending_calls.remove(&idx) {
-                            Some(call) if item_status == Some("incomplete") => drop(call),
-                            Some(call) if call.args_complete() => {
-                                self.saw_tool_call = true;
-                                chunks.extend(call.into_chunks(true));
-                            }
-                            // Truncated arguments: held to the terminal event, which drops the
-                            // call on an incomplete response.
-                            Some(call) => {
-                                self.pending_calls.insert(idx, call);
-                            }
-                            None => {}
+                        let args = self.call_args.remove(&idx).unwrap_or_default();
+                        // An incomplete or cut-off call stays open: the aggregator discards it
+                        // under max_tokens or filtered and fails closed otherwise (spec §7).
+                        if item_status != Some("incomplete") && tool_args_complete(&args) {
+                            self.saw_tool_call = true;
+                            chunks.push(StreamingChunk::ToolUseStop);
                         }
                     } else if ty == "reasoning"
                         && let Some(enc) = val
@@ -733,13 +697,12 @@ impl ResponsesStreamTranslator {
                     && !delta.is_empty()
                 {
                     let idx = val.get("output_index").and_then(Value::as_u64).unwrap_or(0);
-                    match self.pending_calls.get_mut(&idx) {
-                        Some(call) => call.deltas.push(delta.to_string()),
-                        // No open call: the aggregator refuses the stray delta.
-                        None => chunks.push(StreamingChunk::ToolUseDelta {
-                            partial_args: delta.to_string(),
-                        }),
+                    if let Some(args) = self.call_args.get_mut(&idx) {
+                        args.push_str(delta);
                     }
+                    chunks.push(StreamingChunk::ToolUseDelta {
+                        partial_args: delta.to_string(),
+                    });
                 }
             }
             "response.reasoning_summary_text.delta" => {
@@ -762,13 +725,6 @@ impl ResponsesStreamTranslator {
                 }
                 let status = resp.get("status").and_then(Value::as_str).unwrap_or("");
                 let incomplete = status == "incomplete" || event_name == "response.incomplete";
-                // A call never finished is dropped on an incomplete response, as unary drops it;
-                // otherwise it stays open so the aggregator fails closed.
-                for (_, call) in std::mem::take(&mut self.pending_calls) {
-                    if !incomplete {
-                        chunks.extend(call.into_chunks(false));
-                    }
-                }
                 let finish_reason = if self.saw_refusal {
                     FinishReason::Filtered {
                         reason: SafetyCategory::Safety,

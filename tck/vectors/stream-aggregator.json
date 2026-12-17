@@ -141,6 +141,26 @@
       }
     },
     {
+      "id": "vectors/aggregator/truncated-tool-use-dropped-on-filtered",
+      "description": "Open partial tool_use dropped cleanly when finish_reason is filtered: a content-filter cut is a truncation too",
+      "chunks": [
+        { "kind": "model_id", "model": "claude-sonnet-4-5" },
+        { "kind": "text_delta", "text": "Calling tool..." },
+        { "kind": "tool_use_start", "id": "call_cut", "name": "write_file" },
+        { "kind": "tool_use_delta", "partial_args": "{\"path\":\"/tmp/x\",\"content\":\"unterminated" },
+        { "kind": "message_delta", "finish_reason": { "kind": "filtered", "reason": { "kind": "safety" } } }
+      ],
+      "expected": {
+        "ok": true,
+        "response": {
+          "content": [{ "kind": "text", "text": "Calling tool..." }],
+          "finish_reason": { "kind": "filtered", "reason": { "kind": "safety" } },
+          "usage": { "input_tokens": 0, "output_tokens": 0, "cached_tokens": 0 },
+          "model_id": "claude-sonnet-4-5"
+        }
+      }
+    },
+    {
       "id": "vectors/aggregator/err-overlapping-tool-use-start",
       "description": "Second tool_use_start before tool_use_stop fails with overlapping_tool_use_start",
       "chunks": [

@@ -41,7 +41,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -594,42 +593,23 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         };
     }
 
-    /**
-     * A {@code function_call} item held until {@code response.output_item.done}, so an incomplete
-     * call is dropped as unary drops it (spec §7).
-     */
-    private record PendingCall(String id, String name, List<String> deltas) {
-        /** Whether the arguments are empty or a whole JSON object, as the aggregator requires. */
-        boolean argsComplete() {
-            String args = String.join("", deltas);
-            if (args.isEmpty()) {
-                return true;
-            }
-            try {
-                return JsonCodec.parse(args).asObject().isPresent();
-            } catch (IllegalArgumentException ex) {
-                return false;
-            }
+    /** Whether tool arguments are empty or a JSON object, judged as the aggregator parses them. */
+    private static boolean toolArgsComplete(String args) {
+        if (args.isEmpty()) {
+            return true;
         }
-
-        /** The call's tool_use_start and argument deltas, then tool_use_stop when {@code stop}. */
-        List<StreamingChunk> chunks(boolean stop) {
-            List<StreamingChunk> out = new ArrayList<>();
-            out.add(new StreamingChunk.ToolUseStart(id, name));
-            for (String delta : deltas) {
-                out.add(new StreamingChunk.ToolUseDelta(delta));
-            }
-            if (stop) {
-                out.add(StreamingChunk.TOOL_USE_STOP);
-            }
-            return out;
+        try {
+            return JsonCodec.parse(args).asObject().isPresent();
+        } catch (IllegalArgumentException ex) {
+            return false;
         }
     }
 
     private static final class ResponsesStreamTranslator {
         private final String requestedModel;
         private final Map<Long, String> openItems = new HashMap<>();
-        private final Map<Long, PendingCall> pendingCalls = new TreeMap<>();
+        /** The joined argument deltas of each open {@code function_call}, by output index. */
+        private final Map<Long, StringBuilder> callArgs = new HashMap<>();
         private boolean sawRefusal;
         private boolean sawToolCall;
 
@@ -696,8 +676,8 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                                                                     + UUID
                                                                                             .randomUUID());
                                             String name = item.getString("name").orElse("");
-                                            pendingCalls.put(
-                                                    idx, new PendingCall(id, name, new ArrayList<>()));
+                                            callArgs.put(idx, new StringBuilder());
+                                            chunks.add(new StreamingChunk.ToolUseStart(id, name));
                                         }
                                     });
                 }
@@ -708,16 +688,13 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                     if ("function_call".equals(ty)) {
                         String itemStatus =
                                 itemOpt.flatMap(i -> i.getString("status")).orElse("");
-                        PendingCall call = pendingCalls.remove(idx);
-                        if (call != null && !"incomplete".equals(itemStatus)) {
-                            if (call.argsComplete()) {
-                                sawToolCall = true;
-                                chunks.addAll(call.chunks(true));
-                            } else {
-                                // Truncated arguments: held to the terminal event, which drops
-                                // the call on an incomplete response.
-                                pendingCalls.put(idx, call);
-                            }
+                        StringBuilder args = callArgs.remove(idx);
+                        String joined = args == null ? "" : args.toString();
+                        // An incomplete or cut-off call stays open: the aggregator discards it
+                        // under max_tokens or filtered and fails closed otherwise (spec §7).
+                        if (!"incomplete".equals(itemStatus) && toolArgsComplete(joined)) {
+                            sawToolCall = true;
+                            chunks.add(StreamingChunk.TOOL_USE_STOP);
                         }
                     } else if ("reasoning".equals(ty)) {
                         itemOpt.flatMap(i -> i.getString("encrypted_content"))
@@ -744,13 +721,11 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                             .filter(s -> !s.isEmpty())
                             .ifPresent(
                                     d -> {
-                                        PendingCall call = pendingCalls.get(idx);
-                                        if (call != null) {
-                                            call.deltas().add(d);
-                                        } else {
-                                            // No open call: the aggregator refuses the stray delta.
-                                            chunks.add(new StreamingChunk.ToolUseDelta(d));
+                                        StringBuilder args = callArgs.get(idx);
+                                        if (args != null) {
+                                            args.append(d);
                                         }
+                                        chunks.add(new StreamingChunk.ToolUseDelta(d));
                                     });
                 }
                 case "response.reasoning_summary_text.delta" ->
@@ -765,14 +740,6 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                     String status = resp.getString("status").orElse("");
                     boolean incomplete =
                             "incomplete".equals(status) || "response.incomplete".equals(eventName);
-                    // A call never finished is dropped on an incomplete response, as unary drops
-                    // it; otherwise it stays open so the aggregator fails closed.
-                    for (PendingCall call : pendingCalls.values()) {
-                        if (!incomplete) {
-                            chunks.addAll(call.chunks(false));
-                        }
-                    }
-                    pendingCalls.clear();
                     FinishReason finishReason;
                     if (sawRefusal) {
                         finishReason = FinishReason.filtered(SafetyCategory.SAFETY);

@@ -173,9 +173,9 @@ class StreamAggregator:
 
         if self._tool_use_buf is not None:
             match finish_reason:
-                case FinishReasonMaxTokens() | FinishReasonStopSequence():
+                case FinishReasonMaxTokens() | FinishReasonStopSequence() | FinishReasonFiltered():
                     self._tool_use_buf = None
-                case FinishReasonEndTurn() | FinishReasonToolUse() | FinishReasonFiltered():
+                case FinishReasonEndTurn() | FinishReasonToolUse():
                     raise AggregatorError(UnterminatedToolUseDetail())
                 case _:
                     assert_never(finish_reason)
