@@ -21,9 +21,9 @@ export function asNonEmptyString(val: unknown): string | undefined {
   return typeof val === "string" && val.length > 0 ? val : undefined;
 }
 
-/** A non-negative integer, or `undefined` for anything else (a negative or fractional count is unreported). */
+/** A non-negative safe integer, or `undefined` for anything else (a negative or fractional count is unreported). */
 export function asNonNegInt(val: unknown): number | undefined {
-  if (typeof val === "number" && Number.isInteger(val) && val >= 0) {
+  if (typeof val === "number" && Number.isSafeInteger(val) && val >= 0) {
     return val;
   }
   return undefined;

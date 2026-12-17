@@ -864,6 +864,61 @@
           "kind": "parse"
         }
       }
+    },
+    {
+      "id": "wire/anthropic/err-400-body-number-overflows-double-classified-from-raw-text",
+      "description": "An error body holding 1e400 is not read as JSON: it is classified from its raw text, so its prompt-is-too-long message does not make it context_exceeded",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-sonnet-4-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages"
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_text": "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"prompt is too long: 250000 tokens > 200000 maximum\",\"limit\":1e400}}"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400
+        }
+      }
     }
   ]
 }

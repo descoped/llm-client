@@ -282,7 +282,8 @@
         "wire/anthropic/reasoning-none-disables-thinking",
         "wire/anthropic/reasoning-merges-with-json-schema",
         "wire/anthropic/err-reasoning-rejected-by-legacy-model",
-        "wire/anthropic/err-unary-tool-input-number-overflows-double"
+        "wire/anthropic/err-unary-tool-input-number-overflows-double",
+        "wire/anthropic/err-400-body-number-overflows-double-classified-from-raw-text"
       ]
     },
     {
@@ -303,7 +304,9 @@
         "wire/gemini/vertex-gcp-adc-streaming-path-and-bearer",
         "wire/gemini/developer-oauth-bearer-unary",
         "wire/gemini/err-stream-function-args-number-overflows-double",
-        "wire/gemini/usage-counts-not-non-negative-integers-unreported"
+        "wire/gemini/usage-counts-not-non-negative-integers-unreported",
+        "wire/gemini/err-unary-function-args-number-overflows-double",
+        "wire/gemini/err-400-body-number-overflows-double-classified-from-raw-text"
       ]
     },
     {
@@ -345,7 +348,8 @@
         "wire/openai-chat/err-200-error-body-server-error-transient",
         "wire/openai-chat/streaming-null-error-field-not-an-error",
         "wire/openai-chat/err-unary-tool-args-number-overflows-double",
-        "wire/openai-chat/usage-counts-not-non-negative-integers-unreported"
+        "wire/openai-chat/usage-counts-not-non-negative-integers-unreported",
+        "wire/openai-chat/err-400-body-number-overflows-double-classified-from-raw-text"
       ]
     },
     {
@@ -386,7 +390,8 @@
         "wire/openai-responses/replay-empty-thinking-summary-array",
         "wire/openai-responses/err-redirect-302-not-followed",
         "wire/openai-responses/faulty-observer-does-not-break-the-call",
-        "wire/openai-responses/stream-abandoned-after-first-output"
+        "wire/openai-responses/stream-abandoned-after-first-output",
+        "wire/openai-responses/err-unary-tool-args-number-overflows-double"
       ]
     },
     {

@@ -25,8 +25,9 @@ Each entry in `LlmRequest.tools` is a `ToolDefinition` with `name`, `description
 
 Preflight checks `tools` locally before any HTTP call. Empty or whitespace-only tool names (whitespace is the Unicode
 `White_Space` property, so U+00A0 and U+3000 count and U+FEFF does not) and duplicate tool names fail with
-`configuration`, and a non-empty `tools` list without the `tool_use` capability fails with `capability_unsupported`. Preflight does not check whether a `tool_choice` name exists in `tools`, so unknown tool
-names are validated upstream by the vendor.
+`configuration`, and a non-empty `tools` list without the `tool_use` capability fails with `capability_unsupported`.
+Preflight does not check whether a `tool_choice` name exists in `tools`, so unknown tool names are validated upstream by
+the vendor.
 
 ## Run a multi-turn tool loop
 

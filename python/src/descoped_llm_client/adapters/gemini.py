@@ -229,7 +229,7 @@ class GeminiProvider(LlmProvider):
             )
 
         try:
-            val = json.loads(raw_body)
+            val = _loads_strict_json(raw_body)
         except (ValueError, RecursionError) as exc:
             raise LlmProviderError.parse(f"invalid Gemini JSON: {exc}") from exc
         if not isinstance(val, dict):
@@ -299,7 +299,7 @@ class GeminiProvider(LlmProvider):
                 )
 
             try:
-                val = json.loads(raw_body)
+                val = _loads_strict_json(raw_body)
             except (ValueError, RecursionError) as exc:
                 raise LlmProviderError.parse(f"invalid Gemini models JSON: {exc}") from exc
             if not isinstance(val, dict):
@@ -725,7 +725,7 @@ def _classify_gemini_error(
 ) -> LlmProviderError:
     raw = raw_body.decode("utf-8", errors="replace")
     try:
-        val = json.loads(raw)
+        val = _loads_strict_json(raw)
     except (ValueError, RecursionError):
         val = None
     if isinstance(val, dict) and isinstance(val.get("error"), dict):

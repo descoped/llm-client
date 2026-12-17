@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 from typing import Any, assert_never
 from urllib.parse import quote
@@ -16,6 +15,7 @@ from descoped_llm_client.types import (
     ThinkingBlock,
     ToolResultBlock,
     ToolUseBlock,
+    _loads_strict_json,
 )
 
 
@@ -78,7 +78,7 @@ def parse_openai_error(status: int, body: bytes, model: str) -> LlmProviderError
     """Classify OpenAI-family `{ error: { code, type, message } }` error bodies."""
     raw = body.decode("utf-8", errors="replace")
     try:
-        val = json.loads(raw)
+        val = _loads_strict_json(raw)
     except (ValueError, RecursionError):
         return raw
     if not isinstance(val, dict):
@@ -109,7 +109,7 @@ def parse_openai_models_list(
 ) -> list[ModelInfo]:
     """Parse an OpenAI-family `{ data: [{ id, ... }] }` model listing body (spec/v0.1.md §7.1)."""
     try:
-        val = json.loads(raw_body)
+        val = _loads_strict_json(raw_body)
     except (ValueError, RecursionError) as exc:
         raise LlmProviderError.parse(f"invalid models list JSON: {exc}") from exc
     if not isinstance(val, dict):
