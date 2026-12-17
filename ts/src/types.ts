@@ -375,7 +375,7 @@ function assertObject(value: unknown, label: string): Record<string, unknown> {
   return value;
 }
 
-function rejectUnknownKeys(
+export function rejectUnknownKeys(
   obj: Record<string, unknown>,
   allowed: ReadonlySet<string>,
   label: string,
