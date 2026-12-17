@@ -144,9 +144,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
-      actions: read
+      actions: read  # CodeQL reads the workflow run it analyzes
       contents: read
-      security-events: write
+      security-events: write  # upload the analysis to code scanning
     strategy:
       fail-fast: false
       matrix:

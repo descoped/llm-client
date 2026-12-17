@@ -407,7 +407,7 @@ jobs:
       group: snapshot
       cancel-in-progress: false
     permissions:
-      id-token: write
+      id-token: write  # OIDC: assume the CodeArtifact publishing role
       contents: read
     steps:
       - name: Checkout repository
@@ -438,7 +438,8 @@ jobs:
         if: steps.version.outputs.snapshot == 'true'
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739  # v6.3.3
         with:
-          role-to-assume: ${{ secrets.CODEARTIFACT_SNAPSHOTS_ROLE_ARN }}
+          # An identifier, not a credential: the role is assumed through OIDC, and this job runs on main only.
+          role-to-assume: ${{ secrets.CODEARTIFACT_SNAPSHOTS_ROLE_ARN }}  # zizmor: ignore[secrets-outside-env]
           aws-region: eu-north-1
           role-duration-seconds: 900
           output-credentials: true

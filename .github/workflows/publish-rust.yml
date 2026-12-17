@@ -5,9 +5,8 @@ name: Publish the Rust client
 #
 #   gh workflow run publish-rust.yml -f version=0.1.0
 #
-# Authentication: when CRATES_IO_TOKEN is granted to this repository (used for the initial crate creation), cargo reads
-# it from CARGO_REGISTRY_TOKEN. Otherwise, crates-io-auth-action obtains a short-lived OIDC token via crates.io trusted
-# publishing for this repository, workflow, and the crates-io environment.
+# Authentication: crates-io-auth-action obtains a short-lived OIDC token via crates.io trusted publishing for this
+# repository, workflow, and the crates-io environment.
 #
 # The `verify` job packages and builds the crate (and its dependencies' build scripts and proc-macros) without the
 # crates-io environment or id-token, so no dependency code runs where a publish token can be minted or is held. The
@@ -141,19 +140,12 @@ jobs:
           ref: ${{ needs.verify.outputs.sha }}
           persist-credentials: false
 
-      - name: Check whether a static crates.io token is configured
-        id: token_mode
-        env:
-          HAS_TOKEN: ${{ secrets.CRATES_IO_TOKEN != '' }}
-        run: echo "has_token=$HAS_TOKEN" >> "$GITHUB_OUTPUT"
-
-      # Short-lived OIDC token via crates.io trusted publishing when no static token is configured.
+      # Short-lived OIDC token via crates.io trusted publishing.
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9  # v1.0.6
         id: auth
-        if: steps.token_mode.outputs.has_token != 'true'
 
       # --no-verify: `verify` built this commit; here no build script or proc-macro runs while a token exists.
       - name: Publish to crates.io
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TOKEN || steps.auth.outputs.token }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         run: cargo publish --locked --no-verify

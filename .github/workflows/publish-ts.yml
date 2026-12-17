@@ -5,9 +5,8 @@ name: Publish the TypeScript client
 #
 #   gh workflow run publish-ts.yml -f version=0.1.0
 #
-# Authentication: when NPM_TOKEN is granted to this repository (used for the initial package creation), npm publishes
-# with that token. Otherwise, NODE_AUTH_TOKEN is unset and npm authenticates via trusted publishing (OIDC) for this
-# repository, workflow, and the npm environment. Both attach provenance.
+# Authentication: npm authenticates via trusted publishing (OIDC) for this repository, workflow, and the npm
+# environment, and attaches provenance.
 #
 # The `pack` job installs, typechecks, builds and packs without the npm environment or id-token, so no dependency code
 # (pnpm, tsc) runs where a publish token can be minted or is held. The `publish` job runs only setup-node and
@@ -159,11 +158,7 @@ jobs:
           registry-url: https://registry.npmjs.org
 
       - name: Publish to npm
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          # Without a token, npm authenticates through trusted publishing (OIDC).
-          [ -n "$NODE_AUTH_TOKEN" ] || unset NODE_AUTH_TOKEN
           pack=$(ls "$RUNNER_TEMP"/packs/*.tgz)
           status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
             "https://registry.npmjs.org/%40descoped%2Fllm-client/$VERSION")
