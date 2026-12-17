@@ -29,6 +29,7 @@ All notable changes to `descoped/llm-client` are documented here.
 - **Rust, TypeScript, Python and Java:** an empty `code` or `type` in an OpenAI error counts as absent, as in Go, so a `400` whose message names the context length is `context_exceeded` (spec §7).
 - **Python and Java:** a Responses stream `error` event without a `message` no longer matches the overflow phrases against the raw event JSON; like Rust, TypeScript and Go, they match a fixed text, so a phrase in another field no longer turns a `status` error into `context_exceeded`.
 - **Rust:** a `dispatch`, `dispatch_stream` or `list_models` future that the caller drops (`tokio::time::timeout`, `select!`, a dropped server handler) now reports to the observer: the attempt in flight ends with an `AttemptEndEvent` without `http_status`, then one `CallEndEvent` with outcome `error` and `error_kind` `cancelled`. Both were lost, so metrics and span-per-call tracing missed exactly the timed-out and abandoned calls (spec §6.5).
+- **Docs:** the Go guide's error switch printed `RetryAfterSeconds`, a `*uint64`, as a pointer address. It now prints the seconds, and no value when the final `429` had no `Retry-After`.
 
 ### Added
 
