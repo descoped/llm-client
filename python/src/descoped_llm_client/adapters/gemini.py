@@ -13,6 +13,7 @@ from descoped_llm_client.adapters._common import (
     encode_path_segment,
     extract_single_system_text,
     json_body,
+    sum_token_counts,
 )
 from descoped_llm_client.credential import (
     ApiKeyCredential,
@@ -562,7 +563,7 @@ def _parse_gemini_usage(usage_val: Any) -> TokenUsage:
     cached_tokens = as_token_count(usage_val.get("cachedContentTokenCount"))
     return TokenUsage(
         input_tokens=input_tokens,
-        output_tokens=cand + thoughts,
+        output_tokens=sum_token_counts(cand, thoughts),
         cached_tokens=cached_tokens,
     )
 

@@ -530,7 +530,7 @@ func parseAnthropicUsage(usageVal map[string]any) TokenUsage {
 	cacheRead, _ := jsonTokenCount(usageVal, "cache_read_input_tokens")
 	outputTokens, _ := jsonTokenCount(usageVal, "output_tokens")
 	return TokenUsage{
-		InputTokens:  saturatingAddUint64(saturatingAddUint64(baseIn, cacheCreate), cacheRead),
+		InputTokens:  sumTokenCounts(baseIn, cacheCreate, cacheRead),
 		OutputTokens: outputTokens,
 		CachedTokens: cacheRead,
 	}

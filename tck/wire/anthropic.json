@@ -263,6 +263,103 @@
       }
     },
     {
+      "id": "wire/anthropic/streaming-usage-sum-capped-and-delta-beyond-2-53-ignored",
+      "description": "Anthropic input_tokens + cache counts above 2^53 - 1 is 2^53 - 1, and a message_delta output_tokens above 2^53 - 1 leaves the earlier value",
+      "mode": "stream",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-sonnet-4-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-tck",
+              "anthropic-version": "2023-06-01",
+              "accept": "text/event-stream",
+              "accept-encoding": "identity"
+            },
+            "body_contains": {
+              "stream": true
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_u1\",\"model\":\"claude-sonnet-4-5\",\"usage\":{\"input_tokens\":9007199254740991,\"cache_creation_input_tokens\":2,\"cache_read_input_tokens\":0,\"output_tokens\":5}}}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+              },
+              {
+                "data": "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":9007199254740992}}\n\n"
+              },
+              {
+                "data": "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "min_chunks": 2,
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "ok"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 9007199254740991,
+            "output_tokens": 5,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-sonnet-4-5"
+        }
+      }
+    },
+    {
       "id": "wire/anthropic/streaming-midstream-overloaded-error",
       "description": "Anthropic mid-stream event: error overloaded_error surfaces as transient(529) rather than parse",
       "mode": "stream",

@@ -506,9 +506,7 @@ fn parse_anthropic_usage(usage_val: Option<&Value>) -> TokenUsage {
         .and_then(super::token_count)
         .unwrap_or(0);
     TokenUsage {
-        input_tokens: base_in
-            .saturating_add(cache_create)
-            .saturating_add(cache_read),
+        input_tokens: super::token_sum(&[base_in, cache_create, cache_read]),
         output_tokens,
         cached_tokens: cache_read,
     }

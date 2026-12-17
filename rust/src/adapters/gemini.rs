@@ -566,7 +566,7 @@ fn parse_gemini_usage(usage_val: Option<&Value>) -> TokenUsage {
         .unwrap_or(0);
     TokenUsage {
         input_tokens,
-        output_tokens: cand.saturating_add(thoughts),
+        output_tokens: super::token_sum(&[cand, thoughts]),
         cached_tokens,
     }
 }

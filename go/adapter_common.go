@@ -533,10 +533,14 @@ func jsonTokenCount(m map[string]any, key string) (uint64, bool) {
 	return n, true
 }
 
-func saturatingAddUint64(a, b uint64) uint64 {
-	sum := a + b
-	if sum < a {
-		return ^uint64(0)
+// sumTokenCounts totals vendor usage counts, at most maxTokenCount (spec §7).
+func sumTokenCounts(counts ...uint64) uint64 {
+	var sum uint64
+	for _, n := range counts {
+		if sum > maxTokenCount-n {
+			return maxTokenCount
+		}
+		sum += n
 	}
 	return sum
 }

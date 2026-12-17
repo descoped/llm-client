@@ -90,11 +90,23 @@ def as_nonneg_int(val: Any) -> int:
 MAX_TOKEN_COUNT = 2**53 - 1
 
 
+def as_token_count_or_none(val: Any) -> int | None:
+    """A vendor usage count: a non-negative integer up to MAX_TOKEN_COUNT, or None when it is
+    unreported (spec §7)."""
+    if isinstance(val, int) and not isinstance(val, bool) and 0 <= val <= MAX_TOKEN_COUNT:
+        return val
+    return None
+
+
 def as_token_count(val: Any) -> int:
-    """A vendor usage count: a non-negative integer up to MAX_TOKEN_COUNT; anything else is
-    unreported and contributes 0 (spec §7)."""
-    n = as_nonneg_int(val)
-    return n if n <= MAX_TOKEN_COUNT else 0
+    """A vendor usage count, 0 when unreported (spec §7)."""
+    n = as_token_count_or_none(val)
+    return 0 if n is None else n
+
+
+def sum_token_counts(*counts: int) -> int:
+    """A total of vendor usage counts, at most MAX_TOKEN_COUNT (spec §7)."""
+    return min(sum(counts), MAX_TOKEN_COUNT)
 
 
 def is_openai_context_overflow(code: str | None, ty: str | None, message: str) -> bool:

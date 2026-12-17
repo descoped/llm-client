@@ -516,12 +516,8 @@ public final class AnthropicProvider implements LlmProvider {
         long cacheCreate = AdapterSupport.tokenCount(u, "cache_creation_input_tokens").orElse(0L);
         long cacheRead = AdapterSupport.tokenCount(u, "cache_read_input_tokens").orElse(0L);
         long outputTokens = AdapterSupport.tokenCount(u, "output_tokens").orElse(0L);
-        long inputTokens = saturatingAdd(saturatingAdd(baseIn, cacheCreate), cacheRead);
+        long inputTokens = AdapterSupport.sumTokenCounts(baseIn, cacheCreate, cacheRead);
         return new TokenUsage(inputTokens, outputTokens, cacheRead);
-    }
-
-    private static long saturatingAdd(long a, long b) {
-        return a > Long.MAX_VALUE - b ? Long.MAX_VALUE : a + b;
     }
 
     private static FinishReason mapStopReason(

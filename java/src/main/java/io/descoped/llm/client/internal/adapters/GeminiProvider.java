@@ -630,7 +630,7 @@ public final class GeminiProvider implements LlmProvider {
         long cand = AdapterSupport.tokenCount(u, "candidatesTokenCount").orElse(0L);
         long thoughts = AdapterSupport.tokenCount(u, "thoughtsTokenCount").orElse(0L);
         long cachedTokens = AdapterSupport.tokenCount(u, "cachedContentTokenCount").orElse(0L);
-        long outputTokens = cand > Long.MAX_VALUE - thoughts ? Long.MAX_VALUE : cand + thoughts;
+        long outputTokens = AdapterSupport.sumTokenCounts(cand, thoughts);
         return new TokenUsage(inputTokens, outputTokens, cachedTokens);
     }
 

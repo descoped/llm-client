@@ -10,7 +10,9 @@ All notable changes to `descoped/llm-client` are documented here.
   language (spec §7): a `403` with `reasons: null` is `status`, not `filtered`, and a `502` with
   `provider_name: null` is `configuration`, not `transient`. Rust, Java and Go read a `null` as present.
 - A vendor usage count above `2^53 - 1`, outside the I-JSON interoperable range (RFC 7493 §2.2), is unreported in
-  every language (spec §7), as TypeScript already treated it; Rust, Python, Java and Go reported it.
+  every language (spec §7), as TypeScript already treated it; Rust, Python, Java and Go reported it. A total of
+  several counts (Anthropic `input_tokens`, Gemini `output_tokens`) above `2^53 - 1` is `2^53 - 1` in every language;
+  TypeScript rounded it and the others returned it exactly.
 - **Python:** an adapter refused for its observer wipes the copy of the secret it made, so none is left behind unwiped.
 - **CI:** a re-run on main of a commit whose run already succeeded tests every language instead of diffing the commit against itself and testing nothing (CI and CodeQL).
 - **Java, Go and Python:** a `base_url` host with a full-width or other compatibility form of a URL delimiter (`https://user＠evil.com`, `https://good.com？q=1`, `https://good.com＃frag`, `https://evil.com：99999`) is refused with `invalid_base_url`, as Rust and TypeScript already did. In Java the IDNA conversion of an internationalized host turned such a character into the real delimiter after the userinfo, query, fragment and port checks had run; it now applies the STD3 rules and checks the converted URL again. Go accepted the profile and failed only when sending. Python's `urlsplit` caught only the full-width `@ ? # : /`, not `\` or `%`. Spec §2.3 now states the rule; TCK vectors `vectors/profile/err-fullwidth-*` (full-width `@ ? # : / \ %`) pin it in every language.

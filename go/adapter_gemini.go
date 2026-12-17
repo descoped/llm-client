@@ -608,7 +608,7 @@ func parseGeminiUsage(usageVal map[string]any) TokenUsage {
 	cachedTokens, _ := jsonTokenCount(usageVal, "cachedContentTokenCount")
 	return TokenUsage{
 		InputTokens:  inputTokens,
-		OutputTokens: saturatingAddUint64(cand, thoughts),
+		OutputTokens: sumTokenCounts(cand, thoughts),
 		CachedTokens: cachedTokens,
 	}
 }

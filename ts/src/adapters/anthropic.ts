@@ -38,6 +38,7 @@ import {
   asString,
   decodeUtf8Lossy,
   extractSingleSystemText,
+  sumTokenCounts,
 } from "./shared.js";
 
 export const ANTHROPIC_DEFAULT_BASE_URL = "https://api.anthropic.com";
@@ -515,7 +516,7 @@ function parseAnthropicUsage(usageVal: unknown): TokenUsage {
   const cacheRead = asNonNegInt(u["cache_read_input_tokens"]) ?? 0;
   const outputTokens = asNonNegInt(u["output_tokens"]) ?? 0;
   return {
-    input_tokens: baseIn + cacheCreate + cacheRead,
+    input_tokens: sumTokenCounts(baseIn, cacheCreate, cacheRead),
     output_tokens: outputTokens,
     cached_tokens: cacheRead,
   };

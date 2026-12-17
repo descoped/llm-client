@@ -294,6 +294,7 @@
         "wire/anthropic/prompt-caching-top-level-cache-control",
         "wire/anthropic/oauth-bearer-beta-and-refusal-category",
         "wire/anthropic/streaming-thinking-and-truncated-tool",
+        "wire/anthropic/streaming-usage-sum-capped-and-delta-beyond-2-53-ignored",
         "wire/anthropic/streaming-midstream-overloaded-error",
         "wire/anthropic/reasoning-high-sends-adaptive-effort",
         "wire/anthropic/reasoning-minimal-clamps-to-low",
@@ -324,6 +325,7 @@
         "wire/gemini/developer-oauth-bearer-unary",
         "wire/gemini/err-stream-function-args-number-overflows-double",
         "wire/gemini/usage-counts-not-non-negative-integers-unreported",
+        "wire/gemini/usage-beyond-2-53-unreported-and-sum-capped",
         "wire/gemini/err-unary-function-args-number-overflows-double",
         "wire/gemini/err-400-body-number-overflows-double-classified-from-raw-text"
       ]
@@ -379,6 +381,7 @@
       "file": "wire/openai-responses.json",
       "cases": [
         "wire/openai-responses/unary-chat-no-reasoning-double-count",
+        "wire/openai-responses/usage-beyond-2-53-unreported",
         "wire/openai-responses/prompt-caching-no-wire-change",
         "wire/openai-responses/streaming-tool-call-parity",
         "wire/openai-responses/retry-429-then-ok",

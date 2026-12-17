@@ -60,6 +60,20 @@ public final class AdapterSupport {
     }
 
     /**
+     * Totals vendor token counts, at most {@link #MAX_TOKEN_COUNT} ({@code spec/v0.1.md} §7).
+     *
+     * @param counts counts read with {@link #tokenCount}
+     * @return the total
+     */
+    static long sumTokenCounts(long... counts) {
+        long sum = 0L;
+        for (long n : counts) {
+            sum = Math.min(sum + n, MAX_TOKEN_COUNT);
+        }
+        return sum;
+    }
+
+    /**
      * Extracts at most one text-only {@link Role#SYSTEM} message ({@code spec/v0.1.md} §7).
      *
      * @param messages conversation messages
