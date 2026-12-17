@@ -595,16 +595,7 @@ func (e *httpEgress) spawnSSEStream(
 					}
 					return
 				}
-				// Reset raw-byte idle timer on any bytes read (including : keepalive comments).
 				if len(res.data) > 0 {
-					if !idleTimer.Stop() {
-						select {
-						case <-idleTimer.C:
-						default:
-						}
-					}
-					idleTimer.Reset(idle)
-
 					events, parseErr := parser.PushBytes(res.data)
 					if parseErr != nil {
 						_ = sendItem(streamItem{err: sseErrorToProviderError(parseErr)})
@@ -622,6 +613,15 @@ func (e *httpEgress) spawnSSEStream(
 							}
 						}
 					}
+					// Reset the raw-byte idle timer on any bytes read (including : keepalive comments), after
+					// their chunks were handed over: time the consumer takes is not silence on the wire (§6.1).
+					if !idleTimer.Stop() {
+						select {
+						case <-idleTimer.C:
+						default:
+						}
+					}
+					idleTimer.Reset(idle)
 				}
 
 				if res.err != nil {
@@ -668,7 +668,7 @@ func (e *httpEgress) spawnSSEStream(
 		}
 	}()
 
-	return newChunkStream(outCh, closeFn)
+	return newChunkStream(ctx, outCh, closeFn)
 }
 
 func isTimeoutError(err error) bool {

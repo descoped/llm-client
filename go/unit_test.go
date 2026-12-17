@@ -359,11 +359,13 @@ func TestSpawnSSEStreamEarlyParseErrorNoDeadlock(t *testing.T) {
 		Header:     http.Header{"Content-Type": {"text/event-stream"}},
 		Body:       body,
 	}
-	reqCtx, cancelReq := context.WithCancel(context.Background())
+	// The stream is given the caller's context, as the adapters do; cancelReq stands in for the request's cancel.
+	callerCtx := context.Background()
+	_, cancelReq := context.WithCancel(callerCtx)
 	defer cancelReq()
 
 	translator := &chatStreamTranslator{model: "test-model"}
-	stream := egress.spawnSSEStream(reqCtx, resp, cancelReq, nil, translator.translate)
+	stream := egress.spawnSSEStream(callerCtx, resp, cancelReq, nil, translator.translate)
 
 	done := make(chan error, 1)
 	go func() {
@@ -1126,7 +1128,7 @@ func TestCollectStreamContract(t *testing.T) {
 	ch1 <- streamItem{chunk: TextDeltaChunk{Text: "world"}}
 	ch1 <- streamItem{chunk: MessageDeltaChunk{FinishReason: FinishReasonEndTurn{}, Usage: &TokenUsage{InputTokens: 2, OutputTokens: 3}}}
 	close(ch1)
-	s1 := newChunkStream(ch1, func() { closed.Store(true) })
+	s1 := newChunkStream(context.Background(), ch1, func() { closed.Store(true) })
 
 	resp, err := CollectStream(s1, nil)
 	if err != nil {
@@ -1146,7 +1148,7 @@ func TestCollectStreamContract(t *testing.T) {
 	ch2 <- streamItem{chunk: ToolUseDeltaChunk{PartialArgs: "{}"}} // unstarted_tool_use_delta
 	ch2 <- streamItem{chunk: MessageDeltaChunk{FinishReason: FinishReasonEndTurn{}}}
 	close(ch2)
-	s2 := newChunkStream(ch2, func() { closed.Store(true) })
+	s2 := newChunkStream(context.Background(), ch2, func() { closed.Store(true) })
 
 	var seenKinds []string
 	_, err = CollectStream(s2, func(c StreamingChunk) {
@@ -1168,7 +1170,7 @@ func TestCollectStreamContract(t *testing.T) {
 	ch3 := make(chan streamItem, 1)
 	ch3 <- streamItem{chunk: TextDeltaChunk{Text: "no finish"}}
 	close(ch3)
-	s3 := newChunkStream(ch3, func() { closed.Store(true) })
+	s3 := newChunkStream(context.Background(), ch3, func() { closed.Store(true) })
 	_, err = CollectStream(s3, nil)
 	if !errors.As(err, &pe) || pe.Kind != ErrKindParse {
 		t.Fatalf("expected ErrKindParse on missing finish reason, got %v", err)
@@ -1182,7 +1184,7 @@ func TestCollectStreamContract(t *testing.T) {
 	ch4 := make(chan streamItem, 1)
 	ch4 <- streamItem{err: NewUpstreamTimeoutError(TimeoutPhaseStreamIdle)}
 	close(ch4)
-	s4 := newChunkStream(ch4, func() { closed.Store(true) })
+	s4 := newChunkStream(context.Background(), ch4, func() { closed.Store(true) })
 	_, err = CollectStream(s4, nil)
 	if !errors.As(err, &pe) || pe.Kind != ErrKindUpstreamTimeout || pe.Phase != TimeoutPhaseStreamIdle {
 		t.Fatalf("expected stream_idle timeout, got %v", err)
@@ -1196,7 +1198,7 @@ func TestCollectStreamContract(t *testing.T) {
 	ch5 := make(chan streamItem, 2)
 	ch5 <- streamItem{chunk: TextDeltaChunk{Text: "boom"}}
 	close(ch5)
-	s5 := newChunkStream(ch5, func() { closed.Store(true) })
+	s5 := newChunkStream(context.Background(), ch5, func() { closed.Store(true) })
 	var recovered any
 	func() {
 		defer func() { recovered = recover() }()
@@ -1426,7 +1428,7 @@ func TestPointerVariantsOfClosedTypesFailClosed(t *testing.T) {
 	items := make(chan streamItem, 1)
 	items <- streamItem{chunk: &TextDeltaChunk{Text: "x"}}
 	close(items)
-	stream := newChunkStream(items, func() {})
+	stream := newChunkStream(context.Background(), items, func() {})
 	if _, err := CollectStream(stream, nil); err == nil {
 		t.Error("CollectStream: expected an error for a pointer chunk")
 	} else {
@@ -1505,4 +1507,61 @@ func TestErrorTextNeverEchoesCallerInput(t *testing.T) {
 			t.Fatalf("edge-space key must be refused without echo, got %v", err)
 		}
 	}
+}
+
+// TestCassetteResponsesAreCopies: a change a caller makes to a response it was given never reaches a recorded entry,
+// the recorder's cassette or the cassette a replay was built from (docs/guide/cassettes.md).
+func TestCassetteResponsesAreCopies(t *testing.T) {
+	ctx := context.Background()
+	req := LlmRequest{
+		Model:          "gpt-test",
+		Messages:       []Message{UserMessage("weather")},
+		MaxTokens:      32,
+		Tools:          []ToolDefinition{},
+		ResponseFormat: ResponseFormatAuto{},
+	}
+	digest, err := RequestDigest(req)
+	if err != nil {
+		t.Fatalf("RequestDigest: %v", err)
+	}
+	sig, cost := "sig", "0.01"
+	source := LlmCassette{
+		Scenario:     "copies",
+		Capabilities: NewCapabilitySet(CapabilityBasicCompletion),
+		Entries: []CassetteEntry{{RequestDigest: digest, Response: LlmResponse{
+			Content: []ContentBlock{ToolUseBlock{
+				ID: "t1", Name: "get_weather", Signature: &sig,
+				Input: map[string]any{"city": "Oslo", "days": []any{"mon"}},
+			}},
+			FinishReason:  FinishReasonToolUse{},
+			ModelID:       "gpt-test",
+			UpstreamRoute: &UpstreamRoute{SettledCostUSD: &cost},
+		}}},
+	}
+	rec := NewRecordingProvider(NewReplayProvider(ProviderKindOpenAI, source))
+	resp, err := rec.Dispatch(ctx, req)
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+
+	got := resp.Content[0].(ToolUseBlock)
+	got.Input["city"] = "Bergen"
+	got.Input["days"].([]any)[0] = "tue"
+	*got.Signature = "changed"
+	*resp.UpstreamRoute.SettledCostUSD = "9.99"
+
+	check := func(where string, r LlmResponse) {
+		t.Helper()
+		b := r.Content[0].(ToolUseBlock)
+		if b.Input["city"] != "Oslo" || b.Input["days"].([]any)[0] != "mon" || *b.Signature != "sig" ||
+			*r.UpstreamRoute.SettledCostUSD != "0.01" {
+			t.Fatalf("%s changed with the caller's response: %+v %+v %s %s",
+				where, b.Input, b.Input["days"], *b.Signature, *r.UpstreamRoute.SettledCostUSD)
+		}
+	}
+	check("the source cassette", source.Entries[0].Response)
+	cassette := rec.IntoCassette("copies")
+	check("the recorded cassette", cassette.Entries[0].Response)
+	cassette.Entries[0].Response.Content[0].(ToolUseBlock).Input["city"] = "Tromsø"
+	check("the recorder after a change to its cassette", rec.IntoCassette("copies").Entries[0].Response)
 }

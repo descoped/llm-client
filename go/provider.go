@@ -147,23 +147,54 @@ type streamItem struct {
 
 // ChunkStream is a typed streaming iterator with Close() and range-over-func support.
 type ChunkStream struct {
+	ctx       context.Context // the caller's: once done, nothing but cancelled is delivered
+	done      bool            // the stream ended (EOF, an error or cancelled)
 	ch        <-chan streamItem
 	closeOnce sync.Once
 	closeFn   func()
 	watch     *streamWatch // set only by an observed provider
 }
 
-func newChunkStream(ch <-chan streamItem, closeFn func()) *ChunkStream {
+func newChunkStream(ctx context.Context, ch <-chan streamItem, closeFn func()) *ChunkStream {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	return &ChunkStream{
+		ctx:     ctx,
 		ch:      ch,
 		closeFn: closeFn,
+	}
+}
+
+// receive takes the next item, biased towards the caller's cancellation: once the caller's context is done, it
+// returns cancelled instead of a chunk already buffered or another error (spec §1.7). After the end it stays ended.
+func (s *ChunkStream) receive() (streamItem, bool) {
+	if s.done {
+		return streamItem{}, false
+	}
+	cancelled := streamItem{err: NewCancelledError()}
+	if s.ctx.Err() != nil {
+		s.done = true
+		return cancelled, true
+	}
+	select {
+	case item, ok := <-s.ch:
+		s.done = !ok || item.err != nil
+		if s.ctx.Err() != nil {
+			s.done = true
+			return cancelled, true
+		}
+		return item, ok
+	case <-s.ctx.Done():
+		s.done = true
+		return cancelled, true
 	}
 }
 
 // Next pulls the next StreamingChunk from the stream.
 // Returns (nil, false, nil) on clean EOF, or (nil, false, err) on stream error.
 func (s *ChunkStream) Next() (StreamingChunk, bool, error) {
-	item, ok := <-s.ch
+	item, ok := s.receive()
 	if !ok {
 		s.ended(CallOutcomeOK, nil)
 		return nil, false, nil
@@ -195,7 +226,11 @@ func (s *ChunkStream) ended(outcome CallOutcome, err error) {
 func (s *ChunkStream) All() iter.Seq2[StreamingChunk, error] {
 	return func(yield func(StreamingChunk, error) bool) {
 		defer func() { _ = s.Close() }()
-		for item := range s.ch {
+		for {
+			item, ok := s.receive()
+			if !ok {
+				break
+			}
 			if item.err != nil {
 				s.ended(CallOutcomeError, item.err)
 				yield(nil, item.err)

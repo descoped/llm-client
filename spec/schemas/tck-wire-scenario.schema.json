@@ -97,6 +97,11 @@
           "minimum": 0,
           "description": "Streaming only: close the stream after this many chunks instead of draining it (spec §6.5)."
         },
+        "pause_after_first_chunk_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Streaming only: after the first chunk, the runner stops pulling the stream for this many milliseconds, as a slow consumer does (spec §1.7, §6.1)."
+        },
         "client_options": {
           "type": "object",
           "additionalProperties": false,
@@ -146,6 +151,7 @@
             },
             "error": { "type": "object" },
             "min_chunks": { "type": "integer", "minimum": 0 },
+            "max_chunks": { "type": "integer", "minimum": 0, "description": "Streaming only: the stream delivered at most this many chunks to the caller." },
             "observer": {
               "type": "object",
               "additionalProperties": false,
