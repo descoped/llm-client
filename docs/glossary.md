@@ -58,8 +58,9 @@ properties and `anyOf` branches. See [Structured output](guide/structured-output
 
 ## Egress
 
-The shared HTTP transport layer (`HttpEgress`) beneath every adapter. It enforces timeouts, retries only HTTP `429`,
-refuses `3xx` redirects, bounds response bodies and SSE lines, and honours cooperative cancellation. See
+The shared HTTP transport layer beneath every adapter (internal, not public API). It enforces timeouts, retries only
+HTTP `429`, refuses `3xx` redirects, bounds response bodies, SSE lines and SSE events, and honours cooperative
+cancellation. See
 [Architecture](developer/architecture.md).
 
 ## Finish reason
@@ -96,7 +97,7 @@ the manifest in CI. See [TCK](developer/tck.md).
 
 The local validation pass (`preflight_check`) that runs before any HTTP request leaves the client. It checks
 cancellation, `model`, `max_tokens`, unique non-empty tool names, advertised capabilities, JSON Schema dialect rules,
-and `sampling.top_k`. See [Requests](guide/requests.md).
+finite `temperature` and `top_p`, and `sampling.top_k`. See [Requests](guide/requests.md).
 
 ## Profile
 

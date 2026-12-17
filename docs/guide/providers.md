@@ -42,8 +42,10 @@ Validation enforces these rules at construction and refuses violations with `Pro
   or `[::1]`) judged on the host as written. A plain `http://` request is always sent direct, never through a proxy.
 - `base_url` must be written `scheme://authority` with a non-empty authority, so `http:localhost`, `http:/host`,
   `https:///host`, and `http:evil.example/://localhost` are refused as `invalid_base_url`.
-- `base_url` rejects leading or trailing whitespace, userinfo (`@`), query strings (`?`), and fragments (`#`). Path
-  prefixes are preserved, and trailing `/` characters are stripped.
+- `base_url` rejects whitespace (Unicode `White_Space`) and control characters anywhere, userinfo (`@`), query
+  strings (`?`), and fragments (`#`). A host holding a full-width or other compatibility form of `@ ? # : / \ %`
+  (such as `＠`) is refused as `invalid_base_url`. An internationalized host (`exämple.com`) is kept as written, and
+  the request goes to its IDNA ASCII form. Path prefixes are preserved, and trailing `/` characters are stripped.
 - `deployment` and `api_version` are valid only on `openai_compatible` and must both be set or both be omitted. Both
   must be non-empty, and `deployment` cannot be `.` or `..`.
 - `serves` stores deduplicated canonical model IDs in first-seen order for [Models and routing](models-and-routing.md).

@@ -24,7 +24,7 @@ dependencies {
 }
 ```
 
-Development `SNAPSHOT` builds from `main` are also published to `https://maven.descoped.io/` (`0.1.1-SNAPSHOT`):
+Development `SNAPSHOT` builds from `main` are also published to `https://maven.descoped.io/`:
 
 ```xml
 <repositories>

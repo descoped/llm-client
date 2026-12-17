@@ -62,10 +62,10 @@ non-`tool_result` block to `Message.tool_results` fails with `configuration`.
   `gemini:<name>:<uuid>` locally so results correlate, then strips minted IDs on replay, also when the tool name
   contains a colon (`ns:get_weather`). It recovers each
   `functionResponse.name` from prior `tool_use` blocks and fails with `internal` if a `tool_use_id` is unknown.
-- **Truncated tool calls and finish reasons.** A tool call cut off by `max_tokens` (or `stop_sequence` while streaming)
-  is dropped, and the response keeps that finish reason. Unterminated streaming tool calls under any other finish
-  reason fail aggregation with `parse`; see [Streaming](streaming.md). Completed tool calls normalize `end_turn` to
-  `tool_use`.
+- **Truncated tool calls and finish reasons.** A tool call cut off by `max_tokens` (or by `stop_sequence` or `filtered`
+  while streaming) is dropped, and the response keeps that finish reason. Unterminated streaming tool calls under any
+  other finish reason fail aggregation with `parse`; see [Streaming](streaming.md). Completed tool calls normalize
+  `end_turn` to `tool_use`.
 
 ## Complete Python example
 

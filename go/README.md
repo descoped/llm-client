@@ -9,7 +9,7 @@ Zero-dependency Go 1.26+ client implementing the `llm-client` v0.1 specification
 ## Installation
 
 ```bash
-go get github.com/descoped/llm-client/go@v0.1.1
+go get github.com/descoped/llm-client/go
 ```
 
 ```go

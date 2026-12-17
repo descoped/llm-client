@@ -31,9 +31,11 @@ Error translation covers four vendor-specific failure classes across unary and s
 - Context overflow maps HTTP `400` vendor codes and phrases to `ContextExceeded`. This applies to OpenAI-family, Gemini
   (`INVALID_ARGUMENT`), and Anthropic (`invalid_request_error`) responses.
 - Refusals and safety blocks map to `FinishReason::Filtered` with the matching `SafetyCategory`. OpenRouter HTTP `403`
-  moderation responses containing `metadata.reasons` map to `LlmProviderError::Filtered`.
+  moderation responses containing a non-null `metadata.reasons` map to `LlmProviderError::Filtered`; a `null` field
+  counts as absent.
 - Rate limits (`429`) extract bounded `Retry-After` values. OpenRouter also maps `402` to `Configuration`, `408` to
-  `Transient`, and `502` to `Transient` when `metadata.provider_name` is present (otherwise `Configuration`).
+  `Transient`, and `502` to `Transient` when `metadata.provider_name` is present and not `null` (otherwise
+  `Configuration`).
 - Mid-stream SSE errors return typed stream errors (`ContextExceeded`, `RateLimited`, `Transient`, or `Status`). This
   covers `error` events on Responses and Anthropic plus inline `error` payloads on Chat Completions.
 

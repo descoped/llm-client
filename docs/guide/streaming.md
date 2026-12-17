@@ -121,8 +121,8 @@ only.
 Streaming egress sends `Accept-Encoding: identity` and refuses any `2xx` streaming response carrying a non-`identity`
 `Content-Encoding` header as `parse`. `SseParser` caps each line at `MAX_SSE_LINE_BYTES` (1 MiB, excluding the line
 ending) and raises `parse` on longer lines, also while a line is still being read. It caps one event's data (its `data:`
-lines joined with `\n`) at `MAX_SSE_EVENT_BYTES` (32 MiB, the unary body cap) and raises `parse` at the `data:` line that
-passes it, so a server that never sends a blank line cannot grow one event without limit.
+lines joined with `\n`) at `MAX_SSE_EVENT_BYTES` (32 MiB, the unary body cap) and raises `parse` at the `data:` line
+that passes it, so a server that never sends a blank line cannot grow one event without limit.
 
 `awaiting_response` (default `600 s`) bounds waiting for response headers, and `stream_idle` (default `600 s`) bounds
 inter-byte silence. Any non-empty raw wire byte chunk resets `stream_idle`, including SSE comments such as

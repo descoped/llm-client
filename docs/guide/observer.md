@@ -65,8 +65,9 @@ headers arrive, and each `list_models` page request counts as its own attempt.
 
 `on_call_end` receives one `CallEndEvent` when a call completes, fails, or closes early. A call ended by the language's
 own task cancellation (a dropped future in Rust, a cancelled task in Python, an interrupted thread in Java) reports
-outcome `error` with `error_kind` `cancelled`, after an attempt event without `http_status` for the request in flight. Finish reasons stay on
-`LlmResponse`. Token usage is repeated here, so an observer can report cost and cache hits without seeing the response.
+outcome `error` with `error_kind` `cancelled`, after an attempt event without `http_status` for the request in flight.
+Finish reasons stay on `LlmResponse`. Token usage is repeated here, so an observer can report cost and cache hits
+without seeing the response.
 
 | Field | Type | Meaning |
 | --- | --- | --- |

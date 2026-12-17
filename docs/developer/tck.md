@@ -20,7 +20,7 @@ Files under `tck/vectors/` hold deterministic test cases that each language exec
 
 | File | What it verifies |
 | --- | --- |
-| `cassette-digest.json` | RFC 8785 (JCS) canonical JSON serialization, UTF-16 key sorting, and SHA-256 request digests. |
+| `cassette-digest.json` | RFC 8785 (JCS) canonical JSON serialization, UTF-16 key sorting, SHA-256 request digests, and `ReplayProvider` replay and strict cassette loading. |
 | `catalog-reconciliation.json` | `reconcile_catalog` diffing against live model lists, code-point sorting, deduplication, and alias exclusion. |
 | `credential-redaction.json` | `<redacted:kind>` formatting, `auth_mode`, header-injection refusal, incompatible or absent credentials, and OpenRouter header checks. |
 | `message-helpers.json` | `tool_result`, `tool_error`, and `tool_results` user-message builders, including refusal of empty tool-result lists. |
