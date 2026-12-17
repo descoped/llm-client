@@ -295,6 +295,8 @@ export class ReplayProvider implements LlmProvider {
         q = [];
         queues.set(digest, q);
       }
+      // parseLlmResponse keeps references to the caller's tool inputs: copy, so a later change to
+      // the caller's cassette object never reaches the queue.
       q.push(structuredClone(parseLlmResponse(entry["response"])));
     }
     return new ReplayProvider(kind, capabilities, queues);

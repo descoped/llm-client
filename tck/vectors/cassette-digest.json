@@ -846,7 +846,7 @@
     },
     {
       "id": "vectors/cassette/replay-closed-configuration",
-      "description": "After close (languages with explicit closing), every call fails with configuration, after the cancellation check",
+      "description": "After close, every call fails with configuration, after the cancellation check. Rust has no close (spec §2.5): a dropped provider cannot be called, which ownership enforces at compile time, so the Rust runner ends this case at the close step",
       "provider_kind": "openai",
       "cassette": {
         "scenario": "tck-replay",
@@ -1002,7 +1002,10 @@
         ],
         "recorded_by": "someone"
       },
-      "expected_refused": true
+      "expected_refused": true,
+      "expected_error": {
+        "kind": "configuration"
+      }
     },
     {
       "id": "vectors/cassette/err-unknown-key-in-entry",
@@ -1038,7 +1041,10 @@
           }
         ]
       },
-      "expected_refused": true
+      "expected_refused": true,
+      "expected_error": {
+        "kind": "configuration"
+      }
     },
     {
       "id": "vectors/cassette/err-unknown-key-in-response",
@@ -1074,7 +1080,10 @@
           }
         ]
       },
-      "expected_refused": true
+      "expected_refused": true,
+      "expected_error": {
+        "kind": "configuration"
+      }
     },
     {
       "id": "vectors/cassette/err-unknown-finish-reason",
@@ -1109,7 +1118,10 @@
           }
         ]
       },
-      "expected_refused": true
+      "expected_refused": true,
+      "expected_error": {
+        "kind": "configuration"
+      }
     },
     {
       "id": "vectors/cassette/err-negative-usage",
@@ -1144,7 +1156,10 @@
           }
         ]
       },
-      "expected_refused": true
+      "expected_refused": true,
+      "expected_error": {
+        "kind": "configuration"
+      }
     },
     {
       "id": "vectors/cassette/err-unknown-capability",
@@ -1179,7 +1194,10 @@
           }
         ]
       },
-      "expected_refused": true
+      "expected_refused": true,
+      "expected_error": {
+        "kind": "configuration"
+      }
     }
   ]
 }

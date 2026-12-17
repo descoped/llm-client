@@ -570,7 +570,8 @@ async def _run_cassette_replay_case(case: dict[str, Any]) -> None:
     if case.get("expected_refused"):
         try:
             LlmCassette.from_dict(case["cassette"])
-        except LlmProviderError:
+        except LlmProviderError as err:
+            _verify_expected_error(err, case["expected_error"])
             return
         raise AssertionError("cassette loaded, expected a refusal")
     replayer = ReplayProvider.from_cassette(

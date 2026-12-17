@@ -706,7 +706,8 @@ async fn run_cassette_replay_vectors(
 
 async fn run_cassette_replay_case(case: &Value) -> Result<(), String> {
     let loaded = serde_json::from_value::<LlmCassette>(case["cassette"].clone());
-    if case.get("expected_refused").is_some() {
+    if case.get("expected_refused").and_then(Value::as_bool) == Some(true) {
+        // Rust refuses with serde's decode error, not an LlmProviderError (spec §6.4).
         return match loaded {
             Err(_) => Ok(()),
             Ok(_) => Err("cassette loaded, expected a refusal".into()),
@@ -729,9 +730,13 @@ async fn run_cassette_replay_case(case: &Value) -> Result<(), String> {
                     .await
                     .map(|_| None),
                 "list_models" => replayer.list_models(&cancel).await.map(|_| None),
-                // Rust has no explicit close (spec §2.5): dropping the provider ends it, so no call
-                // can follow it.
-                "close" => return Ok(()),
+                // Rust has no explicit close (spec §2.5): the provider is dropped, and ownership
+                // makes any later call a compile error, so the steps after close hold by
+                // construction and the case ends here (its description says so).
+                "close" => {
+                    drop(replayer);
+                    return Ok(());
+                }
                 other => return Err(format!("step {i}: unknown op {other}")),
             };
         match (

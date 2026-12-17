@@ -802,6 +802,7 @@ async function runCassetteReplayVectors(passed: string[], failed: string[]): Pro
       provider_kind?: ProviderKind;
       cassette?: unknown;
       expected_refused?: boolean;
+      expected_error?: Record<string, unknown>;
       steps?: CassetteReplayStep[];
     }>;
   };
@@ -810,7 +811,12 @@ async function runCassetteReplayVectors(passed: string[], failed: string[]): Pro
       continue;
     }
     try {
-      await runCassetteReplayCase(c.provider_kind!, c.cassette, c.expected_refused, c.steps);
+      await runCassetteReplayCase(
+        c.provider_kind!,
+        c.cassette,
+        c.expected_refused === true ? c.expected_error : undefined,
+        c.steps,
+      );
       passed.push(c.id);
     } catch (err) {
       console.error(`FAIL ${c.id}: ${err instanceof Error ? err.message : inspect(err)}`);
@@ -822,14 +828,14 @@ async function runCassetteReplayVectors(passed: string[], failed: string[]): Pro
 async function runCassetteReplayCase(
   kind: ProviderKind,
   cassette: unknown,
-  expectedRefused: boolean | undefined,
+  refusal: Record<string, unknown> | undefined,
   steps: CassetteReplayStep[] | undefined,
 ): Promise<void> {
-  if (expectedRefused === true) {
+  if (refusal !== undefined) {
     try {
       ReplayProvider.fromCassette(kind, cassette as LlmCassette);
     } catch (err) {
-      if (err instanceof LlmClientError) {
+      if (err instanceof LlmClientError && err.kind === refusal["kind"]) {
         return;
       }
       throw err;

@@ -754,7 +754,8 @@ final class TckConformanceTest {
         if (c.containsKey("expected_refused")) {
             try {
                 LlmCassette.fromJson(c.get("cassette"));
-            } catch (LlmProviderException expected) {
+            } catch (LlmProviderException ex) {
+                verifyExpectedError(ex.error(), c.getObject("expected_error").orElseThrow());
                 return;
             }
             throw new AssertionError("cassette loaded, expected a refusal");
