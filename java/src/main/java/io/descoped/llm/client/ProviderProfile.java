@@ -415,6 +415,12 @@ public final class ProviderProfile {
                     throw new ProfileError.InvalidBaseUrl("unsupported scheme '" + scheme + "'")
                             .toException();
         }
+        if (uri.getHost() == null) {
+            // java.net.URI falls back to a registry-based authority (no host) for a name it cannot
+            // parse as a server name, and java.net.http refuses to send to it.
+            throw new ProfileError.InvalidBaseUrl("base_url host is not a valid server name")
+                    .toException();
+        }
         int end = raw.length();
         while (end > 0 && raw.charAt(end - 1) == '/') {
             end--;

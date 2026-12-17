@@ -46,26 +46,14 @@ public sealed interface LlmProviderError
     }
 
     /**
-     * Returns a human-readable diagnostic message for this error.
+     * Returns a human-readable diagnostic message for this error. {@link Configuration} and {@link
+     * Status} carry a {@code message} component whose accessor returns the field instead; {@link
+     * LlmProviderException#getMessage()} always holds the full diagnostic.
      *
      * @return diagnostic message
      */
     default String message() {
-        return switch (this) {
-            case Cancelled _ -> "request cancelled";
-            case Configuration(var msg) -> "configuration error: " + msg;
-            case CapabilityUnsupported(var cap) -> "capability unsupported: " + cap.wireValue();
-            case ContextExceeded(var model, _, _) -> "context window exceeded for model " + model;
-            case Filtered(var reason) -> "request filtered: " + reason;
-            case RateLimited _ -> "rate limited";
-            case Transient(var status, var detail) ->
-                    "transient upstream error (" + status + "): " + detail;
-            case UpstreamTimeout(var phase) -> "upstream timeout during " + phase.wireValue();
-            case Status(var status, var msg) -> "unexpected HTTP status " + status + ": " + msg;
-            case Parse(var detail) -> "parse error: " + detail;
-            case Http(var detail) -> "HTTP transport error: " + detail;
-            case Internal(var detail) -> "internal invariant error: " + detail;
-        };
+        return LlmProviderException.describe(this);
     }
 
     /**
