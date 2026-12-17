@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -72,6 +73,23 @@ def _parse_error(detail: str) -> Exception:
 
 def _reject_non_finite_json_constant(token: str) -> NoReturn:
     raise ValueError(f"non-standard JSON constant {token!r}")
+
+
+def _finite_json_float(token: str) -> float:
+    val = float(token)
+    if not math.isfinite(val):
+        raise ValueError("JSON number out of range for a double")
+    return val
+
+
+def _loads_strict_json(raw: str | bytes) -> Any:
+    """Parse RFC 8259 JSON, refusing ``NaN``, ``Infinity`` and numbers that overflow a double.
+
+    The stdlib accepts those tokens and turns ``1e400`` into ``inf``; here they raise ValueError.
+    """
+    return json.loads(
+        raw, parse_constant=_reject_non_finite_json_constant, parse_float=_finite_json_float
+    )
 
 
 def _check_unknown_keys(data: Mapping[str, Any], allowed: frozenset[str], context: str) -> None:

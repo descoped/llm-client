@@ -71,6 +71,7 @@ from descoped_llm_client.types import (
     ToolUseDeltaChunk,
     ToolUseStartChunk,
     ToolUseStopChunk,
+    _loads_strict_json,
 )
 
 OPENAI_DEFAULT_BASE_URL: str = "https://api.openai.com"
@@ -187,7 +188,7 @@ class OpenAiResponsesProvider(LlmProvider):
             )
 
         try:
-            val = json.loads(raw_body)
+            val = _loads_strict_json(raw_body)
         except (ValueError, RecursionError) as exc:
             raise LlmProviderError.parse(f"invalid Responses JSON: {exc}") from exc
         if not isinstance(val, dict):
@@ -474,7 +475,7 @@ def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
                     inp: dict[str, Any] = {}
                 else:
                     try:
-                        parsed = json.loads(args_str)
+                        parsed = _loads_strict_json(args_str)
                     except (ValueError, RecursionError) as exc:
                         if is_incomplete:
                             continue
@@ -535,7 +536,7 @@ class _PendingCall:
         if not args:
             return True
         try:
-            return isinstance(json.loads(args), dict)
+            return isinstance(_loads_strict_json(args), dict)
         except (ValueError, RecursionError):
             return False
 
@@ -561,7 +562,7 @@ class _ResponsesStreamTranslator:
         if not data:
             return []
         try:
-            val = json.loads(data)
+            val = _loads_strict_json(data)
         except (ValueError, RecursionError) as exc:
             raise LlmProviderError.parse(f"invalid Responses SSE JSON: {exc}") from exc
         if not isinstance(val, dict):

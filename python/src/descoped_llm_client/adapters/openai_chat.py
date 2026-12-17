@@ -73,6 +73,7 @@ from descoped_llm_client.types import (
     ToolUseStopChunk,
     UpstreamRoute,
     UpstreamRouteChunk,
+    _loads_strict_json,
 )
 
 OPENROUTER_DEFAULT_BASE_URL: str = "https://openrouter.ai/api/v1"
@@ -307,7 +308,7 @@ class OpenAiChatProvider(LlmProvider):
             raise self._classify_error(status, headers, raw_body, req.model)
 
         try:
-            val = json.loads(raw_body)
+            val = _loads_strict_json(raw_body)
         except (ValueError, RecursionError) as exc:
             raise LlmProviderError.parse(f"invalid Chat Completions JSON: {exc}") from exc
         if not isinstance(val, dict):
@@ -393,7 +394,7 @@ class OpenAiChatProvider(LlmProvider):
 def _classify_openrouter_error(status: int, raw_body: bytes) -> LlmProviderError | None:
     raw = raw_body.decode("utf-8", errors="replace")
     try:
-        val = json.loads(raw)
+        val = _loads_strict_json(raw)
     except (ValueError, RecursionError):
         val = None
     err_obj = val.get("error") if isinstance(val, dict) else None
@@ -681,7 +682,7 @@ def _parse_chat_body(
                             inp: dict[str, Any] = {}
                         else:
                             try:
-                                parsed = json.loads(args_str)
+                                parsed = _loads_strict_json(args_str)
                             except (ValueError, RecursionError) as exc:
                                 if is_length:
                                     continue
@@ -786,7 +787,7 @@ class _ChatStreamTranslator:
             return chunks
 
         try:
-            val = json.loads(data)
+            val = _loads_strict_json(data)
         except (ValueError, RecursionError) as exc:
             raise LlmProviderError.parse(f"invalid Chat SSE JSON: {exc}") from exc
         if not isinstance(val, dict):

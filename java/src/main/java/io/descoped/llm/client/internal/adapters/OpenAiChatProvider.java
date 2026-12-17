@@ -601,11 +601,11 @@ public final class OpenAiChatProvider implements LlmProvider {
             return TokenUsage.ZERO;
         }
         JsonValue.JsonObject u = uOpt.get();
-        long inputTokens = u.getLong("prompt_tokens").orElse(0L);
-        long outputTokens = u.getLong("completion_tokens").orElse(0L);
+        long inputTokens = AdapterSupport.tokenCount(u, "prompt_tokens").orElse(0L);
+        long outputTokens = AdapterSupport.tokenCount(u, "completion_tokens").orElse(0L);
         long cachedTokens =
                 u.getObject("prompt_tokens_details")
-                        .flatMap(d -> d.getLong("cached_tokens"))
+                        .flatMap(d -> AdapterSupport.tokenCount(d, "cached_tokens"))
                         .orElse(0L);
         return new TokenUsage(inputTokens, outputTokens, cachedTokens);
     }

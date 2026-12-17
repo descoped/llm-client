@@ -201,6 +201,19 @@ class LlmProvider(ABC):
         await self.aclose()
 
 
+# The Unicode White_Space property (PropList.txt). str.isspace is a different set: it also takes
+# U+001C..U+001F, which are not White_Space.
+_WHITE_SPACE = frozenset(
+    "\t\n\v\f\r \u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008"
+    "\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+)
+
+
+def _is_blank(text: str) -> bool:
+    """Empty or whitespace-only, whitespace being the Unicode White_Space property (spec §2.5)."""
+    return all(ch in _WHITE_SPACE for ch in text)
+
+
 def preflight_check(
     provider: LlmProvider,
     request: LlmRequest,
@@ -211,7 +224,7 @@ def preflight_check(
     if cancel is not None and cancel.is_cancelled:
         raise LlmProviderError.cancelled()
 
-    if not request.model.strip():
+    if _is_blank(request.model):
         raise LlmProviderError.configuration("request.model must not be empty")
 
     min_out = provider.min_output_tokens()
@@ -223,7 +236,7 @@ def preflight_check(
 
     seen_tools: set[str] = set()
     for tool in request.tools:
-        if not tool.name.strip():
+        if _is_blank(tool.name):
             raise LlmProviderError.configuration("tool name must not be empty")
         if tool.name in seen_tools:
             raise LlmProviderError.configuration(f"duplicate tool name '{tool.name}'")

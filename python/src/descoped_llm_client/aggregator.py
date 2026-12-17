@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from typing import assert_never
 
@@ -42,6 +41,7 @@ from descoped_llm_client.types import (
     ToolUseStopChunk,
     UpstreamRoute,
     UpstreamRouteChunk,
+    _loads_strict_json,
 )
 
 
@@ -131,7 +131,7 @@ class StreamAggregator:
                     parsed_input: dict[str, object] = {}
                 else:
                     try:
-                        parsed = json.loads(raw_args)
+                        parsed = _loads_strict_json(raw_args)
                     except (ValueError, RecursionError) as exc:
                         raise AggregatorError(InvalidToolArgsDetail(str(exc))) from exc
                     if not isinstance(parsed, dict):

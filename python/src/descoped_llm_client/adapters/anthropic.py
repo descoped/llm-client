@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
 from typing import Any, assert_never
 from urllib.parse import quote
@@ -75,6 +74,7 @@ from descoped_llm_client.types import (
     ToolUseDeltaChunk,
     ToolUseStartChunk,
     ToolUseStopChunk,
+    _loads_strict_json,
 )
 
 ANTHROPIC_DEFAULT_BASE_URL: str = "https://api.anthropic.com"
@@ -207,7 +207,7 @@ class AnthropicProvider(LlmProvider):
             )
 
         try:
-            val = json.loads(raw_body)
+            val = _loads_strict_json(raw_body)
         except (ValueError, RecursionError) as exc:
             raise LlmProviderError.parse(f"invalid Anthropic JSON: {exc}") from exc
         if not isinstance(val, dict):
@@ -274,7 +274,7 @@ class AnthropicProvider(LlmProvider):
                 )
 
             try:
-                val = json.loads(raw_body)
+                val = _loads_strict_json(raw_body)
             except (ValueError, RecursionError) as exc:
                 raise LlmProviderError.parse(f"invalid Anthropic models JSON: {exc}") from exc
             if not isinstance(val, dict):
@@ -570,7 +570,7 @@ class _AnthropicStreamTranslator:
         if not data:
             return []
         try:
-            val = json.loads(data)
+            val = _loads_strict_json(data)
         except (ValueError, RecursionError) as exc:
             raise LlmProviderError.parse(f"invalid Anthropic SSE JSON: {exc}") from exc
         if not isinstance(val, dict):
@@ -681,7 +681,7 @@ def _classify_anthropic_error(
 ) -> LlmProviderError:
     raw = raw_body.decode("utf-8", errors="replace")
     try:
-        val = json.loads(raw)
+        val = _loads_strict_json(raw)
     except (ValueError, RecursionError):
         val = None
     if isinstance(val, dict) and isinstance(val.get("error"), dict):

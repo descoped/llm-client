@@ -2,6 +2,7 @@ import { StreamAggregatorError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
 import {
   isPlainObject,
+  parseWireJson,
   type ContentBlock,
   type FinishReason,
   type JsonObject,
@@ -98,7 +99,7 @@ export class StreamAggregator {
         } else {
           let parsed: unknown;
           try {
-            parsed = JSON.parse(inFlight.args);
+            parsed = parseWireJson(inFlight.args);
           } catch (err) {
             throw new StreamAggregatorError({
               kind: "invalid_tool_args",

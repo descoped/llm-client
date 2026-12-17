@@ -228,6 +228,14 @@ export interface LlmProvider {
 }
 
 /**
+ * Empty or whitespace-only, where whitespace is the Unicode White_Space property (spec §2.5).
+ * `String.prototype.trim` is not that set: it strips U+FEFF and keeps U+0085.
+ */
+function isBlank(text: string): boolean {
+  return /^\p{White_Space}*$/u.test(text);
+}
+
+/**
  * Normative pre-flight guards executed before any outbound HTTP call (`spec/v0.1.md` §2.5).
  */
 export function preflightCheck(
@@ -239,7 +247,7 @@ export function preflightCheck(
   if (signal?.aborted) {
     throw LlmClientError.cancelled();
   }
-  if (request.model.trim().length === 0) {
+  if (isBlank(request.model)) {
     throw LlmClientError.configuration("request.model must not be empty");
   }
   const minOut = provider.minOutputTokens();
@@ -250,7 +258,7 @@ export function preflightCheck(
   }
   const seenTools = new Set<string>();
   for (const tool of request.tools) {
-    if (tool.name.trim().length === 0) {
+    if (isBlank(tool.name)) {
       throw LlmClientError.configuration("tool name must not be empty");
     }
     if (seenTools.has(tool.name)) {

@@ -289,6 +289,20 @@ export function toAssistantMessage(resp: LlmResponse): Message {
 }
 
 /**
+ * Parses JSON read from a vendor: a body, an SSE event's data, or tool arguments. A number no
+ * finite double can hold (`1e400`, which `JSON.parse` turns into `Infinity`) throws, so callers
+ * fail it as malformed JSON (spec §7, common response rules).
+ */
+export function parseWireJson(text: string): unknown {
+  return JSON.parse(text, (_key, value: unknown) => {
+    if (typeof value === "number" && !Number.isFinite(value)) {
+      throw new SyntaxError("JSON number out of range for a double");
+    }
+    return value;
+  });
+}
+
+/**
  * Strictly parses `responseText(resp)` as JSON (NO markdown-fence stripping).
  * Throws `LlmClientError.parse(...)` on empty, fenced, or invalid JSON.
  */

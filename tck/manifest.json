@@ -263,7 +263,8 @@
         "vectors/aggregator/err-unstarted-tool-use-stop",
         "vectors/aggregator/err-invalid-tool-args-non-object",
         "vectors/aggregator/err-unterminated-tool-use-on-end-turn",
-        "vectors/aggregator/err-missing-finish-reason"
+        "vectors/aggregator/err-missing-finish-reason",
+        "vectors/aggregator/err-invalid-tool-args-number-overflows-double"
       ]
     },
     {
@@ -280,7 +281,9 @@
         "wire/anthropic/reasoning-minimal-clamps-to-low",
         "wire/anthropic/reasoning-none-disables-thinking",
         "wire/anthropic/reasoning-merges-with-json-schema",
-        "wire/anthropic/err-reasoning-rejected-by-legacy-model"
+        "wire/anthropic/err-reasoning-rejected-by-legacy-model",
+        "wire/anthropic/err-unary-tool-input-number-overflows-double",
+        "wire/anthropic/err-400-body-number-overflows-double-classified-from-raw-text"
       ]
     },
     {
@@ -299,7 +302,11 @@
         "wire/gemini/path-segment-dot-percent-encoded",
         "wire/gemini/replay-strips-minted-ids-tool-name-with-colon",
         "wire/gemini/vertex-gcp-adc-streaming-path-and-bearer",
-        "wire/gemini/developer-oauth-bearer-unary"
+        "wire/gemini/developer-oauth-bearer-unary",
+        "wire/gemini/err-stream-function-args-number-overflows-double",
+        "wire/gemini/usage-counts-not-non-negative-integers-unreported",
+        "wire/gemini/err-unary-function-args-number-overflows-double",
+        "wire/gemini/err-400-body-number-overflows-double-classified-from-raw-text"
       ]
     },
     {
@@ -339,7 +346,10 @@
         "wire/openai-chat/err-unary-body-exceeds-cap",
         "wire/openai-chat/err-unary-error-body-truncated",
         "wire/openai-chat/err-200-error-body-server-error-transient",
-        "wire/openai-chat/streaming-null-error-field-not-an-error"
+        "wire/openai-chat/streaming-null-error-field-not-an-error",
+        "wire/openai-chat/err-unary-tool-args-number-overflows-double",
+        "wire/openai-chat/usage-counts-not-non-negative-integers-unreported",
+        "wire/openai-chat/err-400-body-number-overflows-double-classified-from-raw-text"
       ]
     },
     {
@@ -380,7 +390,8 @@
         "wire/openai-responses/replay-empty-thinking-summary-array",
         "wire/openai-responses/err-redirect-302-not-followed",
         "wire/openai-responses/faulty-observer-does-not-break-the-call",
-        "wire/openai-responses/stream-abandoned-after-first-output"
+        "wire/openai-responses/stream-abandoned-after-first-output",
+        "wire/openai-responses/err-unary-tool-args-number-overflows-double"
       ]
     },
     {
@@ -416,7 +427,12 @@
         "wire/preflight/err-capability-unsupported-tool-use",
         "wire/preflight/err-capability-unsupported-prompt-caching",
         "wire/preflight/err-capability-unsupported-streaming",
-        "wire/preflight/err-capability-unsupported-structured-outputs"
+        "wire/preflight/err-capability-unsupported-structured-outputs",
+        "wire/preflight/err-blank-tool-name-ideographic-space",
+        "wire/preflight/err-blank-tool-name-no-break-space",
+        "wire/preflight/err-blank-model-next-line",
+        "wire/preflight/tool-name-zero-width-no-break-space-not-blank",
+        "wire/preflight/tool-name-unit-separator-not-blank"
       ]
     }
   ]

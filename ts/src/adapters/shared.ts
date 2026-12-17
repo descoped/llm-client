@@ -1,7 +1,7 @@
 import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
 import type { LlmProvider } from "../provider.js";
-import { isPlainObject, type Message, type ModelInfo } from "../types.js";
+import { isPlainObject, type Message, type ModelInfo, parseWireJson } from "../types.js";
 
 const lossyDecoder = new TextDecoder("utf-8", { fatal: false });
 
@@ -21,9 +21,10 @@ export function asNonEmptyString(val: unknown): string | undefined {
   return typeof val === "string" && val.length > 0 ? val : undefined;
 }
 
+/** A non-negative safe integer, or `undefined` for anything else (a negative or fractional count is unreported). */
 export function asNonNegInt(val: unknown): number | undefined {
-  if (typeof val === "number" && Number.isFinite(val) && val >= 0) {
-    return Math.trunc(val);
+  if (typeof val === "number" && Number.isSafeInteger(val) && val >= 0) {
+    return val;
   }
   return undefined;
 }
@@ -43,7 +44,7 @@ export function parseOpenAiModelsList(
 ): ModelInfo[] {
   let val: unknown;
   try {
-    val = JSON.parse(decodeUtf8Lossy(rawBody));
+    val = parseWireJson(decodeUtf8Lossy(rawBody));
   } catch (err) {
     throw LlmClientError.parse(
       `invalid models list JSON: ${err instanceof Error ? err.message : String(err)}`,
@@ -154,7 +155,7 @@ export function parseOpenAiError(
   const raw = decodeUtf8Lossy(body);
   let val: unknown;
   try {
-    val = JSON.parse(raw);
+    val = parseWireJson(raw);
   } catch {
     return { kind: "message", message: raw };
   }
