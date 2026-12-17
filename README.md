@@ -54,7 +54,7 @@ Add the package for your language. Each language needs its own toolchain (see
 | TypeScript | [`@descoped/llm-client`](https://www.npmjs.com/package/@descoped/llm-client) (npm) | `pnpm add @descoped/llm-client` |
 | Python | [`descoped-llm-client`](https://pypi.org/project/descoped-llm-client/) (PyPI) | `uv add descoped-llm-client` (or `pip install descoped-llm-client`) |
 | Java / Kotlin | [`io.descoped.llm:llm-client`](https://central.sonatype.com/artifact/io.descoped.llm/llm-client) (Maven Central) | `io.descoped.llm:llm-client:0.1.0` (Java 25+ / Kotlin JVM 25+) |
-| Go | [`github.com/descoped/llm-client/go`](https://pkg.go.dev/github.com/descoped/llm-client/go) (pkg.go.dev) | `go get github.com/descoped/llm-client/go@v0.1.1` |
+| Go | [`github.com/descoped/llm-client/go`](https://pkg.go.dev/github.com/descoped/llm-client/go) (pkg.go.dev) | `go get github.com/descoped/llm-client/go` |
 
 A first call in Rust (the same flow in every language is in its README):
 

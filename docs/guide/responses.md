@@ -54,7 +54,8 @@ adapters and the streaming aggregator normalize `end_turn` to `tool_use` wheneve
 
 When an OpenAI Responses reply is `incomplete`, a tool call it cut short is dropped and the text is kept, in `dispatch`
 and in streaming alike; `content_filter` gives `filtered` with `safety`. An `openai` stream sends a tool call's chunks
-while its arguments arrive and leaves a call cut short open, so the aggregator drops it under `max_tokens` or `filtered`.
+while its arguments arrive and leaves a call cut short open, so the aggregator drops it under `max_tokens` or
+`filtered`.
 
 When OpenAI Responses or Chat Completions emits a `refusal` block, the adapter keeps the refusal text in `content` and
 sets `finish_reason` to `filtered` with `safety`. When Gemini returns `promptFeedback.blockReason` with no candidates,
@@ -79,7 +80,9 @@ sets `finish_reason` to `filtered` with `safety`. When Gemini returns `promptFee
 ## Token usage accounting
 
 `TokenUsage` reports `input_tokens`, `output_tokens`, and `cached_tokens` as non-negative integers, defaulting to `0`
-when unreported. `cached_tokens` is the prompt-cache subset already counted inside `input_tokens`, never added on top.
+when unreported. A count that is negative, fractional or above `2^53 - 1` counts as unreported; a summed count above
+`2^53 - 1` is `2^53 - 1`. `cached_tokens` is the prompt-cache subset already counted inside `input_tokens`, never added
+on top.
 
 | Dialect | `input_tokens` | `output_tokens` | `cached_tokens` |
 | --- | --- | --- | --- |
@@ -91,9 +94,10 @@ when unreported. `cached_tokens` is the prompt-cache subset already counted insi
 ## Routing metadata
 
 `upstream_route` is populated only by routing aggregators such as OpenRouter and is absent on direct vendor adapters.
-Its `settled_cost_usd` field holds `usage.cost` as a decimal string: a string cost as sent, and a number as the
-shortest decimal that reads back as the same double, in plain notation (`0.0000002`, never `2e-7`, and no trailing
-zeros), so every language gives the same string. A number cost that is not a finite double fails with `parse`. `provider_receipt` holds the upstream response `id`. The served model ID always lives on `LlmResponse.model_id`.
+Its `settled_cost_usd` field holds `usage.cost` as a decimal string: a string cost as sent, and a number as the shortest
+decimal that reads back as the same double, in plain notation (`0.0000002`, never `2e-7`, and no trailing zeros), so
+every language gives the same string. A number cost that is not a finite double fails with `parse`. `provider_receipt`
+holds the upstream response `id`. The served model ID always lives on `LlmResponse.model_id`.
 
 ## Example
 

@@ -44,14 +44,14 @@ polyfilling the schema. It checks the following rules:
 
 On failure, `validate_dialect` reports the first depth-first `DialectViolation` containing `path` (an RFC 6901 JSON
 Pointer, or `""` for the root) and `reason`. Properties and root `$defs` entries are walked in code-point order of their
-names, so every language reports the same violation whatever order the schema's keys were written in. Function tool schemas follow separate strictness rules via
-`is_strict_conformant`; see [Tool use](tool-use.md).
+names, so every language reports the same violation whatever order the schema's keys were written in. Function tool
+schemas follow separate strictness rules via `is_strict_conformant`; see [Tool use](tool-use.md).
 
 ## Strict JSON parsing
 
 `LlmResponse.parse_json()` parses the response's concatenated text blocks (`response.text`) strictly as JSON (see
-[Responses](responses.md)). It never strips Markdown code fences or surrounding prose. Empty text, fenced JSON, or
-malformed JSON fail closed with `LlmProviderError` kind `parse`.
+[Responses](responses.md)). It never strips Markdown code fences or surrounding prose. Empty text, fenced JSON,
+malformed JSON, or a number no double can hold (`1e400`) fail closed with `LlmProviderError` kind `parse`.
 
 In Go, `DecodeJSON(&dst)` decodes directly into a caller-supplied pointer; see [Names across languages](names.md) for
 every language spelling.

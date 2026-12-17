@@ -67,12 +67,12 @@ first, followed by the closed-provider check in TypeScript, Python, Java, and Go
 ```mermaid
 flowchart LR
     C["Cancel token"] --> CL["Provider open"]
-    CL --> M["Non-empty model"]
+    CL --> M["Non-blank model"]
     M --> MT["max_tokens >= min"]
     MT --> TN["Non-empty unique tool names"]
-    TN --> CAP["Capabilities: tool_use, structured_outputs, streaming"]
+    TN --> CAP["Capabilities: tool_use, structured_outputs, streaming, prompt_caching"]
     CAP --> SD["Schema dialect (json_schema)"]
-    SD --> TK["Refuse top_k on OpenAI family"]
+    SD --> TK["Finite temperature/top_p; no top_k on OpenAI family"]
     TK --> HTTP["Encode body & send HTTP"]
 ```
 
