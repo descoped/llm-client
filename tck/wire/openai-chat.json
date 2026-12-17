@@ -451,6 +451,81 @@
           "status": 503
         }
       }
+    },
+    {
+      "id": "wire/openai-chat/err-200-error-body-server-error-transient",
+      "description": "A 200 OK whose body holds only an error object of type server_error and no code is an upstream failure, never a response: transient with status 500",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": { "type": "server_error", "message": "The server had an error while processing your request" }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "transient", "status": 500 }
+      }
+    },
+    {
+      "id": "wire/openai-chat/streaming-null-error-field-not-an-error",
+      "description": "A stream chunk whose error field is null, not an object, is an ordinary chunk: only an error object is an upstream failure",
+      "mode": "stream",
+      "profile": {
+        "id": "compat-stream",
+        "kind": "openai_compatible"
+      },
+      "credential": { "kind": "api_key", "key": "sk-compat" },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Stream" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              { "data": "data: {\"model\":\"gpt-6-luna\",\"error\":null,\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello\"},\"finish_reason\":null}]}\n\n" },
+              { "data": "data: {\"model\":\"gpt-6-luna\",\"error\":null,\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":1}}\n\n" },
+              { "data": "data: [DONE]\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "Hello" }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 10, "output_tokens": 1, "cached_tokens": 0 },
+          "model_id": "gpt-6-luna"
+        }
+      }
     }
   ]
 }

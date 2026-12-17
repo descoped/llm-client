@@ -885,7 +885,7 @@ impl ChatStreamTranslator {
         let val: Value = serde_json::from_str(data)
             .map_err(|e| LlmProviderError::parse(format!("invalid Chat SSE JSON: {e}")))?;
 
-        if val.get("error").is_some() {
+        if val.get("error").is_some_and(Value::is_object) {
             return Err(classify_chat_error_body(
                 &val,
                 data.as_bytes(),

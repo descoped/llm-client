@@ -685,7 +685,10 @@ function parseOpenRouterRoute(root: Record<string, unknown>): UpstreamRoute | un
   let settledCostUsd: string | undefined;
   if (typeof rawCost === "string") {
     settledCostUsd = rawCost;
-  } else if (typeof rawCost === "number" && Number.isFinite(rawCost)) {
+  } else if (typeof rawCost === "number") {
+    if (!Number.isFinite(rawCost)) {
+      throw LlmClientError.parse("OpenRouter usage.cost is not a finite number");
+    }
     settledCostUsd = plainDecimal(rawCost);
   }
   const providerReceipt = asNonEmptyString(root["id"]);

@@ -335,6 +335,39 @@
           }
         }
       }
+    },
+    {
+      "id": "wire/openrouter/err-cost-not-finite-parse",
+      "description": "A number usage.cost that is not a finite double (1e400) fails the response with parse in every language",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": { "kind": "api_key", "key": "sk-or-tck" },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Short" }] }],
+        "max_tokens": 8,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/api/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_text": "{\"id\":\"gen-or-cheap\",\"model\":\"openai/gpt-6.2-sol\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"Cheap\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1,\"cost\":1e400}}"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "parse" }
+      }
     }
   ]
 }

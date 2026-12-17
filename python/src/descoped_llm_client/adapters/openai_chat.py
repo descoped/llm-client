@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import uuid
 from collections.abc import Mapping
 from decimal import Decimal
@@ -598,6 +599,8 @@ def _format_decimal_cost(cost: Any) -> str | None:
     if isinstance(cost, str):
         return cost
     if isinstance(cost, (int, float)) and not isinstance(cost, bool):
+        if isinstance(cost, float) and not math.isfinite(cost):
+            raise LlmProviderError.parse("OpenRouter usage.cost is not a finite number")
         return format(Decimal(str(cost)).normalize(), "f")
     return None
 

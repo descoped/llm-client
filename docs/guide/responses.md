@@ -89,7 +89,7 @@ when unreported. `cached_tokens` is the prompt-cache subset already counted insi
 `upstream_route` is populated only by routing aggregators such as OpenRouter and is absent on direct vendor adapters.
 Its `settled_cost_usd` field holds `usage.cost` as a decimal string: a string cost as sent, and a number as the
 shortest decimal that reads back as the same double, in plain notation (`0.0000002`, never `2e-7`, and no trailing
-zeros), so every language gives the same string. `provider_receipt` holds the upstream response `id`. The served model ID always lives on `LlmResponse.model_id`.
+zeros), so every language gives the same string. A number cost that is not a finite double fails with `parse`. `provider_receipt` holds the upstream response `id`. The served model ID always lives on `LlmResponse.model_id`.
 
 ## Example
 
