@@ -19,6 +19,8 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ## 0.1.0 - 2026-12-16
 
+Published: Rust, TypeScript, Python, Java, Go
+
 Initial public release of `descoped/llm-client`: a direct, zero-framework LLM wire client across five native implementations bound by one shared specification (`spec/v0.1.md`) and one executable conformance suite (`tck/`).
 
 ### Packages

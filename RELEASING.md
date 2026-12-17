@@ -31,7 +31,8 @@ Published: Go
 
 The names are `Rust`, `TypeScript`, `Python`, `Java` and `Go`, separated by commas. `.github/scripts/check-release.sh`
 (`just release-check <version>`) checks that line and every package's version. Each publish workflow runs it on the tag
-before it builds anything, and refuses a package the line does not name.
+before it builds anything, and refuses a package the line does not name. This holds for tags from `v0.1.1` on: the tag
+`v0.1.0` predates the script, so its publish workflows cannot be run again.
 
 1. **Maven Central** (`io.descoped.llm:llm-client`), when the release publishes Java: the `Release` workflow
    (`.github/workflows/release.yml`, step `central`) builds `java/` on Temurin JDK 25, signs jar, POM, sources, and
@@ -57,8 +58,9 @@ before it builds anything, and refuses a package the line does not name.
 - Every package on `main` carries `<version>`, also those the release does not publish: `rust/Cargo.toml` and
   `rust/Cargo.lock`, `ts/package.json`, `python/pyproject.toml` and `python/uv.lock`. Update them in one PR with
   `CHANGELOG.md` before tagging, so the published artifacts match the exact files committed on `v<version>`.
-  (`java/pom.xml` stays at `<version>-SNAPSHOT` until `release:prepare`.) The same PR moves the install lines of the
-  published packages to the new version (the table in `README.md`, `java/README.md`, `go/README.md`).
+  (`java/pom.xml` stays at `<version>-SNAPSHOT` until `release:prepare`; for a minor or major version, move it from the
+  next patch SNAPSHOT that the last release left to `<version>-SNAPSHOT` in this PR.) The same PR moves the install
+  lines of the published packages to the new version (the table in `README.md`, `java/README.md`, `go/README.md`).
 - `just release-check <version>` passes on `main` and prints the packages the release publishes.
 - Organization secrets reach this repository:
   - `GPG_SIGNING_KEY`, `GPG_PASSPHRASE` (signing subkey of primary key `91AC8EF67A3C2615B47B68C7D25CC8C8B6DAF1D4`,

@@ -11,6 +11,7 @@
 #   .github/scripts/check-release.sh 0.1.1          # before release:prepare: java/pom.xml may still be 0.1.1-SNAPSHOT
 #   .github/scripts/check-release.sh 0.1.1 Go       # also fails unless the release publishes Go
 set -euo pipefail -o noglob
+cd "$(dirname "$0")/../.."
 
 version="${1:?usage: check-release.sh <version> [package]}"
 package="${2:-}"
@@ -52,8 +53,12 @@ check ts/package.json "$(node -p 'JSON.parse(require("node:fs").readFileSync("ts
 check python/pyproject.toml "$(sed -n 's/^version = "\([^"]*\)"/\1/p' python/pyproject.toml | head -n 1)"
 check python/uv.lock "$(locked python/uv.lock descoped-llm-client)"
 # release:prepare sets the release version on the tagged commit; before it, main holds <version>-SNAPSHOT.
-pom="$(awk '/<parent>/ { p = 1 } /<\/parent>/ { p = 0; next } !p && /<version>/ { gsub(/.*<version>|<\/version>.*/, ""); print; exit }' java/pom.xml)"
-[[ "$pom" = "$version" || "$pom" = "$version-SNAPSHOT" ]] || fail "java/pom.xml is at '$pom', expected $version or $version-SNAPSHOT"
+pom="$(awk '
+  /<parent>/ { p = 1 } /<\/parent>/ { p = 0; next }
+  !p && /<version>/ { gsub(/.*<version>|<\/version>.*/, ""); print; exit }
+' java/pom.xml)"
+[[ "$pom" = "$version" || "$pom" = "$version-SNAPSHOT" ]] ||
+  fail "java/pom.xml is at '$pom', expected $version or $version-SNAPSHOT"
 
 section="$(awk -v v="$version" '
   $0 ~ "^## " { if (found) exit; if ($2 == v) { found = 1; next } }
@@ -63,9 +68,13 @@ if ! command grep -q '[^[:space:]]' <<< "$section"; then
   fail "CHANGELOG.md has no section '## $version'"
   exit 1
 fi
-line="$(command grep -m 1 '^Published: ' <<< "$section" || true)"
+line="$(command grep '^Published: ' <<< "$section" || true)"
 if [[ -z "$line" ]]; then
   fail "CHANGELOG.md section '## $version' has no line 'Published: <packages>' (of: $packages)"
+  exit 1
+fi
+if [[ "$line" == *$'\n'* ]]; then
+  fail "CHANGELOG.md section '## $version' has more than one 'Published:' line"
   exit 1
 fi
 
