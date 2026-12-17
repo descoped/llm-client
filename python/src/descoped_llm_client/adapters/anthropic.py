@@ -8,8 +8,11 @@ import httpx
 
 from descoped_llm_client.adapters._common import (
     as_nonneg_int,
+    as_token_count,
+    as_token_count_or_none,
     extract_single_system_text,
     json_body,
+    sum_token_counts,
 )
 from descoped_llm_client.credential import (
     ApiKeyCredential,
@@ -469,12 +472,12 @@ def _build_anthropic_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
 def _parse_anthropic_usage(usage_val: Any) -> TokenUsage:
     if not isinstance(usage_val, dict):
         return TokenUsage()
-    base_in = as_nonneg_int(usage_val.get("input_tokens"))
-    cache_create = as_nonneg_int(usage_val.get("cache_creation_input_tokens"))
-    cache_read = as_nonneg_int(usage_val.get("cache_read_input_tokens"))
-    output_tokens = as_nonneg_int(usage_val.get("output_tokens"))
+    base_in = as_token_count(usage_val.get("input_tokens"))
+    cache_create = as_token_count(usage_val.get("cache_creation_input_tokens"))
+    cache_read = as_token_count(usage_val.get("cache_read_input_tokens"))
+    output_tokens = as_token_count(usage_val.get("output_tokens"))
     return TokenUsage(
-        input_tokens=base_in + cache_create + cache_read,
+        input_tokens=sum_token_counts(base_in, cache_create, cache_read),
         output_tokens=output_tokens,
         cached_tokens=cache_read,
     )
@@ -646,12 +649,8 @@ class _AnthropicStreamTranslator:
             usage_val = val.get("usage")
             usage: TokenUsage | None = None
             if isinstance(usage_val, dict):
-                out_tok = usage_val.get("output_tokens")
-                output_tokens = (
-                    out_tok
-                    if isinstance(out_tok, int) and not isinstance(out_tok, bool) and out_tok >= 0
-                    else self._base_usage.output_tokens
-                )
+                out_tok = as_token_count_or_none(usage_val.get("output_tokens"))
+                output_tokens = out_tok if out_tok is not None else self._base_usage.output_tokens
                 usage = TokenUsage(
                     input_tokens=self._base_usage.input_tokens,
                     output_tokens=output_tokens,

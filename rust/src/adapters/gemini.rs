@@ -550,23 +550,23 @@ fn parse_gemini_usage(usage_val: Option<&Value>) -> TokenUsage {
     };
     let input_tokens = u
         .get("promptTokenCount")
-        .and_then(Value::as_u64)
+        .and_then(super::token_count)
         .unwrap_or(0);
     let cand = u
         .get("candidatesTokenCount")
-        .and_then(Value::as_u64)
+        .and_then(super::token_count)
         .unwrap_or(0);
     let thoughts = u
         .get("thoughtsTokenCount")
-        .and_then(Value::as_u64)
+        .and_then(super::token_count)
         .unwrap_or(0);
     let cached_tokens = u
         .get("cachedContentTokenCount")
-        .and_then(Value::as_u64)
+        .and_then(super::token_count)
         .unwrap_or(0);
     TokenUsage {
         input_tokens,
-        output_tokens: cand.saturating_add(thoughts),
+        output_tokens: super::token_sum(&[cand, thoughts]),
         cached_tokens,
     }
 }

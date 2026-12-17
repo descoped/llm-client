@@ -9,10 +9,11 @@ from urllib.parse import quote
 import httpx
 
 from descoped_llm_client.adapters._common import (
-    as_nonneg_int,
+    as_token_count,
     encode_path_segment,
     extract_single_system_text,
     json_body,
+    sum_token_counts,
 )
 from descoped_llm_client.credential import (
     ApiKeyCredential,
@@ -556,13 +557,13 @@ def _map_gemini_finish_reason(raw: Any) -> FinishReason:
 def _parse_gemini_usage(usage_val: Any) -> TokenUsage:
     if not isinstance(usage_val, dict):
         return TokenUsage()
-    input_tokens = as_nonneg_int(usage_val.get("promptTokenCount"))
-    cand = as_nonneg_int(usage_val.get("candidatesTokenCount"))
-    thoughts = as_nonneg_int(usage_val.get("thoughtsTokenCount"))
-    cached_tokens = as_nonneg_int(usage_val.get("cachedContentTokenCount"))
+    input_tokens = as_token_count(usage_val.get("promptTokenCount"))
+    cand = as_token_count(usage_val.get("candidatesTokenCount"))
+    thoughts = as_token_count(usage_val.get("thoughtsTokenCount"))
+    cached_tokens = as_token_count(usage_val.get("cachedContentTokenCount"))
     return TokenUsage(
         input_tokens=input_tokens,
-        output_tokens=cand + thoughts,
+        output_tokens=sum_token_counts(cand, thoughts),
         cached_tokens=cached_tokens,
     )
 

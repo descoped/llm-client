@@ -41,6 +41,7 @@ import {
   decodeUtf8Lossy,
   encodePathSegment,
   extractSingleSystemText,
+  sumTokenCounts,
 } from "./shared.js";
 
 export const GEMINI_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com";
@@ -592,7 +593,7 @@ function parseGeminiUsage(usageVal: unknown): TokenUsage {
   const cached_tokens = asNonNegInt(u["cachedContentTokenCount"]) ?? 0;
   return {
     input_tokens,
-    output_tokens: cand + thoughts,
+    output_tokens: sumTokenCounts(cand, thoughts),
     cached_tokens,
   };
 }

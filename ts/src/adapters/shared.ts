@@ -29,6 +29,17 @@ export function asNonNegInt(val: unknown): number | undefined {
   return undefined;
 }
 
+/** The largest token count every language reads exactly: 2^53 - 1, the I-JSON range (RFC 7493 §2.2). */
+const MAX_TOKEN_COUNT = Number.MAX_SAFE_INTEGER;
+
+/** A total of vendor usage counts, at most `MAX_TOKEN_COUNT` (spec §7). */
+export function sumTokenCounts(...counts: number[]): number {
+  return Math.min(
+    counts.reduce((sum, n) => sum + n, 0),
+    MAX_TOKEN_COUNT,
+  );
+}
+
 export function asNonNegSafeInt(val: unknown): number | undefined {
   if (typeof val === "number" && Number.isSafeInteger(val) && val >= 0) {
     return val;

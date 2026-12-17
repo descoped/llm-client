@@ -12,6 +12,23 @@ use serde_json::Value;
 use std::sync::Arc;
 use url::form_urlencoded;
 
+/// The largest token count a vendor body can carry exactly in every language: 2^53 − 1, the
+/// I-JSON interoperable range (RFC 7493 §2.2). A larger count is unreported (spec §7).
+pub(crate) const MAX_TOKEN_COUNT: u64 = (1 << 53) - 1;
+
+/// A vendor usage count: a non-negative integer up to [`MAX_TOKEN_COUNT`], else unreported.
+pub(crate) fn token_count(v: &serde_json::Value) -> Option<u64> {
+    v.as_u64().filter(|n| *n <= MAX_TOKEN_COUNT)
+}
+
+/// A total of vendor usage counts, at most [`MAX_TOKEN_COUNT`] (spec §7).
+pub(crate) fn token_sum(counts: &[u64]) -> u64 {
+    counts
+        .iter()
+        .fold(0_u64, |sum, n| sum.saturating_add(*n))
+        .min(MAX_TOKEN_COUNT)
+}
+
 /// Constructs the concrete `LlmProvider` for any validated `ProviderProfile` and optional
 /// `ProviderCredential`, failing closed on incompatible credential kinds.
 pub fn create_provider(

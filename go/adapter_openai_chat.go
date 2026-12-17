@@ -483,7 +483,7 @@ func classifyOpenRouterError(status int, rawBody []byte) *LlmProviderError {
 		return NewConfigurationError(msg)
 	case 403:
 		if meta != nil {
-			if _, hasReasons := meta["reasons"]; hasReasons {
+			if reasons, hasReasons := meta["reasons"]; hasReasons && reasons != nil {
 				return NewFilteredError(SafetyCategorySafety{})
 			}
 		}
@@ -492,7 +492,7 @@ func classifyOpenRouterError(status int, rawBody []byte) *LlmProviderError {
 		return NewTransientError(408, fmt.Sprintf("408: %s", msg))
 	case 502:
 		if meta != nil {
-			if _, hasProv := meta["provider_name"]; hasProv {
+			if prov, hasProv := meta["provider_name"]; hasProv && prov != nil {
 				return NewTransientError(502, fmt.Sprintf("502: %s", msg))
 			}
 		}
@@ -683,11 +683,11 @@ func parseChatUsage(usageVal map[string]any) TokenUsage {
 	if usageVal == nil {
 		return TokenUsage{}
 	}
-	inputTokens, _ := jsonUint64(usageVal, "prompt_tokens")
-	outputTokens, _ := jsonUint64(usageVal, "completion_tokens")
+	inputTokens, _ := jsonTokenCount(usageVal, "prompt_tokens")
+	outputTokens, _ := jsonTokenCount(usageVal, "completion_tokens")
 	var cachedTokens uint64
 	if details, ok := jsonMap(usageVal, "prompt_tokens_details"); ok {
-		cachedTokens, _ = jsonUint64(details, "cached_tokens")
+		cachedTokens, _ = jsonTokenCount(details, "cached_tokens")
 	}
 	return TokenUsage{
 		InputTokens:  inputTokens,

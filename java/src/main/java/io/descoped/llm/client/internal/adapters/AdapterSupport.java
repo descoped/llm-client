@@ -41,15 +41,36 @@ public final class AdapterSupport {
     }
 
     /**
-     * Reads a vendor token count: a non-negative integer, or empty when the value is negative,
-     * fractional or not a number, which counts as unreported ({@code spec/v0.1.md} §7).
+     * The largest token count a vendor body can carry exactly in every language: 2^53 - 1, the
+     * I-JSON interoperable range (RFC 7493 §2.2).
+     */
+    static final long MAX_TOKEN_COUNT = (1L << 53) - 1;
+
+    /**
+     * Reads a vendor token count: a non-negative integer up to {@link #MAX_TOKEN_COUNT}, or empty
+     * when the value is negative, fractional, larger or not a number, which counts as unreported
+     * ({@code spec/v0.1.md} §7).
      *
      * @param usage vendor usage object
      * @param key count field
      * @return the count, or empty when unreported
      */
     public static Optional<Long> tokenCount(JsonValue.JsonObject usage, String key) {
-        return usage.getLong(key).filter(n -> n >= 0L);
+        return usage.getLong(key).filter(n -> n >= 0L && n <= MAX_TOKEN_COUNT);
+    }
+
+    /**
+     * Totals vendor token counts, at most {@link #MAX_TOKEN_COUNT} ({@code spec/v0.1.md} §7).
+     *
+     * @param counts counts read with {@link #tokenCount}
+     * @return the total
+     */
+    static long sumTokenCounts(long... counts) {
+        long sum = 0L;
+        for (long n : counts) {
+            sum = Math.min(sum + n, MAX_TOKEN_COUNT);
+        }
+        return sum;
     }
 
     /**

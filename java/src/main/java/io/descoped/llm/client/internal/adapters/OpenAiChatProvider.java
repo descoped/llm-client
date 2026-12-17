@@ -381,17 +381,23 @@ public final class OpenAiChatProvider implements LlmProvider {
         return switch (status) {
             case 402 -> Optional.of(new LlmProviderError.Configuration(msg));
             case 403 ->
-                    meta.filter(m -> m.containsKey("reasons"))
-                            .map(_ -> new LlmProviderError.Filtered(SafetyCategory.SAFETY));
+                    present(meta, "reasons")
+                            ? Optional.of(new LlmProviderError.Filtered(SafetyCategory.SAFETY))
+                            : Optional.empty();
             case 408 -> Optional.of(new LlmProviderError.Transient(status, "408: " + msg));
             case 502 -> {
-                if (meta.filter(m -> m.containsKey("provider_name")).isPresent()) {
+                if (present(meta, "provider_name")) {
                     yield Optional.of(new LlmProviderError.Transient(status, "502: " + msg));
                 }
                 yield Optional.of(new LlmProviderError.Configuration(msg));
             }
             default -> Optional.empty();
         };
+    }
+
+    /** An OpenRouter metadata field counts only when present and not JSON null (spec §7). */
+    private static boolean present(Optional<JsonValue.JsonObject> meta, String key) {
+        return meta.flatMap(m -> m.optional(key)).filter(v -> !v.isNull()).isPresent();
     }
 
     private static JsonValue.JsonObject buildBody(

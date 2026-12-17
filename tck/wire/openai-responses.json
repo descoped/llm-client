@@ -112,6 +112,173 @@
       }
     },
     {
+      "id": "wire/openai-responses/usage-beyond-2-53-unreported",
+      "description": "A Responses usage count above 2^53 - 1 is unreported; 2^53 - 1 itself is reported",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Be concise."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "reasoning": "low"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-tck-openai",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "x-api-key",
+              "api-key",
+              "x-goog-api-key"
+            ],
+            "body_contains": {
+              "model": "gpt-6.2-sol",
+              "instructions": "Be concise.",
+              "max_output_tokens": 64,
+              "reasoning": {
+                "effort": "low"
+              },
+              "store": false,
+              "stream": false
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json",
+              "x-request-id": "req_tck_1",
+              "x-ratelimit-remaining-requests": "99",
+              "set-cookie": "sid=not-allowlisted"
+            },
+            "body_json": {
+              "id": "resp_001",
+              "model": "gpt-6.2-sol-2026-11",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "reasoning",
+                  "summary": [
+                    {
+                      "type": "summary_text",
+                      "text": "Short greeting."
+                    }
+                  ],
+                  "encrypted_content": "ZW5jcnlwdGVkLW9wYXF1ZQ=="
+                },
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "Hello!"
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 9007199254740992,
+                "output_tokens": 9007199254740991,
+                "input_tokens_details": {
+                  "cached_tokens": 9007199254740992
+                },
+                "output_tokens_details": {
+                  "reasoning_tokens": 30
+                }
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "Short greeting.",
+              "encrypted": "ZW5jcnlwdGVkLW9wYXF1ZQ=="
+            },
+            {
+              "kind": "text",
+              "text": "Hello!"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 0,
+            "output_tokens": 9007199254740991,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol-2026-11"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 200,
+              "safe_headers": {
+                "x-request-id": "req_tck_1",
+                "x-ratelimit-remaining-requests": "99"
+              }
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "ok",
+            "attempts": 1,
+            "usage": {
+              "input_tokens": 0,
+              "output_tokens": 9007199254740991,
+              "cached_tokens": 0
+            }
+          }
+        }
+      }
+    },
+    {
       "id": "wire/openai-responses/prompt-caching-no-wire-change",
       "description": "prompt_caching is accepted and changes nothing on the Responses wire, because OpenAI caches a long enough prefix on its own",
       "mode": "unary",
