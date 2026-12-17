@@ -1862,6 +1862,632 @@
       }
     },
     {
+      "id": "wire/openai-responses/err-unary-completed-with-incomplete-tool-item",
+      "description": "A completed response carrying a function_call item whose status is incomplete contradicts itself and fails closed with parse (spec §7)",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Call tool"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [
+          {
+            "name": "write_doc",
+            "description": "Write doc",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "body"
+              ],
+              "properties": {
+                "body": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ],
+        "tool_choice": {
+          "kind": "auto"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "resp_parity",
+              "model": "gpt-6.2-sol",
+              "status": "completed",
+              "usage": {
+                "input_tokens": 12,
+                "output_tokens": 32
+              },
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "Working..."
+                    }
+                  ]
+                },
+                {
+                  "type": "function_call",
+                  "call_id": "call_inc_1",
+                  "name": "write_doc",
+                  "arguments": "{\"body\":\"done\"}",
+                  "status": "incomplete"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-streaming-completed-with-incomplete-tool-item",
+      "description": "A completed response carrying a function_call item whose status is incomplete contradicts itself and fails closed with parse (spec §7), as in unary",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Call tool"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [
+          {
+            "name": "write_doc",
+            "description": "Write doc",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "body"
+              ],
+              "properties": {
+                "body": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ],
+        "tool_choice": {
+          "kind": "auto"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Working...\"}\n\n"
+              },
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"type\":\"function_call\",\"call_id\":\"call_inc_1\",\"name\":\"write_doc\"}}\n\n"
+              },
+              {
+                "data": "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"output_index\":1,\"delta\":\"{\\\"body\\\":\\\"done\\\"}\"}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{\"type\":\"function_call\",\"call_id\":\"call_inc_1\",\"name\":\"write_doc\",\"status\":\"incomplete\"}}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"model\":\"gpt-6.2-sol\",\"status\":\"completed\",\"usage\":{\"input_tokens\":12,\"output_tokens\":32}}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/unary-failed-drops-truncated-args-tool",
+      "description": "A failed response drops a function_call whose arguments were cut short and keeps the text, finishing as filtered (spec §7)",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Call tool"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [
+          {
+            "name": "write_doc",
+            "description": "Write doc",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "body"
+              ],
+              "properties": {
+                "body": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ],
+        "tool_choice": {
+          "kind": "auto"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "resp_parity",
+              "model": "gpt-6.2-sol",
+              "status": "failed",
+              "usage": {
+                "input_tokens": 12,
+                "output_tokens": 32
+              },
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "Working..."
+                    }
+                  ]
+                },
+                {
+                  "type": "function_call",
+                  "call_id": "call_cut_2",
+                  "name": "write_doc",
+                  "arguments": "{\"body\":\"trun"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Working..."
+            }
+          ],
+          "finish_reason": {
+            "kind": "filtered",
+            "reason": {
+              "kind": "other",
+              "reason": "response.failed"
+            }
+          },
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 32,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/streaming-failed-drops-truncated-args-tool",
+      "description": "A failed response drops a function_call whose arguments were cut short and keeps the text, finishing as filtered (spec §7), as in unary",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Call tool"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [
+          {
+            "name": "write_doc",
+            "description": "Write doc",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "body"
+              ],
+              "properties": {
+                "body": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ],
+        "tool_choice": {
+          "kind": "auto"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Working...\"}\n\n"
+              },
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"type\":\"function_call\",\"call_id\":\"call_cut_2\",\"name\":\"write_doc\"}}\n\n"
+              },
+              {
+                "data": "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"output_index\":1,\"delta\":\"{\\\"body\\\":\\\"trun\"}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{\"type\":\"function_call\",\"call_id\":\"call_cut_2\",\"name\":\"write_doc\"}}\n\n"
+              },
+              {
+                "data": "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"model\":\"gpt-6.2-sol\",\"status\":\"failed\",\"usage\":{\"input_tokens\":12,\"output_tokens\":32}}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Working..."
+            }
+          ],
+          "finish_reason": {
+            "kind": "filtered",
+            "reason": {
+              "kind": "other",
+              "reason": "response.failed"
+            }
+          },
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 32,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-unary-tool-item-after-cut-off-call",
+      "description": "A function_call item after a call that was cut off contradicts the cut, since a cut-off call can only be the last item, and fails closed with parse (spec §7)",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Call tool"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [
+          {
+            "name": "write_doc",
+            "description": "Write doc",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "body"
+              ],
+              "properties": {
+                "body": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ],
+        "tool_choice": {
+          "kind": "auto"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "resp_parity",
+              "model": "gpt-6.2-sol",
+              "status": "incomplete",
+              "incomplete_details": {
+                "reason": "max_output_tokens"
+              },
+              "usage": {
+                "input_tokens": 12,
+                "output_tokens": 32
+              },
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "Working..."
+                    }
+                  ]
+                },
+                {
+                  "type": "function_call",
+                  "call_id": "call_cut_3",
+                  "name": "write_doc",
+                  "arguments": "{\"body\":\"trun",
+                  "status": "incomplete"
+                },
+                {
+                  "type": "function_call",
+                  "call_id": "call_next_3",
+                  "name": "write_doc",
+                  "arguments": "{\"body\":\"x\"}"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-streaming-tool-item-after-cut-off-call",
+      "description": "A function_call item after a call that was cut off contradicts the cut, since a cut-off call can only be the last item, and fails closed with parse (spec §7), as in unary",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Call tool"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [
+          {
+            "name": "write_doc",
+            "description": "Write doc",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "body"
+              ],
+              "properties": {
+                "body": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ],
+        "tool_choice": {
+          "kind": "auto"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Working...\"}\n\n"
+              },
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"type\":\"function_call\",\"call_id\":\"call_cut_3\",\"name\":\"write_doc\"}}\n\n"
+              },
+              {
+                "data": "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"output_index\":1,\"delta\":\"{\\\"body\\\":\\\"trun\"}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{\"type\":\"function_call\",\"call_id\":\"call_cut_3\",\"name\":\"write_doc\",\"status\":\"incomplete\"}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":2,\"item\":{\"type\":\"function_call\",\"call_id\":\"call_next_3\",\"name\":\"write_doc\"}}\n\n"
+              },
+              {
+                "data": "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"output_index\":2,\"delta\":\"{\\\"body\\\":\\\"x\\\"}\"}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":2,\"item\":{\"type\":\"function_call\",\"call_id\":\"call_next_3\",\"name\":\"write_doc\"}}\n\n"
+              },
+              {
+                "data": "event: response.incomplete\ndata: {\"type\":\"response.incomplete\",\"response\":{\"model\":\"gpt-6.2-sol\",\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"max_output_tokens\"},\"usage\":{\"input_tokens\":12,\"output_tokens\":32}}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
       "id": "wire/openai-responses/replay-empty-thinking-summary-array",
       "description": "Replaying empty-text encrypted Thinking block emits summary: [] alongside encrypted_content",
       "mode": "unary",

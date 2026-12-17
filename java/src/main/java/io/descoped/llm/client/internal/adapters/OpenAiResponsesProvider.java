@@ -455,7 +455,11 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         List<ContentBlock> content = new ArrayList<>();
         boolean sawRefusal = false;
         boolean sawToolCall = false;
-        boolean isIncomplete = "incomplete".equals(obj.getString("status").orElse(null));
+        // A function_call cut off (incomplete, or arguments not an object): the stream leaves it
+        // open.
+        boolean sawCutCall = false;
+        String status = obj.getString("status").orElse("");
+        boolean isIncomplete = "incomplete".equals(status);
 
         Optional<JsonValue.JsonArray> outputsOpt = obj.getArray("output");
         if (outputsOpt.isPresent()) {
@@ -513,8 +517,13 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                         }
                     }
                     case "function_call" -> {
-                        if ("incomplete".equals(item.getString("status").orElse(null))) {
-                            break;
+                        // A cut-off call can only be the last one: the stream fails a later start
+                        // as overlapping_tool_use_start (spec §7).
+                        if (sawCutCall) {
+                            throw new LlmProviderError.Parse(
+                                            "OpenAI function_call item after a cut-off"
+                                                    + " function_call")
+                                    .toException();
                         }
                         String id =
                                 item.getString("call_id")
@@ -522,32 +531,15 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                         .orElse("");
                         String name = item.getString("name").orElse("");
                         String argsStr = item.getString("arguments").orElse("");
-                        JsonValue.JsonObject input;
-                        if (argsStr.isEmpty()) {
-                            input = JsonValue.emptyObject();
-                        } else {
-                            JsonValue parsed;
-                            try {
-                                parsed = JsonCodec.parse(argsStr);
-                            } catch (IllegalArgumentException ex) {
-                                if (isIncomplete) {
-                                    break;
-                                }
-                                throw new LlmProviderError.Parse(
-                                                "invalid OpenAI function_call arguments JSON: "
-                                                        + ex.getMessage())
-                                        .toException();
-                            }
-                            if (!(parsed instanceof JsonValue.JsonObject m)) {
-                                if (isIncomplete) {
-                                    break;
-                                }
-                                throw new LlmProviderError.Parse(
-                                                "OpenAI function_call arguments must be a JSON object")
-                                        .toException();
-                            }
-                            input = m;
+                        if ("incomplete".equals(item.getString("status").orElse(null))
+                                || !toolArgsComplete(argsStr)) {
+                            sawCutCall = true;
+                            break;
                         }
+                        JsonValue.JsonObject input =
+                                argsStr.isEmpty()
+                                        ? JsonValue.emptyObject()
+                                        : JsonCodec.parse(argsStr).asObject().orElseThrow();
                         sawToolCall = true;
                         content.add(new ContentBlock.ToolUse(id, name, input, null));
                     }
@@ -572,10 +564,24 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                             obj.getObject("incomplete_details")
                                     .flatMap(d -> d.getString("reason"))
                                     .orElse(null));
+        } else if ("failed".equals(status)) {
+            finishReason = FinishReason.filtered(SafetyCategory.other("response.failed"));
         } else if (sawToolCall) {
             finishReason = FinishReason.TOOL_USE;
         } else {
             finishReason = FinishReason.END_TURN;
+        }
+        // As the aggregator does with a call still open: dropped under max_tokens or filtered,
+        // refused otherwise, since a completed response with a cut-off call contradicts itself
+        // (spec §7).
+        if (sawCutCall) {
+            switch (finishReason) {
+                case FinishReason.MaxTokens _, FinishReason.Filtered _ -> {}
+                case FinishReason.EndTurn _, FinishReason.ToolUse _, FinishReason.StopSequence _ ->
+                        throw new LlmProviderError.Parse(
+                                        "OpenAI function_call cut off in a completed response")
+                                .toException();
+            }
         }
 
         String modelId = obj.getString("model").filter(s -> !s.isEmpty()).orElse(fallbackModel);
@@ -749,11 +755,11 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                         resp.getObject("incomplete_details")
                                                 .flatMap(d -> d.getString("reason"))
                                                 .orElse(null));
-                    } else if (sawToolCall && "completed".equals(status)) {
-                        finishReason = FinishReason.TOOL_USE;
-                    } else if ("response.failed".equals(eventName)) {
+                    } else if ("failed".equals(status) || "response.failed".equals(eventName)) {
                         finishReason =
                                 FinishReason.filtered(SafetyCategory.other("response.failed"));
+                    } else if (sawToolCall && "completed".equals(status)) {
+                        finishReason = FinishReason.TOOL_USE;
                     } else {
                         finishReason = FinishReason.END_TURN;
                     }

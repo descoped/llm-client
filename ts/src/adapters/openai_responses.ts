@@ -449,6 +449,8 @@ function parseResponsesBody(val: unknown, fallbackModel: string): LlmResponse {
   const content: ContentBlock[] = [];
   let sawRefusal = false;
   let sawToolCall = false;
+  // A function_call cut off (incomplete, or arguments not an object): the stream leaves it open.
+  let sawCutCall = false;
 
   const outputs = root["output"];
   if (Array.isArray(outputs)) {
@@ -503,36 +505,19 @@ function parseResponsesBody(val: unknown, fallbackModel: string): LlmResponse {
           });
         }
       } else if (ty === "function_call") {
-        const itemStatus = asString(item["status"]);
-        if (itemStatus === "incomplete") {
-          continue;
+        // A cut-off call can only be the last one: the stream fails a later start as
+        // overlapping_tool_use_start (spec §7).
+        if (sawCutCall) {
+          throw LlmClientError.parse("OpenAI function_call item after a cut-off function_call");
         }
         const id = asString(item["call_id"]) ?? asString(item["id"]) ?? "";
         const name = asString(item["name"]) ?? "";
         const argsStr = asString(item["arguments"]) ?? "";
-        let input: JsonObject;
-        if (argsStr === "") {
-          input = {};
-        } else {
-          let parsed: unknown;
-          try {
-            parsed = parseWireJson(argsStr);
-          } catch (err) {
-            if (respStatus === "incomplete") {
-              continue;
-            }
-            throw LlmClientError.parse(
-              `invalid OpenAI function_call arguments JSON: ${err instanceof Error ? err.message : String(err)}`,
-            );
-          }
-          if (!isPlainObject(parsed)) {
-            if (respStatus === "incomplete") {
-              continue;
-            }
-            throw LlmClientError.parse("OpenAI function_call arguments must be a JSON object");
-          }
-          input = parsed as JsonObject;
+        if (asString(item["status"]) === "incomplete" || !isCompleteJsonObject(argsStr)) {
+          sawCutCall = true;
+          continue;
         }
+        const input = (argsStr === "" ? {} : parseWireJson(argsStr)) as JsonObject;
         sawToolCall = true;
         content.push({ kind: "tool_use", id, name, input });
       } else if (ty === "refusal") {
@@ -551,10 +536,27 @@ function parseResponsesBody(val: unknown, fallbackModel: string): LlmResponse {
   } else if (respStatus === "incomplete") {
     const details = asRecord(root["incomplete_details"]);
     finishReason = mapIncompleteReason(asString(details?.["reason"]));
+  } else if (respStatus === "failed") {
+    finishReason = { kind: "filtered", reason: { kind: "other", reason: "response.failed" } };
   } else if (sawToolCall) {
     finishReason = { kind: "tool_use" };
   } else {
     finishReason = { kind: "end_turn" };
+  }
+  // As the aggregator does with a call still open: dropped under max_tokens or filtered, refused
+  // otherwise, since a completed response with a cut-off call contradicts itself (spec §7).
+  if (sawCutCall) {
+    switch (finishReason.kind) {
+      case "max_tokens":
+      case "filtered":
+        break;
+      case "end_turn":
+      case "tool_use":
+      case "stop_sequence":
+        throw LlmClientError.parse("OpenAI function_call cut off in a completed response");
+      default:
+        assertNever(finishReason, "unhandled FinishReason");
+    }
   }
 
   const modelId = asNonEmptyString(root["model"]) ?? fallbackModel;
@@ -709,13 +711,13 @@ class ResponsesStreamTranslator {
         } else if (incomplete) {
           const details = asRecord(resp["incomplete_details"]);
           finishReason = mapIncompleteReason(asString(details?.["reason"]));
-        } else if (this.#sawToolCall && status === "completed") {
-          finishReason = { kind: "tool_use" };
-        } else if (eventName === "response.failed") {
+        } else if (status === "failed" || eventName === "response.failed") {
           finishReason = {
             kind: "filtered",
             reason: { kind: "other", reason: "response.failed" },
           };
+        } else if (this.#sawToolCall && status === "completed") {
+          finishReason = { kind: "tool_use" };
         } else {
           finishReason = { kind: "end_turn" };
         }

@@ -471,6 +471,8 @@ func parseResponsesBody(val map[string]any, fallbackModel string) (*LlmResponse,
 	content := []ContentBlock{}
 	sawRefusal := false
 	sawToolCall := false
+	// A function_call cut off (incomplete, or arguments not an object): the stream leaves it open.
+	sawCutCall := false
 	statusStr, _ := jsonString(val, "status")
 
 	if outputs, ok := jsonSlice(val, "output"); ok {
@@ -526,8 +528,10 @@ func parseResponsesBody(val map[string]any, fallbackModel string) (*LlmResponse,
 					})
 				}
 			case "function_call":
-				if itemStatus, _ := jsonString(item, "status"); itemStatus == "incomplete" {
-					continue
+				// A cut-off call can only be the last one: the stream fails a later start as
+				// overlapping_tool_use_start (spec §7).
+				if sawCutCall {
+					return nil, NewParseError("OpenAI function_call item after a cut-off function_call")
 				}
 				id, ok := jsonString(item, "call_id")
 				if !ok || id == "" {
@@ -535,21 +539,13 @@ func parseResponsesBody(val map[string]any, fallbackModel string) (*LlmResponse,
 				}
 				name, _ := jsonString(item, "name")
 				argsStr, _ := jsonString(item, "arguments")
-				var input map[string]any
-				if argsStr == "" {
-					if statusStr == "incomplete" {
-						continue
-					}
-					input = map[string]any{}
-				} else {
-					m, err := decodeJSONMap([]byte(argsStr))
-					if err != nil {
-						if statusStr == "incomplete" {
-							continue
-						}
-						return nil, NewParseError(fmt.Sprintf("invalid OpenAI function_call arguments JSON: %v", err))
-					}
-					input = m
+				if itemStatus, _ := jsonString(item, "status"); itemStatus == "incomplete" || !toolArgsComplete(argsStr) {
+					sawCutCall = true
+					continue
+				}
+				input := map[string]any{}
+				if argsStr != "" {
+					input, _ = decodeJSONMap([]byte(argsStr))
 				}
 				sawToolCall = true
 				content = append(content, ToolUseBlock{
@@ -576,10 +572,21 @@ func parseResponsesBody(val map[string]any, fallbackModel string) (*LlmResponse,
 			reason, _ = jsonString(details, "reason")
 		}
 		finishReason = mapIncompleteReason(reason)
+	case statusStr == "failed":
+		finishReason = FinishReasonFiltered{Reason: SafetyCategoryOther{Reason: "response.failed"}}
 	case sawToolCall:
 		finishReason = FinishReasonToolUse{}
 	default:
 		finishReason = FinishReasonEndTurn{}
+	}
+	// As the aggregator does with a call still open: dropped under max_tokens or filtered, refused
+	// otherwise, since a completed response with a cut-off call contradicts itself (spec §7).
+	if sawCutCall {
+		switch finishReason.(type) {
+		case FinishReasonMaxTokens, FinishReasonFiltered:
+		case FinishReasonEndTurn, FinishReasonToolUse, FinishReasonStopSequence:
+			return nil, NewParseError("OpenAI function_call cut off in a completed response")
+		}
 	}
 
 	modelID, ok := jsonString(val, "model")
@@ -768,7 +775,7 @@ func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 				reason, _ = jsonString(details, "reason")
 			}
 			finishReason = mapIncompleteReason(reason)
-		case eventName == "response.failed":
+		case status == "failed" || eventName == "response.failed":
 			finishReason = FinishReasonFiltered{Reason: SafetyCategoryOther{Reason: "response.failed"}}
 		case t.sawToolCall && status == "completed":
 			finishReason = FinishReasonToolUse{}

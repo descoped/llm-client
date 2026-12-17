@@ -41,6 +41,7 @@ from descoped_llm_client.types import (
     FinishReasonEndTurn,
     FinishReasonFiltered,
     FinishReasonMaxTokens,
+    FinishReasonStopSequence,
     FinishReasonToolUse,
     LlmRequest,
     LlmResponse,
@@ -423,7 +424,10 @@ def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
     content: list[ContentBlock] = []
     saw_refusal = False
     saw_tool_call = False
-    is_incomplete = val.get("status") == "incomplete"
+    # A function_call cut off (incomplete, or arguments not an object): the stream leaves it open.
+    saw_cut_call = False
+    status = val.get("status")
+    is_incomplete = status == "incomplete"
 
     outputs = val.get("output")
     if isinstance(outputs, list):
@@ -464,8 +468,12 @@ def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
                         ThinkingBlock(text=summary_text, signature=None, encrypted=encrypted)
                     )
             elif ty == "function_call":
-                if item.get("status") == "incomplete":
-                    continue
+                # A cut-off call can only be the last one: the stream fails a later start as
+                # overlapping_tool_use_start (spec §7).
+                if saw_cut_call:
+                    raise LlmProviderError.parse(
+                        "OpenAI function_call item after a cut-off function_call"
+                    )
                 raw_call_id = item.get("call_id")
                 raw_id = item.get("id")
                 call_id = (
@@ -477,26 +485,10 @@ def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
                 name = raw_name if isinstance(raw_name, str) else ""
                 raw_args = item.get("arguments")
                 args_str = raw_args if isinstance(raw_args, str) else ""
-                if not args_str:
-                    if is_incomplete:
-                        continue
-                    inp: dict[str, Any] = {}
-                else:
-                    try:
-                        parsed = _loads_strict_json(args_str)
-                    except (ValueError, RecursionError) as exc:
-                        if is_incomplete:
-                            continue
-                        raise LlmProviderError.parse(
-                            f"invalid OpenAI function_call arguments JSON: {exc}"
-                        ) from exc
-                    if not isinstance(parsed, dict):
-                        if is_incomplete:
-                            continue
-                        raise LlmProviderError.parse(
-                            "OpenAI function_call arguments must be a JSON object"
-                        )
-                    inp = parsed
+                if item.get("status") == "incomplete" or not _tool_args_complete(args_str):
+                    saw_cut_call = True
+                    continue
+                inp: dict[str, Any] = _loads_strict_json(args_str) if args_str else {}
                 saw_tool_call = True
                 content.append(ToolUseBlock(id=call_id, name=name, input=inp, signature=None))
             elif ty == "refusal":
@@ -512,10 +504,22 @@ def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
         inc = val.get("incomplete_details")
         reason = inc.get("reason") if isinstance(inc, dict) else None
         finish_reason = _map_incomplete_reason(reason)
+    elif status == "failed":
+        finish_reason = FinishReasonFiltered(reason=SafetyCategoryOther(reason="response.failed"))
     elif saw_tool_call:
         finish_reason = FinishReasonToolUse()
     else:
         finish_reason = FinishReasonEndTurn()
+    # As the aggregator does with a call still open: dropped under max_tokens or filtered, refused
+    # otherwise, since a completed response with a cut-off call contradicts itself (spec §7).
+    if saw_cut_call:
+        match finish_reason:
+            case FinishReasonMaxTokens() | FinishReasonFiltered():
+                pass
+            case FinishReasonEndTurn() | FinishReasonToolUse() | FinishReasonStopSequence():
+                raise LlmProviderError.parse("OpenAI function_call cut off in a completed response")
+            case _:
+                assert_never(finish_reason)
 
     raw_model = val.get("model")
     model_id = raw_model if isinstance(raw_model, str) and raw_model else fallback_model
@@ -673,12 +677,12 @@ class _ResponsesStreamTranslator:
                 inc = resp.get("incomplete_details")
                 reason = inc.get("reason") if isinstance(inc, dict) else None
                 finish_reason = _map_incomplete_reason(reason)
-            elif self._saw_tool_call and status == "completed":
-                finish_reason = FinishReasonToolUse()
-            elif event_name == "response.failed":
+            elif status == "failed" or event_name == "response.failed":
                 finish_reason = FinishReasonFiltered(
                     reason=SafetyCategoryOther(reason="response.failed")
                 )
+            elif self._saw_tool_call and status == "completed":
+                finish_reason = FinishReasonToolUse()
             else:
                 finish_reason = FinishReasonEndTurn()
             usage_val = resp.get("usage")
