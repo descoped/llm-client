@@ -530,8 +530,14 @@ func TestProviderRedactionCanary(t *testing.T) {
 		{"caller struct with credential", callerWithCredential{holderCred}},
 	}
 	renderings := []string{key, strings.Trim(fmt.Sprint([]byte(key)), "[]"), fmt.Sprintf("%x", key)}
+	verbs := []string{"%s", "%q", "%v", "%+v", "%#v", "%d", "%x"}
+	for _, verb := range verbs {
+		if got := fmt.Sprintf(verb, &secretBytes{b: []byte(key)}); got != "<redacted>" {
+			t.Errorf("secret holder: fmt %s = %q, want <redacted>", verb, got)
+		}
+	}
 	for _, h := range holders {
-		for _, verb := range []string{"%s", "%q", "%v", "%+v", "%#v", "%d", "%x"} {
+		for _, verb := range verbs {
 			got := fmt.Sprintf(verb, h.value)
 			for _, r := range renderings {
 				if strings.Contains(got, r) {

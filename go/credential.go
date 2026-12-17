@@ -86,6 +86,11 @@ const (
 // a caller struct holding a provider or credential in an unexported field, or a bad verb's re-print.
 type secretBytes struct{ b []byte }
 
+// Format prints "<redacted>" for every verb, so formatting the holder itself never shows the bytes.
+func (*secretBytes) Format(f fmt.State, _ rune) {
+	_, _ = fmt.Fprint(f, "<redacted>")
+}
+
 // newSecretBytes wraps b; a nil b (no secret) gives a nil holder.
 func newSecretBytes(b []byte) *secretBytes {
 	if b == nil {

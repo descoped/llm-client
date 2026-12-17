@@ -128,6 +128,15 @@ describe("observer on a concrete adapter", () => {
       expect((error as LlmClientError).error.kind).toBe("configuration");
       expect(clones.every((copy) => copy.isClosed)).toBe(true);
     });
+
+    it("records the copy a provider without an observer makes", () => {
+      using cred = ProviderCredential.apiKey("sk-observer-refusal-canary");
+      using _provider = new AnthropicProvider(
+        ProviderProfile.create({ id: "a", kind: "anthropic" }),
+        cred,
+      );
+      expect(clones.length).toBe(1);
+    });
   });
 
   it("is accepted by createProvider", () => {
