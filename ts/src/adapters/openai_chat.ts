@@ -793,15 +793,12 @@ function parseChatBody(val: unknown, fallbackModel: string, isOpenRouter: boolea
     }
   }
 
-  let finishReason: FinishReason;
-  if (sawRefusal) {
-    finishReason = { kind: "filtered", reason: { kind: "safety" } };
-  } else if (rawFinishReason === "length") {
-    finishReason = { kind: "max_tokens" };
-  } else if (sawToolCall) {
+  let finishReason: FinishReason = sawRefusal
+    ? { kind: "filtered", reason: { kind: "safety" } }
+    : mapChatFinishReason(rawFinishReason);
+  // As the stream aggregator does (spec §4.2): only end_turn becomes tool_use.
+  if (sawToolCall && finishReason.kind === "end_turn") {
     finishReason = { kind: "tool_use" };
-  } else {
-    finishReason = mapChatFinishReason(rawFinishReason);
   }
 
   const modelId = asNonEmptyString(root["model"]) ?? fallbackModel;

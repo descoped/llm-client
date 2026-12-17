@@ -701,12 +701,11 @@ def _parse_chat_body(
     finish_reason: FinishReason
     if saw_refusal:
         finish_reason = FinishReasonFiltered(reason=SafetyCategorySafety())
-    elif is_length:
-        finish_reason = FinishReasonMaxTokens()
-    elif saw_tool_call:
-        finish_reason = FinishReasonToolUse()
     else:
         finish_reason = _map_chat_finish_reason(raw_fr)
+    # As the stream aggregator does (spec §4.2): only end_turn becomes tool_use.
+    if saw_tool_call and isinstance(finish_reason, FinishReasonEndTurn):
+        finish_reason = FinishReasonToolUse()
 
     raw_model = val.get("model")
     model_id = raw_model if isinstance(raw_model, str) and raw_model else fallback_model

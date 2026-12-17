@@ -320,6 +320,8 @@
         "wire/openai-chat/azure-deployment-url-and-headers",
         "wire/openai-chat/streaming-usage-and-done",
         "wire/openai-chat/streaming-repeated-tool-name",
+        "wire/openai-chat/unary-content-filter-with-tool-call",
+        "wire/openai-chat/streaming-content-filter-with-tool-call",
         "wire/openai-chat/streaming-refusal-parity",
         "wire/openai-chat/err-streaming-content-encoded",
         "wire/openai-chat/err-unary-body-exceeds-cap",
