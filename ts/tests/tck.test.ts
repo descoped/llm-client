@@ -1077,6 +1077,10 @@ async function executeWireScenario(
   if (typeof co?.["cancel_after_ms"] === "number") {
     cancelAfterMs = co["cancel_after_ms"];
   }
+  // drop_after_ms: TypeScript's native task cancellation is its AbortSignal.
+  if (typeof sc["drop_after_ms"] === "number") {
+    cancelAfterMs = sc["drop_after_ms"];
+  }
 
   const recorder = new Recorder();
   const expectedBlock = sc["expected"] as Record<string, unknown>;

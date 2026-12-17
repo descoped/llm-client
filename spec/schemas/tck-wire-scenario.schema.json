@@ -97,6 +97,11 @@
           "minimum": 0,
           "description": "Streaming only: close the stream after this many chunks instead of draining it (spec §6.5)."
         },
+        "drop_after_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Abandon the call this many milliseconds after it starts through the language's native task cancellation: Rust drops the call's future, Python cancels its task, Java interrupts its thread, TypeScript aborts its AbortSignal, Go cancels its context (spec §6.5)."
+        },
         "pause_after_first_chunk_ms": {
           "type": "integer",
           "minimum": 0,

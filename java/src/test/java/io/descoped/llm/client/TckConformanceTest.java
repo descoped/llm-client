@@ -1160,6 +1160,23 @@ final class TckConformanceTest {
         AtomicInteger chunkCount = new AtomicInteger(0);
         LlmResponse actualResp = null;
         LlmProviderError actualErr = null;
+        // drop_after_ms: the calling thread is interrupted, Java's native task cancellation.
+        Long dropAfterMs = sc.getLong("drop_after_ms").orElse(null);
+        Thread interrupter = null;
+        if (dropAfterMs != null) {
+            Thread caller = Thread.currentThread();
+            interrupter =
+                    Thread.ofVirtual()
+                            .start(
+                                    () -> {
+                                        try {
+                                            Thread.sleep(dropAfterMs);
+                                            caller.interrupt();
+                                        } catch (InterruptedException ignored) {
+                                            // The call ended first.
+                                        }
+                                    });
+        }
 
         try (ProviderCredential _ = credential;
                 LlmProvider provider =
@@ -1193,6 +1210,12 @@ final class TckConformanceTest {
         } finally {
             if (cancelThread != null) {
                 cancelThread.interrupt();
+            }
+            if (interrupter != null) {
+                interrupter.interrupt();
+                interrupter.join();
+                // Clear an interrupt that arrived after the call ended.
+                Thread.interrupted();
             }
         }
 

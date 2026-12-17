@@ -1022,9 +1022,25 @@ async fn execute_wire_scenario(
 
     let mut chunk_count = 0usize;
     let mut abandoned = false;
+    // drop_after_ms: the call's future is dropped, Rust's native task cancellation; the runner
+    // records the abandoned call as cancelled.
+    let drop_after = sc
+        .get("drop_after_ms")
+        .and_then(Value::as_u64)
+        .map(Duration::from_millis);
     let call_outcome: Result<LlmResponse, LlmProviderError> = match mode {
-        "unary" => provider.dispatch(request, &cancel).await,
-        "stream" => match provider.dispatch_stream(request, &cancel).await {
+        "unary" => match drop_after {
+            Some(after) => tokio::time::timeout(after, provider.dispatch(request, &cancel))
+                .await
+                .unwrap_or(Err(LlmProviderError::Cancelled)),
+            None => provider.dispatch(request, &cancel).await,
+        },
+        "stream" => match match drop_after {
+            Some(after) => tokio::time::timeout(after, provider.dispatch_stream(request, &cancel))
+                .await
+                .unwrap_or(Err(LlmProviderError::Cancelled)),
+            None => provider.dispatch_stream(request, &cancel).await,
+        } {
             Err(e) => Err(e),
             Ok(mut stream) => {
                 if let Some(n) = sc.get("abandon_after_chunks").and_then(Value::as_u64) {

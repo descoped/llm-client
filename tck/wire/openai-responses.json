@@ -854,7 +854,103 @@
         "outcome": "error",
         "error": { "kind": "cancelled" }
       }
+    },    {
+      "id": "wire/openai-responses/err-dropped-dispatch-reports-cancelled",
+      "description": "A dispatch abandoned by the language's native task cancellation while awaiting headers reports its attempt and one call_end with error_kind cancelled",
+      "mode": "unary",
+      "drop_after_ms": 100,
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "client_options": { "unary_deadline_ms": 5000 },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Drop me" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "delay_headers_ms": 1500,
+            "headers": { "content-type": "application/json" },
+            "body_json": { "model": "gpt-6.2-sol", "status": "completed", "output": [] }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "cancelled" },
+        "observer": {
+          "attempts": [{ "operation": "dispatch", "attempt": 1 }],
+          "call_end": {
+            "operation": "dispatch",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "error",
+            "attempts": 1,
+            "error_kind": "cancelled",
+            "has_usage": false
+          }
+        }
+      }
     },
+    {
+      "id": "wire/openai-responses/err-dropped-dispatch-stream-reports-cancelled",
+      "description": "A dispatch_stream abandoned by the language's native task cancellation while awaiting headers reports its attempt and one call_end with error_kind cancelled",
+      "mode": "stream",
+      "drop_after_ms": 100,
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "client_options": { "awaiting_response_ms": 5000 },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Drop me" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "delay_headers_ms": 1500,
+            "headers": { "content-type": "text/event-stream" },
+            "body_json": { "model": "gpt-6.2-sol", "status": "completed", "output": [] }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "cancelled" },
+        "observer": {
+          "attempts": [{ "operation": "dispatch_stream", "attempt": 1 }],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "error",
+            "attempts": 1,
+            "error_kind": "cancelled",
+            "has_usage": false
+          }
+        }
+      }
+    },
+
     {
       "id": "wire/openai-responses/err-awaiting-response-timeout",
       "description": "Slow headers on streaming call exceeding awaiting_response_ms yield upstream_timeout { phase: awaiting_response }",

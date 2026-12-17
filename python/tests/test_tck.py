@@ -874,17 +874,28 @@ async def _execute_wire_scenario(
     call_resp: LlmResponse | None = None
     call_err: LlmProviderError | None = None
     abandoned = False
+    # drop_after_ms: the call's task is cancelled, Python's native task cancellation; the runner
+    # records the abandoned call as cancelled.
+    drop_after_ms: int | None = sc.get("drop_after_ms")
+    drop_after = drop_after_ms / 1000.0 if drop_after_ms is not None else None
 
     try:
         async with provider:
             if mode == "unary":
                 try:
-                    call_resp = await provider.dispatch(request, cancel=cancel)
+                    async with asyncio.timeout(drop_after):
+                        call_resp = await provider.dispatch(request, cancel=cancel)
+                except TimeoutError:
+                    call_err = LlmProviderError.cancelled()
                 except LlmProviderError as err:
                     call_err = err
             elif mode == "stream":
                 try:
-                    stream = await provider.dispatch_stream(request, cancel=cancel)
+                    try:
+                        async with asyncio.timeout(drop_after):
+                            stream = await provider.dispatch_stream(request, cancel=cancel)
+                    except TimeoutError:
+                        raise LlmProviderError.cancelled() from None
                     abandon_after: int | None = sc.get("abandon_after_chunks")
                     if abandon_after is not None:
                         for _ in range(abandon_after):

@@ -1062,6 +1062,10 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 			time.AfterFunc(delay, cancel)
 		}
 	}
+	// drop_after_ms: Go's native task cancellation is its context.
+	if dropAfterMs, ok := jsonUint64(sc, "drop_after_ms"); ok {
+		time.AfterFunc(time.Duration(dropAfterMs)*time.Millisecond, cancel)
+	}
 
 	mode, _ := jsonString(sc, "mode")
 	exp, _ := jsonMap(sc, "expected")

@@ -348,6 +348,8 @@
         "wire/openai-responses/stream-slow-consumer-not-idle",
         "wire/openai-responses/err-cancel-mid-stream-no-stale-chunks",
         "wire/openai-responses/err-cancel-in-flight",
+        "wire/openai-responses/err-dropped-dispatch-reports-cancelled",
+        "wire/openai-responses/err-dropped-dispatch-stream-reports-cancelled",
         "wire/openai-responses/err-awaiting-response-timeout",
         "wire/openai-responses/err-request-deadline-timeout",
         "wire/openai-responses/unary-deadline-above-32-bit-ms",
