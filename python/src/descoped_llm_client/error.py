@@ -145,7 +145,10 @@ class LlmProviderError(Exception):
         super().__init__(_format_provider_error(detail))
 
     def __reduce__(self) -> tuple[Any, ...]:
-        # args holds only the message: rebuild from the detail so pickle and copy work.
+        """Rebuild from the detail, since args holds only the formatted message.
+
+        pickle and copy keep the detail; __cause__, __context__ and __notes__ are not carried.
+        """
         return (type(self), (self.detail,))
 
     @property
@@ -314,7 +317,10 @@ class ProfileError(Exception):
         super().__init__(_format_profile_error(detail))
 
     def __reduce__(self) -> tuple[Any, ...]:
-        # args holds only the message: rebuild from the detail so pickle and copy work.
+        """Rebuild from the detail, since args holds only the formatted message.
+
+        pickle and copy keep the detail; __cause__, __context__ and __notes__ are not carried.
+        """
         return (type(self), (self.detail,))
 
     @property
@@ -410,7 +416,10 @@ class ModelRouteError(Exception):
         super().__init__(_format_route_error(detail))
 
     def __reduce__(self) -> tuple[Any, ...]:
-        # args holds only the message: rebuild from the detail so pickle and copy work.
+        """Rebuild from the detail, since args holds only the formatted message.
+
+        pickle and copy keep the detail; __cause__, __context__ and __notes__ are not carried.
+        """
         return (type(self), (self.detail,))
 
     @property
@@ -516,7 +525,10 @@ class AggregatorError(Exception):
         super().__init__(_format_aggregator_error(detail))
 
     def __reduce__(self) -> tuple[Any, ...]:
-        # args holds only the message: rebuild from the detail so pickle and copy work.
+        """Rebuild from the detail, since args holds only the formatted message.
+
+        pickle and copy keep the detail; __cause__, __context__ and __notes__ are not carried.
+        """
         return (type(self), (self.detail,))
 
     @property
@@ -575,7 +587,10 @@ class CoercionError(Exception):
         super().__init__(_format_coercion_error(detail))
 
     def __reduce__(self) -> tuple[Any, ...]:
-        # args holds only the message: rebuild from the detail so pickle and copy work.
+        """Rebuild from the detail, since args holds only the formatted message.
+
+        pickle and copy keep the detail; __cause__, __context__ and __notes__ are not carried.
+        """
         return (type(self), (self.detail,))
 
     @property

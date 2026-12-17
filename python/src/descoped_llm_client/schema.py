@@ -91,7 +91,10 @@ class DialectViolationError(Exception):
         super().__init__(f"schema dialect violation at '{violation.path}': {violation.reason}")
 
     def __reduce__(self) -> tuple[Any, ...]:
-        # args holds only the message: rebuild from the violation so pickle and copy work.
+        """Rebuild from the violation, since args holds only the formatted message.
+
+        pickle and copy keep the violation; __cause__, __context__ and __notes__ are not carried.
+        """
         return (type(self), (self.violation,))
 
 

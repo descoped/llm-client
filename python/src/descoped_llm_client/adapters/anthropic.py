@@ -9,6 +9,7 @@ import httpx
 from descoped_llm_client.adapters._common import (
     as_nonneg_int,
     extract_single_system_text,
+    json_body,
 )
 from descoped_llm_client.credential import (
     ApiKeyCredential,
@@ -197,7 +198,7 @@ class AnthropicProvider(LlmProvider):
         status, headers, raw_body = await self._egress.send_unary_with_retry(
             cancel,
             lambda client: client.build_request(
-                "POST", url, headers=self._headers(stream=False), json=body
+                "POST", url, headers=self._headers(stream=False), content=json_body(body)
             ),
         )
 
@@ -231,7 +232,7 @@ class AnthropicProvider(LlmProvider):
         resp = await self._egress.send_stream_with_retry(
             cancel,
             lambda client: client.build_request(
-                "POST", url, headers=self._headers(stream=True), json=body
+                "POST", url, headers=self._headers(stream=True), content=json_body(body)
             ),
         )
 

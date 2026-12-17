@@ -51,10 +51,13 @@ async def _drain_and_discard(
 ) -> None:
     if not work_task.done():
         work_task.cancel()
-    try:
-        result = await work_task
-    except (Exception, asyncio.CancelledError):
+    # asyncio.wait never raises work_task's own outcome, but a cancel aimed at the caller while it
+    # waits here still propagates (catching CancelledError around `await work_task` would turn it
+    # into LlmProviderError.cancelled).
+    await asyncio.wait((work_task,))
+    if work_task.cancelled() or work_task.exception() is not None:
         return
+    result = work_task.result()
     if on_discard is not None:
         with contextlib.suppress(Exception):
             await on_discard(result)
@@ -394,15 +397,16 @@ class HttpEgress:
             else:
                 step_timeout = self._options.awaiting_response
 
-            encode_error: str | None = None
+            url_error: str | None = None
             try:
                 req = build_request(client)
-            except (ValueError, TypeError) as exc:
-                # A lone surrogate, NaN or non-JSON value in the request; nothing is sent. Raised
-                # outside the handler so the builtin error (which holds the body) is not chained.
-                encode_error = type(exc).__name__
-            if encode_error is not None:
-                raise LlmProviderError.configuration(f"request is not encodable: {encode_error}")
+            except (httpx.InvalidURL, UnicodeError) as exc:
+                # A URL httpx refuses (a bad IPv6 literal, an IDNA host); nothing is sent. The body
+                # is encoded by the adapters (json_body). Raised outside the handler so the builtin
+                # error, which holds the URL, is not chained.
+                url_error = type(exc).__name__
+            if url_error is not None:
+                raise LlmProviderError.configuration(f"request URL is not usable: {url_error}")
             sent_at = time.monotonic()
             try:
                 resp = await cancel_or(

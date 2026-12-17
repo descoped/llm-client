@@ -163,7 +163,8 @@
         "vectors/response-helpers/parse-json-valid-object",
         "vectors/response-helpers/parse-json-valid-array",
         "vectors/response-helpers/parse-json-err-fenced-markdown",
-        "vectors/response-helpers/parse-json-err-empty-or-invalid"
+        "vectors/response-helpers/parse-json-err-empty-or-invalid",
+        "vectors/response-helpers/parse-json-err-number-overflows-double"
       ]
     },
     {

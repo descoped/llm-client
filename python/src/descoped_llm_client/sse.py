@@ -45,7 +45,10 @@ class SseParseError(Exception):
         super().__init__(msg)
 
     def __reduce__(self) -> tuple[Any, ...]:
-        # args holds only the message: rebuild from the detail so pickle and copy work.
+        """Rebuild from the detail, since args holds only the formatted message.
+
+        pickle and copy keep the detail; __cause__, __context__ and __notes__ are not carried.
+        """
         return (type(self), (self.detail,))
 
     def to_provider_error(self) -> LlmProviderError:

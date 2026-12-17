@@ -21,9 +21,27 @@ from descoped_llm_client.types import (
 
 
 def tool_input_json(inp: Mapping[str, Any]) -> str:
-    """Serialize a tool input as an `arguments` string; NaN or a non-JSON value is configuration."""
+    """Serialize a tool input as an `arguments` string; NaN or a non-JSON value is configuration.
+
+    ``ensure_ascii=False`` keeps a lone surrogate as is, so ``json_body`` refuses it instead of
+    sending it escaped.
+    """
     try:
-        return json.dumps(inp, allow_nan=False)
+        return json.dumps(inp, ensure_ascii=False, allow_nan=False)
+    except (ValueError, TypeError) as exc:
+        error = type(exc).__name__
+    raise LlmProviderError.configuration(f"request is not encodable: {error}")
+
+
+def json_body(body: Mapping[str, Any]) -> bytes:
+    """Encode a request body as UTF-8 JSON (as httpx's ``json=`` does).
+
+    A lone surrogate, NaN, a circular or a non-JSON value is ``configuration``; nothing is sent.
+    """
+    try:
+        return json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode(
+            "utf-8"
+        )
     except (ValueError, TypeError) as exc:
         error = type(exc).__name__
     raise LlmProviderError.configuration(f"request is not encodable: {error}")

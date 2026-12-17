@@ -149,6 +149,33 @@ async def test_native_cancel_is_never_swallowed_by_the_token_race() -> None:
             await task
 
 
+async def test_native_cancel_during_the_token_drain_stays_a_native_cancel() -> None:
+    async def work() -> int:
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            # In-flight I/O takes a few loop steps to unwind, as an httpx send does.
+            for _ in range(3):
+                await asyncio.sleep(0)
+            raise
+        return 1
+
+    for steps in range(8):
+        token = CancellationToken()
+        task = asyncio.create_task(cancel_or(token, work()))
+        await asyncio.sleep(0)
+        token.cancel()
+        for _ in range(steps):
+            await asyncio.sleep(0)
+        if task.done():
+            with pytest.raises(LlmProviderError):
+                task.result()
+            continue
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+
 # --- No hidden client-side connection cap ---
 
 
@@ -173,6 +200,16 @@ async def test_concurrent_calls_past_one_hundred_are_all_sent() -> None:
 _LONE_SURROGATE = json.loads('"hi \\ud83d"')
 
 
+def _tool_turn(tool_input: dict[str, Any], output: str, *, error: bool = False) -> LlmRequest:
+    call = ToolUseBlock(id="t1", name="f", input=tool_input)
+    result = Message.tool_error(call, output) if error else Message.tool_result(call, output)
+    return LlmRequest(
+        model="m",
+        messages=(Message.user("hi"), Message(role=Role.ASSISTANT, content=(call,)), result),
+        max_tokens=16,
+    )
+
+
 @pytest.mark.parametrize(
     "request_",
     [
@@ -190,8 +227,16 @@ _LONE_SURROGATE = json.loads('"hi \\ud83d"')
             ),
             max_tokens=16,
         ),
+        _tool_turn({"city": _LONE_SURROGATE}, "done"),
+        _tool_turn({"city": "Oslo"}, _LONE_SURROGATE, error=True),
     ],
-    ids=["lone-surrogate", "nan-temperature", "non-json-tool-input"],
+    ids=[
+        "lone-surrogate",
+        "nan-temperature",
+        "non-json-tool-input",
+        "lone-surrogate-tool-input",
+        "lone-surrogate-tool-error-output",
+    ],
 )
 async def test_unencodable_request_is_refused_as_configuration(request_: LlmRequest) -> None:
     async def respond(_n: int) -> tuple[int, dict[str, str], bytes]:
@@ -207,6 +252,35 @@ async def test_unencodable_request_is_refused_as_configuration(request_: LlmRequ
                 await provider.dispatch_stream(request_)
             assert isinstance(info.value.detail, ConfigurationErrorDetail)
     assert seen == []
+
+
+@pytest.mark.parametrize(
+    "base_url", ["https://[v1.x]", "https://ex\u00adample.com", "https://xn--a.com"]
+)
+async def test_unusable_request_url_is_refused_as_configuration(base_url: str) -> None:
+    provider = openai_compatible(base_url, api_key="sk-local")
+    async with provider:
+        with pytest.raises(LlmProviderError) as info:
+            await provider.dispatch(_request())
+        assert isinstance(info.value.detail, ConfigurationErrorDetail)
+        assert "example" not in str(info.value)
+        with pytest.raises(LlmProviderError) as info:
+            await provider.dispatch_stream(_request())
+        assert isinstance(info.value.detail, ConfigurationErrorDetail)
+
+
+async def test_an_adapter_fault_while_building_the_request_is_not_configuration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider = openai_compatible("http://127.0.0.1:9")
+
+    def broken_headers(stream: bool) -> dict[str, str]:
+        raise TypeError("adapter bug")
+
+    monkeypatch.setattr(provider, "_headers", broken_headers)
+    async with provider:
+        with pytest.raises(TypeError, match="adapter bug"):
+            await provider.dispatch(_request())
 
 
 def test_request_digest_refuses_a_lone_surrogate_as_internal() -> None:

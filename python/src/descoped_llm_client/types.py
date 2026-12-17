@@ -950,7 +950,7 @@ class LlmResponse:
         """Parse response text strictly as JSON (no markdown-fence stripping)."""
         raw = self.text
         try:
-            return json.loads(raw, parse_constant=_reject_non_finite_json_constant)
+            return _loads_strict_json(raw)
         except (ValueError, RecursionError) as exc:
             raise _parse_error(f"response text is not valid JSON: {exc}") from exc
 

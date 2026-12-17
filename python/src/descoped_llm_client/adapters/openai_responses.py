@@ -12,6 +12,7 @@ from descoped_llm_client.adapters._common import (
     as_nonneg_int,
     extract_single_system_text,
     is_openai_context_overflow,
+    json_body,
     parse_openai_error,
     parse_openai_models_list,
     tool_input_json,
@@ -176,7 +177,7 @@ class OpenAiResponsesProvider(LlmProvider):
         status, headers, raw_body = await self._egress.send_unary_with_retry(
             cancel,
             lambda client: client.build_request(
-                "POST", url, headers=self._headers(stream=False), json=body
+                "POST", url, headers=self._headers(stream=False), content=json_body(body)
             ),
         )
 
@@ -213,7 +214,7 @@ class OpenAiResponsesProvider(LlmProvider):
         resp = await self._egress.send_stream_with_retry(
             cancel,
             lambda client: client.build_request(
-                "POST", url, headers=self._headers(stream=True), json=body
+                "POST", url, headers=self._headers(stream=True), content=json_body(body)
             ),
         )
 
@@ -307,7 +308,9 @@ def _build_responses_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
                     )
                 case ToolResultBlock(tool_use_id=tid, output=output, is_error=is_error):
                     _flush_parts()
-                    wire_out = json.dumps({"error": output}) if is_error else output
+                    wire_out = (
+                        json.dumps({"error": output}, ensure_ascii=False) if is_error else output
+                    )
                     input_items.append(
                         {
                             "type": "function_call_output",
