@@ -76,8 +76,10 @@ cancelled `dispatch` calls are not recorded.
 
 Calling `into_cassette(scenario)` (or `toCassette` in TypeScript and Java) snapshots the scenario label, the inner
 provider's `capabilities()`, and all recorded entries into an `LlmCassette`. Each cassette serializes to a JSON object
-with three fields (`scenario`, `capabilities`, and `entries`), and strict deserializers reject unknown fields. See
-[Names across languages](names.md#cassettes) for exact method names in all six languages.
+with three fields (`scenario`, `capabilities`, and `entries`), and strict deserializers reject unknown fields. In
+TypeScript, `ReplayProvider.fromCassette` is that deserializer: a cassette read with `JSON.parse` is checked as it is
+loaded, and an unknown key, a capability or response outside the vocabulary, or a missing field fails with
+`configuration`. See [Names across languages](names.md#cassettes) for exact method names in all six languages.
 
 `ReplayProvider` loads an `LlmCassette` with a caller-supplied `ProviderKind` and indexes entries into a FIFO queue per
 digest. Calling `dispatch` with the same request multiple times returns each recorded response in capture order. When a
