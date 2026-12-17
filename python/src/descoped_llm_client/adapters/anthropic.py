@@ -109,6 +109,10 @@ class AnthropicProvider(LlmProvider):
             )
         if credential is None:
             raise LlmProviderError.configuration("anthropic provider requires a credential")
+        # The egress refuses an observer (spec §6.5); build it before the credential is copied,
+        # so a refused provider leaves no copy of the secret behind.
+        opts = options if options is not None else ClientOptions()
+        egress = HttpEgress(opts)
         cloned: ApiKeyCredential | OauthBearerCredential
         match credential:
             # Separate arms so `ty` narrows the overloaded `_clone_credential` return type.
@@ -124,7 +128,6 @@ class AnthropicProvider(LlmProvider):
             case _:
                 assert_never(credential)
 
-        opts = options if options is not None else ClientOptions()
         self._profile = profile
         self._credential: ApiKeyCredential | OauthBearerCredential = cloned
         self._auth_mode = cloned.auth_mode()
@@ -133,7 +136,7 @@ class AnthropicProvider(LlmProvider):
             if opts.capabilities_override is not None
             else _DEFAULT_CAPABILITIES
         )
-        self._egress = HttpEgress(opts)
+        self._egress = egress
         self._closed: bool = False
 
     def _endpoint_url(self) -> str:

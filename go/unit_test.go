@@ -379,11 +379,9 @@ func TestSpawnSSEStreamEarlyParseErrorNoDeadlock(t *testing.T) {
 			done <- fmt.Errorf("expected ErrKindParse, got %v", err)
 			return
 		}
-		// Drain to EOF to prove producer goroutine finished and closed outCh cleanly.
-		_, ok2, err2 := stream.Next()
-		if ok2 || err2 != nil {
-			done <- fmt.Errorf("expected clean EOF after error, got ok=%v err=%v", ok2, err2)
-			return
+		// Next stops at the error (the stream is done), so read the producer's channel itself until it is
+		// closed: that proves the producer goroutine finished instead of blocking on a full rawCh.
+		for range stream.ch {
 		}
 		done <- nil
 	}()

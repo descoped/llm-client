@@ -106,6 +106,10 @@ class OpenAiChatProvider(LlmProvider):
         credential: ProviderCredential | None = None,
         options: ClientOptions | None = None,
     ) -> None:
+        # The egress refuses an observer (spec §6.5); build it before the credential is copied,
+        # so a refused provider leaves no copy of the secret behind.
+        opts = options if options is not None else ClientOptions()
+        egress = HttpEgress(opts)
         api_key_cred: ApiKeyCredential | None = None
         if profile.kind is ProviderKind.OPENAI_COMPATIBLE:
             dialect = _ChatDialect.AZURE if profile.is_azure else _ChatDialect.GENERIC_COMPAT
@@ -142,7 +146,6 @@ class OpenAiChatProvider(LlmProvider):
                 "or ProviderKind.OPENROUTER"
             )
 
-        opts = options if options is not None else ClientOptions()
         self._profile = profile
         self._credential: ApiKeyCredential | None = api_key_cred
         self._auth_mode = (
@@ -154,7 +157,7 @@ class OpenAiChatProvider(LlmProvider):
             if opts.capabilities_override is not None
             else _DEFAULT_CAPABILITIES
         )
-        self._egress = HttpEgress(opts)
+        self._egress = egress
         self._closed: bool = False
 
     @classmethod

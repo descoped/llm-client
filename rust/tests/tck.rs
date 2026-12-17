@@ -8,7 +8,6 @@ use descoped_llm_client::cassette::{
     CassetteEntry, LlmCassette, RecordingProvider, ReplayProvider, jcs_canonicalize, request_digest,
 };
 use descoped_llm_client::credential::{ProviderAuthMode, ProviderCredential};
-use descoped_llm_client::egress::{capture_safe_headers, exponential_backoff, parse_retry_after};
 use descoped_llm_client::error::{
     AggregatorError, LlmProviderError, ModelRouteError, ProfileError, UpstreamTimeoutPhase,
 };
@@ -27,6 +26,7 @@ use descoped_llm_client::types::{
     ToolChoice,
 };
 use descoped_llm_client::{AttemptEndEvent, CallEndEvent, LlmObserver};
+use descoped_llm_client::{capture_safe_headers, exponential_backoff, parse_retry_after};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader};
