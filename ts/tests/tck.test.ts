@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import {
   ALL_PROVIDER_AUTH_MODES,
   ALL_PROVIDER_CAPABILITIES,
@@ -152,7 +152,7 @@ class TckServerGuard {
     const wireDir = join(repoRoot, "tck/wire");
     const child = existsSync(bin)
       ? spawn(bin, ["--wire-dir", wireDir, "--port", "0"], {
-          stdio: ["ignore", "pipe", "inherit"],
+          stdio: ["ignore", "pipe", "pipe"],
         })
       : spawn(
           "cargo",
@@ -168,14 +168,17 @@ class TckServerGuard {
             "--port",
             "0",
           ],
-          { stdio: ["ignore", "pipe", "inherit"] },
+          { stdio: ["ignore", "pipe", "pipe"] },
         );
 
     const stdout = child.stdout;
-    if (stdout === null) {
+    if (stdout === null || child.stderr === null) {
       child.kill();
-      throw new Error("tck-server stdout unavailable");
+      throw new Error("tck-server stdio unavailable");
     }
+    // Forwarded, never inherited: an inherited stderr is the vitest worker's pipe to the vitest main process, and a
+    // server that outlives a terminated worker would keep that pipe open, so the run would never end.
+    child.stderr.pipe(process.stderr);
 
     const url = await new Promise<string>((resolveUrl, rejectUrl) => {
       const rl = createInterface({ input: stdout });
@@ -205,7 +208,10 @@ class TckServerGuard {
       });
     });
 
-    return new TckServerGuard(child, url);
+    const guard = new TckServerGuard(child, url);
+    // Also when the test times out: its own `finally` never runs while it is stuck.
+    onTestFinished(() => guard.stop());
+    return guard;
   }
 
   async stop(): Promise<void> {

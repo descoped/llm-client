@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import {
   createProvider,
   createRequest,
@@ -12,6 +12,7 @@ import {
   StreamAggregator,
   systemMessage,
   userMessage,
+  type ClientOptions,
   type ContentBlock,
   type FinishReason,
   type JsonObject,
@@ -95,7 +96,7 @@ class TckServerGuard {
 
     const child = existsSync(bin)
       ? spawn(bin, ["--wire-dir", wireDir, "--port", "0"], {
-          stdio: ["ignore", "pipe", "inherit"],
+          stdio: ["ignore", "pipe", "pipe"],
         })
       : spawn(
           "cargo",
@@ -111,14 +112,17 @@ class TckServerGuard {
             "--port",
             "0",
           ],
-          { stdio: ["ignore", "pipe", "inherit"] },
+          { stdio: ["ignore", "pipe", "pipe"] },
         );
 
     const stdout = child.stdout;
-    if (stdout === null) {
+    if (stdout === null || child.stderr === null) {
       child.kill();
-      throw new Error("tck-server stdout unavailable");
+      throw new Error("tck-server stdio unavailable");
     }
+    // Forwarded, never inherited: an inherited stderr is the vitest worker's pipe to the vitest main process, and a
+    // server that outlives a terminated worker would keep that pipe open, so the run would never end.
+    child.stderr.pipe(process.stderr);
 
     const url = await new Promise<string>((resolveUrl, rejectUrl) => {
       const rl = createInterface({ input: stdout });
@@ -148,7 +152,10 @@ class TckServerGuard {
       });
     });
 
-    return new TckServerGuard(child, url);
+    const guard = new TckServerGuard(child, url);
+    // Also when the test times out: its own `finally` never runs while it is stuck.
+    onTestFinished(() => guard.stop());
+    return guard;
   }
 
   async stop(): Promise<void> {
@@ -523,6 +530,16 @@ function discoverLiveTargets(): LiveTargetConfig[] {
   return targets;
 }
 
+// Each loopback step answers in milliseconds. Bounding every call well inside the test's timeout makes a stall fail
+// with the step and phase it stopped at (`upstream_timeout`, an aborted fetch), not with the bare test timeout.
+const SELFTEST_STEP_MS = 5_000;
+const SELFTEST_OPTIONS: ClientOptions = {
+  connectTimeoutMs: SELFTEST_STEP_MS,
+  awaitingResponseMs: SELFTEST_STEP_MS,
+  streamIdleMs: SELFTEST_STEP_MS,
+  unaryDeadlineMs: SELFTEST_STEP_MS,
+};
+
 describe("@descoped/llm-client live smoke harness", () => {
   it(
     "smoke harness loopback selftest",
@@ -535,6 +552,7 @@ describe("@descoped/llm-client live smoke harness", () => {
         for (const scenario of SELFTEST_SCENARIOS) {
           const beginRes = await fetch(`${server.baseUrl}/__tck/session`, {
             method: "POST",
+            signal: AbortSignal.timeout(SELFTEST_STEP_MS),
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ scenario_id: scenario.scenarioId }),
           });
@@ -547,7 +565,7 @@ describe("@descoped/llm-client live smoke harness", () => {
 
           const { profile, credential } = scenario.build(begin.base_url);
           try {
-            using provider = createProvider(profile, credential);
+            using provider = createProvider(profile, credential, SELFTEST_OPTIONS);
             await runSmokeTarget(provider, scenario.targetName, scenario.model);
           } finally {
             credential?.close();
@@ -555,7 +573,7 @@ describe("@descoped/llm-client live smoke harness", () => {
 
           const verifyRes = await fetch(
             `${server.baseUrl}/__tck/session/${begin.session_id}/verify`,
-            { method: "POST" },
+            { method: "POST", signal: AbortSignal.timeout(SELFTEST_STEP_MS) },
           );
           const verify = (await verifyRes.json()) as { ok?: boolean; errors?: unknown[] };
           expect(
