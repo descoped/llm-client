@@ -6,6 +6,7 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **TypeScript:** a vendor integer written with a fraction or an exponent (`"completion_tokens": 12.0`, `1e2`) is no longer read as an integer. `JSON.parse` gives `12.0` the same value as `12`, so TypeScript reported 12 tokens where Rust, Python, Java and Go report the count as unreported (spec §7). Integer fields are now read with the written form `JSON.parse` exposes; TCK wire case `wire/openai-chat/usage-counts-written-with-fraction-or-exponent-unreported` pins it in every language.
 - **TCK server:** verification is strict. The method matches case-sensitively; a header or query key sent twice, a
   malformed or non-UTF-8 query escape, or whitespace before a header's colon fails; a `delay_ms` or
   `delay_headers_ms` that is not a non-negative integer fails the scenario instead of meaning no delay; the request body must be UTF-8 JSON in the RFC 8259 grammar (`064`, `64.`, `\u+041` and duplicate keys are

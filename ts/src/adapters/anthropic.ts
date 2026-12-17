@@ -33,11 +33,11 @@ import {
 } from "../types.js";
 import {
   asNonEmptyString,
-  asNonNegInt,
   asRecord,
   asString,
   decodeUtf8Lossy,
   extractSingleSystemText,
+  nonNegIntField,
   sumTokenCounts,
 } from "./shared.js";
 
@@ -511,10 +511,10 @@ function parseAnthropicUsage(usageVal: unknown): TokenUsage {
   if (u === undefined) {
     return { input_tokens: 0, output_tokens: 0, cached_tokens: 0 };
   }
-  const baseIn = asNonNegInt(u["input_tokens"]) ?? 0;
-  const cacheCreate = asNonNegInt(u["cache_creation_input_tokens"]) ?? 0;
-  const cacheRead = asNonNegInt(u["cache_read_input_tokens"]) ?? 0;
-  const outputTokens = asNonNegInt(u["output_tokens"]) ?? 0;
+  const baseIn = nonNegIntField(u, "input_tokens") ?? 0;
+  const cacheCreate = nonNegIntField(u, "cache_creation_input_tokens") ?? 0;
+  const cacheRead = nonNegIntField(u, "cache_read_input_tokens") ?? 0;
+  const outputTokens = nonNegIntField(u, "output_tokens") ?? 0;
   return {
     input_tokens: sumTokenCounts(baseIn, cacheCreate, cacheRead),
     output_tokens: outputTokens,
@@ -670,7 +670,7 @@ class AnthropicStreamTranslator {
         break;
       }
       case "content_block_start": {
-        const idx = asNonNegInt(root["index"]) ?? 0;
+        const idx = nonNegIntField(root, "index") ?? 0;
         const cb = asRecord(root["content_block"]);
         if (cb !== undefined) {
           const kind = asString(cb["type"]) ?? "";
@@ -717,7 +717,7 @@ class AnthropicStreamTranslator {
         break;
       }
       case "content_block_stop": {
-        const idx = asNonNegInt(root["index"]) ?? 0;
+        const idx = nonNegIntField(root, "index") ?? 0;
         const kind = this.#blockKinds.get(idx);
         this.#blockKinds.delete(idx);
         if (kind === "tool_use") {
@@ -734,7 +734,7 @@ class AnthropicStreamTranslator {
         let usage: TokenUsage | undefined;
         const rawUsage = asRecord(root["usage"]);
         if (rawUsage !== undefined) {
-          const out = asNonNegInt(rawUsage["output_tokens"]);
+          const out = nonNegIntField(rawUsage, "output_tokens");
           usage = {
             input_tokens: this.#baseUsage.input_tokens,
             output_tokens: out !== undefined ? out : this.#baseUsage.output_tokens,

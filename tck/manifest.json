@@ -339,6 +339,7 @@
         "wire/gemini/developer-oauth-bearer-unary",
         "wire/gemini/err-stream-function-args-number-overflows-double",
         "wire/gemini/usage-counts-not-non-negative-integers-unreported",
+        "wire/gemini/usage-counts-written-with-fraction-or-exponent-unreported",
         "wire/gemini/usage-beyond-2-53-unreported-and-sum-capped",
         "wire/gemini/err-unary-function-args-number-overflows-double",
         "wire/gemini/err-400-body-number-overflows-double-classified-from-raw-text"
@@ -354,6 +355,7 @@
         "wire/list-models/azure-models",
         "wire/list-models/openrouter-models",
         "wire/list-models/gemini-developer-paginated",
+        "wire/list-models/gemini-limits-written-with-fraction-or-exponent-unreported",
         "wire/list-models/anthropic-oauth-paginated",
         "wire/list-models/err-gemini-vertex-configuration",
         "wire/list-models/err-already-cancelled",
@@ -385,6 +387,7 @@
         "wire/openai-chat/streaming-null-error-field-not-an-error",
         "wire/openai-chat/err-unary-tool-args-number-overflows-double",
         "wire/openai-chat/usage-counts-not-non-negative-integers-unreported",
+        "wire/openai-chat/usage-counts-written-with-fraction-or-exponent-unreported",
         "wire/openai-chat/usage-counts-beyond-2-53-unreported",
         "wire/openai-chat/err-400-body-number-overflows-double-classified-from-raw-text"
       ]

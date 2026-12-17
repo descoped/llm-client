@@ -33,11 +33,11 @@ import {
 } from "../types.js";
 import {
   asNonEmptyString,
-  asNonNegInt,
   asRecord,
   asString,
   decodeUtf8Lossy,
   extractSingleSystemText,
+  nonNegIntField,
   parseOpenAiError,
   parseOpenAiModelsList,
 } from "./shared.js";
@@ -419,10 +419,10 @@ function parseResponsesUsage(usageVal: unknown): TokenUsage {
     return { input_tokens: 0, output_tokens: 0, cached_tokens: 0 };
   }
   // OpenAI output_tokens ALREADY includes reasoning_tokens — never double-count.
-  const input_tokens = asNonNegInt(u["input_tokens"]) ?? 0;
-  const output_tokens = asNonNegInt(u["output_tokens"]) ?? 0;
+  const input_tokens = nonNegIntField(u, "input_tokens") ?? 0;
+  const output_tokens = nonNegIntField(u, "output_tokens") ?? 0;
   const details = asRecord(u["input_tokens_details"]);
-  const cached_tokens = asNonNegInt(details?.["cached_tokens"]) ?? 0;
+  const cached_tokens = nonNegIntField(details, "cached_tokens") ?? 0;
   return { input_tokens, output_tokens, cached_tokens };
 }
 
@@ -623,7 +623,7 @@ class ResponsesStreamTranslator {
         break;
       }
       case "response.output_item.added": {
-        const idx = asNonNegInt(root["output_index"]) ?? 0;
+        const idx = nonNegIntField(root, "output_index") ?? 0;
         const item = asRecord(root["item"]);
         if (item !== undefined) {
           const ty = asString(item["type"]) ?? "";
@@ -640,7 +640,7 @@ class ResponsesStreamTranslator {
         break;
       }
       case "response.output_item.done": {
-        const idx = asNonNegInt(root["output_index"]) ?? 0;
+        const idx = nonNegIntField(root, "output_index") ?? 0;
         const open = this.#openItems.get(idx);
         this.#openItems.delete(idx);
         const item = asRecord(root["item"]);
@@ -676,7 +676,7 @@ class ResponsesStreamTranslator {
         break;
       }
       case "response.function_call_arguments.delta": {
-        const idx = asNonNegInt(root["output_index"]) ?? 0;
+        const idx = nonNegIntField(root, "output_index") ?? 0;
         const delta = asNonEmptyString(root["delta"]);
         if (delta !== undefined) {
           const open = this.#openItems.get(idx);

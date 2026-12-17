@@ -294,12 +294,53 @@ export function toAssistantMessage(resp: LlmResponse): Message {
  * fail it as malformed JSON (spec §7, common response rules).
  */
 export function parseWireJson(text: string): unknown {
-  return JSON.parse(text, (_key, value: unknown) => {
-    if (typeof value === "number" && !Number.isFinite(value)) {
-      throw new SyntaxError("JSON number out of range for a double");
-    }
-    return value;
-  });
+  return JSON.parse(
+    text,
+    function (this: unknown, key: string, value: unknown, context?: { source?: string }): unknown {
+      if (typeof value === "number") {
+        if (!Number.isFinite(value)) {
+          throw new SyntaxError("JSON number out of range for a double");
+        }
+        if (context?.source !== undefined && /[.eE]/.test(context.source) && isObject(this)) {
+          let keys = NON_INTEGER_LEXEMES.get(this);
+          if (keys === undefined) {
+            keys = new Set();
+            NON_INTEGER_LEXEMES.set(this, keys);
+          }
+          keys.add(key);
+        }
+      }
+      return value;
+    },
+  );
+}
+
+/**
+ * The keys whose number `parseWireJson` read from a fraction or an exponent (`12.0`, `1e2`), by the
+ * object or array holding them: `JSON.parse` gives `12.0` the same value as `12`, and only the
+ * written form says it is not an integer (spec §7).
+ */
+const NON_INTEGER_LEXEMES = new WeakMap<object, Set<string>>();
+
+// `parseWireJson` needs the written form of each number (`JSON.parse` source text access, Node.js
+// 24 and later). A runtime without it would read `12.0` as an integer, unlike every other
+// language, so loading fails there instead.
+if (
+  JSON.parse(
+    "1.0",
+    (_key: string, _value: unknown, context?: { source?: string }): unknown => context?.source,
+  ) !== "1.0"
+) {
+  throw new Error("@descoped/llm-client needs JSON.parse source text access (Node.js 24 or later)");
+}
+
+function isObject(value: unknown): value is object {
+  return typeof value === "object" && value !== null;
+}
+
+/** False when `parseWireJson` read `holder[key]` from a number written with a fraction or an exponent. */
+export function writtenAsInteger(holder: object, key: string): boolean {
+  return NON_INTEGER_LEXEMES.get(holder)?.has(key) !== true;
 }
 
 /**

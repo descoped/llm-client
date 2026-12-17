@@ -34,13 +34,12 @@ import {
 } from "../types.js";
 import {
   asNonEmptyString,
-  asNonNegInt,
-  asNonNegSafeInt,
   asRecord,
   asString,
   decodeUtf8Lossy,
   encodePathSegment,
   extractSingleSystemText,
+  nonNegIntField,
   sumTokenCounts,
 } from "./shared.js";
 
@@ -263,8 +262,8 @@ export class GeminiProvider implements LlmProvider {
           throw LlmClientError.parse("Gemini models entry 'name' resolves to empty id");
         }
         const displayName = asNonEmptyString(obj["displayName"]);
-        const contextWindow = asNonNegSafeInt(obj["inputTokenLimit"]);
-        const maxOutput = asNonNegSafeInt(obj["outputTokenLimit"]);
+        const contextWindow = nonNegIntField(obj, "inputTokenLimit");
+        const maxOutput = nonNegIntField(obj, "outputTokenLimit");
         models.push({
           id,
           ...(displayName !== undefined ? { display_name: displayName } : {}),
@@ -587,10 +586,10 @@ function parseGeminiUsage(usageVal: unknown): TokenUsage {
   if (u === undefined) {
     return { input_tokens: 0, output_tokens: 0, cached_tokens: 0 };
   }
-  const input_tokens = asNonNegInt(u["promptTokenCount"]) ?? 0;
-  const cand = asNonNegInt(u["candidatesTokenCount"]) ?? 0;
-  const thoughts = asNonNegInt(u["thoughtsTokenCount"]) ?? 0;
-  const cached_tokens = asNonNegInt(u["cachedContentTokenCount"]) ?? 0;
+  const input_tokens = nonNegIntField(u, "promptTokenCount") ?? 0;
+  const cand = nonNegIntField(u, "candidatesTokenCount") ?? 0;
+  const thoughts = nonNegIntField(u, "thoughtsTokenCount") ?? 0;
+  const cached_tokens = nonNegIntField(u, "cachedContentTokenCount") ?? 0;
   return {
     input_tokens,
     output_tokens: sumTokenCounts(cand, thoughts),
@@ -807,7 +806,7 @@ function classifyGeminiError(
     ) {
       return LlmClientError.contextExceeded(model);
     }
-    const codeNum = asNonNegInt(err["code"]);
+    const codeNum = nonNegIntField(err, "code");
     const codeStr = codeNum !== undefined ? `${codeNum}: ${msg}` : msg;
     return classifyGenericStatus(status, headers, codeStr, maxRetryAfterMs);
   }
