@@ -17,15 +17,30 @@ never go to `maven.descoped.io`. The `snapshot` job names the target on its comm
 this repository: CI assumes the role from the organization secret `CODEARTIFACT_SNAPSHOTS_ROLE_ARN`, looks up the
 endpoint at runtime, and masks both account and endpoint in the log.
 
-All five languages share one version and one release tag `v<version>` (for example `v0.1.0`):
+All five packages share one version and one release tag `v<version>` (for example `v0.1.1`), but a release publishes
+only the packages it changes. A package nothing changed in skips that version on its registry: there is nothing new to
+install, and Maven Central counts every file against a monthly budget. Every package still carries the version on the
+tag, so the five versions never drift apart. The version's `CHANGELOG.md` section names the packages the release
+publishes, on a line of its own under the heading:
 
-1. **Maven Central** (`io.descoped.llm:llm-client`): the `Release` workflow (`.github/workflows/release.yml`, step
-   `central`) builds `java/` on Temurin JDK 25, signs jar, POM, sources, and Javadoc with the release signing subkey,
-   verifies the exact 16-file bundle and a signature against `keys.openpgp.org`, uploads it via the Portal publisher
-   API (`publishingType=AUTOMATIC`), and waits for validation.
-2. **GitHub Release** (`v<version>`): once the POM is live on `repo1.maven.org`, a second run of `release.yml`
-   (`step=github-release`) publishes the GitHub release using the `## <version>` section of `CHANGELOG.md` as its notes.
-3. **The four other languages**, each from the same tag `v<version>`:
+```markdown
+## 0.1.1 - 2026-12-20
+
+Published: Go
+```
+
+The names are `Rust`, `TypeScript`, `Python`, `Java` and `Go`, separated by commas. `.github/scripts/check-release.sh`
+(`just release-check <version>`) checks that line and every package's version. Each publish workflow runs it on the tag
+before it builds anything, and refuses a package the line does not name.
+
+1. **Maven Central** (`io.descoped.llm:llm-client`), when the release publishes Java: the `Release` workflow
+   (`.github/workflows/release.yml`, step `central`) builds `java/` on Temurin JDK 25, signs jar, POM, sources, and
+   Javadoc with the release signing subkey, verifies the exact 16-file bundle and a signature against
+   `keys.openpgp.org`, uploads it via the Portal publisher API (`publishingType=AUTOMATIC`), and waits for validation.
+2. **GitHub Release** (`v<version>`), for every release: a second run of `release.yml` (`step=github-release`)
+   publishes the GitHub release using the `## <version>` section of `CHANGELOG.md` as its notes. When the release
+   publishes Java, it waits until the POM is live on `repo1.maven.org`.
+3. **The four other languages**, each from the same tag `v<version>`, when the release publishes it:
    - **Rust** (`descoped-llm-client` on crates.io): `.github/workflows/publish-rust.yml` (environment `crates-io`)
    - **TypeScript** (`@descoped/llm-client` on npm): `.github/workflows/publish-ts.yml` (environment `npm`)
    - **Python** (`descoped-llm-client` on PyPI): `.github/workflows/publish-python.yml` (environment `pypi`)
@@ -38,10 +53,13 @@ All five languages share one version and one release tag `v<version>` (for examp
   The release workflows run packaging and verification checks, not the full TCK suite.
 - Opt-in live vendor smoke tests (`just smoke`) have passed with real vendor keys where required.
 - `CHANGELOG.md` has a section `## <version>` written for users (what the release brings, highlights, upgrade notes,
-  and key fixes). This section becomes the GitHub release notes.
-- Package manifests on `main` match `<version>`: `rust/Cargo.toml` (and `rust/Cargo.lock`), `ts/package.json`, and
-  `python/pyproject.toml`. Update them via a PR alongside `CHANGELOG.md` before tagging so the published artifacts match
-  the exact files committed on `v<version>`. (`java/pom.xml` stays at `<version>-SNAPSHOT` until `release:prepare`.)
+  and key fixes), with its `Published:` line. This section becomes the GitHub release notes.
+- Every package on `main` carries `<version>`, also those the release does not publish: `rust/Cargo.toml` and
+  `rust/Cargo.lock`, `ts/package.json`, `python/pyproject.toml` and `python/uv.lock`. Update them in one PR with
+  `CHANGELOG.md` before tagging, so the published artifacts match the exact files committed on `v<version>`.
+  (`java/pom.xml` stays at `<version>-SNAPSHOT` until `release:prepare`.) The same PR moves the install lines of the
+  published packages to the new version (the table in `README.md`, `java/README.md`, `go/README.md`).
+- `just release-check <version>` passes on `main` and prints the packages the release publishes.
 - Organization secrets reach this repository:
   - `GPG_SIGNING_KEY`, `GPG_PASSPHRASE` (signing subkey of primary key `91AC8EF67A3C2615B47B68C7D25CC8C8B6DAF1D4`,
     whose public key with subkey and verified user ID is on `keys.openpgp.org`), `CENTRAL_TOKEN_USER`,
@@ -54,9 +72,11 @@ All five languages share one version and one release tag `v<version>` (for examp
     with `--provenance --access public`) for `publish-ts.yml`.
 - GitHub environments `maven-central`, `crates-io`, `npm`, `pypi`, and `go` exist with deployment branch policies
   restricted to `main` and `v*` tags.
-- The Central Portal's Usage Center has room this month: one release of `io.descoped.llm:llm-client` costs **1 release
-  and 16 files** (jar, POM, sources, Javadoc, each with `.md5`, `.sha1`, and `.asc`).
-- Dry-run all five workflows on `main` before cutting the tag (none uploads, publishes, or pushes a tag):
+- When the release publishes Java, the Central Portal's Usage Center has room this month: one release of
+  `io.descoped.llm:llm-client` costs **1 release and 16 files** (jar, POM, sources, Javadoc, each with `.md5`, `.sha1`,
+  and `.asc`).
+- Dry-run the workflows of the packages the release publishes on `main` before cutting the tag (none uploads,
+  publishes, or pushes a tag; the release check only warns there):
 
 ```sh
 gh workflow run release.yml --ref main -f version=0.1.0 -f dry_run=true
@@ -85,6 +105,9 @@ java -version 2>&1 | head -1
 ./java/mvnw -B -f java/pom.xml release:clean
 ```
 
+Every release runs this step, also one that does not publish Java: it makes the tag. Run `just release-check
+"${version:?}"` first; it must print the packages the release publishes.
+
 `release:prepare` tests `java/`, sets `java/pom.xml` to `$version`, commits with `[maven-release-plugin] [skip ci]`,
 tags `v$version`, bumps `java/pom.xml` to `$next`, and pushes both commits and the tag to `main` (a protected `main`
 needs an owner bypass). Because the commits
@@ -92,6 +115,9 @@ carry `[skip ci]` and `ci.yml` has no tag trigger, this starts no CI run. `relea
 and `pom.xml.releaseBackup`.
 
 ### 2. Maven Central (Java)
+
+Only when the release publishes Java; otherwise go to step 3. Run for a release that does not publish Java,
+`release.yml` stops before it builds anything.
 
 ```sh
 gh workflow run release.yml --ref main -f version="${version:?}"
@@ -106,7 +132,8 @@ then publishes automatically in 10 to 60 minutes. A version already on `repo1.ma
 
 ### 3. GitHub Release
 
-Once `repo1.maven.org` serves the published POM:
+When the release publishes Java, once `repo1.maven.org` serves the published POM (otherwise right after step 1, without
+the `curl`):
 
 ```sh
 curl -sfI "https://repo1.maven.org/maven2/io/descoped/llm/llm-client/${version:?}/llm-client-${version:?}.pom"
@@ -114,12 +141,13 @@ gh workflow run release.yml --ref main -f version="${version:?}" -f step=github-
 gh run watch
 ```
 
-This checks `repo1.maven.org` immediately (failing fast if not synced yet) and creates or updates the GitHub release
-`v$version` with the `## $version` section of `CHANGELOG.md` as its notes.
+When the release publishes Java, this checks `repo1.maven.org` immediately (failing fast if not synced yet). It creates
+or updates the GitHub release `v$version` with the `## $version` section of `CHANGELOG.md` as its notes.
 
 ### 4. Publish Rust, TypeScript, Python, and Go
 
-Each workflow checks out `refs/tags/v$version`, verifies it is in `main`'s history, confirms its package manifest
+Run the workflows of the packages the release publishes, in any order. Each workflow checks out `refs/tags/v$version`,
+verifies it is in `main`'s history, refuses a package the release does not publish, confirms its package manifest
 already declares `$version` (Rust, TypeScript, and Python fail closed if the tag's manifest does not match), verifies
 the built artifact, and publishes:
 

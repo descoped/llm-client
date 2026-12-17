@@ -62,6 +62,12 @@ jobs:
             exit 1
           fi
 
+      # A release publishes only the packages its CHANGELOG.md section names, and every package must carry the version
+      # (RELEASING.md): a release that does not publish Go stops here. A dry run on main only warns.
+      - name: The release publishes Go
+        run: |
+          .github/scripts/check-release.sh "$VERSION" Go || { [ "$DRY_RUN" = true ] && echo "::warning::a real release stops here"; }
+
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version-file: go/go.mod

@@ -12,6 +12,9 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Added
 
+- **Releases:** a release publishes only the packages it changes. The five packages keep one version number and one
+  tag, and every package is bumped to it, so a package nothing changed in skips that version on its registry. The
+  `Published:` line under each version's heading says which packages it published (`RELEASING.md`).
 - **TCK:** `pause_after_first_chunk_ms` (the runner stops pulling a stream for that long after the first chunk) and `expected.max_chunks`, with the wire cases `stream-slow-consumer-not-idle` and `err-cancel-mid-stream-no-stale-chunks`. The spec now states both rules in words: no chunk after a cancel (§1.7), and time the caller takes is not wire silence (§6.1).
 
 ## 0.1.0 - 2026-12-16
