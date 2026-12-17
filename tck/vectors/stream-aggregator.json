@@ -199,6 +199,19 @@
       }
     },
     {
+      "id": "vectors/aggregator/err-invalid-tool-args-non-finite",
+      "description": "NaN and Infinity are not JSON: tool args holding them are rejected with invalid_tool_args",
+      "chunks": [
+        { "kind": "tool_use_start", "id": "call_nan", "name": "f" },
+        { "kind": "tool_use_delta", "partial_args": "{\"x\": NaN, \"y\": -Infinity}" },
+        { "kind": "tool_use_stop" }
+      ],
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_tool_args"
+      }
+    },
+    {
       "id": "vectors/aggregator/err-unterminated-tool-use-on-end-turn",
       "description": "Open tool_use at finalize with end_turn fails with unterminated_tool_use",
       "chunks": [

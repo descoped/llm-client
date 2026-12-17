@@ -142,6 +142,24 @@
           "error_kind": "parse"
         }
       }
+    },
+    {
+      "id": "vectors/response-helpers/parse-json-err-number-overflows-double",
+      "description": "parse_json() refuses a number outside the binary64 range (1e400) with LlmProviderError.parse instead of reading it as an infinity",
+      "response": {
+        "content": [
+          { "kind": "text", "text": "{\"x\": 1e400}" }
+        ],
+        "finish_reason": { "kind": "end_turn" },
+        "usage": { "input_tokens": 4, "output_tokens": 4, "cached_tokens": 0 },
+        "model_id": "test-model"
+      },
+      "expected": {
+        "parse_json": {
+          "outcome": "error",
+          "error_kind": "parse"
+        }
+      }
     }
   ]
 }

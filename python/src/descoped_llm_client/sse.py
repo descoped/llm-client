@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal, TypeAlias, assert_never
+from typing import Any, Literal, TypeAlias, assert_never
 
 from descoped_llm_client.error import LlmProviderError
 
@@ -43,6 +43,13 @@ class SseParseError(Exception):
             case _:
                 assert_never(detail)
         super().__init__(msg)
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        """Rebuild from the detail, since args holds only the formatted message.
+
+        pickle and copy keep the detail; __cause__, __context__ and __notes__ are not carried.
+        """
+        return (type(self), (self.detail,))
 
     def to_provider_error(self) -> LlmProviderError:
         return LlmProviderError.parse(str(self))

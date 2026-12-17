@@ -14,8 +14,10 @@ import httpx
 from descoped_llm_client.adapters._common import (
     as_nonneg_int,
     encode_path_segment,
+    json_body,
     parse_openai_error,
     parse_openai_models_list,
+    tool_input_json,
 )
 from descoped_llm_client.credential import (
     ApiKeyCredential,
@@ -300,7 +302,7 @@ class OpenAiChatProvider(LlmProvider):
         status, headers, raw_body = await self._egress.send_unary_with_retry(
             cancel,
             lambda client: client.build_request(
-                "POST", url, headers=self._headers(stream=False), json=body
+                "POST", url, headers=self._headers(stream=False), content=json_body(body)
             ),
         )
 
@@ -344,7 +346,7 @@ class OpenAiChatProvider(LlmProvider):
         resp = await self._egress.send_stream_with_retry(
             cancel,
             lambda client: client.build_request(
-                "POST", url, headers=self._headers(stream=True), json=body
+                "POST", url, headers=self._headers(stream=True), content=json_body(body)
             ),
         )
 
@@ -452,7 +454,11 @@ def _build_chat_body(
                 for block in msg.content:
                     match block:
                         case ToolResultBlock(tool_use_id=tid, output=output, is_error=is_error):
-                            content = json.dumps({"error": output}) if is_error else output
+                            content = (
+                                json.dumps({"error": output}, ensure_ascii=False)
+                                if is_error
+                                else output
+                            )
                             wire_messages.append(
                                 {
                                     "role": "tool",
@@ -485,7 +491,7 @@ def _build_chat_body(
                                     "type": "function",
                                     "function": {
                                         "name": name,
-                                        "arguments": json.dumps(inp),
+                                        "arguments": tool_input_json(inp),
                                     },
                                 }
                             )

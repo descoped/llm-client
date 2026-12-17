@@ -517,6 +517,76 @@
       }
     },
     {
+      "id": "wire/openai-chat/err-unary-tool-args-non-finite",
+      "description": "Unary tool-call arguments holding NaN or Infinity are not JSON and fail closed with parse instead of becoming a tool input",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "chatcmpl-nan",
+              "model": "qwen3-coder",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "tool_calls": [
+                      {
+                        "id": "call_nan",
+                        "type": "function",
+                        "function": { "name": "get_weather", "arguments": "{\"x\": NaN, \"y\": Infinity}" }
+                      }
+                    ]
+                  },
+                  "finish_reason": "tool_calls"
+                }
+              ],
+              "usage": { "prompt_tokens": 8, "completion_tokens": 4 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
       "id": "wire/openai-chat/err-unary-error-body-truncated",
       "description": "A non-2xx unary body is read only up to 1 MiB and truncated, never failed: a 503 whose body is far past the success cap still classifies as transient",
       "mode": "unary",

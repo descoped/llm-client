@@ -51,10 +51,13 @@ async def _drain_and_discard(
 ) -> None:
     if not work_task.done():
         work_task.cancel()
-    try:
-        result = await work_task
-    except (Exception, asyncio.CancelledError):
+    # asyncio.wait never raises work_task's own outcome, but a cancel aimed at the caller while it
+    # waits here still propagates (catching CancelledError around `await work_task` would turn it
+    # into LlmProviderError.cancelled).
+    await asyncio.wait((work_task,))
+    if work_task.cancelled() or work_task.exception() is not None:
         return
+    result = work_task.result()
     if on_discard is not None:
         with contextlib.suppress(Exception):
             await on_discard(result)
@@ -63,8 +66,9 @@ async def _drain_and_discard(
 async def _drain_cancel_task(cancel_task: asyncio.Task[None]) -> None:
     if not cancel_task.done():
         cancel_task.cancel()
-    with contextlib.suppress(asyncio.CancelledError):
-        await cancel_task
+    # asyncio.wait never raises cancel_task's own cancellation, but a cancel aimed at the caller
+    # while it waits here still propagates (suppressing CancelledError would swallow it).
+    await asyncio.wait((cancel_task,))
 
 
 async def cancel_or(
@@ -270,8 +274,13 @@ class HttpEgress:
         )
         # Plain http:// reaches only loopback (spec §2.3) and never goes through a proxy
         # (spec §6.1): the `None` mount sends it direct whatever HTTP_PROXY or ALL_PROXY say.
+        # No client-side connection cap (httpx defaults to 100): a call past it would wait for a
+        # free connection and fail as upstream_timeout without being sent.
         self._client = httpx.AsyncClient(
-            timeout=timeout, follow_redirects=False, mounts={"http://": None}
+            timeout=timeout,
+            follow_redirects=False,
+            mounts={"http://": None},
+            limits=httpx.Limits(max_connections=None, max_keepalive_connections=20),
         )
 
     @property
@@ -377,6 +386,9 @@ class HttpEgress:
         while True:
             if cancel is not None and cancel.is_cancelled:
                 raise LlmProviderError.cancelled()
+            if client.is_closed:
+                # Closed while waiting out a 429: fail like any call on a closed provider.
+                raise LlmProviderError.configuration("provider has been closed")
 
             if overall_deadline is not None:
                 step_timeout = overall_deadline - loop.time()
@@ -385,7 +397,16 @@ class HttpEgress:
             else:
                 step_timeout = self._options.awaiting_response
 
-            req = build_request(client)
+            url_error: str | None = None
+            try:
+                req = build_request(client)
+            except (httpx.InvalidURL, UnicodeError) as exc:
+                # A URL httpx refuses (a bad IPv6 literal, an IDNA host); nothing is sent. The body
+                # is encoded by the adapters (json_body). Raised outside the handler so the builtin
+                # error, which holds the URL, is not chained.
+                url_error = type(exc).__name__
+            if url_error is not None:
+                raise LlmProviderError.configuration(f"request URL is not usable: {url_error}")
             sent_at = time.monotonic()
             try:
                 resp = await cancel_or(

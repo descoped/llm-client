@@ -312,7 +312,7 @@ export function responseParseJson(resp: LlmResponse): JsonValue {
     throw LlmClientError.parse("response contains no JSON text");
   }
   try {
-    return JSON.parse(raw) as JsonValue;
+    return parseWireJson(raw) as JsonValue;
   } catch (err) {
     throw LlmClientError.parse(
       `invalid JSON in response text: ${err instanceof Error ? err.message : String(err)}`,

@@ -90,6 +90,13 @@ class DialectViolationError(Exception):
         self.violation: DialectViolation = violation
         super().__init__(f"schema dialect violation at '{violation.path}': {violation.reason}")
 
+    def __reduce__(self) -> tuple[Any, ...]:
+        """Rebuild from the violation, since args holds only the formatted message.
+
+        pickle and copy keep the violation; __cause__, __context__ and __notes__ are not carried.
+        """
+        return (type(self), (self.violation,))
+
 
 def _escape_json_pointer(segment: str) -> str:
     return segment.replace("~", "~0").replace("/", "~1")
