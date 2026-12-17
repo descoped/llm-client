@@ -52,6 +52,10 @@ adapters and the streaming aggregator normalize `end_turn` to `tool_use` wheneve
 | `tool_use` | Model emitted one or more tool calls |
 | `filtered` | Output was blocked or refused; carries `reason: SafetyCategory` |
 
+When an OpenAI Responses reply is `incomplete`, a tool call it cut short is dropped and the text is kept, in `dispatch`
+and in streaming alike; `content_filter` gives `filtered` with `safety`. For that reason an `openai` stream sends a tool
+call's chunks when the vendor finishes the call, not while its arguments arrive.
+
 When OpenAI Responses or Chat Completions emits a `refusal` block, the adapter keeps the refusal text in `content` and
 sets `finish_reason` to `filtered` with `safety`. When Gemini returns `promptFeedback.blockReason` with no candidates,
 `content` is empty and `finish_reason` carries the mapped `SafetyCategory`.

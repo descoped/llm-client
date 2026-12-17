@@ -41,6 +41,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -593,9 +594,29 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         };
     }
 
+    /**
+     * A {@code function_call} item held until {@code response.output_item.done}, so an incomplete
+     * call is dropped as unary drops it (spec §7).
+     */
+    private record PendingCall(String id, String name, List<String> deltas) {
+        /** The call's tool_use_start and argument deltas, then tool_use_stop when {@code stop}. */
+        List<StreamingChunk> chunks(boolean stop) {
+            List<StreamingChunk> out = new ArrayList<>();
+            out.add(new StreamingChunk.ToolUseStart(id, name));
+            for (String delta : deltas) {
+                out.add(new StreamingChunk.ToolUseDelta(delta));
+            }
+            if (stop) {
+                out.add(StreamingChunk.TOOL_USE_STOP);
+            }
+            return out;
+        }
+    }
+
     private static final class ResponsesStreamTranslator {
         private final String requestedModel;
         private final Map<Long, String> openItems = new HashMap<>();
+        private final Map<Long, PendingCall> pendingCalls = new TreeMap<>();
         private boolean sawRefusal;
         private boolean sawToolCall;
 
@@ -646,7 +667,6 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                         String ty = item.getString("type").orElse("");
                                         openItems.put(idx, ty);
                                         if ("function_call".equals(ty)) {
-                                            sawToolCall = true;
                                             String id =
                                                     item.getString("call_id")
                                                             .filter(s -> !s.isEmpty())
@@ -663,7 +683,8 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                                                                     + UUID
                                                                                             .randomUUID());
                                             String name = item.getString("name").orElse("");
-                                            chunks.add(new StreamingChunk.ToolUseStart(id, name));
+                                            pendingCalls.put(
+                                                    idx, new PendingCall(id, name, new ArrayList<>()));
                                         }
                                     });
                 }
@@ -674,8 +695,10 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                     if ("function_call".equals(ty)) {
                         String itemStatus =
                                 itemOpt.flatMap(i -> i.getString("status")).orElse("");
-                        if (!"incomplete".equals(itemStatus)) {
-                            chunks.add(StreamingChunk.TOOL_USE_STOP);
+                        PendingCall call = pendingCalls.remove(idx);
+                        if (call != null && !"incomplete".equals(itemStatus)) {
+                            sawToolCall = true;
+                            chunks.addAll(call.chunks(true));
                         }
                     } else if ("reasoning".equals(ty)) {
                         itemOpt.flatMap(i -> i.getString("encrypted_content"))
@@ -696,10 +719,21 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                             .filter(s -> !s.isEmpty())
                             .ifPresent(d -> chunks.add(new StreamingChunk.TextDelta(d)));
                 }
-                case "response.function_call_arguments.delta" ->
-                        val.getString("delta")
-                                .filter(s -> !s.isEmpty())
-                                .ifPresent(d -> chunks.add(new StreamingChunk.ToolUseDelta(d)));
+                case "response.function_call_arguments.delta" -> {
+                    long idx = val.getLong("output_index").orElse(0L);
+                    val.getString("delta")
+                            .filter(s -> !s.isEmpty())
+                            .ifPresent(
+                                    d -> {
+                                        PendingCall call = pendingCalls.get(idx);
+                                        if (call != null) {
+                                            call.deltas().add(d);
+                                        } else {
+                                            // No open call: the aggregator refuses the stray delta.
+                                            chunks.add(new StreamingChunk.ToolUseDelta(d));
+                                        }
+                                    });
+                }
                 case "response.reasoning_summary_text.delta" ->
                         val.getString("delta")
                                 .filter(s -> !s.isEmpty())
@@ -710,11 +744,20 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                             .filter(m -> !m.isEmpty())
                             .ifPresent(m -> chunks.add(new StreamingChunk.ModelId(m)));
                     String status = resp.getString("status").orElse("");
+                    boolean incomplete =
+                            "incomplete".equals(status) || "response.incomplete".equals(eventName);
+                    // A call never finished is dropped on an incomplete response, as unary drops
+                    // it; otherwise it stays open so the aggregator fails closed.
+                    for (PendingCall call : pendingCalls.values()) {
+                        if (!incomplete) {
+                            chunks.addAll(call.chunks(false));
+                        }
+                    }
+                    pendingCalls.clear();
                     FinishReason finishReason;
                     if (sawRefusal) {
                         finishReason = FinishReason.filtered(SafetyCategory.SAFETY);
-                    } else if ("incomplete".equals(status)
-                            || "response.incomplete".equals(eventName)) {
+                    } else if (incomplete) {
                         finishReason =
                                 mapIncompleteReason(
                                         resp.getObject("incomplete_details")

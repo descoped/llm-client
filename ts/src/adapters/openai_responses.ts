@@ -576,9 +576,31 @@ function isCompleteJsonObject(raw: string): boolean {
   }
 }
 
+/**
+ * A `function_call` item held until `response.output_item.done`, so an incomplete call is dropped
+ * as unary drops it (spec §7).
+ */
+interface PendingCall {
+  readonly id: string;
+  readonly name: string;
+  readonly deltas: string[];
+}
+
+/** The call's `tool_use_start` and argument deltas, followed by `tool_use_stop` when `stop`. */
+function pendingCallChunks(call: PendingCall, stop: boolean): StreamingChunk[] {
+  const chunks: StreamingChunk[] = [{ kind: "tool_use_start", id: call.id, name: call.name }];
+  for (const partial_args of call.deltas) {
+    chunks.push({ kind: "tool_use_delta", partial_args });
+  }
+  if (stop) {
+    chunks.push({ kind: "tool_use_stop" });
+  }
+  return chunks;
+}
+
 class ResponsesStreamTranslator {
   readonly #model: string;
-  #openItems = new Map<number, { kind: string; args: string }>();
+  #openItems = new Map<number, { kind: string; args: string; call?: PendingCall }>();
   #sawRefusal = false;
   #sawToolCall = false;
 
@@ -623,14 +645,15 @@ class ResponsesStreamTranslator {
         const item = asRecord(root["item"]);
         if (item !== undefined) {
           const ty = asString(item["type"]) ?? "";
-          this.#openItems.set(idx, { kind: ty, args: "" });
           if (ty === "function_call") {
             const id =
               asNonEmptyString(item["call_id"]) ??
               asNonEmptyString(item["id"]) ??
               `openai-call:${randomUUID()}`;
             const name = asString(item["name"]) ?? "";
-            chunks.push({ kind: "tool_use_start", id, name });
+            this.#openItems.set(idx, { kind: ty, args: "", call: { id, name, deltas: [] } });
+          } else {
+            this.#openItems.set(idx, { kind: ty, args: "" });
           }
         }
         break;
@@ -641,12 +664,14 @@ class ResponsesStreamTranslator {
         this.#openItems.delete(idx);
         const item = asRecord(root["item"]);
         const itemStatus = asString(item?.["status"]);
-        if (open?.kind === "function_call") {
+        if (open?.kind === "function_call" && open.call !== undefined) {
           const doneArgs = asString(item?.["arguments"]);
           const effectiveArgs = doneArgs !== undefined ? doneArgs : open.args;
-          if (itemStatus !== "incomplete" && isCompleteJsonObject(effectiveArgs)) {
-            this.#sawToolCall = true;
-            chunks.push({ kind: "tool_use_stop" });
+          if (itemStatus !== "incomplete") {
+            const complete = isCompleteJsonObject(effectiveArgs);
+            this.#sawToolCall ||= complete;
+            // A call whose arguments are not a complete object stays open for the aggregator.
+            chunks.push(...pendingCallChunks(open.call, complete));
           }
         } else if (open?.kind === "reasoning") {
           const enc = asNonEmptyString(item?.["encrypted_content"]);
@@ -676,10 +701,13 @@ class ResponsesStreamTranslator {
         const delta = asNonEmptyString(root["delta"]);
         if (delta !== undefined) {
           const open = this.#openItems.get(idx);
-          if (open !== undefined && open.kind === "function_call") {
+          if (open?.call !== undefined) {
             open.args += delta;
+            open.call.deltas.push(delta);
+          } else {
+            // No open call: the aggregator refuses the stray delta.
+            chunks.push({ kind: "tool_use_delta", partial_args: delta });
           }
-          chunks.push({ kind: "tool_use_delta", partial_args: delta });
         }
         break;
       }
@@ -699,10 +727,19 @@ class ResponsesStreamTranslator {
           chunks.push({ kind: "model_id", model: m });
         }
         const status = asString(resp["status"]) ?? "";
+        const incomplete = status === "incomplete" || eventName === "response.incomplete";
+        // A call never finished is dropped on an incomplete response, as unary drops it;
+        // otherwise it stays open so the aggregator fails closed.
+        for (const open of this.#openItems.values()) {
+          if (open.call !== undefined && !incomplete) {
+            chunks.push(...pendingCallChunks(open.call, false));
+          }
+        }
+        this.#openItems.clear();
         let finishReason: FinishReason;
         if (this.#sawRefusal) {
           finishReason = { kind: "filtered", reason: { kind: "safety" } };
-        } else if (status === "incomplete" || eventName === "response.incomplete") {
+        } else if (incomplete) {
           const details = asRecord(resp["incomplete_details"]);
           finishReason = mapIncompleteReason(asString(details?.["reason"]));
         } else if (this.#sawToolCall && status === "completed") {

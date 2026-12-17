@@ -353,6 +353,8 @@
         "wire/openai-responses/err-cancel-during-retry-sleep",
         "wire/openai-responses/unary-incomplete-truncated-tool",
         "wire/openai-responses/streaming-incomplete-truncated-tool",
+        "wire/openai-responses/unary-incomplete-content-filter-tool",
+        "wire/openai-responses/streaming-incomplete-content-filter-tool",
         "wire/openai-responses/replay-empty-thinking-summary-array",
         "wire/openai-responses/err-redirect-302-not-followed",
         "wire/openai-responses/faulty-observer-does-not-break-the-call",
