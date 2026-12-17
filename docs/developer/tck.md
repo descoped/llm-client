@@ -54,7 +54,10 @@ and runs every scenario through an isolated HTTP session.
 1. The runner calls `POST /__tck/session` with `{"scenario_id": "..."}` and receives a `session_id` and a `base_url`
    pointing to `/s/<session_id>`.
 2. The client under test sends real requests to `/s/<session_id>/...`. The server checks method, path, query
-   parameters, `required_headers`, `forbidden_headers`, `body_contains` JSON subsets, and `body_absent_keys` paths. It
+   parameters, `required_headers`, `forbidden_headers`, `body_contains` JSON subsets, and `body_absent_keys` paths.
+   The method matches case-sensitively; a header or query key sent twice or a malformed query escape fails; when a
+   scenario checks the body, it must be UTF-8 JSON in the RFC 8259 grammar with no duplicate keys, and numbers compare
+   exactly (`64` does not match `64.0`). It
    then replies with scripted statuses, header delays, bodies, or timed chunked SSE frames.
 3. The runner calls `POST /__tck/session/<session_id>/verify` to assert that the completed exchange count matches the
    scenario and that the server recorded zero request mismatches.

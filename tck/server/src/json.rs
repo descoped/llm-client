@@ -5,7 +5,9 @@ use std::fmt;
 pub enum JsonValue {
     Null,
     Bool(bool),
-    Number(f64),
+    /// A number as its validated RFC 8259 lexeme: served exactly as a fixture writes it and
+    /// compared exactly (`64` is not `64.0`).
+    Number(String),
     String(String),
     Array(Vec<JsonValue>),
     Object(BTreeMap<String, JsonValue>),
@@ -21,7 +23,7 @@ impl JsonValue {
 
     pub fn as_u64(&self) -> Option<u64> {
         match self {
-            JsonValue::Number(n) if *n >= 0.0 && n.fract() == 0.0 => Some(*n as u64),
+            JsonValue::Number(n) => n.parse().ok(),
             _ => None,
         }
     }
@@ -54,13 +56,7 @@ impl JsonValue {
         match self {
             JsonValue::Null => out.push_str("null"),
             JsonValue::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-            JsonValue::Number(n) => {
-                if n.fract() == 0.0 && n.abs() < 9_007_199_254_740_992.0 {
-                    out.push_str(&format!("{}", *n as i64));
-                } else {
-                    out.push_str(&format!("{n}"));
-                }
-            }
+            JsonValue::Number(n) => out.push_str(n),
             JsonValue::String(s) => write_escaped_string(s, out),
             JsonValue::Array(arr) => {
                 out.push('[');
@@ -117,6 +113,7 @@ impl fmt::Display for ParseError {
 
 pub fn parse(input: &str) -> Result<JsonValue, ParseError> {
     let mut parser = Parser {
+        src: input,
         bytes: input.as_bytes(),
         pos: 0,
     };
@@ -164,7 +161,7 @@ pub fn assert_contains(
             }
         }
         (JsonValue::Number(e), JsonValue::Number(a)) => {
-            if (e - a).abs() > 1e-9 {
+            if !numbers_equal(e, a) {
                 errors.push(format!("number mismatch at {path}: expected {e}, got {a}"));
             }
         }
@@ -180,7 +177,27 @@ pub fn assert_contains(
     }
 }
 
+/// Two number lexemes are equal when both are integers of the same value, or both have a
+/// fraction or exponent and parse to the same double. An integer never equals a non-integer
+/// lexeme (`64` against `64.0` or `6.4e1`): a client that serializes an integer field as a
+/// double is caught.
+fn numbers_equal(expected: &str, actual: &str) -> bool {
+    let is_integer = |s: &str| !s.contains(['.', 'e', 'E']);
+    match (is_integer(expected), is_integer(actual)) {
+        (true, true) => canonical_integer(expected) == canonical_integer(actual),
+        (false, false) => expected.parse::<f64>().ok() == actual.parse::<f64>().ok(),
+        _ => false,
+    }
+}
+
+/// An integer lexeme without its sign on zero (`-0` is `0`); the grammar already refuses
+/// leading zeros, so the digits are canonical.
+fn canonical_integer(s: &str) -> &str {
+    if s == "-0" { "0" } else { s }
+}
+
 struct Parser<'a> {
+    src: &'a str,
     bytes: &'a [u8],
     pos: usize,
 }
@@ -287,11 +304,13 @@ impl<'a> Parser<'a> {
                     )));
                 }
                 _ => {
-                    // Decode full UTF-8 character starting at self.pos - 1.
+                    // The input is a `str` and the parser only stops on character boundaries, so
+                    // the character starting at `self.pos - 1` decodes from there alone.
                     let start = self.pos - 1;
-                    let s = std::str::from_utf8(&self.bytes[start..])
-                        .map_err(|_| ParseError("invalid UTF-8".into()))?;
-                    let ch = s.chars().next().ok_or_else(|| ParseError("EOF".into()))?;
+                    let ch = self.src[start..]
+                        .chars()
+                        .next()
+                        .ok_or_else(|| ParseError("EOF".into()))?;
                     out.push(ch);
                     self.pos = start + ch.len_utf8();
                 }
@@ -304,33 +323,66 @@ impl<'a> Parser<'a> {
         if self.pos + 4 > self.bytes.len() {
             return Err(ParseError("truncated \\u escape".into()));
         }
-        let slice = std::str::from_utf8(&self.bytes[self.pos..self.pos + 4])
-            .map_err(|_| ParseError("invalid \\u hex".into()))?;
+        let digits = &self.bytes[self.pos..self.pos + 4];
+        // `from_str_radix` alone would take a leading `+` (`\u+041`).
+        if !digits.iter().all(u8::is_ascii_hexdigit) {
+            return Err(ParseError(format!(
+                "invalid \\u escape at offset {}",
+                self.pos
+            )));
+        }
+        let slice =
+            std::str::from_utf8(digits).map_err(|_| ParseError("invalid \\u hex".into()))?;
         self.pos += 4;
         u16::from_str_radix(slice, 16).map_err(|_| ParseError(format!("invalid hex {slice}")))
     }
 
+    /// The RFC 8259 number grammar: `-? (0 | [1-9][0-9]*) (. [0-9]+)? ([eE] [+-]? [0-9]+)?`.
+    /// `064`, `64.`, `.5` and `1e` are refused.
     fn parse_number(&mut self) -> Result<JsonValue, ParseError> {
         let start = self.pos;
+        let invalid = |p: &Self| ParseError(format!("invalid number at offset {start}..{}", p.pos));
         if self.peek() == Some(b'-') {
             self.pos += 1;
         }
-        while let Some(b) = self.peek() {
-            if b.is_ascii_digit() || matches!(b, b'.' | b'e' | b'E' | b'+' | b'-') {
+        match self.peek() {
+            Some(b'0') => {
                 self.pos += 1;
-            } else {
-                break;
+                if self.peek().is_some_and(|b| b.is_ascii_digit()) {
+                    return Err(invalid(self));
+                }
             }
+            Some(b'1'..=b'9') => self.skip_digits(),
+            _ => return Err(invalid(self)),
         }
-        let s = std::str::from_utf8(&self.bytes[start..self.pos])
-            .map_err(|_| ParseError("invalid number bytes".into()))?;
-        let n: f64 = s
-            .parse()
-            .map_err(|_| ParseError(format!("invalid number '{s}'")))?;
-        if !n.is_finite() {
+        if self.peek() == Some(b'.') {
+            self.pos += 1;
+            if !self.peek().is_some_and(|b| b.is_ascii_digit()) {
+                return Err(invalid(self));
+            }
+            self.skip_digits();
+        }
+        if matches!(self.peek(), Some(b'e' | b'E')) {
+            self.pos += 1;
+            if matches!(self.peek(), Some(b'+' | b'-')) {
+                self.pos += 1;
+            }
+            if !self.peek().is_some_and(|b| b.is_ascii_digit()) {
+                return Err(invalid(self));
+            }
+            self.skip_digits();
+        }
+        let s = &self.src[start..self.pos];
+        if !s.parse::<f64>().is_ok_and(f64::is_finite) {
             return Err(ParseError(format!("non-finite number '{s}'")));
         }
-        Ok(JsonValue::Number(n))
+        Ok(JsonValue::Number(s.to_string()))
+    }
+
+    fn skip_digits(&mut self) {
+        while self.peek().is_some_and(|b| b.is_ascii_digit()) {
+            self.pos += 1;
+        }
     }
 
     fn parse_array(&mut self) -> Result<JsonValue, ParseError> {
@@ -368,6 +420,9 @@ impl<'a> Parser<'a> {
                 return Err(ParseError("expected ':' after object key".into()));
             }
             let val = self.parse_value()?;
+            if map.contains_key(&key) {
+                return Err(ParseError(format!("duplicate object key {key:?}")));
+            }
             map.insert(key, val);
             self.skip_ws();
             match self.next() {
@@ -388,6 +443,73 @@ mod tests {
         let raw = r#"{"a":[1,true,null,"hi\n\"there\""],"b":{"c":0.25}}"#;
         let parsed = parse(raw).expect("valid json");
         assert_eq!(parsed.to_json_string(), raw);
+    }
+
+    #[test]
+    fn refuses_input_outside_the_rfc_8259_grammar() {
+        for bad in [
+            "064",
+            "-064",
+            "64.",
+            ".5",
+            "1e",
+            "1e+",
+            "-",
+            "+1",
+            "01.5",
+            r#""\u+041""#,
+            r#""\u00g1""#,
+            r#"{"a":1,"a":2}"#,
+            "1e400",
+        ] {
+            assert!(parse(bad).is_err(), "{bad} should be refused");
+        }
+        for good in [
+            "0",
+            "-0",
+            "64",
+            "6.4e1",
+            "0.5",
+            "1E-3",
+            r#""\u0041""#,
+            r#"{"a":1,"b":2}"#,
+        ] {
+            assert!(parse(good).is_ok(), "{good} should parse");
+        }
+    }
+
+    #[test]
+    fn numbers_compare_exactly_and_serve_as_written() {
+        let num = |s: &str| parse(s).unwrap();
+        let mismatches = |e: &str, a: &str| {
+            let mut errs = Vec::new();
+            assert_contains("", &num(e), &num(a), &mut errs);
+            errs.len()
+        };
+        assert_eq!(mismatches("64", "64"), 0);
+        assert_eq!(mismatches("0", "-0"), 0);
+        assert_eq!(mismatches("0.5", "5e-1"), 0);
+        assert_eq!(mismatches("64", "64.0"), 1);
+        assert_eq!(mismatches("64", "6.4e1"), 1);
+        // Equal as doubles, different as integers.
+        assert_eq!(mismatches("9007199254740993", "9007199254740992"), 1);
+        assert_eq!(
+            num("18446744073709551616").to_json_string(),
+            "18446744073709551616"
+        );
+        assert_eq!(
+            num("9007199254740993").as_u64(),
+            Some(9_007_199_254_740_993)
+        );
+    }
+
+    #[test]
+    fn decodes_multibyte_strings() {
+        let raw = r#"{"k":"æøå 東京 😀"}"#;
+        assert_eq!(
+            parse(raw).unwrap().get("k").and_then(JsonValue::as_str),
+            Some("æøå 東京 😀")
+        );
     }
 
     #[test]
