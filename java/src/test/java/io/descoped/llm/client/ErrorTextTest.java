@@ -91,7 +91,6 @@ class ErrorTextTest {
         for (String raw :
                 new String[] {
                     "https://my_host.example.com",
-                    "https://ex\u00e4mple.com",
                     "https://a..b",
                     "https://-a.com",
                     "https://ex%41mple.com"
@@ -113,6 +112,23 @@ class ErrorTextTest {
                             () -> LlmProviders.openaiCompatible(raw).close(),
                             raw);
             assertInstanceOf(LlmProviderError.Configuration.class, direct.error(), raw);
+        }
+    }
+
+    @Test
+    void internationalizedBaseUrlHostIsSentInItsAsciiForm() {
+        ProviderProfile profile =
+                ProviderProfile.of(
+                        ProviderProfileParams.builder("p", ProviderKind.OPENAI_COMPATIBLE)
+                                .baseUrl("https://ex\u00e4mple.com:8443/api/")
+                                .build());
+        assertEquals("https://xn--exmple-cua.com:8443/api", profile.baseUrl().orElseThrow());
+        // java.net.http accepts the URI an adapter builds from it.
+        java.net.http.HttpRequest.newBuilder(
+                java.net.URI.create(profile.baseUrl().orElseThrow() + "/v1/chat/completions"));
+        try (LlmProvider provider =
+                LlmProviders.openaiCompatible("https://ex\u00e4mple.com", "sk-test")) {
+            assertEquals(ProviderKind.OPENAI_COMPATIBLE, provider.kind());
         }
     }
 }
