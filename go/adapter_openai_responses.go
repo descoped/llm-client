@@ -622,7 +622,7 @@ func classifyResponsesStreamError(val map[string]any, model string) *LlmProvider
 	}
 	msg, _ := jsonString(errObj, "message")
 	if msg == "" {
-		msg = "upstream Responses stream error"
+		msg = "upstream stream error"
 	}
 	if isOpenAIContextOverflow(code, ty, msg) {
 		return NewContextExceededError(model, nil, nil)
@@ -653,6 +653,17 @@ type pendingCall struct {
 	id     string
 	name   string
 	deltas []string
+}
+
+// argsComplete reports whether the arguments are empty or a whole JSON object, as the aggregator
+// requires at tool_use_stop.
+func (c *pendingCall) argsComplete() bool {
+	args := strings.Join(c.deltas, "")
+	if args == "" {
+		return true
+	}
+	_, err := decodeJSONMap([]byte(args))
+	return err == nil
 }
 
 // chunks returns the call's tool_use_start and argument deltas, then tool_use_stop when stop.
@@ -724,8 +735,14 @@ func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 				call, pending := t.pendingCalls[idx]
 				delete(t.pendingCalls, idx)
 				if pending && itemStatus != "incomplete" {
-					t.sawToolCall = true
-					chunks = append(chunks, call.chunks(true)...)
+					if call.argsComplete() {
+						t.sawToolCall = true
+						chunks = append(chunks, call.chunks(true)...)
+					} else {
+						// Truncated arguments: held to the terminal event, which drops the call
+						// on an incomplete response.
+						t.pendingCalls[idx] = call
+					}
 				}
 			} else if ty == "reasoning" {
 				if item, ok := jsonMap(val, "item"); ok {
@@ -780,8 +797,6 @@ func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 		switch {
 		case t.sawRefusal:
 			finishReason = FinishReasonFiltered{Reason: SafetyCategorySafety{}}
-		case t.sawToolCall && status == "completed":
-			finishReason = FinishReasonToolUse{}
 		case incomplete:
 			var reason string
 			if details, ok := jsonMap(resp, "incomplete_details"); ok {
@@ -790,6 +805,8 @@ func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 			finishReason = mapIncompleteReason(reason)
 		case eventName == "response.failed":
 			finishReason = FinishReasonFiltered{Reason: SafetyCategoryOther{Reason: "response.failed"}}
+		case t.sawToolCall && status == "completed":
+			finishReason = FinishReasonToolUse{}
 		default:
 			finishReason = FinishReasonEndTurn{}
 		}

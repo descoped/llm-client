@@ -599,6 +599,19 @@ public final class OpenAiResponsesProvider implements LlmProvider {
      * call is dropped as unary drops it (spec §7).
      */
     private record PendingCall(String id, String name, List<String> deltas) {
+        /** Whether the arguments are empty or a whole JSON object, as the aggregator requires. */
+        boolean argsComplete() {
+            String args = String.join("", deltas);
+            if (args.isEmpty()) {
+                return true;
+            }
+            try {
+                return JsonCodec.parse(args).asObject().isPresent();
+            } catch (IllegalArgumentException ex) {
+                return false;
+            }
+        }
+
         /** The call's tool_use_start and argument deltas, then tool_use_stop when {@code stop}. */
         List<StreamingChunk> chunks(boolean stop) {
             List<StreamingChunk> out = new ArrayList<>();
@@ -697,8 +710,14 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                 itemOpt.flatMap(i -> i.getString("status")).orElse("");
                         PendingCall call = pendingCalls.remove(idx);
                         if (call != null && !"incomplete".equals(itemStatus)) {
-                            sawToolCall = true;
-                            chunks.addAll(call.chunks(true));
+                            if (call.argsComplete()) {
+                                sawToolCall = true;
+                                chunks.addAll(call.chunks(true));
+                            } else {
+                                // Truncated arguments: held to the terminal event, which drops
+                                // the call on an incomplete response.
+                                pendingCalls.put(idx, call);
+                            }
                         }
                     } else if ("reasoning".equals(ty)) {
                         itemOpt.flatMap(i -> i.getString("encrypted_content"))
@@ -783,7 +802,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                     // The event's own type "error" is not an error type.
                     String type =
                             errObj.getString("type").filter(t -> !"error".equals(t)).orElse("");
-                    String message = errObj.getString("message").orElse(data);
+                    String message = errObj.getString("message").orElse("upstream stream error");
                     String lower = message.toLowerCase(Locale.ROOT);
                     if ("context_length_exceeded".equals(code)
                             || "exceed_context_size_error".equals(type)

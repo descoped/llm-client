@@ -234,7 +234,8 @@
           "model_id": "gpt-6-luna"
         }
       }
-    },    {
+    },
+    {
       "id": "wire/openai-chat/unary-content-filter-with-tool-call",
       "description": "Chat Completions unary reply with a complete tool call and finish_reason content_filter keeps the tool_use and reports filtered safety, as the stream does",
       "mode": "unary",
@@ -298,7 +299,8 @@
           "model_id": "gpt-6-luna"
         }
       }
-    },    {
+    },
+    {
       "id": "wire/openai-chat/streaming-content-filter-with-tool-call",
       "description": "Chat Completions stream with a complete tool call and finish_reason content_filter keeps the tool_use and reports filtered safety, as unary does",
       "mode": "stream",

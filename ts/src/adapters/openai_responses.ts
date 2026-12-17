@@ -665,13 +665,15 @@ class ResponsesStreamTranslator {
         const item = asRecord(root["item"]);
         const itemStatus = asString(item?.["status"]);
         if (open?.kind === "function_call" && open.call !== undefined) {
-          const doneArgs = asString(item?.["arguments"]);
-          const effectiveArgs = doneArgs !== undefined ? doneArgs : open.args;
           if (itemStatus !== "incomplete") {
-            const complete = isCompleteJsonObject(effectiveArgs);
-            this.#sawToolCall ||= complete;
-            // A call whose arguments are not a complete object stays open for the aggregator.
-            chunks.push(...pendingCallChunks(open.call, complete));
+            if (isCompleteJsonObject(open.args)) {
+              this.#sawToolCall = true;
+              chunks.push(...pendingCallChunks(open.call, true));
+            } else {
+              // Truncated arguments: held to the terminal event, which drops the call on an
+              // incomplete response.
+              this.#openItems.set(idx, open);
+            }
           }
         } else if (open?.kind === "reasoning") {
           const enc = asNonEmptyString(item?.["encrypted_content"]);
@@ -765,8 +767,9 @@ class ResponsesStreamTranslator {
       }
       case "error": {
         const errObj = asRecord(root["error"]) ?? root;
-        const code = asString(errObj["code"]);
-        const ty = asString(errObj["type"]);
+        // An empty code or type counts as absent (spec §7).
+        const code = asNonEmptyString(errObj["code"]);
+        const ty = asNonEmptyString(errObj["type"]);
         const msg = asString(errObj["message"]) ?? "upstream stream error";
         const lower = msg.toLowerCase();
         if (

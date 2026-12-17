@@ -529,6 +529,16 @@ class _PendingCall:
     name: str
     deltas: list[str] = field(default_factory=list)
 
+    def args_complete(self) -> bool:
+        """Whether the arguments are empty or a whole JSON object, as the aggregator requires."""
+        args = "".join(self.deltas)
+        if not args:
+            return True
+        try:
+            return isinstance(json.loads(args), dict)
+        except (ValueError, RecursionError):
+            return False
+
     def chunks(self, *, stop: bool) -> list[StreamingChunk]:
         """The call's tool_use_start and argument deltas, then tool_use_stop when stop."""
         out: list[StreamingChunk] = [ToolUseStartChunk(id=self.id, name=self.name)]
@@ -573,7 +583,7 @@ class _ResponsesStreamTranslator:
             raw_ty = err_dict.get("type")
             err_ty = raw_ty if isinstance(raw_ty, str) and raw_ty != "error" else None
             raw_msg = err_dict.get("message")
-            message = raw_msg if isinstance(raw_msg, str) else data
+            message = raw_msg if isinstance(raw_msg, str) else "upstream stream error"
             raw_status = err_dict.get("status")
             status = (
                 raw_status
@@ -627,8 +637,13 @@ class _ResponsesStreamTranslator:
                 item_status = item.get("status") if isinstance(item, dict) else None
                 call = self._pending_calls.pop(idx, None)
                 if call is not None and item_status != "incomplete":
-                    self._saw_tool_call = True
-                    chunks.extend(call.chunks(stop=True))
+                    if call.args_complete():
+                        self._saw_tool_call = True
+                        chunks.extend(call.chunks(stop=True))
+                    else:
+                        # Truncated arguments: held to the terminal event, which drops the call
+                        # on an incomplete response.
+                        self._pending_calls[idx] = call
             elif ty_str == "reasoning" and isinstance(item, dict):
                 enc = item.get("encrypted_content")
                 if isinstance(enc, str) and enc:

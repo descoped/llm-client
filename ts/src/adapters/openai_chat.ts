@@ -824,8 +824,9 @@ function classifyChatErrorObject(
   model: string,
   isOpenRouter: boolean,
 ): LlmClientError {
-  const code = asString(errObj["code"]);
-  const ty = asString(errObj["type"]);
+  // An empty code or type counts as absent (spec §7).
+  const code = asNonEmptyString(errObj["code"]);
+  const ty = asNonEmptyString(errObj["type"]);
   const msg = asString(errObj["message"]) ?? "upstream stream error";
   const statusNum = asNonNegInt(errObj["code"]) ?? asNonNegInt(errObj["status"]);
   if (isOpenRouter && statusNum !== undefined) {

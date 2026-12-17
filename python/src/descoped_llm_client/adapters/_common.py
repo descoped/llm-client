@@ -62,7 +62,8 @@ def is_openai_context_overflow(code: str | None, ty: str | None, message: str) -
     Responses error events."""
     if code == "context_length_exceeded" or ty == "exceed_context_size_error":
         return True
-    if code is not None or ty is not None:
+    # An empty code or type counts as absent.
+    if code or ty:
         return False
     lower = message.lower()
     return (

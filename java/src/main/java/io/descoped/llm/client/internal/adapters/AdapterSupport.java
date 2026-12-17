@@ -144,8 +144,11 @@ public final class AdapterSupport {
         }
         Optional<JsonValue.JsonObject> errObj =
                 parsed.asObject().flatMap(o -> o.getObject("error"));
-        String code = errObj.flatMap(o -> o.getString("code")).orElse(null);
-        String type = errObj.flatMap(o -> o.getString("type")).orElse(null);
+        // An empty code or type counts as absent (spec §7).
+        String code =
+                errObj.flatMap(o -> o.getString("code")).filter(s -> !s.isEmpty()).orElse(null);
+        String type =
+                errObj.flatMap(o -> o.getString("type")).filter(s -> !s.isEmpty()).orElse(null);
         String message = errObj.flatMap(o -> o.getString("message")).orElse(raw);
 
         if (status == 400) {

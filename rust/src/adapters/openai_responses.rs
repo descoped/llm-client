@@ -595,6 +595,12 @@ struct PendingCall {
 }
 
 impl PendingCall {
+    /// Whether the arguments are empty or a whole JSON object, as the aggregator requires at stop.
+    fn args_complete(&self) -> bool {
+        let args = self.deltas.concat();
+        args.is_empty() || serde_json::from_str::<Map<String, Value>>(&args).is_ok()
+    }
+
     /// The call's `tool_use_start` and argument deltas, followed by `tool_use_stop` when `stop`.
     fn into_chunks(self, stop: bool) -> impl Iterator<Item = StreamingChunk> {
         std::iter::once(StreamingChunk::ToolUseStart {
@@ -677,11 +683,18 @@ impl ResponsesStreamTranslator {
                             .get("item")
                             .and_then(|i| i.get("status"))
                             .and_then(Value::as_str);
-                        if let Some(call) = self.pending_calls.remove(&idx)
-                            && item_status != Some("incomplete")
-                        {
-                            self.saw_tool_call = true;
-                            chunks.extend(call.into_chunks(true));
+                        match self.pending_calls.remove(&idx) {
+                            Some(call) if item_status == Some("incomplete") => drop(call),
+                            Some(call) if call.args_complete() => {
+                                self.saw_tool_call = true;
+                                chunks.extend(call.into_chunks(true));
+                            }
+                            // Truncated arguments: held to the terminal event, which drops the
+                            // call on an incomplete response.
+                            Some(call) => {
+                                self.pending_calls.insert(idx, call);
+                            }
+                            None => {}
                         }
                     } else if ty == "reasoning"
                         && let Some(enc) = val
@@ -788,11 +801,15 @@ impl ResponsesStreamTranslator {
                     .get("error")
                     .and_then(Value::as_object)
                     .or_else(|| val.as_object());
-                let code = err_obj.and_then(|o| o.get("code")).and_then(Value::as_str);
+                // An empty code or type counts as absent, and the event's own type is no error type.
+                let code = err_obj
+                    .and_then(|o| o.get("code"))
+                    .and_then(Value::as_str)
+                    .filter(|c| !c.is_empty());
                 let ty = err_obj
                     .and_then(|o| o.get("type"))
                     .and_then(Value::as_str)
-                    .filter(|t| *t != "error");
+                    .filter(|t| !t.is_empty() && *t != "error");
                 let msg = err_obj
                     .and_then(|o| o.get("message"))
                     .and_then(Value::as_str)

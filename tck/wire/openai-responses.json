@@ -412,7 +412,46 @@
           }
         }
       }
-    },    {
+    },
+    {
+      "id": "wire/openai-responses/err-context-exceeded-400-empty-code",
+      "description": "An empty code and type count as absent, so a 400 whose message names the context length classifies as context_exceeded",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Too long" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 400,
+            "headers": { "content-type": "application/json", "x-request-id": "req_ctx_1" },
+            "body_json": {
+              "error": {
+                "code": "",
+                "type": "",
+                "message": "This model's maximum context length is 8192 tokens."
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "context_exceeded", "model": "gpt-6.2-sol" }
+      }
+    },
+    {
       "id": "wire/openai-responses/err-stream-error-event-context-exceeded",
       "description": "A mid-stream error event with code context_length_exceeded classifies as context_exceeded, as the unary 400 does",
       "mode": "stream",
@@ -480,6 +519,41 @@
       "expected": {
         "outcome": "error",
         "error": { "kind": "context_exceeded", "model": "gpt-6.2-sol" }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-stream-error-event-without-message",
+      "description": "A mid-stream error event without a message is a status error: the overflow phrases are matched against the message only, never the raw event",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Too long" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              { "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Hel\"}\n\n" },
+              { "data": "event: error\ndata: {\"type\":\"error\",\"error\":{\"param\":\"context window\"}}\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "status", "status": 400 }
       }
     },
 
@@ -854,7 +928,8 @@
         "outcome": "error",
         "error": { "kind": "cancelled" }
       }
-    },    {
+    },
+    {
       "id": "wire/openai-responses/err-dropped-dispatch-reports-cancelled",
       "description": "A dispatch abandoned by the language's native task cancellation while awaiting headers reports its attempt and one call_end with error_kind cancelled",
       "mode": "unary",
@@ -1652,6 +1727,125 @@
               { "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"function_call\",\"call_id\":\"call_cut_1\",\"name\":\"write_doc\"}}\n\n" },
               { "data": "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"delta\":\"{\\\"body\\\":\\\"trun\"}\n\n" },
               { "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"function_call\",\"call_id\":\"call_cut_1\",\"name\":\"write_doc\",\"status\":\"incomplete\"}}\n\n" },
+              { "data": "event: response.incomplete\ndata: {\"type\":\"response.incomplete\",\"response\":{\"model\":\"gpt-6.2-sol\",\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"content_filter\"},\"usage\":{\"input_tokens\":12,\"output_tokens\":32}}}\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+                "response": {
+          "content": [{ "kind": "text", "text": "Working..." }],
+          "finish_reason": { "kind": "filtered", "reason": { "kind": "safety" } },
+          "usage": { "input_tokens": 12, "output_tokens": 32, "cached_tokens": 0 },
+          "model_id": "gpt-6.2-sol"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/unary-incomplete-truncated-args-tool",
+      "description": "OpenAI Responses unary status=incomplete drops a function_call whose arguments were truncated even when its item carries no incomplete status",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Call tool" }] }],
+        "max_tokens": 32,
+        "tools": [
+          {
+            "name": "write_doc",
+            "description": "Write doc",
+            "input_schema": { "type": "object", "additionalProperties": false, "required": ["body"], "properties": { "body": { "type": "string" } } }
+          }
+        ],
+        "tool_choice": { "kind": "auto" },
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_inc_u1",
+              "model": "gpt-6.2-sol",
+              "status": "incomplete",
+              "incomplete_details": { "reason": "content_filter" },
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [{ "type": "output_text", "text": "Working..." }]
+                },
+                {
+                  "type": "function_call",
+                  "call_id": "call_cut_1",
+                  "name": "write_doc",
+                  "arguments": "{\"body\":\"trun"
+                }
+              ],
+              "usage": { "input_tokens": 12, "output_tokens": 32 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "Working..." }],
+          "finish_reason": { "kind": "filtered", "reason": { "kind": "safety" } },
+          "usage": { "input_tokens": 12, "output_tokens": 32, "cached_tokens": 0 },
+          "model_id": "gpt-6.2-sol"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/streaming-incomplete-truncated-args-tool",
+      "description": "OpenAI Responses streaming status=incomplete drops a function_call whose arguments were truncated even when its item carries no incomplete status, matching unary",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Call tool" }] }],
+        "max_tokens": 32,
+        "tools": [
+          {
+            "name": "write_doc",
+            "description": "Write doc",
+            "input_schema": { "type": "object", "additionalProperties": false, "required": ["body"], "properties": { "body": { "type": "string" } } }
+          }
+        ],
+        "tool_choice": { "kind": "auto" },
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              { "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Working...\"}\n\n" },
+              { "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"function_call\",\"call_id\":\"call_cut_1\",\"name\":\"write_doc\"}}\n\n" },
+              { "data": "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"delta\":\"{\\\"body\\\":\\\"trun\"}\n\n" },
+              { "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"function_call\",\"call_id\":\"call_cut_1\",\"name\":\"write_doc\"}}\n\n" },
               { "data": "event: response.incomplete\ndata: {\"type\":\"response.incomplete\",\"response\":{\"model\":\"gpt-6.2-sol\",\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"content_filter\"},\"usage\":{\"input_tokens\":12,\"output_tokens\":32}}}\n\n" }
             ]
           }
