@@ -144,7 +144,8 @@ that write code against the library. The index lists every page.
 | [`spec/v0.1.md`](spec/v0.1.md) | The normative specification, with JSON schemas in [`spec/schemas/`](spec/schemas) |
 | [`tck/README.md`](tck/README.md) | The shared test suite: vectors, wire scenarios and the loopback server |
 | Language READMEs | [Rust](rust/README.md), [TypeScript](ts/README.md), [Python](python/README.md), [Java / Kotlin](java/README.md), [Go](go/README.md) |
-| [`CHANGELOG.md`](CHANGELOG.md) | What changed in each release |
+| [`CHANGELOG.md`](CHANGELOG.md) | What changed in each release, and which packages it published |
+| [`RELEASING.md`](RELEASING.md) | How a release is made: one version for all five packages, published only where it changed |
 
 ## Contributing
 
