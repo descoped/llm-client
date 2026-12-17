@@ -1,5 +1,7 @@
 package io.descoped.llm.client.internal.adapters;
 
+import io.descoped.llm.client.internal.AsciiHosts;
+
 import io.descoped.llm.client.CancellationToken;
 import io.descoped.llm.client.ClientOptions;
 import io.descoped.llm.client.ContentBlock;
@@ -99,12 +101,12 @@ public final class AnthropicProvider implements LlmProvider {
     }
 
     private URI endpointUri() {
-        String base = profile.baseUrl().orElse(DEFAULT_BASE_URL);
+        String base = AsciiHosts.requestBase(profile.baseUrl().orElse(DEFAULT_BASE_URL));
         return URI.create(base + "/v1/messages");
     }
 
     private URI modelsUri(String afterId) {
-        String base = profile.baseUrl().orElse(DEFAULT_BASE_URL);
+        String base = AsciiHosts.requestBase(profile.baseUrl().orElse(DEFAULT_BASE_URL));
         if (afterId == null) {
             return URI.create(base + "/v1/models?limit=1000");
         }

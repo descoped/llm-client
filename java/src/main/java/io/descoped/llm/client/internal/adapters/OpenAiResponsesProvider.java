@@ -1,5 +1,7 @@
 package io.descoped.llm.client.internal.adapters;
 
+import io.descoped.llm.client.internal.AsciiHosts;
+
 import io.descoped.llm.client.CancellationToken;
 import io.descoped.llm.client.ClientOptions;
 import io.descoped.llm.client.ContentBlock;
@@ -90,12 +92,12 @@ public final class OpenAiResponsesProvider implements LlmProvider {
     }
 
     private URI endpointUri() {
-        String base = profile.baseUrl().orElse(DEFAULT_BASE_URL);
+        String base = AsciiHosts.requestBase(profile.baseUrl().orElse(DEFAULT_BASE_URL));
         return URI.create(base + "/v1/responses");
     }
 
     private URI modelsUri() {
-        String base = profile.baseUrl().orElse(DEFAULT_BASE_URL);
+        String base = AsciiHosts.requestBase(profile.baseUrl().orElse(DEFAULT_BASE_URL));
         return URI.create(base + "/v1/models");
     }
 

@@ -1,8 +1,8 @@
 package io.descoped.llm.client;
 
 import io.descoped.llm.client.error.ProfileError;
+import io.descoped.llm.client.internal.AsciiHosts;
 import io.descoped.llm.client.json.JsonValue;
-import java.net.IDN;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
@@ -293,8 +293,8 @@ public final class ProviderProfile {
     }
 
     /**
-     * Returns the optional normalized base URL (trailing slashes stripped, an internationalized
-     * host in its IDNA ASCII form).
+     * Returns the optional normalized base URL (trailing slashes stripped, otherwise as written: an
+     * internationalized host keeps its Unicode form; requests are sent to its IDNA ASCII form).
      *
      * @return optional base URL
      */
@@ -417,45 +417,16 @@ public final class ProviderProfile {
                     throw new ProfileError.InvalidBaseUrl("unsupported scheme '" + scheme + "'")
                             .toException();
         }
-        String url = uri.getHost() != null ? raw : withAsciiHost(raw, authority);
+        if (AsciiHosts.requestForm(raw).isEmpty()) {
+            throw new ProfileError.InvalidBaseUrl("base_url host is not a valid server name")
+                    .toException();
+        }
+        String url = raw;
         int end = url.length();
         while (end > 0 && url.charAt(end - 1) == '/') {
             end--;
         }
         return new ValidatedUrl(url.substring(0, end), loopback);
-    }
-
-    /**
-     * {@code java.net.URI} falls back to a registry-based authority (no host) for a name it cannot
-     * parse as a server name, and {@code java.net.http} refuses to send to it. An internationalized
-     * host ({@code exämple.com}) is written in its IDNA ASCII form ({@code xn--exmple-cua.com}), as
-     * the other languages' HTTP stacks send it; any other such host (an underscore, an empty
-     * label) is refused.
-     */
-    private static String withAsciiHost(String raw, String authority) {
-        int colon = authority.lastIndexOf(':');
-        String host = colon >= 0 ? authority.substring(0, colon) : authority;
-        String port = colon >= 0 ? authority.substring(colon) : "";
-        int at = raw.indexOf("://") + 3;
-        try {
-            // STD3 rules refuse a host that maps to an ASCII delimiter: IDNA's NFKC mapping turns a
-            // full-width @ ? # or : into the real one, which would add userinfo, a query, a
-            // fragment or a port the checks above never saw.
-            String asciiHost = IDN.toASCII(host, IDN.USE_STD3_ASCII_RULES);
-            String ascii =
-                    raw.substring(0, at) + asciiHost + port + raw.substring(at + authority.length());
-            URI reparsed = new URI(ascii);
-            if (asciiHost.equalsIgnoreCase(reparsed.getHost())
-                    && reparsed.getRawUserInfo() == null
-                    && reparsed.getRawQuery() == null
-                    && reparsed.getRawFragment() == null) {
-                return ascii;
-            }
-        } catch (IllegalArgumentException | URISyntaxException ex) {
-            // Falls through to the refusal below.
-        }
-        throw new ProfileError.InvalidBaseUrl("base_url host is not a valid server name")
-                .toException();
     }
 
     /**

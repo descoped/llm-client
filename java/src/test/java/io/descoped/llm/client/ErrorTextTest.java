@@ -122,10 +122,15 @@ class ErrorTextTest {
                         ProviderProfileParams.builder("p", ProviderKind.OPENAI_COMPATIBLE)
                                 .baseUrl("https://ex\u00e4mple.com:8443/api/")
                                 .build());
-        assertEquals("https://xn--exmple-cua.com:8443/api", profile.baseUrl().orElseThrow());
-        // java.net.http accepts the URI an adapter builds from it.
+        // The profile keeps the host as written, as the other languages do (spec §2.3).
+        assertEquals("https://ex\u00e4mple.com:8443/api", profile.baseUrl().orElseThrow());
+        // The request is built from the IDNA ASCII form, which java.net.http accepts.
+        String requestBase =
+                io.descoped.llm.client.internal.AsciiHosts.requestBase(
+                        profile.baseUrl().orElseThrow());
+        assertEquals("https://xn--exmple-cua.com:8443/api", requestBase);
         java.net.http.HttpRequest.newBuilder(
-                java.net.URI.create(profile.baseUrl().orElseThrow() + "/v1/chat/completions"));
+                java.net.URI.create(requestBase + "/v1/chat/completions"));
         try (LlmProvider provider =
                 LlmProviders.openaiCompatible("https://ex\u00e4mple.com", "sk-test")) {
             assertEquals(ProviderKind.OPENAI_COMPATIBLE, provider.kind());

@@ -1,5 +1,7 @@
 package io.descoped.llm.client.internal.adapters;
 
+import io.descoped.llm.client.internal.AsciiHosts;
+
 import io.descoped.llm.client.CancellationToken;
 import io.descoped.llm.client.ClientOptions;
 import io.descoped.llm.client.ContentBlock;
@@ -150,7 +152,7 @@ public final class OpenAiChatProvider implements LlmProvider {
                         yield base + "/chat/completions";
                     }
                 };
-        return URI.create(url);
+        return URI.create(AsciiHosts.requestBase(url));
     }
 
     private URI modelsUri() {
@@ -190,7 +192,7 @@ public final class OpenAiChatProvider implements LlmProvider {
                         yield base + "/models";
                     }
                 };
-        return URI.create(url);
+        return URI.create(AsciiHosts.requestBase(url));
     }
 
     private void checkNotClosed() {
