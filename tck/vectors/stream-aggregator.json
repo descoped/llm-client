@@ -221,6 +221,28 @@
         "ok": false,
         "error_kind": "missing_finish_reason"
       }
+    },
+    {
+      "id": "vectors/aggregator/err-invalid-tool-args-number-overflows-double",
+      "description": "Tool args holding 1e400, a number no finite double can hold, are rejected with invalid_tool_args",
+      "chunks": [
+        {
+          "kind": "tool_use_start",
+          "id": "call_big",
+          "name": "f"
+        },
+        {
+          "kind": "tool_use_delta",
+          "partial_args": "{\"x\": 1e400}"
+        },
+        {
+          "kind": "tool_use_stop"
+        }
+      ],
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_tool_args"
+      }
     }
   ]
 }

@@ -512,10 +512,10 @@ public final class AnthropicProvider implements LlmProvider {
             return TokenUsage.ZERO;
         }
         JsonValue.JsonObject u = uOpt.get();
-        long baseIn = u.getLong("input_tokens").orElse(0L);
-        long cacheCreate = u.getLong("cache_creation_input_tokens").orElse(0L);
-        long cacheRead = u.getLong("cache_read_input_tokens").orElse(0L);
-        long outputTokens = u.getLong("output_tokens").orElse(0L);
+        long baseIn = AdapterSupport.tokenCount(u, "input_tokens").orElse(0L);
+        long cacheCreate = AdapterSupport.tokenCount(u, "cache_creation_input_tokens").orElse(0L);
+        long cacheRead = AdapterSupport.tokenCount(u, "cache_read_input_tokens").orElse(0L);
+        long outputTokens = AdapterSupport.tokenCount(u, "output_tokens").orElse(0L);
         long inputTokens = saturatingAdd(saturatingAdd(baseIn, cacheCreate), cacheRead);
         return new TokenUsage(inputTokens, outputTokens, cacheRead);
     }
@@ -747,7 +747,7 @@ public final class AnthropicProvider implements LlmProvider {
                                             u ->
                                                     new TokenUsage(
                                                             baseUsage.inputTokens(),
-                                                            u.getLong("output_tokens")
+                                                            AdapterSupport.tokenCount(u, "output_tokens")
                                                                     .orElse(
                                                                             baseUsage
                                                                                     .outputTokens()),

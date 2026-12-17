@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -426,7 +428,36 @@ func decodeJSONMap(data []byte) (map[string]any, error) {
 	if err := dec.Decode(&trailing); err != io.EOF {
 		return nil, fmt.Errorf("unexpected trailing JSON content")
 	}
+	if err := checkFiniteNumbers(m); err != nil {
+		return nil, err
+	}
 	return m, nil
+}
+
+// checkFiniteNumbers refuses a decoded JSON value holding a number no finite double can hold (1e400): UseNumber
+// keeps such a number as text, so it would reach a tool input and be written back verbatim (spec §7, common
+// response rules).
+func checkFiniteNumbers(v any) error {
+	switch val := v.(type) {
+	case json.Number:
+		f, err := strconv.ParseFloat(string(val), 64)
+		if err != nil || math.IsInf(f, 0) {
+			return fmt.Errorf("JSON number %s is out of range for a double", val)
+		}
+	case map[string]any:
+		for _, item := range val {
+			if err := checkFiniteNumbers(item); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for _, item := range val {
+			if err := checkFiniteNumbers(item); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func jsonString(m map[string]any, key string) (string, bool) {

@@ -118,6 +118,9 @@ func (a *StreamAggregator) Push(chunk StreamingChunk) error {
 			if err := dec.Decode(&trailing); err != io.EOF {
 				return &AggregatorError{Kind: AggErrInvalidToolArgs, Detail: "unexpected trailing tokens in tool args"}
 			}
+			if err := checkFiniteNumbers(parsed); err != nil {
+				return &AggregatorError{Kind: AggErrInvalidToolArgs, Detail: err.Error()}
+			}
 			obj, ok := parsed.(map[string]any)
 			if !ok || obj == nil {
 				return &AggregatorError{

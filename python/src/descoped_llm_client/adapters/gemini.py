@@ -76,6 +76,7 @@ from descoped_llm_client.types import (
     ToolUseSignatureChunk,
     ToolUseStartChunk,
     ToolUseStopChunk,
+    _loads_strict_json,
 )
 
 GEMINI_DEFAULT_BASE_URL: str = "https://generativelanguage.googleapis.com"
@@ -644,7 +645,7 @@ def _translate_gemini_sse(ev: SseEvent) -> list[StreamingChunk]:
     if not data:
         return []
     try:
-        val = json.loads(data)
+        val = _loads_strict_json(data)
     except (ValueError, RecursionError) as exc:
         raise LlmProviderError.parse(f"invalid Gemini SSE JSON: {exc}") from exc
     if not isinstance(val, dict):

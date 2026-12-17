@@ -29,6 +29,7 @@ import {
   type SafetyCategory,
   type StreamingChunk,
   type TokenUsage,
+  parseWireJson,
 } from "../types.js";
 import {
   asNonEmptyString,
@@ -153,7 +154,7 @@ export class AnthropicProvider implements LlmProvider {
 
     let val: unknown;
     try {
-      val = JSON.parse(decodeUtf8Lossy(resp.body));
+      val = parseWireJson(decodeUtf8Lossy(resp.body));
     } catch (err) {
       throw LlmClientError.parse(
         `invalid Anthropic JSON: ${err instanceof Error ? err.message : String(err)}`,
@@ -229,7 +230,7 @@ export class AnthropicProvider implements LlmProvider {
 
       let val: unknown;
       try {
-        val = JSON.parse(decodeUtf8Lossy(resp.body));
+        val = parseWireJson(decodeUtf8Lossy(resp.body));
       } catch (err) {
         throw LlmClientError.parse(
           `invalid Anthropic models JSON: ${err instanceof Error ? err.message : String(err)}`,
@@ -640,7 +641,7 @@ class AnthropicStreamTranslator {
     }
     let val: unknown;
     try {
-      val = JSON.parse(data);
+      val = parseWireJson(data);
     } catch (err) {
       throw LlmClientError.parse(
         `invalid Anthropic SSE JSON: ${err instanceof Error ? err.message : String(err)}`,
@@ -788,7 +789,7 @@ function classifyAnthropicError(
   const raw = decodeUtf8Lossy(rawBody);
   let val: unknown;
   try {
-    val = JSON.parse(raw);
+    val = parseWireJson(raw);
   } catch {
     val = undefined;
   }

@@ -31,6 +31,7 @@ import {
   type StreamingChunk,
   type TokenUsage,
   type UpstreamRoute,
+  parseWireJson,
 } from "../types.js";
 import {
   asNonEmptyString,
@@ -194,7 +195,7 @@ export class OpenAiChatProvider implements LlmProvider {
 
     let val: unknown;
     try {
-      val = JSON.parse(decodeUtf8Lossy(resp.body));
+      val = parseWireJson(decodeUtf8Lossy(resp.body));
     } catch (err) {
       throw LlmClientError.parse(
         `invalid Chat Completions JSON: ${err instanceof Error ? err.message : String(err)}`,
@@ -409,7 +410,7 @@ function classifyOpenRouterError(status: number, rawBody: Uint8Array): LlmClient
   const raw = decodeUtf8Lossy(rawBody);
   let val: unknown;
   try {
-    val = JSON.parse(raw);
+    val = parseWireJson(raw);
   } catch {
     val = undefined;
   }
@@ -723,7 +724,7 @@ function isCompleteJsonObject(raw: string): boolean {
     return true;
   }
   try {
-    return isPlainObject(JSON.parse(raw));
+    return isPlainObject(parseWireJson(raw));
   } catch {
     return false;
   }
@@ -771,7 +772,7 @@ function parseChatBody(val: unknown, fallbackModel: string, isOpenRouter: boolea
           } else {
             let parsed: unknown;
             try {
-              parsed = JSON.parse(argsStr);
+              parsed = parseWireJson(argsStr);
             } catch {
               if (rawFinishReason === "length") {
                 continue;
@@ -900,7 +901,7 @@ class ChatStreamTranslator {
 
     let val: unknown;
     try {
-      val = JSON.parse(data);
+      val = parseWireJson(data);
     } catch (err) {
       throw LlmClientError.parse(
         `invalid Chat SSE JSON: ${err instanceof Error ? err.message : String(err)}`,

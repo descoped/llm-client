@@ -436,11 +436,11 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         }
         JsonValue.JsonObject u = uOpt.get();
         // OpenAI output_tokens ALREADY includes reasoning_tokens — never double-count.
-        long inputTokens = u.getLong("input_tokens").orElse(0L);
-        long outputTokens = u.getLong("output_tokens").orElse(0L);
+        long inputTokens = AdapterSupport.tokenCount(u, "input_tokens").orElse(0L);
+        long outputTokens = AdapterSupport.tokenCount(u, "output_tokens").orElse(0L);
         long cachedTokens =
                 u.getObject("input_tokens_details")
-                        .flatMap(d -> d.getLong("cached_tokens"))
+                        .flatMap(d -> AdapterSupport.tokenCount(d, "cached_tokens"))
                         .orElse(0L);
         return new TokenUsage(inputTokens, outputTokens, cachedTokens);
     }

@@ -73,6 +73,7 @@ from descoped_llm_client.types import (
     ToolUseStopChunk,
     UpstreamRoute,
     UpstreamRouteChunk,
+    _loads_strict_json,
 )
 
 OPENROUTER_DEFAULT_BASE_URL: str = "https://openrouter.ai/api/v1"
@@ -681,7 +682,7 @@ def _parse_chat_body(
                             inp: dict[str, Any] = {}
                         else:
                             try:
-                                parsed = json.loads(args_str)
+                                parsed = _loads_strict_json(args_str)
                             except (ValueError, RecursionError) as exc:
                                 if is_length:
                                     continue

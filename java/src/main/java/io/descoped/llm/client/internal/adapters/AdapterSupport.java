@@ -41,6 +41,18 @@ public final class AdapterSupport {
     }
 
     /**
+     * Reads a vendor token count: a non-negative integer, or empty when the value is negative,
+     * fractional or not a number, which counts as unreported ({@code spec/v0.1.md} §7).
+     *
+     * @param usage vendor usage object
+     * @param key count field
+     * @return the count, or empty when unreported
+     */
+    public static Optional<Long> tokenCount(JsonValue.JsonObject usage, String key) {
+        return usage.getLong(key).filter(n -> n >= 0L);
+    }
+
+    /**
      * Extracts at most one text-only {@link Role#SYSTEM} message ({@code spec/v0.1.md} §7).
      *
      * @param messages conversation messages

@@ -29,6 +29,7 @@ import {
   type ProviderCapability,
   type StreamingChunk,
   type TokenUsage,
+  parseWireJson,
 } from "../types.js";
 import {
   asNonEmptyString,
@@ -151,7 +152,7 @@ export class OpenAiResponsesProvider implements LlmProvider {
 
     let val: unknown;
     try {
-      val = JSON.parse(decodeUtf8Lossy(resp.body));
+      val = parseWireJson(decodeUtf8Lossy(resp.body));
     } catch (err) {
       throw LlmClientError.parse(
         `invalid Responses JSON: ${err instanceof Error ? err.message : String(err)}`,
@@ -514,7 +515,7 @@ function parseResponsesBody(val: unknown, fallbackModel: string): LlmResponse {
         } else {
           let parsed: unknown;
           try {
-            parsed = JSON.parse(argsStr);
+            parsed = parseWireJson(argsStr);
           } catch (err) {
             if (respStatus === "incomplete") {
               continue;
@@ -570,7 +571,7 @@ function isCompleteJsonObject(raw: string): boolean {
     return true;
   }
   try {
-    return isPlainObject(JSON.parse(raw));
+    return isPlainObject(parseWireJson(raw));
   } catch {
     return false;
   }
@@ -615,7 +616,7 @@ class ResponsesStreamTranslator {
     }
     let val: unknown;
     try {
-      val = JSON.parse(data);
+      val = parseWireJson(data);
     } catch (err) {
       throw LlmClientError.parse(
         `invalid Responses SSE JSON: ${err instanceof Error ? err.message : String(err)}`,

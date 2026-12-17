@@ -75,6 +75,7 @@ from descoped_llm_client.types import (
     ToolUseDeltaChunk,
     ToolUseStartChunk,
     ToolUseStopChunk,
+    _loads_strict_json,
 )
 
 ANTHROPIC_DEFAULT_BASE_URL: str = "https://api.anthropic.com"
@@ -207,7 +208,7 @@ class AnthropicProvider(LlmProvider):
             )
 
         try:
-            val = json.loads(raw_body)
+            val = _loads_strict_json(raw_body)
         except (ValueError, RecursionError) as exc:
             raise LlmProviderError.parse(f"invalid Anthropic JSON: {exc}") from exc
         if not isinstance(val, dict):
