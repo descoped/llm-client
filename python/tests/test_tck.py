@@ -702,7 +702,11 @@ def _check_observer(recorder: _Recorder, expected: dict[str, Any], secret: str |
         f"observer: expected {len(exp_attempts)} attempt events, got {recorder.attempts}"
     )
     for i, (exp, got) in enumerate(zip(exp_attempts, recorder.attempts, strict=True)):
-        assert _is_subset(exp, got), f"observer: attempt[{i}] mismatch\ngot: {got}\nexp: {exp}"
+        # safe_headers is compared exactly: a header outside the allowlist must be absent (§6.3).
+        headers_differ = "safe_headers" in exp and exp["safe_headers"] != got.get("safe_headers")
+        assert not headers_differ and _is_subset(exp, got), (
+            f"observer: attempt[{i}] mismatch\ngot: {got}\nexp: {exp}"
+        )
     assert len(recorder.calls) == 1, f"observer: expected one call event, got {recorder.calls}"
     call = {
         **recorder.calls[0],

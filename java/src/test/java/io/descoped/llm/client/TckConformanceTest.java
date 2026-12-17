@@ -1304,7 +1304,11 @@ final class TckConformanceTest {
         }
         for (int i = 0; i < expAttempts.size(); i++) {
             JsonValue.JsonObject want = expAttempts.get(i).asObject().orElseThrow();
-            if (!isSubset(want, recorder.attempts.get(i))) {
+            // safe_headers is compared exactly: a header outside the allowlist must be absent (§6.3).
+            boolean headersDiffer = want.containsKey("safe_headers")
+                    && !want.fields().get("safe_headers")
+                            .equals(recorder.attempts.get(i).fields().get("safe_headers"));
+            if (headersDiffer || !isSubset(want, recorder.attempts.get(i))) {
                 throw new AssertionError(
                         "observer attempts[" + i + "]: got " + recorder.attempts.get(i)
                                 + ", exp " + want);

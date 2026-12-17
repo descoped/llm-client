@@ -1321,7 +1321,11 @@ func checkObserver(rec *recordingObserver, exp map[string]any, secret string) er
 		if err != nil {
 			return err
 		}
-		if !isSubset(expAttempt, got) {
+		// safe_headers is compared exactly: a header outside the allowlist must be absent (§6.3).
+		expObj, _ := expAttempt.(map[string]any)
+		expHeaders, statesHeaders := expObj["safe_headers"]
+		headersDiffer := statesHeaders && !reflect.DeepEqual(expHeaders, got["safe_headers"])
+		if headersDiffer || !isSubset(expAttempt, got) {
 			return fmt.Errorf("observer: attempt[%d] mismatch\ngot: %v\nexp: %v", i, got, expAttempt)
 		}
 	}

@@ -975,7 +975,12 @@ function checkObserver(
   }
   expAttempts.forEach((exp, i) => {
     const got = recorder.attempts[i];
-    if (!isSubset(exp, got)) {
+    // safe_headers is compared exactly: a header outside the allowlist must be absent (§6.3).
+    const want = exp as Record<string, unknown>;
+    const headersDiffer =
+      "safe_headers" in want &&
+      !deepEqual(want["safe_headers"], (got as unknown as Record<string, unknown>)["safe_headers"]);
+    if (headersDiffer || !isSubset(exp, got)) {
       throw new Error(
         `observer: attempt[${i}] mismatch\ngot: ${JSON.stringify(got)}\nexp: ${JSON.stringify(exp)}`,
       );

@@ -769,7 +769,11 @@ fn check_observer(
     }
     for (i, (exp, got)) in exp_attempts.iter().zip(&attempts).enumerate() {
         let got = serde_json::to_value(got).unwrap();
-        if !is_subset(exp, &got) {
+        // safe_headers is compared exactly: a header outside the allowlist must be absent (§6.3).
+        let headers_differ = exp
+            .get("safe_headers")
+            .is_some_and(|h| got.get("safe_headers") != Some(h));
+        if headers_differ || !is_subset(exp, &got) {
             return Err(format!(
                 "observer: attempt[{i}] mismatch\ngot: {got}\nexp: {exp}"
             ));
