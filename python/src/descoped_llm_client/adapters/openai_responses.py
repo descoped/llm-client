@@ -105,10 +105,6 @@ class OpenAiResponsesProvider(LlmProvider):
             )
         if credential is None:
             raise LlmProviderError.configuration("openai provider requires an api_key credential")
-        # The egress refuses an observer (spec §6.5); build it before the credential is copied,
-        # so a refused provider leaves no copy of the secret behind.
-        opts = options if options is not None else ClientOptions()
-        egress = HttpEgress(opts)
         match credential:
             case ApiKeyCredential():
                 self._credential: ApiKeyCredential = _clone_credential(credential)
@@ -120,6 +116,7 @@ class OpenAiResponsesProvider(LlmProvider):
             case _:
                 assert_never(credential)
 
+        opts = options if options is not None else ClientOptions()
         self._profile = profile
         self._auth_mode = self._credential.auth_mode()
         self._capabilities = (
@@ -127,7 +124,12 @@ class OpenAiResponsesProvider(LlmProvider):
             if opts.capabilities_override is not None
             else _DEFAULT_CAPABILITIES
         )
-        self._egress = egress
+        try:
+            self._egress = HttpEgress(opts)
+        except BaseException:
+            # The egress refuses an observer (spec §6.5); wipe the copy of the secret made above.
+            self._credential.close()
+            raise
         self._closed: bool = False
 
     def _endpoint_url(self) -> str:
