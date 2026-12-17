@@ -23,6 +23,28 @@
       }
     },
     {
+      "id": "vectors/profile/valid-internationalized-host-kept-as-written",
+      "description": "An internationalized host is stored as written (only trailing slashes are stripped); the request goes to its IDNA ASCII form",
+      "input": {
+        "id": "gw-idn",
+        "kind": "openai_compatible",
+        "base_url": "https://ex\u00e4mple.com:8443/api/"
+      },
+      "expected": {
+        "ok": true,
+        "normalized": {
+          "id": "gw-idn",
+          "kind": "openai_compatible",
+          "base_url": "https://ex\u00e4mple.com:8443/api",
+          "api_version": null,
+          "deployment": null,
+          "serves": [],
+          "default_model": null,
+          "default_reasoning": null
+        }
+      }
+    },
+    {
       "id": "vectors/profile/valid-trailing-slash-normalized",
       "description": "Multiple trailing slashes stripped while preserving path prefix",
       "input": {

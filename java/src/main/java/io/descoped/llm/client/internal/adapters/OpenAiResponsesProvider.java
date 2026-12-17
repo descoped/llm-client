@@ -20,8 +20,9 @@ import io.descoped.llm.client.SafetyCategory;
 import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.ToolChoice;
 import io.descoped.llm.client.ToolDefinition;
-import io.descoped.llm.client.internal.egress.HttpEgress;
 import io.descoped.llm.client.error.LlmProviderError;
+import io.descoped.llm.client.internal.AsciiHosts;
+import io.descoped.llm.client.internal.egress.HttpEgress;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
 import io.descoped.llm.client.schema.SchemaValidator;
@@ -90,12 +91,12 @@ public final class OpenAiResponsesProvider implements LlmProvider {
     }
 
     private URI endpointUri() {
-        String base = profile.baseUrl().orElse(DEFAULT_BASE_URL);
+        String base = AsciiHosts.requestBase(profile.baseUrl().orElse(DEFAULT_BASE_URL));
         return URI.create(base + "/v1/responses");
     }
 
     private URI modelsUri() {
-        String base = profile.baseUrl().orElse(DEFAULT_BASE_URL);
+        String base = AsciiHosts.requestBase(profile.baseUrl().orElse(DEFAULT_BASE_URL));
         return URI.create(base + "/v1/models");
     }
 

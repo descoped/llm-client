@@ -108,6 +108,7 @@
       "file": "vectors/profile-validation.json",
       "cases": [
         "vectors/profile/valid-openai-minimal",
+        "vectors/profile/valid-internationalized-host-kept-as-written",
         "vectors/profile/valid-trailing-slash-normalized",
         "vectors/profile/valid-loopback-authless",
         "vectors/profile/valid-loopback-ipv6",
