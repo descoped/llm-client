@@ -308,10 +308,6 @@ export function parseJson(text: string): unknown {
  * count (spec §7).
  */
 export function parseWireJson(text: string): unknown {
-  sourceTextAccess ??= hasSourceTextAccess();
-  if (!sourceTextAccess) {
-    throw new Error("@descoped/llm-client needs JSON.parse source text access (Node.js 24 or later)");
-  }
   return JSON.parse(
     text,
     function (this: unknown, key: string, value: unknown, context?: { source?: string }): unknown {
@@ -341,18 +337,25 @@ export function parseWireJson(text: string): unknown {
  */
 const NON_INTEGER_LEXEMES = new WeakMap<object, Set<string>>();
 
-// `parseWireJson` needs the written form of each number (`JSON.parse` source text access, Node.js
-// 24 and later). A runtime without it would read `12.0` as an integer, unlike every other
-// language, so the first vendor body parsed there fails instead. Checked once, on first use.
 let sourceTextAccess: boolean | undefined;
 
-function hasSourceTextAccess(): boolean {
-  return (
+/**
+ * Fails with `configuration` on a runtime whose `JSON.parse` does not expose the written form of
+ * a number (source text access, Node.js 24 and later): there `parseWireJson` would read `12.0` as an
+ * integer, unlike every other language. Every provider that reads a vendor body checks it when it
+ * is built, before any request; the answer is kept after the first check.
+ */
+export function requireSourceTextAccess(): void {
+  sourceTextAccess ??=
     JSON.parse(
       "1.0",
       (_key: string, _value: unknown, context?: { source?: string }): unknown => context?.source,
-    ) === "1.0"
-  );
+    ) === "1.0";
+  if (!sourceTextAccess) {
+    throw LlmClientError.configuration(
+      "@descoped/llm-client needs JSON.parse source text access (Node.js 24 or later)",
+    );
+  }
 }
 
 function isObject(value: unknown): value is object {

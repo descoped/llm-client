@@ -8,7 +8,7 @@ import { LlmClientError, type UpstreamTimeoutPhase } from "./error.js";
 import { reportAttemptEnd } from "./observer.js";
 import type { ChunkStream, ResolvedClientOptions } from "./provider.js";
 import { SseParser, SseParserError, type SseEvent } from "./sse.js";
-import type { StreamingChunk } from "./types.js";
+import { requireSourceTextAccess, type StreamingChunk } from "./types.js";
 
 export const MAX_ERROR_BODY_BYTES = 1_048_576;
 
@@ -607,6 +607,7 @@ export class HttpEgress {
   readonly #options: ResolvedClientOptions;
 
   constructor(options: ResolvedClientOptions) {
+    requireSourceTextAccess();
     if (options.observer !== undefined) {
       throw LlmClientError.configuration(
         "ClientOptions.observer is honoured by createProvider and the direct factories only",
