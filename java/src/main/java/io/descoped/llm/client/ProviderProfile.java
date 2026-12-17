@@ -300,8 +300,8 @@ public final class ProviderProfile {
     }
 
     /**
-     * Returns the optional normalized base URL (trailing slashes stripped, otherwise as written: an
-     * internationalized host keeps its Unicode form; requests are sent to its IDNA ASCII form).
+     * Returns the optional normalized base URL (trailing slashes stripped, otherwise as written). Its
+     * host is ASCII: an internationalized host is written in its IDNA ASCII form ({@code xn--}).
      *
      * @return optional base URL
      */

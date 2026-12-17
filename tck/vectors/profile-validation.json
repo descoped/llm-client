@@ -459,7 +459,7 @@
     },
     {
       "id": "vectors/profile/err-fullwidth-at-userinfo",
-      "description": "A full-width @ (U+FF20) in the host, which IDNA maps to @, must not become userinfo: refused as invalid_base_url",
+      "description": "A full-width @ (U+FF20) in the host, which IDNA maps to @, must not become userinfo: refused as invalid_base_url, since the authority is not ASCII",
       "input": {
         "id": "fullwidth-host",
         "kind": "openai_compatible",
@@ -472,7 +472,7 @@
     },
     {
       "id": "vectors/profile/err-fullwidth-question-query",
-      "description": "A full-width ? (U+FF1F) in the host, which IDNA maps to ?, must not become a query: refused as invalid_base_url",
+      "description": "A full-width ? (U+FF1F) in the host, which IDNA maps to ?, must not become a query: refused as invalid_base_url, since the authority is not ASCII",
       "input": {
         "id": "fullwidth-host",
         "kind": "openai_compatible",
@@ -485,7 +485,7 @@
     },
     {
       "id": "vectors/profile/err-fullwidth-number-sign-fragment",
-      "description": "A full-width # (U+FF03) in the host, which IDNA maps to #, must not become a fragment: refused as invalid_base_url",
+      "description": "A full-width # (U+FF03) in the host, which IDNA maps to #, must not become a fragment: refused as invalid_base_url, since the authority is not ASCII",
       "input": {
         "id": "fullwidth-host",
         "kind": "openai_compatible",
@@ -498,7 +498,7 @@
     },
     {
       "id": "vectors/profile/err-fullwidth-colon-port",
-      "description": "A full-width : (U+FF1A) in the host, which IDNA maps to :, must not become an out-of-range port: refused as invalid_base_url",
+      "description": "A full-width : (U+FF1A) in the host, which IDNA maps to :, must not become an out-of-range port: refused as invalid_base_url, since the authority is not ASCII",
       "input": {
         "id": "fullwidth-host",
         "kind": "openai_compatible",
@@ -511,7 +511,7 @@
     },
     {
       "id": "vectors/profile/err-fullwidth-solidus-path",
-      "description": "A full-width / (U+FF0F) in the host, which IDNA maps to /, must not become a path: refused as invalid_base_url",
+      "description": "A full-width / (U+FF0F) in the host, which IDNA maps to /, must not become a path: refused as invalid_base_url, since the authority is not ASCII",
       "input": {
         "id": "fullwidth-host",
         "kind": "openai_compatible",
@@ -524,7 +524,7 @@
     },
     {
       "id": "vectors/profile/err-fullwidth-reverse-solidus",
-      "description": "A full-width \\ (U+FF3C) in the host, which IDNA maps to \\, must not become a path separator: refused as invalid_base_url",
+      "description": "A full-width \\ (U+FF3C) in the host, which IDNA maps to \\, must not become a path separator: refused as invalid_base_url, since the authority is not ASCII",
       "input": {
         "id": "fullwidth-host",
         "kind": "openai_compatible",
@@ -537,7 +537,7 @@
     },
     {
       "id": "vectors/profile/err-fullwidth-percent-sign",
-      "description": "A full-width % (U+FF05) in the host, which IDNA maps to %, must not become a percent-encoding: refused as invalid_base_url",
+      "description": "A full-width % (U+FF05) in the host, which IDNA maps to %, must not become a percent-encoding: refused as invalid_base_url, since the authority is not ASCII",
       "input": {
         "id": "fullwidth-host",
         "kind": "openai_compatible",
