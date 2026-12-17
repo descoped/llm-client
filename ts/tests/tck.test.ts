@@ -255,8 +255,7 @@ function runProfileVectors(passed: string[], failed: string[]): void {
     try {
       const profile = ProviderProfile.fromJson(c.input);
       if (c.expected.ok) {
-        // A case without `normalized` pins acceptance only.
-        ok = c.expected.normalized === undefined || deepEqual(profile.toJSON(), c.expected.normalized);
+        ok = deepEqual(profile.toJSON(), c.expected.normalized);
         if (!ok) {
           console.error(c.id, "normalized mismatch:", profile.toJSON(), c.expected.normalized);
         }

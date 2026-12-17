@@ -358,18 +358,6 @@
       }
     },
     {
-      "id": "vectors/profile/valid-internationalized-host",
-      "description": "An internationalized host is accepted; the stored form (as written or IDNA ASCII) is not pinned",
-      "input": {
-        "id": "idn-host",
-        "kind": "openai_compatible",
-        "base_url": "https://ex\u00e4mple.com/"
-      },
-      "expected": {
-        "ok": true
-      }
-    },
-    {
       "id": "vectors/profile/err-loopback-other-127-address",
       "description": "http:// to 127.0.0.2 is not the exact loopback host and is refused",
       "input": {

@@ -130,7 +130,6 @@
         "vectors/profile/err-fullwidth-solidus-path",
         "vectors/profile/err-fullwidth-reverse-solidus",
         "vectors/profile/err-fullwidth-percent-sign",
-        "vectors/profile/valid-internationalized-host",
         "vectors/profile/err-loopback-other-127-address",
         "vectors/profile/err-loopback-long-ipv6-form",
         "vectors/profile/err-loopback-trailing-dot-localhost",

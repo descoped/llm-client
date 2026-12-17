@@ -139,11 +139,7 @@ fn run_profile_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<S
         let exp = &case["expected"];
         let ok = if exp["ok"].as_bool().unwrap() {
             match res {
-                // A case without `normalized` pins acceptance only.
-                Ok(p) => {
-                    exp.get("normalized").is_none()
-                        || serde_json::to_value(&p).unwrap() == exp["normalized"]
-                }
+                Ok(p) => serde_json::to_value(&p).unwrap() == exp["normalized"],
                 Err(e) => {
                     eprintln!("{id}: expected ok, got {e:?}");
                     false

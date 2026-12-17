@@ -7,8 +7,7 @@
 
 1. **Layer 1 — Pure Conformance Vectors (`tck/vectors/*.json`):**
    Deterministic JSON vectors executed directly in-process with no network I/O:
-   - `profile-validation.json` — `ProviderProfile` normalization and all `ProfileError` variants (an `ok` case without
-     `normalized` pins acceptance only)
+   - `profile-validation.json` — `ProviderProfile` normalization and all `ProfileError` variants
    - `credential-redaction.json` — `<redacted:kind>`, `auth_mode`, header-injection refusal, incompatible credential refusal
    - `model-routing.json` — canonical/alias matching, explicit `serves` precedence, strict fail-closed ambiguity
    - `catalog-reconciliation.json` — a platform's listed models compared with the caller's catalog
