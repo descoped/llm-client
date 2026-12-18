@@ -1732,8 +1732,7 @@ final class TckConformanceTest {
             if (actualErr != null) {
                 throw new AssertionError("expected ok, got error: " + actualErr);
             }
-            // A case that pins only the limiter's events states no response.
-            if (abandonAfterChunks == null && exp.containsKey("response")) {
+            if (abandonAfterChunks == null) {
                 LlmResponse expResp = LlmResponse.fromJson(exp.get("response"));
                 if (!expResp.equals(actualResp)) {
                     throw new AssertionError(
