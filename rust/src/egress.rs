@@ -1,15 +1,20 @@
+use crate::adapters::rate_limit_reason;
 use crate::error::{LlmProviderError, UpstreamTimeoutPhase};
-use crate::observer::{self, RetrySource, RetryWait};
+use crate::limiter::{AttemptOutcome, CallInfo, Permit};
+use crate::observer::{self, Operation, RetryWait};
+use crate::profile::{ProviderKind, ProviderProfile};
 use crate::provider::ClientOptions;
+use crate::retry::{RetryContext, RetryDecision};
 use crate::sse::{SseEvent, SseParser};
-use crate::types::StreamingChunk;
+use crate::types::{StreamingChunk, TokenUsage};
 use futures_core::{Future, Stream};
 use reqwest::header::{HeaderMap, HeaderValue};
 use reqwest::{Client, Response};
 use std::collections::BTreeMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
 use std::task::{Context, Poll};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 use tokio::sync::mpsc;
 use tokio_stream::StreamExt;
 use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
@@ -42,68 +47,57 @@ where
     }
 }
 
-/// An HTTP attempt awaiting its response head. If the call's future is dropped first (Rust's native
-/// task cancellation), dropping the guard reports the attempt without a status (`spec/v0.1.md` §6.5).
-struct InFlightAttempt(Option<std::time::Instant>);
-
-impl InFlightAttempt {
-    /// The attempt ended normally and is reported by its caller.
-    fn disarm(mut self) {
-        self.0 = None;
-    }
+/// Trims ASCII space and horizontal tab only, never Unicode whitespace (RFC 9110 OWS).
+fn trim_ows(value: &str) -> &str {
+    value.trim_matches(|c| c == ' ' || c == '\t')
 }
 
-impl Drop for InFlightAttempt {
-    fn drop(&mut self) {
-        if let Some(sent_at) = self.0 {
-            observer::attempt_end(None, None, sent_at, None);
-        }
-    }
-}
-
-/// Deterministic exponential backoff curve: `min(base * 2^attempt, ceiling)` (`spec/v0.1.md` §6.2).
-pub fn exponential_backoff(attempt: usize, base: Duration, ceiling: Duration) -> Duration {
-    let shift = attempt.min(62) as u32;
-    let factor = 1u128 << shift;
-    let base_ns = base.as_nanos();
-    let scaled_ns = base_ns.saturating_mul(factor);
-    let ceil_ns = ceiling.as_nanos();
-    let capped_ns = scaled_ns.min(ceil_ns);
-    Duration::from_nanos(capped_ns.min(u64::MAX as u128) as u64)
-}
-
-/// Parses `Retry-After` as trimmed unsigned integer delta-seconds or RFC 9110 HTTP-date,
-/// capping at `max_retry_after`. Past HTTP-dates return `Some(Duration::ZERO)`.
-pub fn parse_retry_after(
-    header_value: &str,
-    now: SystemTime,
-    max_retry_after: Duration,
-) -> Option<Duration> {
-    // Only ASCII space and tab are trimmed (RFC 9110 OWS), never Unicode whitespace.
-    let trimmed = header_value.trim_matches(|c| c == ' ' || c == '\t');
-    if trimmed.is_empty() {
+/// An unsigned decimal integer, trimmed of OWS; one beyond 64 bits saturates.
+fn parse_unsigned(value: &str) -> Option<u64> {
+    let trimmed = trim_ows(value);
+    if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    if trimmed.bytes().all(|b| b.is_ascii_digit()) {
-        // All digits, so the only parse failure is overflow: a huge delta-seconds is capped like any other.
-        let secs: u64 = trimmed.parse().unwrap_or(u64::MAX);
-        return Some(Duration::from_secs(secs).min(max_retry_after));
-    }
-    if let Ok(target) = httpdate::parse_http_date(trimmed) {
-        let delta = target.duration_since(now).unwrap_or(Duration::ZERO);
-        return Some(delta.min(max_retry_after));
-    }
-    None
+    // All digits, so the only parse failure is overflow.
+    Some(trimmed.parse().unwrap_or(u64::MAX))
 }
 
-/// Extracts only the 6-item safe diagnostic header allowlist (`spec/v0.1.md` §6.3).
+/// The delay hint of a non-`2xx` response (`spec/v0.1.md` §6.2.4), uncapped and in whole
+/// milliseconds: a valid `retry-after-ms` wins over `Retry-After` (delta-seconds or HTTP-date; a
+/// past date is a `0 ms` hint). Anything else is no hint.
+pub fn parse_delay_hint(headers: &HeaderMap, now: SystemTime) -> Option<Duration> {
+    let first = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    if let Some(ms) = first("retry-after-ms").and_then(parse_unsigned) {
+        return Some(Duration::from_millis(ms));
+    }
+    let value = first("retry-after")?;
+    if let Some(secs) = parse_unsigned(value) {
+        return Some(Duration::from_secs(secs));
+    }
+    let target = httpdate::parse_http_date(trim_ows(value)).ok()?;
+    let delta = target.duration_since(now).unwrap_or(Duration::ZERO);
+    Some(Duration::from_millis(
+        u64::try_from(delta.as_millis()).unwrap_or(u64::MAX),
+    ))
+}
+
+/// A delay hint rounded up to whole seconds, as `rate_limited.retry_after_seconds` carries it.
+pub(crate) fn ceil_seconds(hint: Duration) -> u64 {
+    u64::try_from(hint.as_millis().div_ceil(1000)).unwrap_or(u64::MAX)
+}
+
+/// Extracts only the safe diagnostic header allowlist (`spec/v0.1.md` §6.3).
 pub fn capture_safe_headers(headers: &HeaderMap) -> BTreeMap<String, String> {
     let mut safe = BTreeMap::new();
     for name in headers.keys() {
         let lower = name.as_str().to_ascii_lowercase();
         let allowed = matches!(
             lower.as_str(),
-            "retry-after" | "request-id" | "anthropic-request-id" | "x-request-id"
+            "retry-after"
+                | "retry-after-ms"
+                | "request-id"
+                | "anthropic-request-id"
+                | "x-request-id"
         ) || lower.starts_with("x-ratelimit")
             || lower.starts_with("anthropic-ratelimit");
         if !allowed {
@@ -119,6 +113,242 @@ pub fn capture_safe_headers(headers: &HeaderMap) -> BTreeMap<String, String> {
         safe.insert(lower, rendered);
     }
     safe
+}
+
+/// The call an egress request belongs to: what the retry policy and the limiter are told.
+#[derive(Debug, Clone)]
+pub(crate) struct CallSpec {
+    operation: Operation,
+    model: Option<String>,
+    started: Instant,
+}
+
+impl CallSpec {
+    pub(crate) fn dispatch(model: &str) -> Self {
+        Self::new(Operation::Dispatch, Some(model))
+    }
+
+    pub(crate) fn dispatch_stream(model: &str) -> Self {
+        Self::new(Operation::DispatchStream, Some(model))
+    }
+
+    /// One `list_models` call; every page request of it shares the call's clock.
+    pub(crate) fn list_models() -> Self {
+        Self::new(Operation::ListModels, None)
+    }
+
+    fn new(operation: Operation, model: Option<&str>) -> Self {
+        Self {
+            operation,
+            model: model.map(ToOwned::to_owned),
+            started: Instant::now(),
+        }
+    }
+}
+
+/// A non-`2xx` response as an adapter's classifier sees it: the adapter owns the vendor's error
+/// format and the `429` reason; the egress has already read the delay hint.
+pub(crate) struct ErrorResponse<'a> {
+    pub status: u16,
+    pub body: &'a [u8],
+    pub retry_after: Option<Duration>,
+    pub kind: ProviderKind,
+}
+
+/// Generic non-2xx HTTP status classification after provider-specific checks.
+pub(crate) fn classify_generic_status(
+    resp: &ErrorResponse<'_>,
+    message: String,
+) -> LlmProviderError {
+    let status = resp.status;
+    if status == 429 {
+        return LlmProviderError::RateLimited {
+            reason: rate_limit_reason(resp.kind, resp.body),
+            retry_after_seconds: resp.retry_after.map(ceil_seconds),
+        };
+    }
+    if (500..=599).contains(&status) {
+        return LlmProviderError::Transient {
+            status,
+            detail: format!("{status}: {message}"),
+        };
+    }
+    LlmProviderError::Status { status, message }
+}
+
+/// An HTTP attempt not yet reported to the observer. If the call's future is dropped first (Rust's
+/// native task cancellation), dropping the guard reports the attempt without a status
+/// (`spec/v0.1.md` §6.5).
+struct InFlightAttempt {
+    sent_at: Instant,
+    queued: Option<Duration>,
+    armed: bool,
+}
+
+impl InFlightAttempt {
+    fn new(queued: Option<Duration>) -> Self {
+        Self {
+            sent_at: Instant::now(),
+            queued,
+            armed: true,
+        }
+    }
+
+    /// Reports the attempt, ended after `duration`.
+    fn report(
+        mut self,
+        status: Option<u16>,
+        headers: Option<&HeaderMap>,
+        duration: Duration,
+        retry: Option<RetryWait>,
+    ) {
+        self.armed = false;
+        observer::attempt_end(status, headers, duration, retry, self.queued);
+    }
+}
+
+impl Drop for InFlightAttempt {
+    fn drop(&mut self) {
+        if self.armed {
+            observer::attempt_end(None, None, self.sent_at.elapsed(), None, self.queued);
+        }
+    }
+}
+
+/// An admitted attempt's permit (spec §6.2.5). It is released exactly once: explicitly with the
+/// attempt's outcome, or, when dropped first, with `cancelled`. A panicking `release` is contained.
+pub(crate) struct PermitGuard {
+    permit: Option<Box<dyn Permit>>,
+    http_status: Option<u16>,
+    safe_headers: BTreeMap<String, String>,
+}
+
+impl PermitGuard {
+    fn new(permit: Option<Box<dyn Permit>>) -> Self {
+        Self {
+            permit,
+            http_status: None,
+            safe_headers: BTreeMap::new(),
+        }
+    }
+
+    /// The attempt's response head arrived.
+    fn head(&mut self, status: u16, headers: &HeaderMap) {
+        if self.permit.is_some() {
+            self.http_status = Some(status);
+            self.safe_headers = capture_safe_headers(headers);
+        }
+    }
+
+    fn release(
+        &mut self,
+        error: Option<LlmProviderError>,
+        retry_after: Option<Duration>,
+        usage: Option<TokenUsage>,
+    ) {
+        if let Some(permit) = self.permit.take() {
+            let outcome = AttemptOutcome {
+                http_status: self.http_status,
+                error,
+                retry_after,
+                safe_headers: std::mem::take(&mut self.safe_headers),
+                usage,
+            };
+            let _ = catch_unwind(AssertUnwindSafe(|| permit.release(outcome)));
+        }
+    }
+}
+
+impl Drop for PermitGuard {
+    fn drop(&mut self) {
+        self.release(Some(LlmProviderError::Cancelled), None, None);
+    }
+}
+
+/// Polls a future inside `catch_unwind`: a panicking `Limiter::acquire` ends the call as `internal`.
+struct CatchUnwind<F>(F);
+
+impl<F: Future + Unpin> Future for CatchUnwind<F> {
+    type Output = Option<F::Output>;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        match catch_unwind(AssertUnwindSafe(|| Pin::new(&mut self.0).poll(cx))) {
+            Ok(Poll::Ready(value)) => Poll::Ready(Some(value)),
+            Ok(Poll::Pending) => Poll::Pending,
+            Err(_) => Poll::Ready(None),
+        }
+    }
+}
+
+/// How one kind of request bounds its attempts: unary calls by one deadline over the whole call,
+/// waits included; streams by `awaiting_response` per attempt.
+#[derive(Debug, Clone, Copy)]
+struct Bounds {
+    deadline: Option<tokio::time::Instant>,
+    phase: UpstreamTimeoutPhase,
+}
+
+impl Bounds {
+    fn timeout(self) -> LlmProviderError {
+        LlmProviderError::UpstreamTimeout { phase: self.phase }
+    }
+}
+
+/// An attempt that failed before any `2xx` response head arrived.
+struct Failure {
+    error: LlmProviderError,
+    status: Option<u16>,
+    headers: Option<HeaderMap>,
+    retry_after: Option<Duration>,
+    duration: Duration,
+}
+
+/// A streaming response whose `2xx` head arrived, with the permit its stream releases.
+pub(crate) struct StreamHead {
+    response: Response,
+    permit: PermitGuard,
+}
+
+/// Reads a response body under `cancel` and `timeout`. A `2xx` body is capped at
+/// `MAX_RESPONSE_BODY_BYTES` (larger fails as `parse`); an error body is truncated at
+/// `MAX_ERROR_BODY_BYTES`.
+async fn read_body(
+    mut resp: Response,
+    cancel: &CancellationToken,
+    success: bool,
+    timeout: Duration,
+    phase: UpstreamTimeoutPhase,
+) -> Result<Vec<u8>, LlmProviderError> {
+    cancel_or(cancel, async {
+        let read = async {
+            let mut buf: Vec<u8> = Vec::new();
+            while let Some(chunk) = resp.chunk().await? {
+                if success {
+                    if buf.len() + chunk.len() > MAX_RESPONSE_BODY_BYTES {
+                        return Ok(None);
+                    }
+                    buf.extend_from_slice(&chunk);
+                } else {
+                    let take = chunk.len().min(MAX_ERROR_BODY_BYTES - buf.len());
+                    buf.extend_from_slice(&chunk[..take]);
+                    if buf.len() >= MAX_ERROR_BODY_BYTES {
+                        break;
+                    }
+                }
+            }
+            Ok::<_, reqwest::Error>(Some(buf))
+        };
+        match tokio::time::timeout(timeout, read).await {
+            Ok(Ok(Some(buf))) => Ok(buf),
+            Ok(Ok(None)) => Err(LlmProviderError::parse(format!(
+                "response body exceeds {MAX_RESPONSE_BODY_BYTES} bytes"
+            ))),
+            Ok(Err(e)) if e.is_timeout() => Err(LlmProviderError::UpstreamTimeout { phase }),
+            Ok(Err(e)) => Err(LlmProviderError::http(e.without_url().to_string())),
+            Err(_) => Err(LlmProviderError::UpstreamTimeout { phase }),
+        }
+    })
+    .await
 }
 
 struct CancelBiasedStream {
@@ -189,14 +419,16 @@ async fn send_chunk(
 pub struct HttpEgress {
     client: Client,
     options: ClientOptions,
+    provider: String,
+    kind: ProviderKind,
 }
 
 impl HttpEgress {
-    /// An egress for a provider's `base_url`. A plain `http://` base URL (loopback only, §2.3)
+    /// An egress for a provider's profile. A plain `http://` base URL (loopback only, §2.3)
     /// is sent direct: environment proxy variables are ignored for it (spec §6.1).
-    pub(crate) fn for_base_url(
+    pub(crate) fn new(
         options: ClientOptions,
-        base_url: Option<&str>,
+        profile: &ProviderProfile,
     ) -> Result<Self, LlmProviderError> {
         options.validate()?;
         if options.observer.is_some() {
@@ -207,7 +439,8 @@ impl HttpEgress {
         let mut builder = Client::builder()
             .connect_timeout(options.connect_timeout)
             .redirect(reqwest::redirect::Policy::none());
-        if base_url
+        if profile
+            .base_url()
             .and_then(|url| url.get(..7))
             .is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://"))
         {
@@ -216,298 +449,346 @@ impl HttpEgress {
         let client = builder.build().map_err(|e| {
             LlmProviderError::configuration(format!("build HTTP client failed: {e}"))
         })?;
-        Ok(Self { client, options })
+        Ok(Self {
+            client,
+            options,
+            provider: profile.id().to_owned(),
+            kind: profile.kind(),
+        })
     }
 
     pub fn options(&self) -> &ClientOptions {
         &self.options
     }
 
-    /// Executes a unary request closure with `429`-only `RateLimitRetry`, total `unary_deadline`,
-    /// and biased cancellation.
-    pub async fn send_unary_with_retry<F>(
+    /// Runs a unary request through the attempt loop (spec §6.2.1) within one `unary_deadline`,
+    /// then reads and parses the `2xx` body. `classify` turns a non-`2xx` response into the call's
+    /// error; `parse` turns the `2xx` body into the result, whose `usage` is reported to the limiter.
+    pub(crate) async fn unary<T, B, C, P, U>(
         &self,
         cancel: &CancellationToken,
-        mut build_req: F,
-    ) -> Result<(u16, HeaderMap, Vec<u8>), LlmProviderError>
+        call: &CallSpec,
+        mut build_req: B,
+        classify: C,
+        parse: P,
+        usage: U,
+    ) -> Result<T, LlmProviderError>
     where
-        F: FnMut(&Client) -> Result<reqwest::RequestBuilder, LlmProviderError>,
+        B: FnMut(&Client) -> Result<reqwest::RequestBuilder, LlmProviderError>,
+        C: Fn(&ErrorResponse<'_>) -> LlmProviderError + Sync,
+        P: FnOnce(&[u8]) -> Result<T, LlmProviderError>,
+        U: FnOnce(&T) -> Option<TokenUsage>,
     {
-        let deadline = tokio::time::Instant::now() + self.options.unary_deadline;
-        let resp = self
-            .retry_429(
-                cancel,
-                Some(deadline),
-                UpstreamTimeoutPhase::RequestDeadline,
-                || build_req(&self.client),
-            )
+        let bounds = Bounds {
+            deadline: Some(tokio::time::Instant::now() + self.options.unary_deadline),
+            phase: UpstreamTimeoutPhase::RequestDeadline,
+        };
+        let (resp, mut permit) = self
+            .attempts(cancel, call, bounds, || build_req(&self.client), &classify)
             .await?;
-
-        let status = resp.status().as_u16();
-        let headers = resp.headers().clone();
-        if cancel.is_cancelled() {
-            return Err(LlmProviderError::Cancelled);
-        }
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if remaining.is_zero() {
-            return Err(LlmProviderError::UpstreamTimeout {
-                phase: UpstreamTimeoutPhase::RequestDeadline,
-            });
-        }
-        let mut resp = resp;
-        let success = resp.status().is_success();
-        let body = cancel_or(cancel, async {
-            let read = async {
-                let mut buf: Vec<u8> = Vec::new();
-                while let Some(chunk) = resp.chunk().await? {
-                    if success {
-                        if buf.len() + chunk.len() > MAX_RESPONSE_BODY_BYTES {
-                            return Ok(None);
-                        }
-                        buf.extend_from_slice(&chunk);
-                    } else {
-                        // An upstream error body is only read up to 1 MiB, then truncated.
-                        let take = chunk.len().min(MAX_ERROR_BODY_BYTES - buf.len());
-                        buf.extend_from_slice(&chunk[..take]);
-                        if buf.len() >= MAX_ERROR_BODY_BYTES {
-                            break;
-                        }
-                    }
-                }
-                Ok::<_, reqwest::Error>(Some(buf))
-            };
-            match tokio::time::timeout(remaining, read).await {
-                Ok(Ok(Some(buf))) => Ok(buf),
-                Ok(Ok(None)) => Err(LlmProviderError::parse(format!(
-                    "response body exceeds {MAX_RESPONSE_BODY_BYTES} bytes"
-                ))),
-                Ok(Err(e)) => {
-                    if e.is_timeout() {
-                        Err(LlmProviderError::UpstreamTimeout {
-                            phase: UpstreamTimeoutPhase::RequestDeadline,
-                        })
-                    } else {
-                        Err(LlmProviderError::http(e.without_url().to_string()))
-                    }
-                }
-                Err(_) => Err(LlmProviderError::UpstreamTimeout {
-                    phase: UpstreamTimeoutPhase::RequestDeadline,
-                }),
-            }
-        })
-        .await?;
-        Ok((status, headers, body))
-    }
-
-    /// Executes a streaming request closure with `429`-only `RateLimitRetry`, `awaiting_response`
-    /// header timeout, and biased cancellation.
-    pub async fn send_stream_with_retry<F>(
-        &self,
-        cancel: &CancellationToken,
-        mut build_req: F,
-    ) -> Result<Response, LlmProviderError>
-    where
-        F: FnMut(&Client) -> Result<reqwest::RequestBuilder, LlmProviderError>,
-    {
-        // Stream idle is measured on raw wire bytes, so the body must not be content-encoded.
-        let resp = self
-            .retry_429(cancel, None, UpstreamTimeoutPhase::AwaitingResponse, || {
-                build_req(&self.client)
-                    .map(|req| req.header(reqwest::header::ACCEPT_ENCODING, "identity"))
-            })
-            .await?;
-        // A server that ignores `identity` would feed compressed bytes to the SSE parser: refuse.
-        if resp.status().is_success() {
-            let encoded = resp
-                .headers()
-                .get_all(reqwest::header::CONTENT_ENCODING)
-                .iter()
-                .filter_map(|v| v.to_str().ok())
-                .flat_map(|v| v.split(','))
-                .map(str::trim)
-                .any(|v| !v.is_empty() && !v.eq_ignore_ascii_case("identity"));
-            if encoded {
-                return Err(LlmProviderError::parse(
-                    "streaming response is content-encoded although identity was requested",
-                ));
-            }
-        }
-        Ok(resp)
-    }
-
-    async fn retry_429<F>(
-        &self,
-        cancel: &CancellationToken,
-        overall_deadline: Option<tokio::time::Instant>,
-        timeout_phase: UpstreamTimeoutPhase,
-        mut build_req: F,
-    ) -> Result<Response, LlmProviderError>
-    where
-        F: FnMut() -> Result<reqwest::RequestBuilder, LlmProviderError>,
-    {
-        let mut attempt = 0usize;
-        loop {
+        let result = async {
             if cancel.is_cancelled() {
                 return Err(LlmProviderError::Cancelled);
             }
-            let step_timeout = match overall_deadline {
-                Some(dl) => {
-                    let rem = dl.saturating_duration_since(tokio::time::Instant::now());
-                    if rem.is_zero() {
-                        return Err(LlmProviderError::UpstreamTimeout {
-                            phase: timeout_phase,
-                        });
-                    }
-                    rem
-                }
-                None => self.options.awaiting_response,
-            };
+            let remaining = self.remaining(bounds)?;
+            let body = read_body(resp, cancel, true, remaining, bounds.phase).await?;
+            parse(&body)
+        }
+        .await;
+        match &result {
+            Ok(value) => permit.release(None, None, usage(value)),
+            Err(e) => permit.release(Some(e.clone()), None, None),
+        }
+        result
+    }
 
-            let req = build_req()?;
-            let sent_at = std::time::Instant::now();
-            let in_flight = InFlightAttempt(Some(sent_at));
-            let sent = cancel_or(cancel, async {
-                match tokio::time::timeout(step_timeout, req.send()).await {
-                    Ok(Ok(r)) => Ok(r),
-                    Ok(Err(e)) => {
-                        if e.is_timeout() {
-                            Err(LlmProviderError::UpstreamTimeout {
-                                phase: timeout_phase,
-                            })
-                        } else {
-                            Err(LlmProviderError::http(e.without_url().to_string()))
-                        }
-                    }
-                    Err(_) => Err(LlmProviderError::UpstreamTimeout {
-                        phase: timeout_phase,
-                    }),
+    /// Runs a streaming request through the attempt loop (spec §6.2.1), each attempt bounded by
+    /// `awaiting_response`, until a `2xx` head arrives.
+    pub(crate) async fn stream<B, C>(
+        &self,
+        cancel: &CancellationToken,
+        call: &CallSpec,
+        mut build_req: B,
+        classify: C,
+    ) -> Result<StreamHead, LlmProviderError>
+    where
+        B: FnMut(&Client) -> Result<reqwest::RequestBuilder, LlmProviderError>,
+        C: Fn(&ErrorResponse<'_>) -> LlmProviderError + Sync,
+    {
+        let bounds = Bounds {
+            deadline: None,
+            phase: UpstreamTimeoutPhase::AwaitingResponse,
+        };
+        // Stream idle is measured on raw wire bytes, so the body must not be content-encoded.
+        let (response, mut permit) = self
+            .attempts(
+                cancel,
+                call,
+                bounds,
+                || {
+                    build_req(&self.client)
+                        .map(|req| req.header(reqwest::header::ACCEPT_ENCODING, "identity"))
+                },
+                &classify,
+            )
+            .await?;
+        // A server that ignores `identity` would feed compressed bytes to the SSE parser: refuse.
+        let encoded = response
+            .headers()
+            .get_all(reqwest::header::CONTENT_ENCODING)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|v| v.split(','))
+            .map(str::trim)
+            .any(|v| !v.is_empty() && !v.eq_ignore_ascii_case("identity"));
+        if encoded {
+            let error = LlmProviderError::parse(
+                "streaming response is content-encoded although identity was requested",
+            );
+            permit.release(Some(error.clone()), None, None);
+            return Err(error);
+        }
+        Ok(StreamHead { response, permit })
+    }
+
+    /// The time left before a unary call's deadline, or the per-attempt `awaiting_response`.
+    fn remaining(&self, bounds: Bounds) -> Result<Duration, LlmProviderError> {
+        match bounds.deadline {
+            Some(deadline) => {
+                let rem = deadline.saturating_duration_since(tokio::time::Instant::now());
+                if rem.is_zero() {
+                    Err(bounds.timeout())
+                } else {
+                    Ok(rem)
                 }
-            })
-            .await;
-            in_flight.disarm();
-            let resp = match sent {
-                Ok(resp) => resp,
+            }
+            None => Ok(self.options.awaiting_response),
+        }
+    }
+
+    /// The attempt loop (spec §6.2.1): admit, send, classify, release, decide. Returns the first
+    /// response with a `2xx` head and its still-held permit, or the call's error.
+    async fn attempts<B>(
+        &self,
+        cancel: &CancellationToken,
+        call: &CallSpec,
+        bounds: Bounds,
+        mut build_req: B,
+        classify: &(dyn Fn(&ErrorResponse<'_>) -> LlmProviderError + Sync),
+    ) -> Result<(Response, PermitGuard), LlmProviderError>
+    where
+        B: FnMut() -> Result<reqwest::RequestBuilder, LlmProviderError>,
+    {
+        let mut attempt = 0u32;
+        loop {
+            attempt = attempt.saturating_add(1);
+            if cancel.is_cancelled() {
+                return Err(LlmProviderError::Cancelled);
+            }
+            let req = build_req()?;
+            let (mut permit, queued) = self.admit(cancel, call, bounds).await?;
+            let step_timeout = match self.remaining(bounds) {
+                Ok(t) => t,
                 Err(e) => {
-                    observer::attempt_end(None, None, sent_at, None);
+                    permit.release(Some(e.clone()), None, None);
                     return Err(e);
                 }
             };
-
-            let status = resp.status().as_u16();
-            if status != 429 || attempt >= self.options.max_rate_limit_retries {
-                observer::attempt_end(Some(status), Some(resp.headers()), sent_at, None);
-                return Ok(resp);
-            }
-
-            let (delay, source) = match resp
-                .headers()
-                .get("retry-after")
-                .and_then(|v| v.to_str().ok())
-                .and_then(|s| parse_retry_after(s, SystemTime::now(), self.options.max_retry_after))
-            {
-                Some(d) => (d, RetrySource::RetryAfter),
-                None => (
-                    exponential_backoff(
-                        attempt,
-                        self.options.retry_backoff_base,
-                        self.options.retry_backoff_ceiling,
-                    ),
-                    RetrySource::Backoff,
-                ),
+            let in_flight = InFlightAttempt::new(queued);
+            let sent = cancel_or(cancel, async {
+                match tokio::time::timeout(step_timeout, req.send()).await {
+                    Ok(Ok(r)) => Ok(r),
+                    Ok(Err(e)) if e.is_timeout() => Err(bounds.timeout()),
+                    Ok(Err(e)) => Err(LlmProviderError::http(e.without_url().to_string())),
+                    Err(_) => Err(bounds.timeout()),
+                }
+            })
+            .await;
+            let failure = match sent {
+                Err(error) => Failure {
+                    error,
+                    status: None,
+                    headers: None,
+                    retry_after: None,
+                    duration: in_flight.sent_at.elapsed(),
+                },
+                Ok(resp) => {
+                    let status = resp.status().as_u16();
+                    let duration = in_flight.sent_at.elapsed();
+                    permit.head(status, resp.headers());
+                    if (200..300).contains(&status) {
+                        in_flight.report(Some(status), Some(resp.headers()), duration, None);
+                        return Ok((resp, permit));
+                    }
+                    let headers = resp.headers().clone();
+                    let retry_after = parse_delay_hint(&headers, SystemTime::now());
+                    let body_timeout = match bounds.deadline {
+                        Some(deadline) => {
+                            deadline.saturating_duration_since(tokio::time::Instant::now())
+                        }
+                        None => self.options.awaiting_response,
+                    };
+                    let error =
+                        match read_body(resp, cancel, false, body_timeout, bounds.phase).await {
+                            Ok(body) => classify(&ErrorResponse {
+                                status,
+                                body: &body,
+                                retry_after,
+                                kind: self.kind,
+                            }),
+                            Err(e) => e,
+                        };
+                    Failure {
+                        error,
+                        status: Some(status),
+                        headers: Some(headers),
+                        retry_after,
+                        duration,
+                    }
+                }
             };
-            observer::attempt_end(
-                Some(status),
-                Some(resp.headers()),
-                sent_at,
+            permit.release(Some(failure.error.clone()), failure.retry_after, None);
+
+            // Retryable in kind: a non-2xx, non-3xx status, a transport error or a timeout, all
+            // before any 2xx head. Never a cancellation or a refused redirect.
+            let redirect = failure.status.is_some_and(|s| (300..400).contains(&s));
+            let cancelled = failure.error == LlmProviderError::Cancelled;
+            let decision = if redirect || cancelled {
+                RetryDecision::Stop
+            } else {
+                self.decide(call, attempt, &failure)
+            };
+            let (delay, source) = match decision {
+                RetryDecision::Stop => {
+                    in_flight.report(
+                        failure.status,
+                        failure.headers.as_ref(),
+                        failure.duration,
+                        None,
+                    );
+                    return Err(failure.error);
+                }
+                RetryDecision::Retry { delay, source } => (delay, source),
+            };
+            if delay.subsec_nanos() % 1_000_000 != 0 {
+                in_flight.report(
+                    failure.status,
+                    failure.headers.as_ref(),
+                    failure.duration,
+                    None,
+                );
+                return Err(LlmProviderError::internal(
+                    "retry policy returned a delay that is not a whole number of milliseconds",
+                ));
+            }
+            in_flight.report(
+                failure.status,
+                failure.headers.as_ref(),
+                failure.duration,
                 Some(RetryWait {
                     delay_ms: u64::try_from(delay.as_millis()).unwrap_or(u64::MAX),
                     source,
                 }),
             );
-            // Release the 429 HTTP response/connection immediately before sleeping.
-            drop(resp);
-            attempt += 1;
-
-            if !delay.is_zero() {
-                if let Some(dl) = overall_deadline {
-                    if cancel.is_cancelled() {
-                        return Err(LlmProviderError::Cancelled);
-                    }
-                    let rem = dl.saturating_duration_since(tokio::time::Instant::now());
-                    if rem.is_zero() {
-                        return Err(LlmProviderError::UpstreamTimeout {
-                            phase: timeout_phase,
-                        });
-                    }
-                    if delay >= rem {
-                        cancel_or(cancel, async {
-                            tokio::time::sleep(rem).await;
-                            Err::<(), LlmProviderError>(LlmProviderError::UpstreamTimeout {
-                                phase: timeout_phase,
-                            })
-                        })
-                        .await?;
-                    }
-                }
-                cancel_or(cancel, async {
-                    tokio::time::sleep(delay).await;
-                    Ok(())
-                })
-                .await?;
-            }
+            drop(failure);
+            self.wait(cancel, bounds, delay).await?;
         }
     }
 
-    /// Reads a non-2xx streaming error body bounded by `cancel_or`, `awaiting_response` timeout,
-    /// and `MAX_ERROR_BODY_BYTES` so stalled or oversized vendor error bodies never hang.
-    pub async fn read_error_body(
+    /// Asks the limiter, when one is set, to admit the attempt; returns its permit and the time
+    /// spent waiting. A unary call's deadline bounds the wait.
+    async fn admit(
         &self,
-        resp: Response,
         cancel: &CancellationToken,
-    ) -> Result<Vec<u8>, LlmProviderError> {
-        let timeout = self.options.awaiting_response;
-        cancel_or(cancel, async {
-            match tokio::time::timeout(timeout, async {
-                let mut stream = resp.bytes_stream();
-                let mut buf = Vec::new();
-                while let Some(chunk) = stream.next().await {
-                    let bytes = chunk.map_err(|e| {
-                        if e.is_timeout() {
-                            LlmProviderError::UpstreamTimeout {
-                                phase: UpstreamTimeoutPhase::AwaitingResponse,
-                            }
-                        } else {
-                            LlmProviderError::http(e.without_url().to_string())
-                        }
-                    })?;
-                    let remaining = MAX_ERROR_BODY_BYTES.saturating_sub(buf.len());
-                    if remaining == 0 {
-                        break;
-                    }
-                    let take = bytes.len().min(remaining);
-                    buf.extend_from_slice(&bytes[..take]);
-                    if buf.len() >= MAX_ERROR_BODY_BYTES {
-                        break;
-                    }
-                }
-                Ok::<Vec<u8>, LlmProviderError>(buf)
-            })
-            .await
-            {
-                Ok(res) => res,
-                Err(_) => Err(LlmProviderError::UpstreamTimeout {
-                    phase: UpstreamTimeoutPhase::AwaitingResponse,
-                }),
+        call: &CallSpec,
+        bounds: Bounds,
+    ) -> Result<(PermitGuard, Option<Duration>), LlmProviderError> {
+        let Some(limiter) = &self.options.limiter else {
+            return Ok((PermitGuard::new(None), None));
+        };
+        let info = CallInfo {
+            operation: call.operation,
+            provider: self.provider.clone(),
+            provider_kind: self.kind,
+            model: call.model.clone(),
+        };
+        let started = Instant::now();
+        let panicked = || LlmProviderError::internal("limiter acquire panicked");
+        let acquire = catch_unwind(AssertUnwindSafe(|| limiter.acquire(&info, cancel)))
+            .map_err(|_| panicked())?;
+        let acquire = async {
+            match CatchUnwind(acquire).await {
+                Some(result) => result,
+                None => Err(panicked()),
             }
+        };
+        let permit = cancel_or(cancel, async {
+            match bounds.deadline {
+                Some(deadline) => tokio::time::timeout_at(deadline, acquire)
+                    .await
+                    .unwrap_or_else(|_| Err(bounds.timeout())),
+                None => acquire.await,
+            }
+        })
+        .await?;
+        Ok((PermitGuard::new(Some(permit)), Some(started.elapsed())))
+    }
+
+    /// Calls the retry policy; a panic inside it counts as `Stop` (spec §6.2.2).
+    fn decide(&self, call: &CallSpec, attempt: u32, failure: &Failure) -> RetryDecision {
+        let context = RetryContext {
+            operation: call.operation,
+            provider: self.provider.clone(),
+            provider_kind: self.kind,
+            model: call.model.clone(),
+            attempt,
+            elapsed: call.started.elapsed(),
+            error: failure.error.clone(),
+            retry_after: failure.retry_after,
+        };
+        catch_unwind(AssertUnwindSafe(|| {
+            self.options.retry_policy.decide(&context)
+        }))
+        .unwrap_or(RetryDecision::Stop)
+    }
+
+    /// Sleeps a retry's delay, cancellably. A wait that would outlast a unary call's deadline
+    /// ends at the deadline as `upstream_timeout`.
+    async fn wait(
+        &self,
+        cancel: &CancellationToken,
+        bounds: Bounds,
+        delay: Duration,
+    ) -> Result<(), LlmProviderError> {
+        if delay.is_zero() {
+            return Ok(());
+        }
+        if bounds.deadline.is_some() {
+            if cancel.is_cancelled() {
+                return Err(LlmProviderError::Cancelled);
+            }
+            let rem = self.remaining(bounds)?;
+            if delay >= rem {
+                return cancel_or(cancel, async {
+                    tokio::time::sleep(rem).await;
+                    Err(bounds.timeout())
+                })
+                .await;
+            }
+        }
+        cancel_or(cancel, async {
+            tokio::time::sleep(delay).await;
+            Ok(())
         })
         .await
     }
 
     /// Drives an HTTP SSE response stream with raw-byte `stream_idle` liveness, biased cancel,
-    /// and prompt teardown when the consumer drops the stream.
-    pub fn spawn_sse_stream<T>(
+    /// and prompt teardown when the consumer drops the stream. The permit is released when the
+    /// stream ends, fails, or is dropped.
+    pub(crate) fn spawn_sse_stream<T>(
         &self,
-        response: Response,
+        head: StreamHead,
         initial_chunks: Vec<StreamingChunk>,
         cancel: CancellationToken,
         translate: T,
@@ -515,7 +796,7 @@ impl HttpEgress {
     where
         T: FnMut(SseEvent) -> Result<Vec<StreamingChunk>, LlmProviderError> + Send + 'static,
     {
-        let byte_stream = response.bytes_stream().map(|item| {
+        let byte_stream = head.response.bytes_stream().map(|item| {
             item.map_err(|e| {
                 if e.is_timeout() {
                     LlmProviderError::UpstreamTimeout {
@@ -529,6 +810,7 @@ impl HttpEgress {
         spawn_sse_byte_stream(
             self.options.stream_idle,
             byte_stream,
+            head.permit,
             initial_chunks,
             cancel,
             translate,
@@ -536,9 +818,40 @@ impl HttpEgress {
     }
 }
 
+/// Sends chunks in order, noting the latest `message_delta` usage; `false` once the consumer is gone.
+async fn send_chunks(
+    tx: &mpsc::Sender<Result<StreamingChunk, LlmProviderError>>,
+    cancel: &CancellationToken,
+    chunks: Vec<StreamingChunk>,
+    usage: &mut TokenUsage,
+) -> bool {
+    for chunk in chunks {
+        if let StreamingChunk::MessageDelta { usage: Some(u), .. } = &chunk {
+            *usage = *u;
+        }
+        if !send_chunk(tx, cancel, Ok(chunk)).await {
+            return false;
+        }
+    }
+    true
+}
+
+/// Releases the stream's permit with its error, then delivers the error, so a consumer that sees
+/// the error also sees the permit released.
+async fn fail(
+    tx: &mpsc::Sender<Result<StreamingChunk, LlmProviderError>>,
+    cancel: &CancellationToken,
+    permit: &mut PermitGuard,
+    error: LlmProviderError,
+) {
+    permit.release(Some(error.clone()), None, None);
+    let _ = send_chunk(tx, cancel, Err(error)).await;
+}
+
 pub(crate) fn spawn_sse_byte_stream<S, B, T>(
     idle: Duration,
     byte_stream: S,
+    mut permit: PermitGuard,
     initial_chunks: Vec<StreamingChunk>,
     cancel: CancellationToken,
     mut translate: T,
@@ -550,15 +863,15 @@ where
 {
     let (tx, rx) = mpsc::channel::<Result<StreamingChunk, LlmProviderError>>(32);
     let stream_cancel = cancel.clone();
+    // Every early return drops `permit`, which releases it as `cancelled`.
     tokio::spawn(async move {
         if cancel.is_cancelled() {
             let _ = tx.try_send(Err(LlmProviderError::Cancelled));
             return;
         }
-        for chunk in initial_chunks {
-            if !send_chunk(&tx, &cancel, Ok(chunk)).await {
-                return;
-            }
+        let mut usage = TokenUsage::default();
+        if !send_chunks(&tx, &cancel, initial_chunks, &mut usage).await {
+            return;
         }
         tokio::pin!(byte_stream);
         let mut parser = SseParser::new();
@@ -577,45 +890,39 @@ where
                 item = tokio::time::timeout_at(idle_deadline, byte_stream.next()) => item,
             };
 
-            match next_item {
+            let events = match next_item {
                 Err(_) => {
-                    let _ = send_chunk(
-                        &tx,
-                        &cancel,
-                        Err(LlmProviderError::UpstreamTimeout {
-                            phase: UpstreamTimeoutPhase::StreamIdle,
-                        }),
-                    )
-                    .await;
+                    let error = LlmProviderError::UpstreamTimeout {
+                        phase: UpstreamTimeoutPhase::StreamIdle,
+                    };
+                    fail(&tx, &cancel, &mut permit, error).await;
                     return;
                 }
-                Ok(None) => {
-                    match parser.finish() {
-                        Ok(events) => {
-                            for ev in events {
-                                match translate(ev) {
-                                    Ok(chunks) => {
-                                        for c in chunks {
-                                            if !send_chunk(&tx, &cancel, Ok(c)).await {
-                                                return;
-                                            }
-                                        }
-                                    }
-                                    Err(e) => {
-                                        let _ = send_chunk(&tx, &cancel, Err(e)).await;
+                Ok(None) => match parser.finish() {
+                    Ok(events) => {
+                        for ev in events {
+                            match translate(ev) {
+                                Ok(chunks) => {
+                                    if !send_chunks(&tx, &cancel, chunks, &mut usage).await {
                                         return;
                                     }
                                 }
+                                Err(e) => {
+                                    fail(&tx, &cancel, &mut permit, e).await;
+                                    return;
+                                }
                             }
                         }
-                        Err(e) => {
-                            let _ = send_chunk(&tx, &cancel, Err(e.into())).await;
-                        }
+                        permit.release(None, None, Some(usage));
+                        return;
                     }
-                    return;
-                }
+                    Err(e) => {
+                        fail(&tx, &cancel, &mut permit, e.into()).await;
+                        return;
+                    }
+                },
                 Ok(Some(Err(err))) => {
-                    let _ = send_chunk(&tx, &cancel, Err(err)).await;
+                    fail(&tx, &cancel, &mut permit, err).await;
                     return;
                 }
                 Ok(Some(Ok(chunk_bytes))) => {
@@ -624,27 +931,25 @@ where
                         continue;
                     }
                     idle_deadline = tokio::time::Instant::now() + idle;
-                    let events = match parser.push_bytes(slice) {
+                    match parser.push_bytes(slice) {
                         Ok(evs) => evs,
                         Err(e) => {
-                            let _ = send_chunk(&tx, &cancel, Err(e.into())).await;
+                            fail(&tx, &cancel, &mut permit, e.into()).await;
                             return;
                         }
-                    };
-                    for ev in events {
-                        match translate(ev) {
-                            Ok(chunks) => {
-                                for c in chunks {
-                                    if !send_chunk(&tx, &cancel, Ok(c)).await {
-                                        return;
-                                    }
-                                }
-                            }
-                            Err(e) => {
-                                let _ = send_chunk(&tx, &cancel, Err(e)).await;
-                                return;
-                            }
+                    }
+                }
+            };
+            for ev in events {
+                match translate(ev) {
+                    Ok(chunks) => {
+                        if !send_chunks(&tx, &cancel, chunks, &mut usage).await {
+                            return;
                         }
+                    }
+                    Err(e) => {
+                        fail(&tx, &cancel, &mut permit, e).await;
+                        return;
                     }
                 }
             }
@@ -653,35 +958,9 @@ where
     Box::pin(CancelBiasedStream::new(rx, stream_cancel))
 }
 
-/// Generic non-2xx HTTP status classification after provider-specific checks.
-pub fn classify_generic_status(
-    status: u16,
-    headers: &HeaderMap,
-    message: String,
-    max_retry_after: Duration,
-) -> LlmProviderError {
-    if status == 429 {
-        let retry_after_seconds = headers
-            .get("retry-after")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| parse_retry_after(s, SystemTime::now(), max_retry_after))
-            .map(|d| d.as_secs());
-        return LlmProviderError::RateLimited {
-            retry_after_seconds,
-        };
-    }
-    if (500..=599).contains(&status) {
-        return LlmProviderError::Transient {
-            status,
-            detail: format!("{status}: {message}"),
-        };
-    }
-    LlmProviderError::Status { status, message }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{CancelBiasedStream, spawn_sse_byte_stream};
+    use super::{CancelBiasedStream, PermitGuard, spawn_sse_byte_stream};
     use crate::error::{LlmProviderError, UpstreamTimeoutPhase};
     use crate::types::StreamingChunk;
     use futures_core::Stream;
@@ -718,6 +997,7 @@ mod tests {
         let mut stream = spawn_sse_byte_stream(
             Duration::from_millis(60),
             ReceiverByteStream(rx),
+            PermitGuard::new(None),
             Vec::new(),
             cancel,
             |_ev| Ok(Vec::new()),

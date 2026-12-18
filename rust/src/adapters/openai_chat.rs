@@ -2,8 +2,10 @@ use crate::adapters::{
     encode_path_segment, encode_query_value, parse_openai_error, parse_openai_models_list,
 };
 use crate::credential::{ProviderAuthMode, ProviderCredential};
-use crate::egress::{HttpEgress, classify_generic_status, sensitive_header_value};
-use crate::error::LlmProviderError;
+use crate::egress::{
+    CallSpec, ErrorResponse, HttpEgress, classify_generic_status, sensitive_header_value,
+};
+use crate::error::{LlmProviderError, RateLimitReason};
 use crate::profile::{ProviderKind, ProviderProfile};
 use crate::provider::{ChunkStream, ClientOptions, LlmProvider, preflight_check};
 use crate::schema::is_strict_conformant;
@@ -68,7 +70,7 @@ impl OpenAiChatProvider {
                 ProviderCapability::MultiTurnReasoning,
             ])
         });
-        let egress = HttpEgress::for_base_url(options, profile.base_url())?;
+        let egress = HttpEgress::new(options, &profile)?;
         Ok(Self {
             profile,
             credential,
@@ -101,7 +103,7 @@ impl OpenAiChatProvider {
                 ProviderCapability::MultiTurnReasoning,
             ])
         });
-        let egress = HttpEgress::for_base_url(options, profile.base_url())?;
+        let egress = HttpEgress::new(options, &profile)?;
         Ok(Self {
             profile,
             credential: Some(cred),
@@ -240,23 +242,15 @@ impl OpenAiChatProvider {
         self.apply_auth_and_vendor_headers(req)
     }
 
-    fn classify_error(
-        &self,
-        status: u16,
-        headers: &reqwest::header::HeaderMap,
-        raw_body: &[u8],
-        model: &str,
-    ) -> LlmProviderError {
+    fn classify_error(&self, resp: &ErrorResponse<'_>, model: &str) -> LlmProviderError {
         if self.dialect == ChatDialect::OpenRouter
-            && let Some(err) = classify_openrouter_error(status, raw_body)
+            && let Some(err) = classify_openrouter_error(resp.status, resp.body)
         {
             return err;
         }
-        match parse_openai_error(status, raw_body, model) {
+        match parse_openai_error(resp.status, resp.body, model) {
             Ok(err) => err,
-            Err(msg) => {
-                classify_generic_status(status, headers, msg, self.egress.options().max_retry_after)
-            }
+            Err(msg) => classify_generic_status(resp, msg),
         }
     }
 }
@@ -294,32 +288,31 @@ impl LlmProvider for OpenAiChatProvider {
         let body = build_chat_body(&request, false, self.dialect, self.egress.options())?;
         let url = self.endpoint_url()?;
 
-        let (status, headers, raw_body) = self
-            .egress
-            .send_unary_with_retry(cancel, |client| {
-                Ok(self.apply_headers(client.post(&url), false)?.json(&body))
-            })
-            .await?;
-
-        if !(200..300).contains(&status) {
-            return Err(self.classify_error(status, &headers, &raw_body, &request.model));
-        }
-
-        let val: Value = serde_json::from_slice(&raw_body)
-            .map_err(|e| LlmProviderError::parse(format!("invalid Chat Completions JSON: {e}")))?;
-        if val.get("error").is_some_and(Value::is_object) {
-            return Err(classify_chat_error_body(
-                &val,
-                &raw_body,
-                &request.model,
-                self.dialect == ChatDialect::OpenRouter,
-            ));
-        }
-        parse_chat_body(
-            &val,
-            &request.model,
-            self.dialect == ChatDialect::OpenRouter,
-        )
+        let model = request.model.as_str();
+        let is_openrouter = self.dialect == ChatDialect::OpenRouter;
+        self.egress
+            .unary(
+                cancel,
+                &CallSpec::dispatch(model),
+                |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
+                |resp| self.classify_error(resp, model),
+                |raw_body| {
+                    let val: Value = serde_json::from_slice(raw_body).map_err(|e| {
+                        LlmProviderError::parse(format!("invalid Chat Completions JSON: {e}"))
+                    })?;
+                    if val.get("error").is_some_and(Value::is_object) {
+                        return Err(classify_chat_error_body(
+                            &val,
+                            raw_body,
+                            model,
+                            is_openrouter,
+                        ));
+                    }
+                    parse_chat_body(&val, model, is_openrouter)
+                },
+                |response| Some(response.usage),
+            )
+            .await
     }
 
     async fn dispatch_stream(
@@ -331,19 +324,15 @@ impl LlmProvider for OpenAiChatProvider {
         let body = build_chat_body(&request, true, self.dialect, self.egress.options())?;
         let url = self.endpoint_url()?;
 
-        let resp = self
+        let head = self
             .egress
-            .send_stream_with_retry(cancel, |client| {
-                Ok(self.apply_headers(client.post(&url), true)?.json(&body))
-            })
+            .stream(
+                cancel,
+                &CallSpec::dispatch_stream(&request.model),
+                |client| Ok(self.apply_headers(client.post(&url), true)?.json(&body)),
+                |resp| self.classify_error(resp, &request.model),
+            )
             .await?;
-
-        let status = resp.status().as_u16();
-        if !(200..300).contains(&status) {
-            let headers = resp.headers().clone();
-            let raw_body = self.egress.read_error_body(resp, cancel).await?;
-            return Err(self.classify_error(status, &headers, &raw_body, &request.model));
-        }
 
         let initial = vec![StreamingChunk::ModelId {
             model: request.model.clone(),
@@ -355,7 +344,7 @@ impl LlmProvider for OpenAiChatProvider {
         };
         Ok(self
             .egress
-            .spawn_sse_stream(resp, initial, cancel.clone(), move |ev| {
+            .spawn_sse_stream(head, initial, cancel.clone(), move |ev| {
                 translator.translate(ev)
             }))
     }
@@ -368,17 +357,22 @@ impl LlmProvider for OpenAiChatProvider {
             return Err(LlmProviderError::Cancelled);
         }
         let url = self.models_url()?;
-        let (status, headers, raw_body) = self
-            .egress
-            .send_unary_with_retry(cancel, |client| {
-                self.apply_auth_and_vendor_headers(client.get(&url))
-            })
-            .await?;
-
-        if !(200..300).contains(&status) {
-            return Err(self.classify_error(status, &headers, &raw_body, ""));
-        }
-        parse_openai_models_list(self, &raw_body, self.dialect == ChatDialect::OpenRouter)
+        self.egress
+            .unary(
+                cancel,
+                &CallSpec::list_models(),
+                |client| self.apply_auth_and_vendor_headers(client.get(&url)),
+                |resp| self.classify_error(resp, ""),
+                |raw_body| {
+                    parse_openai_models_list(
+                        self,
+                        raw_body,
+                        self.dialect == ChatDialect::OpenRouter,
+                    )
+                },
+                |_| None,
+            )
+            .await
     }
 }
 
@@ -825,6 +819,7 @@ fn classify_chat_error_body(
                 || ty == Some("rate_limit_error")
             {
                 LlmProviderError::RateLimited {
+                    reason: RateLimitReason::Rate,
                     retry_after_seconds: None,
                 }
             } else if let Some(s) = code_u16
