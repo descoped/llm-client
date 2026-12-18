@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -330,7 +331,58 @@ func PreflightCheck(ctx context.Context, provider LlmProvider, req LlmRequest, s
 		}
 	case ProviderKindGemini, ProviderKindAnthropic:
 	}
-	return refuseNonValueVariants(req)
+	if err := refuseNonValueVariants(req); err != nil {
+		return err
+	}
+	if !wellFormedText(reflect.ValueOf(req)) {
+		return NewConfigurationError(errNotWellFormed)
+	}
+	return nil
+}
+
+// errNotWellFormed is the configuration error for text that is not well-formed Unicode.
+const errNotWellFormed = "request is not encodable: a string is not well-formed Unicode"
+
+// wellFormedText reports whether every string reachable from v is valid UTF-8 (spec §7,
+// "Well-formed text"): encoding/json would send each invalid byte as U+FFFD without a word. Every
+// string of a request goes through here, in one pass before any network call; byte slices are
+// opaque values, not text. It reads values only, never through Interface, so unexported fields
+// are read too.
+func wellFormedText(v reflect.Value) bool {
+	switch v.Kind() {
+	case reflect.String:
+		return utf8.ValidString(v.String())
+	case reflect.Pointer, reflect.Interface:
+		return v.IsNil() || wellFormedText(v.Elem())
+	case reflect.Slice, reflect.Array:
+		if v.Type().Elem().Kind() == reflect.Uint8 {
+			return true
+		}
+		for i := range v.Len() {
+			if !wellFormedText(v.Index(i)) {
+				return false
+			}
+		}
+		return true
+	case reflect.Map:
+		iter := v.MapRange()
+		for iter.Next() {
+			if !wellFormedText(iter.Key()) || !wellFormedText(iter.Value()) {
+				return false
+			}
+		}
+		return true
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if !wellFormedText(v.Field(i)) {
+				return false
+			}
+		}
+		return true
+	default:
+		// Numbers, booleans and the invalid zero Value hold no text.
+		return true
+	}
 }
 
 // refuseNonValueVariants fails closed on request values that satisfy a closed type but that no

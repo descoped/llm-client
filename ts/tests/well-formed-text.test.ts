@@ -1,0 +1,120 @@
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  anthropic,
+  azureOpenai,
+  createRequest,
+  gemini,
+  LlmClientError,
+  type LlmProvider,
+  type Message,
+  openai,
+  openaiCompatible,
+  userMessage,
+} from "../src/index.js";
+
+// spec §7, "Well-formed text": a string that is not well-formed Unicode is refused with
+// `configuration` before the network, never sent replaced or as a `\ud800` escape. Every provider
+// below points at a closed loopback port, so a request that got through would fail as transport.
+const CLOSED = "http://127.0.0.1:1";
+const LONE = "a\ud800b";
+
+async function kindOf(call: () => Promise<unknown>): Promise<string> {
+  try {
+    await call();
+  } catch (err) {
+    expect(err).toBeInstanceOf(LlmClientError);
+    return (err as LlmClientError).kind;
+  }
+  return "ok";
+}
+
+function request(model: string, messages: Message[]) {
+  return createRequest({ model, messages, max_tokens: 16 });
+}
+
+describe("well-formed request text", () => {
+  it("refuses a lone surrogate in the body, unary and streamed", async () => {
+    const provider = openaiCompatible(CLOSED);
+    const req = request("m", [userMessage(LONE)]);
+    expect(await kindOf(() => provider.dispatch(req))).toBe("configuration");
+    const firstChunk = async () => {
+      for await (const chunk of await provider.dispatchStream(req)) {
+        return chunk;
+      }
+      return undefined;
+    };
+    expect(await kindOf(firstChunk)).toBe("configuration");
+  });
+
+  it("refuses a lone surrogate in a replayed tool call's arguments", async () => {
+    const provider = openai("sk-test", { base_url: CLOSED });
+    const req = request("m", [
+      userMessage("hi"),
+      { role: "assistant", content: [{ kind: "tool_use", id: "c1", name: "t", input: { k: "\udc00" } }] },
+      { role: "user", content: [{ kind: "tool_result", tool_use_id: "c1", output: "ok", is_error: false }] },
+    ]);
+    expect(await kindOf(() => provider.dispatch(req))).toBe("configuration");
+  });
+
+  it("refuses a lone surrogate in a URL path segment and a query value", async () => {
+    const vertexless = gemini("key", { base_url: CLOSED });
+    expect(await kindOf(() => vertexless.dispatch(request(`g-${LONE}`, [userMessage("hi")])))).toBe(
+      "configuration",
+    );
+    const azure = azureOpenai(CLOSED, "dep", `2024-${LONE}`, "key");
+    expect(await kindOf(() => azure.dispatch(request("m", [userMessage("hi")])))).toBe("configuration");
+    expect(await kindOf(() => azure.listModels())).toBe("configuration");
+  });
+
+  it("sends well-formed text that only looks like an escape", async () => {
+    const provider = openaiCompatible(CLOSED);
+    for (const text of ["back\\ud800slash", "\\\\ud800", "pair 😀 😀"]) {
+      const kind = await kindOf(() => provider.dispatch(request("m", [userMessage(text)])));
+      expect(kind, text).not.toBe("configuration");
+    }
+  });
+});
+
+describe("well-formed pagination cursors", () => {
+  let server: Server;
+  let base: string;
+  // The first request gets `first`, every later one `last`: a client that followed the cursor
+  // would list models and pass.
+  let first = "";
+  let last = "";
+  let answered = false;
+
+  beforeAll(async () => {
+    server = createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(answered ? last : first);
+      answered = true;
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  afterAll(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  async function listKind(provider: LlmProvider): Promise<string> {
+    return kindOf(() => provider.listModels());
+  }
+
+  it("fails an Anthropic last_id that is not well-formed as parse", async () => {
+    first = '{"data":[{"id":"claude-m","type":"model"}],"has_more":true,"last_id":"x\\ud800"}';
+    last = '{"data":[{"id":"claude-n","type":"model"}],"has_more":false}';
+    answered = false;
+    expect(await listKind(anthropic("sk-ant-test", { base_url: base }))).toBe("parse");
+  });
+
+  it("fails a Gemini nextPageToken that is not well-formed as parse", async () => {
+    first = '{"models":[{"name":"models/gemini-m"}],"nextPageToken":"x\\udfff"}';
+    last = '{"models":[{"name":"models/gemini-n"}]}';
+    answered = false;
+    expect(await listKind(gemini("key", { base_url: base }))).toBe("parse");
+  });
+});

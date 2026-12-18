@@ -30,7 +30,6 @@ import io.descoped.llm.client.streaming.SseEvent;
 import io.descoped.llm.client.streaming.StreamingChunk;
 import java.net.URI;
 import java.net.http.HttpRequest;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -137,7 +136,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         cancel.throwIfCancelled();
         checkNotClosed();
         Preflight.check(this, request, false, cancel);
-        byte[] payload = JsonCodec.stringify(buildBody(request, false)).getBytes(StandardCharsets.UTF_8);
+        byte[] payload = AdapterSupport.jsonBody(buildBody(request, false));
         URI uri = endpointUri();
 
         HttpEgress.UnaryResponse resp =
@@ -183,7 +182,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         cancel.throwIfCancelled();
         checkNotClosed();
         Preflight.check(this, request, true, cancel);
-        byte[] payload = JsonCodec.stringify(buildBody(request, true)).getBytes(StandardCharsets.UTF_8);
+        byte[] payload = AdapterSupport.jsonBody(buildBody(request, true));
         URI uri = endpointUri();
 
         HttpEgress.StreamResponse resp =

@@ -38,7 +38,9 @@ import {
   asString,
   decodeUtf8Lossy,
   encodePathSegment,
+  encodeQueryValue,
   extractSingleSystemText,
+  jsonBody,
   jsonInString,
   nonNegIntField,
   sumTokenCounts,
@@ -135,7 +137,7 @@ export class GeminiProvider implements LlmProvider {
       throw LlmClientError.configuration("provider has been closed");
     }
     preflightCheck(this, request, false, signal);
-    const body = JSON.stringify(buildGeminiBody(request));
+    const body = jsonBody(buildGeminiBody(request));
     const url = this.#endpointUrl(request.model, false);
 
     const resp = await this.#egress.sendUnaryWithRetry(signal, () => ({
@@ -174,7 +176,7 @@ export class GeminiProvider implements LlmProvider {
       throw LlmClientError.configuration("provider has been closed");
     }
     preflightCheck(this, request, true, signal);
-    const body = JSON.stringify(buildGeminiBody(request));
+    const body = jsonBody(buildGeminiBody(request));
     const url = this.#endpointUrl(request.model, true);
 
     const handle = await this.#egress.sendStreamWithRetry(signal, () => ({
@@ -278,6 +280,9 @@ export class GeminiProvider implements LlmProvider {
       if (nextToken === undefined) {
         return models;
       }
+      if (!nextToken.isWellFormed()) {
+        throw LlmClientError.parse("Gemini models list nextPageToken is not well-formed Unicode");
+      }
       if (seenTokens.has(nextToken)) {
         throw LlmClientError.parse("Gemini models list repeated nextPageToken");
       }
@@ -324,7 +329,7 @@ export class GeminiProvider implements LlmProvider {
   #modelsUrl(pageToken?: string): string {
     const base = this.#profile.baseUrl ?? GEMINI_DEFAULT_BASE_URL;
     if (pageToken !== undefined) {
-      return `${base}/v1beta/models?pageSize=1000&pageToken=${encodeURIComponent(pageToken)}`;
+      return `${base}/v1beta/models?pageSize=1000&pageToken=${encodeQueryValue(pageToken)}`;
     }
     return `${base}/v1beta/models?pageSize=1000`;
   }

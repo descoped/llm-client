@@ -173,7 +173,7 @@ public final class AnthropicProvider implements LlmProvider {
         cancel.throwIfCancelled();
         checkNotClosed();
         Preflight.check(this, request, false, cancel);
-        byte[] payload = JsonCodec.stringify(buildBody(request, false)).getBytes(StandardCharsets.UTF_8);
+        byte[] payload = AdapterSupport.jsonBody(buildBody(request, false));
         URI uri = endpointUri();
 
         HttpEgress.UnaryResponse resp =
@@ -206,7 +206,7 @@ public final class AnthropicProvider implements LlmProvider {
         cancel.throwIfCancelled();
         checkNotClosed();
         Preflight.check(this, request, true, cancel);
-        byte[] payload = JsonCodec.stringify(buildBody(request, true)).getBytes(StandardCharsets.UTF_8);
+        byte[] payload = AdapterSupport.jsonBody(buildBody(request, true));
         URI uri = endpointUri();
 
         HttpEgress.StreamResponse resp =
@@ -310,6 +310,11 @@ public final class AnthropicProvider implements LlmProvider {
                                             new LlmProviderError.Parse(
                                                             "Anthropic models response set has_more=true without non-empty last_id")
                                                     .toException());
+            if (!AdapterSupport.isWellFormed(nextCursor)) {
+                throw new LlmProviderError.Parse(
+                                "Anthropic models list last_id cursor is not well-formed Unicode")
+                        .toException();
+            }
             if (!seenCursors.add(nextCursor)) {
                 throw new LlmProviderError.Parse("Anthropic models list repeated last_id cursor")
                         .toException();

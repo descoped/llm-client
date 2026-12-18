@@ -198,6 +198,47 @@ public final class AdapterSupport {
     }
 
     /**
+     * Returns whether {@code text} is a sequence of Unicode scalar values: no lone surrogate (spec
+     * §7, "Well-formed text").
+     *
+     * @param text the text
+     * @return {@code true} when every surrogate is part of a pair
+     */
+    public static boolean isWellFormed(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (Character.isHighSurrogate(c)
+                    && i + 1 < text.length()
+                    && Character.isLowSurrogate(text.charAt(i + 1))) {
+                i++;
+            } else if (Character.isSurrogate(c)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String requireWellFormed(String text) {
+        if (!isWellFormed(text)) {
+            throw new LlmProviderError.Configuration(
+                            "request is not encodable: a string is not well-formed Unicode")
+                    .toException();
+        }
+        return text;
+    }
+
+    /**
+     * Serializes a request body to UTF-8 JSON; a string in it that is not well-formed Unicode is
+     * {@code configuration}, never sent with {@code ?} in its place.
+     *
+     * @param body the request body
+     * @return its UTF-8 bytes
+     */
+    public static byte[] jsonBody(JsonValue body) {
+        return requireWellFormed(JsonCodec.stringify(body)).getBytes(StandardCharsets.UTF_8);
+    }
+
+    /**
      * Percent-encodes a single URL path segment per RFC 3986 unreserved characters so
      * caller-controlled model/deployment names cannot inject path traversal or query delimiters.
      *
@@ -205,6 +246,7 @@ public final class AdapterSupport {
      * @return encoded segment
      */
     public static String encodePathSegment(String segment) {
+        requireWellFormed(segment);
         if (".".equals(segment)) {
             return "%2E";
         }

@@ -12,6 +12,15 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **TypeScript, Python, Java and Go:** a string that is not well-formed Unicode (a lone UTF-16 surrogate in TypeScript,
+  Python and Java, bytes that are not UTF-8 in Go) is refused with `configuration` before the network (spec §7,
+  "Well-formed text"), wherever it would go: the body, JSON inside a string, a URL path segment such as the Gemini model
+  or the Azure deployment, and the Azure `api-version`. TypeScript sent it as a `\ud800` escape, Java and Go replaced it
+  with `?` and U+FFFD, and Python raised a bare `UnicodeEncodeError` for the URL; Rust's `String` cannot hold it. A
+  list-models cursor from the vendor that is not well-formed fails with `parse` instead of being sent back changed (Go
+  reads it from the raw body, since its JSON decoder turns it into U+FFFD) or failing as an error outside the library
+  (TypeScript's `URIError`). Pinned by each language's own tests: a JSON fixture cannot carry such a string into every
+  language.
 - **TypeScript, Python, Java and Go:** JSON that goes into a string value of a vendor's wire (a replayed tool call's
   `arguments` on OpenAI Responses and Chat Completions, the `{"error": output}` wrap of an error tool result, and the
   `tool_use_delta` the Gemini adapter makes from a whole `functionCall.args`) is written in one form in every language:

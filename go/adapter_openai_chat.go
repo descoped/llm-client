@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 const OpenRouterDefaultBaseURL = "https://openrouter.ai/api/v1"
@@ -211,6 +212,9 @@ func (p *OpenAIChatProvider) endpointURL() (string, error) {
 			return "", NewConfigurationError("missing Azure api_version")
 		}
 		base := *p.profile.BaseURL()
+		if !utf8.ValidString(*p.profile.Deployment()) || !utf8.ValidString(*p.profile.APIVersion()) {
+			return "", NewConfigurationError(errNotWellFormed)
+		}
 		deployment := encodePathSegment(*p.profile.Deployment())
 		apiVersion := url.QueryEscape(*p.profile.APIVersion())
 		return fmt.Sprintf("%s/openai/deployments/%s/chat/completions?api-version=%s", base, deployment, apiVersion), nil
@@ -240,6 +244,9 @@ func (p *OpenAIChatProvider) modelsURL() (string, error) {
 			return "", NewConfigurationError("missing Azure api_version")
 		}
 		base := *p.profile.BaseURL()
+		if !utf8.ValidString(*p.profile.APIVersion()) {
+			return "", NewConfigurationError(errNotWellFormed)
+		}
 		apiVersion := url.QueryEscape(*p.profile.APIVersion())
 		return fmt.Sprintf("%s/openai/models?api-version=%s", base, apiVersion), nil
 	case chatDialectGenericCompat:

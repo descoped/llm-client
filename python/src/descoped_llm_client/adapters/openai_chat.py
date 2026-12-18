@@ -18,6 +18,7 @@ from descoped_llm_client.adapters._common import (
     json_in_string,
     parse_openai_error,
     parse_openai_models_list,
+    require_well_formed,
 )
 from descoped_llm_client.credential import (
     ApiKeyCredential,
@@ -197,7 +198,7 @@ class OpenAiChatProvider(LlmProvider):
                 if self._profile.api_version is None:
                     raise LlmProviderError.configuration("missing Azure api_version")
                 encoded_deployment = encode_path_segment(self._profile.deployment)
-                encoded_version = quote_plus(self._profile.api_version)
+                encoded_version = quote_plus(require_well_formed(self._profile.api_version))
                 return (
                     f"{self._profile.base_url}/openai/deployments/{encoded_deployment}"
                     f"/chat/completions?api-version={encoded_version}"
@@ -219,7 +220,7 @@ class OpenAiChatProvider(LlmProvider):
                     raise LlmProviderError.configuration("missing Azure base_url")
                 if self._profile.api_version is None:
                     raise LlmProviderError.configuration("missing Azure api_version")
-                encoded_version = quote(self._profile.api_version, safe="")
+                encoded_version = quote(require_well_formed(self._profile.api_version), safe="")
                 return f"{self._profile.base_url}/openai/models?api-version={encoded_version}"
             case _ChatDialect.GENERIC_COMPAT:
                 if self._profile.base_url is None:
