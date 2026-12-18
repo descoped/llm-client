@@ -3,7 +3,7 @@
 //! queue under the runtime's timers.
 
 use descoped_llm_client::{
-    AimdLimiter, AimdParams, AttemptEndEvent, AttemptOutcome, CallEndEvent, CallInfo,
+    AimdCore, AimdLimiter, AimdParams, AttemptEndEvent, AttemptOutcome, CallEndEvent, CallInfo,
     CancellationToken, ClientOptions, Limiter, LlmObserver, LlmProvider, LlmProviderError,
     LlmRequest, Message, Operation, Permit, ProviderKind, ProviderProfile, ProviderProfileParams,
     RateLimitReason, ResilientRetry, RetryContext, RetryDecision, RetryParams, RetryPolicy,
@@ -192,7 +192,7 @@ async fn a_panicking_limiter_ends_the_call_as_internal() {
 
 #[tokio::test]
 async fn an_admitted_attempt_reports_its_queue_time_and_releases_its_place() {
-    let limiter = Arc::new(AimdLimiter::new(AimdParams::default()).unwrap());
+    let limiter = Arc::new(AimdLimiter::default());
     let (result, attempts) = dispatch_observed(ClientOptions {
         limiter: Some(limiter.clone()),
         ..ClientOptions::default()
@@ -298,4 +298,16 @@ async fn a_cancelled_or_dropped_waiter_leaves_the_queue() {
     });
     let snapshot = limiter.snapshot(&call("m"));
     assert_eq!((snapshot.in_flight, snapshot.waiting), (0, 0));
+}
+
+#[tokio::test]
+async fn the_default_limiter_and_core_use_the_default_parameters() {
+    assert_eq!(AimdCore::default().params(), &AimdParams::default());
+    let core = AimdCore::new(AimdParams::default()).unwrap();
+    assert_eq!(
+        AimdCore::default().snapshot(&call("m")),
+        core.snapshot(&call("m"))
+    );
+    let limiter = AimdLimiter::default();
+    assert_eq!(limiter.snapshot(&call("m")).limit, 4.0);
 }

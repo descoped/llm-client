@@ -227,16 +227,27 @@ fn ceil_seconds(ms: u64) -> u64 {
     ms.div_ceil(1000)
 }
 
+impl Default for AimdCore {
+    /// The core with `AimdParams::default()`, which is always valid.
+    fn default() -> Self {
+        Self::with_valid(AimdParams::default())
+    }
+}
+
 impl AimdCore {
     pub fn new(params: AimdParams) -> Result<Self, LlmProviderError> {
         params.validate()?;
-        Ok(Self {
+        Ok(Self::with_valid(params))
+    }
+
+    fn with_valid(params: AimdParams) -> Self {
+        Self {
             max_pause_ms: millis(params.max_pause),
             max_queue_wait_ms: millis(params.max_queue_wait),
             params,
             keys: BTreeMap::new(),
             admitted: HashMap::new(),
-        })
+        }
     }
 
     pub fn params(&self) -> &AimdParams {
@@ -487,19 +498,30 @@ pub struct AimdLimiter {
     next_id: Arc<AtomicU64>,
 }
 
+impl Default for AimdLimiter {
+    /// The limiter with `AimdParams::default()`, which is always valid.
+    fn default() -> Self {
+        Self::with_core(AimdCore::default())
+    }
+}
+
 impl AimdLimiter {
     pub fn new(params: AimdParams) -> Result<Self, LlmProviderError> {
-        Ok(Self {
+        Ok(Self::with_core(AimdCore::new(params)?))
+    }
+
+    fn with_core(core: AimdCore) -> Self {
+        Self {
             shared: Arc::new(AimdShared {
                 state: Mutex::new(AimdState {
-                    core: AimdCore::new(params)?,
+                    core,
                     delivered: HashMap::new(),
                     wakers: HashMap::new(),
                 }),
                 started: tokio::time::Instant::now(),
             }),
             next_id: Arc::new(AtomicU64::new(1)),
-        })
+        }
     }
 
     /// The key's current state.
