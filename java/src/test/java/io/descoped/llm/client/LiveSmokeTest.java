@@ -66,15 +66,18 @@ final class LiveSmokeTest {
      *     request may carry
      * @param topKPreflight {@code top_k} is refused before the network (the adapter has no such
      *     parameter), not sent
-     * @param thinkingSigned replayed thinking is checked by its signature (Anthropic) or its
-     *     encrypted content (OpenAI)
+     * @param nonePreflight reasoning {@code none} is refused before the network (Gemini: no level
+     *     turns thinking off)
+     * @param thinkingProof what proves that a reply's reasoning can be replayed
+     * @param badKeyStatus the status the vendor answers a refused key with
      * @param cacheGuaranteed the prompt is cached on request (Anthropic), so a second call that
-     *     reads nothing from the cache fails; OpenAI caches on its own as best effort, so it is
-     *     reported as {@code not_cached}
+     *     reads nothing from the cache fails; OpenAI and Gemini cache on their own as best effort,
+     *     so it is reported as {@code not_cached}
      * @param reasoningOptional the model decides whether to reason (OpenAI): one without
      *     reasoning may refuse {@code structured_reasoning} and {@code thinking_replay} with a 400
      *     (reported as refused), and a {@code thinking_replay} turn 1 without reasoning is reported
-     *     as {@code not_reasoned} and replayed without it; where it is false (Anthropic), both fail
+     *     as {@code not_reasoned} and replayed without it; where it is false (Anthropic, Gemini),
+     *     both fail
      */
     private record EdgeVendor(
             ProviderKind kind,
@@ -84,9 +87,24 @@ final class LiveSmokeTest {
             String unknownModel,
             int minTokens,
             boolean topKPreflight,
-            boolean thinkingSigned,
+            boolean nonePreflight,
+            ThinkingProof thinkingProof,
+            int badKeyStatus,
             boolean cacheGuaranteed,
             boolean reasoningOptional) {}
+
+    /** What a vendor returns with its reasoning that it checks again when the reply is replayed. */
+    private enum ThinkingProof {
+        /** A thinking block's signature (Anthropic). */
+        SIGNATURE,
+        /** A thinking block's encrypted content (OpenAI). */
+        ENCRYPTED,
+        /**
+         * A tool call's signature (Gemini's {@code thoughtSignature} on the {@code functionCall}
+         * part).
+         */
+        TOOL_SIGNATURE
+    }
 
     private static final EdgeVendor ANTHROPIC_EDGES =
             new EdgeVendor(
@@ -97,7 +115,9 @@ final class LiveSmokeTest {
                     "claude-no-such-model",
                     1,
                     false,
-                    true,
+                    false,
+                    ThinkingProof.SIGNATURE,
+                    401,
                     true,
                     false);
 
@@ -111,15 +131,34 @@ final class LiveSmokeTest {
                     16,
                     true,
                     false,
+                    ThinkingProof.ENCRYPTED,
+                    401,
                     false,
                     true);
+
+    private static final EdgeVendor GEMINI_EDGES =
+            new EdgeVendor(
+                    ProviderKind.GEMINI,
+                    "smoke-gemini-bad-key",
+                    "SMOKE_GEMINI_BASE_URL",
+                    "AIza-not-a-real-key",
+                    "gemini-no-such-model",
+                    1,
+                    false,
+                    true,
+                    ThinkingProof.TOOL_SIGNATURE,
+                    // Gemini answers a key it does not know with 400 INVALID_ARGUMENT, not 401.
+                    400,
+                    false,
+                    false);
 
     /** The edge checks of a provider kind, if it has them. */
     private static Optional<EdgeVendor> edgeVendor(ProviderKind kind) {
         return switch (kind) {
             case ANTHROPIC -> Optional.of(ANTHROPIC_EDGES);
             case OPENAI -> Optional.of(OPENAI_EDGES);
-            case OPENAI_COMPATIBLE, GEMINI, OPENROUTER -> Optional.empty();
+            case GEMINI -> Optional.of(GEMINI_EDGES);
+            case OPENAI_COMPATIBLE, OPENROUTER -> Optional.empty();
         };
     }
 
@@ -382,10 +421,10 @@ final class LiveSmokeTest {
                                 + structuredText);
         reportOk(targetName, model, "structured_output", structuredResp.usage());
 
-        // prompt_cache, for anthropic (whose wire the flag changes) and openai (which caches a long
-        // prompt on its own). The same request twice; the second reads what the first cached.
-        // OpenAI caches as best effort, so a second call that reads nothing is reported as
-        // not_cached there.
+        // prompt_cache, for anthropic (whose wire the flag changes), openai and gemini (which cache
+        // a long prompt on their own). The same request twice; the second reads what the first
+        // cached. OpenAI and Gemini cache as best effort, so a second call that reads nothing is
+        // reported as not_cached there.
         if (promptCache.isPresent()) {
             boolean guaranteed = promptCache.get().cacheGuaranteed();
             LlmRequest cacheRequest =
@@ -465,8 +504,8 @@ final class LiveSmokeTest {
     }
 
     // -----------------------------------------------------------------------------------------
-    // Edge checks (Anthropic and OpenAI): every request feature the adapter maps, run live once
-    // per language after the shared checks. `recorded` keeps the replies of requests built from
+    // Edge checks (Anthropic, OpenAI and Gemini): every request feature the adapter maps, run
+    // live once per language after the shared checks. `recorded` keeps the replies of requests built from
     // fixed inputs; `direct` serves the calls whose request carries an earlier reply (or a
     // stream), and `badKey` holds a credential the vendor refuses.
 
@@ -629,9 +668,9 @@ final class LiveSmokeTest {
                             case StreamingChunk.ThinkingEncrypted _ -> "thinking_encrypted";
                             case StreamingChunk.ToolUseStart _ -> "tool_use_start";
                             case StreamingChunk.ToolUseDelta _ -> "tool_use_delta";
+                            case StreamingChunk.ToolUseSignature _ -> "tool_use_signature";
                             case StreamingChunk.TextDelta _,
                                     StreamingChunk.RedactedThinking _,
-                                    StreamingChunk.ToolUseSignature _,
                                     StreamingChunk.ToolUseStop _,
                                     StreamingChunk.MessageDelta _,
                                     StreamingChunk.ModelId _,
@@ -689,18 +728,40 @@ final class LiveSmokeTest {
             Streamed replay1,
             String targetName,
             String model) {
+        List<ContentBlock> turn1Content = replay1.response().content();
         boolean proof =
-                replay1.response().content().stream()
-                        .anyMatch(
-                                b ->
-                                        b instanceof ContentBlock.Thinking t
-                                                && !Objects.requireNonNullElse(
-                                                                vendor.thinkingSigned()
-                                                                        ? t.signature()
-                                                                        : t.encrypted(),
-                                                                "")
-                                                        .isEmpty());
-        String chunk = vendor.thinkingSigned() ? "thinking_signature" : "thinking_encrypted";
+                switch (vendor.thinkingProof()) {
+                    case SIGNATURE ->
+                            turn1Content.stream()
+                                    .anyMatch(
+                                            b ->
+                                                    b instanceof ContentBlock.Thinking t
+                                                            && !Objects.requireNonNullElse(
+                                                                            t.signature(), "")
+                                                                    .isEmpty());
+                    case ENCRYPTED ->
+                            turn1Content.stream()
+                                    .anyMatch(
+                                            b ->
+                                                    b instanceof ContentBlock.Thinking t
+                                                            && !Objects.requireNonNullElse(
+                                                                            t.encrypted(), "")
+                                                                    .isEmpty());
+                    case TOOL_SIGNATURE ->
+                            turn1Content.stream()
+                                    .anyMatch(
+                                            b ->
+                                                    b instanceof ContentBlock.ToolUse u
+                                                            && !Objects.requireNonNullElse(
+                                                                            u.signature(), "")
+                                                                    .isEmpty());
+                };
+        String chunk =
+                switch (vendor.thinkingProof()) {
+                    case SIGNATURE -> "thinking_signature";
+                    case ENCRYPTED -> "thinking_encrypted";
+                    case TOOL_SIGNATURE -> "tool_use_signature";
+                };
         List<ContentBlock.ToolUse> replayCalls = replay1.response().toolUses();
         boolean notReasoned =
                 vendor.reasoningOptional()
@@ -797,7 +858,8 @@ final class LiveSmokeTest {
         reportOk(targetName, model, "unicode", unicodeResp.usage());
 
         // reasoning: every level, one call each; `none` sends thinking disabled, so its reply
-        // holds no thinking. A model may refuse any level.
+        // holds no thinking (Gemini refuses `none` before the network). A model may refuse any
+        // level.
         List<TokenUsage> reasoningUsage = new ArrayList<>();
         List<String> reasoningSeen = new ArrayList<>();
         for (ReasoningLevel level : REASONING_LEVELS) {
@@ -810,10 +872,24 @@ final class LiveSmokeTest {
                                     256)
                             .reasoning(level.effort())
                             .build();
+            boolean preflight = level.effort() == ReasoningEffort.NONE && vendor.nonePreflight();
             LlmResponse resp;
             try {
                 resp = recorded.dispatch(req, cancel);
             } catch (LlmProviderException e) {
+                if (preflight) {
+                    if (!(e.error() instanceof LlmProviderError.Configuration)) {
+                        throw edgeFailure(
+                                targetName,
+                                "reasoning",
+                                level.name()
+                                        + " expected a configuration refusal, got "
+                                        + e.error(),
+                                e);
+                    }
+                    reasoningSeen.add(level.name() + ":preflight");
+                    continue;
+                }
                 if (!refusedByModel(e.error())) {
                     throw edgeFailure(
                             targetName,
@@ -823,6 +899,12 @@ final class LiveSmokeTest {
                 }
                 reasoningSeen.add(level.name() + ":refused");
                 continue;
+            }
+            if (preflight) {
+                throw edgeFailure(
+                        targetName,
+                        "reasoning",
+                        level.name() + " expected a configuration refusal, got a reply");
             }
             if (level.effort() == ReasoningEffort.NONE
                     && resp.content().stream().anyMatch(b -> b instanceof ContentBlock.Thinking)) {
@@ -1092,7 +1174,7 @@ final class LiveSmokeTest {
         reportOk(targetName, model, "error_unknown_model");
         LlmRequest badKeyReq =
                 LlmRequest.builder(model, List.of(Message.user(PONG_PROMPT)), 16).build();
-        expectStatus(badKey, badKeyReq, 401, targetName, "error_bad_key");
+        expectStatus(badKey, badKeyReq, vendor.badKeyStatus(), targetName, "error_bad_key");
         reportOk(targetName, model, "error_bad_key");
     }
 
@@ -1377,6 +1459,7 @@ final class LiveSmokeTest {
                         switch (target.name()) {
                             case "anthropic" -> Optional.of(ANTHROPIC_EDGES);
                             case "openai" -> Optional.of(OPENAI_EDGES);
+                            case "gemini" -> Optional.of(GEMINI_EDGES);
                             default -> Optional.empty();
                         };
                 runSmokeTarget(recorder, target.name(), target.model(), edges);

@@ -9,6 +9,7 @@ import subprocess
 import sys
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
+from enum import Enum
 from typing import Any, assert_never
 
 import httpx
@@ -51,6 +52,7 @@ from descoped_llm_client import (
     ToolResultBlock,
     ToolUseBlock,
     ToolUseDeltaChunk,
+    ToolUseSignatureChunk,
     ToolUseStartChunk,
     create_provider,
 )
@@ -72,6 +74,18 @@ _UNICODE_PROMPT = (
 _UNICODE_NEEDLES: tuple[str, ...] = ("Ærø", "日本語", "🙂")
 
 
+class _ThinkingProof(Enum):
+    """What a vendor returns with its reasoning that it checks again when the reply is
+    replayed."""
+
+    # A thinking block's signature (Anthropic).
+    SIGNATURE = "signature"
+    # A thinking block's encrypted content (OpenAI).
+    ENCRYPTED = "encrypted"
+    # A tool call's signature (Gemini's `thoughtSignature` on the `functionCall` part).
+    TOOL_SIGNATURE = "tool_signature"
+
+
 @dataclass(frozen=True, slots=True)
 class _EdgeVendor:
     """What differs between the vendors that run the edge checks."""
@@ -86,15 +100,20 @@ class _EdgeVendor:
     min_tokens: int
     # top_k is refused before the network (the adapter has no such parameter), not sent.
     top_k_preflight: bool
-    # Replayed thinking is checked by its signature (Anthropic) or encrypted content (OpenAI).
-    thinking_signed: bool
+    # Reasoning `none` is refused before the network (Gemini: no level turns thinking off).
+    none_preflight: bool
+    # What proves that a reply's reasoning can be replayed.
+    thinking_proof: _ThinkingProof
+    # The status the vendor answers a refused key with.
+    bad_key_status: int
     # The prompt is cached on request (Anthropic), so a second call that reads nothing from the
-    # cache fails; OpenAI caches on its own as best effort, so it is reported as `not_cached`.
+    # cache fails; OpenAI and Gemini cache on their own as best effort, so it is reported as
+    # `not_cached`.
     cache_guaranteed: bool
     # The model decides whether to reason (OpenAI): one without reasoning may refuse
     # structured_reasoning and thinking_replay with a 400 (reported as refused), and a
     # thinking_replay turn 1 without reasoning is reported as `not_reasoned` and replayed
-    # without it. Where it is false (Anthropic), both fail.
+    # without it. Where it is false (Anthropic, Gemini), both fail.
     reasoning_optional: bool
 
 
@@ -106,7 +125,9 @@ _ANTHROPIC_EDGES = _EdgeVendor(
     unknown_model="claude-no-such-model",
     min_tokens=1,
     top_k_preflight=False,
-    thinking_signed=True,
+    none_preflight=False,
+    thinking_proof=_ThinkingProof.SIGNATURE,
+    bad_key_status=401,
     cache_guaranteed=True,
     reasoning_optional=False,
 )
@@ -119,9 +140,27 @@ _OPENAI_EDGES = _EdgeVendor(
     unknown_model="gpt-no-such-model",
     min_tokens=16,
     top_k_preflight=True,
-    thinking_signed=False,
+    none_preflight=False,
+    thinking_proof=_ThinkingProof.ENCRYPTED,
+    bad_key_status=401,
     cache_guaranteed=False,
     reasoning_optional=True,
+)
+
+_GEMINI_EDGES = _EdgeVendor(
+    kind=ProviderKind.GEMINI,
+    bad_key_profile="smoke-gemini-bad-key",
+    base_url_env="SMOKE_GEMINI_BASE_URL",
+    bad_key="AIza-not-a-real-key",
+    unknown_model="gemini-no-such-model",
+    min_tokens=1,
+    top_k_preflight=False,
+    none_preflight=True,
+    thinking_proof=_ThinkingProof.TOOL_SIGNATURE,
+    # Gemini answers a key it does not know with 400 INVALID_ARGUMENT, not 401.
+    bad_key_status=400,
+    cache_guaranteed=False,
+    reasoning_optional=False,
 )
 
 
@@ -132,14 +171,20 @@ def _edge_vendor(kind: ProviderKind) -> _EdgeVendor | None:
             return _ANTHROPIC_EDGES
         case ProviderKind.OPENAI:
             return _OPENAI_EDGES
-        case ProviderKind.OPENAI_COMPATIBLE | ProviderKind.GEMINI | ProviderKind.OPENROUTER:
+        case ProviderKind.GEMINI:
+            return _GEMINI_EDGES
+        case ProviderKind.OPENAI_COMPATIBLE | ProviderKind.OPENROUTER:
             return None
         case _:
             assert_never(kind)
 
 
 # The live targets that run the edge checks, by target name.
-_LIVE_EDGES: dict[str, _EdgeVendor] = {"anthropic": _ANTHROPIC_EDGES, "openai": _OPENAI_EDGES}
+_LIVE_EDGES: dict[str, _EdgeVendor] = {
+    "anthropic": _ANTHROPIC_EDGES,
+    "openai": _OPENAI_EDGES,
+    "gemini": _GEMINI_EDGES,
+}
 
 _REASONING_LEVELS: tuple[tuple[str, ReasoningEffort], ...] = (
     ("none", ReasoningEffort.NONE),
@@ -467,9 +512,10 @@ async def run_smoke_target(
     )
     _report_ok(target_name, model, "structured_output", structured_resp.usage)
 
-    # prompt_cache, for anthropic (whose wire the flag changes) and openai (which caches a long
-    # prompt on its own). The same request twice; the second reads what the first cached. OpenAI
-    # caches as best effort, so a second call that reads nothing is reported as not_cached there.
+    # prompt_cache, for anthropic (whose wire the flag changes), openai and gemini (which cache a
+    # long prompt on their own). The same request twice; the second reads what the first cached.
+    # OpenAI and Gemini cache as best effort, so a second call that reads nothing is reported as
+    # not_cached there.
     if prompt_cache is not None:
         cache_req = LlmRequest(
             model=model,
@@ -512,8 +558,8 @@ def _report_ok(target_name: str, model: str, check: str, *usages: TokenUsage) ->
 
 
 # ---------------------------------------------------------------------------------------------
-# Edge checks (Anthropic and OpenAI): every request feature the adapter maps, run live once
-# per language after the shared checks. `recorded` keeps the replies of requests built from
+# Edge checks (Anthropic, OpenAI and Gemini): every request feature the adapter maps, run live
+# once per language after the shared checks. `recorded` keeps the replies of requests built from
 # fixed inputs; `direct` serves the calls whose request carries an earlier reply (or a stream),
 # and `bad_key` holds a credential the vendor refuses.
 
@@ -598,7 +644,8 @@ async def _stream_collect(
                 | ThinkingSignatureChunk
                 | ThinkingEncryptedChunk
                 | ToolUseStartChunk
-                | ToolUseDeltaChunk,
+                | ToolUseDeltaChunk
+                | ToolUseSignatureChunk,
             ):
                 seen.append(chunk.kind)
             agg.push(chunk)
@@ -638,7 +685,7 @@ async def run_edges(
     _report_ok(target_name, model, "unicode", resp.usage)
 
     # reasoning: every level, one call each; `none` sends thinking disabled, so its reply holds
-    # no thinking. A model may refuse any level.
+    # no thinking (Gemini refuses `none` before the network). A model may refuse any level.
     reasoning_usage: list[TokenUsage] = []
     reasoning_seen: list[str] = []
     for name, level in _REASONING_LEVELS:
@@ -648,6 +695,14 @@ async def run_edges(
             max_tokens=256,
             reasoning=level,
         )
+        if level is ReasoningEffort.NONE and vendor.none_preflight:
+            outcome = await _dispatch_outcome(recorded, req, cancel)
+            if isinstance(outcome, LlmProviderError) and isinstance(
+                outcome.detail, ConfigurationErrorDetail
+            ):
+                reasoning_seen.append(f"{name}:preflight")
+                continue
+            raise fail("reasoning", f"{name} expected a configuration refusal, got {outcome!r}")
         try:
             resp = await recorded.dispatch(req, cancel=cancel)
         except LlmProviderError as exc:
@@ -826,9 +881,9 @@ async def run_edges(
         raise fail("stream_tool", f"unexpected finish_reason {resp.finish_reason!r}")
     _report_ok(target_name, model, "stream_tool", resp.usage)
 
-    # thinking_replay: streamed reasoning with its signature (Anthropic) or encrypted content
-    # (OpenAI), then the reply replayed verbatim with the tool result; the vendor checks it. A
-    # model without reasoning refuses the level.
+    # thinking_replay: streamed reasoning with its signature (Anthropic), encrypted content
+    # (OpenAI) or tool call signature (Gemini), then the reply replayed verbatim with the tool
+    # result; the vendor checks it. A model without reasoning refuses the level.
     turn1 = _weather_request(
         model,
         "First count the prime numbers below 200, then call get_weather for Oslo.",
@@ -845,16 +900,27 @@ async def run_edges(
     except AggregatorError as exc:
         raise fail("thinking_replay", f"turn 1 stream failed: {exc}") from exc
     else:
-        if vendor.thinking_signed:
-            proof = any(
-                isinstance(block, ThinkingBlock) and block.signature for block in turn1_resp.content
-            )
-            chunk = "thinking_signature"
-        else:
-            proof = any(
-                isinstance(block, ThinkingBlock) and block.encrypted for block in turn1_resp.content
-            )
-            chunk = "thinking_encrypted"
+        match vendor.thinking_proof:
+            case _ThinkingProof.SIGNATURE:
+                proof = any(
+                    isinstance(block, ThinkingBlock) and bool(block.signature)
+                    for block in turn1_resp.content
+                )
+                chunk = "thinking_signature"
+            case _ThinkingProof.ENCRYPTED:
+                proof = any(
+                    isinstance(block, ThinkingBlock) and bool(block.encrypted)
+                    for block in turn1_resp.content
+                )
+                chunk = "thinking_encrypted"
+            case _ThinkingProof.TOOL_SIGNATURE:
+                proof = any(
+                    isinstance(block, ToolUseBlock) and bool(block.signature)
+                    for block in turn1_resp.content
+                )
+                chunk = "tool_use_signature"
+            case _:
+                assert_never(vendor.thinking_proof)
         calls = turn1_resp.tool_uses
         not_reasoned = vendor.reasoning_optional and not any(
             isinstance(block, ThinkingBlock) for block in turn1_resp.content
@@ -946,8 +1012,8 @@ async def run_edges(
     _report_ok(target_name, model, "error_unknown_model")
     req = LlmRequest(model=model, messages=(Message.user(_PING_PROMPT),), max_tokens=16)
     outcome = await _dispatch_outcome(bad_key, req, cancel)
-    if not _is_status(outcome, 401):
-        raise fail("error_bad_key", f"expected status 401, got {outcome!r}")
+    if not _is_status(outcome, vendor.bad_key_status):
+        raise fail("error_bad_key", f"expected status {vendor.bad_key_status}, got {outcome!r}")
     _report_ok(target_name, model, "error_bad_key")
 
 

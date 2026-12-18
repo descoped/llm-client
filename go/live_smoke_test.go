@@ -41,19 +41,37 @@ type smokeEdgeVendor struct {
 	minTokens uint32
 	// topKPreflight: top_k is refused before the network (the adapter has no such parameter), not sent.
 	topKPreflight bool
-	// thinkingSigned: replayed thinking is checked by its signature (Anthropic) or encrypted
-	// content (OpenAI).
-	thinkingSigned bool
+	// nonePreflight: reasoning none is refused before the network (Gemini: no level turns
+	// thinking off).
+	nonePreflight bool
+	// thinkingProof is what proves that a reply's reasoning can be replayed.
+	thinkingProof smokeThinkingProof
+	// badKeyStatus is the status the vendor answers a refused key with.
+	badKeyStatus uint16
 	// cacheGuaranteed: the prompt is cached on request (Anthropic), so a second call that reads
-	// nothing from the cache fails; OpenAI caches on its own as best effort, so it is reported
-	// as not_cached.
+	// nothing from the cache fails; OpenAI and Gemini cache on their own as best effort, so it is
+	// reported as not_cached.
 	cacheGuaranteed bool
 	// reasoningOptional: the model decides whether to reason (OpenAI): one without reasoning may
 	// refuse structured_reasoning and thinking_replay with a 400 (reported as refused), and a
 	// thinking_replay turn 1 without reasoning is reported as not_reasoned and replayed without it.
-	// Where it is false (Anthropic), both fail.
+	// Where it is false (Anthropic, Gemini), both fail.
 	reasoningOptional bool
 }
+
+// smokeThinkingProof is what a vendor returns with its reasoning that it checks again when the
+// reply is replayed.
+type smokeThinkingProof int
+
+const (
+	// smokeProofSignature is a thinking block's signature (Anthropic).
+	smokeProofSignature smokeThinkingProof = iota
+	// smokeProofEncrypted is a thinking block's encrypted content (OpenAI).
+	smokeProofEncrypted
+	// smokeProofToolSignature is a tool call's signature (Gemini's thoughtSignature on the
+	// functionCall part).
+	smokeProofToolSignature
+)
 
 var smokeAnthropicEdges = smokeEdgeVendor{
 	kind:              ProviderKindAnthropic,
@@ -63,7 +81,9 @@ var smokeAnthropicEdges = smokeEdgeVendor{
 	unknownModel:      "claude-no-such-model",
 	minTokens:         1,
 	topKPreflight:     false,
-	thinkingSigned:    true,
+	nonePreflight:     false,
+	thinkingProof:     smokeProofSignature,
+	badKeyStatus:      401,
 	cacheGuaranteed:   true,
 	reasoningOptional: false,
 }
@@ -76,9 +96,27 @@ var smokeOpenAIEdges = smokeEdgeVendor{
 	unknownModel:      "gpt-no-such-model",
 	minTokens:         16,
 	topKPreflight:     true,
-	thinkingSigned:    false,
+	nonePreflight:     false,
+	thinkingProof:     smokeProofEncrypted,
+	badKeyStatus:      401,
 	cacheGuaranteed:   false,
 	reasoningOptional: true,
+}
+
+var smokeGeminiEdges = smokeEdgeVendor{
+	kind:          ProviderKindGemini,
+	badKeyProfile: "smoke-gemini-bad-key",
+	baseURLEnv:    "SMOKE_GEMINI_BASE_URL",
+	badKey:        "AIza-not-a-real-key",
+	unknownModel:  "gemini-no-such-model",
+	minTokens:     1,
+	topKPreflight: false,
+	nonePreflight: true,
+	thinkingProof: smokeProofToolSignature,
+	// Gemini answers a key it does not know with 400 INVALID_ARGUMENT, not 401.
+	badKeyStatus:      400,
+	cacheGuaranteed:   false,
+	reasoningOptional: false,
 }
 
 // smokeEdgeVendorFor returns the edge checks of a provider kind, or nil when it has none.
@@ -88,7 +126,9 @@ func smokeEdgeVendorFor(kind ProviderKind) *smokeEdgeVendor {
 		return &smokeAnthropicEdges
 	case ProviderKindOpenAI:
 		return &smokeOpenAIEdges
-	case ProviderKindOpenAICompatible, ProviderKindGemini, ProviderKindOpenRouter:
+	case ProviderKindGemini:
+		return &smokeGeminiEdges
+	case ProviderKindOpenAICompatible, ProviderKindOpenRouter:
 		return nil
 	default:
 		panic(fmt.Sprintf("unknown provider kind %q", kind))
@@ -390,9 +430,10 @@ func runSmokeTarget(t *testing.T, ctx context.Context, provider LlmProvider, tar
 		logSmokeOK(t, targetName, model, "structured_output", resp.Usage)
 	})
 
-	// prompt_cache, for anthropic (whose wire the flag changes) and openai (which caches a long
-	// prompt on its own). The same request twice; the second reads what the first cached. OpenAI
-	// caches as best effort, so a second call that reads nothing is reported as not_cached there.
+	// prompt_cache, for anthropic (whose wire the flag changes), openai and gemini (which cache a
+	// long prompt on their own). The same request twice; the second reads what the first cached.
+	// OpenAI and Gemini cache as best effort, so a second call that reads nothing is reported as
+	// not_cached there.
 	if promptCache != nil && !t.Failed() {
 		t.Run("prompt_cache", func(t *testing.T) {
 			req := LlmRequest{
@@ -460,8 +501,8 @@ func logSmokeOK(t *testing.T, targetName, model, check string, usages ...TokenUs
 }
 
 // ---------------------------------------------------------------------------------------------
-// Edge checks (Anthropic and OpenAI): every request feature the adapter maps, run live once per
-// language after the shared checks. recorded keeps the replies of requests built from fixed
+// Edge checks (Anthropic, OpenAI and Gemini): every request feature the adapter maps, run live
+// once per language after the shared checks. recorded keeps the replies of requests built from fixed
 // inputs; direct serves the calls whose request carries an earlier reply (or a stream), and
 // badKey holds a credential the vendor refuses.
 
@@ -576,7 +617,9 @@ func smokeStreamCollect(ctx context.Context, provider LlmProvider, req LlmReques
 			seen = append(seen, "tool_use_start")
 		case ToolUseDeltaChunk:
 			seen = append(seen, "tool_use_delta")
-		case TextDeltaChunk, RedactedThinkingChunk, ToolUseSignatureChunk,
+		case ToolUseSignatureChunk:
+			seen = append(seen, "tool_use_signature")
+		case TextDeltaChunk, RedactedThinkingChunk,
 			ToolUseStopChunk, MessageDeltaChunk, ModelIDChunk, UpstreamRouteChunk:
 		default:
 			return nil, nil, NewParseError(fmt.Sprintf("unknown streaming chunk %#v", c))
@@ -643,7 +686,7 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 			logSmokeOK(t, targetName, model, "unicode", resp.Usage)
 		}},
 		// reasoning: every level, one call each; none sends thinking disabled, so its reply holds
-		// no thinking. A model may refuse any level.
+		// no thinking (Gemini refuses none before the network). A model may refuse any level.
 		{"reasoning", func(t *testing.T) {
 			var usages []TokenUsage
 			var seen []string
@@ -656,6 +699,13 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 					Reasoning: &level,
 				}
 				resp, err := recorded.Dispatch(ctx, req)
+				if level == ReasoningNone && vendor.nonePreflight {
+					if pe := smokeProviderError(err); pe == nil || pe.Kind != ErrKindConfiguration {
+						t.Fatalf("%s/reasoning: %s expected a configuration refusal, got %#v, %v", targetName, lv.name, resp, err)
+					}
+					seen = append(seen, lv.name+":preflight")
+					continue
+				}
 				switch {
 				case err == nil:
 					if level == ReasoningNone && smokeHasThinking(resp.Content) {
@@ -834,9 +884,9 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 			}
 			logSmokeOK(t, targetName, model, "stream_tool", resp.Usage)
 		}},
-		// thinking_replay: streamed reasoning with its signature (Anthropic) or encrypted content
-		// (OpenAI), then the reply replayed verbatim with the tool result; the vendor checks it. A
-		// model without reasoning refuses the level.
+		// thinking_replay: streamed reasoning with its signature (Anthropic), encrypted content
+		// (OpenAI) or tool call signature (Gemini), then the reply replayed verbatim with the tool
+		// result; the vendor checks it. A model without reasoning refuses the level.
 		{"thinking_replay", func(t *testing.T) {
 			high := ReasoningHigh
 			turn1 := smokeWeatherRequest(model, "First count the prime numbers below 200, then call get_weather for Oslo.", 4096)
@@ -850,9 +900,17 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 			if err != nil {
 				t.Fatalf("%s/thinking_replay: turn 1 stream failed: %v", targetName, err)
 			}
-			proof, chunk := smokeHasEncryptedThinking(turn1Resp.Content), "thinking_encrypted"
-			if vendor.thinkingSigned {
+			var proof bool
+			var chunk string
+			switch vendor.thinkingProof {
+			case smokeProofSignature:
 				proof, chunk = smokeHasSignedThinking(turn1Resp.Content), "thinking_signature"
+			case smokeProofEncrypted:
+				proof, chunk = smokeHasEncryptedThinking(turn1Resp.Content), "thinking_encrypted"
+			case smokeProofToolSignature:
+				proof, chunk = smokeHasSignedToolUse(turn1Resp.Content), "tool_use_signature"
+			default:
+				panic(fmt.Sprintf("unknown thinking proof %d", vendor.thinkingProof))
 			}
 			calls := turn1Resp.ToolUses()
 			notReasoned := vendor.reasoningOptional && !slices.ContainsFunc(turn1Resp.Content, func(b ContentBlock) bool {
@@ -958,8 +1016,8 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 				MaxTokens: 16,
 			}
 			resp, err := badKey.Dispatch(ctx, req)
-			if !isSmokeStatus(err, 401) {
-				t.Fatalf("%s/error_bad_key: expected status 401, got %#v, %v", targetName, resp, err)
+			if !isSmokeStatus(err, vendor.badKeyStatus) {
+				t.Fatalf("%s/error_bad_key: expected status %d, got %#v, %v", targetName, vendor.badKeyStatus, resp, err)
 			}
 			logSmokeOK(t, targetName, model, "error_bad_key")
 		}},
@@ -1006,6 +1064,19 @@ func smokeHasEncryptedThinking(blocks []ContentBlock) bool {
 				return true
 			}
 		case TextBlock, ToolUseBlock, ToolResultBlock, RedactedThinkingBlock:
+		}
+	}
+	return false
+}
+
+func smokeHasSignedToolUse(blocks []ContentBlock) bool {
+	for _, block := range blocks {
+		switch b := block.(type) {
+		case ToolUseBlock:
+			if b.Signature != nil && *b.Signature != "" {
+				return true
+			}
+		case TextBlock, ThinkingBlock, ToolResultBlock, RedactedThinkingBlock:
 		}
 	}
 	return false
@@ -1407,6 +1478,8 @@ func TestLiveVendorSmoke(t *testing.T) {
 				edges = &smokeAnthropicEdges
 			case "openai":
 				edges = &smokeOpenAIEdges
+			case "gemini":
+				edges = &smokeGeminiEdges
 			}
 			runSmokeTarget(t, t.Context(), recorder, target.name, target.model, edges)
 			if edges != nil && !t.Failed() {
