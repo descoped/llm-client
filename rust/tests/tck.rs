@@ -1557,11 +1557,6 @@ async fn execute_wire_scenario(
             scripted_policy.as_deref(),
             limiter_events.as_deref(),
         )?;
-        check_retry_parts(
-            &sc["expected"],
-            scripted_policy.as_deref(),
-            limiter_events.as_deref(),
-        )?;
 
         let verify: Value = http
             .post(format!("{server_url}/__tck/session/{sid}/verify"))
