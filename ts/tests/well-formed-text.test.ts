@@ -82,7 +82,7 @@ describe("well-formed pagination cursors", () => {
   let base: string;
   // The first request gets `first`, every later one `last`: a client that followed the cursor
   // would list models and pass.
-  let first = "";
+  let first: string | Buffer = "";
   let last = "";
   let answered = false;
 
@@ -106,6 +106,17 @@ describe("well-formed pagination cursors", () => {
 
   it("fails an Anthropic last_id that is not well-formed as parse", async () => {
     first = '{"data":[{"id":"claude-m","type":"model"}],"has_more":true,"last_id":"x\\ud800"}';
+    last = '{"data":[{"id":"claude-n","type":"model"}],"has_more":false}';
+    answered = false;
+    expect(await listKind(anthropic("sk-ant-test", { base_url: base }))).toBe("parse");
+  });
+
+  it("fails an Anthropic last_id of bytes that are not UTF-8 as parse", async () => {
+    first = Buffer.concat([
+      Buffer.from('{"data":[{"id":"claude-m","type":"model"}],"has_more":true,"last_id":"x'),
+      Buffer.from([0xff]),
+      Buffer.from('"}'),
+    ]);
     last = '{"data":[{"id":"claude-n","type":"model"}],"has_more":false}';
     answered = false;
     expect(await listKind(anthropic("sk-ant-test", { base_url: base }))).toBe("parse");

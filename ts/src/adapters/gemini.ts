@@ -37,6 +37,7 @@ import {
   asRecord,
   asString,
   decodeUtf8Lossy,
+  decodeUtf8Strict,
   encodePathSegment,
   encodeQueryValue,
   extractSingleSystemText,
@@ -239,7 +240,7 @@ export class GeminiProvider implements LlmProvider {
 
       let val: unknown;
       try {
-        val = parseWireJson(decodeUtf8Lossy(resp.body));
+        val = parseWireJson(decodeUtf8Strict(resp.body));
       } catch (err) {
         throw LlmClientError.parse(
           `invalid Gemini models JSON: ${err instanceof Error ? err.message : String(err)}`,

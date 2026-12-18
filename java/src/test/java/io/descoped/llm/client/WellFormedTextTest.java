@@ -117,6 +117,24 @@ class WellFormedTextTest {
     }
 
     @Test
+    void anthropicCursorOfBytesThatAreNotUtf8IsParse() throws Exception {
+        String last = "{\"data\":[{\"id\":\"claude-n\",\"type\":\"model\"}],\"has_more\":false}";
+        byte[] head =
+                ("{\"data\":[{\"id\":\"claude-m\",\"type\":\"model\"}],\"has_more\":true,"
+                                + "\"last_id\":\"x")
+                        .getBytes(StandardCharsets.UTF_8);
+        byte[] page = new byte[head.length + 3];
+        System.arraycopy(head, 0, page, 0, head.length);
+        page[head.length] = (byte) 0xff;
+        page[head.length + 1] = '"';
+        page[head.length + 2] = '}';
+        try (PagesServer server = new PagesServer(page, last.getBytes(StandardCharsets.UTF_8));
+                LlmProvider provider = LlmProviders.anthropic("sk-ant-test", server.base(), null)) {
+            assertInstanceOf(LlmProviderError.Parse.class, errorOf(provider::listModels));
+        }
+    }
+
+    @Test
     void geminiCursorThatIsNotWellFormedIsParse() throws Exception {
         String page =
                 "{\"models\":[{\"name\":\"models/gemini-m\"}],\"nextPageToken\":\"x\\udfff\"}";
@@ -135,9 +153,11 @@ class WellFormedTextTest {
         private final ServerSocket socket;
 
         PagesServer(String first, String last) throws IOException {
+            this(first.getBytes(StandardCharsets.UTF_8), last.getBytes(StandardCharsets.UTF_8));
+        }
+
+        PagesServer(byte[] firstData, byte[] lastData) throws IOException {
             socket = new ServerSocket(0, 8, InetAddress.getLoopbackAddress());
-            byte[] firstData = first.getBytes(StandardCharsets.UTF_8);
-            byte[] lastData = last.getBytes(StandardCharsets.UTF_8);
             Thread.ofVirtual()
                     .start(
                             () -> {

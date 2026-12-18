@@ -84,7 +84,7 @@ async def test_well_formed_text_that_looks_like_an_escape_is_sent(text: str) -> 
         assert await _kind(lambda: provider.dispatch(req)) != "configuration"
 
 
-async def _serve(first: str, last: str) -> AsyncIterator[str]:
+async def _serve(first: str | bytes, last: str) -> AsyncIterator[str]:
     """Answer the first request with ``first`` and every later one with ``last``: a client that
     followed the cursor would list models and pass."""
     answered = False
@@ -93,7 +93,8 @@ async def _serve(first: str, last: str) -> AsyncIterator[str]:
         nonlocal answered
         while (await reader.readline()) not in (b"\r\n", b""):
             pass
-        data = (last if answered else first).encode()
+        reply = last if answered else first
+        data = reply if isinstance(reply, bytes) else reply.encode()
         answered = True
         head = (
             f"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {len(data)}\r\n"
@@ -131,4 +132,12 @@ async def test_cursor_that_is_not_well_formed_is_parse(
 ) -> None:
     async for base in _serve(json.dumps(page), json.dumps(last)):
         async with make(base) as provider:
+            assert await _kind(provider.list_models) == "parse"
+
+
+async def test_cursor_of_bytes_that_are_not_utf8_is_parse() -> None:
+    first = b'{"data":[{"id":"claude-m","type":"model"}],"has_more":true,"last_id":"x\xff"}'
+    last = json.dumps({"data": [{"id": "claude-n", "type": "model"}], "has_more": False})
+    async for base in _serve(first, last):
+        async with anthropic("sk-ant-test", base_url=base) as provider:
             assert await _kind(provider.list_models) == "parse"

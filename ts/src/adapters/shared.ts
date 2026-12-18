@@ -10,6 +10,12 @@ import {
 } from "../types.js";
 
 const lossyDecoder = new TextDecoder("utf-8", { fatal: false });
+const strictDecoder = new TextDecoder("utf-8", { fatal: true });
+
+/** Decodes a list-models page; bytes that are not UTF-8 throw (spec §7, "Well-formed text"). */
+export function decodeUtf8Strict(bytes: Uint8Array): string {
+  return strictDecoder.decode(bytes);
+}
 
 /** Orders two strings by Unicode code point, not by UTF-16 code unit as `<` does. */
 function compareCodePoints(a: string, b: string): number {

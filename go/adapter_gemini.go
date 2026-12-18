@@ -349,6 +349,9 @@ func (p *GeminiProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 			return nil, classifyGeminiError(status, headers, rawBody, "", p.egress.Options().MaxRetryAfter)
 		}
 
+		if !utf8.Valid(rawBody) {
+			return nil, NewParseError("invalid Gemini models JSON: the body is not UTF-8")
+		}
 		val, err := decodeJSONMap(rawBody)
 		if err != nil {
 			return nil, NewParseError(fmt.Sprintf("invalid Gemini models JSON: %v", err))
