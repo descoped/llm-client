@@ -55,11 +55,13 @@ headers arrive, and each `list_models` page request counts as its own attempt.
 | `http_status` | integer or absent | HTTP status code; omitted when no response head arrived |
 | `duration_ms` | integer | Milliseconds from sending the request to receiving response headers or failing |
 | `safe_headers` | map of strings | Allowlisted response headers (see [Secrets](secrets.md)); empty when no response arrived |
-| `retry` | `RetryWait` or absent | Present only on a `429` attempt that will be retried |
+| `retry` | `RetryWait` or absent | Present when the retry policy decided to retry this attempt |
+| `queued_ms` | integer or absent | Milliseconds the attempt waited in the limiter's `acquire`; present only when a limiter is set |
 
-`RetryWait` carries `delay_ms` (the capped wait before the next attempt) and `source` (`RetrySource`), which is
-`retry_after` when parsed from `Retry-After` or `backoff` when computed from the exponential curve. See
-[Retries and timeouts](retries-and-timeouts.md) for retry and wait limits.
+`RetryWait` carries `delay_ms` (the wait before the next attempt) and `source` (`RetrySource`): `retry_after` when the
+delay came from the response's `retry-after-ms` or `Retry-After` hint, or `backoff` when the policy computed it. Any
+retry decision sets it, whatever the error, including one from a policy you wrote. See
+[Retries and timeouts](retries-and-timeouts.md) for the policies and the limiter.
 
 ## Call events
 
@@ -143,13 +145,14 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-In this run against the local loopback test server (`tck/server`), attempt 1 returns `429` with `retry-after: 0`,
-`x-ratelimit-remaining-requests: 0`, and `set-cookie`. Attempt 2 returns `200` with `x-request-id: req_demo_2` and
-`set-cookie`. The observer strips `set-cookie` from both events and prints this output.
+In this run against the local loopback test server (`tck/server`), attempt 1 returns `429` with `retry-after: 1`,
+`retry-after-ms: 250`, `x-ratelimit-remaining-requests: 0`, and `set-cookie`. Attempt 2 returns `200` with
+`x-request-id: req_demo_2` and `set-cookie`. The default policy waits the `250` ms of `retry-after-ms`, which wins over
+`Retry-After`. The observer strips `set-cookie` from both events and prints this output (`duration_ms` varies).
 
 ```text
-{"event": "attempt_end", "call_id": 1, "operation": "dispatch", "attempt": 1, "duration_ms": 9, "safe_headers": {"retry-after": "0", "x-ratelimit-remaining-requests": "0"}, "http_status": 429, "retry": {"delay_ms": 0, "source": "retry_after"}}
-{"event": "attempt_end", "call_id": 1, "operation": "dispatch", "attempt": 2, "duration_ms": 1, "safe_headers": {"x-request-id": "req_demo_2"}, "http_status": 200}
-{"event": "call_end", "call_id": 1, "operation": "dispatch", "provider": "openai", "provider_kind": "openai", "outcome": "ok", "duration_ms": 10, "attempts": 2, "model": "gpt-6.2-sol"}
+{"event": "attempt_end", "call_id": 1, "operation": "dispatch", "attempt": 1, "duration_ms": 12, "safe_headers": {"retry-after": "1", "retry-after-ms": "250", "x-ratelimit-remaining-requests": "0"}, "http_status": 429, "retry": {"delay_ms": 250, "source": "retry_after"}}
+{"event": "attempt_end", "call_id": 1, "operation": "dispatch", "attempt": 2, "duration_ms": 4, "safe_headers": {"x-request-id": "req_demo_2"}, "http_status": 200}
+{"event": "call_end", "call_id": 1, "operation": "dispatch", "provider": "openai", "provider_kind": "openai", "outcome": "ok", "duration_ms": 269, "attempts": 2, "model": "gpt-6.2-sol", "usage": {"input_tokens": 3, "output_tokens": 2, "cached_tokens": 0}}
 reply=Pong observed_attempts=2
 ```

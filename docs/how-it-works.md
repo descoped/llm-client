@@ -18,8 +18,9 @@ returns typed chunks. Four parts handle the call, in this order.
 - **Adapter.** One per provider kind. It turns the request into the vendor's own wire format and reads the answer.
   `openai` speaks Responses, `openai_compatible` speaks Chat Completions, and `anthropic`, `gemini` and `openrouter`
   speak their vendor's API.
-- **Egress.** It sends the request over HTTP with timeouts, retries only a `429`, never follows a redirect, honours
-  cancellation, and parses a stream's server-sent events within a fixed size limit.
+- **Egress.** It sends the request over HTTP with timeouts, admits each attempt through an optional limiter, retries
+  what the retry policy allows (by default a `429` rate limit), never follows a redirect, honours cancellation, and
+  parses a stream's server-sent events within a fixed size limit.
 - **Typed response.** Text, thinking, tool uses, token usage and the finish reason. A stream's chunks fold into the
   same `LlmResponse` that `dispatch` returns.
 

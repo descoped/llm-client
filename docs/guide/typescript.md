@@ -278,7 +278,7 @@ try {
       console.log("filtered:", err.error.reason.kind);
       break;
     case "rate_limited":
-      console.log("rate_limited:", err.error.retry_after_seconds ?? "unspecified");
+      console.log("rate_limited:", err.error.reason, err.error.retry_after_seconds ?? "unspecified");
       break;
     case "transient":
       console.log("transient:", err.error.status);

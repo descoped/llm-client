@@ -31,8 +31,9 @@ program behaves the same in every language.
   kept verbatim so a conversation can be replayed.
 - **Fails closed.** Unknown parameters, incompatible credentials, duplicate tool names, capabilities a model does not
   advertise and non-loopback `http://` URLs are refused before any network call. Secrets never appear in output.
-- **Built-in egress rules.** Timeouts, `429` retries that honour `Retry-After`, cancellation, and an observer hook for
-  every HTTP attempt and every call.
+- **Built-in egress rules.** Timeouts, a replaceable retry policy (by default `429` retries that honour the vendor's
+  delay hint), an optional limiter that admits each attempt, cancellation, and an observer hook for every HTTP attempt
+  and every call.
 - **Offline testing.** Record exchanges as cassettes and replay them without a network.
 
 | Provider kind | Vendor API |
@@ -126,7 +127,7 @@ are in the environment or in `~/.config/llm-client/secrets`, in all five languag
   reads; `collect_stream` runs a stream to its end and returns the final response.
 - `list_models()` lists what a credential can use, and `reconcile_catalog` compares that list with your own catalog.
 - Record and replay with `RecordingProvider` and `ReplayProvider`.
-- `ClientOptions` sets timeouts, retry limits and the observer.
+- `ClientOptions` sets timeouts, the retry policy, the limiter and the observer.
 
 ## Documentation
 

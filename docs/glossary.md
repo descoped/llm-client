@@ -58,15 +58,22 @@ properties and `anyOf` branches. See [Structured output](guide/structured-output
 
 ## Egress
 
-The shared HTTP transport layer beneath every adapter (internal, not public API). It enforces timeouts, retries only
-HTTP `429`, refuses `3xx` redirects, bounds response bodies, SSE lines and SSE events, and honours cooperative
-cancellation. See [Architecture](developer/architecture.md).
+The shared HTTP transport layer beneath every adapter (internal, not public API). It enforces timeouts, runs each
+attempt through the [limiter](#limiter) and the [retry policy](#retry-policy), refuses `3xx` redirects, bounds response
+bodies, SSE lines and SSE events, and honours cooperative cancellation. See [Architecture](developer/architecture.md).
 
 ## Finish reason
 
 The closed `FinishReason` value on `LlmResponse` stating why generation stopped (`end_turn`, `max_tokens`,
 `stop_sequence`, `tool_use`, or `filtered` with a `SafetyCategory`). Both unary and streaming paths normalize `end_turn`
 to `tool_use` when the response contains tool calls. See [Responses](guide/responses.md).
+
+## Limiter
+
+The optional `ClientOptions.limiter` that admits each HTTP attempt before it is sent and is told how it ended. It may
+make an attempt wait or refuse it as `rate_limited` with reason `limiter`. The shipped `AimdLimiter` keeps an
+additive-increase, multiplicative-decrease concurrency limit per profile and model. See
+[Retries and timeouts](guide/retries-and-timeouts.md#limiters).
 
 ## Loopback exemption
 
@@ -122,11 +129,18 @@ The lowercase hex SHA-256 hash of an `LlmRequest` serialized as RFC 8785 (JCS) c
 and number formatting make `request_digest` match cassettes across all six languages. See
 [Cassettes](guide/cassettes.md).
 
+## Retry policy
+
+The `ClientOptions.retry_policy` that decides whether an attempt that failed before any `2xx` response head is tried
+again, and after how long. The default `RateLimitRetry` retries `429` rate limits; `ResilientRetry` also retries
+`5xx`, overload and transport errors; `NoRetry` retries nothing. See
+[Retries and timeouts](guide/retries-and-timeouts.md#retry-policies).
+
 ## Safe header
 
-A response header on the diagnostic allowlist (`retry-after`, `request-id`, `anthropic-request-id`, `x-request-id`, and
-prefixes `x-ratelimit` and `anthropic-ratelimit`). `capture_safe_headers` omits all other headers and renders
-non-printable or non-ASCII values as `"<non-ascii>"`. See [Secrets](guide/secrets.md).
+A response header on the diagnostic allowlist (`retry-after`, `retry-after-ms`, `request-id`, `anthropic-request-id`,
+`x-request-id`, and prefixes `x-ratelimit` and `anthropic-ratelimit`). `capture_safe_headers` omits all other headers
+and renders non-printable or non-ASCII values as `"<non-ascii>"`. See [Secrets](guide/secrets.md).
 
 ## TCK
 

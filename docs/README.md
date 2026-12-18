@@ -40,8 +40,8 @@ assistants that work with them.
 ### Reliability and security
 
 - [Errors](guide/errors.md): the closed `LlmProviderError` vocabulary, related error sets, and error hygiene.
-- [Retries and timeouts](guide/retries-and-timeouts.md): `ClientOptions`, the four timeouts, bounded `429` retries,
-  redirect refusal, and body limits.
+- [Retries and timeouts](guide/retries-and-timeouts.md): `ClientOptions`, the four timeouts, the retry policy and
+  limiter, redirect refusal, and body limits.
 - [Cancellation](guide/cancellation.md): per-language cancellation primitives, retry-wait interruption, and tie rules.
 - [Secrets](guide/secrets.md): redaction, safe header capture, memory wiping on close or drop, and Java off-heap
   storage.

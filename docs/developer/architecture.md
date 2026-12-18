@@ -10,7 +10,8 @@ order: 1
 
 Each language implementation divides the wire boundary into six layers so vendor protocol code stays separate from
 transport, validation, and telemetry. Factories pair a validated profile with an isolated credential, pre-flight guards
-reject invalid requests early, and shared egress owns HTTP timeouts, `429` retries, cancellation, and SSE framing.
+reject invalid requests early, and shared egress owns HTTP timeouts, the attempt loop with its retry policy and
+limiter, cancellation, and SSE framing.
 Cassettes and observers wrap the boundary around the adapters; see [How it works](../how-it-works.md) and
 [Design principles](../design.md) for the call flow and invariants.
 
@@ -29,7 +30,9 @@ dedicated Responses adapter.
 | Model routing | `routing.rs` | `routing.ts` | `routing.py` | `routing/ModelRouter.java` | `routing.go` |
 | Schema and coercion | `schema.rs` | `schema.ts` | `schema.py` | `schema/SchemaValidator.java`, `schema/ToolCoercion.java` | `schema.go` |
 | Wire adapters | `adapters/openai_responses.rs`, `openai_chat.rs`, `gemini.rs`, `anthropic.rs` | `adapters/openai_responses.ts`, `openai_chat.ts`, `gemini.ts`, `anthropic.ts`, `shared.ts` | `adapters/openai_responses.py`, `openai_chat.py`, `gemini.py`, `anthropic.py`, `_common.py` | `internal/adapters/` (`*Provider.java`, `AdapterSupport.java`) | `adapter_openai_responses.go`, `adapter_openai_chat.go`, `adapter_gemini.go`, `adapter_anthropic.go` |
-| Shared egress | `egress.rs` | `egress.ts` | `egress.py` | `egress/` (`RetryPolicy.java`, `SafeHeaders.java`), `internal/egress/HttpEgress.java` | `egress.go` |
+| Shared egress | `egress.rs` | `egress.ts` | `egress.py` | `egress/` (`SafeHeaders.java`), `internal/egress/HttpEgress.java` | `egress.go` |
+| Retry policy | `retry.rs` | `retry.ts` | `retry.py` | `egress/` (`RetryPolicy.java`, `RateLimitRetry.java`, `ResilientRetry.java`, `NoRetry.java`) | `retry.go` |
+| Limiter | `limiter.rs` | `limiter.ts` | `limiter.py` | `limiter/` (`Limiter.java`, `AimdCore.java`, `AimdLimiter.java`) | `limiter.go` |
 | SSE parser | `sse.rs` | `sse.ts` | `sse.py` | `streaming/SseParser.java`, `streaming/SseEvent.java` | `sse.go` |
 | Stream aggregator | `aggregator.rs` | `aggregator.ts` | `aggregator.py` | `streaming/StreamAggregator.java`, `streaming/ChunkStream.java` | `aggregator.go` |
 | Cassettes | `cassette.rs` | `cassette.ts` | `cassette.py` | `cassette/` (`RecordingProvider.java`, `ReplayProvider.java`, `JcsCanonicalizer.java`) | `cassette.go` |
@@ -43,7 +46,7 @@ wrap the built provider and route per-attempt hooks through shared egress.
 ## Runtime dependencies and HTTP stacks
 
 Each package targets a current language toolchain and keeps its dependency footprint minimal. Every transport disables
-automatic HTTP redirects and enforces the same timeout, body-cap, and retry rules.
+automatic HTTP redirects and enforces the same timeout, body-cap, retry and admission rules.
 
 | Language | Package and toolchain | HTTP stack | Runtime dependencies |
 |---|---|---|---|
