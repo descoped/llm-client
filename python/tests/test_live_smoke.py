@@ -88,6 +88,9 @@ class _EdgeVendor:
     top_k_preflight: bool
     # Replayed thinking is checked by its signature (Anthropic) or encrypted content (OpenAI).
     thinking_signed: bool
+    # The prompt is cached on request (Anthropic), so a second call that reads nothing from the
+    # cache fails; OpenAI caches on its own as best effort, so it is reported as `not_cached`.
+    cache_guaranteed: bool
 
 
 _ANTHROPIC_EDGES = _EdgeVendor(
@@ -99,6 +102,7 @@ _ANTHROPIC_EDGES = _EdgeVendor(
     min_tokens=1,
     top_k_preflight=False,
     thinking_signed=True,
+    cache_guaranteed=True,
 )
 
 _OPENAI_EDGES = _EdgeVendor(
@@ -110,6 +114,7 @@ _OPENAI_EDGES = _EdgeVendor(
     min_tokens=16,
     top_k_preflight=True,
     thinking_signed=False,
+    cache_guaranteed=False,
 )
 
 
@@ -311,10 +316,10 @@ def _cache_prompt() -> str:
 
 
 async def run_smoke_target(
-    provider: LlmProvider, target_name: str, model: str, prompt_cache: bool
+    provider: LlmProvider, target_name: str, model: str, prompt_cache: _EdgeVendor | None
 ) -> None:
     """Run the smoke checks: unary, streaming, tool roundtrip, structured output, prompt cache
-    (anthropic only) and list_models."""
+    (for the vendors with edge checks) and list_models."""
     # 1. unary_text
     unary_req = LlmRequest(
         model=model,
@@ -456,8 +461,9 @@ async def run_smoke_target(
     _report_ok(target_name, model, "structured_output", structured_resp.usage)
 
     # prompt_cache, for anthropic (whose wire the flag changes) and openai (which caches a long
-    # prompt on its own). The same request twice; the second reads what the first cached.
-    if prompt_cache:
+    # prompt on its own). The same request twice; the second reads what the first cached. OpenAI
+    # caches as best effort, so a second call that reads nothing is reported as not_cached there.
+    if prompt_cache is not None:
         cache_req = LlmRequest(
             model=model,
             messages=(Message.system(_SYSTEM_PROMPT), Message.user(_cache_prompt())),
@@ -467,11 +473,18 @@ async def run_smoke_target(
         first = await provider.dispatch(cache_req)
         second = await provider.dispatch(cache_req)
         cached = second.usage.cached_tokens
-        assert 0 < cached <= second.usage.input_tokens, (
+        guaranteed = prompt_cache.cache_guaranteed
+        assert (cached > 0 or not guaranteed) and cached <= second.usage.input_tokens, (
             f"{target_name}: prompt_cache expected 0 < cached_tokens <= input_tokens on call 2, "
             f"got cached={cached} input={second.usage.input_tokens}"
         )
-        _report_ok(target_name, model, "prompt_cache", first.usage, second.usage)
+        print(
+            f"[smoke] target={target_name} model={model} check=prompt_cache ok "
+            f"input_tokens={first.usage.input_tokens + second.usage.input_tokens} "
+            f"output_tokens={first.usage.output_tokens + second.usage.output_tokens} "
+            f"cached_tokens={first.usage.cached_tokens + cached}"
+            f"{' not_cached' if cached == 0 else ''}"
+        )
 
     # list_models
     models = await provider.list_models()
@@ -485,11 +498,9 @@ async def run_smoke_target(
 def _report_ok(target_name: str, model: str, check: str, *usages: TokenUsage) -> None:
     input_tokens = sum(u.input_tokens for u in usages)
     output_tokens = sum(u.output_tokens for u in usages)
-    cached_tokens = sum(u.cached_tokens for u in usages)
-    cached = f" cached_tokens={cached_tokens}" if check == "prompt_cache" else ""
     print(
         f"[smoke] target={target_name} model={model} check={check} ok "
-        f"input_tokens={input_tokens} output_tokens={output_tokens}{cached}"
+        f"input_tokens={input_tokens} output_tokens={output_tokens}"
     )
 
 
@@ -812,7 +823,7 @@ async def run_edges(
     # model without reasoning refuses the level.
     turn1 = _weather_request(
         model,
-        "First work out 17 * 23 + 4 step by step, then call get_weather for Oslo.",
+        "First count the prime numbers below 200, then call get_weather for Oslo.",
         4096,
         tool_choice=ToolChoiceAuto(),
         reasoning=ReasoningEffort.HIGH,
@@ -1096,9 +1107,7 @@ async def test_smoke_harness_loopback_selftest() -> None:
                 with cred_ctx:
                     async with create_provider(profile, credential, ClientOptions()) as provider:
                         edges = _edge_vendor(spec.kind)
-                        await run_smoke_target(
-                            provider, spec.scenario_id, spec.model, edges is not None
-                        )
+                        await run_smoke_target(provider, spec.scenario_id, spec.model, edges)
                         if edges is not None:
                             async with _bad_key_provider(edges, base_url) as bad_key:
                                 await run_edges(
@@ -1162,7 +1171,7 @@ async def test_live_vendor_smoke() -> None:
                     # Only the direct vendors run the edge checks (azure and compat are also
                     # openai_compatible, openrouter fronts other vendors).
                     edges = _LIVE_EDGES.get(target.name)
-                    await run_smoke_target(recorder, target.name, target.model, edges is not None)
+                    await run_smoke_target(recorder, target.name, target.model, edges)
                     if edges is not None:
                         async with _bad_key_provider(edges, _env(edges.base_url_env)) as bad_key:
                             await run_edges(

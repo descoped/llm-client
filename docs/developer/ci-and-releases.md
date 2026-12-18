@@ -120,10 +120,12 @@ Each configured target runs these checks in order.
    `compat` can), not that the client is wrong.
 4. `structured_output`: JSON Schema response format (`smoke_answer`) verifying valid JSON with `ok: true` and
    `answer: 42`.
-5. `prompt_cache`, for `anthropic` (whose wire `prompt_caching` changes) and `openai` (which caches a long prompt on
-   its own): the same request with a prompt of about 1,800 to 3,400 tokens, depending on the vendor's tokenizer, sent
-   twice with `prompt_caching`, verifying that the second reply reports `0 < cached_tokens <= input_tokens`. The
-   prompt is above the minimum cacheable length of every current Claude and OpenAI model.
+5. `prompt_cache`, for `anthropic` (whose wire `prompt_caching` changes) and `openai` (which caches a long prompt on its
+   own): the same request with a prompt of about 1,800 to 3,400 tokens, depending on the vendor's tokenizer, sent twice
+   with `prompt_caching`, verifying that the second reply reports `cached_tokens <= input_tokens`, and on `anthropic`
+   that `cached_tokens > 0`. The prompt is above the minimum cacheable length of every current Claude and OpenAI model.
+   OpenAI caches as best effort, and some of its models read nothing back on a second call made right after the first,
+   so on `openai` such a reply is reported as `not_cached` instead of failing.
 6. `list_models`: live model listing verifying at least one entry with non-empty `id` and `capabilities`.
 
 `anthropic` and `openai` then run the edge checks, one for each request feature their adapters map:
@@ -142,11 +144,11 @@ Each configured target runs these checks in order.
 | `cancel_stream` | Cancelling after the first text delta ends the stream as `cancelled`. |
 | `error_unknown_model`, `error_bad_key` | The vendor's refusals surface as `status` `404` and `401`. |
 
-A model may refuse a request feature with a `400` (Opus 5.5 and Fable 5.2 refuse `reasoning: none` and a forced
-tool choice; current Claude models refuse the sampling parameters; OpenAI's reasoning models refuse the sampling
-parameters and some reasoning levels). The check then reports `refused_by_model`, or names the refused value in the
-`reasoning` and `sampling` lines, instead of failing: the client sent what the spec says, and the vendor decided. The
-summary lists the refused checks and values.
+A model may refuse a request feature with a `400` (Opus 5.5 and Fable 5.2 refuse `reasoning: none` and a forced tool
+choice; current Claude models refuse the sampling parameters; OpenAI's reasoning models refuse the sampling parameters
+and some reasoning levels, and its models without reasoning refuse every level and `structured_reasoning`). The check
+then reports `refused_by_model`, or names the refused value in the `reasoning` and `sampling` lines, instead of failing:
+the client sent what the spec says, and the vendor decided. The summary lists the refused checks and values.
 
 Each target makes at most five paid calls per language (25 for `anthropic` and `openai`; refusals and the error checks
 are not billed), and a target stops at its first failed check. A target that fails in one language is skipped in the

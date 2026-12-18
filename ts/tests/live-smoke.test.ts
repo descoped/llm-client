@@ -74,6 +74,11 @@ interface EdgeVendor {
   readonly topKPreflight: boolean;
   /** Replayed thinking is checked by its signature (Anthropic) or encrypted content (OpenAI). */
   readonly thinkingSigned: boolean;
+  /**
+   * The prompt is cached on request (Anthropic), so a second call that reads nothing from the
+   * cache fails; OpenAI caches on its own as best effort, so it is reported as `not_cached`.
+   */
+  readonly cacheGuaranteed: boolean;
 }
 
 const ANTHROPIC_EDGES: EdgeVendor = {
@@ -85,6 +90,7 @@ const ANTHROPIC_EDGES: EdgeVendor = {
   minTokens: 1,
   topKPreflight: false,
   thinkingSigned: true,
+  cacheGuaranteed: true,
 };
 
 const OPENAI_EDGES: EdgeVendor = {
@@ -96,6 +102,7 @@ const OPENAI_EDGES: EdgeVendor = {
   minTokens: 16,
   topKPreflight: true,
   thinkingSigned: false,
+  cacheGuaranteed: false,
 };
 
 /** The edge checks of a provider kind, if it has them. */
@@ -169,7 +176,7 @@ export async function runSmokeTarget(
   provider: LlmProvider,
   targetName: string,
   model: string,
-  promptCache: boolean,
+  promptCache: EdgeVendor | undefined,
 ): Promise<void> {
   // 1. unary_text
   const pongRequest = createRequest({
@@ -303,8 +310,9 @@ export async function runSmokeTarget(
   reportOk(targetName, model, "structured_output", structuredResp.usage);
 
   // prompt_cache, for anthropic (whose wire the flag changes) and openai (which caches a long
-  // prompt on its own). The same request twice; the second reads what the first cached.
-  if (promptCache) {
+  // prompt on its own). The same request twice; the second reads what the first cached. OpenAI
+  // caches as best effort, so a second call that reads nothing is reported as not_cached there.
+  if (promptCache !== undefined) {
     const cacheReq = createRequest({
       model,
       messages: [systemMessage(SYSTEM_PROMPT), userMessage(cachePrompt())],
@@ -314,13 +322,13 @@ export async function runSmokeTarget(
     const first = await provider.dispatch(cacheReq);
     const second = await provider.dispatch(cacheReq);
     const cached = second.usage.cached_tokens;
-    if (cached === 0 || cached > second.usage.input_tokens) {
+    if ((cached === 0 && promptCache.cacheGuaranteed) || cached > second.usage.input_tokens) {
       throw new Error(
         `${targetName} prompt_cache: expected 0 < cached_tokens <= input_tokens on call 2, got cached=${cached} input=${second.usage.input_tokens}`,
       );
     }
     console.info(
-      `[smoke] target=${targetName} model=${model} check=prompt_cache ok input_tokens=${first.usage.input_tokens + second.usage.input_tokens} output_tokens=${first.usage.output_tokens + second.usage.output_tokens} cached_tokens=${first.usage.cached_tokens + cached}`,
+      `[smoke] target=${targetName} model=${model} check=prompt_cache ok input_tokens=${first.usage.input_tokens + second.usage.input_tokens} output_tokens=${first.usage.output_tokens + second.usage.output_tokens} cached_tokens=${first.usage.cached_tokens + cached}${cached === 0 ? " not_cached" : ""}`,
     );
   }
 
@@ -698,7 +706,7 @@ export async function runEdges(
   {
     const turn1 = weatherRequest(
       model,
-      "First work out 17 * 23 + 4 step by step, then call get_weather for Oslo.",
+      "First count the prime numbers below 200, then call get_weather for Oslo.",
       4096,
       { tool_choice: { kind: "auto" }, reasoning: "high" },
     );
@@ -1121,7 +1129,7 @@ describe("@descoped/llm-client live smoke harness", () => {
           try {
             using provider = createProvider(profile, credential, SELFTEST_OPTIONS);
             const edges = edgeVendor(profile.kind);
-            await runSmokeTarget(provider, scenario.targetName, scenario.model, edges !== undefined);
+            await runSmokeTarget(provider, scenario.targetName, scenario.model, edges);
             if (edges !== undefined) {
               using badKey = badKeyProvider(edges, begin.base_url, SELFTEST_OPTIONS);
               await runEdges(edges, provider, provider, badKey, scenario.targetName, scenario.model);
@@ -1185,7 +1193,7 @@ describe("@descoped/llm-client live smoke harness", () => {
           // Only the direct vendors run the edge checks (azure and compat are also
           // openai_compatible, openrouter fronts other vendors).
           const edges = liveEdgeVendor(target.targetName);
-          await runSmokeTarget(recorder, target.targetName, target.model, edges !== undefined);
+          await runSmokeTarget(recorder, target.targetName, target.model, edges);
           if (edges !== undefined) {
             using badKey = badKeyProvider(edges, envNonEmpty(edges.baseUrlEnv));
             await runEdges(edges, recorder, direct, badKey, target.targetName, target.model);

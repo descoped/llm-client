@@ -32,6 +32,9 @@ struct EdgeVendor {
     top_k_preflight: bool,
     /// Replayed thinking is checked by its signature (Anthropic) or encrypted content (OpenAI).
     thinking_signed: bool,
+    /// The prompt is cached on request (Anthropic), so a second call that reads nothing from the
+    /// cache fails; OpenAI caches on its own as best effort, so it is reported as `not_cached`.
+    cache_guaranteed: bool,
 }
 
 const ANTHROPIC_EDGES: EdgeVendor = EdgeVendor {
@@ -43,6 +46,7 @@ const ANTHROPIC_EDGES: EdgeVendor = EdgeVendor {
     min_tokens: 1,
     top_k_preflight: false,
     thinking_signed: true,
+    cache_guaranteed: true,
 };
 
 const OPENAI_EDGES: EdgeVendor = EdgeVendor {
@@ -54,6 +58,7 @@ const OPENAI_EDGES: EdgeVendor = EdgeVendor {
     min_tokens: 16,
     top_k_preflight: true,
     thinking_signed: false,
+    cache_guaranteed: false,
 };
 
 /// The edge checks of a provider kind, if it has them.
@@ -212,7 +217,7 @@ async fn run_smoke_target(
     provider: &dyn LlmProvider,
     target_name: &str,
     model: &str,
-    prompt_cache: bool,
+    prompt_cache: Option<&EdgeVendor>,
 ) -> Result<(), String> {
     let cancel = CancellationToken::new();
 
@@ -453,8 +458,9 @@ async fn run_smoke_target(
     );
 
     // prompt_cache, for anthropic (whose wire the flag changes) and openai (which caches a long
-    // prompt on its own). The same request twice; the second reads what the first cached.
-    if prompt_cache {
+    // prompt on its own). The same request twice; the second reads what the first cached. OpenAI
+    // caches as best effort, so a second call that reads nothing is reported as not_cached there.
+    if let Some(vendor) = prompt_cache {
         let cache_req = LlmRequest::new(
             model,
             vec![
@@ -473,17 +479,18 @@ async fn run_smoke_target(
             .await
             .map_err(|e| format!("{target_name}/prompt_cache call 2 failed: {e}"))?;
         let cached = second.usage.cached_tokens;
-        if cached == 0 || cached > second.usage.input_tokens {
+        if (cached == 0 && vendor.cache_guaranteed) || cached > second.usage.input_tokens {
             return Err(format!(
                 "{target_name}/prompt_cache expected 0 < cached_tokens <= input_tokens on call 2, got cached={cached} input={}",
                 second.usage.input_tokens
             ));
         }
         println!(
-            "[smoke] target={target_name} model={model} check=prompt_cache ok input_tokens={} output_tokens={} cached_tokens={}",
+            "[smoke] target={target_name} model={model} check=prompt_cache ok input_tokens={} output_tokens={} cached_tokens={}{}",
             first.usage.input_tokens + second.usage.input_tokens,
             first.usage.output_tokens + second.usage.output_tokens,
-            first.usage.cached_tokens + cached
+            first.usage.cached_tokens + cached,
+            if cached == 0 { " not_cached" } else { "" }
         );
     }
 
@@ -949,7 +956,7 @@ async fn run_edges(
     // model without reasoning refuses the level.
     let turn1 = weather_request(
         model,
-        "First work out 17 * 23 + 4 step by step, then call get_weather for Oslo.",
+        "First count the prime numbers below 200, then call get_weather for Oslo.",
         4096,
     )
     .with_tool_choice(ToolChoice::Auto)
@@ -1205,8 +1212,7 @@ async fn smoke_harness_loopback_selftest() {
             .unwrap_or_else(|e| panic!("{}: create_provider failed: {e}", sc.scenario_id));
 
         let edges = edge_vendor(sc.kind);
-        if let Err(err) =
-            run_smoke_target(provider.as_ref(), sc.scenario_id, sc.model, edges.is_some()).await
+        if let Err(err) = run_smoke_target(provider.as_ref(), sc.scenario_id, sc.model, edges).await
         {
             panic!("{err}");
         }
@@ -1432,7 +1438,7 @@ async fn live_vendor_smoke() {
                     _ => None,
                 };
                 let mut outcome =
-                    run_smoke_target(&recorder, target.name, &target.model, edges.is_some()).await;
+                    run_smoke_target(&recorder, target.name, &target.model, edges).await;
                 if let (Some(vendor), Ok(())) = (edges, &outcome) {
                     let base_url = non_empty_env(vendor.base_url_env);
                     let bad_key = bad_key_provider(vendor, base_url.as_deref());

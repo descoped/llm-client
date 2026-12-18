@@ -44,28 +44,34 @@ type smokeEdgeVendor struct {
 	// thinkingSigned: replayed thinking is checked by its signature (Anthropic) or encrypted
 	// content (OpenAI).
 	thinkingSigned bool
+	// cacheGuaranteed: the prompt is cached on request (Anthropic), so a second call that reads
+	// nothing from the cache fails; OpenAI caches on its own as best effort, so it is reported
+	// as not_cached.
+	cacheGuaranteed bool
 }
 
 var smokeAnthropicEdges = smokeEdgeVendor{
-	kind:           ProviderKindAnthropic,
-	badKeyProfile:  "smoke-anthropic-bad-key",
-	baseURLEnv:     "SMOKE_ANTHROPIC_BASE_URL",
-	badKey:         "sk-ant-api03-not-a-real-key",
-	unknownModel:   "claude-no-such-model",
-	minTokens:      1,
-	topKPreflight:  false,
-	thinkingSigned: true,
+	kind:            ProviderKindAnthropic,
+	badKeyProfile:   "smoke-anthropic-bad-key",
+	baseURLEnv:      "SMOKE_ANTHROPIC_BASE_URL",
+	badKey:          "sk-ant-api03-not-a-real-key",
+	unknownModel:    "claude-no-such-model",
+	minTokens:       1,
+	topKPreflight:   false,
+	thinkingSigned:  true,
+	cacheGuaranteed: true,
 }
 
 var smokeOpenAIEdges = smokeEdgeVendor{
-	kind:           ProviderKindOpenAI,
-	badKeyProfile:  "smoke-openai-bad-key",
-	baseURLEnv:     "SMOKE_OPENAI_BASE_URL",
-	badKey:         "sk-proj-not-a-real-key",
-	unknownModel:   "gpt-no-such-model",
-	minTokens:      16,
-	topKPreflight:  true,
-	thinkingSigned: false,
+	kind:            ProviderKindOpenAI,
+	badKeyProfile:   "smoke-openai-bad-key",
+	baseURLEnv:      "SMOKE_OPENAI_BASE_URL",
+	badKey:          "sk-proj-not-a-real-key",
+	unknownModel:    "gpt-no-such-model",
+	minTokens:       16,
+	topKPreflight:   true,
+	thinkingSigned:  false,
+	cacheGuaranteed: false,
 }
 
 // smokeEdgeVendorFor returns the edge checks of a provider kind, or nil when it has none.
@@ -165,7 +171,7 @@ func smokeCachePrompt() string {
 
 // runSmokeTarget runs the smoke checks in order against any LlmProvider; promptCache adds the
 // prompt_cache check before list_models.
-func runSmokeTarget(t *testing.T, ctx context.Context, provider LlmProvider, targetName, model string, promptCache bool) {
+func runSmokeTarget(t *testing.T, ctx context.Context, provider LlmProvider, targetName, model string, promptCache *smokeEdgeVendor) {
 	t.Helper()
 
 	textReq := LlmRequest{
@@ -378,8 +384,9 @@ func runSmokeTarget(t *testing.T, ctx context.Context, provider LlmProvider, tar
 	})
 
 	// prompt_cache, for anthropic (whose wire the flag changes) and openai (which caches a long
-	// prompt on its own). The same request twice; the second reads what the first cached.
-	if promptCache && !t.Failed() {
+	// prompt on its own). The same request twice; the second reads what the first cached. OpenAI
+	// caches as best effort, so a second call that reads nothing is reported as not_cached there.
+	if promptCache != nil && !t.Failed() {
 		t.Run("prompt_cache", func(t *testing.T) {
 			req := LlmRequest{
 				Model:         model,
@@ -396,11 +403,17 @@ func runSmokeTarget(t *testing.T, ctx context.Context, provider LlmProvider, tar
 				t.Fatalf("%s/prompt_cache: call 2 failed: %v", targetName, err)
 			}
 			cached := second.Usage.CachedTokens
-			if cached == 0 || cached > second.Usage.InputTokens {
+			if (cached == 0 && promptCache.cacheGuaranteed) || cached > second.Usage.InputTokens {
 				t.Fatalf("%s/prompt_cache: expected 0 < cached_tokens <= input_tokens on call 2, got cached=%d input=%d",
 					targetName, cached, second.Usage.InputTokens)
 			}
-			logSmokeOK(t, targetName, model, "prompt_cache", first.Usage, second.Usage)
+			notCached := ""
+			if cached == 0 {
+				notCached = " not_cached"
+			}
+			t.Logf("[smoke] target=%s model=%s check=prompt_cache ok input_tokens=%d output_tokens=%d cached_tokens=%d%s",
+				targetName, model, first.Usage.InputTokens+second.Usage.InputTokens,
+				first.Usage.OutputTokens+second.Usage.OutputTokens, first.Usage.CachedTokens+cached, notCached)
 		})
 	}
 
@@ -431,17 +444,12 @@ func runSmokeTarget(t *testing.T, ctx context.Context, provider LlmProvider, tar
 // logSmokeOK reports a passed check with the tokens of its calls, in the line every runner prints.
 func logSmokeOK(t *testing.T, targetName, model, check string, usages ...TokenUsage) {
 	t.Helper()
-	var in, out, cached uint64
+	var in, out uint64
 	for _, u := range usages {
 		in += u.InputTokens
 		out += u.OutputTokens
-		cached += u.CachedTokens
 	}
-	extra := ""
-	if check == "prompt_cache" {
-		extra = fmt.Sprintf(" cached_tokens=%d", cached)
-	}
-	t.Logf("[smoke] target=%s model=%s check=%s ok input_tokens=%d output_tokens=%d%s", targetName, model, check, in, out, extra)
+	t.Logf("[smoke] target=%s model=%s check=%s ok input_tokens=%d output_tokens=%d", targetName, model, check, in, out)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -823,7 +831,7 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 		// model without reasoning refuses the level.
 		{"thinking_replay", func(t *testing.T) {
 			high := ReasoningHigh
-			turn1 := smokeWeatherRequest(model, "First work out 17 * 23 + 4 step by step, then call get_weather for Oslo.", 4096)
+			turn1 := smokeWeatherRequest(model, "First count the prime numbers below 200, then call get_weather for Oslo.", 4096)
 			turn1.ToolChoice = ToolChoiceAuto{}
 			turn1.Reasoning = &high
 			turn1Resp, seen, err := smokeStreamCollect(ctx, direct, turn1)
@@ -1177,7 +1185,7 @@ func TestSmokeHarnessLoopbackSelfTest(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 			defer cancel()
 			edges := smokeEdgeVendorFor(sc.kind)
-			runSmokeTarget(t, ctx, provider, sc.scenarioID, sc.model, edges != nil)
+			runSmokeTarget(t, ctx, provider, sc.scenarioID, sc.model, edges)
 			if edges != nil && !t.Failed() {
 				badKey := newSmokeBadKeyProvider(t, edges, baseURL)
 				defer badKey.Close()
@@ -1384,7 +1392,7 @@ func TestLiveVendorSmoke(t *testing.T) {
 			case "openai":
 				edges = &smokeOpenAIEdges
 			}
-			runSmokeTarget(t, t.Context(), recorder, target.name, target.model, edges != nil)
+			runSmokeTarget(t, t.Context(), recorder, target.name, target.model, edges)
 			if edges != nil && !t.Failed() {
 				badKey := newSmokeBadKeyProvider(t, edges, envTrimmed(edges.baseURLEnv))
 				defer badKey.Close()

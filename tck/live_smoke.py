@@ -132,7 +132,8 @@ FAIL = re.compile(r"\[smoke\] FAIL (\w+)")
 # The order every runner checks a target in: a failure is at the first check not reported ok.
 # anthropic and openai add prompt_cache (anthropic's wire changes with the flag, openai caches a
 # long prompt on its own) and the edge checks: every request feature their adapters map. A check
-# a model refuses with a 400 is reported as refused_by_model, not failed.
+# a model refuses with a 400 is reported as refused_by_model, not failed. openai caches as best
+# effort: a prompt_cache reply that reads nothing back is reported ok with not_cached.
 CHECKS = ("unary_text", "stream_text", "tool_roundtrip", "structured_output", "list_models")
 EDGE_CHECKS = (
     *CHECKS[:-1],
@@ -227,6 +228,7 @@ class Outcome:
     output_tokens: int = 0
     cached_tokens: int = 0
     refused: list[str] = field(default_factory=list)
+    not_cached: bool = False
     failed_at: str | None = None
 
     @property
@@ -261,6 +263,7 @@ def run_language(
                 if m.group(6):
                     outcome.refused.append(m.group(2))
                 outcome.refused.extend(f"{m.group(2)}:{p}" for p in REFUSED_PARAM.findall(line))
+                outcome.not_cached = outcome.not_cached or line.rstrip().endswith(" not_cached")
         elif m := FAIL.search(line):
             outcome = outcomes.get(m.group(1))
             if outcome is not None and outcome.failed_at is None:
@@ -417,6 +420,8 @@ def run_round(
             tokens = f"input {o.input_tokens:>6}  output {o.output_tokens:>6}"
             if o.cached_tokens:
                 tokens += f"  cached {o.cached_tokens:>6}"
+            if o.not_cached:
+                tokens += "  prompt_cache: not cached by the vendor"
             print(f"{lang:<7} {name:<11} {state:<24} {tokens}")
             if o.refused:
                 print(f"{'':<7} {'':<11} refused by the model: {', '.join(o.refused)}")

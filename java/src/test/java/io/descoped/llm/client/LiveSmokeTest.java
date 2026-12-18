@@ -68,6 +68,9 @@ final class LiveSmokeTest {
      *     parameter), not sent
      * @param thinkingSigned replayed thinking is checked by its signature (Anthropic) or its
      *     encrypted content (OpenAI)
+     * @param cacheGuaranteed the prompt is cached on request (Anthropic), so a second call that
+     *     reads nothing from the cache fails; OpenAI caches on its own as best effort, so it is
+     *     reported as {@code not_cached}
      */
     private record EdgeVendor(
             ProviderKind kind,
@@ -77,7 +80,8 @@ final class LiveSmokeTest {
             String unknownModel,
             int minTokens,
             boolean topKPreflight,
-            boolean thinkingSigned) {}
+            boolean thinkingSigned,
+            boolean cacheGuaranteed) {}
 
     private static final EdgeVendor ANTHROPIC_EDGES =
             new EdgeVendor(
@@ -88,6 +92,7 @@ final class LiveSmokeTest {
                     "claude-no-such-model",
                     1,
                     false,
+                    true,
                     true);
 
     private static final EdgeVendor OPENAI_EDGES =
@@ -99,6 +104,7 @@ final class LiveSmokeTest {
                     "gpt-no-such-model",
                     16,
                     true,
+                    false,
                     false);
 
     /** The edge checks of a provider kind, if it has them. */
@@ -192,10 +198,13 @@ final class LiveSmokeTest {
     /**
      * Runs the smoke checks in order against {@code provider}: {@code unary_text}, {@code
      * stream_text}, {@code tool_roundtrip}, {@code structured_output}, {@code prompt_cache} when
-     * {@code promptCache} is set, and {@code list_models}.
+     * {@code promptCache} holds a vendor, and {@code list_models}.
      */
     static void runSmokeTarget(
-            LlmProvider provider, String targetName, String model, boolean promptCache) {
+            LlmProvider provider,
+            String targetName,
+            String model,
+            Optional<EdgeVendor> promptCache) {
         // 1. unary_text
         LlmRequest textRequest =
                 LlmRequest.builder(
@@ -368,7 +377,10 @@ final class LiveSmokeTest {
 
         // prompt_cache, for anthropic (whose wire the flag changes) and openai (which caches a long
         // prompt on its own). The same request twice; the second reads what the first cached.
-        if (promptCache) {
+        // OpenAI caches as best effort, so a second call that reads nothing is reported as
+        // not_cached there.
+        if (promptCache.isPresent()) {
+            boolean guaranteed = promptCache.get().cacheGuaranteed();
             LlmRequest cacheRequest =
                     LlmRequest.builder(
                                     model,
@@ -382,7 +394,7 @@ final class LiveSmokeTest {
             LlmResponse second = provider.dispatch(cacheRequest, CancellationToken.none());
             long cached = second.usage().cachedTokens();
             assertTrue(
-                    cached > 0 && cached <= second.usage().inputTokens(),
+                    (cached > 0 || !guaranteed) && cached <= second.usage().inputTokens(),
                     () ->
                             targetName
                                     + " [prompt_cache]: expected 0 < cached_tokens <= input_tokens"
@@ -390,7 +402,18 @@ final class LiveSmokeTest {
                                     + cached
                                     + " input="
                                     + second.usage().inputTokens());
-            reportOk(targetName, model, "prompt_cache", first.usage(), second.usage());
+            System.out.println(
+                    "[smoke] target="
+                            + targetName
+                            + " model="
+                            + model
+                            + " check=prompt_cache ok input_tokens="
+                            + (first.usage().inputTokens() + second.usage().inputTokens())
+                            + " output_tokens="
+                            + (first.usage().outputTokens() + second.usage().outputTokens())
+                            + " cached_tokens="
+                            + (first.usage().cachedTokens() + cached)
+                            + (cached == 0 ? " not_cached" : ""));
         }
 
         // list_models
@@ -417,11 +440,9 @@ final class LiveSmokeTest {
             String targetName, String model, String check, TokenUsage... usages) {
         long in = 0;
         long out = 0;
-        long cached = 0;
         for (TokenUsage usage : usages) {
             in += usage.inputTokens();
             out += usage.outputTokens();
-            cached += usage.cachedTokens();
         }
         System.out.println(
                 "[smoke] target="
@@ -433,8 +454,7 @@ final class LiveSmokeTest {
                         + " ok input_tokens="
                         + in
                         + " output_tokens="
-                        + out
-                        + (check.equals("prompt_cache") ? " cached_tokens=" + cached : ""));
+                        + out);
     }
 
     // -----------------------------------------------------------------------------------------
@@ -1006,7 +1026,7 @@ final class LiveSmokeTest {
         LlmRequest replayTurn1 =
                 weatherRequest(
                                 model,
-                                "First work out 17 * 23 + 4 step by step, then call get_weather for"
+                                "First count the prime numbers below 200, then call get_weather for"
                                         + " Oslo.",
                                 4096)
                         .toolChoice(new ToolChoice.Auto())
@@ -1249,8 +1269,7 @@ final class LiveSmokeTest {
                 Optional<EdgeVendor> edges = edgeVendor(scenario.kind());
                 try (ProviderCredential _ = credential;
                         LlmProvider provider = LlmProviders.create(profile, credential)) {
-                    runSmokeTarget(
-                            provider, scenario.scenarioId(), scenario.model(), edges.isPresent());
+                    runSmokeTarget(provider, scenario.scenarioId(), scenario.model(), edges);
                     if (edges.isPresent()) {
                         EdgeVendor vendor = edges.get();
                         try (LlmProvider badKey = badKeyProvider(vendor, baseUrl)) {
@@ -1338,7 +1357,7 @@ final class LiveSmokeTest {
                             case "openai" -> Optional.of(OPENAI_EDGES);
                             default -> Optional.empty();
                         };
-                runSmokeTarget(recorder, target.name(), target.model(), edges.isPresent());
+                runSmokeTarget(recorder, target.name(), target.model(), edges);
                 if (edges.isPresent()) {
                     EdgeVendor vendor = edges.get();
                     try (LlmProvider badKey =
