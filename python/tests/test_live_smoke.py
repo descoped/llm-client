@@ -9,7 +9,7 @@ import subprocess
 import sys
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, assert_never
 
 import httpx
 import pytest
@@ -20,6 +20,7 @@ from descoped_llm_client import (
     CancellationToken,
     ChunkStream,
     ClientOptions,
+    ConfigurationErrorDetail,
     LlmProvider,
     LlmProviderError,
     LlmRequest,
@@ -40,6 +41,7 @@ from descoped_llm_client import (
     TextDeltaChunk,
     ThinkingBlock,
     ThinkingDeltaChunk,
+    ThinkingEncryptedChunk,
     ThinkingSignatureChunk,
     TokenUsage,
     ToolChoiceAuto,
@@ -68,8 +70,84 @@ _UNICODE_PROMPT = (
     'Ærø Ωμέγα 日本語 مرحبا 🙂 "quoted" back\\slash'
 )
 _UNICODE_NEEDLES: tuple[str, ...] = ("Ærø", "日本語", "🙂")
-# A credential Anthropic refuses, for the error_bad_key check.
-_BAD_ANTHROPIC_KEY = "sk-ant-api03-not-a-real-key"
+
+
+@dataclass(frozen=True, slots=True)
+class _EdgeVendor:
+    """What differs between the vendors that run the edge checks."""
+
+    kind: ProviderKind
+    # The profile id and the base URL variable of the provider that holds the refused key.
+    bad_key_profile: str
+    base_url_env: str
+    bad_key: str
+    unknown_model: str
+    # The adapter's min_output_tokens: the smallest max_tokens a request may carry.
+    min_tokens: int
+    # top_k is refused before the network (the adapter has no such parameter), not sent.
+    top_k_preflight: bool
+    # Replayed thinking is checked by its signature (Anthropic) or encrypted content (OpenAI).
+    thinking_signed: bool
+    # The prompt is cached on request (Anthropic), so a second call that reads nothing from the
+    # cache fails; OpenAI caches on its own as best effort, so it is reported as `not_cached`.
+    cache_guaranteed: bool
+    # The model decides whether to reason (OpenAI): one without reasoning may refuse
+    # structured_reasoning and thinking_replay with a 400 (reported as refused), and a
+    # thinking_replay turn 1 without reasoning is reported as `not_reasoned` and replayed
+    # without it. Where it is false (Anthropic), both fail.
+    reasoning_optional: bool
+
+
+_ANTHROPIC_EDGES = _EdgeVendor(
+    kind=ProviderKind.ANTHROPIC,
+    bad_key_profile="smoke-anthropic-bad-key",
+    base_url_env="SMOKE_ANTHROPIC_BASE_URL",
+    bad_key="sk-ant-api03-not-a-real-key",
+    unknown_model="claude-no-such-model",
+    min_tokens=1,
+    top_k_preflight=False,
+    thinking_signed=True,
+    cache_guaranteed=True,
+    reasoning_optional=False,
+)
+
+_OPENAI_EDGES = _EdgeVendor(
+    kind=ProviderKind.OPENAI,
+    bad_key_profile="smoke-openai-bad-key",
+    base_url_env="SMOKE_OPENAI_BASE_URL",
+    bad_key="sk-proj-not-a-real-key",
+    unknown_model="gpt-no-such-model",
+    min_tokens=16,
+    top_k_preflight=True,
+    thinking_signed=False,
+    cache_guaranteed=False,
+    reasoning_optional=True,
+)
+
+
+def _edge_vendor(kind: ProviderKind) -> _EdgeVendor | None:
+    """The edge checks of a provider kind, if it has them."""
+    match kind:
+        case ProviderKind.ANTHROPIC:
+            return _ANTHROPIC_EDGES
+        case ProviderKind.OPENAI:
+            return _OPENAI_EDGES
+        case ProviderKind.OPENAI_COMPATIBLE | ProviderKind.GEMINI | ProviderKind.OPENROUTER:
+            return None
+        case _:
+            assert_never(kind)
+
+
+# The live targets that run the edge checks, by target name.
+_LIVE_EDGES: dict[str, _EdgeVendor] = {"anthropic": _ANTHROPIC_EDGES, "openai": _OPENAI_EDGES}
+
+_REASONING_LEVELS: tuple[tuple[str, ReasoningEffort], ...] = (
+    ("none", ReasoningEffort.NONE),
+    ("minimal", ReasoningEffort.MINIMAL),
+    ("low", ReasoningEffort.LOW),
+    ("medium", ReasoningEffort.MEDIUM),
+    ("high", ReasoningEffort.HIGH),
+)
 
 _WEATHER_TOOL = ToolDefinition(
     name="get_weather",
@@ -236,7 +314,7 @@ def _cache_prompt() -> str:
     """The prompt of the prompt_cache check: the same text in every language, longer than the
     vendor's minimum cacheable prompt."""
     words = "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike"
-    lines = [f"Entry {i}: {words}.\n" for i in range(1, 41)]
+    lines = [f"Entry {i}: {words}.\n" for i in range(1, 81)]
     return (
         "Reference list for the prompt cache check.\n"
         + "".join(lines)
@@ -245,10 +323,10 @@ def _cache_prompt() -> str:
 
 
 async def run_smoke_target(
-    provider: LlmProvider, target_name: str, model: str, prompt_cache: bool
+    provider: LlmProvider, target_name: str, model: str, prompt_cache: _EdgeVendor | None
 ) -> None:
     """Run the smoke checks: unary, streaming, tool roundtrip, structured output, prompt cache
-    (anthropic only) and list_models."""
+    (for the vendors with edge checks) and list_models."""
     # 1. unary_text
     unary_req = LlmRequest(
         model=model,
@@ -256,7 +334,7 @@ async def run_smoke_target(
             Message.system(_SYSTEM_PROMPT),
             Message.user(_PING_PROMPT),
         ),
-        max_tokens=64,
+        max_tokens=1024,
     )
     unary_resp = await provider.dispatch(unary_req)
     unary_text = _concat_text(unary_resp.content)
@@ -277,7 +355,7 @@ async def run_smoke_target(
             Message.system(_SYSTEM_PROMPT),
             Message.user(_PING_PROMPT),
         ),
-        max_tokens=64,
+        max_tokens=1024,
     )
     agg = StreamAggregator()
     text_delta_count = 0
@@ -306,7 +384,7 @@ async def run_smoke_target(
     turn1_req = LlmRequest(
         model=model,
         messages=(system_msg, tool_user_msg),
-        max_tokens=256,
+        max_tokens=1024,
         tools=(_WEATHER_TOOL,),
         # Auto, not forced: some models (Claude Opus 5.5, Fable 5.2) refuse a forced tool
         # choice, and the prompt asks for the tool.
@@ -340,7 +418,7 @@ async def run_smoke_target(
             Message(role=Role.ASSISTANT, content=turn1_resp.content),
             Message(role=Role.USER, content=tool_result_blocks),
         ),
-        max_tokens=128,
+        max_tokens=1024,
         tools=(_WEATHER_TOOL,),
         tool_choice=ToolChoiceNone(),
     )
@@ -366,7 +444,7 @@ async def run_smoke_target(
             Message.system(_SYSTEM_PROMPT),
             Message.user(_STRUCTURED_PROMPT),
         ),
-        max_tokens=128,
+        max_tokens=1024,
         response_format=_STRUCTURED_FORMAT,
     )
     structured_resp = await provider.dispatch(structured_req)
@@ -389,9 +467,10 @@ async def run_smoke_target(
     )
     _report_ok(target_name, model, "structured_output", structured_resp.usage)
 
-    # prompt_cache, for anthropic only: the one vendor whose wire the flag changes. The same
-    # request twice; the second reads the prompt the first wrote to the cache.
-    if prompt_cache:
+    # prompt_cache, for anthropic (whose wire the flag changes) and openai (which caches a long
+    # prompt on its own). The same request twice; the second reads what the first cached. OpenAI
+    # caches as best effort, so a second call that reads nothing is reported as not_cached there.
+    if prompt_cache is not None:
         cache_req = LlmRequest(
             model=model,
             messages=(Message.system(_SYSTEM_PROMPT), Message.user(_cache_prompt())),
@@ -401,11 +480,18 @@ async def run_smoke_target(
         first = await provider.dispatch(cache_req)
         second = await provider.dispatch(cache_req)
         cached = second.usage.cached_tokens
-        assert 0 < cached <= second.usage.input_tokens, (
+        guaranteed = prompt_cache.cache_guaranteed
+        assert (cached > 0 or not guaranteed) and cached <= second.usage.input_tokens, (
             f"{target_name}: prompt_cache expected 0 < cached_tokens <= input_tokens on call 2, "
             f"got cached={cached} input={second.usage.input_tokens}"
         )
-        _report_ok(target_name, model, "prompt_cache", first.usage, second.usage)
+        print(
+            f"[smoke] target={target_name} model={model} check=prompt_cache ok "
+            f"input_tokens={first.usage.input_tokens + second.usage.input_tokens} "
+            f"output_tokens={first.usage.output_tokens + second.usage.output_tokens} "
+            f"cached_tokens={first.usage.cached_tokens + cached}"
+            f"{' not_cached' if cached == 0 else ''}"
+        )
 
     # list_models
     models = await provider.list_models()
@@ -419,32 +505,32 @@ async def run_smoke_target(
 def _report_ok(target_name: str, model: str, check: str, *usages: TokenUsage) -> None:
     input_tokens = sum(u.input_tokens for u in usages)
     output_tokens = sum(u.output_tokens for u in usages)
-    cached_tokens = sum(u.cached_tokens for u in usages)
-    cached = f" cached_tokens={cached_tokens}" if check == "prompt_cache" else ""
     print(
         f"[smoke] target={target_name} model={model} check={check} ok "
-        f"input_tokens={input_tokens} output_tokens={output_tokens}{cached}"
+        f"input_tokens={input_tokens} output_tokens={output_tokens}"
     )
 
 
 # ---------------------------------------------------------------------------------------------
-# Anthropic edge checks: every request feature the Anthropic adapter maps, run live once per
-# language after the shared checks. `recorded` keeps the replies of requests built from fixed
-# inputs; `direct` serves the calls whose request carries an earlier reply (or a stream), and
-# `bad_key` holds a credential Anthropic refuses.
+# Edge checks (Anthropic and OpenAI): every request feature the adapter maps, run live once
+# per language after the shared checks. `recorded` keeps the replies of requests built from
+# fixed inputs; `direct` serves the calls whose request carries an earlier reply (or a stream),
+# and `bad_key` holds a credential the vendor refuses.
 
 
 @contextlib.asynccontextmanager
-async def _anthropic_bad_key_provider(base_url: str | None) -> AsyncGenerator[LlmProvider]:
+async def _bad_key_provider(
+    vendor: _EdgeVendor, base_url: str | None
+) -> AsyncGenerator[LlmProvider]:
     profile = ProviderProfile.create(
         ProviderProfileParams(
-            id="smoke-anthropic-bad-key",
-            kind=ProviderKind.ANTHROPIC,
+            id=vendor.bad_key_profile,
+            kind=vendor.kind,
             base_url=base_url,
         )
     )
     # The provider owns its own copy of the key, so the credential closes right away.
-    with ApiKeyCredential(_BAD_ANTHROPIC_KEY) as credential:
+    with ApiKeyCredential(vendor.bad_key) as credential:
         provider = create_provider(profile, credential, ClientOptions())
     async with provider:
         yield provider
@@ -459,6 +545,19 @@ def _refused_by_model(err: LlmProviderError) -> bool:
             return "not supported" in m or "does not support" in m or "deprecated" in m
         case _:
             return False
+
+
+def _report_params(
+    target_name: str, model: str, check: str, usages: list[TokenUsage], seen: list[str]
+) -> None:
+    """One line for a check that sends one request per parameter value: which were accepted
+    (`:ok`), refused by the model (`:refused`) or refused before the network (`:preflight`)."""
+    input_tokens = sum(u.input_tokens for u in usages)
+    output_tokens = sum(u.output_tokens for u in usages)
+    print(
+        f"[smoke] target={target_name} model={model} check={check} ok "
+        f"input_tokens={input_tokens} output_tokens={output_tokens} {','.join(seen)}"
+    )
 
 
 def _report_refused(target_name: str, model: str, check: str, err: LlmProviderError) -> None:
@@ -495,7 +594,11 @@ async def _stream_collect(
         async for chunk in stream:
             if isinstance(
                 chunk,
-                ThinkingDeltaChunk | ThinkingSignatureChunk | ToolUseStartChunk | ToolUseDeltaChunk,
+                ThinkingDeltaChunk
+                | ThinkingSignatureChunk
+                | ThinkingEncryptedChunk
+                | ToolUseStartChunk
+                | ToolUseDeltaChunk,
             ):
                 seen.append(chunk.kind)
             agg.push(chunk)
@@ -505,7 +608,8 @@ async def _stream_collect(
     return agg.finalize(), seen
 
 
-async def run_anthropic_edges(
+async def run_edges(
+    vendor: _EdgeVendor,
     recorded: LlmProvider,
     direct: LlmProvider,
     bad_key: LlmProvider,
@@ -521,7 +625,8 @@ async def run_anthropic_edges(
     req = LlmRequest(
         model=model,
         messages=(Message.system(_SYSTEM_PROMPT), Message.user(_UNICODE_PROMPT)),
-        max_tokens=64,
+        # Room for a model that reasons by default before it answers.
+        max_tokens=1024,
     )
     try:
         resp = await recorded.dispatch(req, cancel=cancel)
@@ -532,23 +637,31 @@ async def run_anthropic_edges(
             raise fail("unicode", f"reply lacks {needle!r}: {resp.text!r}")
     _report_ok(target_name, model, "unicode", resp.usage)
 
-    # reasoning_none: thinking disabled, so the reply holds no thinking; a model may refuse it.
-    req = LlmRequest(
-        model=model,
-        messages=(Message.system(_SYSTEM_PROMPT), Message.user(_PING_PROMPT)),
-        max_tokens=64,
-        reasoning=ReasoningEffort.NONE,
-    )
-    try:
-        resp = await recorded.dispatch(req, cancel=cancel)
-    except LlmProviderError as exc:
-        if not _refused_by_model(exc):
-            raise fail("reasoning_none", f"dispatch failed: {exc}") from exc
-        _report_refused(target_name, model, "reasoning_none", exc)
-    else:
-        if any(isinstance(block, ThinkingBlock) for block in resp.content):
-            raise fail("reasoning_none", "returned thinking with reasoning none")
-        _report_ok(target_name, model, "reasoning_none", resp.usage)
+    # reasoning: every level, one call each; `none` sends thinking disabled, so its reply holds
+    # no thinking. A model may refuse any level.
+    reasoning_usage: list[TokenUsage] = []
+    reasoning_seen: list[str] = []
+    for name, level in _REASONING_LEVELS:
+        req = LlmRequest(
+            model=model,
+            messages=(Message.system(_SYSTEM_PROMPT), Message.user(_PING_PROMPT)),
+            max_tokens=256,
+            reasoning=level,
+        )
+        try:
+            resp = await recorded.dispatch(req, cancel=cancel)
+        except LlmProviderError as exc:
+            if not _refused_by_model(exc):
+                raise fail("reasoning", f"{name} dispatch failed: {exc}") from exc
+            reasoning_seen.append(f"{name}:refused")
+            continue
+        if level is ReasoningEffort.NONE and any(
+            isinstance(block, ThinkingBlock) for block in resp.content
+        ):
+            raise fail("reasoning", "none returned thinking")
+        reasoning_seen.append(f"{name}:ok")
+        reasoning_usage.append(resp.usage)
+    _report_params(target_name, model, "reasoning", reasoning_usage, reasoning_seen)
 
     # max_tokens: a reply cut at the caller's limit finishes as max_tokens.
     req = LlmRequest(
@@ -557,7 +670,7 @@ async def run_anthropic_edges(
             Message.system(_SYSTEM_PROMPT),
             Message.user("Count from 1 to 50, separated by spaces."),
         ),
-        max_tokens=1,
+        max_tokens=vendor.min_tokens,
     )
     try:
         resp = await recorded.dispatch(req, cancel=cancel)
@@ -575,29 +688,31 @@ async def run_anthropic_edges(
         ("top_p", Sampling(top_p=0.9)),
         ("top_k", Sampling(top_k=1)),
     ):
+        preflight = name == "top_k" and vendor.top_k_preflight
         req = LlmRequest(
             model=model,
             messages=(Message.system(_SYSTEM_PROMPT), Message.user(_PING_PROMPT)),
             max_tokens=64,
             sampling=sampling,
         )
-        try:
-            resp = await recorded.dispatch(req, cancel=cancel)
-        except LlmProviderError as exc:
-            if not _refused_by_model(exc):
-                raise fail("sampling", f"{name} dispatch failed: {exc}") from exc
+        outcome = await _dispatch_outcome(recorded, req, cancel)
+        if preflight:
+            if isinstance(outcome, LlmProviderError) and isinstance(
+                outcome.detail, ConfigurationErrorDetail
+            ):
+                sampling_seen.append(f"{name}:preflight")
+                continue
+            raise fail("sampling", f"{name} expected a configuration refusal, got {outcome!r}")
+        if isinstance(outcome, LlmProviderError):
+            if not _refused_by_model(outcome):
+                raise fail("sampling", f"{name} dispatch failed: {outcome}") from outcome
             sampling_seen.append(f"{name}:refused")
             continue
-        if not resp.text.strip():
+        if not outcome.text.strip():
             raise fail("sampling", f"{name} returned empty text")
         sampling_seen.append(f"{name}:ok")
-        sampling_usage.append(resp.usage)
-    input_tokens = sum(u.input_tokens for u in sampling_usage)
-    output_tokens = sum(u.output_tokens for u in sampling_usage)
-    print(
-        f"[smoke] target={target_name} model={model} check=sampling ok "
-        f"input_tokens={input_tokens} output_tokens={output_tokens} {','.join(sampling_seen)}"
-    )
+        sampling_usage.append(outcome.usage)
+    _report_params(target_name, model, "sampling", sampling_usage, sampling_seen)
 
     # structured_reasoning: a JSON schema together with adaptive thinking, one output_config.
     req = LlmRequest(
@@ -610,19 +725,22 @@ async def run_anthropic_edges(
     try:
         resp = await recorded.dispatch(req, cancel=cancel)
     except LlmProviderError as exc:
-        raise fail("structured_reasoning", f"dispatch failed: {exc}") from exc
-    try:
-        parsed = json.loads(resp.text.strip())
-    except json.JSONDecodeError as exc:
-        raise fail("structured_reasoning", f"reply is not JSON: {exc}") from exc
-    if (
-        not isinstance(parsed, dict)
-        or parsed.get("ok") is not True
-        or type(parsed.get("answer")) is not int
-        or parsed.get("answer") != 42
-    ):
-        raise fail("structured_reasoning", f"unexpected JSON {parsed!r}")
-    _report_ok(target_name, model, "structured_reasoning", resp.usage)
+        if not vendor.reasoning_optional or not _refused_by_model(exc):
+            raise fail("structured_reasoning", f"dispatch failed: {exc}") from exc
+        _report_refused(target_name, model, "structured_reasoning", exc)
+    else:
+        try:
+            parsed = json.loads(resp.text.strip())
+        except json.JSONDecodeError as exc:
+            raise fail("structured_reasoning", f"reply is not JSON: {exc}") from exc
+        if (
+            not isinstance(parsed, dict)
+            or parsed.get("ok") is not True
+            or type(parsed.get("answer")) is not int
+            or parsed.get("answer") != 42
+        ):
+            raise fail("structured_reasoning", f"unexpected JSON {parsed!r}")
+        _report_ok(target_name, model, "structured_reasoning", resp.usage)
 
     # tool_choice_required: the model must call a tool.
     req = _weather_request(
@@ -708,52 +826,80 @@ async def run_anthropic_edges(
         raise fail("stream_tool", f"unexpected finish_reason {resp.finish_reason!r}")
     _report_ok(target_name, model, "stream_tool", resp.usage)
 
-    # thinking_replay: streamed adaptive thinking with its signature, then the reply replayed
-    # verbatim with the tool result; Anthropic checks the signature.
+    # thinking_replay: streamed reasoning with its signature (Anthropic) or encrypted content
+    # (OpenAI), then the reply replayed verbatim with the tool result; the vendor checks it. A
+    # model without reasoning refuses the level.
     turn1 = _weather_request(
         model,
-        "First work out 17 * 23 + 4 step by step, then call get_weather for Oslo.",
+        "First count the prime numbers below 200, then call get_weather for Oslo.",
         4096,
         tool_choice=ToolChoiceAuto(),
         reasoning=ReasoningEffort.HIGH,
     )
     try:
         turn1_resp, seen = await _stream_collect(direct, turn1, cancel)
-    except (LlmProviderError, AggregatorError) as exc:
-        raise fail("thinking_replay", f"turn 1 stream failed: {exc}") from exc
-    signed = any(
-        isinstance(block, ThinkingBlock) and block.signature for block in turn1_resp.content
-    )
-    calls = turn1_resp.tool_uses
-    if not signed or "thinking_signature" not in seen or not calls:
-        raise fail(
-            "thinking_replay",
-            f"expected signed thinking and a tool call, saw {seen!r} and {len(calls)} calls",
-        )
-    turn2 = LlmRequest(
-        model=model,
-        messages=(
-            *turn1.messages,
-            turn1_resp.to_assistant_message(),
-            Message.tool_results(
-                [
-                    ToolResultBlock(tool_use_id=call.id, output=_TOOL_RESULT_JSON, is_error=False)
-                    for call in calls
-                ]
-            ),
-        ),
-        max_tokens=4096,
-        tools=(_WEATHER_TOOL,),
-        tool_choice=ToolChoiceAuto(),
-        reasoning=ReasoningEffort.HIGH,
-    )
-    try:
-        turn2_resp = await direct.dispatch(turn2, cancel=cancel)
     except LlmProviderError as exc:
-        raise fail("thinking_replay", f"turn 2 failed: {exc}") from exc
-    if not turn2_resp.text.strip():
-        raise fail("thinking_replay", "turn 2 returned no text")
-    _report_ok(target_name, model, "thinking_replay", turn1_resp.usage, turn2_resp.usage)
+        if not vendor.reasoning_optional or not _refused_by_model(exc):
+            raise fail("thinking_replay", f"turn 1 stream failed: {exc}") from exc
+        _report_refused(target_name, model, "thinking_replay", exc)
+    except AggregatorError as exc:
+        raise fail("thinking_replay", f"turn 1 stream failed: {exc}") from exc
+    else:
+        if vendor.thinking_signed:
+            proof = any(
+                isinstance(block, ThinkingBlock) and block.signature for block in turn1_resp.content
+            )
+            chunk = "thinking_signature"
+        else:
+            proof = any(
+                isinstance(block, ThinkingBlock) and block.encrypted for block in turn1_resp.content
+            )
+            chunk = "thinking_encrypted"
+        calls = turn1_resp.tool_uses
+        not_reasoned = vendor.reasoning_optional and not any(
+            isinstance(block, ThinkingBlock) for block in turn1_resp.content
+        )
+        if (not not_reasoned and (not proof or chunk not in seen)) or not calls:
+            raise fail(
+                "thinking_replay",
+                f"expected replayable thinking ({chunk}) and a tool call, saw {seen!r} "
+                f"and {len(calls)} calls",
+            )
+        turn2 = LlmRequest(
+            model=model,
+            messages=(
+                *turn1.messages,
+                turn1_resp.to_assistant_message(),
+                Message.tool_results(
+                    [
+                        ToolResultBlock(
+                            tool_use_id=call.id, output=_TOOL_RESULT_JSON, is_error=False
+                        )
+                        for call in calls
+                    ]
+                ),
+            ),
+            max_tokens=4096,
+            tools=(_WEATHER_TOOL,),
+            tool_choice=ToolChoiceAuto(),
+            reasoning=ReasoningEffort.HIGH,
+        )
+        try:
+            turn2_resp = await direct.dispatch(turn2, cancel=cancel)
+        except LlmProviderError as exc:
+            raise fail("thinking_replay", f"turn 2 failed: {exc}") from exc
+        if not turn2_resp.text.strip():
+            raise fail("thinking_replay", "turn 2 returned no text")
+        if not_reasoned:
+            _report_params(
+                target_name,
+                model,
+                "thinking_replay",
+                [turn1_resp.usage, turn2_resp.usage],
+                ["not_reasoned"],
+            )
+        else:
+            _report_ok(target_name, model, "thinking_replay", turn1_resp.usage, turn2_resp.usage)
 
     # cancel_stream: cancelling after the first text delta ends the stream as cancelled.
     req = LlmRequest(
@@ -790,7 +936,7 @@ async def run_anthropic_edges(
 
     # error_unknown_model and error_bad_key: vendor refusals surface as status errors.
     req = LlmRequest(
-        model="claude-no-such-model",
+        model=vendor.unknown_model,
         messages=(Message.user(_PING_PROMPT),),
         max_tokens=16,
     )
@@ -980,16 +1126,17 @@ async def test_smoke_harness_loopback_selftest() -> None:
                 cred_ctx = credential if credential is not None else contextlib.nullcontext()
                 with cred_ctx:
                     async with create_provider(profile, credential, ClientOptions()) as provider:
-                        await run_smoke_target(
-                            provider,
-                            spec.scenario_id,
-                            spec.model,
-                            spec.kind is ProviderKind.ANTHROPIC,
-                        )
-                        if spec.kind is ProviderKind.ANTHROPIC:
-                            async with _anthropic_bad_key_provider(base_url) as bad_key:
-                                await run_anthropic_edges(
-                                    provider, provider, bad_key, spec.scenario_id, spec.model
+                        edges = _edge_vendor(spec.kind)
+                        await run_smoke_target(provider, spec.scenario_id, spec.model, edges)
+                        if edges is not None:
+                            async with _bad_key_provider(edges, base_url) as bad_key:
+                                await run_edges(
+                                    edges,
+                                    provider,
+                                    provider,
+                                    bad_key,
+                                    spec.scenario_id,
+                                    spec.model,
                                 )
 
                 verify_resp = await http.post(
@@ -1041,14 +1188,14 @@ async def test_live_vendor_smoke() -> None:
                 # passing target leaves a cassette at no extra cost.
                 direct = create_provider(target.profile, target.credential, ClientOptions())
                 async with RecordingProvider(direct) as recorder:
-                    anthropic = target.name == "anthropic"
-                    await run_smoke_target(recorder, target.name, target.model, anthropic)
-                    if anthropic:
-                        async with _anthropic_bad_key_provider(
-                            _env("SMOKE_ANTHROPIC_BASE_URL")
-                        ) as bad_key:
-                            await run_anthropic_edges(
-                                recorder, direct, bad_key, target.name, target.model
+                    # Only the direct vendors run the edge checks (azure and compat are also
+                    # openai_compatible, openrouter fronts other vendors).
+                    edges = _LIVE_EDGES.get(target.name)
+                    await run_smoke_target(recorder, target.name, target.model, edges)
+                    if edges is not None:
+                        async with _bad_key_provider(edges, _env(edges.base_url_env)) as bad_key:
+                            await run_edges(
+                                edges, recorder, direct, bad_key, target.name, target.model
                             )
                     _write_cassette(recorder, target.name)
         except (Exception, pytest.fail.Exception) as exc:

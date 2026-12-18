@@ -17,8 +17,72 @@ const WEATHER_TOOL_OUTPUT: &str = r#"{"city":"Oslo","temp_c":2,"condition":"clea
 /// Non-ASCII text in several scripts, an emoji, and characters JSON escapes.
 const UNICODE_PROMPT: &str = "Repeat this line exactly and write nothing else: Ærø Ωμέγα 日本語 مرحبا 🙂 \"quoted\" back\\slash";
 const UNICODE_NEEDLES: [&str; 3] = ["Ærø", "日本語", "🙂"];
-/// A credential Anthropic refuses, for the `error_bad_key` check.
-const BAD_ANTHROPIC_KEY: &str = "sk-ant-api03-not-a-real-key";
+/// What differs between the vendors that run the edge checks.
+struct EdgeVendor {
+    kind: ProviderKind,
+    /// The profile id and the base URL variable of the provider that holds the refused key.
+    bad_key_profile: &'static str,
+    base_url_env: &'static str,
+    bad_key: &'static str,
+    unknown_model: &'static str,
+    /// The adapter's `min_output_tokens`: the smallest `max_tokens` a request may carry.
+    min_tokens: u32,
+    /// `top_k` is refused before the network (the adapter has no such parameter), not sent.
+    top_k_preflight: bool,
+    /// Replayed thinking is checked by its signature (Anthropic) or encrypted content (OpenAI).
+    thinking_signed: bool,
+    /// The prompt is cached on request (Anthropic), so a second call that reads nothing from the
+    /// cache fails; OpenAI caches on its own as best effort, so it is reported as `not_cached`.
+    cache_guaranteed: bool,
+    /// The model decides whether to reason (OpenAI): one without reasoning may refuse
+    /// `structured_reasoning` and `thinking_replay` with a 400 (reported as refused), and a
+    /// `thinking_replay` turn 1 without reasoning is reported as `not_reasoned` and replayed
+    /// without it. Where it is false (Anthropic), both fail.
+    reasoning_optional: bool,
+}
+
+const ANTHROPIC_EDGES: EdgeVendor = EdgeVendor {
+    kind: ProviderKind::Anthropic,
+    bad_key_profile: "smoke-anthropic-bad-key",
+    base_url_env: "SMOKE_ANTHROPIC_BASE_URL",
+    bad_key: "sk-ant-api03-not-a-real-key",
+    unknown_model: "claude-no-such-model",
+    min_tokens: 1,
+    top_k_preflight: false,
+    thinking_signed: true,
+    cache_guaranteed: true,
+    reasoning_optional: false,
+};
+
+const OPENAI_EDGES: EdgeVendor = EdgeVendor {
+    kind: ProviderKind::Openai,
+    bad_key_profile: "smoke-openai-bad-key",
+    base_url_env: "SMOKE_OPENAI_BASE_URL",
+    bad_key: "sk-proj-not-a-real-key",
+    unknown_model: "gpt-no-such-model",
+    min_tokens: 16,
+    top_k_preflight: true,
+    thinking_signed: false,
+    cache_guaranteed: false,
+    reasoning_optional: true,
+};
+
+/// The edge checks of a provider kind, if it has them.
+fn edge_vendor(kind: ProviderKind) -> Option<&'static EdgeVendor> {
+    match kind {
+        ProviderKind::Anthropic => Some(&ANTHROPIC_EDGES),
+        ProviderKind::Openai => Some(&OPENAI_EDGES),
+        ProviderKind::OpenaiCompatible | ProviderKind::Gemini | ProviderKind::Openrouter => None,
+    }
+}
+
+const REASONING_LEVELS: [(&str, ReasoningEffort); 5] = [
+    ("none", ReasoningEffort::None),
+    ("minimal", ReasoningEffort::Minimal),
+    ("low", ReasoningEffort::Low),
+    ("medium", ReasoningEffort::Medium),
+    ("high", ReasoningEffort::High),
+];
 
 fn smoke_answer_schema() -> Value {
     json!({
@@ -128,7 +192,7 @@ fn collect_text(blocks: &[ContentBlock]) -> String {
 /// vendor's minimum cacheable prompt.
 fn cache_prompt() -> String {
     let mut text = String::from("Reference list for the prompt cache check.\n");
-    for i in 1..=40 {
+    for i in 1..=80 {
         text.push_str(&format!(
             "Entry {i}: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\n"
         ));
@@ -159,7 +223,7 @@ async fn run_smoke_target(
     provider: &dyn LlmProvider,
     target_name: &str,
     model: &str,
-    prompt_cache: bool,
+    prompt_cache: Option<&EdgeVendor>,
 ) -> Result<(), String> {
     let cancel = CancellationToken::new();
 
@@ -170,7 +234,7 @@ async fn run_smoke_target(
             Message::system(SYSTEM_PROMPT),
             Message::user("Reply with exactly the single word PONG."),
         ],
-        64,
+        1024,
     );
     let unary_resp = provider
         .dispatch(unary_req, &cancel)
@@ -207,7 +271,7 @@ async fn run_smoke_target(
             Message::system(SYSTEM_PROMPT),
             Message::user("Reply with exactly the single word PONG."),
         ],
-        64,
+        1024,
     );
     let mut stream = provider
         .dispatch_stream(stream_req, &cancel)
@@ -266,7 +330,7 @@ async fn run_smoke_target(
     let turn1_req = LlmRequest::new(
         model,
         vec![Message::system(SYSTEM_PROMPT), tool_user_msg.clone()],
-        256,
+        1024,
     )
     .with_tools(vec![tool.clone()])
     // Auto, not forced: some models (Claude Opus 5.5, Fable 5.2) refuse a forced tool choice, and the prompt asks for the tool.
@@ -335,7 +399,7 @@ async fn run_smoke_target(
                 content: tool_results,
             },
         ],
-        128,
+        1024,
     )
     .with_tools(vec![tool])
     .with_tool_choice(ToolChoice::None);
@@ -368,7 +432,7 @@ async fn run_smoke_target(
             Message::system(SYSTEM_PROMPT),
             Message::user("Return JSON with ok set to true and answer set to 42."),
         ],
-        128,
+        1024,
     )
     .with_response_format(ResponseFormat::JsonSchema {
         name: "smoke_answer".into(),
@@ -399,9 +463,10 @@ async fn run_smoke_target(
         structured_resp.usage.input_tokens, structured_resp.usage.output_tokens
     );
 
-    // prompt_cache, for anthropic only: the one vendor whose wire the flag changes. The same
-    // request twice; the second reads the prompt the first wrote to the cache.
-    if prompt_cache {
+    // prompt_cache, for anthropic (whose wire the flag changes) and openai (which caches a long
+    // prompt on its own). The same request twice; the second reads what the first cached. OpenAI
+    // caches as best effort, so a second call that reads nothing is reported as not_cached there.
+    if let Some(vendor) = prompt_cache {
         let cache_req = LlmRequest::new(
             model,
             vec![
@@ -420,17 +485,18 @@ async fn run_smoke_target(
             .await
             .map_err(|e| format!("{target_name}/prompt_cache call 2 failed: {e}"))?;
         let cached = second.usage.cached_tokens;
-        if cached == 0 || cached > second.usage.input_tokens {
+        if (cached == 0 && vendor.cache_guaranteed) || cached > second.usage.input_tokens {
             return Err(format!(
                 "{target_name}/prompt_cache expected 0 < cached_tokens <= input_tokens on call 2, got cached={cached} input={}",
                 second.usage.input_tokens
             ));
         }
         println!(
-            "[smoke] target={target_name} model={model} check=prompt_cache ok input_tokens={} output_tokens={} cached_tokens={}",
+            "[smoke] target={target_name} model={model} check=prompt_cache ok input_tokens={} output_tokens={} cached_tokens={}{}",
             first.usage.input_tokens + second.usage.input_tokens,
             first.usage.output_tokens + second.usage.output_tokens,
-            first.usage.cached_tokens + cached
+            first.usage.cached_tokens + cached,
+            if cached == 0 { " not_cached" } else { "" }
         );
     }
 
@@ -459,18 +525,18 @@ async fn run_smoke_target(
 }
 
 // ---------------------------------------------------------------------------------------------
-// Anthropic edge checks: every request feature the Anthropic adapter maps, run live once per
-// language after the shared checks. `recorded` keeps the replies of requests built from fixed
-// inputs; `direct` serves the calls whose request carries an earlier reply (or a stream), and
-// `bad_key` holds a credential Anthropic refuses.
+// Edge checks (Anthropic and OpenAI): every request feature the adapter maps, run live once
+// per language after the shared checks. `recorded` keeps the replies of requests built from
+// fixed inputs; `direct` serves the calls whose request carries an earlier reply (or a stream),
+// and `bad_key` holds a credential the vendor refuses.
 
-fn anthropic_bad_key_provider(base_url: Option<&str>) -> Arc<dyn LlmProvider> {
-    let mut params = ProviderProfileParams::new("smoke-anthropic-bad-key", ProviderKind::Anthropic);
+fn bad_key_provider(vendor: &EdgeVendor, base_url: Option<&str>) -> Arc<dyn LlmProvider> {
+    let mut params = ProviderProfileParams::new(vendor.bad_key_profile, vendor.kind);
     if let Some(url) = base_url {
         params = params.with_base_url(url);
     }
     let profile = ProviderProfile::new(params).expect("bad-key profile");
-    let credential = ProviderCredential::api_key(BAD_ANTHROPIC_KEY).expect("bad-key credential");
+    let credential = ProviderCredential::api_key(vendor.bad_key).expect("bad-key credential");
     create_provider(profile, Some(credential), ClientOptions::default()).expect("bad-key provider")
 }
 
@@ -496,6 +562,23 @@ fn report(target_name: &str, model: &str, check: &str, usages: &[&TokenUsage]) {
     let output: u64 = usages.iter().map(|u| u.output_tokens).sum();
     println!(
         "[smoke] target={target_name} model={model} check={check} ok input_tokens={input} output_tokens={output}"
+    );
+}
+
+/// One line for a check that sends one request per parameter value: which were accepted (`:ok`),
+/// refused by the model (`:refused`) or refused before the network (`:preflight`).
+fn report_params(
+    target_name: &str,
+    model: &str,
+    check: &str,
+    usages: &[TokenUsage],
+    seen: &[String],
+) {
+    let input: u64 = usages.iter().map(|u| u.input_tokens).sum();
+    let output: u64 = usages.iter().map(|u| u.output_tokens).sum();
+    println!(
+        "[smoke] target={target_name} model={model} check={check} ok input_tokens={input} output_tokens={output} {}",
+        seen.join(",")
     );
 }
 
@@ -539,10 +622,10 @@ async fn stream_collect(
         let kind = match &chunk {
             StreamingChunk::ThinkingDelta { .. } => "thinking_delta",
             StreamingChunk::ThinkingSignature { .. } => "thinking_signature",
+            StreamingChunk::ThinkingEncrypted { .. } => "thinking_encrypted",
             StreamingChunk::ToolUseStart { .. } => "tool_use_start",
             StreamingChunk::ToolUseDelta { .. } => "tool_use_delta",
             StreamingChunk::TextDelta { .. }
-            | StreamingChunk::ThinkingEncrypted { .. }
             | StreamingChunk::RedactedThinking { .. }
             | StreamingChunk::ToolUseSignature { .. }
             | StreamingChunk::ToolUseStop
@@ -562,7 +645,8 @@ async fn stream_collect(
     Ok((resp, seen))
 }
 
-async fn run_anthropic_edges(
+async fn run_edges(
+    vendor: &EdgeVendor,
     recorded: &dyn LlmProvider,
     direct: &dyn LlmProvider,
     bad_key: &dyn LlmProvider,
@@ -579,7 +663,8 @@ async fn run_anthropic_edges(
             Message::system(SYSTEM_PROMPT),
             Message::user(UNICODE_PROMPT),
         ],
-        64,
+        // Room for a model that reasons by default before it answers.
+        1024,
     );
     let resp = recorded
         .dispatch(unicode_req, &cancel)
@@ -593,33 +678,44 @@ async fn run_anthropic_edges(
     }
     report(target_name, model, "unicode", &[&resp.usage]);
 
-    // reasoning_none: thinking disabled, so the reply holds no thinking; a model may refuse it.
-    let req = LlmRequest::new(
-        model,
-        vec![
-            Message::system(SYSTEM_PROMPT),
-            Message::user("Reply with exactly the single word PONG."),
-        ],
-        64,
-    )
-    .with_reasoning(ReasoningEffort::None);
-    match recorded.dispatch(req, &cancel).await {
-        Ok(resp) => {
-            if resp
-                .content
-                .iter()
-                .any(|b| matches!(b, ContentBlock::Thinking { .. }))
-            {
-                return Err(fail(
-                    "reasoning_none",
-                    "returned thinking with reasoning none".into(),
-                ));
+    // reasoning: every level, one call each; `none` sends thinking disabled, so its reply holds
+    // no thinking. A model may refuse any level.
+    let mut reasoning_usage = Vec::new();
+    let mut reasoning_seen = Vec::new();
+    for (name, level) in REASONING_LEVELS {
+        let req = LlmRequest::new(
+            model,
+            vec![
+                Message::system(SYSTEM_PROMPT),
+                Message::user("Reply with exactly the single word PONG."),
+            ],
+            256,
+        )
+        .with_reasoning(level);
+        match recorded.dispatch(req, &cancel).await {
+            Ok(resp) => {
+                if level == ReasoningEffort::None
+                    && resp
+                        .content
+                        .iter()
+                        .any(|b| matches!(b, ContentBlock::Thinking { .. }))
+                {
+                    return Err(fail("reasoning", "none returned thinking".into()));
+                }
+                reasoning_seen.push(format!("{name}:ok"));
+                reasoning_usage.push(resp.usage);
             }
-            report(target_name, model, "reasoning_none", &[&resp.usage]);
+            Err(e) if refused_by_model(&e) => reasoning_seen.push(format!("{name}:refused")),
+            Err(e) => return Err(fail("reasoning", format!("{name} dispatch failed: {e}"))),
         }
-        Err(e) if refused_by_model(&e) => report_refused(target_name, model, "reasoning_none", &e),
-        Err(e) => return Err(fail("reasoning_none", format!("dispatch failed: {e}"))),
     }
+    report_params(
+        target_name,
+        model,
+        "reasoning",
+        &reasoning_usage,
+        &reasoning_seen,
+    );
 
     // max_tokens: a reply cut at the caller's limit finishes as max_tokens.
     let req = LlmRequest::new(
@@ -628,7 +724,7 @@ async fn run_anthropic_edges(
             Message::system(SYSTEM_PROMPT),
             Message::user("Count from 1 to 50, separated by spaces."),
         ],
-        1,
+        vendor.min_tokens,
     );
     let resp = recorded
         .dispatch(req, &cancel)
@@ -674,6 +770,7 @@ async fn run_anthropic_edges(
             },
         ),
     ] {
+        let preflight = name == "top_k" && vendor.top_k_preflight;
         let req = LlmRequest::new(
             model,
             vec![
@@ -684,6 +781,15 @@ async fn run_anthropic_edges(
         )
         .with_sampling(sampling);
         match recorded.dispatch(req, &cancel).await {
+            Err(LlmProviderError::Configuration { .. }) if preflight => {
+                sampling_seen.push(format!("{name}:preflight"));
+            }
+            other if preflight => {
+                return Err(fail(
+                    "sampling",
+                    format!("{name} expected a configuration refusal, got {other:?}"),
+                ));
+            }
             Ok(resp) if !collect_text(&resp.content).trim().is_empty() => {
                 sampling_seen.push(format!("{name}:ok"));
                 sampling_usage.push(resp.usage);
@@ -693,11 +799,12 @@ async fn run_anthropic_edges(
             Err(e) => return Err(fail("sampling", format!("{name} dispatch failed: {e}"))),
         }
     }
-    let input: u64 = sampling_usage.iter().map(|u| u.input_tokens).sum();
-    let output: u64 = sampling_usage.iter().map(|u| u.output_tokens).sum();
-    println!(
-        "[smoke] target={target_name} model={model} check=sampling ok input_tokens={input} output_tokens={output} {}",
-        sampling_seen.join(",")
+    report_params(
+        target_name,
+        model,
+        "sampling",
+        &sampling_usage,
+        &sampling_seen,
     );
 
     // structured_reasoning: a JSON schema together with adaptive thinking, one output_config.
@@ -714,21 +821,30 @@ async fn run_anthropic_edges(
         name: "smoke_answer".into(),
         schema: smoke_answer_schema(),
     });
-    let resp = recorded
-        .dispatch(req, &cancel)
-        .await
-        .map_err(|e| fail("structured_reasoning", format!("dispatch failed: {e}")))?;
-    let parsed: Value = serde_json::from_str(collect_text(&resp.content).trim())
-        .map_err(|e| fail("structured_reasoning", format!("reply is not JSON: {e}")))?;
-    if parsed.get("ok") != Some(&Value::Bool(true))
-        || parsed.get("answer").and_then(Value::as_i64) != Some(42)
-    {
-        return Err(fail(
-            "structured_reasoning",
-            format!("unexpected JSON {parsed}"),
-        ));
+    match recorded.dispatch(req, &cancel).await {
+        Ok(resp) => {
+            let parsed: Value = serde_json::from_str(collect_text(&resp.content).trim())
+                .map_err(|e| fail("structured_reasoning", format!("reply is not JSON: {e}")))?;
+            if parsed.get("ok") != Some(&Value::Bool(true))
+                || parsed.get("answer").and_then(Value::as_i64) != Some(42)
+            {
+                return Err(fail(
+                    "structured_reasoning",
+                    format!("unexpected JSON {parsed}"),
+                ));
+            }
+            report(target_name, model, "structured_reasoning", &[&resp.usage]);
+        }
+        Err(e) if vendor.reasoning_optional && refused_by_model(&e) => {
+            report_refused(target_name, model, "structured_reasoning", &e);
+        }
+        Err(e) => {
+            return Err(fail(
+                "structured_reasoning",
+                format!("dispatch failed: {e}"),
+            ));
+        }
     }
-    report(target_name, model, "structured_reasoning", &[&resp.usage]);
 
     // tool_choice_required: the model must call a tool.
     let req = weather_request(model, "What is the weather in Oslo right now?", 256)
@@ -842,60 +958,97 @@ async fn run_anthropic_edges(
     }
     report(target_name, model, "stream_tool", &[&resp.usage]);
 
-    // thinking_replay: streamed adaptive thinking with its signature, then the reply replayed
-    // verbatim with the tool result; Anthropic checks the signature.
+    // thinking_replay: streamed reasoning with its signature (Anthropic) or encrypted content
+    // (OpenAI), then the reply replayed verbatim with the tool result; the vendor checks it. A
+    // model without reasoning refuses the level.
     let turn1 = weather_request(
         model,
-        "First work out 17 * 23 + 4 step by step, then call get_weather for Oslo.",
+        "First count the prime numbers below 200, then call get_weather for Oslo.",
         4096,
     )
     .with_tool_choice(ToolChoice::Auto)
     .with_reasoning(ReasoningEffort::High);
-    let (turn1_resp, seen) = stream_collect(direct, turn1.clone(), &cancel)
-        .await
-        .map_err(|e| fail("thinking_replay", format!("turn 1 stream failed: {e}")))?;
-    let signed = turn1_resp
-        .content
-        .iter()
-        .any(|b| matches!(b, ContentBlock::Thinking { signature: Some(s), .. } if !s.is_empty()));
-    let calls = tool_uses(&turn1_resp);
-    if !signed || !seen.contains(&"thinking_signature") || calls.is_empty() {
-        return Err(fail(
-            "thinking_replay",
-            format!(
-                "expected signed thinking and a tool call, saw {seen:?} and {} calls",
-                calls.len()
-            ),
-        ));
+    match stream_collect(direct, turn1.clone(), &cancel).await {
+        Err(e) if vendor.reasoning_optional && refused_by_model(&e) => {
+            report_refused(target_name, model, "thinking_replay", &e);
+        }
+        Err(e) => {
+            return Err(fail(
+                "thinking_replay",
+                format!("turn 1 stream failed: {e}"),
+            ));
+        }
+        Ok((turn1_resp, seen)) => {
+            let (proof, chunk) = if vendor.thinking_signed {
+                (
+                    turn1_resp.content.iter().any(|b| {
+                        matches!(b, ContentBlock::Thinking { signature: Some(s), .. } if !s.is_empty())
+                    }),
+                    "thinking_signature",
+                )
+            } else {
+                (
+                    turn1_resp.content.iter().any(|b| {
+                        matches!(b, ContentBlock::Thinking { encrypted: Some(e), .. } if !e.is_empty())
+                    }),
+                    "thinking_encrypted",
+                )
+            };
+            let calls = tool_uses(&turn1_resp);
+            let not_reasoned = vendor.reasoning_optional
+                && !turn1_resp
+                    .content
+                    .iter()
+                    .any(|b| matches!(b, ContentBlock::Thinking { .. }));
+            if (!not_reasoned && (!proof || !seen.contains(&chunk))) || calls.is_empty() {
+                return Err(fail(
+                    "thinking_replay",
+                    format!(
+                        "expected replayable thinking ({chunk}) and a tool call, saw {seen:?} and {} calls",
+                        calls.len()
+                    ),
+                ));
+            }
+            let mut messages = turn1.messages.clone();
+            messages.push(turn1_resp.to_assistant_message());
+            messages.push(
+                Message::tool_results(
+                    calls
+                        .iter()
+                        .map(|c| ContentBlock::tool_result(c.0.clone(), WEATHER_TOOL_OUTPUT))
+                        .collect(),
+                )
+                .map_err(|e| fail("thinking_replay", e.to_string()))?,
+            );
+            let turn2 = LlmRequest::new(model, messages, 4096)
+                .with_tools(vec![weather_tool_definition()])
+                .with_tool_choice(ToolChoice::Auto)
+                .with_reasoning(ReasoningEffort::High);
+            let turn2_resp = direct
+                .dispatch(turn2, &cancel)
+                .await
+                .map_err(|e| fail("thinking_replay", format!("turn 2 failed: {e}")))?;
+            if collect_text(&turn2_resp.content).trim().is_empty() {
+                return Err(fail("thinking_replay", "turn 2 returned no text".into()));
+            }
+            if not_reasoned {
+                report_params(
+                    target_name,
+                    model,
+                    "thinking_replay",
+                    &[turn1_resp.usage, turn2_resp.usage],
+                    &["not_reasoned".to_string()],
+                );
+            } else {
+                report(
+                    target_name,
+                    model,
+                    "thinking_replay",
+                    &[&turn1_resp.usage, &turn2_resp.usage],
+                );
+            }
+        }
     }
-    let mut messages = turn1.messages.clone();
-    messages.push(turn1_resp.to_assistant_message());
-    messages.push(
-        Message::tool_results(
-            calls
-                .iter()
-                .map(|c| ContentBlock::tool_result(c.0.clone(), WEATHER_TOOL_OUTPUT))
-                .collect(),
-        )
-        .map_err(|e| fail("thinking_replay", e.to_string()))?,
-    );
-    let turn2 = LlmRequest::new(model, messages, 4096)
-        .with_tools(vec![weather_tool_definition()])
-        .with_tool_choice(ToolChoice::Auto)
-        .with_reasoning(ReasoningEffort::High);
-    let turn2_resp = direct
-        .dispatch(turn2, &cancel)
-        .await
-        .map_err(|e| fail("thinking_replay", format!("turn 2 failed: {e}")))?;
-    if collect_text(&turn2_resp.content).trim().is_empty() {
-        return Err(fail("thinking_replay", "turn 2 returned no text".into()));
-    }
-    report(
-        target_name,
-        model,
-        "thinking_replay",
-        &[&turn1_resp.usage, &turn2_resp.usage],
-    );
 
     // cancel_stream: cancelling after the first text delta ends the stream as cancelled.
     let req = LlmRequest::new(
@@ -944,7 +1097,7 @@ async fn run_anthropic_edges(
 
     // error_unknown_model and error_bad_key: vendor refusals surface as status errors.
     let req = LlmRequest::new(
-        "claude-no-such-model",
+        vendor.unknown_model,
         vec![Message::user("Reply with exactly the single word PONG.")],
         16,
     );
@@ -1080,15 +1233,15 @@ async fn smoke_harness_loopback_selftest() {
         let provider = create_provider(profile, credential, ClientOptions::default())
             .unwrap_or_else(|e| panic!("{}: create_provider failed: {e}", sc.scenario_id));
 
-        let prompt_cache = sc.kind == ProviderKind::Anthropic;
-        if let Err(err) =
-            run_smoke_target(provider.as_ref(), sc.scenario_id, sc.model, prompt_cache).await
+        let edges = edge_vendor(sc.kind);
+        if let Err(err) = run_smoke_target(provider.as_ref(), sc.scenario_id, sc.model, edges).await
         {
             panic!("{err}");
         }
-        if sc.kind == ProviderKind::Anthropic {
-            let bad_key = anthropic_bad_key_provider(Some(base_url));
-            if let Err(err) = run_anthropic_edges(
+        if let Some(vendor) = edges {
+            let bad_key = bad_key_provider(vendor, Some(base_url));
+            if let Err(err) = run_edges(
+                vendor,
                 provider.as_ref(),
                 provider.as_ref(),
                 bad_key.as_ref(),
@@ -1299,13 +1452,20 @@ async fn live_vendor_smoke() {
                 // target leaves a cassette at no extra cost.
                 let direct = Arc::clone(&provider);
                 let recorder = RecordingProvider::new(provider);
-                let anthropic = target.name == "anthropic";
+                // Only the direct vendors run the edge checks (azure and compat are also
+                // openai_compatible, openrouter fronts other vendors).
+                let edges = match target.name {
+                    "anthropic" => Some(&ANTHROPIC_EDGES),
+                    "openai" => Some(&OPENAI_EDGES),
+                    _ => None,
+                };
                 let mut outcome =
-                    run_smoke_target(&recorder, target.name, &target.model, anthropic).await;
-                if anthropic && outcome.is_ok() {
-                    let base_url = non_empty_env("SMOKE_ANTHROPIC_BASE_URL");
-                    let bad_key = anthropic_bad_key_provider(base_url.as_deref());
-                    outcome = run_anthropic_edges(
+                    run_smoke_target(&recorder, target.name, &target.model, edges).await;
+                if let (Some(vendor), Ok(())) = (edges, &outcome) {
+                    let base_url = non_empty_env(vendor.base_url_env);
+                    let bad_key = bad_key_provider(vendor, base_url.as_deref());
+                    outcome = run_edges(
+                        vendor,
                         &recorder,
                         direct.as_ref(),
                         bad_key.as_ref(),
