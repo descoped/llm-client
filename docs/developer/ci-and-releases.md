@@ -148,7 +148,10 @@ A model may refuse a request feature with a `400` (Opus 5.5 and Fable 5.2 refuse
 choice; current Claude models refuse the sampling parameters; OpenAI's reasoning models refuse the sampling parameters
 and some reasoning levels, and its models without reasoning refuse every level and `structured_reasoning`). The check
 then reports `refused_by_model`, or names the refused value in the `reasoning` and `sampling` lines, instead of failing:
-the client sent what the spec says, and the vendor decided. The summary lists the refused checks and values.
+the client sent what the spec says, and the vendor decided. An OpenAI model also decides for itself whether to reason: a
+`thinking_replay` turn 1 that comes back without reasoning is reported as `not_reasoned` and replayed without it, as a
+reply that reads nothing from the cache is reported as `not_cached`. The summary lists the refused checks and values and
+what a model left out.
 
 Each target makes at most five paid calls per language (25 for `anthropic` and `openai`; refusals and the error checks
 are not billed), and a target stops at its first failed check. A target that fails in one language is skipped in the

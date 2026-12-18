@@ -35,6 +35,9 @@ struct EdgeVendor {
     /// The prompt is cached on request (Anthropic), so a second call that reads nothing from the
     /// cache fails; OpenAI caches on its own as best effort, so it is reported as `not_cached`.
     cache_guaranteed: bool,
+    /// The model decides whether to reason (OpenAI), so a `thinking_replay` turn 1 that comes back
+    /// without reasoning is reported as `not_reasoned` and replayed without it.
+    reasoning_optional: bool,
 }
 
 const ANTHROPIC_EDGES: EdgeVendor = EdgeVendor {
@@ -47,6 +50,7 @@ const ANTHROPIC_EDGES: EdgeVendor = EdgeVendor {
     top_k_preflight: false,
     thinking_signed: true,
     cache_guaranteed: true,
+    reasoning_optional: false,
 };
 
 const OPENAI_EDGES: EdgeVendor = EdgeVendor {
@@ -59,6 +63,7 @@ const OPENAI_EDGES: EdgeVendor = EdgeVendor {
     top_k_preflight: true,
     thinking_signed: false,
     cache_guaranteed: false,
+    reasoning_optional: true,
 };
 
 /// The edge checks of a provider kind, if it has them.
@@ -657,7 +662,8 @@ async fn run_edges(
             Message::system(SYSTEM_PROMPT),
             Message::user(UNICODE_PROMPT),
         ],
-        64,
+        // Room for a model that reasons by default before it answers.
+        1024,
     );
     let resp = recorded
         .dispatch(unicode_req, &cancel)
@@ -988,7 +994,12 @@ async fn run_edges(
                 )
             };
             let calls = tool_uses(&turn1_resp);
-            if !proof || !seen.contains(&chunk) || calls.is_empty() {
+            let not_reasoned = vendor.reasoning_optional
+                && !turn1_resp
+                    .content
+                    .iter()
+                    .any(|b| matches!(b, ContentBlock::Thinking { .. }));
+            if (!not_reasoned && (!proof || !seen.contains(&chunk))) || calls.is_empty() {
                 return Err(fail(
                     "thinking_replay",
                     format!(
@@ -1019,12 +1030,22 @@ async fn run_edges(
             if collect_text(&turn2_resp.content).trim().is_empty() {
                 return Err(fail("thinking_replay", "turn 2 returned no text".into()));
             }
-            report(
-                target_name,
-                model,
-                "thinking_replay",
-                &[&turn1_resp.usage, &turn2_resp.usage],
-            );
+            if not_reasoned {
+                report_params(
+                    target_name,
+                    model,
+                    "thinking_replay",
+                    &[turn1_resp.usage, turn2_resp.usage],
+                    &["not_reasoned".to_string()],
+                );
+            } else {
+                report(
+                    target_name,
+                    model,
+                    "thinking_replay",
+                    &[&turn1_resp.usage, &turn2_resp.usage],
+                );
+            }
         }
     }
 

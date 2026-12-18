@@ -79,6 +79,11 @@ interface EdgeVendor {
    * cache fails; OpenAI caches on its own as best effort, so it is reported as `not_cached`.
    */
   readonly cacheGuaranteed: boolean;
+  /**
+   * The model decides whether to reason (OpenAI), so a `thinking_replay` turn 1 that comes back
+   * without reasoning is reported as `not_reasoned` and replayed without it.
+   */
+  readonly reasoningOptional: boolean;
 }
 
 const ANTHROPIC_EDGES: EdgeVendor = {
@@ -91,6 +96,7 @@ const ANTHROPIC_EDGES: EdgeVendor = {
   topKPreflight: false,
   thinkingSigned: true,
   cacheGuaranteed: true,
+  reasoningOptional: false,
 };
 
 const OPENAI_EDGES: EdgeVendor = {
@@ -103,6 +109,7 @@ const OPENAI_EDGES: EdgeVendor = {
   topKPreflight: true,
   thinkingSigned: false,
   cacheGuaranteed: false,
+  reasoningOptional: true,
 };
 
 /** The edge checks of a provider kind, if it has them. */
@@ -476,7 +483,8 @@ export async function runEdges(
     const req = createRequest({
       model,
       messages: [systemMessage(SYSTEM_PROMPT), userMessage(UNICODE_PROMPT)],
-      max_tokens: 64,
+      // Room for a model that reasons by default before it answers.
+      max_tokens: 1024,
     });
     const resp = await recorded.dispatch(req).catch((e: unknown) => {
       throw fail("unicode", `dispatch failed: ${errorText(e)}`);
@@ -730,7 +738,8 @@ export async function runEdges(
         return value !== undefined && value.length > 0;
       });
       const calls = responseToolUses(turn1Resp);
-      if (!proof || !seen.includes(chunk) || calls.length === 0) {
+      const notReasoned = vendor.reasoningOptional && !turn1Resp.content.some((b) => b.kind === "thinking");
+      if ((!notReasoned && (!proof || !seen.includes(chunk))) || calls.length === 0) {
         throw fail(
           "thinking_replay",
           `expected replayable thinking (${chunk}) and a tool call, saw ${JSON.stringify(seen)} and ${calls.length} calls`,
@@ -754,7 +763,11 @@ export async function runEdges(
       if (concatText(turn2Resp.content).trim().length === 0) {
         throw fail("thinking_replay", "turn 2 returned no text");
       }
-      report(targetName, model, "thinking_replay", [turn1Resp.usage, turn2Resp.usage]);
+      if (notReasoned) {
+        reportParams(targetName, model, "thinking_replay", [turn1Resp.usage, turn2Resp.usage], ["not_reasoned"]);
+      } else {
+        report(targetName, model, "thinking_replay", [turn1Resp.usage, turn2Resp.usage]);
+      }
     }
   }
 

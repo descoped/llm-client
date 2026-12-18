@@ -128,12 +128,15 @@ OK = re.compile(
 )
 # A check sending one request per parameter (sampling) names each refused one `<name>:refused`.
 REFUSED_PARAM = re.compile(r"\b(\w+):refused\b")
+# What the vendor chose not to do, reported on an ok line: not a failure of the client.
+VENDOR_NOTE = re.compile(r"\b(not_cached|not_reasoned)\b")
 FAIL = re.compile(r"\[smoke\] FAIL (\w+)")
 # The order every runner checks a target in: a failure is at the first check not reported ok.
 # anthropic and openai add prompt_cache (anthropic's wire changes with the flag, openai caches a
 # long prompt on its own) and the edge checks: every request feature their adapters map. A check
 # a model refuses with a 400 is reported as refused_by_model, not failed. openai caches as best
-# effort: a prompt_cache reply that reads nothing back is reported ok with not_cached.
+# effort: a prompt_cache reply that reads nothing back is reported ok with not_cached. An openai
+# model decides whether to reason: a thinking_replay turn without reasoning is ok with not_reasoned.
 CHECKS = ("unary_text", "stream_text", "tool_roundtrip", "structured_output", "list_models")
 EDGE_CHECKS = (
     *CHECKS[:-1],
@@ -228,7 +231,7 @@ class Outcome:
     output_tokens: int = 0
     cached_tokens: int = 0
     refused: list[str] = field(default_factory=list)
-    not_cached: bool = False
+    notes: list[str] = field(default_factory=list)
     failed_at: str | None = None
 
     @property
@@ -263,7 +266,7 @@ def run_language(
                 if m.group(6):
                     outcome.refused.append(m.group(2))
                 outcome.refused.extend(f"{m.group(2)}:{p}" for p in REFUSED_PARAM.findall(line))
-                outcome.not_cached = outcome.not_cached or line.rstrip().endswith(" not_cached")
+                outcome.notes.extend(f"{m.group(2)}:{n}" for n in VENDOR_NOTE.findall(line))
         elif m := FAIL.search(line):
             outcome = outcomes.get(m.group(1))
             if outcome is not None and outcome.failed_at is None:
@@ -420,11 +423,12 @@ def run_round(
             tokens = f"input {o.input_tokens:>6}  output {o.output_tokens:>6}"
             if o.cached_tokens:
                 tokens += f"  cached {o.cached_tokens:>6}"
-            if o.not_cached:
-                tokens += "  prompt_cache: not cached by the vendor"
+
             print(f"{lang:<7} {name:<11} {state:<24} {tokens}")
             if o.refused:
                 print(f"{'':<7} {'':<11} refused by the model: {', '.join(o.refused)}")
+            if o.notes:
+                print(f"{'':<7} {'':<11} left out by the model: {', '.join(o.notes)}")
         if exits[lang] != 0 and all(o.failed_at is None for o in outcomes.values()):
             print(f"{lang:<7} exited {exits[lang]} without a smoke failure: see its output above")
             ok = False

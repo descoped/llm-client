@@ -91,6 +91,9 @@ class _EdgeVendor:
     # The prompt is cached on request (Anthropic), so a second call that reads nothing from the
     # cache fails; OpenAI caches on its own as best effort, so it is reported as `not_cached`.
     cache_guaranteed: bool
+    # The model decides whether to reason (OpenAI), so a thinking_replay turn 1 that comes back
+    # without reasoning is reported as `not_reasoned` and replayed without it.
+    reasoning_optional: bool
 
 
 _ANTHROPIC_EDGES = _EdgeVendor(
@@ -103,6 +106,7 @@ _ANTHROPIC_EDGES = _EdgeVendor(
     top_k_preflight=False,
     thinking_signed=True,
     cache_guaranteed=True,
+    reasoning_optional=False,
 )
 
 _OPENAI_EDGES = _EdgeVendor(
@@ -115,6 +119,7 @@ _OPENAI_EDGES = _EdgeVendor(
     top_k_preflight=True,
     thinking_signed=False,
     cache_guaranteed=False,
+    reasoning_optional=True,
 )
 
 
@@ -618,7 +623,8 @@ async def run_edges(
     req = LlmRequest(
         model=model,
         messages=(Message.system(_SYSTEM_PROMPT), Message.user(_UNICODE_PROMPT)),
-        max_tokens=64,
+        # Room for a model that reasons by default before it answers.
+        max_tokens=1024,
     )
     try:
         resp = await recorded.dispatch(req, cancel=cancel)
@@ -848,7 +854,10 @@ async def run_edges(
             )
             chunk = "thinking_encrypted"
         calls = turn1_resp.tool_uses
-        if not proof or chunk not in seen or not calls:
+        not_reasoned = vendor.reasoning_optional and not any(
+            isinstance(block, ThinkingBlock) for block in turn1_resp.content
+        )
+        if (not not_reasoned and (not proof or chunk not in seen)) or not calls:
             raise fail(
                 "thinking_replay",
                 f"expected replayable thinking ({chunk}) and a tool call, saw {seen!r} "
@@ -879,7 +888,16 @@ async def run_edges(
             raise fail("thinking_replay", f"turn 2 failed: {exc}") from exc
         if not turn2_resp.text.strip():
             raise fail("thinking_replay", "turn 2 returned no text")
-        _report_ok(target_name, model, "thinking_replay", turn1_resp.usage, turn2_resp.usage)
+        if not_reasoned:
+            _report_params(
+                target_name,
+                model,
+                "thinking_replay",
+                [turn1_resp.usage, turn2_resp.usage],
+                ["not_reasoned"],
+            )
+        else:
+            _report_ok(target_name, model, "thinking_replay", turn1_resp.usage, turn2_resp.usage)
 
     # cancel_stream: cancelling after the first text delta ends the stream as cancelled.
     req = LlmRequest(

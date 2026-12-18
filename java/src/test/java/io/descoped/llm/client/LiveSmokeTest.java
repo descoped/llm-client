@@ -71,6 +71,9 @@ final class LiveSmokeTest {
      * @param cacheGuaranteed the prompt is cached on request (Anthropic), so a second call that
      *     reads nothing from the cache fails; OpenAI caches on its own as best effort, so it is
      *     reported as {@code not_cached}
+     * @param reasoningOptional the model decides whether to reason (OpenAI), so a {@code
+     *     thinking_replay} turn 1 that comes back without reasoning is reported as {@code
+     *     not_reasoned} and replayed without it
      */
     private record EdgeVendor(
             ProviderKind kind,
@@ -81,7 +84,8 @@ final class LiveSmokeTest {
             int minTokens,
             boolean topKPreflight,
             boolean thinkingSigned,
-            boolean cacheGuaranteed) {}
+            boolean cacheGuaranteed,
+            boolean reasoningOptional) {}
 
     private static final EdgeVendor ANTHROPIC_EDGES =
             new EdgeVendor(
@@ -93,7 +97,8 @@ final class LiveSmokeTest {
                     1,
                     false,
                     true,
-                    true);
+                    true,
+                    false);
 
     private static final EdgeVendor OPENAI_EDGES =
             new EdgeVendor(
@@ -105,7 +110,8 @@ final class LiveSmokeTest {
                     16,
                     true,
                     false,
-                    false);
+                    false,
+                    true);
 
     /** The edge checks of a provider kind, if it has them. */
     private static Optional<EdgeVendor> edgeVendor(ProviderKind kind) {
@@ -695,7 +701,12 @@ final class LiveSmokeTest {
                                                         .isEmpty());
         String chunk = vendor.thinkingSigned() ? "thinking_signature" : "thinking_encrypted";
         List<ContentBlock.ToolUse> replayCalls = replay1.response().toolUses();
-        if (!proof || !replay1.seen().contains(chunk) || replayCalls.isEmpty()) {
+        boolean notReasoned =
+                vendor.reasoningOptional()
+                        && replay1.response().content().stream()
+                                .noneMatch(b -> b instanceof ContentBlock.Thinking);
+        if ((!notReasoned && (!proof || !replay1.seen().contains(chunk)))
+                || replayCalls.isEmpty()) {
             throw edgeFailure(
                     targetName,
                     "thinking_replay",
@@ -729,12 +740,21 @@ final class LiveSmokeTest {
         if (concatText(replayResp2.content()).isBlank()) {
             throw edgeFailure(targetName, "thinking_replay", "turn 2 returned no text");
         }
-        reportOk(
-                targetName,
-                model,
-                "thinking_replay",
-                replay1.response().usage(),
-                replayResp2.usage());
+        if (notReasoned) {
+            reportParams(
+                    targetName,
+                    model,
+                    "thinking_replay",
+                    List.of(replay1.response().usage(), replayResp2.usage()),
+                    List.of("not_reasoned"));
+        } else {
+            reportOk(
+                    targetName,
+                    model,
+                    "thinking_replay",
+                    replay1.response().usage(),
+                    replayResp2.usage());
+        }
     }
 
     /**
@@ -757,7 +777,8 @@ final class LiveSmokeTest {
                 LlmRequest.builder(
                                 model,
                                 List.of(Message.system(SYSTEM_PROMPT), Message.user(UNICODE_PROMPT)),
-                                64)
+                                // Room for a model that reasons by default before it answers.
+                                1024)
                         .build();
         LlmResponse unicodeResp;
         try {

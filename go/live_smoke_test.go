@@ -48,30 +48,35 @@ type smokeEdgeVendor struct {
 	// nothing from the cache fails; OpenAI caches on its own as best effort, so it is reported
 	// as not_cached.
 	cacheGuaranteed bool
+	// reasoningOptional: the model decides whether to reason (OpenAI), so a thinking_replay turn 1
+	// that comes back without reasoning is reported as not_reasoned and replayed without it.
+	reasoningOptional bool
 }
 
 var smokeAnthropicEdges = smokeEdgeVendor{
-	kind:            ProviderKindAnthropic,
-	badKeyProfile:   "smoke-anthropic-bad-key",
-	baseURLEnv:      "SMOKE_ANTHROPIC_BASE_URL",
-	badKey:          "sk-ant-api03-not-a-real-key",
-	unknownModel:    "claude-no-such-model",
-	minTokens:       1,
-	topKPreflight:   false,
-	thinkingSigned:  true,
-	cacheGuaranteed: true,
+	kind:              ProviderKindAnthropic,
+	badKeyProfile:     "smoke-anthropic-bad-key",
+	baseURLEnv:        "SMOKE_ANTHROPIC_BASE_URL",
+	badKey:            "sk-ant-api03-not-a-real-key",
+	unknownModel:      "claude-no-such-model",
+	minTokens:         1,
+	topKPreflight:     false,
+	thinkingSigned:    true,
+	cacheGuaranteed:   true,
+	reasoningOptional: false,
 }
 
 var smokeOpenAIEdges = smokeEdgeVendor{
-	kind:            ProviderKindOpenAI,
-	badKeyProfile:   "smoke-openai-bad-key",
-	baseURLEnv:      "SMOKE_OPENAI_BASE_URL",
-	badKey:          "sk-proj-not-a-real-key",
-	unknownModel:    "gpt-no-such-model",
-	minTokens:       16,
-	topKPreflight:   true,
-	thinkingSigned:  false,
-	cacheGuaranteed: false,
+	kind:              ProviderKindOpenAI,
+	badKeyProfile:     "smoke-openai-bad-key",
+	baseURLEnv:        "SMOKE_OPENAI_BASE_URL",
+	badKey:            "sk-proj-not-a-real-key",
+	unknownModel:      "gpt-no-such-model",
+	minTokens:         16,
+	topKPreflight:     true,
+	thinkingSigned:    false,
+	cacheGuaranteed:   false,
+	reasoningOptional: true,
 }
 
 // smokeEdgeVendorFor returns the edge checks of a provider kind, or nil when it has none.
@@ -618,9 +623,10 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 		// unicode: non-ASCII and escaped characters out and back.
 		{"unicode", func(t *testing.T) {
 			req := LlmRequest{
-				Model:     model,
-				Messages:  []Message{SystemMessage(smokeSystemPrompt), UserMessage(smokeUnicodePrompt)},
-				MaxTokens: 64,
+				Model:    model,
+				Messages: []Message{SystemMessage(smokeSystemPrompt), UserMessage(smokeUnicodePrompt)},
+				// Room for a model that reasons by default before it answers.
+				MaxTokens: 1024,
 			}
 			resp, err := recorded.Dispatch(ctx, req)
 			if err != nil {
@@ -847,7 +853,11 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 				proof, chunk = smokeHasSignedThinking(turn1Resp.Content), "thinking_signature"
 			}
 			calls := turn1Resp.ToolUses()
-			if !proof || !slices.Contains(seen, chunk) || len(calls) == 0 {
+			notReasoned := vendor.reasoningOptional && !slices.ContainsFunc(turn1Resp.Content, func(b ContentBlock) bool {
+				_, ok := b.(ThinkingBlock)
+				return ok
+			})
+			if (!notReasoned && (!proof || !slices.Contains(seen, chunk))) || len(calls) == 0 {
 				t.Fatalf("%s/thinking_replay: expected replayable thinking (%s) and a tool call, saw %v and %d calls",
 					targetName, chunk, seen, len(calls))
 			}
@@ -874,6 +884,10 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 			}
 			if strings.TrimSpace(concatTextBlocks(turn2Resp.Content)) == "" {
 				t.Fatalf("%s/thinking_replay: turn 2 returned no text", targetName)
+			}
+			if notReasoned {
+				logSmokeParams(t, targetName, model, "thinking_replay", []TokenUsage{turn1Resp.Usage, turn2Resp.Usage}, []string{"not_reasoned"})
+				return
 			}
 			logSmokeOK(t, targetName, model, "thinking_replay", turn1Resp.Usage, turn2Resp.Usage)
 		}},
