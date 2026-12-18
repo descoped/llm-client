@@ -108,7 +108,8 @@ Each configured target runs these checks in order.
    complete finalized response.
 3. `tool_roundtrip`: a `get_weather` tool call on turn 1, asked for in the prompt with tool choice `auto` (Claude Opus
    5.5 and Fable 5.2 refuse a forced tool choice), followed by a turn 2 `ToolResult` with tool choice set to
-   none.
+   none. A turn 1 that fails with no tool call means the model answered in text instead (a small local model behind
+   `compat` can), not that the client is wrong.
 4. `structured_output`: JSON Schema response format (`smoke_answer`) verifying valid JSON with `ok: true` and
    `answer: 42`.
 5. `prompt_cache`, for `anthropic` only (the one vendor whose wire `prompt_caching` changes): the same request with a

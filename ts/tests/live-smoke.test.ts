@@ -541,7 +541,7 @@ describe("@descoped/llm-client live smoke harness", () => {
               provider,
               scenario.targetName,
               scenario.model,
-              scenario.scenarioId === "smoke/anthropic",
+              profile.kind === "anthropic",
             );
           } finally {
             credential?.close();
