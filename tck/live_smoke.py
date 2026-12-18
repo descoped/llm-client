@@ -1,0 +1,351 @@
+#!/usr/bin/env python3
+"""Runs the live vendor smoke tests of the five implementations, on this machine only.
+
+Each vendor runs when its credentials are found, in the environment or in a file of the
+secrets directory (`LLM_CLIENT_SECRETS_DIR`, by default `~/.config/llm-client/secrets`); a
+vendor without them is skipped. A vendor that fails in one language is skipped in the
+languages after it, so a bad key or a retired model costs one failed call, not one per
+language (`--keep-going` runs it everywhere). Every passing target leaves a cassette of its
+unary replies in `target/live-smoke/`, and the run ends with a summary of checks and tokens.
+
+    python3 tck/live_smoke.py [VENDOR ...] [--lang rust,ts,...] [--keep-going] [--dry-run]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+CASSETTES = REPO / "target" / "live-smoke"
+
+LANGUAGES: dict[str, list[str]] = {
+    "rust": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--test",
+        "live_smoke",
+        "--",
+        "--ignored",
+        "--nocapture",
+    ],
+    "ts": [
+        "pnpm",
+        "--dir",
+        "ts",
+        "exec",
+        "vitest",
+        "run",
+        "tests/live-smoke.test.ts",
+        "-t",
+        "live vendor smoke",
+        # vitest hides what a passing test prints unless told otherwise
+        "--silent=false",
+    ],
+    "python": [
+        "uv",
+        "--directory",
+        "python",
+        "run",
+        "pytest",
+        "-s",
+        "tests/test_live_smoke.py",
+        "-k",
+        "test_live_vendor_smoke",
+    ],
+    "java": [
+        "./java/mvnw",
+        "-B",
+        "-f",
+        "java/pom.xml",
+        "-Dtest=LiveSmokeTest#liveVendorSmoke",
+        "test",
+    ],
+    "go": ["go", "-C", "go", "test", "-v", "-count=1", "-run", "TestLiveVendorSmoke", "./..."],
+}
+
+
+@dataclass(frozen=True)
+class Vendor:
+    # Environment variable -> file name in the secrets directory
+    required: dict[str, str]
+    optional: dict[str, str] = field(default_factory=dict)
+
+
+def _model_and_url(prefix: str, name: str) -> dict[str, str]:
+    return {
+        f"SMOKE_{prefix}_MODEL": f"{name}-model",
+        f"SMOKE_{prefix}_BASE_URL": f"{name}-base-url",
+    }
+
+
+VENDORS: dict[str, Vendor] = {
+    "openai": Vendor({"OPENAI_API_KEY": "openai-api-key"}, _model_and_url("OPENAI", "openai")),
+    "gemini": Vendor({"GEMINI_API_KEY": "gemini-api-key"}, _model_and_url("GEMINI", "gemini")),
+    "anthropic": Vendor(
+        {"ANTHROPIC_API_KEY": "anthropic-api-key"}, _model_and_url("ANTHROPIC", "anthropic")
+    ),
+    "openrouter": Vendor(
+        {"OPENROUTER_API_KEY": "openrouter-api-key"}, _model_and_url("OPENROUTER", "openrouter")
+    ),
+    "azure": Vendor(
+        {
+            "AZURE_OPENAI_API_KEY": "azure-openai-api-key",
+            "AZURE_OPENAI_ENDPOINT": "azure-openai-endpoint",
+            "AZURE_OPENAI_DEPLOYMENT": "azure-openai-deployment",
+        },
+        {"SMOKE_AZURE_MODEL": "azure-model", "SMOKE_AZURE_API_VERSION": "azure-api-version"},
+    ),
+    "compat": Vendor(
+        {"SMOKE_COMPAT_BASE_URL": "compat-base-url", "SMOKE_COMPAT_MODEL": "compat-model"},
+        {"SMOKE_COMPAT_API_KEY": "compat-api-key"},
+    ),
+}
+# Another environment variable the runners accept for a required one, never passed on itself.
+ALIASES = {"GEMINI_API_KEY": "GOOGLE_API_KEY"}
+
+# Per target: unary_text, stream_text, two tool_roundtrip turns and structured_output.
+# list_models is not billed.
+PAID_CALLS_PER_TARGET = 5
+# The cassette entries made from fixed inputs (unary_text, tool turn 1, structured_output);
+# tool turn 2 carries the vendor's call id, so it differs from run to run.
+FIXED_ENTRIES = (0, 1, 3)
+
+OK = re.compile(
+    r"\[smoke\] target=(\w+) model=\S+ check=(\w+) ok"
+    r"(?: input_tokens=(\d+) output_tokens=(\d+)| models=\d+)"
+)
+FAIL = re.compile(r"\[smoke\] FAIL (\w+)")
+# The order every runner checks a target in: a failure is at the first check not reported ok.
+CHECKS = ("unary_text", "stream_text", "tool_roundtrip", "structured_output", "list_models")
+
+
+class SecretFileError(Exception):
+    pass
+
+
+def read_value(directory: Path, name: str) -> str | None:
+    path = directory / name
+    if not path.is_file():
+        return None
+    if path.stat().st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+        raise SecretFileError(f"{path} is readable by others: chmod 600 it")
+    value = path.read_text(encoding="utf-8").strip()
+    return value or None
+
+
+def resolve(vendor: Vendor, directory: Path) -> tuple[dict[str, str], list[str]]:
+    """The vendor's variables from the environment, else from its files; and what is missing."""
+    values: dict[str, str] = {}
+    missing: list[str] = []
+    for var, name in vendor.required.items():
+        value = (
+            os.environ.get(var, "").strip()
+            or os.environ.get(ALIASES.get(var, ""), "").strip()
+            or read_value(directory, name)
+        )
+        if value is None:
+            missing.append(f"{var} or {name}")
+        else:
+            values[var] = value
+    for var, name in vendor.optional.items():
+        value = os.environ.get(var, "").strip() or read_value(directory, name)
+        if value is not None:
+            values[var] = value
+    return values, missing
+
+
+def child_env(chosen: dict[str, dict[str, str]]) -> dict[str, str]:
+    env = dict(os.environ)
+    for vendor in VENDORS.values():
+        for var in (*vendor.required, *vendor.optional):
+            env.pop(var, None)
+    for alias in ALIASES.values():
+        env.pop(alias, None)
+    for values in chosen.values():
+        env.update(values)
+    env["LLM_CLIENT_LIVE_SMOKE"] = "1"
+    env["SMOKE_REQUIRE_ANY"] = "1"
+    env["SMOKE_CASSETTE_DIR"] = str(CASSETTES)
+    return env
+
+
+@dataclass
+class Outcome:
+    checks: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    failed_at: str | None = None
+
+
+def run_language(lang: str, chosen: dict[str, dict[str, str]]) -> tuple[dict[str, Outcome], int]:
+    outcomes = {name: Outcome() for name in chosen}
+    print(f"\n=== {lang}: {', '.join(chosen)}", flush=True)
+    proc = subprocess.Popen(
+        LANGUAGES[lang],
+        cwd=REPO,
+        env=child_env(chosen),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+    )
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        print(line, end="", flush=True)
+        if m := OK.search(line):
+            outcome = outcomes.get(m.group(1))
+            if outcome is not None:
+                outcome.checks += 1
+                outcome.input_tokens += int(m.group(3) or 0)
+                outcome.output_tokens += int(m.group(4) or 0)
+        elif m := FAIL.search(line):
+            outcome = outcomes.get(m.group(1))
+            if outcome is not None and outcome.failed_at is None:
+                outcome.failed_at = CHECKS[min(outcome.checks, len(CHECKS) - 1)]
+    return outcomes, proc.wait()
+
+
+def compare_cassettes(vendor: str, langs: list[str]) -> str | None:
+    digests: dict[str, list[str]] = {}
+    for lang in langs:
+        path = CASSETTES / f"{lang}-{vendor}.json"
+        if not path.is_file():
+            continue
+        entries = json.loads(path.read_text(encoding="utf-8"))["entries"]
+        digests[lang] = [entries[i]["request_digest"] for i in FIXED_ENTRIES if i < len(entries)]
+    if len(digests) < 2:
+        return None
+    first_lang, first = next(iter(digests.items()))
+    differ = [lang for lang, d in digests.items() if d != first]
+    if differ:
+        return f"{vendor}: request digests differ from {first_lang} in {', '.join(differ)}"
+    return f"{vendor}: request digests agree across {', '.join(digests)}"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Live vendor smoke tests of all five clients, local only."
+    )
+    parser.add_argument(
+        "vendors",
+        nargs="*",
+        metavar="VENDOR",
+        help=f"vendors to run (default: every one configured): {', '.join(VENDORS)}",
+    )
+    parser.add_argument(
+        "--lang",
+        default=",".join(LANGUAGES),
+        help="comma-separated languages, in order (default: all five)",
+    )
+    parser.add_argument(
+        "--keep-going",
+        action="store_true",
+        help="run a vendor in later languages even after it failed",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="show what would run and how many paid calls, call nothing",
+    )
+    args = parser.parse_args()
+
+    if os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"):
+        print("live smoke runs only on a developer machine, never in CI", file=sys.stderr)
+        return 2
+
+    if bad := [v for v in args.vendors if v not in VENDORS]:
+        parser.error(f"unknown vendor: {', '.join(bad)} (choose from {', '.join(VENDORS)})")
+    langs = [lang.strip() for lang in args.lang.split(",") if lang.strip()]
+    unknown = [lang for lang in langs if lang not in LANGUAGES]
+    if unknown:
+        parser.error(f"unknown language: {', '.join(unknown)} (choose from {', '.join(LANGUAGES)})")
+
+    directory = Path(os.environ.get("LLM_CLIENT_SECRETS_DIR", "~/.config/llm-client/secrets"))
+    directory = directory.expanduser()
+    chosen: dict[str, dict[str, str]] = {}
+    for name in args.vendors or list(VENDORS):
+        try:
+            values, missing = resolve(VENDORS[name], directory)
+        except SecretFileError as err:
+            print(f"skip {name}: {err}")
+            continue
+        if missing:
+            print(f"skip {name}: no {', no '.join(missing)}")
+        else:
+            chosen[name] = values
+    if not chosen:
+        print(f"nothing to run: no vendor has its credentials (secrets directory: {directory})")
+        return 1
+
+    calls = PAID_CALLS_PER_TARGET * len(chosen) * len(langs)
+    print(
+        f"vendors: {', '.join(chosen)}; languages: {', '.join(langs)}; at most {calls} paid calls"
+    )
+    if args.dry_run:
+        return 0
+
+    CASSETTES.mkdir(parents=True, exist_ok=True)
+    for stale in CASSETTES.glob("*.json"):
+        stale.unlink()
+
+    results: dict[str, dict[str, Outcome]] = {}
+    exits: dict[str, int] = {}
+    failed: dict[str, str] = {}
+    for lang in langs:
+        run = {n: v for n, v in chosen.items() if args.keep_going or n not in failed}
+        for name in chosen.keys() - run.keys():
+            print(f"skip {name} in {lang}: it failed in {failed[name]}")
+        if not run:
+            continue
+        outcomes, code = run_language(lang, run)
+        results[lang] = outcomes
+        exits[lang] = code
+        for name, outcome in outcomes.items():
+            # A target with no check reported and no failure never ran (a build that failed, a
+            # toolchain missing): the exit code tells, and the vendor still runs in other languages.
+            if outcome.failed_at is not None or 0 < outcome.checks < len(CHECKS):
+                failed.setdefault(name, lang)
+
+    print("\n=== summary")
+    total_in = total_out = 0
+    ok = True
+    for lang, outcomes in results.items():
+        for name, o in outcomes.items():
+            total_in += o.input_tokens
+            total_out += o.output_tokens
+            if o.failed_at is not None:
+                state = f"FAIL at {o.failed_at}"
+            elif o.checks < len(CHECKS):
+                state = f"incomplete ({o.checks} checks)"
+            else:
+                state = "ok"
+            ok = ok and state == "ok"
+            tokens = f"input {o.input_tokens:>6}  output {o.output_tokens:>6}"
+            print(f"{lang:<7} {name:<11} {state:<24} {tokens}")
+        if exits[lang] != 0 and all(o.failed_at is None for o in outcomes.values()):
+            print(f"{lang:<7} exited {exits[lang]} without a smoke failure: see its output above")
+            ok = False
+    print(f"tokens: input {total_in}, output {total_out}")
+    for name in chosen:
+        passed = [
+            lang for lang in results if (o := results[lang].get(name)) and o.failed_at is None
+        ]
+        if note := compare_cassettes(name, passed):
+            print(note)
+            ok = ok and "differ" not in note
+    print(f"cassettes: {CASSETTES.relative_to(REPO)}/")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

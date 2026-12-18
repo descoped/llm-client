@@ -112,8 +112,9 @@ uv --directory python run pytest -k "<name>"
 go -C go test -run TestTCKConformance100Percent ./...
 ```
 
-Live vendor smoke tests are opt-in and never run in pull requests: `just smoke` needs at least one vendor credential
-in the environment, and each language README ("Live Smoke Test") lists the variables.
+Live vendor smoke tests run only on a developer machine, never in CI: `just smoke` runs every vendor whose credentials
+are in the environment or in `~/.config/llm-client/secrets`, in all five languages
+([CI, smoke tests and releases](docs/developer/ci-and-releases.md#live-vendor-smoke-tests)).
 
 ## Working with llm-client
 

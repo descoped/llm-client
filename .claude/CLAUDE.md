@@ -131,7 +131,7 @@ just tck-java        # ./java/mvnw test javadoc:javadoc, then the -Psafe-buffers
 ./java/mvnw -B -f java/pom.xml test -Dtest=TckConformanceTest             # run single Java test
 just tck-go          # gofmt/vet/race test on go/ + 100% parity gate
 go -C go test -run TestTCKConformance100Percent ./...                     # run single Go test
-just smoke           # opt-in live vendor smoke tests across all 5 languages (also smoke-{rust,ts,python,java,go}; never in PR CI)
+just smoke           # live vendor smoke tests, local only (tck/live_smoke.py; keys from env or ~/.config/llm-client/secrets)
 ```
 
 `cargo … --manifest-path` run from the repository root uses the default toolchain, not `rust/rust-toolchain.toml`; run

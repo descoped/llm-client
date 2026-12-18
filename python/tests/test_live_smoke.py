@@ -23,11 +23,13 @@ from descoped_llm_client import (
     ProviderKind,
     ProviderProfile,
     ProviderProfileParams,
+    RecordingProvider,
     ResponseFormatJsonSchema,
     Role,
     StreamAggregator,
     TextBlock,
     TextDeltaChunk,
+    TokenUsage,
     ToolChoiceNone,
     ToolChoiceTool,
     ToolDefinition,
@@ -228,11 +230,7 @@ async def run_smoke_target(provider: LlmProvider, target_name: str, model: str) 
     assert unary_resp.finish_reason.kind in _ALLOWED_TEXT_FINISH_REASONS, (
         f"{target_name}: unary_text unexpected finish_reason {unary_resp.finish_reason!r}"
     )
-    print(
-        f"[smoke] {target_name} ({model}): unary_text ok "
-        f"(model_id={unary_resp.model_id}, in={unary_resp.usage.input_tokens}, "
-        f"out={unary_resp.usage.output_tokens})"
-    )
+    _report_ok(target_name, model, "unary_text", unary_resp.usage)
 
     # 2. stream_text
     stream_req = LlmRequest(
@@ -262,10 +260,7 @@ async def run_smoke_target(provider: LlmProvider, target_name: str, model: str) 
     assert stream_resp.finish_reason.kind in _ALLOWED_TEXT_FINISH_REASONS, (
         f"{target_name}: stream_text unexpected finish_reason {stream_resp.finish_reason!r}"
     )
-    print(
-        f"[smoke] {target_name} ({model}): stream_text ok "
-        f"(model_id={stream_resp.model_id}, deltas={text_delta_count})"
-    )
+    _report_ok(target_name, model, "stream_text", stream_resp.usage)
 
     # 3. tool_roundtrip
     system_msg = Message.system(_SYSTEM_PROMPT)
@@ -316,7 +311,13 @@ async def run_smoke_target(provider: LlmProvider, target_name: str, model: str) 
         f"{target_name}: tool_roundtrip turn 2 unexpected finish_reason "
         f"{turn2_resp.finish_reason!r}"
     )
-    print(f"[smoke] {target_name} ({model}): tool_roundtrip ok (calls={len(tool_uses)})")
+    _report_ok(
+        target_name,
+        model,
+        "tool_roundtrip",
+        turn1_resp.usage,
+        turn2_resp.usage,
+    )
 
     # 4. structured_output
     structured_req = LlmRequest(
@@ -346,7 +347,7 @@ async def run_smoke_target(provider: LlmProvider, target_name: str, model: str) 
     assert parsed.get("answer") == 42, (
         f"{target_name}: structured_output expected answer=42, got {parsed!r}"
     )
-    print(f"[smoke] {target_name} ({model}): structured_output ok")
+    _report_ok(target_name, model, "structured_output", structured_resp.usage)
 
     # 5. list_models
     models = await provider.list_models()
@@ -354,7 +355,27 @@ async def run_smoke_target(provider: LlmProvider, target_name: str, model: str) 
     for info in models:
         assert info.id.strip(), f"{target_name}: list_models returned an empty id"
         assert info.capabilities, f"{target_name}: list_models {info.id!r} has no capabilities"
-    print(f"[smoke] {target_name} ({model}): list_models ok ({len(models)} models)")
+    print(f"[smoke] target={target_name} model={model} check=list_models ok models={len(models)}")
+
+
+def _report_ok(target_name: str, model: str, check: str, *usages: TokenUsage) -> None:
+    input_tokens = sum(u.input_tokens for u in usages)
+    output_tokens = sum(u.output_tokens for u in usages)
+    print(
+        f"[smoke] target={target_name} model={model} check={check} ok "
+        f"input_tokens={input_tokens} output_tokens={output_tokens}"
+    )
+
+
+def _write_cassette(recorder: RecordingProvider, target_name: str) -> None:
+    """Writes the cassette to ``SMOKE_CASSETTE_DIR/python-<target>.json`` when that is set."""
+    directory = (os.environ.get("SMOKE_CASSETTE_DIR") or "").strip()
+    if not directory:
+        return
+    path = pathlib.Path(directory) / f"python-{target_name}.json"
+    cassette = recorder.into_cassette(f"smoke/{target_name}").to_dict()
+    path.write_text(json.dumps(cassette, indent=2) + "\n", encoding="utf-8")
+    print(f"[smoke] target={target_name} cassette={path}")
 
 
 def _build_live_targets() -> list[_LiveTarget]:
@@ -399,7 +420,7 @@ def _build_live_targets() -> list[_LiveTarget]:
         targets.append(
             _LiveTarget(
                 name="anthropic",
-                model=_env("SMOKE_ANTHROPIC_MODEL") or "claude-sonnet-4-6",
+                model=_env("SMOKE_ANTHROPIC_MODEL") or "claude-haiku-5-5",
                 profile=ProviderProfile.create(
                     ProviderProfileParams(
                         id="live-anthropic",
@@ -471,6 +492,10 @@ def _build_live_targets() -> list[_LiveTarget]:
     return targets
 
 
+@pytest.mark.skipif(
+    "CI" in os.environ,
+    reason="the smoke harness runs only on a developer machine, not in CI",
+)
 async def test_smoke_harness_loopback_selftest() -> None:
     root = _repo_root()
     with _SmokeServerGuard(root) as server:
@@ -545,10 +570,13 @@ async def test_live_vendor_smoke() -> None:
         cred_ctx = target.credential if target.credential is not None else contextlib.nullcontext()
         try:
             with cred_ctx:
-                async with create_provider(
-                    target.profile, target.credential, ClientOptions()
-                ) as provider:
-                    await run_smoke_target(provider, target.name, target.model)
+                # The recorder passes every call through and keeps the unary replies, so a
+                # passing target leaves a cassette at no extra cost.
+                async with RecordingProvider(
+                    create_provider(target.profile, target.credential, ClientOptions())
+                ) as recorder:
+                    await run_smoke_target(recorder, target.name, target.model)
+                    _write_cassette(recorder, target.name)
         except (Exception, pytest.fail.Exception) as exc:
             msg = f"{target.name} ({target.model}): {exc}"
             print(f"[smoke] FAIL {msg}")

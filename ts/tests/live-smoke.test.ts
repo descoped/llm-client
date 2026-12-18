@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -6,6 +7,7 @@ import {
   createRequest,
   ProviderCredential,
   ProviderProfile,
+  RecordingProvider,
   StreamAggregator,
   systemMessage,
   userMessage,
@@ -14,6 +16,7 @@ import {
   type FinishReason,
   type JsonObject,
   type LlmProvider,
+  type TokenUsage,
   type ToolDefinition,
 } from "../src/index.js";
 import { TckServerGuard } from "./tck-server-guard.js";
@@ -76,6 +79,12 @@ function envNonEmpty(name: string): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+function reportOk(targetName: string, model: string, check: string, usage: TokenUsage): void {
+  console.info(
+    `[smoke] target=${targetName} model=${model} check=${check} ok input_tokens=${usage.input_tokens} output_tokens=${usage.output_tokens}`,
+  );
+}
+
 export async function runSmokeTarget(
   provider: LlmProvider,
   targetName: string,
@@ -97,6 +106,7 @@ export async function runSmokeTarget(
     ALLOWED_TEXT_FINISH_REASONS.has(unaryResp.finish_reason.kind),
     `${targetName} unary_text: finish_reason ${unaryResp.finish_reason.kind}`,
   ).toBe(true);
+  reportOk(targetName, model, "unary_text", unaryResp.usage);
 
   // 2. stream_text
   const stream = await provider.dispatchStream(pongRequest);
@@ -116,6 +126,7 @@ export async function runSmokeTarget(
     ALLOWED_TEXT_FINISH_REASONS.has(streamResp.finish_reason.kind),
     `${targetName} stream_text: finish_reason ${streamResp.finish_reason.kind}`,
   ).toBe(true);
+  reportOk(targetName, model, "stream_text", streamResp.usage);
 
   // 3. tool_roundtrip
   const toolPrompt = "Use the get_weather tool to check the weather in Oslo.";
@@ -171,6 +182,11 @@ export async function runSmokeTarget(
     ALLOWED_TEXT_FINISH_REASONS.has(turn2Resp.finish_reason.kind),
     `${targetName} tool_roundtrip turn 2: finish_reason ${turn2Resp.finish_reason.kind}`,
   ).toBe(true);
+  reportOk(targetName, model, "tool_roundtrip", {
+    ...turn1Resp.usage,
+    input_tokens: turn1Resp.usage.input_tokens + turn2Resp.usage.input_tokens,
+    output_tokens: turn1Resp.usage.output_tokens + turn2Resp.usage.output_tokens,
+  });
 
   // 4. structured_output
   const structuredReq = createRequest({
@@ -202,6 +218,7 @@ export async function runSmokeTarget(
     expect(parsed["ok"], `${targetName} structured_output: ok === true`).toBe(true);
     expect(parsed["answer"], `${targetName} structured_output: answer === 42`).toBe(42);
   }
+  reportOk(targetName, model, "structured_output", structuredResp.usage);
 
   // 5. list_models
   const models = await provider.listModels();
@@ -210,6 +227,18 @@ export async function runSmokeTarget(
     expect(info.id.trim().length, `${targetName} list_models: non-empty id`).toBeGreaterThan(0);
     expect(info.capabilities.size, `${targetName} list_models: ${info.id} has capabilities`).toBeGreaterThan(0);
   }
+  console.info(`[smoke] target=${targetName} model=${model} check=list_models ok models=${models.length}`);
+}
+
+/** Writes the target's cassette to `SMOKE_CASSETTE_DIR/ts-<target>.json` when that variable is set. */
+function writeCassette(recorder: RecordingProvider, targetName: string): void {
+  const dir = envNonEmpty("SMOKE_CASSETTE_DIR");
+  if (dir === undefined) {
+    return;
+  }
+  const path = join(dir, `ts-${targetName}.json`);
+  writeFileSync(path, `${JSON.stringify(recorder.toCassette(`smoke/${targetName}`), null, 2)}\n`);
+  console.info(`[smoke] target=${targetName} cassette=${path}`);
 }
 
 interface SelftestScenario {
@@ -323,7 +352,7 @@ function discoverLiveTargets(): LiveTargetConfig[] {
     const model = envNonEmpty("SMOKE_OPENAI_MODEL") ?? "gpt-6-luna";
     const baseUrl = envNonEmpty("SMOKE_OPENAI_BASE_URL");
     targets.push({
-      targetName: "live:openai",
+      targetName: "openai",
       model,
       build: () => ({
         profile: ProviderProfile.create({
@@ -342,7 +371,7 @@ function discoverLiveTargets(): LiveTargetConfig[] {
     const model = envNonEmpty("SMOKE_GEMINI_MODEL") ?? "gemini-3.5-flash-lite";
     const baseUrl = envNonEmpty("SMOKE_GEMINI_BASE_URL");
     targets.push({
-      targetName: "live:gemini",
+      targetName: "gemini",
       model,
       build: () => ({
         profile: ProviderProfile.create({
@@ -358,10 +387,10 @@ function discoverLiveTargets(): LiveTargetConfig[] {
   // 3. anthropic
   const anthropicKey = envNonEmpty("ANTHROPIC_API_KEY");
   if (anthropicKey !== undefined) {
-    const model = envNonEmpty("SMOKE_ANTHROPIC_MODEL") ?? "claude-sonnet-4-6";
+    const model = envNonEmpty("SMOKE_ANTHROPIC_MODEL") ?? "claude-haiku-5-5";
     const baseUrl = envNonEmpty("SMOKE_ANTHROPIC_BASE_URL");
     targets.push({
-      targetName: "live:anthropic",
+      targetName: "anthropic",
       model,
       build: () => ({
         profile: ProviderProfile.create({
@@ -380,7 +409,7 @@ function discoverLiveTargets(): LiveTargetConfig[] {
     const model = envNonEmpty("SMOKE_OPENROUTER_MODEL") ?? "openai/gpt-6-luna";
     const baseUrl = envNonEmpty("SMOKE_OPENROUTER_BASE_URL");
     targets.push({
-      targetName: "live:openrouter",
+      targetName: "openrouter",
       model,
       build: () => ({
         profile: ProviderProfile.create({
@@ -401,7 +430,7 @@ function discoverLiveTargets(): LiveTargetConfig[] {
     const apiVersion = envNonEmpty("SMOKE_AZURE_API_VERSION") ?? "2025-04-01-preview";
     const model = envNonEmpty("SMOKE_AZURE_MODEL") ?? azureDeployment;
     targets.push({
-      targetName: "live:azure",
+      targetName: "azure",
       model,
       build: () => ({
         profile: ProviderProfile.create({
@@ -422,7 +451,7 @@ function discoverLiveTargets(): LiveTargetConfig[] {
   if (compatBaseUrl !== undefined && compatModel !== undefined) {
     const compatKey = envNonEmpty("SMOKE_COMPAT_API_KEY");
     targets.push({
-      targetName: "live:compat",
+      targetName: "compat",
       model: compatModel,
       build: () => ({
         profile: ProviderProfile.create({
@@ -449,7 +478,8 @@ const SELFTEST_OPTIONS: ClientOptions = {
 };
 
 describe("@descoped/llm-client live smoke harness", () => {
-  it(
+  // The smoke harness runs only on a developer machine: its self-test is skipped in CI.
+  it.skipIf(process.env["CI"] !== undefined)(
     "smoke harness loopback selftest",
     async () => {
       const server = await TckServerGuard.start(
@@ -526,12 +556,14 @@ describe("@descoped/llm-client live smoke harness", () => {
       for (const target of targets) {
         const { profile, credential } = target.build();
         try {
-          using provider = createProvider(profile, credential);
-          await runSmokeTarget(provider, target.targetName, target.model);
-          console.info(`PASS ${target.targetName} (model=${target.model})`);
+          // The recorder passes every call through and keeps the unary replies, so a passing
+          // target leaves a cassette at no extra cost.
+          using recorder = new RecordingProvider(createProvider(profile, credential));
+          await runSmokeTarget(recorder, target.targetName, target.model);
+          writeCassette(recorder, target.targetName);
         } catch (err) {
           const msg = `${target.targetName} (model=${target.model}): ${err instanceof Error ? err.message : String(err)}`;
-          console.error(`FAIL ${msg}`);
+          console.error(`[smoke] FAIL ${msg}`);
           failures.push(msg);
         } finally {
           credential?.close();

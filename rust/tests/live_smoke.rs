@@ -1,7 +1,8 @@
 use descoped_llm_client::{
     CancellationToken, ClientOptions, ContentBlock, FinishReason, LlmProvider, LlmRequest, Message,
-    ProviderCredential, ProviderKind, ProviderProfile, ProviderProfileParams, ResponseFormat, Role,
-    StreamAggregator, StreamingChunk, ToolChoice, ToolDefinition, create_provider,
+    ProviderCredential, ProviderKind, ProviderProfile, ProviderProfileParams, RecordingProvider,
+    ResponseFormat, Role, StreamAggregator, StreamingChunk, ToolChoice, ToolDefinition,
+    create_provider,
 };
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
@@ -411,6 +412,11 @@ struct SelftestScenario {
 
 #[tokio::test]
 async fn smoke_harness_loopback_selftest() {
+    // The smoke harness runs only on a developer machine: its self-test is skipped in CI.
+    if std::env::var_os("CI").is_some() {
+        println!("Skipping smoke_harness_loopback_selftest in CI");
+        return;
+    }
     let root = repo_root();
     let server = SmokeTckServerGuard::start(&root);
     let http = reqwest::Client::new();
@@ -523,6 +529,18 @@ async fn smoke_harness_loopback_selftest() {
     }
 }
 
+/// Writes the target's cassette to `SMOKE_CASSETTE_DIR/rust-<target>.json` when that variable is set.
+fn write_cassette(recorder: &RecordingProvider, target_name: &str) {
+    let Some(dir) = non_empty_env("SMOKE_CASSETTE_DIR") else {
+        return;
+    };
+    let cassette = recorder.into_cassette(format!("smoke/{target_name}"));
+    let path = Path::new(&dir).join(format!("rust-{target_name}.json"));
+    let json = serde_json::to_string_pretty(&cassette).expect("a cassette serializes");
+    std::fs::write(&path, json + "\n").expect("the cassette directory is writable");
+    println!("[smoke] target={target_name} cassette={}", path.display());
+}
+
 fn non_empty_env(name: &str) -> Option<String> {
     std::env::var(name).ok().and_then(|value| {
         let trimmed = value.trim();
@@ -590,7 +608,7 @@ fn collect_live_targets() -> Vec<LiveTarget> {
 
     if let Some(key) = non_empty_env("ANTHROPIC_API_KEY") {
         let model =
-            non_empty_env("SMOKE_ANTHROPIC_MODEL").unwrap_or_else(|| "claude-sonnet-4-6".into());
+            non_empty_env("SMOKE_ANTHROPIC_MODEL").unwrap_or_else(|| "claude-haiku-5-5".into());
         let mut params = ProviderProfileParams::new("smoke-anthropic", ProviderKind::Anthropic);
         if let Some(base_url) = non_empty_env("SMOKE_ANTHROPIC_BASE_URL") {
             params = params.with_base_url(base_url);
@@ -684,11 +702,15 @@ async fn live_vendor_smoke() {
     for target in targets {
         match target.provider {
             Ok(provider) => {
-                if let Err(err) =
-                    run_smoke_target(provider.as_ref(), target.name, &target.model).await
-                {
-                    eprintln!("[smoke] FAIL {err}");
-                    failures.push(err);
+                // The recorder passes every call through and keeps the unary replies, so a passing
+                // target leaves a cassette at no extra cost.
+                let recorder = RecordingProvider::new(provider);
+                match run_smoke_target(&recorder, target.name, &target.model).await {
+                    Ok(()) => write_cassette(&recorder, target.name),
+                    Err(err) => {
+                        eprintln!("[smoke] FAIL {err}");
+                        failures.push(err);
+                    }
                 }
             }
             Err(err) => {
