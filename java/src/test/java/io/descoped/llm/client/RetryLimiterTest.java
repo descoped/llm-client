@@ -1,0 +1,305 @@
+package io.descoped.llm.client;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.descoped.llm.client.egress.ResilientRetry;
+import io.descoped.llm.client.egress.RetryDecision;
+import io.descoped.llm.client.egress.RetryParams;
+import io.descoped.llm.client.egress.RetryPolicy;
+import io.descoped.llm.client.error.LlmProviderError;
+import io.descoped.llm.client.error.LlmProviderException;
+import io.descoped.llm.client.error.RateLimitReason;
+import io.descoped.llm.client.error.UpstreamTimeoutPhase;
+import io.descoped.llm.client.limiter.AimdLimiter;
+import io.descoped.llm.client.limiter.AimdParams;
+import io.descoped.llm.client.limiter.AimdSnapshot;
+import io.descoped.llm.client.limiter.AttemptOutcome;
+import io.descoped.llm.client.limiter.CallInfo;
+import io.descoped.llm.client.limiter.Limiter;
+import io.descoped.llm.client.limiter.Permit;
+import io.descoped.llm.client.observer.AttemptEndEvent;
+import io.descoped.llm.client.observer.CallEndEvent;
+import io.descoped.llm.client.observer.LlmObserver;
+import io.descoped.llm.client.observer.Operation;
+import io.descoped.llm.client.observer.RetrySource;
+import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.Test;
+
+/**
+ * The retry policy and limiter paths the TCK does not reach (spec section 6.2): containment of a
+ * throwing policy or limiter, an invalid delay, transport-error retries, the unary deadline over an
+ * admission, and {@link AimdLimiter}'s queue on real threads, cancellation and interrupts included.
+ */
+final class RetryLimiterTest {
+
+    private static final class Attempts implements LlmObserver {
+        final List<AttemptEndEvent> events = new CopyOnWriteArrayList<>();
+
+        @Override
+        public void onAttemptEnd(AttemptEndEvent event) {
+            events.add(event);
+        }
+
+        @Override
+        public void onCallEnd(CallEndEvent event) {}
+    }
+
+    private record Observed(LlmProviderError error, List<AttemptEndEvent> attempts) {}
+
+    /** Dispatches to a provider whose every attempt fails as a transport error: nothing listens on port 1. */
+    private static Observed dispatchObserved(ClientOptions.Builder options) {
+        Attempts observer = new Attempts();
+        ProviderProfile profile =
+                ProviderProfile.of(
+                        ProviderProfileParams.builder("loopback", ProviderKind.OPENAI_COMPATIBLE)
+                                .baseUrl("http://127.0.0.1:1")
+                                .build());
+        try (LlmProvider provider =
+                LlmProviders.create(profile, null, options.observer(observer).build())) {
+            LlmProviderException ex =
+                    assertThrows(
+                            LlmProviderException.class,
+                            () ->
+                                    provider.dispatch(
+                                            LlmRequest.builder(
+                                                            "m", List.of(Message.user("ping")), 16)
+                                                    .build(),
+                                            CancellationToken.create()));
+            return new Observed(ex.error(), List.copyOf(observer.events));
+        }
+    }
+
+    private static CallInfo call(String model) {
+        return new CallInfo(Operation.DISPATCH, "p", ProviderKind.OPENAI, model);
+    }
+
+    private static AimdLimiter onePlace(Duration maxQueueWait) {
+        return new AimdLimiter(
+                AimdParams.builder().initialLimit(1).maxQueueWait(maxQueueWait).build());
+    }
+
+    private static void awaitWaiting(AimdLimiter limiter, int waiting) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (limiter.snapshot(call("m")).waiting() != waiting) {
+            assertTrue(System.nanoTime() < deadline, "the waiter never queued");
+            Thread.sleep(5);
+        }
+    }
+
+    @Test
+    void aThrowingPolicyStopsWithTheAttemptsError() {
+        RetryPolicy throwing =
+                _ -> {
+                    throw new IllegalStateException("policy fails");
+                };
+        Observed observed = dispatchObserved(ClientOptions.builder().retryPolicy(throwing));
+        assertInstanceOf(LlmProviderError.Http.class, observed.error());
+        assertEquals(1, observed.attempts().size());
+        assertNull(observed.attempts().getFirst().retry());
+    }
+
+    @Test
+    void aDelayThatIsNotWholeMillisecondsEndsAsInternal() {
+        Observed observed =
+                dispatchObserved(
+                        ClientOptions.builder()
+                                .retryPolicy(
+                                        _ ->
+                                                RetryDecision.retry(
+                                                        Duration.ofNanos(1_500_000),
+                                                        RetrySource.BACKOFF)));
+        assertInstanceOf(LlmProviderError.Internal.class, observed.error());
+        assertEquals(1, observed.attempts().size());
+    }
+
+    @Test
+    void aNegativeDelayEndsAsInternal() {
+        Observed observed =
+                dispatchObserved(
+                        ClientOptions.builder()
+                                .retryPolicy(
+                                        _ ->
+                                                RetryDecision.retry(
+                                                        Duration.ofMillis(-1),
+                                                        RetrySource.BACKOFF)));
+        assertInstanceOf(LlmProviderError.Internal.class, observed.error());
+        assertEquals(1, observed.attempts().size());
+    }
+
+    @Test
+    void resilientRetryRetriesATransportErrorBeforeAnyHead() {
+        ResilientRetry policy =
+                new ResilientRetry(
+                        RetryParams.builder()
+                                .maxRetries(2)
+                                .backoffBase(Duration.ZERO)
+                                .backoffCeiling(Duration.ZERO)
+                                .build(),
+                        Duration.ofSeconds(120));
+        Observed observed = dispatchObserved(ClientOptions.builder().retryPolicy(policy));
+        assertInstanceOf(LlmProviderError.Http.class, observed.error());
+        assertEquals(3, observed.attempts().size());
+        assertNotNull(observed.attempts().get(0).retry());
+        assertNotNull(observed.attempts().get(1).retry());
+        assertNull(observed.attempts().get(2).retry());
+    }
+
+    @Test
+    void aLimiterRefusalEndsTheCallWithoutAnAttempt() {
+        Limiter refusing =
+                (_, _) -> {
+                    throw new LlmProviderError.RateLimited(RateLimitReason.LIMITER, 2L)
+                            .toException();
+                };
+        Observed observed = dispatchObserved(ClientOptions.builder().limiter(refusing));
+        assertEquals(
+                new LlmProviderError.RateLimited(RateLimitReason.LIMITER, 2L), observed.error());
+        assertTrue(observed.attempts().isEmpty());
+    }
+
+    @Test
+    void aThrowingLimiterEndsTheCallAsInternal() {
+        Limiter throwing =
+                (_, _) -> {
+                    throw new IllegalStateException("limiter fails");
+                };
+        Observed observed = dispatchObserved(ClientOptions.builder().limiter(throwing));
+        assertInstanceOf(LlmProviderError.Internal.class, observed.error());
+        assertTrue(observed.attempts().isEmpty());
+    }
+
+    @Test
+    void aLimiterWithoutAPermitEndsTheCallAsInternal() {
+        Observed observed = dispatchObserved(ClientOptions.builder().limiter((_, _) -> null));
+        assertInstanceOf(LlmProviderError.Internal.class, observed.error());
+        assertTrue(observed.attempts().isEmpty());
+    }
+
+    @Test
+    void aThrowingReleaseIsContained() {
+        Limiter limiter =
+                (_, _) ->
+                        _ -> {
+                            throw new IllegalStateException("release fails");
+                        };
+        Observed observed = dispatchObserved(ClientOptions.builder().limiter(limiter));
+        assertInstanceOf(LlmProviderError.Http.class, observed.error());
+        assertEquals(1, observed.attempts().size());
+    }
+
+    @Test
+    void anAdmittedAttemptReportsItsQueueTimeAndReleasesItsPlace() {
+        AimdLimiter limiter = new AimdLimiter();
+        Observed observed = dispatchObserved(ClientOptions.builder().limiter(limiter));
+        assertInstanceOf(LlmProviderError.Http.class, observed.error());
+        assertEquals(1, observed.attempts().size());
+        assertNotNull(observed.attempts().getFirst().queuedMs());
+        assertEquals(0, limiter.snapshot(call("m")).inFlight());
+    }
+
+    @Test
+    void theUnaryDeadlineBoundsTheAdmission() {
+        AimdLimiter limiter = onePlace(Duration.ofSeconds(60));
+        Permit held =
+                limiter.acquire(
+                        new CallInfo(
+                                Operation.DISPATCH, "loopback", ProviderKind.OPENAI_COMPATIBLE, "m"),
+                        CancellationToken.none());
+        Observed observed =
+                dispatchObserved(
+                        ClientOptions.builder()
+                                .limiter(limiter)
+                                .unaryDeadline(Duration.ofMillis(100)));
+        assertEquals(
+                new LlmProviderError.UpstreamTimeout(UpstreamTimeoutPhase.REQUEST_DEADLINE),
+                observed.error());
+        assertTrue(observed.attempts().isEmpty());
+        held.release(AttemptOutcome.of(200, null, null));
+        AimdSnapshot snapshot =
+                limiter.snapshot(
+                        new CallInfo(
+                                Operation.DISPATCH,
+                                "loopback",
+                                ProviderKind.OPENAI_COMPATIBLE,
+                                "m"));
+        assertEquals(0, snapshot.inFlight());
+        assertEquals(0, snapshot.waiting());
+    }
+
+    @Test
+    void aWaitingAttemptIsAdmittedWhenAPlaceIsReleased() throws Exception {
+        AimdLimiter limiter = onePlace(Duration.ofSeconds(5));
+        Permit first = limiter.acquire(call("m"), CancellationToken.none());
+        try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            Future<Permit> waiter =
+                    pool.submit(() -> limiter.acquire(call("m"), CancellationToken.none()));
+            awaitWaiting(limiter, 1);
+            first.release(AttemptOutcome.of(200, null, null));
+            Permit second = waiter.get(5, TimeUnit.SECONDS);
+            assertEquals(1, limiter.snapshot(call("m")).inFlight());
+            second.release(AttemptOutcome.of(200, null, null));
+        }
+        assertEquals(0, limiter.snapshot(call("m")).inFlight());
+    }
+
+    @Test
+    void aWaitingAttemptIsRefusedAfterMaxQueueWait() {
+        AimdLimiter limiter = onePlace(Duration.ofMillis(50));
+        limiter.acquire(call("m"), CancellationToken.none());
+        LlmProviderException ex =
+                assertThrows(
+                        LlmProviderException.class,
+                        () -> limiter.acquire(call("m"), CancellationToken.none()));
+        assertEquals(new LlmProviderError.RateLimited(RateLimitReason.LIMITER, null), ex.error());
+        assertEquals(0, limiter.snapshot(call("m")).waiting());
+    }
+
+    @Test
+    void aCancelledOrInterruptedWaiterLeavesTheQueue() throws Exception {
+        AimdLimiter limiter = onePlace(Duration.ofSeconds(5));
+        Permit held = limiter.acquire(call("m"), CancellationToken.none());
+        try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            CancellationToken waitingCancel = CancellationToken.create();
+            Future<Permit> cancelled =
+                    pool.submit(() -> limiter.acquire(call("m"), waitingCancel));
+            awaitWaiting(limiter, 1);
+            waitingCancel.cancel();
+            assertCancelled(cancelled);
+            assertEquals(0, limiter.snapshot(call("m")).waiting());
+
+            // Interrupting the waiting thread (Java's native cancellation) withdraws it too.
+            Future<Permit> interrupted =
+                    pool.submit(() -> limiter.acquire(call("m"), CancellationToken.none()));
+            awaitWaiting(limiter, 1);
+            interrupted.cancel(true);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (limiter.snapshot(call("m")).waiting() != 0) {
+                assertTrue(System.nanoTime() < deadline, "the interrupted waiter stayed queued");
+                Thread.sleep(5);
+            }
+        }
+        held.release(AttemptOutcome.of(200, null, null));
+        AimdSnapshot snapshot = limiter.snapshot(call("m"));
+        assertEquals(0, snapshot.inFlight());
+        assertEquals(0, snapshot.waiting());
+    }
+
+    private static void assertCancelled(Future<Permit> future) throws Exception {
+        ExecutionException ex =
+                assertThrows(ExecutionException.class, () -> future.get(5, TimeUnit.SECONDS));
+        LlmProviderException cause = assertInstanceOf(LlmProviderException.class, ex.getCause());
+        assertInstanceOf(LlmProviderError.Cancelled.class, cause.error());
+    }
+}

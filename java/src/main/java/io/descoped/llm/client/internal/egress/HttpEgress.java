@@ -2,6 +2,11 @@ package io.descoped.llm.client.internal.egress;
 
 import io.descoped.llm.client.CancellationToken;
 import io.descoped.llm.client.ClientOptions;
+import io.descoped.llm.client.ProviderKind;
+import io.descoped.llm.client.ProviderProfile;
+import io.descoped.llm.client.TokenUsage;
+import io.descoped.llm.client.egress.RetryContext;
+import io.descoped.llm.client.egress.RetryDecision;
 import io.descoped.llm.client.egress.RetryPolicy;
 import io.descoped.llm.client.egress.SafeHeaders;
 import io.descoped.llm.client.error.LlmProviderError;
@@ -9,7 +14,12 @@ import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.error.SseParseException;
 import io.descoped.llm.client.error.UpstreamTimeoutPhase;
 import io.descoped.llm.client.internal.observer.CallObservation;
-import io.descoped.llm.client.observer.RetrySource;
+import io.descoped.llm.client.limiter.AttemptOutcome;
+import io.descoped.llm.client.limiter.CallInfo;
+import io.descoped.llm.client.limiter.Limiter;
+import io.descoped.llm.client.limiter.Permit;
+import io.descoped.llm.client.observer.Operation;
+import io.descoped.llm.client.observer.RetryWait;
 import io.descoped.llm.client.streaming.ChunkStream;
 import io.descoped.llm.client.streaming.SseEvent;
 import io.descoped.llm.client.streaming.SseParser;
@@ -44,32 +54,43 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Shared internal HTTP egress engine implementing configurable timeouts, no automatic redirects,
- * bounded {@code 429}-only {@code RateLimitRetry}, cancel-biased waiting, capped error-body reads,
- * and raw-byte {@code stream_idle} SSE streaming ({@code spec/v0.1.md} §6).
+ * Shared internal HTTP egress engine ({@code spec/v0.1.md} §6): configurable timeouts, no automatic
+ * redirects, the attempt loop with its retry policy and limiter (§6.2), cancel-biased waiting,
+ * capped error-body reads, and raw-byte {@code stream_idle} SSE streaming.
  */
 public final class HttpEgress implements AutoCloseable {
-    /** Maximum error body bytes read on non-2xx streaming responses (1 MiB). */
+    /** Maximum error body bytes read on non-2xx responses (1 MiB). */
     public static final int MAX_ERROR_BODY_BYTES = 1_048_576;
 
     /** Largest unary response body that is buffered (spec section 6.1); a larger one fails as parse. */
     public static final int MAX_RESPONSE_BODY_BYTES = 33_554_432;
 
+    /** The longest delay the egress can sleep: it counts time in {@code long} nanoseconds. */
+    private static final Duration MAX_DELAY = Duration.ofNanos(Long.MAX_VALUE);
+
     private final HttpClient client;
     private final ClientOptions options;
+    private final String provider;
+    private final ProviderKind kind;
 
     /**
-     * Creates a new HTTP egress engine with the given {@link ClientOptions}.
+     * Creates the egress of one provider: the retry policy and the limiter are told the profile's id
+     * and kind.
      *
      * @param options client options
+     * @param profile the provider's profile
      */
-    public HttpEgress(ClientOptions options) {
+    public HttpEgress(ClientOptions options, ProviderProfile profile) {
         this.options = Objects.requireNonNull(options, "options");
+        Objects.requireNonNull(profile, "profile");
+        this.provider = profile.id();
+        this.kind = profile.kind();
         this.client =
                 HttpClient.newBuilder()
                         .connectTimeout(options.connectTimeout())
@@ -131,180 +152,242 @@ public final class HttpEgress implements AutoCloseable {
     }
 
     /**
-     * Unary HTTP response tuple.
+     * The call an egress request belongs to: what the retry policy and the limiter are told. One
+     * {@code listModels} call shares one spec, and so one clock, across its page requests.
+     *
+     * @param operation the provider method invoked
+     * @param model the requested model, or {@code null} for {@code listModels}
+     * @param startedNanos {@link System#nanoTime()} when the call started
+     */
+    public record CallSpec(Operation operation, @Nullable String model, long startedNanos) {
+        /** Compact constructor checking the operation. */
+        public CallSpec {
+            Objects.requireNonNull(operation, "operation");
+        }
+
+        /**
+         * A {@code dispatch} call.
+         *
+         * @param model the requested model
+         * @return the call
+         */
+        public static CallSpec dispatch(String model) {
+            return new CallSpec(Operation.DISPATCH, model, System.nanoTime());
+        }
+
+        /**
+         * A {@code dispatchStream} call.
+         *
+         * @param model the requested model
+         * @return the call
+         */
+        public static CallSpec dispatchStream(String model) {
+            return new CallSpec(Operation.DISPATCH_STREAM, model, System.nanoTime());
+        }
+
+        /**
+         * A {@code listModels} call; every page request of it shares the call's clock.
+         *
+         * @return the call
+         */
+        public static CallSpec listModels() {
+            return new CallSpec(Operation.LIST_MODELS, null, System.nanoTime());
+        }
+    }
+
+    /**
+     * A non-{@code 2xx} response as an adapter's classifier sees it: the adapter owns the vendor's
+     * error format and the {@code 429} reason; the egress has already read the delay hint.
      *
      * @param status HTTP status code
      * @param headers response headers
-     * @param body full response body bytes
+     * @param body the error body, at most {@link #MAX_ERROR_BODY_BYTES}
+     * @param retryAfter the delay hint (§6.2.4), or {@code null}
+     * @param kind the provider's wire kind
      */
-    public record UnaryResponse(int status, HttpHeaders headers, byte[] body) {}
+    public record ErrorResponse(
+            int status,
+            HttpHeaders headers,
+            byte[] body,
+            @Nullable Duration retryAfter,
+            ProviderKind kind) {}
+
+    /** Turns a non-{@code 2xx} response into the call's error. */
+    @FunctionalInterface
+    public interface ErrorClassifier {
+        /**
+         * Classifies one non-{@code 2xx} response.
+         *
+         * @param response the response
+         * @return the typed error
+         */
+        LlmProviderError classify(ErrorResponse response);
+    }
 
     /**
-     * Streaming HTTP response handle providing headers and a raw wire-byte stream.
+     * A streaming response whose {@code 2xx} head arrived, with the permit its stream releases.
      *
-     * @param status HTTP status code
-     * @param headers response headers
-     * @param rawStream raw wire-byte stream
+     * @param rawStream the open raw wire-byte stream
+     * @param permit the attempt's permit
      */
-    public record StreamResponse(int status, HttpHeaders headers, RawByteStream rawStream) {}
+    public record StreamHead(RawByteStream rawStream, PermitGuard permit) {}
 
     /**
-     * Executes a unary HTTP request with bounded {@code 429}-only retries, total
-     * {@code unaryDeadline}, and cancel-biased waiting.
+     * Runs a unary request through the attempt loop ({@code spec/v0.1.md} §6.2.1) within one {@code
+     * unaryDeadline}, waits and admissions included, then reads and parses the {@code 2xx} body.
+     * The permit is released after the parse, with the result's usage, or with the error.
      *
+     * @param <T> the parsed result
      * @param cancel cooperative cancellation token
-     * @param requestFactory supplier invoked on every attempt to build the outbound request
-     * @return completed unary response
+     * @param call the call the request belongs to
+     * @param requestFactory invoked on every attempt to build the outbound request
+     * @param classify turns a non-{@code 2xx} response into the call's error
+     * @param parse turns the {@code 2xx} body into the result, throwing {@link
+     *     LlmProviderException} on a malformed body
+     * @param usage the result's token usage reported to the limiter, or {@code null}
+     * @return the parsed result
      */
-    public UnaryResponse sendUnaryWithRetry(
-            CancellationToken cancel, Supplier<HttpRequest> requestFactory) {
+    public <T> T unary(
+            CancellationToken cancel,
+            CallSpec call,
+            Supplier<HttpRequest> requestFactory,
+            ErrorClassifier classify,
+            Function<byte[], T> parse,
+            Function<? super T, @Nullable TokenUsage> usage) {
         Objects.requireNonNull(cancel, "cancel");
+        Objects.requireNonNull(call, "call");
         Objects.requireNonNull(requestFactory, "requestFactory");
-
-        long deadlineNanos = System.nanoTime() + options.unaryDeadline().toNanos();
-        HttpResponse<RawByteStream> resp =
-                retry429(
-                        cancel,
-                        deadlineNanos,
-                        UpstreamTimeoutPhase.REQUEST_DEADLINE,
-                        requestFactory);
-
-        int status = resp.statusCode();
-        boolean success = status >= 200 && status < 300;
-        HttpHeaders headers = resp.headers();
-        RawByteStream rawStream = resp.body();
+        Objects.requireNonNull(classify, "classify");
+        Objects.requireNonNull(parse, "parse");
+        Objects.requireNonNull(usage, "usage");
+        Bounds bounds =
+                new Bounds(
+                        System.nanoTime() + options.unaryDeadline().toNanos(),
+                        UpstreamTimeoutPhase.REQUEST_DEADLINE);
+        Head head = attempts(cancel, call, bounds, requestFactory, classify);
+        RawByteStream rawStream = head.response().body();
+        PermitGuard permit = head.permit();
         try {
-            long remNanos = deadlineNanos - System.nanoTime();
-            if (remNanos <= 0L) {
-                rawStream.cancel();
-                throw new LlmProviderError.UpstreamTimeout(UpstreamTimeoutPhase.REQUEST_DEADLINE)
-                        .toException();
-            }
+            cancel.throwIfCancelled();
+            remainingNanos(bounds);
             byte[] body =
                     drainStream(
                             rawStream,
                             cancel,
-                            deadlineNanos,
-                            UpstreamTimeoutPhase.REQUEST_DEADLINE,
-                            success ? MAX_RESPONSE_BODY_BYTES + 1 : MAX_ERROR_BODY_BYTES);
-            if (success && body.length > MAX_RESPONSE_BODY_BYTES) {
+                            bounds.deadlineNanos(),
+                            bounds.phase(),
+                            MAX_RESPONSE_BODY_BYTES + 1);
+            if (body.length > MAX_RESPONSE_BODY_BYTES) {
                 throw new LlmProviderError.Parse(
                                 "response body exceeds " + MAX_RESPONSE_BODY_BYTES + " bytes")
                         .toException();
             }
-            return new UnaryResponse(status, headers, body);
+            T value = parse.apply(body);
+            permit.release(null, null, usage.apply(value));
+            return value;
+        } catch (LlmProviderException ex) {
+            permit.release(ex.error(), null, null);
+            throw ex;
         } finally {
+            permit.releaseCancelled();
             rawStream.cancel();
         }
     }
 
     /**
-     * Executes a streaming HTTP request with bounded {@code 429}-only retries,
-     * {@code awaitingResponse} header timeout, and cancel-biased waiting.
+     * Runs a streaming request through the attempt loop ({@code spec/v0.1.md} §6.2.1), each attempt
+     * bounded by {@code awaitingResponse}, until a {@code 2xx} head arrives. A stream's admission is
+     * bounded only by the limiter and cancellation.
      *
      * @param cancel cooperative cancellation token
-     * @param requestFactory supplier invoked on every attempt to build the outbound request
-     * @return open streaming response positioned right after headers
+     * @param call the call the request belongs to
+     * @param requestFactory invoked on every attempt to build the outbound request
+     * @param classify turns a non-{@code 2xx} response into the call's error
+     * @return the open stream with its permit
      */
-    public StreamResponse sendStreamWithRetry(
-            CancellationToken cancel, Supplier<HttpRequest> requestFactory) {
+    public StreamHead stream(
+            CancellationToken cancel,
+            CallSpec call,
+            Supplier<HttpRequest> requestFactory,
+            ErrorClassifier classify) {
         Objects.requireNonNull(cancel, "cancel");
+        Objects.requireNonNull(call, "call");
         Objects.requireNonNull(requestFactory, "requestFactory");
-
+        Objects.requireNonNull(classify, "classify");
+        Bounds bounds = new Bounds(null, UpstreamTimeoutPhase.AWAITING_RESPONSE);
         // Stream idle is measured on raw wire bytes, so the body must not be content-encoded.
-        HttpResponse<RawByteStream> resp =
-                retry429(
+        Head head =
+                attempts(
                         cancel,
-                        null,
-                        UpstreamTimeoutPhase.AWAITING_RESPONSE,
+                        call,
+                        bounds,
                         () ->
                                 HttpRequest.newBuilder(requestFactory.get(), (name, value) -> true)
                                         .setHeader("Accept-Encoding", "identity")
-                                        .build());
+                                        .build(),
+                        classify);
+        HttpResponse<RawByteStream> resp = head.response();
         // A server that ignores identity would feed compressed bytes to the SSE parser: refuse.
-        if (resp.statusCode() >= 200
-                && resp.statusCode() < 300
-                && resp.headers().allValues("content-encoding").stream()
-                        .flatMap(value -> java.util.Arrays.stream(value.split(",")))
-                        .map(String::trim)
-                        .anyMatch(token -> !token.isEmpty() && !token.equalsIgnoreCase("identity"))) {
+        if (resp.headers().allValues("content-encoding").stream()
+                .flatMap(value -> java.util.Arrays.stream(value.split(",")))
+                .map(String::trim)
+                .anyMatch(token -> !token.isEmpty() && !token.equalsIgnoreCase("identity"))) {
+            LlmProviderError error =
+                    new LlmProviderError.Parse(
+                            "streaming response is content-encoded although identity was requested");
+            head.permit().release(error, null, null);
             resp.body().cancel();
-            throw new LlmProviderError.Parse(
-                            "streaming response is content-encoded although identity was requested")
-                    .toException();
+            throw error.toException();
         }
-        return new StreamResponse(resp.statusCode(), resp.headers(), resp.body());
-    }
-
-    /**
-     * Reads a non-2xx streaming error body bounded by {@code cancel}, {@code awaitingResponse},
-     * and {@link #MAX_ERROR_BODY_BYTES}.
-     *
-     * @param rawStream response raw byte stream
-     * @param cancel cooperative cancellation token
-     * @return error body bytes (at most 1 MiB)
-     */
-    public byte[] readErrorBody(RawByteStream rawStream, CancellationToken cancel) {
-        Objects.requireNonNull(rawStream, "rawStream");
-        Objects.requireNonNull(cancel, "cancel");
-        long deadlineNanos = System.nanoTime() + options.awaitingResponse().toNanos();
-        try {
-            return drainStream(
-                    rawStream,
-                    cancel,
-                    deadlineNanos,
-                    UpstreamTimeoutPhase.AWAITING_RESPONSE,
-                    MAX_ERROR_BODY_BYTES);
-        } finally {
-            rawStream.cancel();
-        }
+        return new StreamHead(resp.body(), head.permit());
     }
 
     /**
      * Creates a pull-based {@link ChunkStream} driving the bounded {@link SseParser} with raw-byte
      * {@code streamIdle} liveness, cancel-biased polling, and prompt teardown on {@code close()}.
+     * The head's permit is released when the stream ends (with the latest {@code message_delta}
+     * usage), fails (before the error is thrown), or is closed early (as cancelled).
      *
-     * @param rawStream open raw wire-byte stream
+     * @param head the open stream with its permit
      * @param initialChunks initial chunks emitted before wire frames (e.g. requested model ID)
      * @param cancel cooperative cancellation token
      * @param translator SSE-to-chunk translator
      * @return closeable chunk stream
      */
     public ChunkStream openSseStream(
-            RawByteStream rawStream,
+            StreamHead head,
             List<StreamingChunk> initialChunks,
             CancellationToken cancel,
             Function<SseEvent, List<StreamingChunk>> translator) {
-        Objects.requireNonNull(rawStream, "rawStream");
+        Objects.requireNonNull(head, "head");
         Objects.requireNonNull(initialChunks, "initialChunks");
         Objects.requireNonNull(cancel, "cancel");
         Objects.requireNonNull(translator, "translator");
         return new SseChunkStream(
-                rawStream, initialChunks, cancel, options.streamIdle(), translator);
+                head.rawStream(),
+                head.permit(),
+                initialChunks,
+                cancel,
+                options.streamIdle(),
+                translator);
     }
 
     /**
-     * Generic non-2xx HTTP status classification after provider-specific checks
-     * ({@code spec/v0.1.md} §2.6, §6.3).
+     * Generic non-2xx HTTP status classification after provider-specific checks ({@code
+     * spec/v0.1.md} §2.6, §6.2.4): {@code 429} is {@code rate_limited} with the adapter-neutral
+     * reason of {@link RetryPolicy#rateLimitReason} and the delay hint rounded up to whole seconds.
      *
-     * @param status HTTP status code
-     * @param headers response headers
+     * @param response the non-2xx response
      * @param message diagnostic message
-     * @param maxRetryAfter maximum Retry-After cap
      * @return classified provider error
      */
-    public static LlmProviderError classifyGenericStatus(
-            int status, HttpHeaders headers, String message, Duration maxRetryAfter) {
+    public static LlmProviderError classifyGenericStatus(ErrorResponse response, String message) {
+        int status = response.status();
         if (status == 429) {
-            Long retryAfterSeconds =
-                    headers.firstValue("retry-after")
-                            .flatMap(
-                                    v ->
-                                            RetryPolicy.parseRetryAfter(
-                                                    v, Instant.now(), maxRetryAfter))
-                            .map(Duration::toSeconds)
-                            .orElse(null);
-            return new LlmProviderError.RateLimited(retryAfterSeconds);
+            Duration hint = response.retryAfter();
+            return new LlmProviderError.RateLimited(
+                    RetryPolicy.rateLimitReason(response.kind(), response.body()),
+                    hint == null ? null : ceilSeconds(hint));
         }
         if (status >= 500 && status <= 599) {
             return new LlmProviderError.Transient(status, status + ": " + message);
@@ -312,97 +395,410 @@ public final class HttpEgress implements AutoCloseable {
         return new LlmProviderError.Status(status, message);
     }
 
+    /** A delay hint rounded up to whole seconds, as {@code rate_limited.retry_after_seconds} carries it. */
+    private static long ceilSeconds(Duration hint) {
+        long ms;
+        try {
+            ms = hint.toMillis();
+        } catch (ArithmeticException overflow) {
+            ms = Long.MAX_VALUE;
+        }
+        return Math.ceilDiv(ms, 1000L);
+    }
+
     @Override
     public void close() {
         client.shutdownNow();
     }
 
-    private HttpResponse<RawByteStream> retry429(
+    /**
+     * How one kind of request bounds its attempts: unary calls by one deadline over the whole call,
+     * waits and admissions included; streams by {@code awaitingResponse} per attempt.
+     */
+    private record Bounds(@Nullable Long deadlineNanos, UpstreamTimeoutPhase phase) {
+        LlmProviderException timeout() {
+            return new LlmProviderError.UpstreamTimeout(phase).toException();
+        }
+    }
+
+    /** A response whose {@code 2xx} head arrived, with its still-held permit. */
+    private record Head(HttpResponse<RawByteStream> response, PermitGuard permit) {}
+
+    /** An attempt that failed before any {@code 2xx} response head arrived. */
+    private record Failure(
+            LlmProviderError error,
+            @Nullable Integer status,
+            @Nullable HttpHeaders headers,
+            @Nullable Duration retryAfter,
+            Duration duration) {}
+
+    /** An admitted attempt's permit and the time it waited for admission ({@code null} without a limiter). */
+    private record Admitted(PermitGuard permit, @Nullable Duration queued) {}
+
+    /** The time left before a unary call's deadline, or the per-attempt {@code awaitingResponse}. */
+    private long remainingNanos(Bounds bounds) {
+        Long deadline = bounds.deadlineNanos();
+        if (deadline == null) {
+            return options.awaitingResponse().toNanos();
+        }
+        long remaining = deadline - System.nanoTime();
+        if (remaining <= 0L) {
+            throw bounds.timeout();
+        }
+        return remaining;
+    }
+
+    /**
+     * The attempt loop ({@code spec/v0.1.md} §6.2.1): admit, send, classify, release, decide.
+     * Returns the first response with a {@code 2xx} head and its still-held permit, or throws the
+     * call's error.
+     */
+    private Head attempts(
             CancellationToken cancel,
-            Long overallDeadlineNanos,
-            UpstreamTimeoutPhase timeoutPhase,
-            Supplier<HttpRequest> requestFactory) {
+            CallSpec call,
+            Bounds bounds,
+            Supplier<HttpRequest> requestFactory,
+            ErrorClassifier classify) {
+        CallObservation observation =
+                CallObservation.CURRENT.isBound() ? CallObservation.CURRENT.get() : null;
         int attempt = 0;
         while (true) {
+            attempt++;
             cancel.throwIfCancelled();
-
-            long stepTimeoutNanos;
-            if (overallDeadlineNanos != null) {
-                stepTimeoutNanos = overallDeadlineNanos - System.nanoTime();
-                if (stepTimeoutNanos <= 0L) {
-                    throw new LlmProviderError.UpstreamTimeout(timeoutPhase).toException();
-                }
-            } else {
-                stepTimeoutNanos = options.awaitingResponse().toNanos();
-            }
-
             HttpRequest request = requestFactory.get();
-            CallObservation observation =
-                    CallObservation.CURRENT.isBound() ? CallObservation.CURRENT.get() : null;
-            long sentNanos = System.nanoTime();
-            HttpResponse<RawByteStream> resp;
+            Admitted admitted = admit(cancel, call, bounds);
+            PermitGuard permit = admitted.permit();
+            boolean handedOff = false;
             try {
-                resp = sendOnce(request, cancel, stepTimeoutNanos, timeoutPhase);
-            } catch (RuntimeException | Error ex) {
-                if (observation != null) {
-                    observation.attemptEnd(null, Map.of(), sentNanos, null, null);
+                long stepTimeoutNanos;
+                try {
+                    stepTimeoutNanos = remainingNanos(bounds);
+                } catch (LlmProviderException ex) {
+                    permit.release(ex.error(), null, null);
+                    throw ex;
                 }
-                throw ex;
-            }
-
-            if (resp.statusCode() != 429 || attempt >= options.maxRateLimitRetries()) {
-                if (observation != null) {
-                    observation.attemptEnd(
-                            resp.statusCode(),
-                            SafeHeaders.capture(resp.headers().map()),
-                            sentNanos,
-                            null,
-                            null);
+                InFlightAttempt inFlight = new InFlightAttempt(observation, admitted.queued());
+                try {
+                    Failure failure;
+                    try {
+                        HttpResponse<RawByteStream> resp =
+                                sendOnce(request, cancel, stepTimeoutNanos, bounds.phase());
+                        Duration duration = inFlight.elapsed();
+                        int status = resp.statusCode();
+                        permit.head(status, resp.headers());
+                        if (status >= 200 && status < 300) {
+                            inFlight.report(status, resp.headers(), duration, null);
+                            handedOff = true;
+                            return new Head(resp, permit);
+                        }
+                        failure = readFailure(resp, duration, cancel, bounds, classify);
+                    } catch (LlmProviderException ex) {
+                        failure = new Failure(ex.error(), null, null, null, inFlight.elapsed());
+                    }
+                    permit.release(failure.error(), failure.retryAfter(), null);
+                    switch (decide(call, attempt, failure)) {
+                        case RetryDecision.Stop _ -> {
+                            inFlight.report(
+                                    failure.status(), failure.headers(), failure.duration(), null);
+                            throw failure.error().toException();
+                        }
+                        case RetryDecision.Retry(var delay, var source) -> {
+                            if (!isWholeMillis(delay)) {
+                                inFlight.report(
+                                        failure.status(),
+                                        failure.headers(),
+                                        failure.duration(),
+                                        null);
+                                throw new LlmProviderError.Internal(
+                                                "retry policy returned a delay that is negative,"
+                                                        + " unbounded or not a whole number of"
+                                                        + " milliseconds")
+                                        .toException();
+                            }
+                            inFlight.report(
+                                    failure.status(),
+                                    failure.headers(),
+                                    failure.duration(),
+                                    new RetryWait(delay.toMillis(), source));
+                            waitRetry(cancel, bounds, delay);
+                        }
+                    }
+                } finally {
+                    inFlight.reportUnreported();
                 }
-                return resp;
+            } finally {
+                if (!handedOff) {
+                    permit.releaseCancelled();
+                }
             }
+        }
+    }
 
-            // Discard 429 body stream promptly before sleeping and retrying.
+    /** Reads a non-{@code 2xx} response's bounded error body and classifies it. */
+    private Failure readFailure(
+            HttpResponse<RawByteStream> resp,
+            Duration duration,
+            CancellationToken cancel,
+            Bounds bounds,
+            ErrorClassifier classify) {
+        int status = resp.statusCode();
+        HttpHeaders headers = resp.headers();
+        Duration retryAfter = RetryPolicy.parseDelayHint(headers.map(), Instant.now()).orElse(null);
+        Long deadline = bounds.deadlineNanos();
+        long bodyDeadline =
+                deadline != null ? deadline : System.nanoTime() + options.awaitingResponse().toNanos();
+        LlmProviderError error;
+        try {
+            byte[] body =
+                    drainStream(
+                            resp.body(), cancel, bodyDeadline, bounds.phase(), MAX_ERROR_BODY_BYTES);
+            error = classify.classify(new ErrorResponse(status, headers, body, retryAfter, kind));
+        } catch (LlmProviderException ex) {
+            error = ex.error();
+        } finally {
             resp.body().cancel();
+        }
+        return new Failure(error, status, headers, retryAfter, duration);
+    }
 
-            int currentAttempt = attempt;
-            Optional<Duration> retryAfter =
-                    resp.headers()
-                            .firstValue("retry-after")
-                            .flatMap(
-                                    v ->
-                                            RetryPolicy.parseRetryAfter(
-                                                    v, Instant.now(), options.maxRetryAfter()));
-            Duration delay =
-                    retryAfter.orElseGet(
-                            () ->
-                                    RetryPolicy.exponentialBackoff(
-                                            currentAttempt,
-                                            options.retryBackoffBase(),
-                                            options.retryBackoffCeiling()));
+    /**
+     * Calls the retry policy for a failure retryable in kind: never for a cancellation or a refused
+     * redirect. A policy fault counts as {@code Stop} ({@code spec/v0.1.md} §6.2.2).
+     */
+    private RetryDecision decide(CallSpec call, int attempt, Failure failure) {
+        Integer status = failure.status();
+        boolean redirect = status != null && status >= 300 && status < 400;
+        if (redirect || failure.error() instanceof LlmProviderError.Cancelled) {
+            return RetryDecision.stop();
+        }
+        RetryContext context =
+                new RetryContext(
+                        call.operation(),
+                        provider,
+                        kind,
+                        call.model(),
+                        attempt,
+                        Duration.ofNanos(System.nanoTime() - call.startedNanos()),
+                        failure.error(),
+                        failure.retryAfter());
+        try {
+            RetryDecision decision = options.retryPolicy().decide(context);
+            return decision == null ? RetryDecision.stop() : decision;
+        } catch (Throwable t) {
+            rethrowIfFatal(t);
+            return RetryDecision.stop();
+        }
+    }
+
+    private static boolean isWholeMillis(Duration delay) {
+        return !delay.isNegative()
+                && delay.compareTo(MAX_DELAY) <= 0
+                && delay.getNano() % 1_000_000 == 0;
+    }
+
+    /**
+     * Sleeps a retry's delay, cancellably. A wait that would outlast a unary call's deadline ends at
+     * the deadline as {@code upstream_timeout}.
+     */
+    private void waitRetry(CancellationToken cancel, Bounds bounds, Duration delay) {
+        if (delay.isZero()) {
+            return;
+        }
+        if (bounds.deadlineNanos() != null) {
+            cancel.throwIfCancelled();
+            long remaining = remainingNanos(bounds);
+            if (delay.toNanos() >= remaining) {
+                cancel.sleepCancellable(Duration.ofNanos(remaining));
+                throw bounds.timeout();
+            }
+        }
+        cancel.sleepCancellable(delay);
+    }
+
+    /**
+     * Asks the limiter, when one is set, to admit the attempt; returns its permit and the time spent
+     * waiting. A unary call's deadline bounds the wait: the limiter sees a token that is cancelled
+     * when the deadline passes, and that cancellation ends the call as {@code upstream_timeout}.
+     */
+    private Admitted admit(CancellationToken cancel, CallSpec call, Bounds bounds) {
+        Limiter limiter = options.limiter();
+        if (limiter == null) {
+            return new Admitted(PermitGuard.none(), null);
+        }
+        CallInfo info = new CallInfo(call.operation(), provider, kind, call.model());
+        long started = System.nanoTime();
+        Long deadline = bounds.deadlineNanos();
+        Permit permit =
+                deadline == null
+                        ? acquire(limiter, info, cancel)
+                        : acquireBefore(limiter, info, cancel, bounds, deadline);
+        return new Admitted(new PermitGuard(permit), Duration.ofNanos(System.nanoTime() - started));
+    }
+
+    private Permit acquireBefore(
+            Limiter limiter,
+            CallInfo info,
+            CancellationToken cancel,
+            Bounds bounds,
+            long deadlineNanos) {
+        long remaining = deadlineNanos - System.nanoTime();
+        if (remaining <= 0L) {
+            throw bounds.timeout();
+        }
+        CancellationToken bounded = CancellationToken.create();
+        AtomicBoolean expired = new AtomicBoolean();
+        Thread timer =
+                Thread.ofVirtual()
+                        .start(
+                                () -> {
+                                    try {
+                                        Thread.sleep(Duration.ofNanos(remaining));
+                                        expired.set(true);
+                                        bounded.cancel();
+                                    } catch (InterruptedException ignored) {
+                                        // The admission ended first.
+                                    }
+                                });
+        try (CancellationToken.Registration _ = cancel.onCancel(bounded::cancel)) {
+            return acquire(limiter, info, bounded);
+        } catch (LlmProviderException ex) {
+            if (ex.error() instanceof LlmProviderError.Cancelled
+                    && expired.get()
+                    && !cancel.isCancelled()) {
+                throw bounds.timeout();
+            }
+            throw ex;
+        } finally {
+            timer.interrupt();
+        }
+    }
+
+    /**
+     * Calls {@link Limiter#acquire}: its {@link LlmProviderException} (a refusal or a cancellation)
+     * ends the call as it is; any other fault, or no permit, ends it as {@code internal}.
+     */
+    private static Permit acquire(Limiter limiter, CallInfo info, CancellationToken cancel) {
+        Permit permit;
+        try {
+            permit = limiter.acquire(info, cancel);
+        } catch (LlmProviderException ex) {
+            throw ex;
+        } catch (Throwable t) {
+            rethrowIfFatal(t);
+            throw new LlmProviderError.Internal(
+                            "limiter acquire failed: " + t.getClass().getSimpleName())
+                    .toException();
+        }
+        if (permit == null) {
+            throw new LlmProviderError.Internal("limiter acquire returned no permit").toException();
+        }
+        return permit;
+    }
+
+    /** A contained fault of caller code; only a {@link VirtualMachineError} still propagates. */
+    private static void rethrowIfFatal(Throwable t) {
+        if (t instanceof VirtualMachineError vme) {
+            throw vme;
+        }
+    }
+
+    /**
+     * An HTTP attempt not yet reported to the observer. Reported exactly once: explicitly, or, when
+     * the attempt ends another way first, without a status ({@code spec/v0.1.md} §6.5).
+     */
+    private static final class InFlightAttempt {
+        private final @Nullable CallObservation observation;
+        private final @Nullable Duration queued;
+        private final long sentNanos = System.nanoTime();
+        private boolean reported;
+
+        InFlightAttempt(@Nullable CallObservation observation, @Nullable Duration queued) {
+            this.observation = observation;
+            this.queued = queued;
+        }
+
+        Duration elapsed() {
+            return Duration.ofNanos(System.nanoTime() - sentNanos);
+        }
+
+        void report(
+                @Nullable Integer status,
+                @Nullable HttpHeaders headers,
+                Duration duration,
+                @Nullable RetryWait retry) {
+            if (reported) {
+                return;
+            }
+            reported = true;
             if (observation != null) {
                 observation.attemptEnd(
-                        resp.statusCode(),
-                        SafeHeaders.capture(resp.headers().map()),
-                        sentNanos,
-                        delay,
-                        retryAfter.isPresent() ? RetrySource.RETRY_AFTER : RetrySource.BACKOFF);
+                        status,
+                        headers == null ? Map.of() : SafeHeaders.capture(headers.map()),
+                        duration,
+                        retry,
+                        queued);
             }
-            attempt++;
+        }
 
-            if (!delay.isZero() && !delay.isNegative()) {
-                if (overallDeadlineNanos != null) {
-                    long remNanos = overallDeadlineNanos - System.nanoTime();
-                    if (remNanos <= 0L) {
-                        throw new LlmProviderError.UpstreamTimeout(timeoutPhase).toException();
-                    }
-                    if (delay.toNanos() >= remNanos) {
-                        cancel.sleepCancellable(Duration.ofNanos(remNanos));
-                        throw new LlmProviderError.UpstreamTimeout(timeoutPhase).toException();
-                    }
-                }
-                cancel.sleepCancellable(delay);
+        void reportUnreported() {
+            report(null, null, elapsed(), null);
+        }
+    }
+
+    /**
+     * An admitted attempt's permit ({@code spec/v0.1.md} §6.2.5). It is released exactly once:
+     * explicitly with the attempt's outcome, or, when the attempt ends another way first, as
+     * cancelled. A fault inside {@link Permit#release} is contained.
+     */
+    public static final class PermitGuard {
+        private static final PermitGuard NONE = new PermitGuard(null);
+
+        private final AtomicReference<@Nullable Permit> permit;
+        private volatile @Nullable Integer httpStatus;
+        private volatile Map<String, String> safeHeaders = Map.of();
+
+        private PermitGuard(@Nullable Permit permit) {
+            this.permit = new AtomicReference<>(permit);
+        }
+
+        /**
+         * The guard of an attempt made without a limiter: every release is a no-op.
+         *
+         * @return the shared empty guard
+         */
+        public static PermitGuard none() {
+            return NONE;
+        }
+
+        /** The attempt's response head arrived. */
+        void head(int status, HttpHeaders headers) {
+            if (permit.get() != null) {
+                httpStatus = status;
+                safeHeaders = SafeHeaders.capture(headers.map());
             }
+        }
+
+        /** Releases the permit with the attempt's outcome, once; later calls are no-ops. */
+        void release(
+                @Nullable LlmProviderError error,
+                @Nullable Duration retryAfter,
+                @Nullable TokenUsage usage) {
+            Permit held = permit.getAndSet(null);
+            if (held == null) {
+                return;
+            }
+            AttemptOutcome outcome =
+                    new AttemptOutcome(httpStatus, error, retryAfter, safeHeaders, usage);
+            try {
+                held.release(outcome);
+            } catch (Throwable t) {
+                rethrowIfFatal(t);
+            }
+        }
+
+        /** Releases the permit as cancelled unless it was released already. */
+        void releaseCancelled() {
+            release(new LlmProviderError.Cancelled(), null, null);
         }
     }
 
@@ -678,20 +1074,25 @@ public final class HttpEgress implements AutoCloseable {
 
     private static final class SseChunkStream implements ChunkStream {
         private final RawByteStream rawStream;
+        private final PermitGuard permit;
         private final CancellationToken cancel;
         private final Duration idleTimeout;
         private final Function<SseEvent, List<StreamingChunk>> translator;
         private final SseParser parser = new SseParser();
         private final Deque<StreamingChunk> pending = new ArrayDeque<>();
+        /** The latest {@code message_delta} usage, reported to the limiter when the stream ends. */
+        private TokenUsage usage = TokenUsage.ZERO;
         private boolean finished;
 
         SseChunkStream(
                 RawByteStream rawStream,
+                PermitGuard permit,
                 List<StreamingChunk> initialChunks,
                 CancellationToken cancel,
                 Duration idleTimeout,
                 Function<SseEvent, List<StreamingChunk>> translator) {
             this.rawStream = rawStream;
+            this.permit = permit;
             this.cancel = cancel;
             this.idleTimeout = idleTimeout;
             this.translator = translator;
@@ -714,9 +1115,7 @@ public final class HttpEgress implements AutoCloseable {
 
                 RawItem item = rawStream.poll(idleTimeout.toNanos(), cancel);
                 if (item == null) {
-                    close();
-                    throw new LlmProviderError.UpstreamTimeout(UpstreamTimeoutPhase.STREAM_IDLE)
-                            .toException();
+                    throw fail(new LlmProviderError.UpstreamTimeout(UpstreamTimeoutPhase.STREAM_IDLE));
                 }
                 switch (item) {
                     case RawItem.Data(var bytes) -> {
@@ -724,41 +1123,40 @@ public final class HttpEgress implements AutoCloseable {
                         try {
                             events = parser.pushBytes(bytes);
                         } catch (SseParseException ex) {
-                            close();
-                            throw ex.toProviderException();
+                            throw fail(ex.toProviderException().error());
                         }
                         translateEvents(events);
                     }
                     case RawItem.Eof _ -> {
-                        finished = true;
                         List<SseEvent> events;
                         try {
                             events = parser.finish();
                         } catch (SseParseException ex) {
-                            close();
-                            throw ex.toProviderException();
+                            throw fail(ex.toProviderException().error());
                         }
                         translateEvents(events);
+                        finished = true;
+                        permit.release(null, null, usage);
                     }
                     case RawItem.Cancelled _ -> {
                         close();
                         throw new LlmProviderError.Cancelled().toException();
                     }
                     case RawItem.Error(var t) -> {
-                        close();
                         if (cancel.isCancelled()) {
+                            close();
                             throw new LlmProviderError.Cancelled().toException();
                         }
                         if (t instanceof HttpTimeoutException) {
-                            throw new LlmProviderError.UpstreamTimeout(
-                                            UpstreamTimeoutPhase.STREAM_IDLE)
-                                    .toException();
+                            throw fail(
+                                    new LlmProviderError.UpstreamTimeout(
+                                            UpstreamTimeoutPhase.STREAM_IDLE));
                         }
                         String detail =
                                 t.getMessage() == null
                                         ? t.getClass().getSimpleName()
                                         : t.getMessage();
-                        throw new LlmProviderError.Http(detail).toException();
+                        throw fail(new LlmProviderError.Http(detail));
                     }
                 }
             }
@@ -766,13 +1164,30 @@ public final class HttpEgress implements AutoCloseable {
 
         private void translateEvents(List<SseEvent> events) {
             for (SseEvent ev : events) {
+                List<StreamingChunk> chunks;
                 try {
-                    pending.addAll(translator.apply(ev));
+                    chunks = translator.apply(ev);
                 } catch (LlmProviderException ex) {
-                    close();
-                    throw ex;
+                    throw fail(ex.error());
+                }
+                for (StreamingChunk chunk : chunks) {
+                    if (chunk instanceof StreamingChunk.MessageDelta(_, var delta)
+                            && delta != null) {
+                        usage = delta;
+                    }
+                    pending.addLast(chunk);
                 }
             }
+        }
+
+        /**
+         * Releases the permit with the stream's error, then tears the stream down; the caller throws
+         * the returned exception, so a consumer that sees the error also sees the permit released.
+         */
+        private LlmProviderException fail(LlmProviderError error) {
+            permit.release(error, null, null);
+            close();
+            return error.toException();
         }
 
         @Override
@@ -780,6 +1195,7 @@ public final class HttpEgress implements AutoCloseable {
             finished = true;
             pending.clear();
             rawStream.cancel();
+            permit.releaseCancelled();
         }
     }
 }

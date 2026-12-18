@@ -9,7 +9,7 @@ import java.util.Objects;
 import java.util.TreeMap;
 
 /**
- * Extracts only the 6-item safe diagnostic header allowlist ({@code spec/v0.1.md} §6.3), omitting
+ * Extracts only the safe diagnostic header allowlist ({@code spec/v0.1.md} §6.3), omitting
  * all credential and cookie headers.
  */
 public final class SafeHeaders {
@@ -42,6 +42,7 @@ public final class SafeHeaders {
 
     private static boolean isAllowed(String lowerName) {
         return lowerName.equals("retry-after")
+                || lowerName.equals("retry-after-ms")
                 || lowerName.equals("request-id")
                 || lowerName.equals("anthropic-request-id")
                 || lowerName.equals("x-request-id")

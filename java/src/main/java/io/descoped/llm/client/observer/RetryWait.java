@@ -4,10 +4,10 @@ import io.descoped.llm.client.json.JsonValue;
 import java.util.Objects;
 
 /**
- * The wait that follows a {@code 429} attempt that will be retried.
+ * The wait the retry policy decided on after an attempt ({@code spec/v0.1.md} §6.2, §6.5).
  *
- * @param delayMs the wait in milliseconds, after the {@code Retry-After} cap
- * @param source whether the wait came from {@code Retry-After} or from the client backoff
+ * @param delayMs the wait in milliseconds, as the policy decided it
+ * @param source whether the wait came from the delay hint or from the backoff
  */
 public record RetryWait(long delayMs, RetrySource source) {
 

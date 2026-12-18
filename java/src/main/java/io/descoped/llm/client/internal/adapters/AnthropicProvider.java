@@ -21,6 +21,7 @@ import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.ToolChoice;
 import io.descoped.llm.client.ToolDefinition;
 import io.descoped.llm.client.error.LlmProviderError;
+import io.descoped.llm.client.error.RateLimitReason;
 import io.descoped.llm.client.internal.egress.HttpEgress;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
@@ -28,10 +29,8 @@ import io.descoped.llm.client.streaming.ChunkStream;
 import io.descoped.llm.client.streaming.SseEvent;
 import io.descoped.llm.client.streaming.StreamingChunk;
 import java.net.URI;
-import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -91,7 +90,7 @@ public final class AnthropicProvider implements LlmProvider {
         this.authMode = Objects.requireNonNull(authMode, "authMode");
         this.authApplier = Objects.requireNonNull(authApplier, "authApplier");
         this.sendOauthBeta = sendOauthBeta;
-        this.egress = new HttpEgress(Objects.requireNonNull(options, "options"));
+        this.egress = new HttpEgress(Objects.requireNonNull(options, "options"), profile);
         this.capabilities =
                 options.capabilitiesOverride() != null
                         ? options.capabilitiesOverride()
@@ -176,27 +175,24 @@ public final class AnthropicProvider implements LlmProvider {
         byte[] payload = AdapterSupport.jsonBody(buildBody(request, false));
         URI uri = endpointUri();
 
-        HttpEgress.UnaryResponse resp =
-                egress.sendUnaryWithRetry(cancel, () -> buildHttpRequest(uri, payload, false));
-
-        if (resp.status() < 200 || resp.status() >= 300) {
-            throw classifyError(
-                            resp.status(),
-                            resp.headers(),
-                            resp.body(),
-                            request.model(),
-                            egress.options().maxRetryAfter())
-                    .toException();
-        }
-
-        JsonValue val;
-        try {
-            val = JsonCodec.parse(resp.body());
-        } catch (IllegalArgumentException ex) {
-            throw new LlmProviderError.Parse("invalid Anthropic JSON: " + ex.getMessage())
-                    .toException();
-        }
-        return parseBody(val, request.model());
+        String model = request.model();
+        return egress.unary(
+                cancel,
+                HttpEgress.CallSpec.dispatch(model),
+                () -> buildHttpRequest(uri, payload, false),
+                resp -> classifyError(resp, model),
+                body -> {
+                    JsonValue val;
+                    try {
+                        val = JsonCodec.parse(body);
+                    } catch (IllegalArgumentException ex) {
+                        throw new LlmProviderError.Parse(
+                                        "invalid Anthropic JSON: " + ex.getMessage())
+                                .toException();
+                    }
+                    return parseBody(val, model);
+                },
+                LlmResponse::usage);
     }
 
     @Override
@@ -209,23 +205,16 @@ public final class AnthropicProvider implements LlmProvider {
         byte[] payload = AdapterSupport.jsonBody(buildBody(request, true));
         URI uri = endpointUri();
 
-        HttpEgress.StreamResponse resp =
-                egress.sendStreamWithRetry(cancel, () -> buildHttpRequest(uri, payload, true));
-
-        if (resp.status() < 200 || resp.status() >= 300) {
-            byte[] rawBody = egress.readErrorBody(resp.rawStream(), cancel);
-            throw classifyError(
-                            resp.status(),
-                            resp.headers(),
-                            rawBody,
-                            request.model(),
-                            egress.options().maxRetryAfter())
-                    .toException();
-        }
+        HttpEgress.StreamHead head =
+                egress.stream(
+                        cancel,
+                        HttpEgress.CallSpec.dispatchStream(request.model()),
+                        () -> buildHttpRequest(uri, payload, true),
+                        resp -> classifyError(resp, request.model()));
 
         List<StreamingChunk> initial = List.of(new StreamingChunk.ModelId(request.model()));
         AnthropicStreamTranslator translator = new AnthropicStreamTranslator(request.model());
-        return egress.openSseStream(resp.rawStream(), initial, cancel, translator::translate);
+        return egress.openSseStream(head, initial, cancel, translator::translate);
     }
 
     @Override
@@ -237,30 +226,27 @@ public final class AnthropicProvider implements LlmProvider {
         List<ModelInfo> models = new ArrayList<>();
         Set<String> seenCursors = new HashSet<>();
         String afterId = null;
+        HttpEgress.CallSpec call = HttpEgress.CallSpec.listModels();
 
         for (int page = 1; page <= LlmProvider.MAX_MODEL_LIST_PAGES; page++) {
             URI uri = modelsUri(afterId);
-            HttpEgress.UnaryResponse resp =
-                    egress.sendUnaryWithRetry(cancel, () -> buildGetRequest(uri));
-
-            if (resp.status() < 200 || resp.status() >= 300) {
-                throw classifyError(
-                                resp.status(),
-                                resp.headers(),
-                                resp.body(),
-                                "",
-                                egress.options().maxRetryAfter())
-                        .toException();
-            }
-
-            JsonValue parsed;
-            try {
-                parsed = JsonCodec.parse(resp.body());
-            } catch (IllegalArgumentException ex) {
-                throw new LlmProviderError.Parse(
-                                "invalid Anthropic models JSON: " + ex.getMessage())
-                        .toException();
-            }
+            JsonValue parsed =
+                    egress.unary(
+                            cancel,
+                            call,
+                            () -> buildGetRequest(uri),
+                            resp -> classifyError(resp, ""),
+                            body -> {
+                                try {
+                                    return JsonCodec.parse(body);
+                                } catch (IllegalArgumentException ex) {
+                                    throw new LlmProviderError.Parse(
+                                                    "invalid Anthropic models JSON: "
+                                                            + ex.getMessage())
+                                            .toException();
+                                }
+                            },
+                            _ -> null);
             JsonValue.JsonObject root =
                     parsed.asObject()
                             .orElseThrow(
@@ -769,7 +755,9 @@ public final class AnthropicProvider implements LlmProvider {
                                 throw new LlmProviderError.Transient(500, "500: " + msg)
                                         .toException();
                         case "rate_limit_error" ->
-                                throw new LlmProviderError.RateLimited(null).toException();
+                                throw new LlmProviderError.RateLimited(
+                                                RateLimitReason.RATE, null)
+                                        .toException();
                         case "invalid_request_error" -> {
                             if (isContextOverflowMessage(lower)) {
                                 throw LlmProviderError.ContextExceeded.of(requestedModel)
@@ -796,9 +784,8 @@ public final class AnthropicProvider implements LlmProvider {
                 || lower.startsWith("input length and `max_tokens` exceed context limit");
     }
 
-    private static LlmProviderError classifyError(
-            int status, HttpHeaders headers, byte[] rawBody, String model, Duration maxRetryAfter) {
-        String raw = new String(rawBody, StandardCharsets.UTF_8);
+    private static LlmProviderError classifyError(HttpEgress.ErrorResponse resp, String model) {
+        String raw = new String(resp.body(), StandardCharsets.UTF_8);
         try {
             Optional<JsonValue.JsonObject> errOpt =
                     JsonCodec.parse(raw).asObject().flatMap(v -> v.getObject("error"));
@@ -807,17 +794,17 @@ public final class AnthropicProvider implements LlmProvider {
                 String ty = err.getString("type").orElse("");
                 String msg = err.getString("message").orElse(raw);
                 String lower = msg.toLowerCase(Locale.ROOT);
-                if (status == 400
+                if (resp.status() == 400
                         && "invalid_request_error".equals(ty)
                         && isContextOverflowMessage(lower)) {
                     return LlmProviderError.ContextExceeded.of(model);
                 }
                 String formatted = ty.isEmpty() ? msg : ty + ": " + msg;
-                return HttpEgress.classifyGenericStatus(status, headers, formatted, maxRetryAfter);
+                return HttpEgress.classifyGenericStatus(resp, formatted);
             }
         } catch (IllegalArgumentException ignored) {
             // Non-JSON error body.
         }
-        return HttpEgress.classifyGenericStatus(status, headers, raw, maxRetryAfter);
+        return HttpEgress.classifyGenericStatus(resp, raw);
     }
 }

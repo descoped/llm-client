@@ -1,17 +1,26 @@
 package io.descoped.llm.client;
 
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import io.descoped.llm.client.egress.RateLimitRetry;
+import io.descoped.llm.client.egress.ResilientRetry;
+import io.descoped.llm.client.egress.RetryParams;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
+import io.descoped.llm.client.limiter.AimdParams;
 import java.time.Duration;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.function.BiFunction;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 
-/** ClientOptions validation (spec section 6.1): unusable options fail closed before any provider exists. */
+/**
+ * ClientOptions, retry policy and limiter validation (spec sections 6.1, 6.2.3, 6.2.6): unusable
+ * parameters fail closed before any provider exists.
+ */
 class ClientOptionsTest {
     @Test
     void zeroOrNegativeTimeoutsAreRefused() {
@@ -30,19 +39,51 @@ class ClientOptionsTest {
     }
 
     @Test
-    void negativeBackoffAndRetriesAreRefused() {
-        assertThrows(
-                LlmProviderException.class,
-                () -> ClientOptions.builder().retryBackoffBase(Duration.ofMillis(-1)).build());
-        assertThrows(
-                LlmProviderException.class,
-                () -> ClientOptions.builder().retryBackoffCeiling(Duration.ofMillis(-1)).build());
-        assertThrows(
-                LlmProviderException.class,
-                () -> ClientOptions.builder().maxRetryAfter(Duration.ofSeconds(-1)).build());
-        assertThrows(
-                LlmProviderException.class,
-                () -> ClientOptions.builder().maxRateLimitRetries(-1).build());
+    void theDefaultRetryPolicyIsRateLimitRetryAndNoLimiter() {
+        assertInstanceOf(RateLimitRetry.class, ClientOptions.DEFAULTS.retryPolicy());
+        assertNull(ClientOptions.DEFAULTS.limiter());
+    }
+
+    @Test
+    void invalidRetryParametersAreRefusedWhenThePolicyIsBuilt() {
+        List<Supplier<RetryParams.Builder>> invalid =
+                List.of(
+                        () -> RetryParams.builder().maxRetries(-1),
+                        () -> RetryParams.builder().backoffBase(Duration.ofMillis(-1)),
+                        () -> RetryParams.builder().backoffCeiling(Duration.ofMillis(-1)),
+                        () -> RetryParams.builder().maxRetryAfter(Duration.ofSeconds(-1)),
+                        () ->
+                                RetryParams.builder()
+                                        .backoffBase(Duration.ofSeconds(2))
+                                        .backoffCeiling(Duration.ofSeconds(1)),
+                        () -> RetryParams.builder().maxRetryAfter(ChronoUnit.FOREVER.getDuration()));
+        for (Supplier<RetryParams.Builder> params : invalid) {
+            LlmProviderException ex =
+                    assertThrows(LlmProviderException.class, () -> params.get().build());
+            assertInstanceOf(LlmProviderError.Configuration.class, ex.error());
+        }
+        LlmProviderException ex =
+                assertThrows(
+                        LlmProviderException.class,
+                        () -> new ResilientRetry(RetryParams.DEFAULTS, Duration.ofMillis(-1)));
+        assertInstanceOf(LlmProviderError.Configuration.class, ex.error());
+    }
+
+    @Test
+    void invalidAimdParametersAreRefused() {
+        List<Supplier<AimdParams.Builder>> invalid =
+                List.of(
+                        () -> AimdParams.builder().minLimit(0).initialLimit(1),
+                        () -> AimdParams.builder().maxLimit(2).initialLimit(4),
+                        () -> AimdParams.builder().decreaseFactor(Double.NaN),
+                        () -> AimdParams.builder().hintedDecreaseFactor(1.0),
+                        () -> AimdParams.builder().maxPause(Duration.ofMillis(-1)),
+                        () -> AimdParams.builder().maxQueueWait(ChronoUnit.FOREVER.getDuration()));
+        for (Supplier<AimdParams.Builder> params : invalid) {
+            LlmProviderException ex =
+                    assertThrows(LlmProviderException.class, () -> params.get().build());
+            assertInstanceOf(LlmProviderError.Configuration.class, ex.error());
+        }
     }
 
     @Test
@@ -60,8 +101,14 @@ class ClientOptionsTest {
     @Test
     void zeroBackoffAndRetriesAreAccepted() {
         ClientOptions.builder()
-                .retryBackoffBase(Duration.ZERO)
-                .maxRateLimitRetries(0)
+                .retryPolicy(
+                        new RateLimitRetry(
+                                RetryParams.builder()
+                                        .backoffBase(Duration.ZERO)
+                                        .backoffCeiling(Duration.ZERO)
+                                        .maxRetryAfter(Duration.ZERO)
+                                        .maxRetries(0)
+                                        .build()))
                 .openrouterReferer("https://example.test/app")
                 .openrouterTitle("My App")
                 .build();
@@ -74,10 +121,7 @@ class ClientOptionsTest {
                         ClientOptions.Builder::connectTimeout,
                         ClientOptions.Builder::unaryDeadline,
                         ClientOptions.Builder::awaitingResponse,
-                        ClientOptions.Builder::streamIdle,
-                        ClientOptions.Builder::retryBackoffBase,
-                        ClientOptions.Builder::retryBackoffCeiling,
-                        ClientOptions.Builder::maxRetryAfter);
+                        ClientOptions.Builder::streamIdle);
         for (Duration value :
                 List.of(Duration.ofSeconds(Long.MAX_VALUE), ChronoUnit.FOREVER.getDuration())) {
             for (var set : setters) {

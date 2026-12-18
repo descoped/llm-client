@@ -21,6 +21,7 @@ import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.ToolChoice;
 import io.descoped.llm.client.ToolDefinition;
 import io.descoped.llm.client.error.LlmProviderError;
+import io.descoped.llm.client.error.RateLimitReason;
 import io.descoped.llm.client.internal.egress.HttpEgress;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
@@ -81,7 +82,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         this.profile = Objects.requireNonNull(profile, "profile");
         this.authMode = Objects.requireNonNull(authMode, "authMode");
         this.authApplier = Objects.requireNonNull(authApplier, "authApplier");
-        this.egress = new HttpEgress(Objects.requireNonNull(options, "options"));
+        this.egress = new HttpEgress(Objects.requireNonNull(options, "options"), profile);
         this.capabilities =
                 options.capabilitiesOverride() != null
                         ? options.capabilitiesOverride()
@@ -139,40 +140,40 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         byte[] payload = AdapterSupport.jsonBody(buildBody(request, false));
         URI uri = endpointUri();
 
-        HttpEgress.UnaryResponse resp =
-                egress.sendUnaryWithRetry(
-                        cancel,
-                        () -> {
-                            HttpRequest.Builder rb =
-                                    HttpEgress.newRequestBuilder(uri)
-                                            .header("content-type", "application/json")
-                                            .POST(HttpRequest.BodyPublishers.ofByteArray(payload));
-                            authApplier.apply(rb);
-                            return rb.build();
-                        });
+        String model = request.model();
+        return egress.unary(
+                cancel,
+                HttpEgress.CallSpec.dispatch(model),
+                () -> {
+                    HttpRequest.Builder rb =
+                            HttpEgress.newRequestBuilder(uri)
+                                    .header("content-type", "application/json")
+                                    .POST(HttpRequest.BodyPublishers.ofByteArray(payload));
+                    authApplier.apply(rb);
+                    return rb.build();
+                },
+                resp -> classifyError(resp, model),
+                body -> {
+                    JsonValue val;
+                    try {
+                        val = JsonCodec.parse(body);
+                    } catch (IllegalArgumentException ex) {
+                        throw new LlmProviderError.Parse(
+                                        "invalid Responses JSON: " + ex.getMessage())
+                                .toException();
+                    }
+                    return parseBody(val, model);
+                },
+                LlmResponse::usage);
+    }
 
-        if (resp.status() < 200 || resp.status() >= 300) {
-            AdapterSupport.OpenAiErrorParse err =
-                    AdapterSupport.parseOpenAiError(resp.status(), resp.body(), request.model());
-            if (err.classified() != null) {
-                throw err.classified().toException();
-            }
-            throw HttpEgress.classifyGenericStatus(
-                            resp.status(),
-                            resp.headers(),
-                            err.fallbackMessage(),
-                            egress.options().maxRetryAfter())
-                    .toException();
+    private static LlmProviderError classifyError(HttpEgress.ErrorResponse resp, String model) {
+        AdapterSupport.OpenAiErrorParse err =
+                AdapterSupport.parseOpenAiError(resp.status(), resp.body(), model);
+        if (err.classified() != null) {
+            return err.classified();
         }
-
-        JsonValue val;
-        try {
-            val = JsonCodec.parse(resp.body());
-        } catch (IllegalArgumentException ex) {
-            throw new LlmProviderError.Parse("invalid Responses JSON: " + ex.getMessage())
-                    .toException();
-        }
-        return parseBody(val, request.model());
+        return HttpEgress.classifyGenericStatus(resp, err.fallbackMessage());
     }
 
     @Override
@@ -185,9 +186,10 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         byte[] payload = AdapterSupport.jsonBody(buildBody(request, true));
         URI uri = endpointUri();
 
-        HttpEgress.StreamResponse resp =
-                egress.sendStreamWithRetry(
+        HttpEgress.StreamHead head =
+                egress.stream(
                         cancel,
+                        HttpEgress.CallSpec.dispatchStream(request.model()),
                         () -> {
                             HttpRequest.Builder rb =
                                     HttpEgress.newRequestBuilder(uri)
@@ -196,26 +198,12 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                             .POST(HttpRequest.BodyPublishers.ofByteArray(payload));
                             authApplier.apply(rb);
                             return rb.build();
-                        });
-
-        if (resp.status() < 200 || resp.status() >= 300) {
-            byte[] rawBody = egress.readErrorBody(resp.rawStream(), cancel);
-            AdapterSupport.OpenAiErrorParse err =
-                    AdapterSupport.parseOpenAiError(resp.status(), rawBody, request.model());
-            if (err.classified() != null) {
-                throw err.classified().toException();
-            }
-            throw HttpEgress.classifyGenericStatus(
-                            resp.status(),
-                            resp.headers(),
-                            err.fallbackMessage(),
-                            egress.options().maxRetryAfter())
-                    .toException();
-        }
+                        },
+                        resp -> classifyError(resp, request.model()));
 
         List<StreamingChunk> initial = List.of(new StreamingChunk.ModelId(request.model()));
         ResponsesStreamTranslator translator = new ResponsesStreamTranslator(request.model());
-        return egress.openSseStream(resp.rawStream(), initial, cancel, translator::translate);
+        return egress.openSseStream(head, initial, cancel, translator::translate);
     }
 
     @Override
@@ -225,30 +213,17 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         checkNotClosed();
         URI uri = modelsUri();
 
-        HttpEgress.UnaryResponse resp =
-                egress.sendUnaryWithRetry(
-                        cancel,
-                        () -> {
-                            HttpRequest.Builder rb = HttpEgress.newRequestBuilder(uri).GET();
-                            authApplier.apply(rb);
-                            return rb.build();
-                        });
-
-        if (resp.status() < 200 || resp.status() >= 300) {
-            AdapterSupport.OpenAiErrorParse err =
-                    AdapterSupport.parseOpenAiError(resp.status(), resp.body(), "");
-            if (err.classified() != null) {
-                throw err.classified().toException();
-            }
-            throw HttpEgress.classifyGenericStatus(
-                            resp.status(),
-                            resp.headers(),
-                            err.fallbackMessage(),
-                            egress.options().maxRetryAfter())
-                    .toException();
-        }
-
-        return AdapterSupport.parseOpenAiModelsList(this, resp.body(), false);
+        return egress.unary(
+                cancel,
+                HttpEgress.CallSpec.listModels(),
+                () -> {
+                    HttpRequest.Builder rb = HttpEgress.newRequestBuilder(uri).GET();
+                    authApplier.apply(rb);
+                    return rb.build();
+                },
+                resp -> classifyError(resp, ""),
+                body -> AdapterSupport.parseOpenAiModelsList(this, body, false),
+                _ -> null);
     }
 
     @Override
@@ -788,7 +763,8 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                         throw LlmProviderError.ContextExceeded.of(requestedModel).toException();
                     }
                     if ("rate_limit_exceeded".equals(code) || "rate_limit_error".equals(type)) {
-                        throw new LlmProviderError.RateLimited(null).toException();
+                        throw new LlmProviderError.RateLimited(RateLimitReason.RATE, null)
+                                .toException();
                     }
                     if ("server_error".equals(type) || "server_error".equals(code)) {
                         throw new LlmProviderError.Transient(500, "500: " + message).toException();
