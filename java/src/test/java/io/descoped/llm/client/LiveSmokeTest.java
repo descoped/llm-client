@@ -71,9 +71,10 @@ final class LiveSmokeTest {
      * @param cacheGuaranteed the prompt is cached on request (Anthropic), so a second call that
      *     reads nothing from the cache fails; OpenAI caches on its own as best effort, so it is
      *     reported as {@code not_cached}
-     * @param reasoningOptional the model decides whether to reason (OpenAI), so a {@code
-     *     thinking_replay} turn 1 that comes back without reasoning is reported as {@code
-     *     not_reasoned} and replayed without it
+     * @param reasoningOptional the model decides whether to reason (OpenAI): one without
+     *     reasoning may refuse {@code structured_reasoning} and {@code thinking_replay} with a 400
+     *     (reported as refused), and a {@code thinking_replay} turn 1 without reasoning is reported
+     *     as {@code not_reasoned} and replayed without it; where it is false (Anthropic), both fail
      */
     private record EdgeVendor(
             ProviderKind kind,
@@ -218,7 +219,7 @@ final class LiveSmokeTest {
                                 List.of(
                                         Message.system(SYSTEM_PROMPT),
                                         Message.user("Reply with exactly the single word PONG.")),
-                                64)
+                                1024)
                         .build();
 
         LlmResponse unaryResp = provider.dispatch(textRequest, CancellationToken.none());
@@ -286,7 +287,7 @@ final class LiveSmokeTest {
         Message toolUserMsg =
                 Message.user("Use the get_weather tool to check the weather in Oslo.");
         LlmRequest turn1Req =
-                LlmRequest.builder(model, List.of(systemMsg, toolUserMsg), 256)
+                LlmRequest.builder(model, List.of(systemMsg, toolUserMsg), 1024)
                         .tools(List.of(GET_WEATHER_TOOL))
                         // Auto, not forced: some models (Claude Opus 5.5, Fable 5.2) refuse a
                         // forced tool choice, and the prompt asks for the tool.
@@ -323,7 +324,7 @@ final class LiveSmokeTest {
                                         toolUserMsg,
                                         new Message(Role.ASSISTANT, turn1Resp.content()),
                                         new Message(Role.USER, toolResultBlocks)),
-                                128)
+                                1024)
                         .tools(List.of(GET_WEATHER_TOOL))
                         .toolChoice(new ToolChoice.None())
                         .build();
@@ -344,7 +345,7 @@ final class LiveSmokeTest {
                                         Message.system(SYSTEM_PROMPT),
                                         Message.user(
                                                 "Return JSON with ok set to true and answer set to 42.")),
-                                128)
+                                1024)
                         .responseFormat(
                                 new ResponseFormat.JsonSchema("smoke_answer", SMOKE_ANSWER_SCHEMA))
                         .build();
@@ -922,7 +923,7 @@ final class LiveSmokeTest {
         try {
             structuredResp = recorded.dispatch(structuredReq, cancel);
         } catch (LlmProviderException e) {
-            if (!refusedByModel(e.error())) {
+            if (!vendor.reasoningOptional() || !refusedByModel(e.error())) {
                 throw edgeFailure(
                         targetName,
                         "structured_reasoning",
@@ -1057,7 +1058,7 @@ final class LiveSmokeTest {
         try {
             replay1 = streamCollect(direct, replayTurn1, cancel);
         } catch (LlmProviderException e) {
-            if (!refusedByModel(e.error())) {
+            if (!vendor.reasoningOptional() || !refusedByModel(e.error())) {
                 throw edgeFailure(
                         targetName,
                         "thinking_replay",

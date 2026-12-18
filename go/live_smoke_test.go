@@ -48,8 +48,10 @@ type smokeEdgeVendor struct {
 	// nothing from the cache fails; OpenAI caches on its own as best effort, so it is reported
 	// as not_cached.
 	cacheGuaranteed bool
-	// reasoningOptional: the model decides whether to reason (OpenAI), so a thinking_replay turn 1
-	// that comes back without reasoning is reported as not_reasoned and replayed without it.
+	// reasoningOptional: the model decides whether to reason (OpenAI): one without reasoning may
+	// refuse structured_reasoning and thinking_replay with a 400 (reported as refused), and a
+	// thinking_replay turn 1 without reasoning is reported as not_reasoned and replayed without it.
+	// Where it is false (Anthropic), both fail.
 	reasoningOptional bool
 }
 
@@ -185,7 +187,7 @@ func runSmokeTarget(t *testing.T, ctx context.Context, provider LlmProvider, tar
 			SystemMessage(smokeSystemPrompt),
 			UserMessage("Reply with exactly the single word PONG."),
 		},
-		MaxTokens: 64,
+		MaxTokens: 1024,
 	}
 
 	t.Run("unary_text", func(t *testing.T) {
@@ -266,7 +268,7 @@ func runSmokeTarget(t *testing.T, ctx context.Context, provider LlmProvider, tar
 				SystemMessage(smokeSystemPrompt),
 				UserMessage("Use the get_weather tool to check the weather in Oslo."),
 			},
-			MaxTokens: 256,
+			MaxTokens: 1024,
 			Tools:     []ToolDefinition{getWeather},
 			// Auto, not forced: some models (Claude Opus 5.5, Fable 5.2) refuse a forced tool choice, and the prompt asks for the tool.
 			ToolChoice: ToolChoiceAuto{},
@@ -318,7 +320,7 @@ func runSmokeTarget(t *testing.T, ctx context.Context, provider LlmProvider, tar
 				{Role: RoleAssistant, Content: turn1Resp.Content},
 				{Role: RoleUser, Content: toolResults},
 			},
-			MaxTokens:  128,
+			MaxTokens:  1024,
 			Tools:      []ToolDefinition{getWeather},
 			ToolChoice: ToolChoiceNone{},
 		}
@@ -345,7 +347,7 @@ func runSmokeTarget(t *testing.T, ctx context.Context, provider LlmProvider, tar
 				SystemMessage(smokeSystemPrompt),
 				UserMessage("Return JSON with ok set to true and answer set to 42."),
 			},
-			MaxTokens: 128,
+			MaxTokens: 1024,
 			ResponseFormat: ResponseFormatJSONSchema{
 				Name:   "smoke_answer",
 				Schema: smokeStructuredSchema(),
@@ -742,7 +744,7 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 				},
 			}
 			resp, err := recorded.Dispatch(ctx, req)
-			if smokeRefusedByModel(err) {
+			if vendor.reasoningOptional && smokeRefusedByModel(err) {
 				logSmokeRefused(t, targetName, model, "structured_reasoning", err)
 				return
 			}
@@ -841,7 +843,7 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 			turn1.ToolChoice = ToolChoiceAuto{}
 			turn1.Reasoning = &high
 			turn1Resp, seen, err := smokeStreamCollect(ctx, direct, turn1)
-			if smokeRefusedByModel(err) {
+			if vendor.reasoningOptional && smokeRefusedByModel(err) {
 				logSmokeRefused(t, targetName, model, "thinking_replay", err)
 				return
 			}

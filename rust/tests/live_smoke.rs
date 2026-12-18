@@ -17,7 +17,6 @@ const WEATHER_TOOL_OUTPUT: &str = r#"{"city":"Oslo","temp_c":2,"condition":"clea
 /// Non-ASCII text in several scripts, an emoji, and characters JSON escapes.
 const UNICODE_PROMPT: &str = "Repeat this line exactly and write nothing else: Ærø Ωμέγα 日本語 مرحبا 🙂 \"quoted\" back\\slash";
 const UNICODE_NEEDLES: [&str; 3] = ["Ærø", "日本語", "🙂"];
-/// A credential Anthropic refuses, for the `error_bad_key` check.
 /// What differs between the vendors that run the edge checks.
 struct EdgeVendor {
     kind: ProviderKind,
@@ -35,8 +34,10 @@ struct EdgeVendor {
     /// The prompt is cached on request (Anthropic), so a second call that reads nothing from the
     /// cache fails; OpenAI caches on its own as best effort, so it is reported as `not_cached`.
     cache_guaranteed: bool,
-    /// The model decides whether to reason (OpenAI), so a `thinking_replay` turn 1 that comes back
-    /// without reasoning is reported as `not_reasoned` and replayed without it.
+    /// The model decides whether to reason (OpenAI): one without reasoning may refuse
+    /// `structured_reasoning` and `thinking_replay` with a 400 (reported as refused), and a
+    /// `thinking_replay` turn 1 without reasoning is reported as `not_reasoned` and replayed
+    /// without it. Where it is false (Anthropic), both fail.
     reasoning_optional: bool,
 }
 
@@ -233,7 +234,7 @@ async fn run_smoke_target(
             Message::system(SYSTEM_PROMPT),
             Message::user("Reply with exactly the single word PONG."),
         ],
-        64,
+        1024,
     );
     let unary_resp = provider
         .dispatch(unary_req, &cancel)
@@ -270,7 +271,7 @@ async fn run_smoke_target(
             Message::system(SYSTEM_PROMPT),
             Message::user("Reply with exactly the single word PONG."),
         ],
-        64,
+        1024,
     );
     let mut stream = provider
         .dispatch_stream(stream_req, &cancel)
@@ -329,7 +330,7 @@ async fn run_smoke_target(
     let turn1_req = LlmRequest::new(
         model,
         vec![Message::system(SYSTEM_PROMPT), tool_user_msg.clone()],
-        256,
+        1024,
     )
     .with_tools(vec![tool.clone()])
     // Auto, not forced: some models (Claude Opus 5.5, Fable 5.2) refuse a forced tool choice, and the prompt asks for the tool.
@@ -398,7 +399,7 @@ async fn run_smoke_target(
                 content: tool_results,
             },
         ],
-        128,
+        1024,
     )
     .with_tools(vec![tool])
     .with_tool_choice(ToolChoice::None);
@@ -431,7 +432,7 @@ async fn run_smoke_target(
             Message::system(SYSTEM_PROMPT),
             Message::user("Return JSON with ok set to true and answer set to 42."),
         ],
-        128,
+        1024,
     )
     .with_response_format(ResponseFormat::JsonSchema {
         name: "smoke_answer".into(),
@@ -834,7 +835,7 @@ async fn run_edges(
             }
             report(target_name, model, "structured_reasoning", &[&resp.usage]);
         }
-        Err(e) if refused_by_model(&e) => {
+        Err(e) if vendor.reasoning_optional && refused_by_model(&e) => {
             report_refused(target_name, model, "structured_reasoning", &e);
         }
         Err(e) => {
@@ -968,7 +969,7 @@ async fn run_edges(
     .with_tool_choice(ToolChoice::Auto)
     .with_reasoning(ReasoningEffort::High);
     match stream_collect(direct, turn1.clone(), &cancel).await {
-        Err(e) if refused_by_model(&e) => {
+        Err(e) if vendor.reasoning_optional && refused_by_model(&e) => {
             report_refused(target_name, model, "thinking_replay", &e);
         }
         Err(e) => {

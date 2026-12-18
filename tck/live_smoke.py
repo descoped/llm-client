@@ -335,6 +335,8 @@ def main() -> int:
         parser.error(f"unknown language: {', '.join(unknown)} (choose from {', '.join(LANGUAGES)})")
 
     models = [m.strip() for m in args.models.split(",") if m.strip()]
+    if args.models and not models:
+        parser.error("--models names no model")
     if models and len(args.vendors) != 1:
         parser.error("--models needs exactly one vendor")
 
@@ -364,7 +366,7 @@ def main() -> int:
     if args.dry_run:
         return 0
 
-    if not args.models:
+    if not models:
         return 0 if run_round(chosen, langs, args.keep_going, CASSETTES) else 1
     # One round per model, each with its own cassettes; every model runs whatever the others did.
     (name,) = chosen

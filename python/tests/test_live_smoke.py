@@ -91,8 +91,10 @@ class _EdgeVendor:
     # The prompt is cached on request (Anthropic), so a second call that reads nothing from the
     # cache fails; OpenAI caches on its own as best effort, so it is reported as `not_cached`.
     cache_guaranteed: bool
-    # The model decides whether to reason (OpenAI), so a thinking_replay turn 1 that comes back
-    # without reasoning is reported as `not_reasoned` and replayed without it.
+    # The model decides whether to reason (OpenAI): one without reasoning may refuse
+    # structured_reasoning and thinking_replay with a 400 (reported as refused), and a
+    # thinking_replay turn 1 without reasoning is reported as `not_reasoned` and replayed
+    # without it. Where it is false (Anthropic), both fail.
     reasoning_optional: bool
 
 
@@ -332,7 +334,7 @@ async def run_smoke_target(
             Message.system(_SYSTEM_PROMPT),
             Message.user(_PING_PROMPT),
         ),
-        max_tokens=64,
+        max_tokens=1024,
     )
     unary_resp = await provider.dispatch(unary_req)
     unary_text = _concat_text(unary_resp.content)
@@ -353,7 +355,7 @@ async def run_smoke_target(
             Message.system(_SYSTEM_PROMPT),
             Message.user(_PING_PROMPT),
         ),
-        max_tokens=64,
+        max_tokens=1024,
     )
     agg = StreamAggregator()
     text_delta_count = 0
@@ -382,7 +384,7 @@ async def run_smoke_target(
     turn1_req = LlmRequest(
         model=model,
         messages=(system_msg, tool_user_msg),
-        max_tokens=256,
+        max_tokens=1024,
         tools=(_WEATHER_TOOL,),
         # Auto, not forced: some models (Claude Opus 5.5, Fable 5.2) refuse a forced tool
         # choice, and the prompt asks for the tool.
@@ -416,7 +418,7 @@ async def run_smoke_target(
             Message(role=Role.ASSISTANT, content=turn1_resp.content),
             Message(role=Role.USER, content=tool_result_blocks),
         ),
-        max_tokens=128,
+        max_tokens=1024,
         tools=(_WEATHER_TOOL,),
         tool_choice=ToolChoiceNone(),
     )
@@ -442,7 +444,7 @@ async def run_smoke_target(
             Message.system(_SYSTEM_PROMPT),
             Message.user(_STRUCTURED_PROMPT),
         ),
-        max_tokens=128,
+        max_tokens=1024,
         response_format=_STRUCTURED_FORMAT,
     )
     structured_resp = await provider.dispatch(structured_req)
@@ -723,7 +725,7 @@ async def run_edges(
     try:
         resp = await recorded.dispatch(req, cancel=cancel)
     except LlmProviderError as exc:
-        if not _refused_by_model(exc):
+        if not vendor.reasoning_optional or not _refused_by_model(exc):
             raise fail("structured_reasoning", f"dispatch failed: {exc}") from exc
         _report_refused(target_name, model, "structured_reasoning", exc)
     else:
@@ -837,7 +839,7 @@ async def run_edges(
     try:
         turn1_resp, seen = await _stream_collect(direct, turn1, cancel)
     except LlmProviderError as exc:
-        if not _refused_by_model(exc):
+        if not vendor.reasoning_optional or not _refused_by_model(exc):
             raise fail("thinking_replay", f"turn 1 stream failed: {exc}") from exc
         _report_refused(target_name, model, "thinking_replay", exc)
     except AggregatorError as exc:

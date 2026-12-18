@@ -86,9 +86,10 @@ just smoke anthropic --lang rust,ts
 just smoke-go anthropic
 ```
 
-`--models` runs one vendor once per model, each with its own cassettes in `target/live-smoke/<model>/`, and ends with
-the list of models that passed; a model that fails does not stop the next. The five languages send the same requests,
-so one language is enough to find out how each of a vendor's models behaves:
+`--models` runs one vendor once per model, each with its own cassettes in `target/live-smoke/<model>/` (a model name
+with `/`, as on OpenRouter, makes nested folders), and ends with the list of models that passed; a model that fails does
+not stop the next. The five languages send the same requests, so one language is enough to find out how each of a
+vendor's models behaves:
 
 ```sh
 just smoke openai --lang rust --models gpt-6-luna,gpt-5.4-mini

@@ -80,8 +80,10 @@ interface EdgeVendor {
    */
   readonly cacheGuaranteed: boolean;
   /**
-   * The model decides whether to reason (OpenAI), so a `thinking_replay` turn 1 that comes back
-   * without reasoning is reported as `not_reasoned` and replayed without it.
+   * The model decides whether to reason (OpenAI): one without reasoning may refuse
+   * `structured_reasoning` and `thinking_replay` with a 400 (reported as refused), and a
+   * `thinking_replay` turn 1 without reasoning is reported as `not_reasoned` and replayed
+   * without it. Where it is false (Anthropic), both fail.
    */
   readonly reasoningOptional: boolean;
 }
@@ -189,7 +191,7 @@ export async function runSmokeTarget(
   const pongRequest = createRequest({
     model,
     messages: [systemMessage(SYSTEM_PROMPT), userMessage("Reply with exactly the single word PONG.")],
-    max_tokens: 64,
+    max_tokens: 1024,
   });
 
   const unaryResp = await provider.dispatch(pongRequest);
@@ -228,7 +230,7 @@ export async function runSmokeTarget(
   const turn1Req = createRequest({
     model,
     messages: [systemMessage(SYSTEM_PROMPT), userMessage(toolPrompt)],
-    max_tokens: 256,
+    max_tokens: 1024,
     tools: [WEATHER_TOOL],
     // Auto, not forced: some models (Claude Opus 5.5, Fable 5.2) refuse a forced tool choice, and the prompt asks for the tool.
     tool_choice: { kind: "auto" },
@@ -264,7 +266,7 @@ export async function runSmokeTarget(
       { role: "assistant", content: turn1Resp.content },
       { role: "user", content: toolResultBlocks },
     ],
-    max_tokens: 128,
+    max_tokens: 1024,
     tools: [WEATHER_TOOL],
     tool_choice: { kind: "none" },
   });
@@ -291,7 +293,7 @@ export async function runSmokeTarget(
       systemMessage(SYSTEM_PROMPT),
       userMessage("Return JSON with ok set to true and answer set to 42."),
     ],
-    max_tokens: 128,
+    max_tokens: 1024,
     response_format: {
       kind: "json_schema",
       name: "smoke_answer",
@@ -601,7 +603,7 @@ export async function runEdges(
     try {
       resp = await recorded.dispatch(req);
     } catch (e) {
-      if (!refusedByModel(e)) {
+      if (!vendor.reasoningOptional || !refusedByModel(e)) {
         throw fail("structured_reasoning", `dispatch failed: ${errorText(e)}`);
       }
       reportRefused(targetName, model, "structured_reasoning", e);
@@ -722,7 +724,7 @@ export async function runEdges(
     try {
       collected = await streamCollect(direct, turn1);
     } catch (e) {
-      if (!refusedByModel(e)) {
+      if (!vendor.reasoningOptional || !refusedByModel(e)) {
         throw fail("thinking_replay", `turn 1 stream failed: ${errorText(e)}`);
       }
       reportRefused(targetName, model, "thinking_replay", e);

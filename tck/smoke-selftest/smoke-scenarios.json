@@ -16,7 +16,7 @@
             "body_contains": {
               "model": "gpt-6-luna",
               "instructions": "You are a concise test assistant.",
-              "max_output_tokens": 64,
+              "max_output_tokens": 1024,
               "store": false,
               "stream": false
             }
@@ -51,7 +51,7 @@
             "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
             "body_contains": {
               "model": "gpt-6-luna",
-              "max_output_tokens": 64,
+              "max_output_tokens": 1024,
               "store": false,
               "stream": true
             }
@@ -78,7 +78,7 @@
             "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
             "body_contains": {
               "model": "gpt-6-luna",
-              "max_output_tokens": 256,
+              "max_output_tokens": 1024,
               "tool_choice": "auto"
             }
           },
@@ -112,7 +112,7 @@
             "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
             "body_contains": {
               "model": "gpt-6-luna",
-              "max_output_tokens": 128,
+              "max_output_tokens": 1024,
               "tool_choice": "none",
               "input": [
                 {
@@ -161,7 +161,7 @@
             "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
             "body_contains": {
               "model": "gpt-6-luna",
-              "max_output_tokens": 128,
+              "max_output_tokens": 1024,
               "text": {
                 "format": {
                   "type": "json_schema",
@@ -1005,7 +1005,7 @@
             "forbidden_headers": ["authorization", "x-api-key", "api-key"],
             "body_contains": {
               "systemInstruction": { "parts": [{ "text": "You are a concise test assistant." }] },
-              "generationConfig": { "maxOutputTokens": 64 }
+              "generationConfig": { "maxOutputTokens": 1024 }
             }
           },
           "response": {
@@ -1035,7 +1035,7 @@
             },
             "forbidden_headers": ["authorization", "x-api-key", "api-key"],
             "body_contains": {
-              "generationConfig": { "maxOutputTokens": 64 }
+              "generationConfig": { "maxOutputTokens": 1024 }
             }
           },
           "response": {
@@ -1057,7 +1057,7 @@
             },
             "forbidden_headers": ["authorization", "x-api-key", "api-key"],
             "body_contains": {
-              "generationConfig": { "maxOutputTokens": 256 },
+              "generationConfig": { "maxOutputTokens": 1024 },
               "toolConfig": {
                 "functionCallingConfig": { "mode": "AUTO" }
               }
@@ -1096,7 +1096,7 @@
             },
             "forbidden_headers": ["authorization", "x-api-key", "api-key"],
             "body_contains": {
-              "generationConfig": { "maxOutputTokens": 128 },
+              "generationConfig": { "maxOutputTokens": 1024 },
               "toolConfig": {
                 "functionCallingConfig": { "mode": "NONE" }
               },
@@ -1155,7 +1155,7 @@
             "forbidden_headers": ["authorization", "x-api-key", "api-key"],
             "body_contains": {
               "generationConfig": {
-                "maxOutputTokens": 128,
+                "maxOutputTokens": 1024,
                 "responseMimeType": "application/json"
               }
             }
@@ -1216,7 +1216,7 @@
             "body_contains": {
               "model": "claude-sonnet-4-6",
               "system": "You are a concise test assistant.",
-              "max_tokens": 64
+              "max_tokens": 1024
             },
             "body_absent_keys": ["tools", "stream"]
           },
@@ -1247,7 +1247,7 @@
             "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
             "body_contains": {
               "model": "claude-sonnet-4-6",
-              "max_tokens": 64,
+              "max_tokens": 1024,
               "stream": true
             }
           },
@@ -1277,7 +1277,7 @@
             "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
             "body_contains": {
               "model": "claude-sonnet-4-6",
-              "max_tokens": 256,
+              "max_tokens": 1024,
               "tool_choice": { "type": "auto" }
             }
           },
@@ -1314,7 +1314,7 @@
             "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
             "body_contains": {
               "model": "claude-sonnet-4-6",
-              "max_tokens": 128,
+              "max_tokens": 1024,
               "tool_choice": { "type": "none" },
               "messages": [
                 {
@@ -1372,7 +1372,7 @@
             "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
             "body_contains": {
               "model": "claude-sonnet-4-6",
-              "max_tokens": 128,
+              "max_tokens": 1024,
               "output_config": {
                 "format": { "type": "json_schema" }
               }
@@ -2450,7 +2450,7 @@
             "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
             "body_contains": {
               "model": "openai/gpt-6-luna",
-              "max_tokens": 64,
+              "max_tokens": 1024,
               "stream": false
             }
           },
@@ -2479,7 +2479,7 @@
             "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
             "body_contains": {
               "model": "openai/gpt-6-luna",
-              "max_tokens": 64,
+              "max_tokens": 1024,
               "stream": true,
               "stream_options": { "include_usage": true }
             }
@@ -2505,7 +2505,7 @@
             "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
             "body_contains": {
               "model": "openai/gpt-6-luna",
-              "max_tokens": 256,
+              "max_tokens": 1024,
               "tool_choice": "auto"
             }
           },
@@ -2547,7 +2547,7 @@
             "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
             "body_contains": {
               "model": "openai/gpt-6-luna",
-              "max_tokens": 128,
+              "max_tokens": 1024,
               "tool_choice": "none",
               "messages": [
                 { "role": "system", "content": "You are a concise test assistant." },
@@ -2594,7 +2594,7 @@
             "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
             "body_contains": {
               "model": "openai/gpt-6-luna",
-              "max_tokens": 128,
+              "max_tokens": 1024,
               "response_format": {
                 "type": "json_schema",
                 "json_schema": { "name": "smoke_answer", "strict": true }
@@ -2654,7 +2654,7 @@
             "forbidden_headers": ["authorization", "x-api-key", "x-goog-api-key"],
             "body_contains": {
               "model": "gpt-6-luna",
-              "max_completion_tokens": 64,
+              "max_completion_tokens": 1024,
               "stream": false
             }
           },
@@ -2684,7 +2684,7 @@
             "forbidden_headers": ["authorization", "x-api-key", "x-goog-api-key"],
             "body_contains": {
               "model": "gpt-6-luna",
-              "max_completion_tokens": 64,
+              "max_completion_tokens": 1024,
               "stream": true,
               "stream_options": { "include_usage": true }
             }
@@ -2711,7 +2711,7 @@
             "forbidden_headers": ["authorization", "x-api-key", "x-goog-api-key"],
             "body_contains": {
               "model": "gpt-6-luna",
-              "max_completion_tokens": 256,
+              "max_completion_tokens": 1024,
               "tool_choice": "auto"
             }
           },
@@ -2754,7 +2754,7 @@
             "forbidden_headers": ["authorization", "x-api-key", "x-goog-api-key"],
             "body_contains": {
               "model": "gpt-6-luna",
-              "max_completion_tokens": 128,
+              "max_completion_tokens": 1024,
               "tool_choice": "none",
               "messages": [
                 { "role": "system", "content": "You are a concise test assistant." },
@@ -2802,7 +2802,7 @@
             "forbidden_headers": ["authorization", "x-api-key", "x-goog-api-key"],
             "body_contains": {
               "model": "gpt-6-luna",
-              "max_completion_tokens": 128,
+              "max_completion_tokens": 1024,
               "response_format": {
                 "type": "json_schema",
                 "json_schema": { "name": "smoke_answer", "strict": true }
@@ -2859,7 +2859,7 @@
             "forbidden_headers": ["authorization", "x-api-key", "api-key", "x-goog-api-key"],
             "body_contains": {
               "model": "llama3.3",
-              "max_tokens": 64,
+              "max_tokens": 1024,
               "stream": false
             }
           },
@@ -2887,7 +2887,7 @@
             "forbidden_headers": ["authorization", "x-api-key", "api-key", "x-goog-api-key"],
             "body_contains": {
               "model": "llama3.3",
-              "max_tokens": 64,
+              "max_tokens": 1024,
               "stream": true,
               "stream_options": { "include_usage": true }
             }
@@ -2912,7 +2912,7 @@
             "forbidden_headers": ["authorization", "x-api-key", "api-key", "x-goog-api-key"],
             "body_contains": {
               "model": "llama3.3",
-              "max_tokens": 256,
+              "max_tokens": 1024,
               "tool_choice": "auto"
             }
           },
@@ -2953,7 +2953,7 @@
             "forbidden_headers": ["authorization", "x-api-key", "api-key", "x-goog-api-key"],
             "body_contains": {
               "model": "llama3.3",
-              "max_tokens": 128,
+              "max_tokens": 1024,
               "tool_choice": "none",
               "messages": [
                 { "role": "system", "content": "You are a concise test assistant." },
@@ -2999,7 +2999,7 @@
             "forbidden_headers": ["authorization", "x-api-key", "api-key", "x-goog-api-key"],
             "body_contains": {
               "model": "llama3.3",
-              "max_tokens": 128,
+              "max_tokens": 1024,
               "response_format": {
                 "type": "json_schema",
                 "json_schema": { "name": "smoke_answer", "strict": true }
