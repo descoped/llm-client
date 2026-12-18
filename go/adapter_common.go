@@ -497,6 +497,32 @@ func marshalJSONNoEscape(v any) ([]byte, error) {
 	return b, nil
 }
 
+// modelsPage is one decoded list_models page with the raw body it came from.
+type modelsPage struct {
+	raw []byte
+	val map[string]any
+}
+
+// parseModelsPage decodes a list_models page of vendor: the body must be UTF-8 and one JSON object.
+func parseModelsPage(vendor string) func([]byte) (modelsPage, error) {
+	return func(raw []byte) (modelsPage, error) {
+		if !utf8.Valid(raw) {
+			return modelsPage{}, NewParseError("invalid " + vendor + " models JSON: the body is not UTF-8")
+		}
+		val, err := decodeJSONMap(raw)
+		if err != nil {
+			return modelsPage{}, NewParseError(fmt.Sprintf("invalid %s models JSON: %v", vendor, err))
+		}
+		return modelsPage{raw: raw, val: val}, nil
+	}
+}
+
+// responseUsage is the usage of a dispatch's response, reported to the limiter.
+func responseUsage(resp *LlmResponse) *TokenUsage {
+	u := resp.Usage
+	return &u
+}
+
 func decodeJSONMap(data []byte) (map[string]any, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()

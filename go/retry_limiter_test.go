@@ -1,0 +1,412 @@
+package llmclient
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+	"time"
+)
+
+// The retry policy and limiter paths the TCK does not reach (spec §6.2): containment of a panicking
+// policy or limiter, an invalid delay, transport-error retries, deadlines, a stream's permit, and
+// AimdLimiter's queue under the runtime's timers.
+
+// unreachableProvider fails every attempt as a transport error: nothing listens on port 1.
+func unreachableProvider(t *testing.T, opts ClientOptions) LlmProvider {
+	t.Helper()
+	return loopbackProvider(t, "http://127.0.0.1:1", opts)
+}
+
+func loopbackProvider(t *testing.T, baseURL string, opts ClientOptions) LlmProvider {
+	t.Helper()
+	profile, err := NewProviderProfile(ProviderProfileParams{ID: "loopback", Kind: ProviderKindOpenAICompatible, BaseURL: &baseURL})
+	if err != nil {
+		t.Fatalf("NewProviderProfile: %v", err)
+	}
+	provider, err := CreateProvider(profile, nil, opts)
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	t.Cleanup(func() { _ = provider.Close() })
+	return provider
+}
+
+func pingRequest() LlmRequest {
+	return LlmRequest{Model: "m", Messages: []Message{UserMessage("ping")}, MaxTokens: 16}
+}
+
+func dispatchObserved(t *testing.T, opts ClientOptions) (*LlmProviderError, []AttemptEndEvent) {
+	t.Helper()
+	observer := &recordingObserver{}
+	opts.Observer = observer
+	_, err := unreachableProvider(t, opts).Dispatch(context.Background(), pingRequest())
+	var pe *LlmProviderError
+	if err != nil && !errors.As(err, &pe) {
+		t.Fatalf("not an LlmProviderError: %v", err)
+	}
+	observer.mu.Lock()
+	defer observer.mu.Unlock()
+	return pe, append([]AttemptEndEvent(nil), observer.attempts...)
+}
+
+type panickingPolicy struct{}
+
+func (panickingPolicy) Decide(RetryContext) RetryDecision { panic("policy panics") }
+
+func TestPanickingPolicyStopsWithTheAttemptsError(t *testing.T) {
+	opts := DefaultClientOptions()
+	opts.RetryPolicy = panickingPolicy{}
+	err, attempts := dispatchObserved(t, opts)
+	if err == nil || err.Kind != ErrKindHTTP {
+		t.Fatalf("want http, got %v", err)
+	}
+	if len(attempts) != 1 || attempts[0].Retry != nil {
+		t.Fatalf("want one attempt without a retry, got %+v", attempts)
+	}
+}
+
+type fixedPolicy struct{ decision RetryDecision }
+
+func (p fixedPolicy) Decide(RetryContext) RetryDecision { return p.decision }
+
+func TestInvalidDelayEndsAsInternal(t *testing.T) {
+	for name, decision := range map[string]RetryDecision{
+		"fractional": RetryDecisionRetry{Delay: 1500 * time.Microsecond, Source: RetrySourceBackoff},
+		"negative":   RetryDecisionRetry{Delay: -time.Millisecond, Source: RetrySourceBackoff},
+	} {
+		opts := DefaultClientOptions()
+		opts.RetryPolicy = fixedPolicy{decision: decision}
+		err, attempts := dispatchObserved(t, opts)
+		if err == nil || err.Kind != ErrKindInternal {
+			t.Fatalf("%s: want internal, got %v", name, err)
+		}
+		if len(attempts) != 1 {
+			t.Fatalf("%s: want one attempt, got %d", name, len(attempts))
+		}
+	}
+}
+
+func TestResilientRetryRetriesATransportErrorBeforeAnyHead(t *testing.T) {
+	params := DefaultRetryParams()
+	params.MaxRetries = 2
+	params.BackoffBase = 0
+	params.BackoffCeiling = 0
+	policy, err := NewResilientRetry(params, DefaultMaxElapsed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := DefaultClientOptions()
+	opts.RetryPolicy = policy
+	callErr, attempts := dispatchObserved(t, opts)
+	if callErr == nil || callErr.Kind != ErrKindHTTP {
+		t.Fatalf("want http, got %v", callErr)
+	}
+	if len(attempts) != 3 || attempts[0].Retry == nil || attempts[1].Retry == nil || attempts[2].Retry != nil {
+		t.Fatalf("want two retried attempts and a last one, got %+v", attempts)
+	}
+}
+
+func TestNilRetryPolicySelectsRateLimitRetryDefaults(t *testing.T) {
+	opts := ClientOptions{}.withDefaults()
+	policy, ok := opts.RetryPolicy.(*RateLimitRetry)
+	if !ok {
+		t.Fatalf("want *RateLimitRetry, got %T", opts.RetryPolicy)
+	}
+	p := policy.Params()
+	if p.MaxRetries != DefaultMaxRetries || p.BackoffBase != DefaultBackoffBase ||
+		p.BackoffCeiling != DefaultBackoffCeiling || p.MaxRetryAfter != DefaultMaxRetryAfter || p.Random == nil {
+		t.Fatalf("want the defaults, got %+v", p)
+	}
+	if opts.Limiter != nil {
+		t.Fatalf("a nil Limiter must stay unset")
+	}
+	if _, ok := DefaultClientOptions().RetryPolicy.(*RateLimitRetry); !ok {
+		t.Fatalf("DefaultClientOptions must carry RateLimitRetry")
+	}
+}
+
+func TestShippedPoliciesRefuseNegativeParameters(t *testing.T) {
+	for name, mutate := range map[string]func(*RetryParams){
+		"negative retries": func(p *RetryParams) { p.MaxRetries = -1 },
+		"negative base":    func(p *RetryParams) { p.BackoffBase = -time.Millisecond },
+		"negative max":     func(p *RetryParams) { p.MaxRetryAfter = -time.Millisecond },
+	} {
+		params := DefaultRetryParams()
+		mutate(&params)
+		if _, err := NewRateLimitRetry(params); constructionOutcome(err) != "configuration" {
+			t.Errorf("%s: want configuration, got %v", name, err)
+		}
+	}
+	if _, err := NewResilientRetry(DefaultRetryParams(), -time.Second); constructionOutcome(err) != "configuration" {
+		t.Errorf("negative max elapsed: want configuration, got %v", err)
+	}
+	params := DefaultAimdParams()
+	params.MaxQueueWait = -time.Second
+	if _, err := NewAimdLimiter(params); constructionOutcome(err) != "configuration" {
+		t.Errorf("negative max queue wait: want configuration, got %v", err)
+	}
+	params = DefaultAimdParams()
+	params.Key = ""
+	if _, err := NewAimdCore(params); constructionOutcome(err) != "configuration" {
+		t.Errorf("empty key: want configuration, got %v", err)
+	}
+}
+
+type refusingLimiter struct{}
+
+func (refusingLimiter) Acquire(context.Context, CallInfo) (Permit, error) {
+	secs := uint64(2)
+	return nil, NewRateLimitedErrorWithReason(RateLimitReasonLimiter, &secs)
+}
+
+type panickingLimiter struct{}
+
+func (panickingLimiter) Acquire(context.Context, CallInfo) (Permit, error) { panic("limiter panics") }
+
+func TestLimiterRefusalEndsTheCallWithoutAnAttempt(t *testing.T) {
+	opts := DefaultClientOptions()
+	opts.Limiter = refusingLimiter{}
+	err, attempts := dispatchObserved(t, opts)
+	if err == nil || err.Kind != ErrKindRateLimited || err.RateLimitReason != RateLimitReasonLimiter ||
+		err.RetryAfterSeconds == nil || *err.RetryAfterSeconds != 2 {
+		t.Fatalf("want the limiter's refusal, got %v", err)
+	}
+	if len(attempts) != 0 {
+		t.Fatalf("want no attempt, got %d", len(attempts))
+	}
+}
+
+func TestPanickingLimiterEndsTheCallAsInternal(t *testing.T) {
+	opts := DefaultClientOptions()
+	opts.Limiter = panickingLimiter{}
+	err, attempts := dispatchObserved(t, opts)
+	if err == nil || err.Kind != ErrKindInternal {
+		t.Fatalf("want internal, got %v", err)
+	}
+	if len(attempts) != 0 {
+		t.Fatalf("want no attempt, got %d", len(attempts))
+	}
+}
+
+func dispatchCallInfo(model string) CallInfo {
+	return CallInfo{Operation: OperationDispatch, Provider: "loopback", ProviderKind: ProviderKindOpenAICompatible, Model: model}
+}
+
+func TestAdmittedAttemptReportsItsQueueTimeAndReleasesItsPlace(t *testing.T) {
+	limiter, err := NewAimdLimiter(DefaultAimdParams())
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := DefaultClientOptions()
+	opts.Limiter = limiter
+	callErr, attempts := dispatchObserved(t, opts)
+	if callErr == nil || callErr.Kind != ErrKindHTTP {
+		t.Fatalf("want http, got %v", callErr)
+	}
+	if len(attempts) != 1 || attempts[0].QueuedMs == nil {
+		t.Fatalf("want one attempt with queued_ms, got %+v", attempts)
+	}
+	if snap := limiter.Snapshot(dispatchCallInfo("m")); snap.InFlight != 0 {
+		t.Fatalf("want the place given back, got %+v", snap)
+	}
+}
+
+// A limiter whose admission outlasts the unary deadline ends the call as upstream_timeout.
+func TestLimiterWaitIsBoundedByTheUnaryDeadline(t *testing.T) {
+	params := DefaultAimdParams()
+	params.InitialLimit = 1
+	limiter, err := NewAimdLimiter(params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := limiter.Acquire(context.Background(), dispatchCallInfo("m"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Release(AttemptOutcome{})
+	opts := DefaultClientOptions()
+	opts.Limiter = limiter
+	opts.UnaryDeadline = 50 * time.Millisecond
+	callErr, attempts := dispatchObserved(t, opts)
+	if callErr == nil || callErr.Kind != ErrKindUpstreamTimeout || callErr.Phase != TimeoutPhaseRequestDeadline {
+		t.Fatalf("want upstream_timeout request_deadline, got %v", callErr)
+	}
+	if len(attempts) != 0 {
+		t.Fatalf("want no attempt, got %d", len(attempts))
+	}
+	if snap := limiter.Snapshot(dispatchCallInfo("m")); snap.Waiting != 0 || snap.InFlight != 1 {
+		t.Fatalf("want the timed-out waiter gone, got %+v", snap)
+	}
+}
+
+type outcomeLimiter struct {
+	mu       sync.Mutex
+	outcomes []AttemptOutcome
+	released chan struct{}
+}
+
+func (l *outcomeLimiter) Acquire(context.Context, CallInfo) (Permit, error) {
+	return outcomePermit{l}, nil
+}
+
+type outcomePermit struct{ l *outcomeLimiter }
+
+func (p outcomePermit) Release(o AttemptOutcome) {
+	p.l.mu.Lock()
+	p.l.outcomes = append(p.l.outcomes, o)
+	p.l.mu.Unlock()
+	p.l.released <- struct{}{}
+}
+
+// A stream closed before it ended is released once, as cancelled, with the 2xx status it started with.
+func TestClosedStreamReleasesItsPermitAsCancelled(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("X-Request-Id", "r-1")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"}}]}\n\n"))
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	limiter := &outcomeLimiter{released: make(chan struct{}, 4)}
+	opts := DefaultClientOptions()
+	opts.Limiter = limiter
+	stream, err := loopbackProvider(t, server.URL, opts).DispatchStream(context.Background(), pingRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // model_id, then the text delta
+		if _, more, err := stream.Next(); err != nil || !more {
+			t.Fatalf("stream ended early: %v", err)
+		}
+	}
+	_ = stream.Close()
+	select {
+	case <-limiter.released:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the permit was not released")
+	}
+	time.Sleep(20 * time.Millisecond)
+	limiter.mu.Lock()
+	defer limiter.mu.Unlock()
+	if len(limiter.outcomes) != 1 {
+		t.Fatalf("want exactly one release, got %d", len(limiter.outcomes))
+	}
+	o := limiter.outcomes[0]
+	if o.Error == nil || o.Error.Kind != ErrKindCancelled || o.HTTPStatus == nil || *o.HTTPStatus != 200 ||
+		o.SafeHeaders["x-request-id"] != "r-1" {
+		t.Fatalf("want cancelled with status 200 and safe headers, got %+v", o)
+	}
+}
+
+func onePlace(t *testing.T, maxQueueWait time.Duration) *AimdLimiter {
+	t.Helper()
+	params := DefaultAimdParams()
+	params.InitialLimit = 1
+	params.MaxQueueWait = maxQueueWait
+	limiter, err := NewAimdLimiter(params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return limiter
+}
+
+func waitForWaiting(t *testing.T, limiter *AimdLimiter, want int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for limiter.Snapshot(dispatchCallInfo("m")).Waiting != want {
+		if time.Now().After(deadline) {
+			t.Fatalf("want %d waiting, got %+v", want, limiter.Snapshot(dispatchCallInfo("m")))
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestWaitingAttemptIsAdmittedWhenAPlaceIsReleased(t *testing.T) {
+	limiter := onePlace(t, 5*time.Second)
+	first, err := limiter.Acquire(context.Background(), dispatchCallInfo("m"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiter := make(chan error, 1)
+	go func() {
+		_, err := limiter.Acquire(context.Background(), dispatchCallInfo("m"))
+		waiter <- err
+	}()
+	waitForWaiting(t, limiter, 1)
+	status := 200
+	first.Release(AttemptOutcome{HTTPStatus: &status})
+	if err := <-waiter; err != nil {
+		t.Fatalf("want admitted, got %v", err)
+	}
+}
+
+func TestWaitingAttemptIsRefusedAfterMaxQueueWait(t *testing.T) {
+	limiter := onePlace(t, 50*time.Millisecond)
+	if _, err := limiter.Acquire(context.Background(), dispatchCallInfo("m")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := limiter.Acquire(context.Background(), dispatchCallInfo("m"))
+	var pe *LlmProviderError
+	if !errors.As(err, &pe) || pe.Kind != ErrKindRateLimited || pe.RateLimitReason != RateLimitReasonLimiter || pe.RetryAfterSeconds != nil {
+		t.Fatalf("want a limiter refusal without a hint, got %v", err)
+	}
+	if snap := limiter.Snapshot(dispatchCallInfo("m")); snap.Waiting != 0 {
+		t.Fatalf("want the queue empty, got %+v", snap)
+	}
+}
+
+func TestCancelledWaiterLeavesTheQueue(t *testing.T) {
+	limiter := onePlace(t, 5*time.Second)
+	held, err := limiter.Acquire(context.Background(), dispatchCallInfo("m"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	waiter := make(chan error, 1)
+	go func() {
+		_, err := limiter.Acquire(ctx, dispatchCallInfo("m"))
+		waiter <- err
+	}()
+	waitForWaiting(t, limiter, 1)
+	cancel()
+	var pe *LlmProviderError
+	if err := <-waiter; !errors.As(err, &pe) || pe.Kind != ErrKindCancelled {
+		t.Fatalf("want cancelled, got %v", err)
+	}
+	if snap := limiter.Snapshot(dispatchCallInfo("m")); snap.Waiting != 0 {
+		t.Fatalf("want the queue empty, got %+v", snap)
+	}
+	status := 200
+	held.Release(AttemptOutcome{HTTPStatus: &status})
+	if snap := limiter.Snapshot(dispatchCallInfo("m")); snap.InFlight != 0 || snap.Waiting != 0 {
+		t.Fatalf("want nothing in flight or waiting, got %+v", snap)
+	}
+}
+
+// Many goroutines share one limiter: every place is given back and the queue drains.
+func TestAimdLimiterUnderConcurrency(t *testing.T) {
+	limiter := onePlace(t, 5*time.Second)
+	var wg sync.WaitGroup
+	for range 32 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			permit, err := limiter.Acquire(context.Background(), dispatchCallInfo("m"))
+			if err != nil {
+				t.Errorf("acquire: %v", err)
+				return
+			}
+			status := 200
+			permit.Release(AttemptOutcome{HTTPStatus: &status})
+		}()
+	}
+	wg.Wait()
+	if snap := limiter.Snapshot(dispatchCallInfo("m")); snap.InFlight != 0 || snap.Waiting != 0 {
+		t.Fatalf("want nothing in flight or waiting, got %+v", snap)
+	}
+}

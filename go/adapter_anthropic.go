@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"strings"
 	"sync"
-	"time"
 	"unicode/utf8"
 )
 
@@ -89,7 +88,7 @@ func NewAnthropicProvider(
 		authHeaderName: authHeaderName,
 		authHeaderVal:  newSecretBytes(authHeaderVal),
 		sendOAuthBeta:  sendOAuthBeta,
-		egress:         newHTTPEgress(options),
+		egress:         newHTTPEgress(options, profile),
 		capabilities:   caps,
 	}, nil
 }
@@ -221,29 +220,27 @@ func (p *AnthropicProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmR
 	}
 	endpoint := p.endpointURL()
 
-	status, headers, rawBody, err := p.egress.sendUnaryWithRetry(ctx, func(reqCtx context.Context) (*http.Request, error) {
-		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
-		if err != nil {
-			return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-		}
-		if err := p.applyHeaders(httpReq, false); err != nil {
-			return nil, err
-		}
-		return httpReq, nil
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	if status < 200 || status >= 300 {
-		return nil, classifyAnthropicError(status, headers, rawBody, req.Model, p.egress.Options().MaxRetryAfter)
-	}
-
-	val, err := decodeJSONMap(rawBody)
-	if err != nil {
-		return nil, NewParseError(fmt.Sprintf("invalid Anthropic JSON: %v", err))
-	}
-	return parseAnthropicBody(val, req.Model)
+	return unaryCall(p.egress, ctx, dispatchCall(req.Model),
+		func(reqCtx context.Context) (*http.Request, error) {
+			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
+			if err != nil {
+				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
+			}
+			if err := p.applyHeaders(httpReq, false); err != nil {
+				return nil, err
+			}
+			return httpReq, nil
+		},
+		func(r errorResponse) *LlmProviderError { return classifyAnthropicError(r, req.Model) },
+		func(rawBody []byte) (*LlmResponse, error) {
+			val, err := decodeJSONMap(rawBody)
+			if err != nil {
+				return nil, NewParseError(fmt.Sprintf("invalid Anthropic JSON: %v", err))
+			}
+			return parseAnthropicBody(val, req.Model)
+		},
+		responseUsage,
+	)
 }
 
 func (p *AnthropicProvider) DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error) {
@@ -266,27 +263,21 @@ func (p *AnthropicProvider) DispatchStream(ctx context.Context, req LlmRequest) 
 	}
 	endpoint := p.endpointURL()
 
-	resp, cancelReq, err := p.egress.sendStreamWithRetry(ctx, func(reqCtx context.Context) (*http.Request, error) {
-		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
-		if err != nil {
-			return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-		}
-		if err := p.applyHeaders(httpReq, true); err != nil {
-			return nil, err
-		}
-		return httpReq, nil
-	})
+	head, err := p.egress.stream(ctx, dispatchStreamCall(req.Model),
+		func(reqCtx context.Context) (*http.Request, error) {
+			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
+			if err != nil {
+				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
+			}
+			if err := p.applyHeaders(httpReq, true); err != nil {
+				return nil, err
+			}
+			return httpReq, nil
+		},
+		func(r errorResponse) *LlmProviderError { return classifyAnthropicError(r, req.Model) },
+	)
 	if err != nil {
 		return nil, err
-	}
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		headers := resp.Header.Clone()
-		rawBody, readErr := p.egress.readErrorBody(ctx, resp, cancelReq)
-		if readErr != nil {
-			return nil, readErr
-		}
-		return nil, classifyAnthropicError(resp.StatusCode, headers, rawBody, req.Model, p.egress.Options().MaxRetryAfter)
 	}
 
 	initial := []StreamingChunk{ModelIDChunk{Model: req.Model}}
@@ -294,7 +285,7 @@ func (p *AnthropicProvider) DispatchStream(ctx context.Context, req LlmRequest) 
 		model:      req.Model,
 		blockKinds: make(map[uint64]string),
 	}
-	return p.egress.spawnSSEStream(ctx, resp, cancelReq, initial, translator.translate), nil
+	return p.egress.spawnSSEStream(ctx, head, initial, translator.translate), nil
 }
 
 func (p *AnthropicProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
@@ -308,33 +299,29 @@ func (p *AnthropicProvider) ListModels(ctx context.Context) ([]ModelInfo, error)
 	models := []ModelInfo{}
 	seenCursors := make(map[string]struct{})
 	afterID := ""
+	call := listModelsCall()
 
 	for page := 1; page <= MaxModelListPages; page++ {
 		endpoint := p.modelsURL(afterID)
-		status, headers, rawBody, err := p.egress.sendUnaryWithRetry(ctx, func(reqCtx context.Context) (*http.Request, error) {
-			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
-			if err != nil {
-				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-			}
-			if err := p.applyAuthAndVersionHeaders(httpReq); err != nil {
-				return nil, err
-			}
-			return httpReq, nil
-		})
+		pageBody, err := unaryCall(p.egress, ctx, call,
+			func(reqCtx context.Context) (*http.Request, error) {
+				httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
+				if err != nil {
+					return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
+				}
+				if err := p.applyAuthAndVersionHeaders(httpReq); err != nil {
+					return nil, err
+				}
+				return httpReq, nil
+			},
+			func(r errorResponse) *LlmProviderError { return classifyAnthropicError(r, "") },
+			parseModelsPage("Anthropic"),
+			noUsage[modelsPage],
+		)
 		if err != nil {
 			return nil, err
 		}
-		if status < 200 || status >= 300 {
-			return nil, classifyAnthropicError(status, headers, rawBody, "", p.egress.Options().MaxRetryAfter)
-		}
-
-		if !utf8.Valid(rawBody) {
-			return nil, NewParseError("invalid Anthropic models JSON: the body is not UTF-8")
-		}
-		val, err := decodeJSONMap(rawBody)
-		if err != nil {
-			return nil, NewParseError(fmt.Sprintf("invalid Anthropic models JSON: %v", err))
-		}
+		val, rawBody := pageBody.val, pageBody.raw
 		items, ok := jsonSlice(val, "data")
 		if !ok {
 			return nil, NewParseError("Anthropic models response missing 'data' array")
@@ -773,15 +760,10 @@ func isAnthropicContextOverflow(msg string) bool {
 		strings.HasPrefix(lower, "input length and `max_tokens` exceed context limit")
 }
 
-func classifyAnthropicError(
-	status int,
-	headers http.Header,
-	rawBody []byte,
-	model string,
-	maxRetryAfter time.Duration,
-) *LlmProviderError {
-	raw := string(rawBody)
-	if val, err := decodeJSONMap(rawBody); err == nil {
+func classifyAnthropicError(r errorResponse, model string) *LlmProviderError {
+	status := r.status
+	raw := string(r.body)
+	if val, err := decodeJSONMap(r.body); err == nil {
 		if errObj, ok := jsonMap(val, "error"); ok {
 			ty, _ := jsonString(errObj, "type")
 			msg, hasMsg := jsonString(errObj, "message")
@@ -794,10 +776,10 @@ func classifyAnthropicError(
 				return NewContextExceededError(model, nil, nil)
 			}
 			if ty != "" {
-				return classifyGenericStatus(status, headers, fmt.Sprintf("%s: %s", ty, msg), maxRetryAfter)
+				return classifyGenericStatus(r, fmt.Sprintf("%s: %s", ty, msg))
 			}
-			return classifyGenericStatus(status, headers, msg, maxRetryAfter)
+			return classifyGenericStatus(r, msg)
 		}
 	}
-	return classifyGenericStatus(status, headers, raw, maxRetryAfter)
+	return classifyGenericStatus(r, raw)
 }

@@ -98,7 +98,7 @@ func NewOpenAICompatibleProvider(
 		authHeader:   newSecretBytes(authHeader),
 		hasAuth:      hasAuth,
 		dialect:      dialect,
-		egress:       newHTTPEgress(options),
+		egress:       newHTTPEgress(options, profile),
 		capabilities: caps,
 	}, nil
 }
@@ -147,7 +147,7 @@ func NewOpenRouterProvider(
 		authHeader:   newSecretBytes(authHeader),
 		hasAuth:      true,
 		dialect:      chatDialectOpenRouter,
-		egress:       newHTTPEgress(options),
+		egress:       newHTTPEgress(options, profile),
 		capabilities: caps,
 	}, nil
 }
@@ -325,17 +325,13 @@ func (p *OpenAIChatProvider) applyHeaders(req *http.Request, stream bool) error 
 	return nil
 }
 
-func (p *OpenAIChatProvider) classifyError(status int, headers http.Header, rawBody []byte, model string) *LlmProviderError {
+func (p *OpenAIChatProvider) classifyError(r errorResponse, model string) *LlmProviderError {
 	if p.dialect == chatDialectOpenRouter {
-		if err := classifyOpenRouterError(status, rawBody); err != nil {
+		if err := classifyOpenRouterError(r.status, r.body); err != nil {
 			return err
 		}
 	}
-	if classified, msg, ok := parseOpenAIError(status, rawBody, model); ok {
-		return classified
-	} else {
-		return classifyGenericStatus(status, headers, msg, p.egress.Options().MaxRetryAfter)
-	}
+	return classifyOpenAIError(r, model)
 }
 
 func (p *OpenAIChatProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
@@ -361,34 +357,33 @@ func (p *OpenAIChatProvider) Dispatch(ctx context.Context, req LlmRequest) (*Llm
 		return nil, err
 	}
 
-	status, headers, rawBody, err := p.egress.sendUnaryWithRetry(ctx, func(reqCtx context.Context) (*http.Request, error) {
-		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
-		if err != nil {
-			return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-		}
-		if err := p.applyHeaders(httpReq, false); err != nil {
-			return nil, err
-		}
-		return httpReq, nil
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	if status < 200 || status >= 300 {
-		return nil, p.classifyError(status, headers, rawBody, req.Model)
-	}
-
-	val, err := decodeJSONMap(rawBody)
-	if err != nil {
-		return nil, NewParseError(fmt.Sprintf("invalid Chat Completions JSON: %v", err))
-	}
-	// A 2xx body can carry a top-level error instead of a completion (OpenRouter sends one when the upstream
-	// provider fails after the headers went out); it is classified like the same error in a stream chunk.
-	if errObj, ok := jsonMap(val, "error"); ok {
-		return nil, classifyChatStreamError(val, errObj, req.Model, p.dialect == chatDialectOpenRouter)
-	}
-	return parseChatBody(val, req.Model, p.dialect == chatDialectOpenRouter)
+	return unaryCall(p.egress, ctx, dispatchCall(req.Model),
+		func(reqCtx context.Context) (*http.Request, error) {
+			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
+			if err != nil {
+				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
+			}
+			if err := p.applyHeaders(httpReq, false); err != nil {
+				return nil, err
+			}
+			return httpReq, nil
+		},
+		func(r errorResponse) *LlmProviderError { return p.classifyError(r, req.Model) },
+		func(rawBody []byte) (*LlmResponse, error) {
+			val, err := decodeJSONMap(rawBody)
+			if err != nil {
+				return nil, NewParseError(fmt.Sprintf("invalid Chat Completions JSON: %v", err))
+			}
+			// A 2xx body can carry a top-level error instead of a completion (OpenRouter sends one when the
+			// upstream provider fails after the headers went out); it is classified like the same error in a
+			// stream chunk.
+			if errObj, ok := jsonMap(val, "error"); ok {
+				return nil, classifyChatStreamError(val, errObj, req.Model, p.dialect == chatDialectOpenRouter)
+			}
+			return parseChatBody(val, req.Model, p.dialect == chatDialectOpenRouter)
+		},
+		responseUsage,
+	)
 }
 
 func (p *OpenAIChatProvider) DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error) {
@@ -414,27 +409,21 @@ func (p *OpenAIChatProvider) DispatchStream(ctx context.Context, req LlmRequest)
 		return nil, err
 	}
 
-	resp, cancelReq, err := p.egress.sendStreamWithRetry(ctx, func(reqCtx context.Context) (*http.Request, error) {
-		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
-		if err != nil {
-			return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-		}
-		if err := p.applyHeaders(httpReq, true); err != nil {
-			return nil, err
-		}
-		return httpReq, nil
-	})
+	head, err := p.egress.stream(ctx, dispatchStreamCall(req.Model),
+		func(reqCtx context.Context) (*http.Request, error) {
+			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
+			if err != nil {
+				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
+			}
+			if err := p.applyHeaders(httpReq, true); err != nil {
+				return nil, err
+			}
+			return httpReq, nil
+		},
+		func(r errorResponse) *LlmProviderError { return p.classifyError(r, req.Model) },
+	)
 	if err != nil {
 		return nil, err
-	}
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		headers := resp.Header.Clone()
-		rawBody, readErr := p.egress.readErrorBody(ctx, resp, cancelReq)
-		if readErr != nil {
-			return nil, readErr
-		}
-		return nil, p.classifyError(resp.StatusCode, headers, rawBody, req.Model)
 	}
 
 	initial := []StreamingChunk{ModelIDChunk{Model: req.Model}}
@@ -442,7 +431,7 @@ func (p *OpenAIChatProvider) DispatchStream(ctx context.Context, req LlmRequest)
 		isOpenRouter: p.dialect == chatDialectOpenRouter,
 		model:        req.Model,
 	}
-	return p.egress.spawnSSEStream(ctx, resp, cancelReq, initial, translator.translate), nil
+	return p.egress.spawnSSEStream(ctx, head, initial, translator.translate), nil
 }
 
 func (p *OpenAIChatProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
@@ -456,23 +445,23 @@ func (p *OpenAIChatProvider) ListModels(ctx context.Context) ([]ModelInfo, error
 	if err != nil {
 		return nil, err
 	}
-	status, headers, rawBody, err := p.egress.sendUnaryWithRetry(ctx, func(reqCtx context.Context) (*http.Request, error) {
-		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
-		if err != nil {
-			return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-		}
-		if err := p.applyAuthAndVendorHeaders(httpReq); err != nil {
-			return nil, err
-		}
-		return httpReq, nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	if status < 200 || status >= 300 {
-		return nil, p.classifyError(status, headers, rawBody, "")
-	}
-	return parseOpenAIModelsList(p, rawBody, p.dialect == chatDialectOpenRouter)
+	return unaryCall(p.egress, ctx, listModelsCall(),
+		func(reqCtx context.Context) (*http.Request, error) {
+			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
+			if err != nil {
+				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
+			}
+			if err := p.applyAuthAndVendorHeaders(httpReq); err != nil {
+				return nil, err
+			}
+			return httpReq, nil
+		},
+		func(r errorResponse) *LlmProviderError { return p.classifyError(r, "") },
+		func(rawBody []byte) ([]ModelInfo, error) {
+			return parseOpenAIModelsList(p, rawBody, p.dialect == chatDialectOpenRouter)
+		},
+		noUsage[[]ModelInfo],
+	)
 }
 
 func classifyOpenRouterError(status int, rawBody []byte) *LlmProviderError {

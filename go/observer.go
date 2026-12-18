@@ -29,15 +29,7 @@ const (
 	OperationListModels     Operation = "list_models"
 )
 
-// RetrySource says whether a retry wait came from Retry-After or from the backoff curve.
-type RetrySource string
-
-const (
-	RetrySourceRetryAfter RetrySource = "retry_after"
-	RetrySourceBackoff    RetrySource = "backoff"
-)
-
-// RetryWait is the wait that follows a 429 that will be retried.
+// RetryWait is the wait the retry policy decided on after an attempt (spec §6.2).
 type RetryWait struct {
 	DelayMs uint64      `json:"delay_ms"`
 	Source  RetrySource `json:"source"`
@@ -54,6 +46,8 @@ type AttemptEndEvent struct {
 	DurationMs  uint64            `json:"duration_ms"`
 	SafeHeaders map[string]string `json:"safe_headers"`
 	Retry       *RetryWait        `json:"retry,omitempty"`
+	// QueuedMs is present only when a Limiter is set: what this attempt waited in Acquire (spec §6.2.5).
+	QueuedMs *uint64 `json:"queued_ms,omitempty"`
 }
 
 // CallOutcome is how a call ended.
@@ -122,8 +116,8 @@ func callFromContext(ctx context.Context) *observedCall {
 }
 
 // reportAttempt reports one finished HTTP attempt of the observed call in ctx; it does nothing outside
-// one. status is 0 when no response head arrived.
-func reportAttempt(ctx context.Context, status int, headers http.Header, sentAt time.Time, retry *RetryWait) {
+// one. status is 0 when no response head arrived; queued is nil when no Limiter is set.
+func reportAttempt(ctx context.Context, status int, headers http.Header, duration time.Duration, retry *RetryWait, queued *time.Duration) {
 	call := callFromContext(ctx)
 	if call == nil {
 		return
@@ -132,9 +126,13 @@ func reportAttempt(ctx context.Context, status int, headers http.Header, sentAt 
 		CallID:      call.callID,
 		Operation:   call.operation,
 		Attempt:     int(call.attempts.Add(1)),
-		DurationMs:  millis(time.Since(sentAt)),
+		DurationMs:  millis(duration),
 		SafeHeaders: map[string]string{},
 		Retry:       retry,
+	}
+	if queued != nil {
+		ms := millis(*queued)
+		event.QueuedMs = &ms
 	}
 	if status != 0 {
 		event.HTTPStatus = &status

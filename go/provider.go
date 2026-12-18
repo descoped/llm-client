@@ -15,29 +15,24 @@ import (
 )
 
 const (
-	DefaultConnectTimeout      = 30 * time.Second
-	DefaultUnaryDeadline       = 120 * time.Second
-	DefaultAwaitingResponse    = 600 * time.Second
-	DefaultStreamIdle          = 600 * time.Second
-	DefaultRetryBackoffBase    = 500 * time.Millisecond
-	DefaultRetryBackoffCeiling = 8 * time.Second
-	DefaultMaxRetryAfter       = 60 * time.Second
-	MaxRateLimitRetries        = 6
-	MaxModelListPages          = 20
+	DefaultConnectTimeout   = 30 * time.Second
+	DefaultUnaryDeadline    = 120 * time.Second
+	DefaultAwaitingResponse = 600 * time.Second
+	DefaultStreamIdle       = 600 * time.Second
+	MaxModelListPages       = 20
 )
 
-// ClientOptions configures timeouts, retry budgets, and optional provider settings.
+// ClientOptions configures timeouts, the retry policy and limiter, and optional provider settings.
 type ClientOptions struct {
-	ConnectTimeout                time.Duration
-	UnaryDeadline                 time.Duration
-	AwaitingResponse              time.Duration
-	StreamIdle                    time.Duration
-	RetryBackoffBase              time.Duration
-	RetryBackoffBaseSet           bool
-	RetryBackoffCeiling           time.Duration
-	MaxRetryAfter                 time.Duration
-	MaxRateLimitRetries           int
-	MaxRateLimitRetriesSet        bool
+	ConnectTimeout   time.Duration
+	UnaryDeadline    time.Duration
+	AwaitingResponse time.Duration
+	StreamIdle       time.Duration
+	// RetryPolicy decides whether a failed attempt is retried (spec §6.2); nil selects RateLimitRetry
+	// with its defaults.
+	RetryPolicy RetryPolicy
+	// Limiter, when set, admits each attempt (spec §6.2.5); nil means no admission step.
+	Limiter                       Limiter
 	CapabilitiesOverride          CapabilitySet
 	OpenRouterReferer             *string
 	OpenRouterTitle               *string
@@ -49,22 +44,18 @@ type ClientOptions struct {
 // DefaultClientOptions returns a ClientOptions populated with normative defaults.
 func DefaultClientOptions() ClientOptions {
 	return ClientOptions{
-		ConnectTimeout:         DefaultConnectTimeout,
-		UnaryDeadline:          DefaultUnaryDeadline,
-		AwaitingResponse:       DefaultAwaitingResponse,
-		StreamIdle:             DefaultStreamIdle,
-		RetryBackoffBase:       DefaultRetryBackoffBase,
-		RetryBackoffBaseSet:    true,
-		RetryBackoffCeiling:    DefaultRetryBackoffCeiling,
-		MaxRetryAfter:          DefaultMaxRetryAfter,
-		MaxRateLimitRetries:    MaxRateLimitRetries,
-		MaxRateLimitRetriesSet: true,
+		ConnectTimeout:   DefaultConnectTimeout,
+		UnaryDeadline:    DefaultUnaryDeadline,
+		AwaitingResponse: DefaultAwaitingResponse,
+		StreamIdle:       DefaultStreamIdle,
+		RetryPolicy:      defaultRetryPolicy(),
 	}
 }
 
 // validate refuses unusable options before any provider or network exists (spec §6.1). In Go the zero
-// value of a duration or of MaxRateLimitRetries means "use the default" (see withDefaults), so only
-// negative values are refused; referer and title must be non-blank single-line printable ASCII.
+// value of a duration means "use the default" (see withDefaults), so only negative values are refused;
+// referer and title must be non-blank single-line printable ASCII. The shipped retry policies and
+// limiter validate their own parameters when they are constructed.
 func (o ClientOptions) validate() *LlmProviderError {
 	if o.Observer != nil {
 		return NewConfigurationError("ClientOptions.Observer is honoured by CreateProvider and the direct factories, not by a concrete adapter constructor")
@@ -77,16 +68,10 @@ func (o ClientOptions) validate() *LlmProviderError {
 		{"UnaryDeadline", o.UnaryDeadline},
 		{"AwaitingResponse", o.AwaitingResponse},
 		{"StreamIdle", o.StreamIdle},
-		{"RetryBackoffBase", o.RetryBackoffBase},
-		{"RetryBackoffCeiling", o.RetryBackoffCeiling},
-		{"MaxRetryAfter", o.MaxRetryAfter},
 	} {
 		if d.value < 0 {
 			return NewConfigurationError("ClientOptions." + d.name + " must not be negative")
 		}
-	}
-	if o.MaxRateLimitRetries < 0 {
-		return NewConfigurationError("ClientOptions.MaxRateLimitRetries must not be negative")
 	}
 	for _, h := range []struct {
 		name  string
@@ -127,17 +112,8 @@ func (o ClientOptions) withDefaults() ClientOptions {
 	if o.StreamIdle <= 0 {
 		o.StreamIdle = DefaultStreamIdle
 	}
-	if !o.RetryBackoffBaseSet && o.RetryBackoffBase == 0 {
-		o.RetryBackoffBase = DefaultRetryBackoffBase
-	}
-	if o.RetryBackoffCeiling <= 0 {
-		o.RetryBackoffCeiling = DefaultRetryBackoffCeiling
-	}
-	if o.MaxRetryAfter <= 0 {
-		o.MaxRetryAfter = DefaultMaxRetryAfter
-	}
-	if !o.MaxRateLimitRetriesSet && o.MaxRateLimitRetries == 0 {
-		o.MaxRateLimitRetries = MaxRateLimitRetries
+	if o.RetryPolicy == nil {
+		o.RetryPolicy = defaultRetryPolicy()
 	}
 	return o
 }
