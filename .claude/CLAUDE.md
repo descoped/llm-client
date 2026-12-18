@@ -8,7 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 North Star), TypeScript (`@descoped/llm-client`), Python (`descoped-llm-client` / `descoped_llm_client`), Java
 (`io.descoped.llm:llm-client`, JPMS `io.descoped.llm.client`), and Go (`github.com/descoped/llm-client/go`). It owns one
 boundary: **validated parameters & credentials → vendor wire request → typed response or chunk stream**. There are no
-chains, prompt templates, agent loops, memory stores, RAG pipelines, config-file loaders, or proxy/gateway servers.
+chains, prompt templates, memory stores, RAG pipelines, config-file loaders, or proxy/gateway servers.
 
 **Status:** released. All five implementations pass 100% of `tck/manifest.json`. The packages are on crates.io, npm,
 PyPI, Maven Central and the Go module proxy; a release publishes only the packages it changes (`RELEASING.md`), and
@@ -43,7 +43,7 @@ disagrees with a TCK case, fix the language, not the fixture, unless `spec/v0.1.
   commit as public. Never include private repository names, private paths,
   internal URLs, personal data, or secrets in code, fixtures, docs, commits, or PRs. Write every implementation cleanly
   from scratch against `spec/v0.1.md`.
-- **Zero framework layer & standalone config-lib independence:** no chains, prompt templates, agent loops, memory
+- **Zero framework layer & standalone config-lib independence:** no chains, prompt templates, memory
   stores, RAG pipelines, proxy/gateway servers, or config-file/framework dependencies (no YAML/TOML/dotenv/Spring/Viper/
   Pydantic/figment in core libraries). Callers pass plain typed parameters or plain maps validated with strict
   unknown-key refusal. No backward-compatibility shims or dead code.

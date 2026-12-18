@@ -4,6 +4,12 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ## Unreleased
 
+### Changed
+
+- **Spec §1.1, READMEs, docs and site:** the lists of what llm-client leaves out no longer name agent loops; the
+  library serves any caller. Nothing changes in behaviour: §1.1 still forbids automatic tool executors, and
+  application control flow stays in the caller's code.
+
 ### Fixed
 
 - **TypeScript:** a vendor integer written with a fraction or an exponent (`"completion_tokens": 12.0`, `1e2`) is no longer read as an integer. `JSON.parse` gives `12.0` the same value as `12`, so TypeScript reported 12 tokens where Rust, Python, Java and Go report the count as unreported (spec §7). Integer fields are now read with the written form `JSON.parse` exposes; TCK wire case `wire/openai-chat/usage-counts-written-with-fraction-or-exponent-unreported` pins it in every language. Only vendor bodies and SSE data are read this way, and only whole numbers are recorded: tool arguments and the text `responseParseJson` reads are parsed as before. A runtime without `JSON.parse` source text access fails with `configuration` when a provider is built, before any request, instead of when the package is imported.

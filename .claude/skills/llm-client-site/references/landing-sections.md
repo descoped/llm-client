@@ -102,7 +102,7 @@ without its place in the code or a run.
 ## 11 What llm-client leaves out on purpose (row-thirds)
 
 - **Question**: What will I have to build myself?
-- **About**: facts of scope, not apologies: no chains, prompt templates, agent loops, memory stores, retrieval
+- **About**: facts of scope, not apologies: no chains, prompt templates, memory stores, retrieval
   pipelines, config-file loaders or proxy servers; no tool executor, no router, no bound-model object. The reason for
   each is the same boundary: validated parameters and credentials in, vendor wire request out, typed response or chunk
   stream back.

@@ -15,7 +15,7 @@ interchangeable.
 ## One narrow wire boundary
 
 `llm-client` translates validated parameters and credentials into native vendor HTTP requests and returns a typed
-response or chunk stream. Prompt templates, chains, tool execution, agent loops, memory stores, RAG pipelines, and
+response or chunk stream. Prompt templates, chains, tool execution, memory stores, RAG pipelines, and
 proxy or gateway servers stay in the host application.
 
 Limiting the library to this boundary keeps application control flow independent of any vendor SDK or orchestration
