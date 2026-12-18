@@ -1223,6 +1223,290 @@
       ]
     },
     {
+      "id": "vectors/limiter/withdraw-a-waiting-attempt",
+      "description": "A cancelled waiting attempt is withdrawn; the next waiting one keeps its place and is admitted when a place frees",
+      "operation": "aimd_sequence",
+      "limiter": {
+        "initial_limit": 1
+      },
+      "steps": [
+        {
+          "at_ms": 0,
+          "acquire": "a",
+          "call": {
+            "provider": "tck",
+            "provider_kind": "openai",
+            "model": "m1",
+            "operation": "dispatch"
+          },
+          "expect": "admitted"
+        },
+        {
+          "at_ms": 1,
+          "acquire": "b",
+          "call": {
+            "provider": "tck",
+            "provider_kind": "openai",
+            "model": "m1",
+            "operation": "dispatch"
+          },
+          "expect": "queued"
+        },
+        {
+          "at_ms": 2,
+          "acquire": "c",
+          "call": {
+            "provider": "tck",
+            "provider_kind": "openai",
+            "model": "m1",
+            "operation": "dispatch"
+          },
+          "expect": "queued"
+        },
+        {
+          "at_ms": 3,
+          "withdraw": "b",
+          "expect_step": {
+            "admitted": [],
+            "refused": []
+          }
+        },
+        {
+          "at_ms": 3,
+          "snapshot": {
+            "provider": "tck",
+            "provider_kind": "openai",
+            "model": "m1",
+            "operation": "dispatch"
+          },
+          "expect_snapshot": {
+            "limit": 1.0,
+            "in_flight": 1,
+            "waiting": 1,
+            "paused_until_ms": null
+          }
+        },
+        {
+          "at_ms": 4,
+          "withdraw": "a",
+          "expect_step": {
+            "admitted": [],
+            "refused": []
+          }
+        },
+        {
+          "at_ms": 5,
+          "release": "a",
+          "outcome": {
+            "http_status": 200,
+            "usage": true
+          },
+          "expect_step": {
+            "admitted": ["c"],
+            "refused": []
+          }
+        },
+        {
+          "at_ms": 5,
+          "snapshot": {
+            "provider": "tck",
+            "provider_kind": "openai",
+            "model": "m1",
+            "operation": "dispatch"
+          },
+          "expect_snapshot": {
+            "limit": 2.0,
+            "in_flight": 1,
+            "waiting": 0,
+            "paused_until_ms": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "vectors/limiter/growth-counts-old-epoch",
+      "description": "A good answer counts toward growth whatever the epoch it was admitted in",
+      "operation": "aimd_sequence",
+      "limiter": {
+        "initial_limit": 2
+      },
+      "steps": [
+        {
+          "at_ms": 0,
+          "acquire": "a",
+          "call": {
+            "provider": "tck",
+            "provider_kind": "openai",
+            "model": "m1",
+            "operation": "dispatch"
+          },
+          "expect": "admitted"
+        },
+        {
+          "at_ms": 0,
+          "acquire": "b",
+          "call": {
+            "provider": "tck",
+            "provider_kind": "openai",
+            "model": "m1",
+            "operation": "dispatch"
+          },
+          "expect": "admitted"
+        },
+        {
+          "at_ms": 1,
+          "release": "a",
+          "outcome": {
+            "http_status": 429,
+            "error": {
+              "kind": "rate_limited",
+              "reason": "rate"
+            }
+          },
+          "expect_step": {
+            "admitted": [],
+            "refused": []
+          }
+        },
+        {
+          "at_ms": 1,
+          "snapshot": {
+            "provider": "tck",
+            "provider_kind": "openai",
+            "model": "m1",
+            "operation": "dispatch"
+          },
+          "expect_snapshot": {
+            "limit": 1.4,
+            "in_flight": 1,
+            "waiting": 0,
+            "paused_until_ms": null
+          }
+        },
+        {
+          "at_ms": 2,
+          "release": "b",
+          "outcome": {
+            "http_status": 200,
+            "usage": true
+          },
+          "expect_step": {
+            "admitted": [],
+            "refused": []
+          }
+        },
+        {
+          "at_ms": 2,
+          "snapshot": {
+            "provider": "tck",
+            "provider_kind": "openai",
+            "model": "m1",
+            "operation": "dispatch"
+          },
+          "expect_snapshot": {
+            "limit": 2.4,
+            "in_flight": 0,
+            "waiting": 0,
+            "paused_until_ms": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "vectors/limiter/step-order-across-keys",
+      "description": "A step that spans keys lists them by (profile id, model): the pauses of both end at once and m1's waiter comes before m2's although m2's arrived first",
+      "operation": "aimd_sequence",
+      "limiter": {
+        "initial_limit": 2
+      },
+      "steps": [
+        {
+          "at_ms": 0,
+          "acquire": "x",
+          "call": {
+            "provider": "tck",
+            "provider_kind": "openai",
+            "model": "m2",
+            "operation": "dispatch"
+          },
+          "expect": "admitted"
+        },
+        {
+          "at_ms": 0,
+          "release": "x",
+          "outcome": {
+            "http_status": 429,
+            "error": {
+              "kind": "rate_limited",
+              "reason": "rate"
+            },
+            "retry_after_ms": 1000
+          },
+          "expect_step": {
+            "admitted": [],
+            "refused": []
+          }
+        },
+        {
+          "at_ms": 0,
+          "acquire": "y",
+          "call": {
+            "provider": "tck",
+            "provider_kind": "openai",
+            "model": "m1",
+            "operation": "dispatch"
+          },
+          "expect": "admitted"
+        },
+        {
+          "at_ms": 0,
+          "release": "y",
+          "outcome": {
+            "http_status": 429,
+            "error": {
+              "kind": "rate_limited",
+              "reason": "rate"
+            },
+            "retry_after_ms": 1000
+          },
+          "expect_step": {
+            "admitted": [],
+            "refused": []
+          }
+        },
+        {
+          "at_ms": 10,
+          "acquire": "b",
+          "call": {
+            "provider": "tck",
+            "provider_kind": "openai",
+            "model": "m2",
+            "operation": "dispatch"
+          },
+          "expect": "queued"
+        },
+        {
+          "at_ms": 20,
+          "acquire": "a",
+          "call": {
+            "provider": "tck",
+            "provider_kind": "openai",
+            "model": "m1",
+            "operation": "dispatch"
+          },
+          "expect": "queued"
+        },
+        {
+          "at_ms": 1000,
+          "advance": true,
+          "expect_step": {
+            "admitted": ["a", "b"],
+            "refused": []
+          }
+        }
+      ]
+    },
+    {
       "id": "vectors/limiter/list-models-keys-on-provider",
       "description": "list_models uses the profile id alone as its key",
       "operation": "aimd_sequence",
