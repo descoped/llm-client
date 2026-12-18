@@ -1296,18 +1296,15 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 		if callErr != nil {
 			return fmt.Errorf("expected ok, got error: %v", callErr)
 		}
-		// A scenario that pins something else (the limiter's events) may leave the response out.
-		if expRespValue, stated := exp["response"]; stated {
-			expRespBytes, _ := marshalJSONNoEscape(expRespValue)
-			var expResp LlmResponse
-			if err := json.Unmarshal(expRespBytes, &expResp); err != nil {
-				return fmt.Errorf("parse expected response: %w", err)
-			}
-			if !canonicalEqual(callResp, expResp) {
-				gotPretty, _ := json.MarshalIndent(callResp, "", "  ")
-				expPretty, _ := json.MarshalIndent(expResp, "", "  ")
-				return fmt.Errorf("response mismatch\ngot: %s\nexp: %s", gotPretty, expPretty)
-			}
+		expRespBytes, _ := marshalJSONNoEscape(exp["response"])
+		var expResp LlmResponse
+		if err := json.Unmarshal(expRespBytes, &expResp); err != nil {
+			return fmt.Errorf("parse expected response: %w", err)
+		}
+		if !canonicalEqual(callResp, expResp) {
+			gotPretty, _ := json.MarshalIndent(callResp, "", "  ")
+			expPretty, _ := json.MarshalIndent(expResp, "", "  ")
+			return fmt.Errorf("response mismatch\ngot: %s\nexp: %s", gotPretty, expPretty)
 		}
 		if minC, ok := jsonUint64(exp, "min_chunks"); ok && uint64(chunkCount) < minC {
 			return fmt.Errorf("expected at least %d stream chunks, got %d", minC, chunkCount)
