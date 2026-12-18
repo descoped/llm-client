@@ -63,7 +63,9 @@ flowchart TD
 - **Retryable in kind.** The policy is asked only about an attempt that failed before any `2xx` response head arrived:
   a non-`2xx`, non-`3xx` status, a transport error (`http`), or an `upstream_timeout`. It is never asked about
   `cancelled`, a `3xx` (refused as `status`), a preflight refusal (no attempt was made), or anything after a `2xx`
-  head. Once a vendor has accepted a request, nothing is sent twice and no stream chunk is repeated.
+  head. Once a vendor has answered `2xx`, nothing is sent twice and no stream chunk is repeated. A request ended by
+  a `5xx` or a connection reset may already have run at the vendor, and been billed; a policy that retries it sends
+  it again.
 - **One release per permit.** A unary attempt releases its permit when its response is parsed or fails. A stream
   releases it when the stream ends or fails, and a stream closed early is released as `cancelled` with its `2xx`
   status. Every path releases exactly once, cancellation included.
@@ -100,12 +102,19 @@ Both retrying policies decide the same way, in order:
    are `0.5 s`, `1 s`, `2 s`, `4 s`, `8 s` and `8 s`, and each wait falls in the upper half of its cap.
 4. `ResilientRetry` also stops when the elapsed time plus the delay would pass `max_elapsed`.
 
-`random` defaults to the language's ordinary random generator and is a parameter so that tests can fix it. Durations
-must be non-negative, `backoff_ceiling` at least `backoff_base`, and `max_retries` a non-negative integer.
+`ResilientRetry` is opt-in because it sends again a request that a `5xx`, an overload answer or a connection reset
+ended, and the vendor may already have run that one, and billed it. Choose it where a repeated generation is
+acceptable.
+
+`random` defaults to the language's ordinary random generator and is a parameter so that tests can fix it. A value
+outside `[0, 1)`, or not a number, is taken as `r = 0`. Durations must be non-negative, `backoff_ceiling` at least
+`backoff_base`, and `max_retries` a non-negative integer.
 
 **Writing your own policy.** Implement `decide`. It is synchronous, must not block, and is called concurrently from
-many calls. If it throws, the decision counts as `stop` and the call returns the attempt's own error. A `retry` whose
-delay is negative, fractional or not finite ends the call with `internal`.
+many calls. If it throws, the decision counts as `stop` and the call returns the attempt's own error. A decision that
+is neither `stop` nor a valid `retry` ends the call with `internal`: no decision at all, a value of another type, or a
+`retry` whose source is not `retry_after` or `backoff`, or whose delay is negative, not whole milliseconds or not
+finite.
 
 ## Delay hint and 429 reason
 

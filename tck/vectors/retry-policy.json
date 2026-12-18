@@ -882,6 +882,56 @@
         "max_elapsed_ms": 0
       },
       "expected": "ok"
+    },
+    {
+      "id": "vectors/retry/random-one-taken-as-zero",
+      "description": "A random source that returns 1.0, outside [0, 1), is taken as r = 0: cap 500 ms gives 250 ms",
+      "operation": "decide",
+      "policy": {
+        "kind": "rate_limit",
+        "random": 1.0
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 1,
+        "elapsed_ms": 0,
+        "error": {
+          "kind": "rate_limited",
+          "reason": "rate"
+        }
+      },
+      "expected": {
+        "delay_ms": 250,
+        "source": "backoff"
+      }
+    },
+    {
+      "id": "vectors/retry/random-negative-taken-as-zero",
+      "description": "A random source that returns -0.5, outside [0, 1), is taken as r = 0: cap 500 ms gives 250 ms",
+      "operation": "decide",
+      "policy": {
+        "kind": "rate_limit",
+        "random": -0.5
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 1,
+        "elapsed_ms": 0,
+        "error": {
+          "kind": "rate_limited",
+          "reason": "rate"
+        }
+      },
+      "expected": {
+        "delay_ms": 250,
+        "source": "backoff"
+      }
     }
   ]
 }

@@ -285,7 +285,9 @@
         "vectors/retry/construct-ceiling-below-base",
         "vectors/retry/construct-resilient-ceiling-below-base",
         "vectors/retry/construct-defaults",
-        "vectors/retry/construct-zero-durations"
+        "vectors/retry/construct-zero-durations",
+        "vectors/retry/random-one-taken-as-zero",
+        "vectors/retry/random-negative-taken-as-zero"
       ]
     },
     {
@@ -536,7 +538,10 @@
         "wire/openai-responses/scripted-policy-may-retry-a-400",
         "wire/openai-responses/scripted-policy-not-consulted-for-redirect",
         "wire/openai-responses/recording-limiter-acquire-and-release",
-        "wire/openai-responses/aimd-refuses-while-paused"
+        "wire/openai-responses/aimd-refuses-while-paused",
+        "wire/openai-responses/scripted-invalid-decision-is-internal",
+        "wire/openai-responses/recording-limiter-stream-drained",
+        "wire/openai-responses/recording-limiter-stream-abandoned"
       ]
     },
     {

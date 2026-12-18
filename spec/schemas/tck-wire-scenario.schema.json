@@ -380,6 +380,9 @@
                     "const": "stop"
                   },
                   {
+                    "const": "invalid"
+                  },
+                  {
                     "type": "object",
                     "additionalProperties": false,
                     "required": [
