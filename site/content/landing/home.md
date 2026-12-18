@@ -325,7 +325,7 @@ wire shapes are proven by these shared scenarios; live vendor smoke tests are op
 response or chunk stream back. Everything outside that boundary belongs to your application.
 [Read design principles](/docs/design/)
 
-### No framework or agent layer
+### No framework layer
 
 There are no chains, prompt templates, memory stores, or retrieval pipelines. Application control flow
 stays plain code in your own language without inheriting a framework lifecycle.
