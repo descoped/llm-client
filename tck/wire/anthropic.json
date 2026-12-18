@@ -1056,11 +1056,11 @@
     },
     {
       "id": "wire/anthropic/err-429-zero-retries-caller-paces",
-      "description": "max_rate_limit_retries 0: the first 429 returns rate_limited at once with no retry and no sleep, and the observer gets the status, Retry-After and the anthropic-ratelimit headers a caller's own limiter reads",
+      "description": "max_rate_limit_retries 0: the first 429 returns rate_limited at once with no retry and no sleep (a sleep on Retry-After 7 would hit the 2 s unary deadline as upstream_timeout), and the observer gets the status, Retry-After and the anthropic-ratelimit headers a caller's own limiter reads",
       "mode": "unary",
       "profile": { "id": "anthropic-tck", "kind": "anthropic" },
       "credential": { "kind": "api_key", "key": "sk-ant-tck" },
-      "client_options": { "max_rate_limit_retries": 0 },
+      "client_options": { "max_rate_limit_retries": 0, "unary_deadline_ms": 2000 },
       "request": {
         "model": "claude-sonnet-4-5",
         "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi Claude" }] }],

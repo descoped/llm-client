@@ -71,9 +71,10 @@ flowchart TD
 llm-client keeps no rate limiter of its own and does not pace calls before they start. An application that shares
 limits across calls, keys or processes plugs its own limiter in at three points:
 
-1. **One attempt per call.** Set `max_rate_limit_retries` to `0`. Every call then makes exactly one HTTP attempt, and a
-   `429` returns `rate_limited` at once with `retry_after_seconds` from `Retry-After`, so the limiter decides when to
-   try again.
+1. **One attempt per call.** Set `max_rate_limit_retries` to `0` (each language's spelling is in
+   [Names across languages](names.md#egress-options-and-observer)). Every call then makes exactly one HTTP attempt,
+   and a `429` returns `rate_limited` at once with `retry_after_seconds` from `Retry-After`, so the limiter decides
+   when to try again.
 2. **Gate before the call.** Take a place in the limiter before `dispatch`, `dispatch_stream` or `list_models`, and
    give it back when the call returns or the stream is closed.
 3. **Read every answer.** The [observer](observer.md)'s `on_attempt_end` carries each attempt's `http_status` and its
