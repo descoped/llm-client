@@ -229,9 +229,7 @@ def run_language(lang: str, chosen: dict[str, dict[str, str]]) -> tuple[dict[str
         elif m := FAIL.search(line):
             outcome = outcomes.get(m.group(1))
             if outcome is not None and outcome.failed_at is None:
-                outcome.failed_at = outcome.expected[
-                    min(outcome.checks, len(outcome.expected) - 1)
-                ]
+                outcome.failed_at = outcome.expected[min(outcome.checks, len(outcome.expected) - 1)]
     return outcomes, proc.wait()
 
 
