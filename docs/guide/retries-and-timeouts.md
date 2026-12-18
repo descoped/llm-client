@@ -1,7 +1,8 @@
 ---
 title: Retries and timeouts
 description: >-
-  Configure the four egress timeouts, the retry policy, the limiter, redirect refusal and response body limits.
+  Configure the four egress timeouts and the retry policy, and see how attempts are retried, redirects refused and
+  response bodies capped.
 order: 12
 section: Reliability and security
 ---
@@ -22,7 +23,7 @@ network call.
 | `awaiting_response` | `600 s` | Finite, `> 0` | Streaming header timeout per attempt and non-`2xx` stream error body timeout (`awaiting_response`) |
 | `stream_idle` | `600 s` | Finite, `> 0` | Streaming inter-byte silence timeout measured on non-empty raw wire bytes (`stream_idle`) |
 | `retry_policy` | `RateLimitRetry` | Implements `decide` | Decides whether a failed attempt is tried again and after how long |
-| `limiter` | None | Implements `acquire` | Admits each attempt; none means every attempt is sent at once |
+| `limiter` | None | Implements `acquire` | Admits each attempt; see [Limiters](limiters.md) |
 | `openrouter_referer` | None | Non-blank printable ASCII | `HTTP-Referer` attribution header sent on OpenRouter requests |
 | `openrouter_title` | None | Non-blank printable ASCII | `X-Title` attribution header sent on OpenRouter requests |
 | `openrouter_provider_preferences` | None | JSON value | Forwarded as the `provider` body field on OpenRouter requests |
@@ -125,49 +126,9 @@ The adapter reads both from the attempt's response.
 
 ## Limiters
 
-A limiter's `acquire` receives a `CallInfo` (operation, profile id, provider kind, model) and returns a `Permit` or
-an error. It may wait, must end at once as `cancelled` when the call is cancelled, and may refuse with `rate_limited`
-reason `limiter`, which ends the call without asking the policy. The egress hands each permit an `AttemptOutcome`:
-the HTTP status, the error, the delay hint, the [safe headers](secrets.md#safe-headers-transport-errors-and-redirects)
-and the token usage. One limiter can be passed to several providers to share its state, so an implementation must be
-safe for concurrent use. An `LlmProviderError` from `acquire` ends the call as it is; any other throw or panic ends it
-as `internal`, and one from `release` is ignored. The time an attempt spent in `acquire` is reported as `queued_ms` on
-its [observer](observer.md) event.
-
-**`AimdLimiter`** keeps an additive-increase, multiplicative-decrease concurrency limit per key: the profile id and
-the model (`provider_model`, the default; `list_models` uses the profile id), or the profile id alone (`provider`).
-
-| Parameter | Default | Rule |
-| --- | --- | --- |
-| `initial_limit` | `4` | Between `min_limit` and `max_limit` |
-| `min_limit` | `1` | At least `1` |
-| `max_limit` | `64` | At least `min_limit` |
-| `decrease_factor` | `0.7` | In `(0, 1)`; cuts the limit on a busy answer without a delay hint |
-| `hinted_decrease_factor` | `0.5` | In `(0, 1)`; cuts the limit on a busy answer with a delay hint |
-| `max_pause` | `60 s` | Caps the pause a delay hint sets |
-| `max_queue_wait` | `60 s` | The longest an attempt waits for admission |
-
-- **Admission.** An attempt goes ahead when its key is not paused and fewer than `floor(limit)` attempts are in
-  flight; others wait in arrival order. An attempt that would wait past `max_queue_wait` is refused with
-  `rate_limited` reason `limiter`, at once when the pause already outlasts it, with the remaining pause in
-  `retry_after_seconds`.
-- **Good answer** (a `2xx` head and no error): when the key has counted `floor(limit)` of them, the limit grows by one,
-  up to `max_limit`.
-- **Busy answer** (`rate_limited` reason `rate`, or `transient`): the limit is cut once per overload, so a burst of
-  answers to one overload cuts it once, down to `min_limit`. A delay hint also pauses the key for the hint, capped at
-  `max_pause`.
-- **Any other outcome** (reason `quota`, other errors, a stream closed early) only frees the place.
-
-**`AimdCore`** is the same rules as a pure state machine on a clock you pass in milliseconds: `try_acquire`
-(admitted, queued or refused), `release`, `advance`, `withdraw` for a waiting attempt that gave up, and `snapshot` of
-a key. `AimdLimiter` drives it with the runtime's clock and timers. Use `AimdCore` to drive the rules another way,
-synchronously or shared across processes.
-
-**Writing your own limiter.** Implement `acquire` and a permit with `release`. `safe_headers` carry `retry-after`,
-`retry-after-ms`, `x-ratelimit-*` and `anthropic-ratelimit-*` (remaining requests and tokens, reset times), and `usage`
-carries the tokens an answer used, so a limiter can keep a budget of requests or tokens per key or per host. When the
-limiter alone decides when to try again, pair it with `NoRetry`: every call then makes one attempt, and a `429`
-returns `rate_limited` at once with its reason and `retry_after_seconds`.
+A limiter admits each attempt before it is sent and is told how it ended, so it can hold attempts back while a vendor
+is busy. None is set by default. The shipped `AimdLimiter`, the `AimdCore` rules behind it, and how to write your own
+are in [Limiters](limiters.md).
 
 ## Redirects and body limits
 
@@ -186,15 +147,14 @@ returns `rate_limited` at once with its reason and `retry_after_seconds`.
 
 ## Example
 
-This script retries with `ResilientRetry`, admits each attempt through an `AimdLimiter`, and logs every attempt.
+This script retries with `ResilientRetry` and logs every attempt and the call.
 
 ```python
 import asyncio
 import os
 
 from descoped_llm_client import (
-    AimdLimiter, AttemptEndEvent, CallEndEvent, ClientOptions, LlmRequest, Message, ResilientRetry,
-    openai,
+    AttemptEndEvent, CallEndEvent, ClientOptions, LlmRequest, Message, ResilientRetry, openai,
 )
 
 
@@ -203,7 +163,7 @@ class RetryLogger:
         retry = "" if event.retry is None else (
             f" retry_delay_ms={event.retry.delay_ms} source={event.retry.source.value}"
         )
-        print(f"attempt={event.attempt} status={event.http_status} queued_ms={event.queued_ms}{retry}")
+        print(f"attempt={event.attempt} status={event.http_status}{retry}")
 
     def on_call_end(self, event: CallEndEvent) -> None:
         print(f"call outcome={event.outcome.value} attempts={event.attempts}")
@@ -213,7 +173,6 @@ async def main() -> None:
     options = ClientOptions(
         unary_deadline=30.0,
         retry_policy=ResilientRetry(max_retries=3, backoff_base=0.25, max_elapsed=20.0),
-        limiter=AimdLimiter(),
         observer=RetryLogger(),
     )
     request = LlmRequest(model="gpt-6.2-sol", messages=[Message.user("Ping")], max_tokens=32)
@@ -234,14 +193,15 @@ Running it against the local loopback test server (`tck/server`) with scenario
 output.
 
 ```text
-attempt=1 status=503 queued_ms=0 retry_delay_ms=0 source=retry_after
-attempt=2 status=200 queued_ms=0
+attempt=1 status=503 retry_delay_ms=0 source=retry_after
+attempt=2 status=200
 call outcome=ok attempts=2
 text=Pong
 ```
 
 ## Next
 
+- [Limiters](limiters.md) admits attempts per key and reads each attempt's outcome.
 - [Errors](errors.md) maps `upstream_timeout`, `rate_limited`, `status`, and `parse` variants.
 - [Cancellation](cancellation.md) explains cancel-biased races during HTTP calls, sleeps, and streams.
 - [Observer](observer.md) documents `AttemptEndEvent`, `CallEndEvent`, and `RetryWait`.

@@ -2,7 +2,7 @@
 title: Python
 description: >-
   Python 3.11 idioms and runnable examples for providers, requests, streaming, errors, cancellation and observers.
-order: 20
+order: 21
 section: Languages
 ---
 

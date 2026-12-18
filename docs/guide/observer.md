@@ -1,7 +1,7 @@
 ---
 title: Observer
 description: Attach ClientOptions.observer to inspect every HTTP attempt and finished call without built-in logging.
-order: 16
+order: 17
 section: Testing and observability
 ---
 
@@ -56,7 +56,7 @@ headers arrive, and each `list_models` page request counts as its own attempt.
 | `duration_ms` | integer | Milliseconds from sending the request to receiving response headers or failing |
 | `safe_headers` | map of strings | Allowlisted response headers (see [Secrets](secrets.md)); empty when no response arrived |
 | `retry` | `RetryWait` or absent | Present when the retry policy decided to retry this attempt |
-| `queued_ms` | integer or absent | Milliseconds the attempt waited in the limiter's `acquire`; present only when a limiter is set |
+| `queued_ms` | integer or absent | Milliseconds the attempt waited in the [limiter](limiters.md)'s `acquire`; present only when a limiter is set |
 
 `RetryWait` carries `delay_ms` (the wait before the next attempt) and `source` (`RetrySource`): `retry_after` when the
 delay came from the response's `retry-after-ms` or `Retry-After` hint, or `backoff` when the policy computed it. Any

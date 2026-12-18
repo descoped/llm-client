@@ -3,7 +3,7 @@ title: Rust
 description: >-
   Rust 2024 idioms and runnable examples for building providers, calling models, streaming, errors, cancellation and
   observers.
-order: 18
+order: 19
 section: Languages
 ---
 

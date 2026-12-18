@@ -2,7 +2,7 @@
 title: Names across languages
 description: >-
   Every llm-client type, factory, method, option and error name across Rust, TypeScript, Python, Java, Kotlin and Go.
-order: 17
+order: 18
 section: Languages
 ---
 
@@ -195,7 +195,8 @@ In TypeScript, `ClientOptions` keys use camelCase with `Ms` suffixes. Observer e
 
 ## Retry policy and limiter
 
-Java retry policies live in `io.descoped.llm.client.egress` and limiter types in `io.descoped.llm.client.limiter`.
+See [Retries and timeouts](retries-and-timeouts.md) and [Limiters](limiters.md) for what these do. Java retry policies
+live in `io.descoped.llm.client.egress` and limiter types in `io.descoped.llm.client.limiter`.
 Rust, Java and Go give durations as `Duration` values; TypeScript and Python give `RetryContext`, `RetryDecision` and
 `AttemptOutcome` times as integer milliseconds (`_ms` fields), and Python gives policy and limiter parameters as `float`
 seconds.
@@ -219,11 +220,11 @@ seconds.
 | Admitted place | `Permit` (`release`) | `Permit` (`release`) | `Permit` (`release`) | `Permit` (`release`) | `Permit` (`Release`) |
 | Call description | `CallInfo` | `CallInfo` | `CallInfo` | `CallInfo` | `CallInfo` |
 | Attempt outcome | `AttemptOutcome` | `AttemptOutcome` | `AttemptOutcome` | `AttemptOutcome` | `AttemptOutcome` |
-| Shipped limiter | `AimdLimiter::new(params)` | `new AimdLimiter(params?)` | `AimdLimiter(params=None)` | `new AimdLimiter()`, `new AimdLimiter(params)` | `NewAimdLimiter(params)` |
+| Shipped limiter | `AimdLimiter::default()`, `AimdLimiter::new(params)` | `new AimdLimiter(params?)` | `AimdLimiter(params=None)` | `new AimdLimiter()`, `new AimdLimiter(params)` | `NewAimdLimiter(params)` |
 | Limiter parameters | `AimdParams` (`AimdParams::default()`) | `AimdParams` | `AimdParams` | `AimdParams` (`AimdParams.DEFAULTS`, `AimdParams.builder()`) | `AimdParams` (`DefaultAimdParams()`) |
 | Limiter parameter names | `initial_limit`, `max_pause`, `max_queue_wait`, ... | `initialLimit`, `maxPauseMs`, `maxQueueWaitMs`, ... | `initial_limit`, `max_pause`, `max_queue_wait`, ... | `initialLimit`, `maxPause`, `maxQueueWait`, ... | `InitialLimit`, `MaxPause`, `MaxQueueWait`, ... |
 | Limiter key | `AimdKey::ProviderModel`, `AimdKey::Provider` | `"provider_model"`, `"provider"` | `AimdKey.PROVIDER_MODEL`, `AimdKey.PROVIDER` | `AimdKey.PROVIDER_MODEL`, `AimdKey.PROVIDER` | `AimdKeyProviderModel`, `AimdKeyProvider` |
-| State machine | `AimdCore::new(params)` | `new AimdCore(params?)` | `AimdCore(params=None)` | `new AimdCore(params)` | `NewAimdCore(params)` |
+| State machine | `AimdCore::default()`, `AimdCore::new(params)` | `new AimdCore(params?)` | `AimdCore(params=None)` | `new AimdCore(params)` | `NewAimdCore(params)` |
 | State machine methods | `try_acquire`, `release`, `advance`, `withdraw`, `snapshot` | `tryAcquire`, `release`, `advance`, `withdraw`, `snapshot` | `try_acquire`, `release`, `advance`, `withdraw`, `snapshot` | `tryAcquire`, `release`, `advance`, `withdraw`, `snapshot` | `TryAcquire`, `Release`, `Advance`, `Withdraw`, `Snapshot` |
 | Admission answer | `Admission::{Admitted, Queued, Refused}` | `{ kind: "admitted" \| "queued" \| "refused" }` | `AdmissionAdmitted`, `AdmissionQueued`, `AdmissionRefused` | `Admission.Admitted`, `Admission.Queued`, `Admission.Refused` | `AdmissionAdmitted`, `AdmissionQueued`, `AdmissionRefused` |
 | Step, refusal and key state | `Step`, `Refusal`, `AimdSnapshot` | `Step`, `Refusal`, `AimdSnapshot` | `Step`, `Refusal`, `AimdSnapshot` | `Step`, `Refusal`, `AimdSnapshot` | `Step`, `Refusal`, `AimdSnapshot` |
