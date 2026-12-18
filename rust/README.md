@@ -268,7 +268,7 @@ async fn cassette_example(
 
 `cargo test` (outside CI, where it is skipped) runs `smoke_harness_loopback_selftest` against the shared loopback server (`tck/smoke-selftest`) across all six vendor wire shapes (`openai`, `gemini`, `anthropic`, `openrouter`, `azure`, `compat`).
 
-To exercise real vendor endpoints with the same harness (`unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`, `prompt_cache` for Anthropic, `list_models`), export one or more target credentials and run the ignored test:
+To exercise real vendor endpoints with the same harness (`unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`, `prompt_cache` for Anthropic, `list_models`, then the Anthropic edge checks), export one or more target credentials and run the ignored test:
 
 ```sh
 just smoke-rust

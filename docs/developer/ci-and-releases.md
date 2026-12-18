@@ -117,10 +117,31 @@ Each configured target runs these checks in order.
    `0 < cached_tokens <= input_tokens`. The prompt is above every current Claude model's minimum cacheable length.
 6. `list_models`: live model listing verifying at least one entry with non-empty `id` and `capabilities`.
 
-Each target makes five paid calls per language (seven for `anthropic`), and a target stops at its first failed
-check. A target that fails in one language is skipped in the languages after it, so a wrong key or a retired model
-costs one call (`--keep-going` runs it in every language). The run ends with a summary of each language and target,
-the tokens they used, and whether the cassettes agree.
+`anthropic` then runs its edge checks, one for each request feature its adapter maps:
+
+| Check | What it verifies |
+| --- | --- |
+| `unicode` | Several scripts, an emoji, a quote and a backslash go out and come back intact. |
+| `reasoning_none` | `reasoning: none` sends thinking disabled, and the reply holds no thinking. |
+| `max_tokens` | A reply cut at `max_tokens: 1` finishes as `max_tokens`. |
+| `sampling` | `temperature`, `top_p` and `top_k`, one call each. |
+| `structured_reasoning` | A JSON schema together with adaptive thinking (one `output_config`). |
+| `tool_choice_required` | Tool choice `required` returns a tool call. |
+| `parallel_tools` | Two tool calls in one reply, answered in one message with a result and an error result. |
+| `stream_tool` | A tool call whose arguments arrive as streamed deltas. |
+| `thinking_replay` | Streamed adaptive thinking with its signature, replayed verbatim with a tool result. |
+| `cancel_stream` | Cancelling after the first text delta ends the stream as `cancelled`. |
+| `error_unknown_model`, `error_bad_key` | Anthropic's refusals surface as `status` `404` and `401`. |
+
+A model may refuse a request feature with a `400` (Opus 5.5 and Fable 5.2 refuse `reasoning: none` and a forced
+tool choice; current Claude models refuse the sampling parameters). The check then reports `refused_by_model`, or
+names the refused parameter in the `sampling` line, instead of failing: the client sent what the spec says, and the
+vendor decided. The summary lists the refused checks.
+
+Each target makes at most five paid calls per language (21 for `anthropic`; refusals and the error checks are not
+billed), and a target stops at its first failed check. A target that fails in one language is skipped in the languages
+after it, so a wrong key or a retired model costs one call (`--keep-going` runs it in every language). The run ends with
+a summary of each language and target, the tokens they used, and whether the cassettes agree.
 
 Every passing target leaves a cassette of its unary replies in `target/live-smoke/<language>-<target>.json`, recorded
 by wrapping the provider in a `RecordingProvider`, so it costs no extra call. A cassette holds request digests and
