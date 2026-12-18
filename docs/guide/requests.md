@@ -62,7 +62,7 @@ it is built). `top_k` is supported on `gemini` and `anthropic`, and preflight re
 
 Before any HTTP request leaves the client, every provider runs local guards in a fixed order. Cancellation is checked
 first, followed by the closed-provider check in TypeScript, Python, Java, and Go (Rust enforces ownership via `Drop`).
-`preflight_check` then validates the request fields, capabilities, schema dialect, and `sampling`.
+`preflight_check` then validates the request fields, capabilities, schema dialect, `sampling` and `reasoning`.
 
 ```mermaid
 flowchart LR
@@ -73,7 +73,8 @@ flowchart LR
     TN --> CAP["Capabilities: tool_use, structured_outputs, streaming, prompt_caching"]
     CAP --> SD["Schema dialect (json_schema)"]
     SD --> TK["Finite temperature/top_p; no top_k on OpenAI family"]
-    TK --> HTTP["Encode body & send HTTP"]
+    TK --> RN["No reasoning none on Gemini"]
+    RN --> HTTP["Encode body & send HTTP"]
 ```
 
 A cancelled token returns `cancelled`, a missing advertised capability returns `capability_unsupported`, and every

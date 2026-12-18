@@ -96,7 +96,7 @@ the manifest in CI. See [TCK](developer/tck.md).
 
 The local validation pass (`preflight_check`) that runs before any HTTP request leaves the client. It checks
 cancellation, `model`, `max_tokens`, unique non-empty tool names, advertised capabilities, JSON Schema dialect rules,
-finite `temperature` and `top_p`, and `sampling.top_k`. See [Requests](guide/requests.md).
+finite `temperature` and `top_p`, `sampling.top_k`, and `reasoning: none` on Gemini. See [Requests](guide/requests.md).
 
 ## Profile
 
