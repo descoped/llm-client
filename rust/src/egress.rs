@@ -13,6 +13,7 @@ use reqwest::{Client, Response};
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant, SystemTime};
 use tokio::sync::mpsc;
@@ -351,17 +352,26 @@ async fn read_body(
     .await
 }
 
+/// The consumer's side of a stream. It owns the attempt's permit, so the release follows what
+/// the consumer saw: the end it read (with the stream's usage), the error it read, or, when it
+/// closes or drops the stream first, `cancelled`, however far the reading task had got.
 struct CancelBiasedStream {
     rx: mpsc::Receiver<Result<StreamingChunk, LlmProviderError>>,
     cancel: CancellationToken,
     cancelled_fut: Pin<Box<WaitForCancellationFutureOwned>>,
     done: bool,
+    permit: PermitGuard,
+    /// The stream's usage, set by the reading task when the response ended cleanly, before it
+    /// closes the channel.
+    ended: Arc<Mutex<Option<TokenUsage>>>,
 }
 
 impl CancelBiasedStream {
     fn new(
         rx: mpsc::Receiver<Result<StreamingChunk, LlmProviderError>>,
         cancel: CancellationToken,
+        permit: PermitGuard,
+        ended: Arc<Mutex<Option<TokenUsage>>>,
     ) -> Self {
         let cancelled_fut = Box::pin(cancel.clone().cancelled_owned());
         Self {
@@ -369,6 +379,22 @@ impl CancelBiasedStream {
             cancel,
             cancelled_fut,
             done: false,
+            permit,
+            ended,
+        }
+    }
+
+    /// The consumer read the stream's last item: an error, or the end.
+    fn finish(&mut self, error: Option<&LlmProviderError>) {
+        self.done = true;
+        match error {
+            Some(error) => self.permit.release(Some(error.clone()), None, None),
+            None => match self.ended.lock().ok().and_then(|mut slot| slot.take()) {
+                Some(usage) => self.permit.release(None, None, Some(usage)),
+                None => self
+                    .permit
+                    .release(Some(LlmProviderError::Cancelled), None, None),
+            },
         }
     }
 }
@@ -381,18 +407,18 @@ impl Stream for CancelBiasedStream {
             return Poll::Ready(None);
         }
         if self.cancel.is_cancelled() || self.cancelled_fut.as_mut().poll(cx).is_ready() {
-            self.done = true;
+            self.finish(Some(&LlmProviderError::Cancelled));
             return Poll::Ready(Some(Err(LlmProviderError::Cancelled)));
         }
         match self.rx.poll_recv(cx) {
             Poll::Ready(Some(item)) => {
-                if item.is_err() {
-                    self.done = true;
+                if let Err(error) = &item {
+                    self.finish(Some(error));
                 }
                 Poll::Ready(Some(item))
             }
             Poll::Ready(None) => {
-                self.done = true;
+                self.finish(None);
                 Poll::Ready(None)
             }
             Poll::Pending => Poll::Pending,
@@ -836,22 +862,19 @@ async fn send_chunks(
     true
 }
 
-/// Releases the stream's permit with its error, then delivers the error, so a consumer that sees
-/// the error also sees the permit released.
+/// Delivers the stream's error; the consumer releases the permit with it when it reads it.
 async fn fail(
     tx: &mpsc::Sender<Result<StreamingChunk, LlmProviderError>>,
     cancel: &CancellationToken,
-    permit: &mut PermitGuard,
     error: LlmProviderError,
 ) {
-    permit.release(Some(error.clone()), None, None);
     let _ = send_chunk(tx, cancel, Err(error)).await;
 }
 
 pub(crate) fn spawn_sse_byte_stream<S, B, T>(
     idle: Duration,
     byte_stream: S,
-    mut permit: PermitGuard,
+    permit: PermitGuard,
     initial_chunks: Vec<StreamingChunk>,
     cancel: CancellationToken,
     mut translate: T,
@@ -863,7 +886,8 @@ where
 {
     let (tx, rx) = mpsc::channel::<Result<StreamingChunk, LlmProviderError>>(32);
     let stream_cancel = cancel.clone();
-    // Every early return drops `permit`, which releases it as `cancelled`.
+    let ended = Arc::new(Mutex::new(None));
+    let reader_ended = Arc::clone(&ended);
     tokio::spawn(async move {
         if cancel.is_cancelled() {
             let _ = tx.try_send(Err(LlmProviderError::Cancelled));
@@ -895,7 +919,7 @@ where
                     let error = LlmProviderError::UpstreamTimeout {
                         phase: UpstreamTimeoutPhase::StreamIdle,
                     };
-                    fail(&tx, &cancel, &mut permit, error).await;
+                    fail(&tx, &cancel, error).await;
                     return;
                 }
                 Ok(None) => match parser.finish() {
@@ -908,21 +932,23 @@ where
                                     }
                                 }
                                 Err(e) => {
-                                    fail(&tx, &cancel, &mut permit, e).await;
+                                    fail(&tx, &cancel, e).await;
                                     return;
                                 }
                             }
                         }
-                        permit.release(None, None, Some(usage));
+                        if let Ok(mut slot) = reader_ended.lock() {
+                            *slot = Some(usage);
+                        }
                         return;
                     }
                     Err(e) => {
-                        fail(&tx, &cancel, &mut permit, e.into()).await;
+                        fail(&tx, &cancel, e.into()).await;
                         return;
                     }
                 },
                 Ok(Some(Err(err))) => {
-                    fail(&tx, &cancel, &mut permit, err).await;
+                    fail(&tx, &cancel, err).await;
                     return;
                 }
                 Ok(Some(Ok(chunk_bytes))) => {
@@ -934,7 +960,7 @@ where
                     match parser.push_bytes(slice) {
                         Ok(evs) => evs,
                         Err(e) => {
-                            fail(&tx, &cancel, &mut permit, e.into()).await;
+                            fail(&tx, &cancel, e.into()).await;
                             return;
                         }
                     }
@@ -948,14 +974,14 @@ where
                         }
                     }
                     Err(e) => {
-                        fail(&tx, &cancel, &mut permit, e).await;
+                        fail(&tx, &cancel, e).await;
                         return;
                     }
                 }
             }
         }
     });
-    Box::pin(CancelBiasedStream::new(rx, stream_cancel))
+    Box::pin(CancelBiasedStream::new(rx, stream_cancel, permit, ended))
 }
 
 #[cfg(test)]
@@ -965,6 +991,7 @@ mod tests {
     use crate::types::StreamingChunk;
     use futures_core::Stream;
     use std::pin::Pin;
+    use std::sync::{Arc, Mutex};
     use std::task::{Context, Poll};
     use std::time::Duration;
     use tokio::sync::mpsc;
@@ -1027,7 +1054,12 @@ mod tests {
         let cancel = CancellationToken::new();
         cancel.cancel();
 
-        let mut stream = CancelBiasedStream::new(rx, cancel);
+        let mut stream = CancelBiasedStream::new(
+            rx,
+            cancel,
+            PermitGuard::new(None),
+            Arc::new(Mutex::new(None)),
+        );
         let first = stream.next().await.expect("expected error item");
         assert_eq!(first, Err(LlmProviderError::Cancelled));
         assert!(stream.next().await.is_none());

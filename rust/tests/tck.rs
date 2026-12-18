@@ -770,9 +770,18 @@ fn retry_context_from(v: &Value) -> RetryContext {
     }
 }
 
+/// A scripted decision (spec §8.2): `"stop"`, `{ retry: { delay_ms, source } }`, or `"invalid"`,
+/// which in Rust is a retry whose delay is not a whole number of milliseconds (1.5 ms).
 fn decision_from(v: &Value) -> RetryDecision {
-    if v.as_str() == Some("stop") {
-        return RetryDecision::Stop;
+    match v.as_str() {
+        Some("stop") => return RetryDecision::Stop,
+        Some("invalid") => {
+            return RetryDecision::Retry {
+                delay: Duration::from_micros(1500),
+                source: RetrySource::Backoff,
+            };
+        }
+        _ => {}
     }
     let retry = &v["retry"];
     RetryDecision::Retry {
@@ -1654,14 +1663,17 @@ async fn execute_wire_scenario(
         "abandoned" => {}
         "ok" => {
             let resp = call_outcome.map_err(|e| format!("expected ok, got error: {e:?}"))?;
-            let exp_resp: LlmResponse = serde_json::from_value(exp["response"].clone())
-                .map_err(|e| format!("parse expected response: {e}"))?;
-            if resp != exp_resp {
-                return Err(format!(
-                    "response mismatch\ngot: {}\nexp: {}",
-                    serde_json::to_string_pretty(&resp).unwrap(),
-                    serde_json::to_string_pretty(&exp_resp).unwrap()
-                ));
+            // `expected.response` is optional: a case may pin only the outcome and its events.
+            if let Some(exp_value) = exp.get("response") {
+                let exp_resp: LlmResponse = serde_json::from_value(exp_value.clone())
+                    .map_err(|e| format!("parse expected response: {e}"))?;
+                if resp != exp_resp {
+                    return Err(format!(
+                        "response mismatch\ngot: {}\nexp: {}",
+                        serde_json::to_string_pretty(&resp).unwrap(),
+                        serde_json::to_string_pretty(&exp_resp).unwrap()
+                    ));
+                }
             }
             if let Some(min_c) = exp.get("min_chunks").and_then(Value::as_u64)
                 && (chunk_count as u64) < min_c
