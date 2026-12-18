@@ -121,43 +121,46 @@ Each configured target runs these checks in order.
    `compat` can), not that the client is wrong.
 4. `structured_output`: JSON Schema response format (`smoke_answer`) verifying valid JSON with `ok: true` and
    `answer: 42`.
-5. `prompt_cache`, for `anthropic` (whose wire `prompt_caching` changes) and `openai` (which caches a long prompt on its
-   own): the same request with a prompt of about 1,800 to 3,400 tokens, depending on the vendor's tokenizer, sent twice
-   with `prompt_caching`, verifying that the second reply reports `cached_tokens <= input_tokens`, and on `anthropic`
-   that `cached_tokens > 0`. The prompt is above the minimum cacheable length of every current Claude and OpenAI model.
-   OpenAI caches as best effort, and some of its models read nothing back on a second call made right after the first,
-   so on `openai` such a reply is reported as `not_cached` instead of failing.
+5. `prompt_cache`, for `anthropic` (whose wire `prompt_caching` changes), `openai` and `gemini` (which cache a long
+   prompt on their own): the same request with a prompt of about 1,800 to 3,400 tokens, depending on the vendor's
+   tokenizer, sent twice with `prompt_caching`, verifying that the second reply reports `cached_tokens <= input_tokens`,
+   and on `anthropic` that `cached_tokens > 0`. The prompt is above the minimum cacheable length of every current
+   Claude and OpenAI model; Gemini's minimum differs per model. OpenAI and Gemini cache as best effort, and some of their
+   models read nothing back on a second call made right after the first (or a Gemini prompt is below that model's
+   minimum), so on `openai` and `gemini` such a reply is reported as `not_cached` instead of failing.
 6. `list_models`: live model listing verifying at least one entry with non-empty `id` and `capabilities`.
 
-`anthropic` and `openai` then run the edge checks, one for each request feature their adapters map:
+`anthropic`, `openai` and `gemini` then run the edge checks, one for each request feature their adapters map:
 
 | Check | What it verifies |
 | --- | --- |
 | `unicode` | Several scripts, an emoji, a quote and a backslash go out and come back intact. |
-| `reasoning` | Each level from `none` to `high`, one call each; `none` returns no thinking. |
+| `reasoning` | Each level from `none` to `high`, one call each; `none` returns no thinking (`gemini` refuses it before the network). |
 | `max_tokens` | A reply cut at the smallest `max_tokens` (1, or 16 on `openai`) finishes as `max_tokens`. |
 | `sampling` | `temperature`, `top_p` and `top_k`, one call each; `openai` refuses `top_k` before the network. |
 | `structured_reasoning` | A JSON schema together with reasoning at `low`. |
 | `tool_choice_required` | Tool choice `required` returns a tool call. |
 | `parallel_tools` | Two tool calls in one reply, answered in one message with a result and an error result. |
 | `stream_tool` | A tool call whose arguments arrive as streamed deltas. |
-| `thinking_replay` | Streamed reasoning (signed, or encrypted on `openai`) replayed verbatim with a tool result. |
+| `thinking_replay` | Streamed reasoning (signed, encrypted on `openai`, a signed tool call on `gemini`) replayed verbatim with a tool result. |
 | `cancel_stream` | Cancelling after the first text delta ends the stream as `cancelled`. |
-| `error_unknown_model`, `error_bad_key` | The vendor's refusals surface as `status` `404` and `401`. |
+| `error_unknown_model`, `error_bad_key` | The vendor's refusals surface as `status` `404` and `401` (`400` for a key on `gemini`). |
 
 A model may refuse a request feature with a `400` (Opus 5.5 and Fable 5.2 refuse `reasoning: none` and a forced tool
 choice; current Claude models refuse the sampling parameters; OpenAI's reasoning models refuse the sampling parameters
-and some reasoning levels, and its models without reasoning refuse every level and `structured_reasoning`). The check
+and some reasoning levels, and its models without reasoning refuse every level and `structured_reasoning`; Gemini's pro
+models refuse `reasoning: minimal`). The check
 then reports `refused_by_model`, or names the refused value in the `reasoning` and `sampling` lines, instead of failing:
 the client sent what the spec says, and the vendor decided. An OpenAI model also decides for itself whether to reason: a
 `thinking_replay` turn 1 that comes back without reasoning is reported as `not_reasoned` and replayed without it, as a
 reply that reads nothing from the cache is reported as `not_cached`. The summary lists the refused checks and values and
 what a model left out.
 
-Each target makes at most five paid calls per language (25 for `anthropic` and `openai`; refusals and the error checks
-are not billed), and a target stops at its first failed check. A target that fails in one language is skipped in the
-languages after it, so a wrong key or a retired model costs one call (`--keep-going` runs it in every language). The run
-ends with a summary of each language and target, the tokens they used, and whether the cassettes agree.
+Each target makes at most five paid calls per language (25 for `anthropic`, `openai` and `gemini`; refusals and the
+error checks are not billed), and a target stops at its first failed check. A target that fails in one language is
+skipped in the languages after it, so a wrong key or a retired model costs one call (`--keep-going` runs it in every
+language). The run ends with a summary of each language and target, the tokens they used, and whether the cassettes
+agree.
 
 Every passing target leaves a cassette of its unary replies in `target/live-smoke/<language>-<target>.json`, recorded
 by wrapping the provider in a `RecordingProvider`, so it costs no extra call. A cassette holds request digests and

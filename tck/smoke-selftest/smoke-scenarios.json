@@ -1177,6 +1177,88 @@
         },
         {
           "expect_request": {
+                            "method": "POST",
+                            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+                            "required_headers": {
+                                                "x-goog-api-key": "AIza-smoke-gemini",
+                                                "content-type": "application/json"
+                                              },
+                            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+                            "body_contains": {
+                                             "contents": [
+                                                         {
+                                                           "role": "user",
+                                                           "parts": [
+                                                                    {
+                                                                      "text": "Reference list for the prompt cache check.\nEntry 1: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 2: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 3: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 4: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 5: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 6: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 7: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 8: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 9: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 10: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 11: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 12: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 13: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 14: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 15: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 16: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 17: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 18: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 19: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 20: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 21: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 22: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 23: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 24: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 25: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 26: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 27: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 28: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 29: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 30: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 31: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 32: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 33: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 34: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 35: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 36: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 37: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 38: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 39: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 40: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 41: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 42: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 43: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 44: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 45: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 46: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 47: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 48: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 49: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 50: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 51: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 52: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 53: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 54: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 55: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 56: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 57: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 58: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 59: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 60: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 61: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 62: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 63: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 64: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 65: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 66: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 67: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 68: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 69: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 70: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 71: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 72: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 73: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 74: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 75: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 76: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 77: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 78: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 79: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 80: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nReply with exactly the single word OK."
+                                                                    }
+                                                                  ]
+                                                         }
+                                                       ],
+                                             "generationConfig": { "maxOutputTokens": 16 }
+                                           },
+                            "body_absent_keys": ["tools"]
+                          },
+          "response": {
+                      "status": 200,
+                      "headers": { "content-type": "application/json" },
+                      "body_json": {
+                                   "modelVersion": "gemini-3.5-flash-lite",
+                                   "candidates": [
+                                                 {
+                                                   "content": { "role": "model", "parts": [{ "text": "OK" }] },
+                                                   "finishReason": "STOP"
+                                                 }
+                                               ],
+                                   "usageMetadata": { "promptTokenCount": 1790, "candidatesTokenCount": 1 }
+                                 }
+                    }
+        },
+        {
+          "expect_request": {
+                            "method": "POST",
+                            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+                            "required_headers": {
+                                                "x-goog-api-key": "AIza-smoke-gemini",
+                                                "content-type": "application/json"
+                                              },
+                            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+                            "body_contains": {
+                                             "contents": [
+                                                         {
+                                                           "role": "user",
+                                                           "parts": [
+                                                                    {
+                                                                      "text": "Reference list for the prompt cache check.\nEntry 1: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 2: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 3: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 4: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 5: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 6: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 7: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 8: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 9: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 10: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 11: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 12: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 13: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 14: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 15: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 16: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 17: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 18: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 19: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 20: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 21: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 22: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 23: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 24: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 25: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 26: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 27: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 28: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 29: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 30: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 31: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 32: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 33: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 34: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 35: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 36: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 37: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 38: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 39: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 40: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 41: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 42: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 43: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 44: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 45: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 46: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 47: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 48: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 49: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 50: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 51: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 52: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 53: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 54: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 55: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 56: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 57: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 58: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 59: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 60: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 61: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 62: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 63: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 64: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 65: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 66: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 67: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 68: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 69: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 70: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 71: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 72: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 73: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 74: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 75: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 76: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 77: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 78: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 79: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nEntry 80: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\nReply with exactly the single word OK."
+                                                                    }
+                                                                  ]
+                                                         }
+                                                       ],
+                                             "generationConfig": { "maxOutputTokens": 16 }
+                                           },
+                            "body_absent_keys": ["tools"]
+                          },
+          "response": {
+                      "status": 200,
+                      "headers": { "content-type": "application/json" },
+                      "body_json": {
+                                   "modelVersion": "gemini-3.5-flash-lite",
+                                   "candidates": [
+                                                 {
+                                                   "content": { "role": "model", "parts": [{ "text": "OK" }] },
+                                                   "finishReason": "STOP"
+                                                 }
+                                               ],
+                                   "usageMetadata": {
+                                                    "promptTokenCount": 1790,
+                                                    "candidatesTokenCount": 1,
+                                                    "cachedContentTokenCount": 1536
+                                                  }
+                                 }
+                    }
+        },
+        {
+          "expect_request": {
             "method": "GET",
             "path": "/v1beta/models",
             "query": {"pageSize": "1000"},
@@ -1197,6 +1279,917 @@
               ]
             }
           }
+        },
+        {
+          "expect_request": {
+                            "method": "POST",
+                            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+                            "required_headers": {
+                                                "x-goog-api-key": "AIza-smoke-gemini",
+                                                "content-type": "application/json"
+                                              },
+                            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+                            "body_contains": {
+                                             "contents": [
+                                                         {
+                                                           "role": "user",
+                                                           "parts": [
+                                                                    {
+                                                                      "text": "Repeat this line exactly and write nothing else: Ærø Ωμέγα 日本語 مرحبا 🙂 \"quoted\" back\\slash"
+                                                                    }
+                                                                  ]
+                                                         }
+                                                       ],
+                                             "generationConfig": { "maxOutputTokens": 1024 }
+                                           }
+                          },
+          "response": {
+                      "status": 200,
+                      "headers": { "content-type": "application/json" },
+                      "body_json": {
+                                   "modelVersion": "gemini-3.5-flash-lite",
+                                   "candidates": [
+                                                 {
+                                                   "content": {
+                                                              "role": "model",
+                                                              "parts": [
+                                                                       {
+                                                                         "text": "Ærø Ωμέγα 日本語 مرحبا 🙂 \"quoted\" back\\slash"
+                                                                       }
+                                                                     ]
+                                                            },
+                                                   "finishReason": "STOP"
+                                                 }
+                                               ],
+                                   "usageMetadata": { "promptTokenCount": 43, "candidatesTokenCount": 30 }
+                                 }
+                    }
+        },
+        {
+          "expect_request": {
+                            "method": "POST",
+                            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+                            "required_headers": {
+                                                "x-goog-api-key": "AIza-smoke-gemini",
+                                                "content-type": "application/json"
+                                              },
+                            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+                            "body_contains": {
+                                             "contents": [
+                                                         {
+                                                           "role": "user",
+                                                           "parts": [
+                                                                    {
+                                                                      "text": "Reply with exactly the single word PONG."
+                                                                    }
+                                                                  ]
+                                                         }
+                                                       ],
+                                             "generationConfig": {
+                                                                 "maxOutputTokens": 256,
+                                                                 "thinkingConfig": {
+                                                                                   "includeThoughts": true,
+                                                                                   "thinkingLevel": "MINIMAL"
+                                                                                 }
+                                                               }
+                                           }
+                          },
+          "response": {
+                      "status": 400,
+                      "headers": { "content-type": "application/json" },
+                      "body_json": {
+                                   "error": {
+                                            "code": 400,
+                                            "message": "Thinking level MINIMAL is not supported for this model. Please retry with other thinking level.",
+                                            "status": "INVALID_ARGUMENT"
+                                          }
+                                 }
+                    }
+        },
+        {
+          "expect_request": {
+                            "method": "POST",
+                            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+                            "required_headers": {
+                                                "x-goog-api-key": "AIza-smoke-gemini",
+                                                "content-type": "application/json"
+                                              },
+                            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+                            "body_contains": {
+                                             "contents": [
+                                                         {
+                                                           "role": "user",
+                                                           "parts": [
+                                                                    {
+                                                                      "text": "Reply with exactly the single word PONG."
+                                                                    }
+                                                                  ]
+                                                         }
+                                                       ],
+                                             "generationConfig": {
+                                                                 "maxOutputTokens": 256,
+                                                                 "thinkingConfig": {
+                                                                                   "includeThoughts": true,
+                                                                                   "thinkingLevel": "LOW"
+                                                                                 }
+                                                               }
+                                           }
+                          },
+          "response": {
+                      "status": 200,
+                      "headers": { "content-type": "application/json" },
+                      "body_json": {
+                                   "modelVersion": "gemini-3.5-flash-lite",
+                                   "candidates": [
+                                                 {
+                                                   "content": {
+                                                              "role": "model",
+                                                              "parts": [
+                                                                       {
+                                                                         "thought": true,
+                                                                         "text": "The user wants one word."
+                                                                       },
+                                                                       { "text": "PONG" }
+                                                                     ]
+                                                            },
+                                                   "finishReason": "STOP"
+                                                 }
+                                               ],
+                                   "usageMetadata": {
+                                                    "promptTokenCount": 20,
+                                                    "candidatesTokenCount": 2,
+                                                    "thoughtsTokenCount": 12
+                                                  }
+                                 }
+                    }
+        },
+        {
+          "expect_request": {
+                            "method": "POST",
+                            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+                            "required_headers": {
+                                                "x-goog-api-key": "AIza-smoke-gemini",
+                                                "content-type": "application/json"
+                                              },
+                            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+                            "body_contains": {
+                                             "contents": [
+                                                         {
+                                                           "role": "user",
+                                                           "parts": [
+                                                                    {
+                                                                      "text": "Reply with exactly the single word PONG."
+                                                                    }
+                                                                  ]
+                                                         }
+                                                       ],
+                                             "generationConfig": {
+                                                                 "maxOutputTokens": 256,
+                                                                 "thinkingConfig": {
+                                                                                   "includeThoughts": true,
+                                                                                   "thinkingLevel": "MEDIUM"
+                                                                                 }
+                                                               }
+                                           }
+                          },
+          "response": {
+                      "status": 200,
+                      "headers": { "content-type": "application/json" },
+                      "body_json": {
+                                   "modelVersion": "gemini-3.5-flash-lite",
+                                   "candidates": [
+                                                 {
+                                                   "content": {
+                                                              "role": "model",
+                                                              "parts": [
+                                                                       {
+                                                                         "thought": true,
+                                                                         "text": "The user wants one word."
+                                                                       },
+                                                                       { "text": "PONG" }
+                                                                     ]
+                                                            },
+                                                   "finishReason": "STOP"
+                                                 }
+                                               ],
+                                   "usageMetadata": {
+                                                    "promptTokenCount": 20,
+                                                    "candidatesTokenCount": 2,
+                                                    "thoughtsTokenCount": 24
+                                                  }
+                                 }
+                    }
+        },
+        {
+          "expect_request": {
+                            "method": "POST",
+                            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+                            "required_headers": {
+                                                "x-goog-api-key": "AIza-smoke-gemini",
+                                                "content-type": "application/json"
+                                              },
+                            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+                            "body_contains": {
+                                             "contents": [
+                                                         {
+                                                           "role": "user",
+                                                           "parts": [
+                                                                    {
+                                                                      "text": "Reply with exactly the single word PONG."
+                                                                    }
+                                                                  ]
+                                                         }
+                                                       ],
+                                             "generationConfig": {
+                                                                 "maxOutputTokens": 256,
+                                                                 "thinkingConfig": {
+                                                                                   "includeThoughts": true,
+                                                                                   "thinkingLevel": "HIGH"
+                                                                                 }
+                                                               }
+                                           }
+                          },
+          "response": {
+                      "status": 200,
+                      "headers": { "content-type": "application/json" },
+                      "body_json": {
+                                   "modelVersion": "gemini-3.5-flash-lite",
+                                   "candidates": [
+                                                 {
+                                                   "content": {
+                                                              "role": "model",
+                                                              "parts": [
+                                                                       {
+                                                                         "thought": true,
+                                                                         "text": "The user wants one word."
+                                                                       },
+                                                                       { "text": "PONG" }
+                                                                     ]
+                                                            },
+                                                   "finishReason": "STOP"
+                                                 }
+                                               ],
+                                   "usageMetadata": {
+                                                    "promptTokenCount": 20,
+                                                    "candidatesTokenCount": 2,
+                                                    "thoughtsTokenCount": 48
+                                                  }
+                                 }
+                    }
+        },
+        {
+          "expect_request": {
+                            "method": "POST",
+                            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+                            "required_headers": {
+                                                "x-goog-api-key": "AIza-smoke-gemini",
+                                                "content-type": "application/json"
+                                              },
+                            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+                            "body_contains": {
+                                             "contents": [
+                                                         {
+                                                           "role": "user",
+                                                           "parts": [
+                                                                    {
+                                                                      "text": "Count from 1 to 50, separated by spaces."
+                                                                    }
+                                                                  ]
+                                                         }
+                                                       ],
+                                             "generationConfig": { "maxOutputTokens": 1 }
+                                           }
+                          },
+          "response": {
+                      "status": 200,
+                      "headers": { "content-type": "application/json" },
+                      "body_json": {
+                                   "modelVersion": "gemini-3.5-flash-lite",
+                                   "candidates": [
+                                                 {
+                                                   "content": { "role": "model", "parts": [{ "text": "1" }] },
+                                                   "finishReason": "MAX_TOKENS"
+                                                 }
+                                               ],
+                                   "usageMetadata": { "promptTokenCount": 18, "candidatesTokenCount": 1 }
+                                 }
+                    }
+        },
+        {
+          "expect_request": {
+                            "method": "POST",
+                            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+                            "required_headers": {
+                                                "x-goog-api-key": "AIza-smoke-gemini",
+                                                "content-type": "application/json"
+                                              },
+                            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+                            "body_contains": {
+                                             "contents": [
+                                                         {
+                                                           "role": "user",
+                                                           "parts": [
+                                                                    {
+                                                                      "text": "Reply with exactly the single word PONG."
+                                                                    }
+                                                                  ]
+                                                         }
+                                                       ],
+                                             "generationConfig": { "maxOutputTokens": 64, "temperature": 0.5 }
+                                           }
+                          },
+          "response": {
+                      "status": 200,
+                      "headers": { "content-type": "application/json" },
+                      "body_json": {
+                                   "modelVersion": "gemini-3.5-flash-lite",
+                                   "candidates": [
+                                                 {
+                                                   "content": { "role": "model", "parts": [{ "text": "PONG" }] },
+                                                   "finishReason": "STOP"
+                                                 }
+                                               ],
+                                   "usageMetadata": { "promptTokenCount": 20, "candidatesTokenCount": 2 }
+                                 }
+                    }
+        },
+        {
+          "expect_request": {
+                            "method": "POST",
+                            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+                            "required_headers": {
+                                                "x-goog-api-key": "AIza-smoke-gemini",
+                                                "content-type": "application/json"
+                                              },
+                            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+                            "body_contains": {
+                                             "contents": [
+                                                         {
+                                                           "role": "user",
+                                                           "parts": [
+                                                                    {
+                                                                      "text": "Reply with exactly the single word PONG."
+                                                                    }
+                                                                  ]
+                                                         }
+                                                       ],
+                                             "generationConfig": { "maxOutputTokens": 64, "topP": 0.9 }
+                                           }
+                          },
+          "response": {
+                      "status": 200,
+                      "headers": { "content-type": "application/json" },
+                      "body_json": {
+                                   "modelVersion": "gemini-3.5-flash-lite",
+                                   "candidates": [
+                                                 {
+                                                   "content": { "role": "model", "parts": [{ "text": "PONG" }] },
+                                                   "finishReason": "STOP"
+                                                 }
+                                               ],
+                                   "usageMetadata": { "promptTokenCount": 20, "candidatesTokenCount": 2 }
+                                 }
+                    }
+        },
+        {
+          "expect_request": {
+                            "method": "POST",
+                            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+                            "required_headers": {
+                                                "x-goog-api-key": "AIza-smoke-gemini",
+                                                "content-type": "application/json"
+                                              },
+                            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+                            "body_contains": {
+                                             "contents": [
+                                                         {
+                                                           "role": "user",
+                                                           "parts": [
+                                                                    {
+                                                                      "text": "Reply with exactly the single word PONG."
+                                                                    }
+                                                                  ]
+                                                         }
+                                                       ],
+                                             "generationConfig": { "maxOutputTokens": 64, "topK": 1 }
+                                           }
+                          },
+          "response": {
+                      "status": 200,
+                      "headers": { "content-type": "application/json" },
+                      "body_json": {
+                                   "modelVersion": "gemini-3.5-flash-lite",
+                                   "candidates": [
+                                                 {
+                                                   "content": { "role": "model", "parts": [{ "text": "PONG" }] },
+                                                   "finishReason": "STOP"
+                                                 }
+                                               ],
+                                   "usageMetadata": { "promptTokenCount": 20, "candidatesTokenCount": 2 }
+                                 }
+                    }
+        },
+        {
+          "expect_request": {
+                            "method": "POST",
+                            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+                            "required_headers": {
+                                                "x-goog-api-key": "AIza-smoke-gemini",
+                                                "content-type": "application/json"
+                                              },
+                            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+                            "body_contains": {
+                                             "generationConfig": {
+                                                                 "maxOutputTokens": 2048,
+                                                                 "thinkingConfig": {
+                                                                                   "includeThoughts": true,
+                                                                                   "thinkingLevel": "LOW"
+                                                                                 },
+                                                                 "responseMimeType": "application/json"
+                                                               }
+                                           }
+                          },
+          "response": {
+                      "status": 200,
+                      "headers": { "content-type": "application/json" },
+                      "body_json": {
+                                   "modelVersion": "gemini-3.5-flash-lite",
+                                   "candidates": [
+                                                 {
+                                                   "content": {
+                                                              "role": "model",
+                                                              "parts": [
+                                                                       { "thought": true, "text": "Build the object." },
+                                                                       { "text": "{\"ok\":true,\"answer\":42}" }
+                                                                     ]
+                                                            },
+                                                   "finishReason": "STOP"
+                                                 }
+                                               ],
+                                   "usageMetadata": {
+                                                    "promptTokenCount": 60,
+                                                    "candidatesTokenCount": 9,
+                                                    "thoughtsTokenCount": 20
+                                                  }
+                                 }
+                    }
+        },
+        {
+          "expect_request": {
+                            "method": "POST",
+                            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+                            "required_headers": {
+                                                "x-goog-api-key": "AIza-smoke-gemini",
+                                                "content-type": "application/json"
+                                              },
+                            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+                            "body_contains": {
+                                             "contents": [
+                                                         {
+                                                           "role": "user",
+                                                           "parts": [{ "text": "What is the weather in Oslo right now?" }]
+                                                         }
+                                                       ],
+                                             "generationConfig": { "maxOutputTokens": 256 },
+                                             "toolConfig": { "functionCallingConfig": { "mode": "ANY" } }
+                                           }
+                          },
+          "response": {
+                      "status": 200,
+                      "headers": { "content-type": "application/json" },
+                      "body_json": {
+                                   "modelVersion": "gemini-3.5-flash-lite",
+                                   "candidates": [
+                                                 {
+                                                   "content": {
+                                                              "role": "model",
+                                                              "parts": [
+                                                                       {
+                                                                         "functionCall": {
+                                                                                         "id": "gem_edge_r1",
+                                                                                         "name": "get_weather",
+                                                                                         "args": { "city": "Oslo" }
+                                                                                       },
+                                                                         "thoughtSignature": "smoke-gemini-sig-r1"
+                                                                       }
+                                                                     ]
+                                                            },
+                                                   "finishReason": "STOP"
+                                                 }
+                                               ],
+                                   "usageMetadata": { "promptTokenCount": 40, "candidatesTokenCount": 10 }
+                                 }
+                    }
+        },
+        {
+          "expect_request": {
+                            "method": "POST",
+                            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+                            "required_headers": {
+                                                "x-goog-api-key": "AIza-smoke-gemini",
+                                                "content-type": "application/json"
+                                              },
+                            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+                            "body_contains": {
+                                             "contents": [
+                                                         {
+                                                           "role": "user",
+                                                           "parts": [
+                                                                    {
+                                                                      "text": "Get the current weather for Oslo and for Bergen. Call get_weather once for each city, both calls in this one reply."
+                                                                    }
+                                                                  ]
+                                                         }
+                                                       ],
+                                             "generationConfig": { "maxOutputTokens": 512 },
+                                             "toolConfig": { "functionCallingConfig": { "mode": "AUTO" } }
+                                           }
+                          },
+          "response": {
+                      "status": 200,
+                      "headers": { "content-type": "application/json" },
+                      "body_json": {
+                                   "modelVersion": "gemini-3.5-flash-lite",
+                                   "candidates": [
+                                                 {
+                                                   "content": {
+                                                              "role": "model",
+                                                              "parts": [
+                                                                       {
+                                                                         "functionCall": {
+                                                                                         "id": "gem_edge_p1",
+                                                                                         "name": "get_weather",
+                                                                                         "args": { "city": "Oslo" }
+                                                                                       },
+                                                                         "thoughtSignature": "smoke-gemini-sig-p1"
+                                                                       },
+                                                                       {
+                                                                         "functionCall": {
+                                                                                         "id": "gem_edge_p2",
+                                                                                         "name": "get_weather",
+                                                                                         "args": { "city": "Bergen" }
+                                                                                       }
+                                                                       }
+                                                                     ]
+                                                            },
+                                                   "finishReason": "STOP"
+                                                 }
+                                               ],
+                                   "usageMetadata": { "promptTokenCount": 90, "candidatesTokenCount": 20 }
+                                 }
+                    }
+        },
+        {
+          "expect_request": {
+                            "method": "POST",
+                            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+                            "required_headers": {
+                                                "x-goog-api-key": "AIza-smoke-gemini",
+                                                "content-type": "application/json"
+                                              },
+                            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+                            "body_contains": {
+                                             "contents": [
+                                                         {
+                                                           "role": "user",
+                                                           "parts": [
+                                                                    {
+                                                                      "text": "Get the current weather for Oslo and for Bergen. Call get_weather once for each city, both calls in this one reply."
+                                                                    }
+                                                                  ]
+                                                         },
+                                                         {
+                                                           "role": "model",
+                                                           "parts": [
+                                                                    {
+                                                                      "functionCall": {
+                                                                                      "id": "gem_edge_p1",
+                                                                                      "name": "get_weather",
+                                                                                      "args": { "city": "Oslo" }
+                                                                                    },
+                                                                      "thoughtSignature": "smoke-gemini-sig-p1"
+                                                                    },
+                                                                    {
+                                                                      "functionCall": {
+                                                                                      "id": "gem_edge_p2",
+                                                                                      "name": "get_weather",
+                                                                                      "args": { "city": "Bergen" }
+                                                                                    }
+                                                                    }
+                                                                  ]
+                                                         },
+                                                         {
+                                                           "role": "user",
+                                                           "parts": [
+                                                                    {
+                                                                      "functionResponse": {
+                                                                                          "id": "gem_edge_p1",
+                                                                                          "name": "get_weather",
+                                                                                          "response": {
+                                                                                                      "name": "get_weather",
+                                                                                                      "content": "{\"city\":\"Oslo\",\"temp_c\":2,\"condition\":\"clear\"}"
+                                                                                                    }
+                                                                                        }
+                                                                    },
+                                                                    {
+                                                                      "functionResponse": {
+                                                                                          "id": "gem_edge_p2",
+                                                                                          "name": "get_weather",
+                                                                                          "response": {
+                                                                                                      "name": "get_weather",
+                                                                                                      "error": "weather service unavailable"
+                                                                                                    }
+                                                                                        }
+                                                                    }
+                                                                  ]
+                                                         }
+                                                       ],
+                                             "generationConfig": { "maxOutputTokens": 256 },
+                                             "toolConfig": { "functionCallingConfig": { "mode": "NONE" } }
+                                           }
+                          },
+          "response": {
+                      "status": 200,
+                      "headers": { "content-type": "application/json" },
+                      "body_json": {
+                                   "modelVersion": "gemini-3.5-flash-lite",
+                                   "candidates": [
+                                                 {
+                                                   "content": {
+                                                              "role": "model",
+                                                              "parts": [
+                                                                       {
+                                                                         "text": "Oslo is clear at 2C; Bergen is unavailable."
+                                                                       }
+                                                                     ]
+                                                            },
+                                                   "finishReason": "STOP"
+                                                 }
+                                               ],
+                                   "usageMetadata": { "promptTokenCount": 140, "candidatesTokenCount": 14 }
+                                 }
+                    }
+        },
+        {
+          "expect_request": {
+                            "method": "POST",
+                            "path": "/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent",
+                            "query": { "alt": "sse" },
+                            "required_headers": {
+                                                "x-goog-api-key": "AIza-smoke-gemini",
+                                                "content-type": "application/json",
+                                                "accept": "text/event-stream"
+                                              },
+                            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+                            "body_contains": {
+                                             "contents": [
+                                                         {
+                                                           "role": "user",
+                                                           "parts": [
+                                                                    {
+                                                                      "text": "What is the weather in Oslo right now? Use the tool."
+                                                                    }
+                                                                  ]
+                                                         }
+                                                       ],
+                                             "generationConfig": { "maxOutputTokens": 256 },
+                                             "toolConfig": { "functionCallingConfig": { "mode": "AUTO" } }
+                                           }
+                          },
+          "response": {
+                      "status": 200,
+                      "headers": { "content-type": "text/event-stream" },
+                      "stream_chunks": [
+                                       {
+                                         "data": "data: {\"modelVersion\":\"gemini-3.5-flash-lite\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":\"gem_edge_s1\",\"name\":\"get_weather\",\"args\":{\"city\":\"Oslo\"}},\"thoughtSignature\":\"smoke-gemini-sig-s1\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":42,\"candidatesTokenCount\":10}}\n\n"
+                                       }
+                                     ]
+                    }
+        },
+        {
+          "expect_request": {
+                            "method": "POST",
+                            "path": "/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent",
+                            "query": { "alt": "sse" },
+                            "required_headers": {
+                                                "x-goog-api-key": "AIza-smoke-gemini",
+                                                "content-type": "application/json",
+                                                "accept": "text/event-stream"
+                                              },
+                            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+                            "body_contains": {
+                                             "contents": [
+                                                         {
+                                                           "role": "user",
+                                                           "parts": [
+                                                                    {
+                                                                      "text": "First count the prime numbers below 200, then call get_weather for Oslo."
+                                                                    }
+                                                                  ]
+                                                         }
+                                                       ],
+                                             "generationConfig": {
+                                                                 "maxOutputTokens": 4096,
+                                                                 "thinkingConfig": {
+                                                                                   "includeThoughts": true,
+                                                                                   "thinkingLevel": "HIGH"
+                                                                                 }
+                                                               },
+                                             "toolConfig": { "functionCallingConfig": { "mode": "AUTO" } }
+                                           }
+                          },
+          "response": {
+                      "status": 200,
+                      "headers": { "content-type": "text/event-stream" },
+                      "stream_chunks": [
+                                       {
+                                         "data": "data: {\"modelVersion\":\"gemini-3.5-flash-lite\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"thought\":true,\"text\":\"There are 46 primes below 200. Now the weather.\"}]}}]}\n\n"
+                                       },
+                                       {
+                                         "data": "data: {\"modelVersion\":\"gemini-3.5-flash-lite\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":\"gem_edge_t1\",\"name\":\"get_weather\",\"args\":{\"city\":\"Oslo\"}},\"thoughtSignature\":\"smoke-gemini-sig-t1\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":60,\"candidatesTokenCount\":10,\"thoughtsTokenCount\":200}}\n\n"
+                                       }
+                                     ]
+                    }
+        },
+        {
+          "expect_request": {
+                            "method": "POST",
+                            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+                            "required_headers": {
+                                                "x-goog-api-key": "AIza-smoke-gemini",
+                                                "content-type": "application/json"
+                                              },
+                            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+                            "body_contains": {
+                                             "contents": [
+                                                         {
+                                                           "role": "user",
+                                                           "parts": [
+                                                                    {
+                                                                      "text": "First count the prime numbers below 200, then call get_weather for Oslo."
+                                                                    }
+                                                                  ]
+                                                         },
+                                                         {
+                                                           "role": "model",
+                                                           "parts": [
+                                                                    {
+                                                                      "thought": true,
+                                                                      "text": "There are 46 primes below 200. Now the weather."
+                                                                    },
+                                                                    {
+                                                                      "functionCall": {
+                                                                                      "id": "gem_edge_t1",
+                                                                                      "name": "get_weather",
+                                                                                      "args": { "city": "Oslo" }
+                                                                                    },
+                                                                      "thoughtSignature": "smoke-gemini-sig-t1"
+                                                                    }
+                                                                  ]
+                                                         },
+                                                         {
+                                                           "role": "user",
+                                                           "parts": [
+                                                                    {
+                                                                      "functionResponse": {
+                                                                                          "id": "gem_edge_t1",
+                                                                                          "name": "get_weather",
+                                                                                          "response": {
+                                                                                                      "name": "get_weather",
+                                                                                                      "content": "{\"city\":\"Oslo\",\"temp_c\":2,\"condition\":\"clear\"}"
+                                                                                                    }
+                                                                                        }
+                                                                    }
+                                                                  ]
+                                                         }
+                                                       ],
+                                             "generationConfig": {
+                                                                 "maxOutputTokens": 4096,
+                                                                 "thinkingConfig": {
+                                                                                   "includeThoughts": true,
+                                                                                   "thinkingLevel": "HIGH"
+                                                                                 }
+                                                               },
+                                             "toolConfig": { "functionCallingConfig": { "mode": "AUTO" } }
+                                           }
+                          },
+          "response": {
+                      "status": 200,
+                      "headers": { "content-type": "application/json" },
+                      "body_json": {
+                                   "modelVersion": "gemini-3.5-flash-lite",
+                                   "candidates": [
+                                                 {
+                                                   "content": {
+                                                              "role": "model",
+                                                              "parts": [
+                                                                       {
+                                                                         "text": "46 primes below 200. Oslo is clear at 2C."
+                                                                       }
+                                                                     ]
+                                                            },
+                                                   "finishReason": "STOP"
+                                                 }
+                                               ],
+                                   "usageMetadata": {
+                                                    "promptTokenCount": 120,
+                                                    "candidatesTokenCount": 16,
+                                                    "thoughtsTokenCount": 30
+                                                  }
+                                 }
+                    }
+        },
+        {
+          "expect_request": {
+                            "method": "POST",
+                            "path": "/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent",
+                            "query": { "alt": "sse" },
+                            "required_headers": {
+                                                "x-goog-api-key": "AIza-smoke-gemini",
+                                                "content-type": "application/json",
+                                                "accept": "text/event-stream"
+                                              },
+                            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+                            "body_contains": {
+                                             "contents": [
+                                                         {
+                                                           "role": "user",
+                                                           "parts": [
+                                                                    {
+                                                                      "text": "Write the numbers from 1 to 300, one per line."
+                                                                    }
+                                                                  ]
+                                                         }
+                                                       ],
+                                             "generationConfig": { "maxOutputTokens": 1024 }
+                                           },
+                            "body_absent_keys": ["tools"]
+                          },
+          "response": {
+                      "status": 200,
+                      "headers": { "content-type": "text/event-stream" },
+                      "stream_chunks": [
+                                       {
+                                         "data": "data: {\"modelVersion\":\"gemini-3.5-flash-lite\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"1\\n\"}]}}]}\n\n"
+                                       },
+                                       {
+                                         "data": "data: {\"modelVersion\":\"gemini-3.5-flash-lite\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"2\\n\"}]}}]}\n\n"
+                                       },
+                                       {
+                                         "data": "data: {\"modelVersion\":\"gemini-3.5-flash-lite\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"3\\n\"}]}}]}\n\n",
+                                         "delay_ms": 3000
+                                       },
+                                       {
+                                         "data": "data: {\"modelVersion\":\"gemini-3.5-flash-lite\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"4\\n\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":20,\"candidatesTokenCount\":8}}\n\n"
+                                       }
+                                     ]
+                    }
+        },
+        {
+          "expect_request": {
+                            "method": "POST",
+                            "path": "/v1beta/models/gemini-no-such-model:generateContent",
+                            "required_headers": {
+                                                "x-goog-api-key": "AIza-smoke-gemini",
+                                                "content-type": "application/json"
+                                              },
+                            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+                            "body_contains": { "generationConfig": { "maxOutputTokens": 16 } }
+                          },
+          "response": {
+                      "status": 404,
+                      "headers": { "content-type": "application/json" },
+                      "body_json": {
+                                   "error": {
+                                            "code": 404,
+                                            "message": "models/gemini-no-such-model is not found for API version v1beta, or is not supported for generateContent.",
+                                            "status": "NOT_FOUND"
+                                          }
+                                 }
+                    }
+        },
+        {
+          "expect_request": {
+                            "method": "POST",
+                            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+                            "required_headers": {
+                                                "x-goog-api-key": "AIza-not-a-real-key",
+                                                "content-type": "application/json"
+                                              },
+                            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+                            "body_contains": { "generationConfig": { "maxOutputTokens": 16 } }
+                          },
+          "response": {
+                      "status": 400,
+                      "headers": { "content-type": "application/json" },
+                      "body_json": {
+                                   "error": {
+                                            "code": 400,
+                                            "message": "API key not valid. Please pass a valid API key.",
+                                            "status": "INVALID_ARGUMENT"
+                                          }
+                                 }
+                    }
         }
       ]
     },

@@ -132,11 +132,12 @@ REFUSED_PARAM = re.compile(r"\b(\w+):refused\b")
 VENDOR_NOTE = re.compile(r"\b(not_cached|not_reasoned)\b")
 FAIL = re.compile(r"\[smoke\] FAIL (\w+)")
 # The order every runner checks a target in: a failure is at the first check not reported ok.
-# anthropic and openai add prompt_cache (anthropic's wire changes with the flag, openai caches a
-# long prompt on its own) and the edge checks: every request feature their adapters map. A check
-# a model refuses with a 400 is reported as refused_by_model, not failed. openai caches as best
-# effort: a prompt_cache reply that reads nothing back is reported ok with not_cached. An openai
-# model decides whether to reason: a thinking_replay turn without reasoning is ok with not_reasoned.
+# anthropic, openai and gemini add prompt_cache (anthropic's wire changes with the flag, openai and
+# gemini cache a long prompt on their own) and the edge checks: every request feature their
+# adapters map. A check a model refuses with a 400 is reported as refused_by_model, not failed.
+# openai and gemini cache as best effort: a prompt_cache reply that reads nothing back is reported
+# ok with not_cached. An openai model decides whether to reason: a thinking_replay turn without
+# reasoning is ok with not_reasoned.
 CHECKS = ("unary_text", "stream_text", "tool_roundtrip", "structured_output", "list_models")
 EDGE_CHECKS = (
     *CHECKS[:-1],
@@ -155,7 +156,7 @@ EDGE_CHECKS = (
     "error_unknown_model",
     "error_bad_key",
 )
-EDGE_VENDORS = ("anthropic", "openai")
+EDGE_VENDORS = ("anthropic", "openai", "gemini")
 
 
 def checks_for(vendor: str) -> tuple[str, ...]:
@@ -165,10 +166,11 @@ def checks_for(vendor: str) -> tuple[str, ...]:
 def paid_calls(vendor: str) -> int:
     """The most billed calls: list_models, refusals and the error checks are not billed.
 
-    Every vendor: unary_text, stream_text, two tool turns, structured_output. anthropic and openai
-    add prompt_cache (two), unicode, reasoning (five levels), max_tokens, sampling (three; openai's
-    top_k is refused before the network), structured_reasoning, tool_choice_required,
-    parallel_tools (two), stream_tool, thinking_replay (two), cancel_stream.
+    Every vendor: unary_text, stream_text, two tool turns, structured_output. anthropic, openai and
+    gemini add prompt_cache (two), unicode, reasoning (five levels; gemini's none is refused before
+    the network), max_tokens, sampling (three; openai's top_k is refused before the network),
+    structured_reasoning, tool_choice_required, parallel_tools (two), stream_tool, thinking_replay
+    (two), cancel_stream.
     """
     return 5 + (20 if vendor in EDGE_VENDORS else 0)
 

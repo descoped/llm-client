@@ -284,7 +284,7 @@ To keep the catalog in step with a platform, compare the output of `list_models(
 
 ## Live Smoke Test
 
-The test suite includes a deterministic loopback self-test (`tests/live-smoke.test.ts`, skipped in CI) that exercises every smoke check (`unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`, `prompt_cache` for Anthropic and OpenAI, `list_models`, then the Anthropic and OpenAI edge checks) across all six provider configurations against `tck/server` during every `pnpm test` run.
+The test suite includes a deterministic loopback self-test (`tests/live-smoke.test.ts`, skipped in CI) that exercises every smoke check (`unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`, `prompt_cache` for Anthropic, OpenAI and Gemini, `list_models`, then the Anthropic, OpenAI and Gemini edge checks) across all six provider configurations against `tck/server` during every `pnpm test` run.
 
 To run the same checks against live vendor endpoints, set `LLM_CLIENT_LIVE_SMOKE=1` together with credentials for one or more providers:
 

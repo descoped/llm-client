@@ -29,16 +29,32 @@ struct EdgeVendor {
     min_tokens: u32,
     /// `top_k` is refused before the network (the adapter has no such parameter), not sent.
     top_k_preflight: bool,
-    /// Replayed thinking is checked by its signature (Anthropic) or encrypted content (OpenAI).
-    thinking_signed: bool,
+    /// Reasoning `none` is refused before the network (Gemini: no level turns thinking off).
+    none_preflight: bool,
+    /// What proves that a reply's reasoning can be replayed.
+    thinking_proof: ThinkingProof,
+    /// The status the vendor answers a refused key with.
+    bad_key_status: u16,
     /// The prompt is cached on request (Anthropic), so a second call that reads nothing from the
-    /// cache fails; OpenAI caches on its own as best effort, so it is reported as `not_cached`.
+    /// cache fails; OpenAI and Gemini cache on their own as best effort, so it is reported as
+    /// `not_cached`.
     cache_guaranteed: bool,
     /// The model decides whether to reason (OpenAI): one without reasoning may refuse
     /// `structured_reasoning` and `thinking_replay` with a 400 (reported as refused), and a
     /// `thinking_replay` turn 1 without reasoning is reported as `not_reasoned` and replayed
-    /// without it. Where it is false (Anthropic), both fail.
+    /// without it. Where it is false (Anthropic, Gemini), both fail.
     reasoning_optional: bool,
+}
+
+/// What a vendor returns with its reasoning that it checks again when the reply is replayed.
+#[derive(Clone, Copy)]
+enum ThinkingProof {
+    /// A thinking block's signature (Anthropic).
+    Signature,
+    /// A thinking block's encrypted content (OpenAI).
+    Encrypted,
+    /// A tool call's signature (Gemini's `thoughtSignature` on the `functionCall` part).
+    ToolSignature,
 }
 
 const ANTHROPIC_EDGES: EdgeVendor = EdgeVendor {
@@ -49,7 +65,9 @@ const ANTHROPIC_EDGES: EdgeVendor = EdgeVendor {
     unknown_model: "claude-no-such-model",
     min_tokens: 1,
     top_k_preflight: false,
-    thinking_signed: true,
+    none_preflight: false,
+    thinking_proof: ThinkingProof::Signature,
+    bad_key_status: 401,
     cache_guaranteed: true,
     reasoning_optional: false,
 };
@@ -62,9 +80,27 @@ const OPENAI_EDGES: EdgeVendor = EdgeVendor {
     unknown_model: "gpt-no-such-model",
     min_tokens: 16,
     top_k_preflight: true,
-    thinking_signed: false,
+    none_preflight: false,
+    thinking_proof: ThinkingProof::Encrypted,
+    bad_key_status: 401,
     cache_guaranteed: false,
     reasoning_optional: true,
+};
+
+const GEMINI_EDGES: EdgeVendor = EdgeVendor {
+    kind: ProviderKind::Gemini,
+    bad_key_profile: "smoke-gemini-bad-key",
+    base_url_env: "SMOKE_GEMINI_BASE_URL",
+    bad_key: "AIza-not-a-real-key",
+    unknown_model: "gemini-no-such-model",
+    min_tokens: 1,
+    top_k_preflight: false,
+    none_preflight: true,
+    thinking_proof: ThinkingProof::ToolSignature,
+    // Gemini answers a key it does not know with 400 INVALID_ARGUMENT, not 401.
+    bad_key_status: 400,
+    cache_guaranteed: false,
+    reasoning_optional: false,
 };
 
 /// The edge checks of a provider kind, if it has them.
@@ -72,7 +108,8 @@ fn edge_vendor(kind: ProviderKind) -> Option<&'static EdgeVendor> {
     match kind {
         ProviderKind::Anthropic => Some(&ANTHROPIC_EDGES),
         ProviderKind::Openai => Some(&OPENAI_EDGES),
-        ProviderKind::OpenaiCompatible | ProviderKind::Gemini | ProviderKind::Openrouter => None,
+        ProviderKind::Gemini => Some(&GEMINI_EDGES),
+        ProviderKind::OpenaiCompatible | ProviderKind::Openrouter => None,
     }
 }
 
@@ -463,9 +500,10 @@ async fn run_smoke_target(
         structured_resp.usage.input_tokens, structured_resp.usage.output_tokens
     );
 
-    // prompt_cache, for anthropic (whose wire the flag changes) and openai (which caches a long
-    // prompt on its own). The same request twice; the second reads what the first cached. OpenAI
-    // caches as best effort, so a second call that reads nothing is reported as not_cached there.
+    // prompt_cache, for anthropic (whose wire the flag changes), openai and gemini (which cache a
+    // long prompt on their own). The same request twice; the second reads what the first cached.
+    // OpenAI and Gemini cache as best effort, so a second call that reads nothing is reported as
+    // not_cached there.
     if let Some(vendor) = prompt_cache {
         let cache_req = LlmRequest::new(
             model,
@@ -525,8 +563,8 @@ async fn run_smoke_target(
 }
 
 // ---------------------------------------------------------------------------------------------
-// Edge checks (Anthropic and OpenAI): every request feature the adapter maps, run live once
-// per language after the shared checks. `recorded` keeps the replies of requests built from
+// Edge checks (Anthropic, OpenAI and Gemini): every request feature the adapter maps, run live
+// once per language after the shared checks. `recorded` keeps the replies of requests built from
 // fixed inputs; `direct` serves the calls whose request carries an earlier reply (or a stream),
 // and `bad_key` holds a credential the vendor refuses.
 
@@ -625,9 +663,9 @@ async fn stream_collect(
             StreamingChunk::ThinkingEncrypted { .. } => "thinking_encrypted",
             StreamingChunk::ToolUseStart { .. } => "tool_use_start",
             StreamingChunk::ToolUseDelta { .. } => "tool_use_delta",
+            StreamingChunk::ToolUseSignature { .. } => "tool_use_signature",
             StreamingChunk::TextDelta { .. }
             | StreamingChunk::RedactedThinking { .. }
-            | StreamingChunk::ToolUseSignature { .. }
             | StreamingChunk::ToolUseStop
             | StreamingChunk::MessageDelta { .. }
             | StreamingChunk::ModelId { .. }
@@ -679,7 +717,7 @@ async fn run_edges(
     report(target_name, model, "unicode", &[&resp.usage]);
 
     // reasoning: every level, one call each; `none` sends thinking disabled, so its reply holds
-    // no thinking. A model may refuse any level.
+    // no thinking (Gemini refuses `none` before the network). A model may refuse any level.
     let mut reasoning_usage = Vec::new();
     let mut reasoning_seen = Vec::new();
     for (name, level) in REASONING_LEVELS {
@@ -692,7 +730,17 @@ async fn run_edges(
             256,
         )
         .with_reasoning(level);
+        let preflight = level == ReasoningEffort::None && vendor.none_preflight;
         match recorded.dispatch(req, &cancel).await {
+            Err(LlmProviderError::Configuration { .. }) if preflight => {
+                reasoning_seen.push(format!("{name}:preflight"));
+            }
+            other if preflight => {
+                return Err(fail(
+                    "reasoning",
+                    format!("{name} expected a configuration refusal, got {other:?}"),
+                ));
+            }
             Ok(resp) => {
                 if level == ReasoningEffort::None
                     && resp
@@ -958,9 +1006,9 @@ async fn run_edges(
     }
     report(target_name, model, "stream_tool", &[&resp.usage]);
 
-    // thinking_replay: streamed reasoning with its signature (Anthropic) or encrypted content
-    // (OpenAI), then the reply replayed verbatim with the tool result; the vendor checks it. A
-    // model without reasoning refuses the level.
+    // thinking_replay: streamed reasoning with its signature (Anthropic), encrypted content
+    // (OpenAI) or tool call signature (Gemini), then the reply replayed verbatim with the tool
+    // result; the vendor checks it. A model without reasoning refuses the level.
     let turn1 = weather_request(
         model,
         "First count the prime numbers below 200, then call get_weather for Oslo.",
@@ -979,20 +1027,25 @@ async fn run_edges(
             ));
         }
         Ok((turn1_resp, seen)) => {
-            let (proof, chunk) = if vendor.thinking_signed {
-                (
+            let (proof, chunk) = match vendor.thinking_proof {
+                ThinkingProof::Signature => (
                     turn1_resp.content.iter().any(|b| {
                         matches!(b, ContentBlock::Thinking { signature: Some(s), .. } if !s.is_empty())
                     }),
                     "thinking_signature",
-                )
-            } else {
-                (
+                ),
+                ThinkingProof::Encrypted => (
                     turn1_resp.content.iter().any(|b| {
                         matches!(b, ContentBlock::Thinking { encrypted: Some(e), .. } if !e.is_empty())
                     }),
                     "thinking_encrypted",
-                )
+                ),
+                ThinkingProof::ToolSignature => (
+                    turn1_resp.content.iter().any(|b| {
+                        matches!(b, ContentBlock::ToolUse { signature: Some(s), .. } if !s.is_empty())
+                    }),
+                    "tool_use_signature",
+                ),
             };
             let calls = tool_uses(&turn1_resp);
             let not_reasoned = vendor.reasoning_optional
@@ -1117,11 +1170,11 @@ async fn run_edges(
         16,
     );
     match bad_key.dispatch(req, &cancel).await {
-        Err(LlmProviderError::Status { status: 401, .. }) => {}
+        Err(LlmProviderError::Status { status, .. }) if status == vendor.bad_key_status => {}
         other => {
             return Err(fail(
                 "error_bad_key",
-                format!("expected status 401, got {other:?}"),
+                format!("expected status {}, got {other:?}", vendor.bad_key_status),
             ));
         }
     }
@@ -1457,6 +1510,7 @@ async fn live_vendor_smoke() {
                 let edges = match target.name {
                     "anthropic" => Some(&ANTHROPIC_EDGES),
                     "openai" => Some(&OPENAI_EDGES),
+                    "gemini" => Some(&GEMINI_EDGES),
                     _ => None,
                 };
                 let mut outcome =
