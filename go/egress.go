@@ -46,10 +46,14 @@ func parseUnsignedOWS(value string) (uint64, bool) {
 
 // saturatingDuration is n units as a time.Duration, saturating at the largest Duration.
 func saturatingDuration(n uint64, unit time.Duration) time.Duration {
-	if n > uint64(math.MaxInt64/int64(unit)) {
+	if n > math.MaxInt64 {
 		return time.Duration(math.MaxInt64)
 	}
-	return time.Duration(n) * unit
+	signed := int64(n)
+	if signed > math.MaxInt64/int64(unit) {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(signed) * unit
 }
 
 // ParseDelayHint reads the delay hint of a non-2xx response (spec §6.2.4), uncapped and in whole
