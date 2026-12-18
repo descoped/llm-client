@@ -3,6 +3,7 @@ package llmclient
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -72,10 +73,21 @@ type fixedPolicy struct{ decision RetryDecision }
 
 func (p fixedPolicy) Decide(RetryContext) RetryDecision { return p.decision }
 
-func TestInvalidDelayEndsAsInternal(t *testing.T) {
+// A caller type that embeds a shipped decision satisfies RetryDecision but is neither of its variants.
+type embeddedStop struct{ RetryDecisionStop }
+type embeddedRetry struct{ RetryDecisionRetry }
+
+// A decision that is neither stop nor a valid retry ends the call as internal after one attempt: never
+// read as stop, never as a retry without a wait (spec §6.2.2).
+func TestInvalidDecisionEndsAsInternal(t *testing.T) {
 	for name, decision := range map[string]RetryDecision{
-		"fractional": RetryDecisionRetry{Delay: 1500 * time.Microsecond, Source: RetrySourceBackoff},
-		"negative":   RetryDecisionRetry{Delay: -time.Millisecond, Source: RetrySourceBackoff},
+		"fractional delay": RetryDecisionRetry{Delay: 1500 * time.Microsecond, Source: RetrySourceBackoff},
+		"negative delay":   RetryDecisionRetry{Delay: -time.Millisecond, Source: RetrySourceBackoff},
+		"nil decision":     nil,
+		"embedded stop":    embeddedStop{},
+		"embedded retry":   embeddedRetry{RetryDecisionRetry{Source: RetrySourceBackoff}},
+		"invalid source":   RetryDecisionRetry{Source: "later"},
+		"empty source":     RetryDecisionRetry{},
 	} {
 		opts := DefaultClientOptions()
 		opts.RetryPolicy = fixedPolicy{decision: decision}
@@ -245,7 +257,6 @@ func TestLimiterWaitIsBoundedByTheUnaryDeadline(t *testing.T) {
 type outcomeLimiter struct {
 	mu       sync.Mutex
 	outcomes []AttemptOutcome
-	released chan struct{}
 }
 
 func (l *outcomeLimiter) Acquire(context.Context, CallInfo) (Permit, error) {
@@ -258,7 +269,6 @@ func (p outcomePermit) Release(o AttemptOutcome) {
 	p.l.mu.Lock()
 	p.l.outcomes = append(p.l.outcomes, o)
 	p.l.mu.Unlock()
-	p.l.released <- struct{}{}
 }
 
 // A stream closed before it ended is released once, as cancelled, with the 2xx status it started with.
@@ -272,7 +282,7 @@ func TestClosedStreamReleasesItsPermitAsCancelled(t *testing.T) {
 		<-r.Context().Done()
 	}))
 	defer server.Close()
-	limiter := &outcomeLimiter{released: make(chan struct{}, 4)}
+	limiter := &outcomeLimiter{}
 	opts := DefaultClientOptions()
 	opts.Limiter = limiter
 	stream, err := loopbackProvider(t, server.URL, opts).DispatchStream(context.Background(), pingRequest())
@@ -284,13 +294,8 @@ func TestClosedStreamReleasesItsPermitAsCancelled(t *testing.T) {
 			t.Fatalf("stream ended early: %v", err)
 		}
 	}
+	// Close returns once the permit is released: no wait is needed to see it.
 	_ = stream.Close()
-	select {
-	case <-limiter.released:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the permit was not released")
-	}
-	time.Sleep(20 * time.Millisecond)
 	limiter.mu.Lock()
 	defer limiter.mu.Unlock()
 	if len(limiter.outcomes) != 1 {
@@ -408,5 +413,22 @@ func TestAimdLimiterUnderConcurrency(t *testing.T) {
 	wg.Wait()
 	if snap := limiter.Snapshot(dispatchCallInfo("m")); snap.InFlight != 0 || snap.Waiting != 0 {
 		t.Fatalf("want nothing in flight or waiting, got %+v", snap)
+	}
+}
+
+// A random value outside [0, 1), or NaN, is taken as r = 0: the first backoff is half its cap (spec §6.2.3).
+func TestRandomOutsideTheUnitIntervalIsZero(t *testing.T) {
+	for _, r := range []float64{1, -0.5, math.NaN(), math.Inf(1)} {
+		params := DefaultRetryParams()
+		params.Random = func() float64 { return r }
+		policy, err := NewRateLimitRetry(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := policy.Decide(RetryContext{Attempt: 1, Error: NewRateLimitedError(nil)})
+		want := RetryDecisionRetry{Delay: 250 * time.Millisecond, Source: RetrySourceBackoff}
+		if got != want {
+			t.Fatalf("r = %v: got %+v, want %+v", r, got, want)
+		}
 	}
 }

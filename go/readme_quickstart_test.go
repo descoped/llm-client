@@ -267,12 +267,29 @@ func readmeQuickstartMultiProviderRouting(apiKey string) (string, string, error)
 	return route.ProfileID, route.CanonicalModel, nil
 }
 
+func readmeRetryParams() error {
+	params := llmclient.DefaultRetryParams()
+	params.MaxRetries = 2
+	policy, err := llmclient.NewRateLimitRetry(params)
+	if err != nil {
+		return err
+	}
+	opts := llmclient.DefaultClientOptions()
+	opts.RetryPolicy = policy
+	prov, err := llmclient.OpenAI(os.Getenv("OPENAI_API_KEY"), llmclient.WithClientOptions(opts))
+	if err != nil {
+		return err
+	}
+	return prov.Close()
+}
+
 func TestReadmeQuickstartSnippetsCompileAndRun(t *testing.T) {
 	// Reference compile-only functions so go vet/unused checks keep them live.
 	_ = readmeQuickstartUnary
 	_ = readmeQuickstartFactories
 	_ = readmeQuickstartStream
 	_ = readmeQuickstartMultiTurnToolReplay
+	_ = readmeRetryParams
 
 	// Execute deterministic offline snippets against a local loopback server.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

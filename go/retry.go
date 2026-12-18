@@ -86,8 +86,15 @@ func DefaultRandom() float64 {
 	return rand.Float64()
 }
 
-// RetryParams are the parameters both shipped retrying policies share (spec §6.2.3). Start from
-// DefaultRetryParams: every field is used as given, so a zero MaxRetries or BackoffBase means zero.
+// RetryParams are the parameters both shipped retrying policies share (spec §6.2.3).
+//
+// Unlike ClientOptions, a zero field is a real value here, not "use the default": MaxRetries 0 makes
+// exactly one attempt, BackoffBase 0 retries without a wait, and MaxRetryAfter 0 caps every vendor delay
+// hint at 0. Start from DefaultRetryParams() and change the fields you need:
+//
+//	params := llmclient.DefaultRetryParams()
+//	params.MaxRetries = 2
+//	policy, err := llmclient.NewRateLimitRetry(params)
 type RetryParams struct {
 	// MaxRetries is the number of retries after the first attempt: 6 makes at most 7 attempts, 0 one.
 	MaxRetries     int
@@ -96,7 +103,7 @@ type RetryParams struct {
 	// MaxRetryAfter caps a delay hint.
 	MaxRetryAfter time.Duration
 	// Random returns a number in [0, 1) for the equal jitter; nil selects DefaultRandom. A parameter so
-	// that tests can fix it.
+	// that tests can fix it. A value outside [0, 1), or NaN, is taken as 0.
 	Random func() float64
 }
 

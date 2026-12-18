@@ -175,8 +175,15 @@ func tckRetryContext(v map[string]any) RetryContext {
 }
 
 func tckDecision(v any) RetryDecision {
-	if s, ok := v.(string); ok && s == "stop" {
-		return RetryDecisionStop{}
+	if s, ok := v.(string); ok {
+		switch s {
+		case "stop":
+			return RetryDecisionStop{}
+		case "invalid":
+			// A retry every language can express and none may accept (spec §8.2).
+			return RetryDecisionRetry{Delay: 1500 * time.Microsecond, Source: RetrySourceBackoff}
+		}
+		panic("unknown scripted decision " + s)
 	}
 	retry, _ := jsonMap(v.(map[string]any), "retry")
 	delay, _ := durationMsField(retry, "delay_ms")

@@ -611,21 +611,43 @@ func (e *httpEgress) attempts(
 		if !redirect && f.err.Kind != ErrKindCancelled {
 			decision = e.decide(call, attempt, f)
 		}
-		switch d := decision.(type) {
-		case nil, RetryDecisionStop:
+		retry, invalid := checkDecision(decision)
+		if invalid != nil {
+			reportAttempt(ctx, f.status, f.headers, f.duration, nil, queued)
+			return nil, nil, nil, invalid
+		}
+		if retry == nil {
 			reportAttempt(ctx, f.status, f.headers, f.duration, nil, queued)
 			return nil, nil, nil, f.err
-		case RetryDecisionRetry:
-			if d.Delay < 0 || d.Delay%time.Millisecond != 0 {
-				reportAttempt(ctx, f.status, f.headers, f.duration, nil, queued)
-				return nil, nil, nil, NewInternalError("retry policy returned a delay that is negative or not a whole number of milliseconds")
-			}
-			reportAttempt(ctx, f.status, f.headers, f.duration, &RetryWait{DelayMs: millis(d.Delay), Source: d.Source}, queued)
-			if err := e.wait(ctx, b, d.Delay); err != nil {
-				return nil, nil, nil, err
-			}
+		}
+		reportAttempt(ctx, f.status, f.headers, f.duration, &RetryWait{DelayMs: millis(retry.Delay), Source: retry.Source}, queued)
+		if err := e.wait(ctx, b, retry.Delay); err != nil {
+			return nil, nil, nil, err
 		}
 	}
+}
+
+// checkDecision reads a policy's decision (spec §6.2.2): nil for RetryDecisionStop, the retry for a
+// valid RetryDecisionRetry, and an internal error for anything else: no decision, a value of another
+// type (also one that embeds RetryDecisionStop or RetryDecisionRetry: the type switch matches exact
+// types only), a Source outside RetrySource, or a delay that is negative or not whole milliseconds. An
+// invalid decision is never read as stop, and never as a retry without a wait.
+func checkDecision(decision RetryDecision) (*RetryDecisionRetry, *LlmProviderError) {
+	switch d := decision.(type) {
+	case RetryDecisionStop:
+		return nil, nil
+	case RetryDecisionRetry:
+		if !d.Source.IsValid() {
+			return nil, NewInternalError(fmt.Sprintf("retry policy returned a retry with source %q, which is not a RetrySource", d.Source))
+		}
+		if d.Delay < 0 || d.Delay%time.Millisecond != 0 {
+			return nil, NewInternalError("retry policy returned a delay that is negative or not a whole number of milliseconds")
+		}
+		return &d, nil
+	case nil:
+		return nil, NewInternalError("retry policy returned no decision")
+	}
+	return nil, NewInternalError(fmt.Sprintf("retry policy returned a decision of type %T, which is neither RetryDecisionStop nor RetryDecisionRetry", decision))
 }
 
 // readErrorBody reads a non-2xx body, truncated at MaxErrorBodyBytes, within a unary call's deadline or
@@ -775,13 +797,17 @@ func (e *httpEgress) spawnSSEStream(
 	resp, cancelReq, permit := head.resp, head.cancelReq, head.permit
 	outCh := make(chan streamItem, 32)
 	consumerDone := make(chan struct{})
+	producerDone := make(chan struct{})
 
+	// Close waits for the producer to stop, so the stream's permit is released when Close returns.
 	closeFn := func() {
 		close(consumerDone)
 		cancelReq()
+		<-producerDone
 	}
 
 	go func() {
+		defer close(producerDone)
 		defer func() {
 			cancelReq()
 			_ = resp.Body.Close()
