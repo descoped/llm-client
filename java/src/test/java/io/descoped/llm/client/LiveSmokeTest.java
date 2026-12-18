@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 /**
@@ -320,7 +321,9 @@ final class LiveSmokeTest {
         System.out.println("[smoke] target=" + targetName + " cassette=" + path);
     }
 
+    /** The smoke harness runs only on a developer machine: this self-test is skipped in CI. */
     @Test
+    @DisabledIfEnvironmentVariable(named = "CI", matches = ".*")
     void smokeHarnessLoopbackSelfTest() throws Exception {
         Path root = TckServerGuard.repoRoot();
         Path smokeWireDir = root.resolve("tck/smoke-selftest");

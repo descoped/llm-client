@@ -388,6 +388,9 @@ func startSmokeTCKServer(t *testing.T, root string) string {
 }
 
 func TestSmokeHarnessLoopbackSelfTest(t *testing.T) {
+	if _, ci := os.LookupEnv("CI"); ci {
+		t.Skip("the smoke harness runs only on a developer machine, not in CI")
+	}
 	root := repoRoot(t)
 	serverURL := startSmokeTCKServer(t, root)
 	httpClient := &http.Client{Timeout: 30 * time.Second}

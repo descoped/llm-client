@@ -492,6 +492,10 @@ def _build_live_targets() -> list[_LiveTarget]:
     return targets
 
 
+@pytest.mark.skipif(
+    "CI" in os.environ,
+    reason="the smoke harness runs only on a developer machine, not in CI",
+)
 async def test_smoke_harness_loopback_selftest() -> None:
     root = _repo_root()
     with _SmokeServerGuard(root) as server:

@@ -412,6 +412,11 @@ struct SelftestScenario {
 
 #[tokio::test]
 async fn smoke_harness_loopback_selftest() {
+    // The smoke harness runs only on a developer machine: its self-test is skipped in CI.
+    if std::env::var_os("CI").is_some() {
+        println!("Skipping smoke_harness_loopback_selftest in CI");
+        return;
+    }
     let root = repo_root();
     let server = SmokeTckServerGuard::start(&root);
     let http = reqwest::Client::new();

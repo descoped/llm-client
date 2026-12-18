@@ -372,7 +372,7 @@ python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --report
 
 ## Live Smoke Test
 
-`LiveSmokeTest` includes an always-on loopback self-test (`smokeHarnessLoopbackSelfTest`) against `tck/smoke-selftest` covering all six provider dialects, plus an opt-in live vendor smoke test (`liveVendorSmoke`) gated by `LLM_CLIENT_LIVE_SMOKE=1`.
+`LiveSmokeTest` includes a loopback self-test (`smokeHarnessLoopbackSelfTest`, skipped in CI) against `tck/smoke-selftest` covering all six provider dialects, plus an opt-in live vendor smoke test (`liveVendorSmoke`) gated by `LLM_CLIENT_LIVE_SMOKE=1`.
 
 For each configured vendor target, the harness runs `unary_text`, `stream_text`, `tool_roundtrip` (two turns), and `structured_output`:
 

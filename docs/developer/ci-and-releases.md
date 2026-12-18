@@ -40,10 +40,11 @@ types, and unit plus conformance tests, and verifies its `tck-report-<lang>.json
 | Java | Temurin JDK `25` (build release) and `27` (latest) | `./mvnw -B test javadoc:javadoc`, `./mvnw -B -Psafe-buffers test` |
 | Go | `go/go.mod` floor (`1.26`) and `stable` (latest) | `gofmt -l go`, `go vet ./...`, `go test -race -count=1 ./...` |
 
-Every language suite includes an always-on loopback smoke self-test that starts `tck/server` with
+Every language suite includes a loopback smoke self-test that starts `tck/server` with
 `tck/smoke-selftest/smoke-scenarios.json`. The self-test runs the same five smoke assertions against all six target
 shapes (`smoke/openai`, `smoke/gemini`, `smoke/anthropic`, `smoke/openrouter`, `smoke/azure`, and `smoke/compat`) and
-verifies captured wire traffic.
+verifies captured wire traffic. Like the live smoke tests, it runs only on a developer machine (`just check`): every
+language skips it when `CI` is set.
 
 On pushes or manual runs on `main` where `java` is enabled, the `snapshot` job runs once all enabled checks succeed. It
 checks for a `-SNAPSHOT` version in `java/pom.xml`, obtains a 15-minute OIDC CodeArtifact token, and deploys to

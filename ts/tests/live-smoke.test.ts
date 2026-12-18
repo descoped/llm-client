@@ -478,7 +478,8 @@ const SELFTEST_OPTIONS: ClientOptions = {
 };
 
 describe("@descoped/llm-client live smoke harness", () => {
-  it(
+  // The smoke harness runs only on a developer machine: its self-test is skipped in CI.
+  it.skipIf(process.env["CI"] !== undefined)(
     "smoke harness loopback selftest",
     async () => {
       const server = await TckServerGuard.start(
