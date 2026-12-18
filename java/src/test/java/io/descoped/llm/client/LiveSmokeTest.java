@@ -7,6 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import io.descoped.llm.client.cassette.RecordingProvider;
+import io.descoped.llm.client.error.AggregatorException;
+import io.descoped.llm.client.error.LlmProviderError;
+import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
 import io.descoped.llm.client.streaming.ChunkStream;
@@ -22,7 +25,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable;
@@ -37,6 +45,18 @@ final class LiveSmokeTest {
     private static final String SYSTEM_PROMPT = "You are a concise test assistant.";
     private static final String TOOL_OUTPUT_OSLO =
             "{\"city\":\"Oslo\",\"temp_c\":2,\"condition\":\"clear\"}";
+
+    /** Non-ASCII text in several scripts, an emoji, and characters JSON escapes. */
+    private static final String UNICODE_PROMPT =
+            "Repeat this line exactly and write nothing else: Ærø Ωμέγα 日本語 مرحبا 🙂 \"quoted\""
+                    + " back\\slash";
+
+    private static final List<String> UNICODE_NEEDLES = List.of("Ærø", "日本語", "🙂");
+
+    /** A credential Anthropic refuses, for the {@code error_bad_key} check. */
+    private static final String BAD_ANTHROPIC_KEY = "sk-ant-api03-not-a-real-key";
+
+    private static final String PONG_PROMPT = "Reply with exactly the single word PONG.";
 
     private static final JsonValue WEATHER_SCHEMA =
             JsonCodec.parse(
@@ -353,6 +373,605 @@ final class LiveSmokeTest {
                         + (check.equals("prompt_cache") ? " cached_tokens=" + cached : ""));
     }
 
+    // -----------------------------------------------------------------------------------------
+    // Anthropic edge checks: every request feature the Anthropic adapter maps, run live once per
+    // language after the shared checks. `recorded` keeps the replies of requests built from fixed
+    // inputs; `direct` serves the calls whose request carries an earlier reply (or a stream), and
+    // `badKey` holds a credential Anthropic refuses.
+
+    /** A provider for Anthropic at {@code baseUrl} (the vendor when null) with a refused key. */
+    private static LlmProvider anthropicBadKeyProvider(String baseUrl) {
+        ProviderProfile profile =
+                ProviderProfile.of(
+                        ProviderProfileParams.builder(
+                                        "smoke-anthropic-bad-key", ProviderKind.ANTHROPIC)
+                                .baseUrl(baseUrl)
+                                .build());
+        try (ProviderCredential credential = ProviderCredential.apiKey(BAD_ANTHROPIC_KEY)) {
+            return LlmProviders.create(profile, credential);
+        }
+    }
+
+    /**
+     * A {@code 400} saying the model does not accept a request feature: the vendor's choice per
+     * model, reported as {@code refused_by_model} rather than failed.
+     */
+    private static boolean refusedByModel(LlmProviderError error) {
+        return switch (error) {
+            case LlmProviderError.Status(var status, var message) -> {
+                String m = message.toLowerCase(Locale.ROOT);
+                yield status == 400
+                        && (m.contains("not supported")
+                                || m.contains("does not support")
+                                || m.contains("deprecated"));
+            }
+            case LlmProviderError.Cancelled _,
+                    LlmProviderError.Configuration _,
+                    LlmProviderError.CapabilityUnsupported _,
+                    LlmProviderError.ContextExceeded _,
+                    LlmProviderError.Filtered _,
+                    LlmProviderError.RateLimited _,
+                    LlmProviderError.Transient _,
+                    LlmProviderError.UpstreamTimeout _,
+                    LlmProviderError.Parse _,
+                    LlmProviderError.Http _,
+                    LlmProviderError.Internal _ -> false;
+        };
+    }
+
+    /** The HTTP status of a {@link LlmProviderError.Status}, or 0 for every other error. */
+    private static int statusOf(LlmProviderError error) {
+        return switch (error) {
+            case LlmProviderError.Status(var status, _) -> status;
+            case LlmProviderError.Cancelled _,
+                    LlmProviderError.Configuration _,
+                    LlmProviderError.CapabilityUnsupported _,
+                    LlmProviderError.ContextExceeded _,
+                    LlmProviderError.Filtered _,
+                    LlmProviderError.RateLimited _,
+                    LlmProviderError.Transient _,
+                    LlmProviderError.UpstreamTimeout _,
+                    LlmProviderError.Parse _,
+                    LlmProviderError.Http _,
+                    LlmProviderError.Internal _ -> 0;
+        };
+    }
+
+    private static boolean isCancelled(LlmProviderError error) {
+        return switch (error) {
+            case LlmProviderError.Cancelled _ -> true;
+            case LlmProviderError.Configuration _,
+                    LlmProviderError.CapabilityUnsupported _,
+                    LlmProviderError.ContextExceeded _,
+                    LlmProviderError.Filtered _,
+                    LlmProviderError.RateLimited _,
+                    LlmProviderError.Transient _,
+                    LlmProviderError.UpstreamTimeout _,
+                    LlmProviderError.Status _,
+                    LlmProviderError.Parse _,
+                    LlmProviderError.Http _,
+                    LlmProviderError.Internal _ -> false;
+        };
+    }
+
+    private static void reportRefused(
+            String targetName, String model, String check, LlmProviderException e) {
+        System.out.println(
+                "[smoke] target="
+                        + targetName
+                        + " model="
+                        + model
+                        + " check="
+                        + check
+                        + " ok refused_by_model ("
+                        + e.getMessage()
+                        + ")");
+    }
+
+    private static AssertionError edgeFailure(String targetName, String check, String message) {
+        return new AssertionError(targetName + " [" + check + "]: " + message);
+    }
+
+    private static AssertionError edgeFailure(
+            String targetName, String check, String message, Throwable cause) {
+        return new AssertionError(targetName + " [" + check + "]: " + message, cause);
+    }
+
+    private static LlmRequest.Builder weatherRequest(String model, String prompt, int maxTokens) {
+        return LlmRequest.builder(
+                        model, List.of(Message.system(SYSTEM_PROMPT), Message.user(prompt)), maxTokens)
+                .tools(List.of(GET_WEATHER_TOOL));
+    }
+
+    private static LlmRequest.Builder pongRequest(String model) {
+        return LlmRequest.builder(
+                model, List.of(Message.system(SYSTEM_PROMPT), Message.user(PONG_PROMPT)), 64);
+    }
+
+    /** A streamed reply, assembled, and the kinds of the notable chunks it carried in order. */
+    private record Streamed(LlmResponse response, List<String> seen) {}
+
+    private static Streamed streamCollect(
+            LlmProvider provider, LlmRequest request, CancellationToken cancel) {
+        StreamAggregator aggregator = new StreamAggregator();
+        List<String> seen = new ArrayList<>();
+        try (ChunkStream stream = provider.dispatchStream(request, cancel)) {
+            for (Optional<StreamingChunk> item = stream.next();
+                    item.isPresent();
+                    item = stream.next()) {
+                StreamingChunk chunk = item.get();
+                String kind =
+                        switch (chunk) {
+                            case StreamingChunk.ThinkingDelta _ -> "thinking_delta";
+                            case StreamingChunk.ThinkingSignature _ -> "thinking_signature";
+                            case StreamingChunk.ToolUseStart _ -> "tool_use_start";
+                            case StreamingChunk.ToolUseDelta _ -> "tool_use_delta";
+                            case StreamingChunk.TextDelta _,
+                                    StreamingChunk.ThinkingEncrypted _,
+                                    StreamingChunk.RedactedThinking _,
+                                    StreamingChunk.ToolUseSignature _,
+                                    StreamingChunk.ToolUseStop _,
+                                    StreamingChunk.MessageDelta _,
+                                    StreamingChunk.ModelId _,
+                                    StreamingChunk.UpstreamRouteChunk _ -> "";
+                        };
+                if (!kind.isEmpty()) {
+                    seen.add(kind);
+                }
+                aggregator.push(chunk);
+            }
+            return new Streamed(aggregator.finalizeResponse(), seen);
+        } catch (AggregatorException e) {
+            throw new LlmProviderError.Parse("aggregator: " + e.getMessage()).toException();
+        }
+    }
+
+    /**
+     * Runs the Anthropic edge checks in order: {@code unicode}, {@code reasoning_none}, {@code
+     * max_tokens}, {@code sampling}, {@code structured_reasoning}, {@code tool_choice_required},
+     * {@code parallel_tools}, {@code stream_tool}, {@code thinking_replay}, {@code cancel_stream},
+     * {@code error_unknown_model} and {@code error_bad_key}.
+     */
+    static void runAnthropicEdges(
+            LlmProvider recorded,
+            LlmProvider direct,
+            LlmProvider badKey,
+            String targetName,
+            String model) {
+        CancellationToken cancel = CancellationToken.none();
+
+        // unicode: non-ASCII and escaped characters out and back.
+        LlmRequest unicodeReq =
+                LlmRequest.builder(
+                                model,
+                                List.of(Message.system(SYSTEM_PROMPT), Message.user(UNICODE_PROMPT)),
+                                64)
+                        .build();
+        LlmResponse unicodeResp;
+        try {
+            unicodeResp = recorded.dispatch(unicodeReq, cancel);
+        } catch (LlmProviderException e) {
+            throw edgeFailure(targetName, "unicode", "dispatch failed: " + e.getMessage(), e);
+        }
+        String unicodeText = concatText(unicodeResp.content());
+        for (String needle : UNICODE_NEEDLES) {
+            if (!unicodeText.contains(needle)) {
+                throw edgeFailure(
+                        targetName, "unicode", "reply lacks " + needle + ": " + unicodeText);
+            }
+        }
+        reportOk(targetName, model, "unicode", unicodeResp.usage());
+
+        // reasoning_none: thinking disabled, so the reply holds no thinking; a model may refuse it.
+        try {
+            LlmResponse resp =
+                    recorded.dispatch(pongRequest(model).reasoning(ReasoningEffort.NONE).build(), cancel);
+            if (resp.content().stream().anyMatch(b -> b instanceof ContentBlock.Thinking)) {
+                throw edgeFailure(
+                        targetName, "reasoning_none", "returned thinking with reasoning none");
+            }
+            reportOk(targetName, model, "reasoning_none", resp.usage());
+        } catch (LlmProviderException e) {
+            if (!refusedByModel(e.error())) {
+                throw edgeFailure(
+                        targetName, "reasoning_none", "dispatch failed: " + e.getMessage(), e);
+            }
+            reportRefused(targetName, model, "reasoning_none", e);
+        }
+
+        // max_tokens: a reply cut at the caller's limit finishes as max_tokens.
+        LlmRequest maxTokensReq =
+                LlmRequest.builder(
+                                model,
+                                List.of(
+                                        Message.system(SYSTEM_PROMPT),
+                                        Message.user("Count from 1 to 50, separated by spaces.")),
+                                1)
+                        .build();
+        LlmResponse maxTokensResp;
+        try {
+            maxTokensResp = recorded.dispatch(maxTokensReq, cancel);
+        } catch (LlmProviderException e) {
+            throw edgeFailure(targetName, "max_tokens", "dispatch failed: " + e.getMessage(), e);
+        }
+        if (!(maxTokensResp.finishReason() instanceof FinishReason.MaxTokens)) {
+            throw edgeFailure(
+                    targetName,
+                    "max_tokens",
+                    "expected finish_reason max_tokens, got " + maxTokensResp.finishReason());
+        }
+        reportOk(targetName, model, "max_tokens", maxTokensResp.usage());
+
+        // sampling: temperature, top_p and top_k, one call each; a model may refuse any of them.
+        record SamplingCase(String name, Sampling sampling) {}
+        List<SamplingCase> samplingCases =
+                List.of(
+                        new SamplingCase("temperature", new Sampling(0.5, null, null)),
+                        new SamplingCase("top_p", new Sampling(null, 0.9, null)),
+                        new SamplingCase("top_k", new Sampling(null, null, 1)));
+        List<TokenUsage> samplingUsage = new ArrayList<>();
+        List<String> samplingSeen = new ArrayList<>();
+        for (SamplingCase sc : samplingCases) {
+            LlmResponse resp;
+            try {
+                resp = recorded.dispatch(pongRequest(model).sampling(sc.sampling()).build(), cancel);
+            } catch (LlmProviderException e) {
+                if (!refusedByModel(e.error())) {
+                    throw edgeFailure(
+                            targetName,
+                            "sampling",
+                            sc.name() + " dispatch failed: " + e.getMessage(),
+                            e);
+                }
+                samplingSeen.add(sc.name() + ":refused");
+                continue;
+            }
+            if (concatText(resp.content()).isBlank()) {
+                throw edgeFailure(targetName, "sampling", sc.name() + " returned empty text");
+            }
+            samplingSeen.add(sc.name() + ":ok");
+            samplingUsage.add(resp.usage());
+        }
+        long samplingIn = 0;
+        long samplingOut = 0;
+        for (TokenUsage usage : samplingUsage) {
+            samplingIn += usage.inputTokens();
+            samplingOut += usage.outputTokens();
+        }
+        System.out.println(
+                "[smoke] target="
+                        + targetName
+                        + " model="
+                        + model
+                        + " check=sampling ok input_tokens="
+                        + samplingIn
+                        + " output_tokens="
+                        + samplingOut
+                        + " "
+                        + String.join(",", samplingSeen));
+
+        // structured_reasoning: a JSON schema together with adaptive thinking, one output_config.
+        LlmRequest structuredReq =
+                LlmRequest.builder(
+                                model,
+                                List.of(
+                                        Message.system(SYSTEM_PROMPT),
+                                        Message.user(
+                                                "Return JSON with ok set to true and answer set to 42.")),
+                                2048)
+                        .reasoning(ReasoningEffort.LOW)
+                        .responseFormat(
+                                new ResponseFormat.JsonSchema("smoke_answer", SMOKE_ANSWER_SCHEMA))
+                        .build();
+        LlmResponse structuredResp;
+        try {
+            structuredResp = recorded.dispatch(structuredReq, cancel);
+        } catch (LlmProviderException e) {
+            throw edgeFailure(
+                    targetName, "structured_reasoning", "dispatch failed: " + e.getMessage(), e);
+        }
+        String structuredText = concatText(structuredResp.content()).trim();
+        JsonValue.JsonObject structured;
+        try {
+            structured =
+                    JsonCodec.parse(structuredText)
+                            .asObject()
+                            .orElseThrow(
+                                    () ->
+                                            edgeFailure(
+                                                    targetName,
+                                                    "structured_reasoning",
+                                                    "unexpected JSON " + structuredText));
+        } catch (RuntimeException e) {
+            throw edgeFailure(
+                    targetName,
+                    "structured_reasoning",
+                    "reply is not JSON: " + e.getMessage(),
+                    e);
+        }
+        if (!structured.getBoolean("ok").equals(Optional.of(Boolean.TRUE))
+                || !structured.getLong("answer").equals(Optional.of(42L))) {
+            throw edgeFailure(
+                    targetName, "structured_reasoning", "unexpected JSON " + structuredText);
+        }
+        reportOk(targetName, model, "structured_reasoning", structuredResp.usage());
+
+        // tool_choice_required: the model must call a tool.
+        try {
+            LlmResponse resp =
+                    recorded.dispatch(
+                            weatherRequest(model, "What is the weather in Oslo right now?", 256)
+                                    .toolChoice(new ToolChoice.Required())
+                                    .build(),
+                            cancel);
+            if (resp.toolUses().isEmpty()
+                    || !(resp.finishReason() instanceof FinishReason.ToolUse)) {
+                throw edgeFailure(targetName, "tool_choice_required", "returned no tool call");
+            }
+            reportOk(targetName, model, "tool_choice_required", resp.usage());
+        } catch (LlmProviderException e) {
+            if (!refusedByModel(e.error())) {
+                throw edgeFailure(
+                        targetName,
+                        "tool_choice_required",
+                        "dispatch failed: " + e.getMessage(),
+                        e);
+            }
+            reportRefused(targetName, model, "tool_choice_required", e);
+        }
+
+        // parallel_tools: two tool calls in one reply, answered in one message with one result and
+        // one error result.
+        LlmRequest parallelTurn1 =
+                weatherRequest(
+                                model,
+                                "Get the current weather for Oslo and for Bergen. Call get_weather"
+                                        + " once for each city, both calls in this one reply.",
+                                512)
+                        .toolChoice(new ToolChoice.Auto())
+                        .build();
+        LlmResponse parallelResp1;
+        try {
+            parallelResp1 = recorded.dispatch(parallelTurn1, cancel);
+        } catch (LlmProviderException e) {
+            throw edgeFailure(targetName, "parallel_tools", "turn 1 failed: " + e.getMessage(), e);
+        }
+        List<ContentBlock.ToolUse> parallelCalls = parallelResp1.toolUses();
+        if (parallelCalls.size() < 2
+                || parallelCalls.get(0).id().equals(parallelCalls.get(1).id())) {
+            throw edgeFailure(
+                    targetName,
+                    "parallel_tools",
+                    "expected two tool calls with distinct ids, got " + parallelCalls.size());
+        }
+        List<ContentBlock.ToolResult> parallelResults = new ArrayList<>();
+        parallelResults.add(ContentBlock.toolResult(parallelCalls.get(0).id(), TOOL_OUTPUT_OSLO));
+        for (ContentBlock.ToolUse call : parallelCalls.subList(1, parallelCalls.size())) {
+            parallelResults.add(ContentBlock.toolError(call.id(), "weather service unavailable"));
+        }
+        List<Message> parallelMessages = new ArrayList<>(parallelTurn1.messages());
+        parallelMessages.add(parallelResp1.toAssistantMessage());
+        parallelMessages.add(Message.toolResults(parallelResults));
+        LlmRequest parallelTurn2 =
+                LlmRequest.builder(model, parallelMessages, 256)
+                        .tools(List.of(GET_WEATHER_TOOL))
+                        .toolChoice(new ToolChoice.None())
+                        .build();
+        LlmResponse parallelResp2;
+        try {
+            parallelResp2 = direct.dispatch(parallelTurn2, cancel);
+        } catch (LlmProviderException e) {
+            throw edgeFailure(targetName, "parallel_tools", "turn 2 failed: " + e.getMessage(), e);
+        }
+        if (concatText(parallelResp2.content()).isBlank()
+                || !isTextFinishReason(parallelResp2.finishReason())) {
+            throw edgeFailure(targetName, "parallel_tools", "turn 2 returned no final text");
+        }
+        reportOk(
+                targetName, model, "parallel_tools", parallelResp1.usage(), parallelResp2.usage());
+
+        // stream_tool: a tool call whose arguments arrive as deltas.
+        LlmRequest streamToolReq =
+                weatherRequest(model, "What is the weather in Oslo right now? Use the tool.", 256)
+                        .toolChoice(new ToolChoice.Auto())
+                        .build();
+        Streamed streamTool;
+        try {
+            streamTool = streamCollect(direct, streamToolReq, cancel);
+        } catch (LlmProviderException e) {
+            throw edgeFailure(targetName, "stream_tool", "stream failed: " + e.getMessage(), e);
+        }
+        List<ContentBlock.ToolUse> streamCalls = streamTool.response().toolUses();
+        String city =
+                streamCalls.isEmpty()
+                        ? ""
+                        : streamCalls.getFirst().input().getString("city").orElse("");
+        if (!streamTool.seen().contains("tool_use_start")
+                || !streamTool.seen().contains("tool_use_delta")
+                || city.isEmpty()) {
+            throw edgeFailure(
+                    targetName,
+                    "stream_tool",
+                    "expected a streamed get_weather call with a city, saw " + streamTool.seen());
+        }
+        if (!(streamTool.response().finishReason() instanceof FinishReason.ToolUse)) {
+            throw edgeFailure(
+                    targetName,
+                    "stream_tool",
+                    "unexpected finish_reason " + streamTool.response().finishReason());
+        }
+        reportOk(targetName, model, "stream_tool", streamTool.response().usage());
+
+        // thinking_replay: streamed adaptive thinking with its signature, then the reply replayed
+        // verbatim with the tool result; Anthropic checks the signature.
+        LlmRequest replayTurn1 =
+                weatherRequest(
+                                model,
+                                "First work out 17 * 23 + 4 step by step, then call get_weather for"
+                                        + " Oslo.",
+                                4096)
+                        .toolChoice(new ToolChoice.Auto())
+                        .reasoning(ReasoningEffort.HIGH)
+                        .build();
+        Streamed replay1;
+        try {
+            replay1 = streamCollect(direct, replayTurn1, cancel);
+        } catch (LlmProviderException e) {
+            throw edgeFailure(
+                    targetName, "thinking_replay", "turn 1 stream failed: " + e.getMessage(), e);
+        }
+        boolean signed =
+                replay1.response().content().stream()
+                        .anyMatch(
+                                b ->
+                                        b instanceof ContentBlock.Thinking t
+                                                && t.signature() != null
+                                                && !t.signature().isEmpty());
+        List<ContentBlock.ToolUse> replayCalls = replay1.response().toolUses();
+        if (!signed || !replay1.seen().contains("thinking_signature") || replayCalls.isEmpty()) {
+            throw edgeFailure(
+                    targetName,
+                    "thinking_replay",
+                    "expected signed thinking and a tool call, saw "
+                            + replay1.seen()
+                            + " and "
+                            + replayCalls.size()
+                            + " calls");
+        }
+        List<ContentBlock.ToolResult> replayResults = new ArrayList<>();
+        for (ContentBlock.ToolUse call : replayCalls) {
+            replayResults.add(ContentBlock.toolResult(call.id(), TOOL_OUTPUT_OSLO));
+        }
+        List<Message> replayMessages = new ArrayList<>(replayTurn1.messages());
+        replayMessages.add(replay1.response().toAssistantMessage());
+        replayMessages.add(Message.toolResults(replayResults));
+        LlmRequest replayTurn2 =
+                LlmRequest.builder(model, replayMessages, 4096)
+                        .tools(List.of(GET_WEATHER_TOOL))
+                        .toolChoice(new ToolChoice.Auto())
+                        .reasoning(ReasoningEffort.HIGH)
+                        .build();
+        LlmResponse replayResp2;
+        try {
+            replayResp2 = direct.dispatch(replayTurn2, cancel);
+        } catch (LlmProviderException e) {
+            throw edgeFailure(targetName, "thinking_replay", "turn 2 failed: " + e.getMessage(), e);
+        }
+        if (concatText(replayResp2.content()).isBlank()) {
+            throw edgeFailure(targetName, "thinking_replay", "turn 2 returned no text");
+        }
+        reportOk(
+                targetName,
+                model,
+                "thinking_replay",
+                replay1.response().usage(),
+                replayResp2.usage());
+
+        // cancel_stream: cancelling after the first text delta ends the stream as cancelled.
+        LlmRequest cancelReq =
+                LlmRequest.builder(
+                                model,
+                                List.of(
+                                        Message.system(SYSTEM_PROMPT),
+                                        Message.user(
+                                                "Write the numbers from 1 to 300, one per line.")),
+                                1024)
+                        .build();
+        cancelStream(direct, cancelReq, targetName);
+        reportOk(targetName, model, "cancel_stream");
+
+        // error_unknown_model and error_bad_key: vendor refusals surface as status errors.
+        LlmRequest unknownModelReq =
+                LlmRequest.builder("claude-no-such-model", List.of(Message.user(PONG_PROMPT)), 16)
+                        .build();
+        expectStatus(direct, unknownModelReq, 404, targetName, "error_unknown_model");
+        reportOk(targetName, model, "error_unknown_model");
+        LlmRequest badKeyReq =
+                LlmRequest.builder(model, List.of(Message.user(PONG_PROMPT)), 16).build();
+        expectStatus(badKey, badKeyReq, 401, targetName, "error_bad_key");
+        reportOk(targetName, model, "error_bad_key");
+    }
+
+    /**
+     * Streams {@code request}, cancels after the first text delta, and requires the stream to end
+     * with {@link LlmProviderError.Cancelled} within 30 s.
+     */
+    private static void cancelStream(LlmProvider provider, LlmRequest request, String targetName) {
+        String check = "cancel_stream";
+        CancellationToken callCancel = CancellationToken.create();
+        ChunkStream stream;
+        try {
+            stream = provider.dispatchStream(request, callCancel);
+        } catch (LlmProviderException e) {
+            throw edgeFailure(targetName, check, "dispatch_stream failed: " + e.getMessage(), e);
+        }
+        // Empty when the stream ended as cancelled, else the reason it did not.
+        CompletableFuture<Optional<String>> outcome = new CompletableFuture<>();
+        Thread reader =
+                Thread.ofVirtual()
+                        .start(
+                                () -> {
+                                    try {
+                                        for (Optional<StreamingChunk> item = stream.next();
+                                                item.isPresent();
+                                                item = stream.next()) {
+                                            if (item.get() instanceof StreamingChunk.TextDelta
+                                                    && !callCancel.isCancelled()) {
+                                                callCancel.cancel();
+                                            }
+                                        }
+                                        outcome.complete(
+                                                Optional.of("stream ended without cancelled"));
+                                    } catch (LlmProviderException e) {
+                                        outcome.complete(
+                                                isCancelled(e.error())
+                                                        ? Optional.empty()
+                                                        : Optional.of(
+                                                                "unexpected error "
+                                                                        + e.getMessage()));
+                                    } catch (RuntimeException e) {
+                                        outcome.complete(Optional.of("unexpected error " + e));
+                                    }
+                                });
+        Optional<String> problem;
+        try {
+            problem = outcome.get(30, TimeUnit.SECONDS);
+        } catch (TimeoutException e) {
+            reader.interrupt();
+            throw edgeFailure(targetName, check, "no cancelled within 30 s", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw edgeFailure(targetName, check, "interrupted", e);
+        } catch (ExecutionException e) {
+            throw edgeFailure(targetName, check, "unexpected error " + e.getCause(), e);
+        } finally {
+            stream.close();
+        }
+        if (problem.isPresent()) {
+            throw edgeFailure(targetName, check, problem.get());
+        }
+    }
+
+    /** Dispatches {@code request} and requires it to fail as a status error with {@code status}. */
+    private static void expectStatus(
+            LlmProvider provider,
+            LlmRequest request,
+            int status,
+            String targetName,
+            String check) {
+        LlmResponse resp;
+        try {
+            resp = provider.dispatch(request, CancellationToken.none());
+        } catch (LlmProviderException e) {
+            if (statusOf(e.error()) != status) {
+                throw edgeFailure(
+                        targetName, check, "expected status " + status + ", got " + e.error(), e);
+            }
+            return;
+        }
+        throw edgeFailure(targetName, check, "expected status " + status + ", got a reply " + resp);
+    }
+
     /** Writes the cassette to {@code SMOKE_CASSETTE_DIR/java-<target>.json} when that is set. */
     private static void writeCassette(RecordingProvider recorder, String targetName) {
         String dir = System.getenv("SMOKE_CASSETTE_DIR");
@@ -472,6 +1091,16 @@ final class LiveSmokeTest {
                             scenario.scenarioId(),
                             scenario.model(),
                             scenario.kind() == ProviderKind.ANTHROPIC);
+                    if (scenario.kind() == ProviderKind.ANTHROPIC) {
+                        try (LlmProvider badKey = anthropicBadKeyProvider(baseUrl)) {
+                            runAnthropicEdges(
+                                    provider,
+                                    provider,
+                                    badKey,
+                                    scenario.scenarioId(),
+                                    scenario.model());
+                        }
+                    }
                 }
 
                 HttpRequest verifyReq =
@@ -495,7 +1124,10 @@ final class LiveSmokeTest {
                 JsonValue.JsonObject verify =
                         JsonCodec.parse(verifyResp.body()).asObject().orElseThrow();
                 assertTrue(
-                        Boolean.TRUE.equals(verify.getBoolean("ok").orElse(null)),
+                        Boolean.TRUE.equals(verify.getBoolean("ok").orElse(null))
+                                && verify.getArray("errors")
+                                        .map(errors -> errors.elements().isEmpty())
+                                        .orElse(true),
                         () ->
                                 scenario.scenarioId()
                                         + ": tck/server verification failed: "
@@ -531,12 +1163,19 @@ final class LiveSmokeTest {
         List<String> failures = new ArrayList<>();
         for (SmokeTarget target : targets) {
             // The recorder passes every call through and keeps the unary replies, so a passing
-            // target leaves a cassette at no extra cost.
+            // target leaves a cassette at no extra cost. Closing `direct` closes the recorder's
+            // provider too.
             try (ProviderCredential credential = target.openCredential();
-                    RecordingProvider recorder =
-                            new RecordingProvider(LlmProviders.create(target.profile(), credential))) {
-                runSmokeTarget(
-                        recorder, target.name(), target.model(), target.name().equals("anthropic"));
+                    LlmProvider direct = LlmProviders.create(target.profile(), credential)) {
+                RecordingProvider recorder = new RecordingProvider(direct);
+                boolean anthropic = target.name().equals("anthropic");
+                runSmokeTarget(recorder, target.name(), target.model(), anthropic);
+                if (anthropic) {
+                    try (LlmProvider badKey =
+                            anthropicBadKeyProvider(envOrNull("SMOKE_ANTHROPIC_BASE_URL"))) {
+                        runAnthropicEdges(recorder, direct, badKey, target.name(), target.model());
+                    }
+                }
                 writeCassette(recorder, target.name());
             } catch (RuntimeException | AssertionError e) {
                 String msg =
@@ -731,14 +1370,16 @@ final class LiveSmokeTest {
         return out;
     }
 
+    private static boolean isTextFinishReason(FinishReason reason) {
+        return switch (reason) {
+            case FinishReason.EndTurn _, FinishReason.MaxTokens _, FinishReason.StopSequence _ ->
+                    true;
+            case FinishReason.ToolUse _, FinishReason.Filtered _ -> false;
+        };
+    }
+
     private static void assertNormalFinishReason(FinishReason reason, String context) {
-        boolean ok =
-                switch (reason) {
-                    case FinishReason.EndTurn _,
-                            FinishReason.MaxTokens _,
-                            FinishReason.StopSequence _ -> true;
-                    case FinishReason.ToolUse _, FinishReason.Filtered _ -> false;
-                };
-        assertTrue(ok, () -> context + ": unexpected finishReason " + reason);
+        assertTrue(
+                isTextFinishReason(reason), () -> context + ": unexpected finishReason " + reason);
     }
 }

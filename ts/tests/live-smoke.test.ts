@@ -5,17 +5,26 @@ import { describe, expect, it } from "vitest";
 import {
   createProvider,
   createRequest,
+  LlmClientError,
   ProviderCredential,
   ProviderProfile,
   RecordingProvider,
+  responseToolUses,
   StreamAggregator,
   systemMessage,
+  toAssistantMessage,
+  toolResultBlock,
+  toolResultsMessage,
   userMessage,
   type ClientOptions,
   type ContentBlock,
   type FinishReason,
   type JsonObject,
   type LlmProvider,
+  type LlmRequest,
+  type LlmResponse,
+  type Sampling,
+  type StreamingChunk,
   type TokenUsage,
   type ToolDefinition,
 } from "../src/index.js";
@@ -45,6 +54,15 @@ const WEATHER_TOOL: ToolDefinition = {
 };
 
 const WEATHER_TOOL_OUTPUT = '{"city":"Oslo","temp_c":2,"condition":"clear"}';
+/** Non-ASCII text in several scripts, an emoji, and characters JSON escapes. */
+const UNICODE_PROMPT =
+  'Repeat this line exactly and write nothing else: Ærø Ωμέγα 日本語 مرحبا 🙂 "quoted" back\\slash';
+const UNICODE_NEEDLES: readonly string[] = ["Ærø", "日本語", "🙂"];
+/** A credential Anthropic refuses, for the `error_bad_key` check. */
+const BAD_ANTHROPIC_KEY = "sk-ant-api03-not-a-real-key";
+const PONG_PROMPT = "Reply with exactly the single word PONG.";
+/** How long `cancel_stream` waits for the stream to end as cancelled. */
+const CANCEL_WAIT_MS = 30_000;
 
 const SMOKE_ANSWER_SCHEMA: JsonObject = {
   type: "object",
@@ -261,6 +279,443 @@ export async function runSmokeTarget(
     expect(info.capabilities.size, `${targetName} list_models: ${info.id} has capabilities`).toBeGreaterThan(0);
   }
   console.info(`[smoke] target=${targetName} model=${model} check=list_models ok models=${models.length}`);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Anthropic edge checks: every request feature the Anthropic adapter maps, run live once per
+// language after the shared checks. `recorded` keeps the replies of requests built from fixed
+// inputs; `direct` serves the calls whose request carries an earlier reply (or a stream), and
+// `badKey` holds a credential Anthropic refuses.
+
+type ToolUseBlock = Extract<ContentBlock, { kind: "tool_use" }>;
+
+function anthropicBadKeyProvider(baseUrl: string | undefined, options?: ClientOptions): LlmProvider {
+  const profile = ProviderProfile.create({
+    id: "smoke-anthropic-bad-key",
+    kind: "anthropic",
+    ...(baseUrl !== undefined ? { base_url: baseUrl } : {}),
+  });
+  const credential = ProviderCredential.apiKey(BAD_ANTHROPIC_KEY);
+  try {
+    return createProvider(profile, credential, options);
+  } finally {
+    credential.close();
+  }
+}
+
+/**
+ * A `400` saying the model does not accept a request feature: the vendor's choice per model,
+ * reported as `refused_by_model` rather than failed.
+ */
+function refusedByModel(err: unknown): err is LlmClientError {
+  if (!(err instanceof LlmClientError) || err.error.kind !== "status" || err.error.status !== 400) {
+    return false;
+  }
+  const m = err.error.message.toLowerCase();
+  return m.includes("not supported") || m.includes("does not support") || m.includes("deprecated");
+}
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function report(targetName: string, model: string, check: string, usages: readonly TokenUsage[]): void {
+  const input = usages.reduce((sum, u) => sum + u.input_tokens, 0);
+  const output = usages.reduce((sum, u) => sum + u.output_tokens, 0);
+  console.info(
+    `[smoke] target=${targetName} model=${model} check=${check} ok input_tokens=${input} output_tokens=${output}`,
+  );
+}
+
+function reportRefused(targetName: string, model: string, check: string, err: LlmClientError): void {
+  console.info(`[smoke] target=${targetName} model=${model} check=${check} ok refused_by_model (${err.message})`);
+}
+
+function weatherRequest(
+  model: string,
+  prompt: string,
+  maxTokens: number,
+  extra: Pick<LlmRequest, "tool_choice" | "reasoning"> = {},
+): LlmRequest {
+  return createRequest({
+    model,
+    messages: [systemMessage(SYSTEM_PROMPT), userMessage(prompt)],
+    max_tokens: maxTokens,
+    tools: [WEATHER_TOOL],
+    ...extra,
+  });
+}
+
+/** Streams `request` through the aggregator; returns the reply and the chunk kinds the checks look for. */
+async function streamCollect(
+  provider: LlmProvider,
+  request: LlmRequest,
+): Promise<{ resp: LlmResponse; seen: StreamingChunk["kind"][] }> {
+  const stream = await provider.dispatchStream(request);
+  const aggregator = new StreamAggregator();
+  const seen: StreamingChunk["kind"][] = [];
+  for await (const chunk of stream) {
+    switch (chunk.kind) {
+      case "thinking_delta":
+      case "thinking_signature":
+      case "tool_use_start":
+      case "tool_use_delta":
+        seen.push(chunk.kind);
+        break;
+      case "text_delta":
+      case "thinking_encrypted":
+      case "redacted_thinking":
+      case "tool_use_signature":
+      case "tool_use_stop":
+      case "message_delta":
+      case "model_id":
+      case "upstream_route":
+        break;
+    }
+    aggregator.push(chunk);
+  }
+  return { resp: aggregator.finalize(), seen };
+}
+
+export async function runAnthropicEdges(
+  recorded: LlmProvider,
+  direct: LlmProvider,
+  badKey: LlmProvider,
+  targetName: string,
+  model: string,
+): Promise<void> {
+  const fail = (check: string, msg: string): Error => new Error(`${targetName}/${check} ${msg}`);
+  const pongMessages = [systemMessage(SYSTEM_PROMPT), userMessage(PONG_PROMPT)];
+
+  // unicode: non-ASCII and escaped characters out and back.
+  {
+    const req = createRequest({
+      model,
+      messages: [systemMessage(SYSTEM_PROMPT), userMessage(UNICODE_PROMPT)],
+      max_tokens: 64,
+    });
+    const resp = await recorded.dispatch(req).catch((e: unknown) => {
+      throw fail("unicode", `dispatch failed: ${errorText(e)}`);
+    });
+    const text = concatText(resp.content);
+    for (const needle of UNICODE_NEEDLES) {
+      if (!text.includes(needle)) {
+        throw fail("unicode", `reply lacks ${JSON.stringify(needle)}: ${JSON.stringify(text)}`);
+      }
+    }
+    report(targetName, model, "unicode", [resp.usage]);
+  }
+
+  // reasoning_none: thinking disabled, so the reply holds no thinking; a model may refuse it.
+  {
+    const req = createRequest({ model, messages: pongMessages, max_tokens: 64, reasoning: "none" });
+    let resp: LlmResponse | undefined;
+    try {
+      resp = await recorded.dispatch(req);
+    } catch (e) {
+      if (!refusedByModel(e)) {
+        throw fail("reasoning_none", `dispatch failed: ${errorText(e)}`);
+      }
+      reportRefused(targetName, model, "reasoning_none", e);
+    }
+    if (resp !== undefined) {
+      if (resp.content.some((b) => b.kind === "thinking")) {
+        throw fail("reasoning_none", "returned thinking with reasoning none");
+      }
+      report(targetName, model, "reasoning_none", [resp.usage]);
+    }
+  }
+
+  // max_tokens: a reply cut at the caller's limit finishes as max_tokens.
+  {
+    const req = createRequest({
+      model,
+      messages: [systemMessage(SYSTEM_PROMPT), userMessage("Count from 1 to 50, separated by spaces.")],
+      max_tokens: 1,
+    });
+    const resp = await recorded.dispatch(req).catch((e: unknown) => {
+      throw fail("max_tokens", `dispatch failed: ${errorText(e)}`);
+    });
+    if (resp.finish_reason.kind !== "max_tokens") {
+      throw fail("max_tokens", `expected finish_reason max_tokens, got ${JSON.stringify(resp.finish_reason)}`);
+    }
+    report(targetName, model, "max_tokens", [resp.usage]);
+  }
+
+  // sampling: temperature, top_p and top_k, one call each; a model may refuse any of them.
+  {
+    const usages: TokenUsage[] = [];
+    const seen: string[] = [];
+    const variants: readonly [string, Sampling][] = [
+      ["temperature", { temperature: 0.5 }],
+      ["top_p", { top_p: 0.9 }],
+      ["top_k", { top_k: 1 }],
+    ];
+    for (const [name, sampling] of variants) {
+      const req = createRequest({ model, messages: pongMessages, max_tokens: 64, sampling });
+      let resp: LlmResponse;
+      try {
+        resp = await recorded.dispatch(req);
+      } catch (e) {
+        if (!refusedByModel(e)) {
+          throw fail("sampling", `${name} dispatch failed: ${errorText(e)}`);
+        }
+        seen.push(`${name}:refused`);
+        continue;
+      }
+      if (concatText(resp.content).trim().length === 0) {
+        throw fail("sampling", `${name} returned empty text`);
+      }
+      seen.push(`${name}:ok`);
+      usages.push(resp.usage);
+    }
+    const input = usages.reduce((sum, u) => sum + u.input_tokens, 0);
+    const output = usages.reduce((sum, u) => sum + u.output_tokens, 0);
+    console.info(
+      `[smoke] target=${targetName} model=${model} check=sampling ok input_tokens=${input} output_tokens=${output} ${seen.join(",")}`,
+    );
+  }
+
+  // structured_reasoning: a JSON schema together with adaptive thinking, one output_config.
+  {
+    const req = createRequest({
+      model,
+      messages: [
+        systemMessage(SYSTEM_PROMPT),
+        userMessage("Return JSON with ok set to true and answer set to 42."),
+      ],
+      max_tokens: 2048,
+      reasoning: "low",
+      response_format: { kind: "json_schema", name: "smoke_answer", schema: SMOKE_ANSWER_SCHEMA },
+    });
+    const resp = await recorded.dispatch(req).catch((e: unknown) => {
+      throw fail("structured_reasoning", `dispatch failed: ${errorText(e)}`);
+    });
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(concatText(resp.content).trim());
+    } catch (e) {
+      throw fail("structured_reasoning", `reply is not JSON: ${errorText(e)}`);
+    }
+    if (!isPlainObject(parsed) || parsed["ok"] !== true || parsed["answer"] !== 42) {
+      throw fail("structured_reasoning", `unexpected JSON ${JSON.stringify(parsed)}`);
+    }
+    report(targetName, model, "structured_reasoning", [resp.usage]);
+  }
+
+  // tool_choice_required: the model must call a tool.
+  {
+    const req = weatherRequest(model, "What is the weather in Oslo right now?", 256, {
+      tool_choice: { kind: "required" },
+    });
+    let resp: LlmResponse | undefined;
+    try {
+      resp = await recorded.dispatch(req);
+    } catch (e) {
+      if (!refusedByModel(e)) {
+        throw fail("tool_choice_required", `dispatch failed: ${errorText(e)}`);
+      }
+      reportRefused(targetName, model, "tool_choice_required", e);
+    }
+    if (resp !== undefined) {
+      if (responseToolUses(resp).length === 0 || resp.finish_reason.kind !== "tool_use") {
+        throw fail("tool_choice_required", "returned no tool call");
+      }
+      report(targetName, model, "tool_choice_required", [resp.usage]);
+    }
+  }
+
+  // parallel_tools: two tool calls in one reply, answered in one message with one result and
+  // one error result.
+  {
+    const turn1 = weatherRequest(
+      model,
+      "Get the current weather for Oslo and for Bergen. Call get_weather once for each city, both calls in this one reply.",
+      512,
+      { tool_choice: { kind: "auto" } },
+    );
+    const turn1Resp = await recorded.dispatch(turn1).catch((e: unknown) => {
+      throw fail("parallel_tools", `turn 1 failed: ${errorText(e)}`);
+    });
+    const calls: readonly ToolUseBlock[] = responseToolUses(turn1Resp);
+    const [first, second] = calls;
+    if (first === undefined || second === undefined || first.id === second.id) {
+      throw fail("parallel_tools", `expected two tool calls with distinct ids, got ${calls.length}`);
+    }
+    const results = [
+      toolResultBlock(first.id, WEATHER_TOOL_OUTPUT),
+      ...calls.slice(1).map((call) => toolResultBlock(call.id, "weather service unavailable", true)),
+    ];
+    const turn2 = createRequest({
+      model,
+      messages: [...turn1.messages, toAssistantMessage(turn1Resp), toolResultsMessage(results)],
+      max_tokens: 256,
+      tools: [WEATHER_TOOL],
+      tool_choice: { kind: "none" },
+    });
+    const turn2Resp = await direct.dispatch(turn2).catch((e: unknown) => {
+      throw fail("parallel_tools", `turn 2 failed: ${errorText(e)}`);
+    });
+    if (
+      concatText(turn2Resp.content).trim().length === 0 ||
+      !ALLOWED_TEXT_FINISH_REASONS.has(turn2Resp.finish_reason.kind)
+    ) {
+      throw fail("parallel_tools", "turn 2 returned no final text");
+    }
+    report(targetName, model, "parallel_tools", [turn1Resp.usage, turn2Resp.usage]);
+  }
+
+  // stream_tool: a tool call whose arguments arrive as deltas.
+  {
+    const req = weatherRequest(model, "What is the weather in Oslo right now? Use the tool.", 256, {
+      tool_choice: { kind: "auto" },
+    });
+    const { resp, seen } = await streamCollect(direct, req).catch((e: unknown) => {
+      throw fail("stream_tool", `stream failed: ${errorText(e)}`);
+    });
+    const city = responseToolUses(resp)[0]?.input["city"];
+    if (
+      !seen.includes("tool_use_start") ||
+      !seen.includes("tool_use_delta") ||
+      typeof city !== "string" ||
+      city.length === 0
+    ) {
+      throw fail(
+        "stream_tool",
+        `expected a streamed get_weather call with a city, saw ${JSON.stringify(seen)}`,
+      );
+    }
+    if (resp.finish_reason.kind !== "tool_use") {
+      throw fail("stream_tool", `unexpected finish_reason ${JSON.stringify(resp.finish_reason)}`);
+    }
+    report(targetName, model, "stream_tool", [resp.usage]);
+  }
+
+  // thinking_replay: streamed adaptive thinking with its signature, then the reply replayed
+  // verbatim with the tool result; Anthropic checks the signature.
+  {
+    const turn1 = weatherRequest(
+      model,
+      "First work out 17 * 23 + 4 step by step, then call get_weather for Oslo.",
+      4096,
+      { tool_choice: { kind: "auto" }, reasoning: "high" },
+    );
+    const { resp: turn1Resp, seen } = await streamCollect(direct, turn1).catch((e: unknown) => {
+      throw fail("thinking_replay", `turn 1 stream failed: ${errorText(e)}`);
+    });
+    const signed = turn1Resp.content.some(
+      (b) => b.kind === "thinking" && b.signature !== undefined && b.signature.length > 0,
+    );
+    const calls = responseToolUses(turn1Resp);
+    if (!signed || !seen.includes("thinking_signature") || calls.length === 0) {
+      throw fail(
+        "thinking_replay",
+        `expected signed thinking and a tool call, saw ${JSON.stringify(seen)} and ${calls.length} calls`,
+      );
+    }
+    const turn2 = createRequest({
+      model,
+      messages: [
+        ...turn1.messages,
+        toAssistantMessage(turn1Resp),
+        toolResultsMessage(calls.map((call) => toolResultBlock(call.id, WEATHER_TOOL_OUTPUT))),
+      ],
+      max_tokens: 4096,
+      tools: [WEATHER_TOOL],
+      tool_choice: { kind: "auto" },
+      reasoning: "high",
+    });
+    const turn2Resp = await direct.dispatch(turn2).catch((e: unknown) => {
+      throw fail("thinking_replay", `turn 2 failed: ${errorText(e)}`);
+    });
+    if (concatText(turn2Resp.content).trim().length === 0) {
+      throw fail("thinking_replay", "turn 2 returned no text");
+    }
+    report(targetName, model, "thinking_replay", [turn1Resp.usage, turn2Resp.usage]);
+  }
+
+  // cancel_stream: cancelling after the first text delta ends the stream as cancelled.
+  {
+    const req = createRequest({
+      model,
+      messages: [systemMessage(SYSTEM_PROMPT), userMessage("Write the numbers from 1 to 300, one per line.")],
+      max_tokens: 1024,
+    });
+    const controller = new AbortController();
+    const stream = await direct.dispatchStream(req, controller.signal).catch((e: unknown) => {
+      throw fail("cancel_stream", `dispatchStream failed: ${errorText(e)}`);
+    });
+    const consume = async (): Promise<"cancelled" | "ended"> => {
+      try {
+        for await (const chunk of stream) {
+          if (chunk.kind === "text_delta" && !controller.signal.aborted) {
+            controller.abort();
+          }
+        }
+      } catch (e) {
+        if (e instanceof LlmClientError && e.kind === "cancelled") {
+          return "cancelled";
+        }
+        throw fail("cancel_stream", `unexpected error ${errorText(e)}`);
+      }
+      return "ended";
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => resolve("timeout"), CANCEL_WAIT_MS);
+    });
+    const consumed = consume();
+    // A late rejection after the timeout has already failed the check is not unhandled.
+    consumed.catch(() => {});
+    let outcome: "cancelled" | "ended" | "timeout";
+    try {
+      outcome = await Promise.race([consumed, timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+    if (outcome === "timeout") {
+      // Stop the live stream so it is not read (and billed) on after the check failed.
+      controller.abort();
+      throw fail("cancel_stream", "no cancelled within 30 s");
+    }
+    if (outcome === "ended") {
+      throw fail("cancel_stream", "stream ended without cancelled");
+    }
+    report(targetName, model, "cancel_stream", []);
+  }
+
+  // error_unknown_model and error_bad_key: vendor refusals surface as status errors.
+  const expectStatus = async (
+    check: string,
+    provider: LlmProvider,
+    req: LlmRequest,
+    status: number,
+  ): Promise<void> => {
+    let outcome: string;
+    try {
+      const resp = await provider.dispatch(req);
+      outcome = `a reply from ${resp.model_id}`;
+    } catch (e) {
+      if (e instanceof LlmClientError && e.error.kind === "status" && e.error.status === status) {
+        report(targetName, model, check, []);
+        return;
+      }
+      outcome = errorText(e);
+    }
+    throw fail(check, `expected status ${status}, got ${outcome}`);
+  };
+  await expectStatus(
+    "error_unknown_model",
+    direct,
+    createRequest({ model: "claude-no-such-model", messages: [userMessage(PONG_PROMPT)], max_tokens: 16 }),
+    404,
+  );
+  await expectStatus(
+    "error_bad_key",
+    badKey,
+    createRequest({ model, messages: [userMessage(PONG_PROMPT)], max_tokens: 16 }),
+    401,
+  );
 }
 
 /** Writes the target's cassette to `SMOKE_CASSETTE_DIR/ts-<target>.json` when that variable is set. */
@@ -537,12 +992,12 @@ describe("@descoped/llm-client live smoke harness", () => {
           const { profile, credential } = scenario.build(begin.base_url);
           try {
             using provider = createProvider(profile, credential, SELFTEST_OPTIONS);
-            await runSmokeTarget(
-              provider,
-              scenario.targetName,
-              scenario.model,
-              profile.kind === "anthropic",
-            );
+            const anthropic = profile.kind === "anthropic";
+            await runSmokeTarget(provider, scenario.targetName, scenario.model, anthropic);
+            if (anthropic) {
+              using badKey = anthropicBadKeyProvider(begin.base_url, SELFTEST_OPTIONS);
+              await runAnthropicEdges(provider, provider, badKey, scenario.targetName, scenario.model);
+            }
           } finally {
             credential?.close();
           }
@@ -562,7 +1017,7 @@ describe("@descoped/llm-client live smoke harness", () => {
         await server.stop();
       }
     },
-    30_000,
+    60_000,
   );
 
   it.runIf(process.env["LLM_CLIENT_LIVE_SMOKE"] === "1")(
@@ -596,8 +1051,15 @@ describe("@descoped/llm-client live smoke harness", () => {
         try {
           // The recorder passes every call through and keeps the unary replies, so a passing
           // target leaves a cassette at no extra cost.
-          using recorder = new RecordingProvider(createProvider(profile, credential));
-          await runSmokeTarget(recorder, target.targetName, target.model, target.targetName === "anthropic");
+          // Closing the recorder closes `direct`, the provider it wraps.
+          const direct = createProvider(profile, credential);
+          using recorder = new RecordingProvider(direct);
+          const anthropic = target.targetName === "anthropic";
+          await runSmokeTarget(recorder, target.targetName, target.model, anthropic);
+          if (anthropic) {
+            using badKey = anthropicBadKeyProvider(envNonEmpty("SMOKE_ANTHROPIC_BASE_URL"));
+            await runAnthropicEdges(recorder, direct, badKey, target.targetName, target.model);
+          }
           writeCassette(recorder, target.targetName);
         } catch (err) {
           const msg = `${target.targetName} (model=${target.model}): ${err instanceof Error ? err.message : String(err)}`;

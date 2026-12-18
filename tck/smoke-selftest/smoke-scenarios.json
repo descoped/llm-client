@@ -701,6 +701,843 @@
               "has_more": false
             }
           }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "anthropic-beta",
+              "x-goog-api-key"
+            ],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 64,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Repeat this line exactly and write nothing else: Ærø Ωμέγα 日本語 مرحبا 🙂 \"quoted\" back\\slash"
+                    }
+                  ]
+                }
+              ]
+            },
+            "body_absent_keys": [
+              "thinking",
+              "tools",
+              "stream"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_edge_1",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-6",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Ærø Ωμέγα 日本語 مرحبا 🙂 \"quoted\" back\\slash"
+                }
+              ],
+              "stop_reason": "end_turn",
+              "usage": {
+                "input_tokens": 12,
+                "output_tokens": 2
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "anthropic-beta",
+              "x-goog-api-key"
+            ],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 64,
+              "thinking": {
+                "type": "disabled"
+              }
+            },
+            "body_absent_keys": [
+              "output_config"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_edge_2",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-6",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "PONG"
+                }
+              ],
+              "stop_reason": "end_turn",
+              "usage": {
+                "input_tokens": 12,
+                "output_tokens": 2
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "anthropic-beta",
+              "x-goog-api-key"
+            ],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 1
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_edge_3",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-6",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "1"
+                }
+              ],
+              "stop_reason": "max_tokens",
+              "usage": {
+                "input_tokens": 14,
+                "output_tokens": 1
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "anthropic-beta",
+              "x-goog-api-key"
+            ],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "temperature": 0.5
+            },
+            "body_absent_keys": [
+              "top_p",
+              "top_k"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_edge_4",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-6",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "PONG"
+                }
+              ],
+              "stop_reason": "end_turn",
+              "usage": {
+                "input_tokens": 12,
+                "output_tokens": 2
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "anthropic-beta",
+              "x-goog-api-key"
+            ],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "top_p": 0.9
+            },
+            "body_absent_keys": [
+              "temperature",
+              "top_k"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_edge_5",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-6",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "PONG"
+                }
+              ],
+              "stop_reason": "end_turn",
+              "usage": {
+                "input_tokens": 12,
+                "output_tokens": 2
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "anthropic-beta",
+              "x-goog-api-key"
+            ],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "top_k": 1
+            },
+            "body_absent_keys": [
+              "temperature",
+              "top_p"
+            ]
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "type": "error",
+              "error": {
+                "type": "invalid_request_error",
+                "message": "`top_k` is deprecated for this model."
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "anthropic-beta",
+              "x-goog-api-key"
+            ],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 2048,
+              "thinking": {
+                "type": "adaptive"
+              },
+              "output_config": {
+                "effort": "low",
+                "format": {
+                  "type": "json_schema"
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_edge_6",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-6",
+              "content": [
+                {
+                  "type": "thinking",
+                  "thinking": "Set ok and answer.",
+                  "signature": "sig_edge_struct"
+                },
+                {
+                  "type": "text",
+                  "text": "{\"ok\":true,\"answer\":42}"
+                }
+              ],
+              "stop_reason": "end_turn",
+              "usage": {
+                "input_tokens": 30,
+                "output_tokens": 15
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "anthropic-beta",
+              "x-goog-api-key"
+            ],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 256,
+              "tool_choice": {
+                "type": "any"
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_edge_7",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-6",
+              "content": [
+                {
+                  "type": "tool_use",
+                  "id": "toolu_edge_req",
+                  "name": "get_weather",
+                  "input": {
+                    "city": "Oslo"
+                  }
+                }
+              ],
+              "stop_reason": "tool_use",
+              "usage": {
+                "input_tokens": 12,
+                "output_tokens": 2
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "anthropic-beta",
+              "x-goog-api-key"
+            ],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 512,
+              "tool_choice": {
+                "type": "auto"
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_edge_8",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-6",
+              "content": [
+                {
+                  "type": "tool_use",
+                  "id": "toolu_edge_p1",
+                  "name": "get_weather",
+                  "input": {
+                    "city": "Oslo"
+                  }
+                },
+                {
+                  "type": "tool_use",
+                  "id": "toolu_edge_p2",
+                  "name": "get_weather",
+                  "input": {
+                    "city": "Bergen"
+                  }
+                }
+              ],
+              "stop_reason": "tool_use",
+              "usage": {
+                "input_tokens": 60,
+                "output_tokens": 30
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "anthropic-beta",
+              "x-goog-api-key"
+            ],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 256,
+              "tool_choice": {
+                "type": "none"
+              },
+              "messages": [
+                {},
+                {
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "tool_use",
+                      "id": "toolu_edge_p1"
+                    },
+                    {
+                      "type": "tool_use",
+                      "id": "toolu_edge_p2"
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "tool_result",
+                      "tool_use_id": "toolu_edge_p1"
+                    },
+                    {
+                      "type": "tool_result",
+                      "tool_use_id": "toolu_edge_p2",
+                      "is_error": true
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_edge_9",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-6",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Oslo is clear at 2°C; Bergen is unavailable."
+                }
+              ],
+              "stop_reason": "end_turn",
+              "usage": {
+                "input_tokens": 90,
+                "output_tokens": 14
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json",
+              "accept": "text/event-stream"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "anthropic-beta",
+              "x-goog-api-key"
+            ],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 256,
+              "stream": true,
+              "tool_choice": {
+                "type": "auto"
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\": \"message_start\", \"message\": {\"id\": \"msg_edge_10\", \"model\": \"claude-sonnet-4-6\", \"usage\": {\"input_tokens\": 40, \"output_tokens\": 0}}}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"tool_use\", \"id\": \"toolu_edge_s1\", \"name\": \"get_weather\", \"input\": {}}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"input_json_delta\", \"partial_json\": \"{\\\"ci\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"input_json_delta\", \"partial_json\": \"ty\\\": \\\"Oslo\\\"}\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_stop\ndata: {\"type\": \"content_block_stop\", \"index\": 0}\n\n"
+              },
+              {
+                "data": "event: message_delta\ndata: {\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"tool_use\"}, \"usage\": {\"output_tokens\": 20}}\n\n"
+              },
+              {
+                "data": "event: message_stop\ndata: {\"type\": \"message_stop\"}\n\n"
+              }
+            ]
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json",
+              "accept": "text/event-stream"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "anthropic-beta",
+              "x-goog-api-key"
+            ],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 4096,
+              "stream": true,
+              "thinking": {
+                "type": "adaptive"
+              },
+              "output_config": {
+                "effort": "high"
+              },
+              "tool_choice": {
+                "type": "auto"
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\": \"message_start\", \"message\": {\"id\": \"msg_edge_11\", \"model\": \"claude-sonnet-4-6\", \"usage\": {\"input_tokens\": 40, \"output_tokens\": 0}}}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"thinking\", \"thinking\": \"\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"thinking_delta\", \"thinking\": \"17 * 23 = 391; plus 4 is 395.\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"signature_delta\", \"signature\": \"sig_edge_think\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_stop\ndata: {\"type\": \"content_block_stop\", \"index\": 0}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 1, \"content_block\": {\"type\": \"tool_use\", \"id\": \"toolu_edge_t1\", \"name\": \"get_weather\", \"input\": {}}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 1, \"delta\": {\"type\": \"input_json_delta\", \"partial_json\": \"{\\\"city\\\": \\\"Oslo\\\"}\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_stop\ndata: {\"type\": \"content_block_stop\", \"index\": 1}\n\n"
+              },
+              {
+                "data": "event: message_delta\ndata: {\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"tool_use\"}, \"usage\": {\"output_tokens\": 40}}\n\n"
+              },
+              {
+                "data": "event: message_stop\ndata: {\"type\": \"message_stop\"}\n\n"
+              }
+            ]
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "anthropic-beta",
+              "x-goog-api-key"
+            ],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 4096,
+              "thinking": {
+                "type": "adaptive"
+              },
+              "output_config": {
+                "effort": "high"
+              },
+              "messages": [
+                {},
+                {
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "thinking",
+                      "thinking": "17 * 23 = 391; plus 4 is 395.",
+                      "signature": "sig_edge_think"
+                    },
+                    {
+                      "type": "tool_use",
+                      "id": "toolu_edge_t1",
+                      "name": "get_weather",
+                      "input": {
+                        "city": "Oslo"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "tool_result",
+                      "tool_use_id": "toolu_edge_t1"
+                    }
+                  ]
+                }
+              ]
+            },
+            "body_absent_keys": [
+              "stream"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_edge_12",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-6",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "17 * 23 + 4 = 395, and Oslo is clear at 2°C."
+                }
+              ],
+              "stop_reason": "end_turn",
+              "usage": {
+                "input_tokens": 120,
+                "output_tokens": 20
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json",
+              "accept": "text/event-stream"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "anthropic-beta",
+              "x-goog-api-key"
+            ],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 1024,
+              "stream": true
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\": \"message_start\", \"message\": {\"id\": \"msg_edge_13\", \"model\": \"claude-sonnet-4-6\", \"usage\": {\"input_tokens\": 40, \"output_tokens\": 0}}}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"text\", \"text\": \"\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"1\\n\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"2\\n\"}}\n\n",
+                "delay_ms": 3000
+              }
+            ]
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "anthropic-beta",
+              "x-goog-api-key"
+            ],
+            "body_contains": {
+              "model": "claude-no-such-model",
+              "max_tokens": 16
+            }
+          },
+          "response": {
+            "status": 404,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "type": "error",
+              "error": {
+                "type": "not_found_error",
+                "message": "model: claude-no-such-model"
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-api03-not-a-real-key",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "anthropic-beta",
+              "x-goog-api-key"
+            ],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 16
+            }
+          },
+          "response": {
+            "status": 401,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "type": "error",
+              "error": {
+                "type": "authentication_error",
+                "message": "invalid x-api-key"
+              }
+            }
+          }
         }
       ]
     },

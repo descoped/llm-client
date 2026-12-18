@@ -5,13 +5,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -19,7 +22,13 @@ import (
 const (
 	smokeSystemPrompt = "You are a concise test assistant."
 	smokeToolOutput   = `{"city":"Oslo","temp_c":2,"condition":"clear"}`
+	// smokeUnicodePrompt holds non-ASCII text in several scripts, an emoji, and characters JSON escapes.
+	smokeUnicodePrompt = "Repeat this line exactly and write nothing else: Ærø Ωμέγα 日本語 مرحبا 🙂 \"quoted\" back\\slash"
+	// smokeBadAnthropicKey is a credential Anthropic refuses, for the error_bad_key check.
+	smokeBadAnthropicKey = "sk-ant-api03-not-a-real-key"
 )
+
+var smokeUnicodeNeedles = []string{"Ærø", "日本語", "🙂"}
 
 func smokeWeatherTool() ToolDefinition {
 	return ToolDefinition{
@@ -372,6 +381,499 @@ func logSmokeOK(t *testing.T, targetName, model, check string, usages ...TokenUs
 	t.Logf("[smoke] target=%s model=%s check=%s ok input_tokens=%d output_tokens=%d%s", targetName, model, check, in, out, extra)
 }
 
+// ---------------------------------------------------------------------------------------------
+// Anthropic edge checks: every request feature the Anthropic adapter maps, run live once per
+// language after the shared checks. recorded keeps the replies of requests built from fixed
+// inputs; direct serves the calls whose request carries an earlier reply (or a stream), and
+// badKey holds a credential Anthropic refuses.
+
+// newAnthropicBadKeyProvider builds an Anthropic provider with a key Anthropic refuses, for the
+// error_bad_key check; the caller closes it.
+func newAnthropicBadKeyProvider(t *testing.T, baseURL string) LlmProvider {
+	t.Helper()
+	params := ProviderProfileParams{ID: "smoke-anthropic-bad-key", Kind: ProviderKindAnthropic}
+	if baseURL != "" {
+		u := baseURL
+		params.BaseURL = &u
+	}
+	profile, err := NewProviderProfile(params)
+	if err != nil {
+		t.Fatalf("bad-key profile: %v", err)
+	}
+	cred, err := NewAPIKeyCredential(smokeBadAnthropicKey)
+	if err != nil {
+		t.Fatalf("bad-key credential: %v", err)
+	}
+	// The provider owns its own copy of the key, so the credential is closed at once.
+	defer cred.Close()
+	provider, err := CreateProvider(profile, cred, DefaultClientOptions())
+	if err != nil {
+		t.Fatalf("bad-key provider: %v", err)
+	}
+	return provider
+}
+
+// smokeProviderError returns err as an LlmProviderError, or nil when it is not one.
+func smokeProviderError(err error) *LlmProviderError {
+	var pe *LlmProviderError
+	if errors.As(err, &pe) {
+		return pe
+	}
+	return nil
+}
+
+// smokeRefusedByModel reports a 400 saying the model does not accept a request feature: the
+// vendor's choice per model, reported as refused_by_model rather than failed.
+func smokeRefusedByModel(err error) bool {
+	pe := smokeProviderError(err)
+	if pe == nil || pe.Kind != ErrKindStatus || pe.Status != 400 {
+		return false
+	}
+	m := strings.ToLower(pe.Message)
+	return strings.Contains(m, "not supported") ||
+		strings.Contains(m, "does not support") ||
+		strings.Contains(m, "deprecated")
+}
+
+// isSmokeStatus reports whether err is the status error with the given HTTP status.
+func isSmokeStatus(err error, status uint16) bool {
+	pe := smokeProviderError(err)
+	return pe != nil && pe.Kind == ErrKindStatus && pe.Status == status
+}
+
+func logSmokeRefused(t *testing.T, targetName, model, check string, err error) {
+	t.Helper()
+	t.Logf("[smoke] target=%s model=%s check=%s ok refused_by_model (%v)", targetName, model, check, err)
+}
+
+func smokeWeatherRequest(model, prompt string, maxTokens uint32) LlmRequest {
+	return LlmRequest{
+		Model:     model,
+		Messages:  []Message{SystemMessage(smokeSystemPrompt), UserMessage(prompt)},
+		MaxTokens: maxTokens,
+		Tools:     []ToolDefinition{smokeWeatherTool()},
+	}
+}
+
+func smokeIsToolUseFinish(fr FinishReason) bool {
+	_, ok := fr.(FinishReasonToolUse)
+	return ok
+}
+
+// smokeStreamCollect streams req, aggregates the chunks and returns the reply with the chunk kinds
+// the edge checks look for, in the order they arrived.
+func smokeStreamCollect(ctx context.Context, provider LlmProvider, req LlmRequest) (*LlmResponse, []string, error) {
+	stream, err := provider.DispatchStream(ctx, req)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer stream.Close()
+	agg := NewStreamAggregator()
+	var seen []string
+	for chunk, err := range stream.All() {
+		if err != nil {
+			return nil, nil, err
+		}
+		switch c := chunk.(type) {
+		case ThinkingDeltaChunk:
+			seen = append(seen, "thinking_delta")
+		case ThinkingSignatureChunk:
+			seen = append(seen, "thinking_signature")
+		case ToolUseStartChunk:
+			seen = append(seen, "tool_use_start")
+		case ToolUseDeltaChunk:
+			seen = append(seen, "tool_use_delta")
+		case TextDeltaChunk, ThinkingEncryptedChunk, RedactedThinkingChunk, ToolUseSignatureChunk,
+			ToolUseStopChunk, MessageDeltaChunk, ModelIDChunk, UpstreamRouteChunk:
+		default:
+			return nil, nil, NewParseError(fmt.Sprintf("unknown streaming chunk %#v", c))
+		}
+		if err := agg.Push(chunk); err != nil {
+			return nil, nil, NewParseError("aggregator: " + err.Error())
+		}
+	}
+	resp, err := agg.Finalize()
+	if err != nil {
+		return nil, nil, NewParseError("aggregator: " + err.Error())
+	}
+	return resp, seen, nil
+}
+
+// smokeDecodeAnswer reports whether text is exactly one JSON object with ok true and answer 42.
+func smokeDecodeAnswer(text string) error {
+	dec := json.NewDecoder(strings.NewReader(text))
+	dec.UseNumber()
+	var obj map[string]any
+	if err := dec.Decode(&obj); err != nil {
+		return fmt.Errorf("reply is not JSON: %w", err)
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		return fmt.Errorf("unexpected trailing tokens in %q", text)
+	}
+	okVal, _ := obj["ok"].(bool)
+	num, _ := obj["answer"].(json.Number)
+	answer, numErr := num.Int64()
+	if !okVal || numErr != nil || answer != 42 {
+		return fmt.Errorf("unexpected JSON %s", text)
+	}
+	return nil
+}
+
+// runAnthropicEdges runs the Anthropic edge checks in order; a failed check ends the run.
+func runAnthropicEdges(t *testing.T, ctx context.Context, recorded, direct, badKey LlmProvider, targetName, model string) {
+	t.Helper()
+	pong := "Reply with exactly the single word PONG."
+
+	checks := []struct {
+		name string
+		run  func(t *testing.T)
+	}{
+		// unicode: non-ASCII and escaped characters out and back.
+		{"unicode", func(t *testing.T) {
+			req := LlmRequest{
+				Model:     model,
+				Messages:  []Message{SystemMessage(smokeSystemPrompt), UserMessage(smokeUnicodePrompt)},
+				MaxTokens: 64,
+			}
+			resp, err := recorded.Dispatch(ctx, req)
+			if err != nil {
+				t.Fatalf("%s/unicode: dispatch failed: %v", targetName, err)
+			}
+			text := concatTextBlocks(resp.Content)
+			for _, needle := range smokeUnicodeNeedles {
+				if !strings.Contains(text, needle) {
+					t.Fatalf("%s/unicode: reply lacks %q: %q", targetName, needle, text)
+				}
+			}
+			logSmokeOK(t, targetName, model, "unicode", resp.Usage)
+		}},
+		// reasoning_none: thinking disabled, so the reply holds no thinking; a model may refuse it.
+		{"reasoning_none", func(t *testing.T) {
+			none := ReasoningNone
+			req := LlmRequest{
+				Model:     model,
+				Messages:  []Message{SystemMessage(smokeSystemPrompt), UserMessage(pong)},
+				MaxTokens: 64,
+				Reasoning: &none,
+			}
+			resp, err := recorded.Dispatch(ctx, req)
+			if smokeRefusedByModel(err) {
+				logSmokeRefused(t, targetName, model, "reasoning_none", err)
+				return
+			}
+			if err != nil {
+				t.Fatalf("%s/reasoning_none: dispatch failed: %v", targetName, err)
+			}
+			if smokeHasThinking(resp.Content) {
+				t.Fatalf("%s/reasoning_none: returned thinking with reasoning none", targetName)
+			}
+			logSmokeOK(t, targetName, model, "reasoning_none", resp.Usage)
+		}},
+		// max_tokens: a reply cut at the caller's limit finishes as max_tokens.
+		{"max_tokens", func(t *testing.T) {
+			req := LlmRequest{
+				Model:     model,
+				Messages:  []Message{SystemMessage(smokeSystemPrompt), UserMessage("Count from 1 to 50, separated by spaces.")},
+				MaxTokens: 1,
+			}
+			resp, err := recorded.Dispatch(ctx, req)
+			if err != nil {
+				t.Fatalf("%s/max_tokens: dispatch failed: %v", targetName, err)
+			}
+			if _, ok := resp.FinishReason.(FinishReasonMaxTokens); !ok {
+				t.Fatalf("%s/max_tokens: expected finish_reason max_tokens, got %#v", targetName, resp.FinishReason)
+			}
+			logSmokeOK(t, targetName, model, "max_tokens", resp.Usage)
+		}},
+		// sampling: temperature, top_p and top_k, one call each; a model may refuse any of them.
+		{"sampling", func(t *testing.T) {
+			temperature, topP, topK := 0.5, 0.9, uint32(1)
+			variants := []struct {
+				name     string
+				sampling Sampling
+			}{
+				{"temperature", Sampling{Temperature: &temperature}},
+				{"top_p", Sampling{TopP: &topP}},
+				{"top_k", Sampling{TopK: &topK}},
+			}
+			var usages []TokenUsage
+			var seen []string
+			for _, v := range variants {
+				req := LlmRequest{
+					Model:     model,
+					Messages:  []Message{SystemMessage(smokeSystemPrompt), UserMessage(pong)},
+					MaxTokens: 64,
+					Sampling:  v.sampling,
+				}
+				resp, err := recorded.Dispatch(ctx, req)
+				switch {
+				case err == nil && strings.TrimSpace(concatTextBlocks(resp.Content)) != "":
+					seen = append(seen, v.name+":ok")
+					usages = append(usages, resp.Usage)
+				case err == nil:
+					t.Fatalf("%s/sampling: %s returned empty text", targetName, v.name)
+				case smokeRefusedByModel(err):
+					seen = append(seen, v.name+":refused")
+				default:
+					t.Fatalf("%s/sampling: %s dispatch failed: %v", targetName, v.name, err)
+				}
+			}
+			var in, out uint64
+			for _, u := range usages {
+				in += u.InputTokens
+				out += u.OutputTokens
+			}
+			t.Logf("[smoke] target=%s model=%s check=sampling ok input_tokens=%d output_tokens=%d %s",
+				targetName, model, in, out, strings.Join(seen, ","))
+		}},
+		// structured_reasoning: a JSON schema together with adaptive thinking, one output_config.
+		{"structured_reasoning", func(t *testing.T) {
+			low := ReasoningLow
+			req := LlmRequest{
+				Model:     model,
+				Messages:  []Message{SystemMessage(smokeSystemPrompt), UserMessage("Return JSON with ok set to true and answer set to 42.")},
+				MaxTokens: 2048,
+				Reasoning: &low,
+				ResponseFormat: ResponseFormatJSONSchema{
+					Name:   "smoke_answer",
+					Schema: smokeStructuredSchema(),
+				},
+			}
+			resp, err := recorded.Dispatch(ctx, req)
+			if err != nil {
+				t.Fatalf("%s/structured_reasoning: dispatch failed: %v", targetName, err)
+			}
+			if err := smokeDecodeAnswer(strings.TrimSpace(concatTextBlocks(resp.Content))); err != nil {
+				t.Fatalf("%s/structured_reasoning: %v", targetName, err)
+			}
+			logSmokeOK(t, targetName, model, "structured_reasoning", resp.Usage)
+		}},
+		// tool_choice_required: the model must call a tool.
+		{"tool_choice_required", func(t *testing.T) {
+			req := smokeWeatherRequest(model, "What is the weather in Oslo right now?", 256)
+			req.ToolChoice = ToolChoiceRequired{}
+			resp, err := recorded.Dispatch(ctx, req)
+			if smokeRefusedByModel(err) {
+				logSmokeRefused(t, targetName, model, "tool_choice_required", err)
+				return
+			}
+			if err != nil {
+				t.Fatalf("%s/tool_choice_required: dispatch failed: %v", targetName, err)
+			}
+			if len(resp.ToolUses()) == 0 || !smokeIsToolUseFinish(resp.FinishReason) {
+				t.Fatalf("%s/tool_choice_required: returned no tool call", targetName)
+			}
+			logSmokeOK(t, targetName, model, "tool_choice_required", resp.Usage)
+		}},
+		// parallel_tools: two tool calls in one reply, answered in one message with one result and
+		// one error result.
+		{"parallel_tools", func(t *testing.T) {
+			turn1 := smokeWeatherRequest(model,
+				"Get the current weather for Oslo and for Bergen. Call get_weather once for each city, both calls in this one reply.",
+				512)
+			turn1.ToolChoice = ToolChoiceAuto{}
+			turn1Resp, err := recorded.Dispatch(ctx, turn1)
+			if err != nil {
+				t.Fatalf("%s/parallel_tools: turn 1 failed: %v", targetName, err)
+			}
+			calls := turn1Resp.ToolUses()
+			if len(calls) < 2 || calls[0].ID == calls[1].ID {
+				t.Fatalf("%s/parallel_tools: expected two tool calls with distinct ids, got %d", targetName, len(calls))
+			}
+			results := []ToolResultBlock{{ToolUseID: calls[0].ID, Output: smokeToolOutput}}
+			for _, call := range calls[1:] {
+				results = append(results, ToolResultBlock{ToolUseID: call.ID, Output: "weather service unavailable", IsError: true})
+			}
+			resultsMsg, err := ToolResultsMessage(results...)
+			if err != nil {
+				t.Fatalf("%s/parallel_tools: %v", targetName, err)
+			}
+			messages := append(append([]Message{}, turn1.Messages...), turn1Resp.ToAssistantMessage(), resultsMsg)
+			turn2 := LlmRequest{
+				Model:      model,
+				Messages:   messages,
+				MaxTokens:  256,
+				Tools:      []ToolDefinition{smokeWeatherTool()},
+				ToolChoice: ToolChoiceNone{},
+			}
+			turn2Resp, err := direct.Dispatch(ctx, turn2)
+			if err != nil {
+				t.Fatalf("%s/parallel_tools: turn 2 failed: %v", targetName, err)
+			}
+			if strings.TrimSpace(concatTextBlocks(turn2Resp.Content)) == "" {
+				t.Fatalf("%s/parallel_tools: turn 2 returned no final text", targetName)
+			}
+			assertTextFinishReason(t, targetName, "parallel_tools", turn2Resp.FinishReason)
+			logSmokeOK(t, targetName, model, "parallel_tools", turn1Resp.Usage, turn2Resp.Usage)
+		}},
+		// stream_tool: a tool call whose arguments arrive as deltas.
+		{"stream_tool", func(t *testing.T) {
+			req := smokeWeatherRequest(model, "What is the weather in Oslo right now? Use the tool.", 256)
+			req.ToolChoice = ToolChoiceAuto{}
+			resp, seen, err := smokeStreamCollect(ctx, direct, req)
+			if err != nil {
+				t.Fatalf("%s/stream_tool: stream failed: %v", targetName, err)
+			}
+			city := ""
+			if calls := resp.ToolUses(); len(calls) > 0 {
+				city, _ = calls[0].Input["city"].(string)
+			}
+			if !slices.Contains(seen, "tool_use_start") || !slices.Contains(seen, "tool_use_delta") || city == "" {
+				t.Fatalf("%s/stream_tool: expected a streamed get_weather call with a city, saw %v", targetName, seen)
+			}
+			if !smokeIsToolUseFinish(resp.FinishReason) {
+				t.Fatalf("%s/stream_tool: unexpected finish_reason %#v", targetName, resp.FinishReason)
+			}
+			logSmokeOK(t, targetName, model, "stream_tool", resp.Usage)
+		}},
+		// thinking_replay: streamed adaptive thinking with its signature, then the reply replayed
+		// verbatim with the tool result; Anthropic checks the signature.
+		{"thinking_replay", func(t *testing.T) {
+			high := ReasoningHigh
+			turn1 := smokeWeatherRequest(model, "First work out 17 * 23 + 4 step by step, then call get_weather for Oslo.", 4096)
+			turn1.ToolChoice = ToolChoiceAuto{}
+			turn1.Reasoning = &high
+			turn1Resp, seen, err := smokeStreamCollect(ctx, direct, turn1)
+			if err != nil {
+				t.Fatalf("%s/thinking_replay: turn 1 stream failed: %v", targetName, err)
+			}
+			calls := turn1Resp.ToolUses()
+			if !smokeHasSignedThinking(turn1Resp.Content) || !slices.Contains(seen, "thinking_signature") || len(calls) == 0 {
+				t.Fatalf("%s/thinking_replay: expected signed thinking and a tool call, saw %v and %d calls",
+					targetName, seen, len(calls))
+			}
+			results := make([]ToolResultBlock, 0, len(calls))
+			for _, call := range calls {
+				results = append(results, ToolResultBlock{ToolUseID: call.ID, Output: smokeToolOutput})
+			}
+			resultsMsg, err := ToolResultsMessage(results...)
+			if err != nil {
+				t.Fatalf("%s/thinking_replay: %v", targetName, err)
+			}
+			messages := append(append([]Message{}, turn1.Messages...), turn1Resp.ToAssistantMessage(), resultsMsg)
+			turn2 := LlmRequest{
+				Model:      model,
+				Messages:   messages,
+				MaxTokens:  4096,
+				Tools:      []ToolDefinition{smokeWeatherTool()},
+				ToolChoice: ToolChoiceAuto{},
+				Reasoning:  &high,
+			}
+			turn2Resp, err := direct.Dispatch(ctx, turn2)
+			if err != nil {
+				t.Fatalf("%s/thinking_replay: turn 2 failed: %v", targetName, err)
+			}
+			if strings.TrimSpace(concatTextBlocks(turn2Resp.Content)) == "" {
+				t.Fatalf("%s/thinking_replay: turn 2 returned no text", targetName)
+			}
+			logSmokeOK(t, targetName, model, "thinking_replay", turn1Resp.Usage, turn2Resp.Usage)
+		}},
+		// cancel_stream: cancelling after the first text delta ends the stream as cancelled.
+		{"cancel_stream", func(t *testing.T) {
+			req := LlmRequest{
+				Model:     model,
+				Messages:  []Message{SystemMessage(smokeSystemPrompt), UserMessage("Write the numbers from 1 to 300, one per line.")},
+				MaxTokens: 1024,
+			}
+			callCtx, callCancel := context.WithCancel(ctx)
+			defer callCancel()
+			stream, err := direct.DispatchStream(callCtx, req)
+			if err != nil {
+				t.Fatalf("%s/cancel_stream: dispatch_stream failed: %v", targetName, err)
+			}
+			defer stream.Close()
+			// The watchdog cancels too, so a stream that never sends text still ends; the flag
+			// tells its cancel from the check's.
+			var timedOut atomic.Bool
+			watchdog := time.AfterFunc(30*time.Second, func() {
+				timedOut.Store(true)
+				callCancel()
+			})
+			defer watchdog.Stop()
+			cancelled := false
+			for chunk, err := range stream.All() {
+				if err != nil {
+					pe := smokeProviderError(err)
+					if pe == nil || pe.Kind != ErrKindCancelled {
+						t.Fatalf("%s/cancel_stream: unexpected error %v", targetName, err)
+					}
+					cancelled = true
+					break
+				}
+				if _, ok := chunk.(TextDeltaChunk); ok && callCtx.Err() == nil {
+					callCancel()
+				}
+			}
+			watchdog.Stop()
+			if timedOut.Load() {
+				t.Fatalf("%s/cancel_stream: no cancelled within 30 s", targetName)
+			}
+			if !cancelled {
+				t.Fatalf("%s/cancel_stream: stream ended without cancelled", targetName)
+			}
+			logSmokeOK(t, targetName, model, "cancel_stream")
+		}},
+		// error_unknown_model and error_bad_key: vendor refusals surface as status errors.
+		{"error_unknown_model", func(t *testing.T) {
+			req := LlmRequest{
+				Model:     "claude-no-such-model",
+				Messages:  []Message{UserMessage(pong)},
+				MaxTokens: 16,
+			}
+			resp, err := direct.Dispatch(ctx, req)
+			if !isSmokeStatus(err, 404) {
+				t.Fatalf("%s/error_unknown_model: expected status 404, got %#v, %v", targetName, resp, err)
+			}
+			logSmokeOK(t, targetName, model, "error_unknown_model")
+		}},
+		{"error_bad_key", func(t *testing.T) {
+			req := LlmRequest{
+				Model:     model,
+				Messages:  []Message{UserMessage(pong)},
+				MaxTokens: 16,
+			}
+			resp, err := badKey.Dispatch(ctx, req)
+			if !isSmokeStatus(err, 401) {
+				t.Fatalf("%s/error_bad_key: expected status 401, got %#v, %v", targetName, resp, err)
+			}
+			logSmokeOK(t, targetName, model, "error_bad_key")
+		}},
+	}
+
+	for _, check := range checks {
+		t.Run(check.name, check.run)
+		// A failed check ends the target: the calls after it would cost money and show nothing new.
+		if t.Failed() {
+			return
+		}
+	}
+}
+
+func smokeHasThinking(blocks []ContentBlock) bool {
+	for _, block := range blocks {
+		switch block.(type) {
+		case ThinkingBlock:
+			return true
+		case TextBlock, ToolUseBlock, ToolResultBlock, RedactedThinkingBlock:
+		}
+	}
+	return false
+}
+
+func smokeHasSignedThinking(blocks []ContentBlock) bool {
+	for _, block := range blocks {
+		switch b := block.(type) {
+		case ThinkingBlock:
+			if b.Signature != nil && *b.Signature != "" {
+				return true
+			}
+		case TextBlock, ToolUseBlock, ToolResultBlock, RedactedThinkingBlock:
+		}
+	}
+	return false
+}
+
 // writeSmokeCassette writes the cassette to SMOKE_CASSETTE_DIR/go-<target>.json when that is set.
 func writeSmokeCassette(t *testing.T, recorder *RecordingProvider, targetName string) {
 	t.Helper()
@@ -562,6 +1064,11 @@ func TestSmokeHarnessLoopbackSelfTest(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 			defer cancel()
 			runSmokeTarget(t, ctx, provider, sc.scenarioID, sc.model, sc.kind == ProviderKindAnthropic)
+			if sc.kind == ProviderKindAnthropic && !t.Failed() {
+				badKey := newAnthropicBadKeyProvider(t, baseURL)
+				defer badKey.Close()
+				runAnthropicEdges(t, ctx, provider, provider, badKey, sc.scenarioID, sc.model)
+			}
 
 			verifyResp, err := httpClient.Post(serverURL+"/__tck/session/"+sid+"/verify", "application/json", nil)
 			if err != nil {
@@ -572,7 +1079,8 @@ func TestSmokeHarnessLoopbackSelfTest(t *testing.T) {
 			if err := json.NewDecoder(verifyResp.Body).Decode(&verify); err != nil {
 				t.Fatalf("decode verify session %s: %v", sc.scenarioID, err)
 			}
-			if okVal, _ := verify["ok"].(bool); !okVal {
+			errs, _ := verify["errors"].([]any)
+			if okVal, _ := verify["ok"].(bool); !okVal || len(errs) != 0 {
 				t.Fatalf("tck/server wire verification failed for %s: %v", sc.scenarioID, verify)
 			}
 		})
@@ -753,7 +1261,14 @@ func TestLiveVendorSmoke(t *testing.T) {
 			// Closing the recorder closes the provider, which wipes its copy of the key.
 			defer recorder.Close()
 
-			runSmokeTarget(t, t.Context(), recorder, target.name, target.model, target.name == "anthropic")
+			anthropic := target.name == "anthropic"
+			runSmokeTarget(t, t.Context(), recorder, target.name, target.model, anthropic)
+			if anthropic && !t.Failed() {
+				badKey := newAnthropicBadKeyProvider(t, target.baseURL)
+				defer badKey.Close()
+				// Calls whose request carries an earlier reply, or a stream, go to the unwrapped provider.
+				runAnthropicEdges(t, t.Context(), recorder, provider, badKey, target.name, target.model)
+			}
 			if t.Failed() {
 				t.Logf("[smoke] FAIL %s: see the failure above", target.name)
 				return

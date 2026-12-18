@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import os
 import pathlib
 import subprocess
 import sys
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from typing import Any
 
@@ -13,28 +15,41 @@ import httpx
 import pytest
 
 from descoped_llm_client import (
+    AggregatorError,
     ApiKeyCredential,
+    CancellationToken,
     ChunkStream,
     ClientOptions,
     LlmProvider,
+    LlmProviderError,
     LlmRequest,
+    LlmResponse,
     Message,
     ProviderCredential,
     ProviderKind,
     ProviderProfile,
     ProviderProfileParams,
+    ReasoningEffort,
     RecordingProvider,
     ResponseFormatJsonSchema,
     Role,
+    Sampling,
+    StatusErrorDetail,
     StreamAggregator,
     TextBlock,
     TextDeltaChunk,
+    ThinkingBlock,
+    ThinkingDeltaChunk,
+    ThinkingSignatureChunk,
     TokenUsage,
     ToolChoiceAuto,
     ToolChoiceNone,
+    ToolChoiceRequired,
     ToolDefinition,
     ToolResultBlock,
     ToolUseBlock,
+    ToolUseDeltaChunk,
+    ToolUseStartChunk,
     create_provider,
 )
 
@@ -47,6 +62,14 @@ _PING_PROMPT = "Reply with exactly the single word PONG."
 _TOOL_PROMPT = "Use the get_weather tool to check the weather in Oslo."
 _TOOL_RESULT_JSON = '{"city":"Oslo","temp_c":2,"condition":"clear"}'
 _STRUCTURED_PROMPT = "Return JSON with ok set to true and answer set to 42."
+# Non-ASCII text in several scripts, an emoji, and characters JSON escapes.
+_UNICODE_PROMPT = (
+    "Repeat this line exactly and write nothing else: "
+    'Ærø Ωμέγα 日本語 مرحبا 🙂 "quoted" back\\slash'
+)
+_UNICODE_NEEDLES: tuple[str, ...] = ("Ærø", "日本語", "🙂")
+# A credential Anthropic refuses, for the error_bad_key check.
+_BAD_ANTHROPIC_KEY = "sk-ant-api03-not-a-real-key"
 
 _WEATHER_TOOL = ToolDefinition(
     name="get_weather",
@@ -404,6 +427,403 @@ def _report_ok(target_name: str, model: str, check: str, *usages: TokenUsage) ->
     )
 
 
+# ---------------------------------------------------------------------------------------------
+# Anthropic edge checks: every request feature the Anthropic adapter maps, run live once per
+# language after the shared checks. `recorded` keeps the replies of requests built from fixed
+# inputs; `direct` serves the calls whose request carries an earlier reply (or a stream), and
+# `bad_key` holds a credential Anthropic refuses.
+
+
+@contextlib.asynccontextmanager
+async def _anthropic_bad_key_provider(base_url: str | None) -> AsyncGenerator[LlmProvider]:
+    profile = ProviderProfile.create(
+        ProviderProfileParams(
+            id="smoke-anthropic-bad-key",
+            kind=ProviderKind.ANTHROPIC,
+            base_url=base_url,
+        )
+    )
+    # The provider owns its own copy of the key, so the credential closes right away.
+    with ApiKeyCredential(_BAD_ANTHROPIC_KEY) as credential:
+        provider = create_provider(profile, credential, ClientOptions())
+    async with provider:
+        yield provider
+
+
+def _refused_by_model(err: LlmProviderError) -> bool:
+    """A 400 saying the model does not accept a request feature: the vendor's choice per
+    model, reported as refused_by_model rather than failed."""
+    match err.detail:
+        case StatusErrorDetail(status=400, message=message):
+            m = message.lower()
+            return "not supported" in m or "does not support" in m or "deprecated" in m
+        case _:
+            return False
+
+
+def _report_refused(target_name: str, model: str, check: str, err: LlmProviderError) -> None:
+    print(f"[smoke] target={target_name} model={model} check={check} ok refused_by_model ({err})")
+
+
+def _weather_request(
+    model: str,
+    prompt: str,
+    max_tokens: int,
+    *,
+    tool_choice: ToolChoiceAuto | ToolChoiceRequired,
+    reasoning: ReasoningEffort | None = None,
+) -> LlmRequest:
+    return LlmRequest(
+        model=model,
+        messages=(Message.system(_SYSTEM_PROMPT), Message.user(prompt)),
+        max_tokens=max_tokens,
+        tools=(_WEATHER_TOOL,),
+        tool_choice=tool_choice,
+        reasoning=reasoning,
+    )
+
+
+async def _stream_collect(
+    provider: LlmProvider, request: LlmRequest, cancel: CancellationToken
+) -> tuple[LlmResponse, list[str]]:
+    """Stream the request into a StreamAggregator; also return the chunk kinds the checks
+    look for, in order."""
+    stream = await provider.dispatch_stream(request, cancel=cancel)
+    agg = StreamAggregator()
+    seen: list[str] = []
+    try:
+        async for chunk in stream:
+            if isinstance(
+                chunk,
+                ThinkingDeltaChunk | ThinkingSignatureChunk | ToolUseStartChunk | ToolUseDeltaChunk,
+            ):
+                seen.append(chunk.kind)
+            agg.push(chunk)
+    finally:
+        if isinstance(stream, ChunkStream):
+            await stream.aclose()
+    return agg.finalize(), seen
+
+
+async def run_anthropic_edges(
+    recorded: LlmProvider,
+    direct: LlmProvider,
+    bad_key: LlmProvider,
+    target_name: str,
+    model: str,
+) -> None:
+    cancel = CancellationToken()
+
+    def fail(check: str, msg: str) -> AssertionError:
+        return AssertionError(f"{target_name}: {check} {msg}")
+
+    # unicode: non-ASCII and escaped characters out and back.
+    req = LlmRequest(
+        model=model,
+        messages=(Message.system(_SYSTEM_PROMPT), Message.user(_UNICODE_PROMPT)),
+        max_tokens=64,
+    )
+    try:
+        resp = await recorded.dispatch(req, cancel=cancel)
+    except LlmProviderError as exc:
+        raise fail("unicode", f"dispatch failed: {exc}") from exc
+    for needle in _UNICODE_NEEDLES:
+        if needle not in resp.text:
+            raise fail("unicode", f"reply lacks {needle!r}: {resp.text!r}")
+    _report_ok(target_name, model, "unicode", resp.usage)
+
+    # reasoning_none: thinking disabled, so the reply holds no thinking; a model may refuse it.
+    req = LlmRequest(
+        model=model,
+        messages=(Message.system(_SYSTEM_PROMPT), Message.user(_PING_PROMPT)),
+        max_tokens=64,
+        reasoning=ReasoningEffort.NONE,
+    )
+    try:
+        resp = await recorded.dispatch(req, cancel=cancel)
+    except LlmProviderError as exc:
+        if not _refused_by_model(exc):
+            raise fail("reasoning_none", f"dispatch failed: {exc}") from exc
+        _report_refused(target_name, model, "reasoning_none", exc)
+    else:
+        if any(isinstance(block, ThinkingBlock) for block in resp.content):
+            raise fail("reasoning_none", "returned thinking with reasoning none")
+        _report_ok(target_name, model, "reasoning_none", resp.usage)
+
+    # max_tokens: a reply cut at the caller's limit finishes as max_tokens.
+    req = LlmRequest(
+        model=model,
+        messages=(
+            Message.system(_SYSTEM_PROMPT),
+            Message.user("Count from 1 to 50, separated by spaces."),
+        ),
+        max_tokens=1,
+    )
+    try:
+        resp = await recorded.dispatch(req, cancel=cancel)
+    except LlmProviderError as exc:
+        raise fail("max_tokens", f"dispatch failed: {exc}") from exc
+    if resp.finish_reason.kind != "max_tokens":
+        raise fail("max_tokens", f"expected finish_reason max_tokens, got {resp.finish_reason!r}")
+    _report_ok(target_name, model, "max_tokens", resp.usage)
+
+    # sampling: temperature, top_p and top_k, one call each; a model may refuse any of them.
+    sampling_usage: list[TokenUsage] = []
+    sampling_seen: list[str] = []
+    for name, sampling in (
+        ("temperature", Sampling(temperature=0.5)),
+        ("top_p", Sampling(top_p=0.9)),
+        ("top_k", Sampling(top_k=1)),
+    ):
+        req = LlmRequest(
+            model=model,
+            messages=(Message.system(_SYSTEM_PROMPT), Message.user(_PING_PROMPT)),
+            max_tokens=64,
+            sampling=sampling,
+        )
+        try:
+            resp = await recorded.dispatch(req, cancel=cancel)
+        except LlmProviderError as exc:
+            if not _refused_by_model(exc):
+                raise fail("sampling", f"{name} dispatch failed: {exc}") from exc
+            sampling_seen.append(f"{name}:refused")
+            continue
+        if not resp.text.strip():
+            raise fail("sampling", f"{name} returned empty text")
+        sampling_seen.append(f"{name}:ok")
+        sampling_usage.append(resp.usage)
+    input_tokens = sum(u.input_tokens for u in sampling_usage)
+    output_tokens = sum(u.output_tokens for u in sampling_usage)
+    print(
+        f"[smoke] target={target_name} model={model} check=sampling ok "
+        f"input_tokens={input_tokens} output_tokens={output_tokens} {','.join(sampling_seen)}"
+    )
+
+    # structured_reasoning: a JSON schema together with adaptive thinking, one output_config.
+    req = LlmRequest(
+        model=model,
+        messages=(Message.system(_SYSTEM_PROMPT), Message.user(_STRUCTURED_PROMPT)),
+        max_tokens=2048,
+        response_format=_STRUCTURED_FORMAT,
+        reasoning=ReasoningEffort.LOW,
+    )
+    try:
+        resp = await recorded.dispatch(req, cancel=cancel)
+    except LlmProviderError as exc:
+        raise fail("structured_reasoning", f"dispatch failed: {exc}") from exc
+    try:
+        parsed = json.loads(resp.text.strip())
+    except json.JSONDecodeError as exc:
+        raise fail("structured_reasoning", f"reply is not JSON: {exc}") from exc
+    if (
+        not isinstance(parsed, dict)
+        or parsed.get("ok") is not True
+        or type(parsed.get("answer")) is not int
+        or parsed.get("answer") != 42
+    ):
+        raise fail("structured_reasoning", f"unexpected JSON {parsed!r}")
+    _report_ok(target_name, model, "structured_reasoning", resp.usage)
+
+    # tool_choice_required: the model must call a tool.
+    req = _weather_request(
+        model,
+        "What is the weather in Oslo right now?",
+        256,
+        tool_choice=ToolChoiceRequired(),
+    )
+    try:
+        resp = await recorded.dispatch(req, cancel=cancel)
+    except LlmProviderError as exc:
+        if not _refused_by_model(exc):
+            raise fail("tool_choice_required", f"dispatch failed: {exc}") from exc
+        _report_refused(target_name, model, "tool_choice_required", exc)
+    else:
+        if not resp.tool_uses or resp.finish_reason.kind != "tool_use":
+            raise fail("tool_choice_required", "returned no tool call")
+        _report_ok(target_name, model, "tool_choice_required", resp.usage)
+
+    # parallel_tools: two tool calls in one reply, answered in one message with one result and
+    # one error result.
+    turn1 = _weather_request(
+        model,
+        "Get the current weather for Oslo and for Bergen. Call get_weather once for each city, "
+        "both calls in this one reply.",
+        512,
+        tool_choice=ToolChoiceAuto(),
+    )
+    try:
+        turn1_resp = await recorded.dispatch(turn1, cancel=cancel)
+    except LlmProviderError as exc:
+        raise fail("parallel_tools", f"turn 1 failed: {exc}") from exc
+    calls = turn1_resp.tool_uses
+    if len(calls) < 2 or calls[0].id == calls[1].id:
+        raise fail("parallel_tools", f"expected two tool calls with distinct ids, got {len(calls)}")
+    results = [ToolResultBlock(tool_use_id=calls[0].id, output=_TOOL_RESULT_JSON, is_error=False)]
+    results.extend(
+        ToolResultBlock(tool_use_id=call.id, output="weather service unavailable", is_error=True)
+        for call in calls[1:]
+    )
+    turn2 = LlmRequest(
+        model=model,
+        messages=(
+            *turn1.messages,
+            turn1_resp.to_assistant_message(),
+            Message.tool_results(results),
+        ),
+        max_tokens=256,
+        tools=(_WEATHER_TOOL,),
+        tool_choice=ToolChoiceNone(),
+    )
+    try:
+        turn2_resp = await direct.dispatch(turn2, cancel=cancel)
+    except LlmProviderError as exc:
+        raise fail("parallel_tools", f"turn 2 failed: {exc}") from exc
+    if (
+        not turn2_resp.text.strip()
+        or turn2_resp.finish_reason.kind not in _ALLOWED_TEXT_FINISH_REASONS
+    ):
+        raise fail("parallel_tools", "turn 2 returned no final text")
+    _report_ok(target_name, model, "parallel_tools", turn1_resp.usage, turn2_resp.usage)
+
+    # stream_tool: a tool call whose arguments arrive as deltas.
+    req = _weather_request(
+        model,
+        "What is the weather in Oslo right now? Use the tool.",
+        256,
+        tool_choice=ToolChoiceAuto(),
+    )
+    try:
+        resp, seen = await _stream_collect(direct, req, cancel)
+    except (LlmProviderError, AggregatorError) as exc:
+        raise fail("stream_tool", f"stream failed: {exc}") from exc
+    city = resp.tool_uses[0].input.get("city") if resp.tool_uses else None
+    if (
+        "tool_use_start" not in seen
+        or "tool_use_delta" not in seen
+        or not isinstance(city, str)
+        or not city
+    ):
+        raise fail("stream_tool", f"expected a streamed get_weather call with a city, saw {seen!r}")
+    if resp.finish_reason.kind != "tool_use":
+        raise fail("stream_tool", f"unexpected finish_reason {resp.finish_reason!r}")
+    _report_ok(target_name, model, "stream_tool", resp.usage)
+
+    # thinking_replay: streamed adaptive thinking with its signature, then the reply replayed
+    # verbatim with the tool result; Anthropic checks the signature.
+    turn1 = _weather_request(
+        model,
+        "First work out 17 * 23 + 4 step by step, then call get_weather for Oslo.",
+        4096,
+        tool_choice=ToolChoiceAuto(),
+        reasoning=ReasoningEffort.HIGH,
+    )
+    try:
+        turn1_resp, seen = await _stream_collect(direct, turn1, cancel)
+    except (LlmProviderError, AggregatorError) as exc:
+        raise fail("thinking_replay", f"turn 1 stream failed: {exc}") from exc
+    signed = any(
+        isinstance(block, ThinkingBlock) and block.signature for block in turn1_resp.content
+    )
+    calls = turn1_resp.tool_uses
+    if not signed or "thinking_signature" not in seen or not calls:
+        raise fail(
+            "thinking_replay",
+            f"expected signed thinking and a tool call, saw {seen!r} and {len(calls)} calls",
+        )
+    turn2 = LlmRequest(
+        model=model,
+        messages=(
+            *turn1.messages,
+            turn1_resp.to_assistant_message(),
+            Message.tool_results(
+                [
+                    ToolResultBlock(tool_use_id=call.id, output=_TOOL_RESULT_JSON, is_error=False)
+                    for call in calls
+                ]
+            ),
+        ),
+        max_tokens=4096,
+        tools=(_WEATHER_TOOL,),
+        tool_choice=ToolChoiceAuto(),
+        reasoning=ReasoningEffort.HIGH,
+    )
+    try:
+        turn2_resp = await direct.dispatch(turn2, cancel=cancel)
+    except LlmProviderError as exc:
+        raise fail("thinking_replay", f"turn 2 failed: {exc}") from exc
+    if not turn2_resp.text.strip():
+        raise fail("thinking_replay", "turn 2 returned no text")
+    _report_ok(target_name, model, "thinking_replay", turn1_resp.usage, turn2_resp.usage)
+
+    # cancel_stream: cancelling after the first text delta ends the stream as cancelled.
+    req = LlmRequest(
+        model=model,
+        messages=(
+            Message.system(_SYSTEM_PROMPT),
+            Message.user("Write the numbers from 1 to 300, one per line."),
+        ),
+        max_tokens=1024,
+    )
+    call_cancel = CancellationToken()
+    try:
+        stream = await direct.dispatch_stream(req, cancel=call_cancel)
+    except LlmProviderError as exc:
+        raise fail("cancel_stream", f"dispatch_stream failed: {exc}") from exc
+    cancelled = False
+    try:
+        async with asyncio.timeout(30):
+            async for chunk in stream:
+                if isinstance(chunk, TextDeltaChunk) and not call_cancel.is_cancelled:
+                    call_cancel.cancel()
+    except LlmProviderError as exc:
+        if exc.kind != "cancelled":
+            raise fail("cancel_stream", f"unexpected error {exc}") from exc
+        cancelled = True
+    except TimeoutError as exc:
+        raise fail("cancel_stream", "no cancelled within 30 s") from exc
+    finally:
+        if isinstance(stream, ChunkStream):
+            await stream.aclose()
+    if not cancelled:
+        raise fail("cancel_stream", "stream ended without cancelled")
+    _report_ok(target_name, model, "cancel_stream")
+
+    # error_unknown_model and error_bad_key: vendor refusals surface as status errors.
+    req = LlmRequest(
+        model="claude-no-such-model",
+        messages=(Message.user(_PING_PROMPT),),
+        max_tokens=16,
+    )
+    outcome = await _dispatch_outcome(direct, req, cancel)
+    if not _is_status(outcome, 404):
+        raise fail("error_unknown_model", f"expected status 404, got {outcome!r}")
+    _report_ok(target_name, model, "error_unknown_model")
+    req = LlmRequest(model=model, messages=(Message.user(_PING_PROMPT),), max_tokens=16)
+    outcome = await _dispatch_outcome(bad_key, req, cancel)
+    if not _is_status(outcome, 401):
+        raise fail("error_bad_key", f"expected status 401, got {outcome!r}")
+    _report_ok(target_name, model, "error_bad_key")
+
+
+async def _dispatch_outcome(
+    provider: LlmProvider, request: LlmRequest, cancel: CancellationToken
+) -> LlmResponse | LlmProviderError:
+    try:
+        return await provider.dispatch(request, cancel=cancel)
+    except LlmProviderError as exc:
+        return exc
+
+
+def _is_status(outcome: LlmResponse | LlmProviderError, status: int) -> bool:
+    if not isinstance(outcome, LlmProviderError):
+        return False
+    match outcome.detail:
+        case StatusErrorDetail(status=got):
+            return got == status
+        case _:
+            return False
+
+
 def _write_cassette(recorder: RecordingProvider, target_name: str) -> None:
     """Writes the cassette to ``SMOKE_CASSETTE_DIR/python-<target>.json`` when that is set."""
     directory = (os.environ.get("SMOKE_CASSETTE_DIR") or "").strip()
@@ -566,6 +986,11 @@ async def test_smoke_harness_loopback_selftest() -> None:
                             spec.model,
                             spec.kind is ProviderKind.ANTHROPIC,
                         )
+                        if spec.kind is ProviderKind.ANTHROPIC:
+                            async with _anthropic_bad_key_provider(base_url) as bad_key:
+                                await run_anthropic_edges(
+                                    provider, provider, bad_key, spec.scenario_id, spec.model
+                                )
 
                 verify_resp = await http.post(
                     f"{server.base_url}/__tck/session/{session_id}/verify"
@@ -614,12 +1039,17 @@ async def test_live_vendor_smoke() -> None:
             with cred_ctx:
                 # The recorder passes every call through and keeps the unary replies, so a
                 # passing target leaves a cassette at no extra cost.
-                async with RecordingProvider(
-                    create_provider(target.profile, target.credential, ClientOptions())
-                ) as recorder:
-                    await run_smoke_target(
-                        recorder, target.name, target.model, target.name == "anthropic"
-                    )
+                direct = create_provider(target.profile, target.credential, ClientOptions())
+                async with RecordingProvider(direct) as recorder:
+                    anthropic = target.name == "anthropic"
+                    await run_smoke_target(recorder, target.name, target.model, anthropic)
+                    if anthropic:
+                        async with _anthropic_bad_key_provider(
+                            _env("SMOKE_ANTHROPIC_BASE_URL")
+                        ) as bad_key:
+                            await run_anthropic_edges(
+                                recorder, direct, bad_key, target.name, target.model
+                            )
                     _write_cassette(recorder, target.name)
         except (Exception, pytest.fail.Exception) as exc:
             msg = f"{target.name} ({target.model}): {exc}"
