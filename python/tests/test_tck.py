@@ -864,6 +864,9 @@ async def _execute_wire_scenario(
             if "retry_backoff_base_ms" in co
             else ClientOptions().retry_backoff_base
         ),
+        max_rate_limit_retries=co.get(
+            "max_rate_limit_retries", ClientOptions().max_rate_limit_retries
+        ),
         capabilities_override=caps_override,
         openrouter_referer=co.get("openrouter_referer"),
         openrouter_title=co.get("openrouter_title"),

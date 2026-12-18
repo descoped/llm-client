@@ -1115,6 +1115,8 @@ final class TckConformanceTest {
                     .ifPresent(v -> optsBuilder.streamIdle(Duration.ofMillis(v)));
             co.getLong("retry_backoff_base_ms")
                     .ifPresent(v -> optsBuilder.retryBackoffBase(Duration.ofMillis(v)));
+            co.getLong("max_rate_limit_retries")
+                    .ifPresent(v -> optsBuilder.maxRateLimitRetries(Math.toIntExact(v)));
             cancelAfterMs = co.getLong("cancel_after_ms").orElse(null);
             co.getString("openrouter_referer").ifPresent(optsBuilder::openrouterReferer);
             co.getString("openrouter_title").ifPresent(optsBuilder::openrouterTitle);

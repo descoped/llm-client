@@ -322,7 +322,8 @@
         "wire/anthropic/err-reasoning-rejected-by-legacy-model",
         "wire/anthropic/err-unary-tool-input-number-overflows-double",
         "wire/anthropic/err-400-body-number-overflows-double-classified-from-raw-text",
-        "wire/anthropic/err-unary-tool-input-non-finite"
+        "wire/anthropic/err-unary-tool-input-non-finite",
+        "wire/anthropic/err-429-zero-retries-caller-paces"
       ]
     },
     {

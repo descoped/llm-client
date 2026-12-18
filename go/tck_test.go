@@ -1147,6 +1147,10 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 			opts.RetryBackoffBase = time.Duration(v) * time.Millisecond
 			opts.RetryBackoffBaseSet = true
 		}
+		if v, ok := jsonUint64(co, "max_rate_limit_retries"); ok {
+			opts.MaxRateLimitRetries = int(v)
+			opts.MaxRateLimitRetriesSet = true
+		}
 		if v, ok := jsonUint64(co, "cancel_after_ms"); ok {
 			cp := v
 			cancelAfterMs = &cp

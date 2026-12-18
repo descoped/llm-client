@@ -1053,6 +1053,75 @@
           "kind": "parse"
         }
       }
+    },
+    {
+      "id": "wire/anthropic/err-429-zero-retries-caller-paces",
+      "description": "max_rate_limit_retries 0: the first 429 returns rate_limited at once with no retry and no sleep, and the observer gets the status, Retry-After and the anthropic-ratelimit headers a caller's own limiter reads",
+      "mode": "unary",
+      "profile": { "id": "anthropic-tck", "kind": "anthropic" },
+      "credential": { "kind": "api_key", "key": "sk-ant-tck" },
+      "client_options": { "max_rate_limit_retries": 0 },
+      "request": {
+        "model": "claude-sonnet-4-5",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi Claude" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2023-06-01" }
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after": "7",
+              "anthropic-ratelimit-requests-limit": "50",
+              "anthropic-ratelimit-requests-remaining": "0",
+              "anthropic-ratelimit-requests-reset": "2026-12-18T10:00:07Z",
+              "request-id": "req_tck_429"
+            },
+            "body_json": {
+              "type": "error",
+              "error": { "type": "rate_limit_error", "message": "Number of requests has exceeded your rate limit." }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "rate_limited", "retry_after_seconds": 7 },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 429,
+              "safe_headers": {
+                "retry-after": "7",
+                "anthropic-ratelimit-requests-limit": "50",
+                "anthropic-ratelimit-requests-remaining": "0",
+                "anthropic-ratelimit-requests-reset": "2026-12-18T10:00:07Z",
+                "request-id": "req_tck_429"
+              }
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "provider": "anthropic-tck",
+            "provider_kind": "anthropic",
+            "model": "claude-sonnet-4-5",
+            "outcome": "error",
+            "attempts": 1,
+            "error_kind": "rate_limited"
+          }
+        }
+      }
     }
   ]
 }
