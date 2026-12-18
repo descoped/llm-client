@@ -348,7 +348,8 @@
         "wire/gemini/usage-counts-written-with-fraction-or-exponent-unreported",
         "wire/gemini/usage-beyond-2-53-unreported-and-sum-capped",
         "wire/gemini/err-unary-function-args-number-overflows-double",
-        "wire/gemini/err-400-body-number-overflows-double-classified-from-raw-text"
+        "wire/gemini/err-400-body-number-overflows-double-classified-from-raw-text",
+        "wire/gemini/tools-send-parameters-json-schema"
       ]
     },
     {

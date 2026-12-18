@@ -500,7 +500,7 @@ fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
                 json!({
                     "name": t.name,
                     "description": t.description,
-                    "parameters": t.input_schema,
+                    "parametersJsonSchema": t.input_schema,
                 })
             })
             .collect();

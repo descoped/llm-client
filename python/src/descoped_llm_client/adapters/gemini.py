@@ -518,7 +518,7 @@ def _build_gemini_body(request: LlmRequest) -> dict[str, Any]:
                     {
                         "name": t.name,
                         "description": t.description,
-                        "parameters": t.input_schema,
+                        "parametersJsonSchema": t.input_schema,
                     }
                     for t in request.tools
                 ]
