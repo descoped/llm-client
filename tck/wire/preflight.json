@@ -271,6 +271,46 @@
       }
     },
     {
+      "id": "wire/preflight/err-gemini-reasoning-none",
+      "description": "Reasoning none on Gemini fails closed as configuration before egress: thinkingLevel has no value that turns thinking off",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "reasoning": "none"
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
       "id": "wire/preflight/err-capability-unsupported-tool-use",
       "description": "Sending tools to a provider/model lacking tool_use capability fails closed before egress",
       "mode": "unary",

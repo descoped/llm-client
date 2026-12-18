@@ -491,8 +491,10 @@ function buildGeminiBody(request: LlmRequest): Record<string, unknown> {
   if (request.reasoning !== undefined) {
     switch (request.reasoning) {
       case "none":
-        genCfg["thinkingConfig"] = { includeThoughts: false, thinkingLevel: "NONE" };
-        break;
+        // Refused pre-flight (spec §2.5 step 8): Gemini has no level that turns thinking off.
+        throw LlmClientError.configuration(
+          "reasoning none is not supported by Gemini: thinkingLevel cannot turn thinking off",
+        );
       case "minimal":
         genCfg["thinkingConfig"] = { includeThoughts: true, thinkingLevel: "MINIMAL" };
         break;

@@ -329,7 +329,11 @@ func PreflightCheck(ctx context.Context, provider LlmProvider, req LlmRequest, s
 		if req.Sampling.TopK != nil {
 			return NewConfigurationError("sampling.top_k is not supported by OpenAI-family providers")
 		}
-	case ProviderKindGemini, ProviderKindAnthropic:
+	case ProviderKindGemini:
+		if req.Reasoning != nil && *req.Reasoning == ReasoningNone {
+			return NewConfigurationError("reasoning none is not supported by Gemini: thinkingLevel cannot turn thinking off")
+		}
+	case ProviderKindAnthropic:
 	}
 	if err := refuseNonValueVariants(req); err != nil {
 		return err
