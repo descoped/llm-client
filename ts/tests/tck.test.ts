@@ -1114,6 +1114,9 @@ async function executeWireScenario(
     ...(typeof co?.["retry_backoff_base_ms"] === "number"
       ? { retryBackoffBaseMs: co["retry_backoff_base_ms"] }
       : {}),
+    ...(typeof co?.["max_rate_limit_retries"] === "number"
+      ? { maxRateLimitRetries: co["max_rate_limit_retries"] }
+      : {}),
     ...(typeof co?.["openrouter_referer"] === "string"
       ? { openrouterReferer: co["openrouter_referer"] }
       : {}),

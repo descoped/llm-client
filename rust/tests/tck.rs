@@ -982,6 +982,10 @@ async fn execute_wire_scenario(
         if let Some(v) = co.get("retry_backoff_base_ms").and_then(Value::as_u64) {
             opts.retry_backoff_base = Duration::from_millis(v);
         }
+        if let Some(v) = co.get("max_rate_limit_retries").and_then(Value::as_u64) {
+            opts.max_rate_limit_retries =
+                usize::try_from(v).expect("max_rate_limit_retries fits usize");
+        }
         if let Some(v) = co.get("cancel_after_ms").and_then(Value::as_u64) {
             cancel_after_ms = Some(v);
         }

@@ -66,6 +66,21 @@ flowchart TD
   `unary_deadline`, and aborts any sleep immediately as `cancelled` on cancellation (see
   [Cancellation](cancellation.md)).
 
+## Pacing calls with your own limiter
+
+llm-client keeps no rate limiter of its own and does not pace calls before they start. An application that shares
+limits across calls, keys or processes plugs its own limiter in at three points:
+
+1. **One attempt per call.** Set `max_rate_limit_retries` to `0` (each language's spelling is in
+   [Names across languages](names.md#egress-options-and-observer)). Every call then makes exactly one HTTP attempt,
+   and a `429` returns `rate_limited` at once with `retry_after_seconds` from `Retry-After`, so the limiter decides
+   when to try again.
+2. **Gate before the call.** Take a place in the limiter before `dispatch`, `dispatch_stream` or `list_models`, and
+   give it back when the call returns or the stream is closed.
+3. **Read every answer.** The [observer](observer.md)'s `on_attempt_end` carries each attempt's `http_status` and its
+   `safe_headers`: `retry-after`, `anthropic-ratelimit-*` and `x-ratelimit-*` (remaining requests and tokens, reset
+   times). `on_call_end` carries the call's token `usage` for a token budget.
+
 ## Redirects and body limits
 
 - **No redirects.** HTTP clients disable automatic redirects. Any `3xx` response fails closed immediately as `status`

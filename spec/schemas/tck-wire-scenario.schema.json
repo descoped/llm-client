@@ -116,6 +116,7 @@
             "awaiting_response_ms": { "type": "integer", "minimum": 1 },
             "stream_idle_ms": { "type": "integer", "minimum": 1 },
             "retry_backoff_base_ms": { "type": "integer", "minimum": 0 },
+            "max_rate_limit_retries": { "type": "integer", "minimum": 0 },
             "cancel_after_ms": { "type": "integer", "minimum": 0 },
             "openrouter_referer": { "type": "string" },
             "openrouter_title": { "type": "string" },
