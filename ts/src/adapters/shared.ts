@@ -1,5 +1,6 @@
-import { LlmClientError } from "../error.js";
+import { LlmClientError, type RateLimitReason } from "../error.js";
 import { assertNever } from "../exhaustive.js";
+import type { ProviderKind } from "../profile.js";
 import type { LlmProvider } from "../provider.js";
 import {
   isPlainObject,
@@ -235,6 +236,48 @@ export function encodePathSegment(segment: string): string {
     }
   }
   return out;
+}
+
+/** The OpenAI-family `error.code` values that say the account's quota or spend limit is reached. */
+const OPENAI_QUOTA_CODES: ReadonlySet<string> = new Set([
+  "insufficient_quota",
+  "credit_balance_exhausted",
+  "project_spend_limit_exceeded",
+  "organization_spend_limit_exceeded",
+]);
+
+/**
+ * The `reason` of a `429` (`spec/v0.1.md` §6.2.4): `quota` when the error body says the account's
+ * credit, spend or billing limit is reached, else `rate`. A body that is not JSON, or lacks the
+ * vendor's field, gives `rate`.
+ */
+export function rateLimitReason(kind: ProviderKind, body: Uint8Array): RateLimitReason {
+  const error = (): Record<string, unknown> | undefined => {
+    try {
+      return asRecord(asRecord(parseWireJson(decodeUtf8Lossy(body)))?.["error"]);
+    } catch {
+      return undefined;
+    }
+  };
+  let quota: boolean;
+  switch (kind) {
+    case "openai":
+    case "openai_compatible": {
+      const code = error()?.["code"];
+      quota = typeof code === "string" && OPENAI_QUOTA_CODES.has(code);
+      break;
+    }
+    case "anthropic":
+      quota = asRecord(error()?.["details"])?.["error_code"] === "enforced_spend_limit_reached";
+      break;
+    case "gemini":
+    case "openrouter":
+      quota = false;
+      break;
+    default:
+      return assertNever(kind, "unhandled ProviderKind");
+  }
+  return quota ? "quota" : "rate";
 }
 
 export type OpenAiErrorParseResult =

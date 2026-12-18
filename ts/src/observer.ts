@@ -7,6 +7,7 @@ import { LlmClientError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
 import type { ProviderKind } from "./profile.js";
 import type { ChunkStream, LlmProvider } from "./provider.js";
+import type { RetrySource } from "./retry.js";
 import type {
   LlmRequest,
   LlmResponse,
@@ -18,10 +19,10 @@ import type {
 
 export type Operation = "dispatch" | "dispatch_stream" | "list_models";
 
-/** The wait that follows a `429` that will be retried. */
+/** The wait the retry policy decided on after an attempt (§6.2). */
 export interface RetryWait {
   readonly delay_ms: number;
-  readonly source: "retry_after" | "backoff";
+  readonly source: RetrySource;
 }
 
 export interface AttemptEndEvent {
@@ -33,6 +34,8 @@ export interface AttemptEndEvent {
   readonly duration_ms: number;
   readonly safe_headers: Readonly<Record<string, string>>;
   readonly retry?: RetryWait;
+  /** Present only when a `Limiter` is set: milliseconds this attempt waited in `acquire` (§6.2.5). */
+  readonly queued_ms?: number;
 }
 
 export type CallOutcome = "ok" | "error" | "abandoned";
@@ -76,7 +79,8 @@ interface CallState {
 
 const CALL = new AsyncLocalStorage<CallState>();
 
-function contain(f: () => unknown): void {
+/** Runs a caller's callback so that a throw or a rejected promise never reaches the call. */
+export function contain(f: () => unknown): void {
   try {
     const result = f();
     if (result !== null && typeof result === "object" && "catch" in result) {
@@ -87,12 +91,16 @@ function contain(f: () => unknown): void {
   }
 }
 
-/** Reports one finished HTTP attempt of the call in scope; a no-op outside an observed call. */
+/**
+ * Reports one finished HTTP attempt of the call in scope, ended `durationMs` after it was sent; a no-op
+ * outside an observed call.
+ */
 export function reportAttemptEnd(
   status: number | undefined,
   safeHeaders: () => Record<string, string>,
-  sentAtMs: number,
+  durationMs: number,
   retry: RetryWait | undefined,
+  queuedMs: number | undefined,
 ): void {
   const call = CALL.getStore();
   if (call === undefined) {
@@ -105,9 +113,10 @@ export function reportAttemptEnd(
       operation: call.operation,
       attempt: call.attempts,
       ...(status !== undefined ? { http_status: status } : {}),
-      duration_ms: Math.round(performance.now() - sentAtMs),
+      duration_ms: Math.round(durationMs),
       safe_headers: status !== undefined ? safeHeaders() : {},
       ...(retry !== undefined ? { retry } : {}),
+      ...(queuedMs !== undefined ? { queued_ms: Math.round(queuedMs) } : {}),
     };
     return call.observer.onAttemptEnd(event);
   });

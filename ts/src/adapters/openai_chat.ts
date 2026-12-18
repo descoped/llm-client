@@ -5,7 +5,7 @@ import {
   type ProviderAuthMode,
   type ProviderCredential,
 } from "../credential.js";
-import { classifyGenericStatus, HttpEgress } from "../egress.js";
+import { CallSpec, classifyGenericStatus, HttpEgress, type ErrorResponse } from "../egress.js";
 import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
 import type { ProviderKind, ProviderProfile } from "../profile.js";
@@ -77,7 +77,7 @@ export class OpenAiChatProvider implements LlmProvider {
     options: ResolvedClientOptions,
   ) {
     // The egress refuses an observer; build it before the secret is copied, so a refusal leaves no copy.
-    this.#egress = new HttpEgress(options);
+    this.#egress = new HttpEgress(options, profile);
     this.#profile = profile;
     this.#credential = credential === undefined ? undefined : cloneCredential(credential);
     this.#authMode = authMode;
@@ -184,35 +184,34 @@ export class OpenAiChatProvider implements LlmProvider {
     );
     const url = this.#endpointUrl();
 
-    const resp = await this.#egress.sendUnaryWithRetry(signal, () => ({
-      url,
-      method: "POST",
-      headers: this.#buildHeaders(false),
-      body,
-    }));
-
-    if (resp.status < 200 || resp.status >= 300) {
-      throw this.#classifyError(resp.status, resp.headers, resp.body, request.model);
-    }
-
-    let val: unknown;
-    try {
-      val = parseWireJson(decodeUtf8Lossy(resp.body));
-    } catch (err) {
-      throw LlmClientError.parse(
-        `invalid Chat Completions JSON: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
-    const errObj = asRecord(asRecord(val)?.["error"]);
-    if (errObj !== undefined) {
-      throw classifyChatErrorObject(
-        errObj,
-        resp.body,
-        request.model,
-        this.#dialect === "openrouter",
-      );
-    }
-    return parseChatBody(val, request.model, this.#dialect === "openrouter");
+    const isOpenRouter = this.#dialect === "openrouter";
+    return this.#egress.unary(
+      signal,
+      CallSpec.dispatch(request.model),
+      () => ({
+        url,
+        method: "POST",
+        headers: this.#buildHeaders(false),
+        body,
+      }),
+      (resp) => this.#classifyError(resp, request.model),
+      (raw) => {
+        let val: unknown;
+        try {
+          val = parseWireJson(decodeUtf8Lossy(raw));
+        } catch (err) {
+          throw LlmClientError.parse(
+            `invalid Chat Completions JSON: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+        const errObj = asRecord(asRecord(val)?.["error"]);
+        if (errObj !== undefined) {
+          throw classifyChatErrorObject(errObj, raw, request.model, isOpenRouter);
+        }
+        return parseChatBody(val, request.model, isOpenRouter);
+      },
+      (response) => response.usage,
+    );
   }
 
   async dispatchStream(request: LlmRequest, signal?: AbortSignal): Promise<ChunkStream> {
@@ -228,22 +227,21 @@ export class OpenAiChatProvider implements LlmProvider {
     );
     const url = this.#endpointUrl();
 
-    const handle = await this.#egress.sendStreamWithRetry(signal, () => ({
-      url,
-      method: "POST",
-      headers: this.#buildHeaders(true),
-      body,
-    }));
-
-    const status = handle.response.status;
-    if (status < 200 || status >= 300) {
-      const rawBody = await this.#egress.readErrorBody(handle, signal);
-      throw this.#classifyError(status, handle.response.headers, rawBody, request.model);
-    }
+    const head = await this.#egress.stream(
+      signal,
+      CallSpec.dispatchStream(request.model),
+      () => ({
+        url,
+        method: "POST",
+        headers: this.#buildHeaders(true),
+        body,
+      }),
+      (resp) => this.#classifyError(resp, request.model),
+    );
 
     const initial: StreamingChunk[] = [{ kind: "model_id", model: request.model }];
     const translator = new ChatStreamTranslator(this.#dialect === "openrouter", request.model);
-    return this.#egress.createSseStream(handle, initial, signal, (ev) => translator.translate(ev));
+    return this.#egress.createSseStream(head, initial, signal, (ev) => translator.translate(ev));
   }
 
   async listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]> {
@@ -254,17 +252,18 @@ export class OpenAiChatProvider implements LlmProvider {
       throw LlmClientError.configuration("provider has been closed");
     }
     const url = this.#modelsUrl();
-    const resp = await this.#egress.sendUnaryWithRetry(signal, () => ({
-      url,
-      method: "GET",
-      headers: this.#buildAuthAndVendorHeaders(),
-    }));
-
-    if (resp.status < 200 || resp.status >= 300) {
-      throw this.#classifyError(resp.status, resp.headers, resp.body, "");
-    }
-
-    return parseOpenAiModelsList(this, resp.body, this.#dialect === "openrouter");
+    return this.#egress.unary(
+      signal,
+      CallSpec.listModels(),
+      () => ({
+        url,
+        method: "GET",
+        headers: this.#buildAuthAndVendorHeaders(),
+      }),
+      (resp) => this.#classifyError(resp, ""),
+      (raw) => parseOpenAiModelsList(this, raw, this.#dialect === "openrouter"),
+      () => undefined,
+    );
   }
 
   close(): void {
@@ -383,28 +382,18 @@ export class OpenAiChatProvider implements LlmProvider {
     return headers;
   }
 
-  #classifyError(
-    status: number,
-    headers: Headers,
-    rawBody: Uint8Array,
-    model: string,
-  ): LlmClientError {
+  #classifyError(resp: ErrorResponse, model: string): LlmClientError {
     if (this.#dialect === "openrouter") {
-      const orErr = classifyOpenRouterError(status, rawBody);
+      const orErr = classifyOpenRouterError(resp.status, resp.body);
       if (orErr !== undefined) {
         return orErr;
       }
     }
-    const parsed = parseOpenAiError(status, rawBody, model);
+    const parsed = parseOpenAiError(resp.status, resp.body, model);
     if (parsed.kind === "classified") {
       return parsed.error;
     }
-    return classifyGenericStatus(
-      status,
-      headers,
-      parsed.message,
-      this.#egress.options.maxRetryAfterMs,
-    );
+    return classifyGenericStatus(resp, parsed.message);
   }
 }
 
@@ -852,7 +841,7 @@ function classifyChatErrorObject(
     return LlmClientError.contextExceeded(model);
   }
   if (ty === "rate_limit_error" || code === "rate_limit_exceeded" || statusNum === 429) {
-    return LlmClientError.rateLimited();
+    return LlmClientError.rateLimited("rate");
   }
   if (
     ty === "server_error" ||

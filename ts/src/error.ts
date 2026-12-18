@@ -10,6 +10,21 @@ export const ALL_UPSTREAM_TIMEOUT_PHASES: readonly UpstreamTimeoutPhase[] = [
   "stream_idle",
 ] as const;
 
+/** Why a call ended as `rate_limited` (`spec/v0.1.md` §2.6, §6.2.4). */
+export type RateLimitReason =
+  /** The vendor's rate limit answered `429`; retrying later can succeed. */
+  | "rate"
+  /** The `429` says the account's credit, spend or billing limit is reached; retrying cannot succeed until the account changes. */
+  | "quota"
+  /** The caller's `Limiter` refused to admit the attempt. */
+  | "limiter";
+
+export const ALL_RATE_LIMIT_REASONS: readonly RateLimitReason[] = [
+  "rate",
+  "quota",
+  "limiter",
+] as const;
+
 export type LlmProviderError =
   | { readonly kind: "cancelled" }
   | { readonly kind: "configuration"; readonly message: string }
@@ -21,7 +36,11 @@ export type LlmProviderError =
       readonly requested_tokens?: number;
     }
   | { readonly kind: "filtered"; readonly reason: SafetyCategory }
-  | { readonly kind: "rate_limited"; readonly retry_after_seconds?: number }
+  | {
+      readonly kind: "rate_limited";
+      readonly reason: RateLimitReason;
+      readonly retry_after_seconds?: number;
+    }
   | { readonly kind: "transient"; readonly status: number; readonly detail: string }
   | { readonly kind: "upstream_timeout"; readonly phase: UpstreamTimeoutPhase }
   | { readonly kind: "status"; readonly status: number; readonly message: string }
@@ -43,8 +62,8 @@ export function formatLlmProviderError(err: LlmProviderError): string {
       return `request filtered: ${err.reason.kind}`;
     case "rate_limited":
       return err.retry_after_seconds !== undefined
-        ? `rate limited (retry after ${err.retry_after_seconds}s)`
-        : "rate limited";
+        ? `rate limited (${err.reason}, retry after ${err.retry_after_seconds}s)`
+        : `rate limited (${err.reason})`;
     case "transient":
       return `transient upstream error (${err.status}): ${err.detail}`;
     case "upstream_timeout":
@@ -104,9 +123,10 @@ export class LlmClientError extends Error {
     return new LlmClientError({ kind: "filtered", reason });
   }
 
-  static rateLimited(retry_after_seconds?: number): LlmClientError {
+  static rateLimited(reason: RateLimitReason, retry_after_seconds?: number): LlmClientError {
     return new LlmClientError({
       kind: "rate_limited",
+      reason,
       ...(retry_after_seconds !== undefined ? { retry_after_seconds } : {}),
     });
   }

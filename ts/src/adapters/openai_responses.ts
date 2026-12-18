@@ -5,7 +5,7 @@ import {
   type ProviderAuthMode,
   type ProviderCredential,
 } from "../credential.js";
-import { classifyGenericStatus, HttpEgress } from "../egress.js";
+import { CallSpec, classifyGenericStatus, HttpEgress, type ErrorResponse } from "../egress.js";
 import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
 import type { ProviderKind, ProviderProfile } from "../profile.js";
@@ -85,7 +85,7 @@ export class OpenAiResponsesProvider implements LlmProvider {
     }
     const resolved = resolveClientOptions(options);
     // The egress refuses an observer; build it before the secret is copied, so a refusal leaves no copy.
-    this.#egress = new HttpEgress(resolved);
+    this.#egress = new HttpEgress(resolved, profile);
     const ownedCredential = cloneCredential(credential);
     this.#profile = profile;
     this.#credential = ownedCredential;
@@ -131,38 +131,32 @@ export class OpenAiResponsesProvider implements LlmProvider {
     const body = jsonBody(buildResponsesBody(request, false));
     const url = this.#endpointUrl();
 
-    const resp = await this.#egress.sendUnaryWithRetry(signal, () => ({
-      url,
-      method: "POST",
-      headers: {
-        authorization: this.#buildAuthHeader(),
-        "content-type": "application/json",
+    return this.#egress.unary(
+      signal,
+      CallSpec.dispatch(request.model),
+      () => ({
+        url,
+        method: "POST",
+        headers: {
+          authorization: this.#buildAuthHeader(),
+          "content-type": "application/json",
+        },
+        body,
+      }),
+      (resp) => classifyResponsesError(resp, request.model),
+      (raw) => {
+        let val: unknown;
+        try {
+          val = parseWireJson(decodeUtf8Lossy(raw));
+        } catch (err) {
+          throw LlmClientError.parse(
+            `invalid Responses JSON: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+        return parseResponsesBody(val, request.model);
       },
-      body,
-    }));
-
-    if (resp.status < 200 || resp.status >= 300) {
-      const parsed = parseOpenAiError(resp.status, resp.body, request.model);
-      if (parsed.kind === "classified") {
-        throw parsed.error;
-      }
-      throw classifyGenericStatus(
-        resp.status,
-        resp.headers,
-        parsed.message,
-        this.#egress.options.maxRetryAfterMs,
-      );
-    }
-
-    let val: unknown;
-    try {
-      val = parseWireJson(decodeUtf8Lossy(resp.body));
-    } catch (err) {
-      throw LlmClientError.parse(
-        `invalid Responses JSON: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
-    return parseResponsesBody(val, request.model);
+      (response) => response.usage,
+    );
   }
 
   async dispatchStream(request: LlmRequest, signal?: AbortSignal): Promise<ChunkStream> {
@@ -176,35 +170,25 @@ export class OpenAiResponsesProvider implements LlmProvider {
     const body = jsonBody(buildResponsesBody(request, true));
     const url = this.#endpointUrl();
 
-    const handle = await this.#egress.sendStreamWithRetry(signal, () => ({
-      url,
-      method: "POST",
-      headers: {
-        authorization: this.#buildAuthHeader(),
-        "content-type": "application/json",
-        accept: "text/event-stream",
-      },
-      body,
-    }));
-
-    const status = handle.response.status;
-    if (status < 200 || status >= 300) {
-      const rawBody = await this.#egress.readErrorBody(handle, signal);
-      const parsed = parseOpenAiError(status, rawBody, request.model);
-      if (parsed.kind === "classified") {
-        throw parsed.error;
-      }
-      throw classifyGenericStatus(
-        status,
-        handle.response.headers,
-        parsed.message,
-        this.#egress.options.maxRetryAfterMs,
-      );
-    }
+    const head = await this.#egress.stream(
+      signal,
+      CallSpec.dispatchStream(request.model),
+      () => ({
+        url,
+        method: "POST",
+        headers: {
+          authorization: this.#buildAuthHeader(),
+          "content-type": "application/json",
+          accept: "text/event-stream",
+        },
+        body,
+      }),
+      (resp) => classifyResponsesError(resp, request.model),
+    );
 
     const initial: StreamingChunk[] = [{ kind: "model_id", model: request.model }];
     const translator = new ResponsesStreamTranslator(request.model);
-    return this.#egress.createSseStream(handle, initial, signal, (ev) => translator.translate(ev));
+    return this.#egress.createSseStream(head, initial, signal, (ev) => translator.translate(ev));
   }
 
   async listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]> {
@@ -215,28 +199,20 @@ export class OpenAiResponsesProvider implements LlmProvider {
       throw LlmClientError.configuration("provider has been closed");
     }
     const url = this.#modelsUrl();
-    const resp = await this.#egress.sendUnaryWithRetry(signal, () => ({
-      url,
-      method: "GET",
-      headers: {
-        authorization: this.#buildAuthHeader(),
-      },
-    }));
-
-    if (resp.status < 200 || resp.status >= 300) {
-      const parsed = parseOpenAiError(resp.status, resp.body, "");
-      if (parsed.kind === "classified") {
-        throw parsed.error;
-      }
-      throw classifyGenericStatus(
-        resp.status,
-        resp.headers,
-        parsed.message,
-        this.#egress.options.maxRetryAfterMs,
-      );
-    }
-
-    return parseOpenAiModelsList(this, resp.body, false);
+    return this.#egress.unary(
+      signal,
+      CallSpec.listModels(),
+      () => ({
+        url,
+        method: "GET",
+        headers: {
+          authorization: this.#buildAuthHeader(),
+        },
+      }),
+      (resp) => classifyResponsesError(resp, ""),
+      (raw) => parseOpenAiModelsList(this, raw, false),
+      () => undefined,
+    );
   }
 
   close(): void {
@@ -757,7 +733,7 @@ class ResponsesStreamTranslator {
           throw LlmClientError.contextExceeded(this.#model);
         }
         if (code === "rate_limit_exceeded" || ty === "rate_limit_error") {
-          throw LlmClientError.rateLimited();
+          throw LlmClientError.rateLimited("rate");
         }
         if (ty === "server_error" || code === "server_error" || ty === "overloaded_error") {
           throw LlmClientError.transient(500, `500: ${msg}`);
@@ -771,4 +747,12 @@ class ResponsesStreamTranslator {
 
     return chunks;
   }
+}
+
+function classifyResponsesError(resp: ErrorResponse, model: string): LlmClientError {
+  const parsed = parseOpenAiError(resp.status, resp.body, model);
+  if (parsed.kind === "classified") {
+    return parsed.error;
+  }
+  return classifyGenericStatus(resp, parsed.message);
 }

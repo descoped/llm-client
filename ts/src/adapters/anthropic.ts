@@ -4,7 +4,7 @@ import {
   type ProviderAuthMode,
   type ProviderCredential,
 } from "../credential.js";
-import { classifyGenericStatus, HttpEgress } from "../egress.js";
+import { CallSpec, classifyGenericStatus, HttpEgress, type ErrorResponse } from "../egress.js";
 import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
 import type { ProviderKind, ProviderProfile } from "../profile.js";
@@ -95,7 +95,7 @@ export class AnthropicProvider implements LlmProvider {
 
     const resolved = resolveClientOptions(options);
     // The egress refuses an observer; build it before the secret is copied, so a refusal leaves no copy.
-    this.#egress = new HttpEgress(resolved);
+    this.#egress = new HttpEgress(resolved, profile);
     this.#profile = profile;
     this.#credential = cloneCredential(credential);
     this.#authMode = authMode;
@@ -140,32 +140,29 @@ export class AnthropicProvider implements LlmProvider {
     const body = jsonBody(buildAnthropicBody(request, false));
     const url = this.#endpointUrl();
 
-    const resp = await this.#egress.sendUnaryWithRetry(signal, () => ({
-      url,
-      method: "POST",
-      headers: this.#buildHeaders(false),
-      body,
-    }));
-
-    if (resp.status < 200 || resp.status >= 300) {
-      throw classifyAnthropicError(
-        resp.status,
-        resp.headers,
-        resp.body,
-        request.model,
-        this.#egress.options.maxRetryAfterMs,
-      );
-    }
-
-    let val: unknown;
-    try {
-      val = parseWireJson(decodeUtf8Lossy(resp.body));
-    } catch (err) {
-      throw LlmClientError.parse(
-        `invalid Anthropic JSON: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
-    return parseAnthropicBody(val, request.model);
+    return this.#egress.unary(
+      signal,
+      CallSpec.dispatch(request.model),
+      () => ({
+        url,
+        method: "POST",
+        headers: this.#buildHeaders(false),
+        body,
+      }),
+      (resp) => classifyAnthropicError(resp, request.model),
+      (raw) => {
+        let val: unknown;
+        try {
+          val = parseWireJson(decodeUtf8Lossy(raw));
+        } catch (err) {
+          throw LlmClientError.parse(
+            `invalid Anthropic JSON: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+        return parseAnthropicBody(val, request.model);
+      },
+      (response) => response.usage,
+    );
   }
 
   async dispatchStream(request: LlmRequest, signal?: AbortSignal): Promise<ChunkStream> {
@@ -179,28 +176,21 @@ export class AnthropicProvider implements LlmProvider {
     const body = jsonBody(buildAnthropicBody(request, true));
     const url = this.#endpointUrl();
 
-    const handle = await this.#egress.sendStreamWithRetry(signal, () => ({
-      url,
-      method: "POST",
-      headers: this.#buildHeaders(true),
-      body,
-    }));
-
-    const status = handle.response.status;
-    if (status < 200 || status >= 300) {
-      const rawBody = await this.#egress.readErrorBody(handle, signal);
-      throw classifyAnthropicError(
-        status,
-        handle.response.headers,
-        rawBody,
-        request.model,
-        this.#egress.options.maxRetryAfterMs,
-      );
-    }
+    const head = await this.#egress.stream(
+      signal,
+      CallSpec.dispatchStream(request.model),
+      () => ({
+        url,
+        method: "POST",
+        headers: this.#buildHeaders(true),
+        body,
+      }),
+      (resp) => classifyAnthropicError(resp, request.model),
+    );
 
     const initial: StreamingChunk[] = [{ kind: "model_id", model: request.model }];
     const translator = new AnthropicStreamTranslator(request.model);
-    return this.#egress.createSseStream(handle, initial, signal, (ev) => translator.translate(ev));
+    return this.#egress.createSseStream(head, initial, signal, (ev) => translator.translate(ev));
   }
 
   async listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]> {
@@ -214,33 +204,30 @@ export class AnthropicProvider implements LlmProvider {
     const models: ModelInfo[] = [];
     const seenCursors = new Set<string>();
     let afterId: string | undefined;
+    const call = CallSpec.listModels();
 
     for (let page = 1; page <= MAX_MODEL_LIST_PAGES; page++) {
       const url = this.#modelsUrl(afterId);
-      const resp = await this.#egress.sendUnaryWithRetry(signal, () => ({
-        url,
-        method: "GET",
-        headers: this.#buildAuthAndVersionHeaders(),
-      }));
-
-      if (resp.status < 200 || resp.status >= 300) {
-        throw classifyAnthropicError(
-          resp.status,
-          resp.headers,
-          resp.body,
-          "",
-          this.#egress.options.maxRetryAfterMs,
-        );
-      }
-
-      let val: unknown;
-      try {
-        val = parseWireJson(decodeUtf8Strict(resp.body));
-      } catch (err) {
-        throw LlmClientError.parse(
-          `invalid Anthropic models JSON: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
+      const val = await this.#egress.unary(
+        signal,
+        call,
+        () => ({
+          url,
+          method: "GET",
+          headers: this.#buildAuthAndVersionHeaders(),
+        }),
+        (resp) => classifyAnthropicError(resp, ""),
+        (raw): unknown => {
+          try {
+            return parseWireJson(decodeUtf8Strict(raw));
+          } catch (err) {
+            throw LlmClientError.parse(
+              `invalid Anthropic models JSON: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          }
+        },
+        () => undefined,
+      );
       const root = asRecord(val);
       const items = root?.["data"];
       if (!Array.isArray(items)) {
@@ -766,7 +753,7 @@ class AnthropicStreamTranslator {
           throw LlmClientError.transient(500, `500: ${formatted}`);
         }
         if (errType === "rate_limit_error") {
-          throw LlmClientError.rateLimited();
+          throw LlmClientError.rateLimited("rate");
         }
         const lower = msg.toLowerCase();
         if (
@@ -787,14 +774,8 @@ class AnthropicStreamTranslator {
   }
 }
 
-function classifyAnthropicError(
-  status: number,
-  headers: Headers,
-  rawBody: Uint8Array,
-  model: string,
-  maxRetryAfterMs: number,
-): LlmClientError {
-  const raw = decodeUtf8Lossy(rawBody);
+function classifyAnthropicError(resp: ErrorResponse, model: string): LlmClientError {
+  const raw = decodeUtf8Lossy(resp.body);
   let val: unknown;
   try {
     val = parseWireJson(raw);
@@ -807,7 +788,7 @@ function classifyAnthropicError(
     const msg = asString(err["message"]) ?? raw;
     const lower = msg.toLowerCase();
     if (
-      status === 400 &&
+      resp.status === 400 &&
       ty === "invalid_request_error" &&
       (lower.startsWith("prompt is too long") ||
         lower.startsWith("input is too long") ||
@@ -816,7 +797,7 @@ function classifyAnthropicError(
       return LlmClientError.contextExceeded(model);
     }
     const formatted = ty.length === 0 ? msg : `${ty}: ${msg}`;
-    return classifyGenericStatus(status, headers, formatted, maxRetryAfterMs);
+    return classifyGenericStatus(resp, formatted);
   }
-  return classifyGenericStatus(status, headers, raw, maxRetryAfterMs);
+  return classifyGenericStatus(resp, raw);
 }

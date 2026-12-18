@@ -11,6 +11,8 @@ import {
   ALL_REASONING_EFFORTS,
   ALL_ROLES,
   ALL_UPSTREAM_TIMEOUT_PHASES,
+  AimdCore,
+  AimdLimiter,
   anthropic,
   assertNever,
   azureOpenai,
@@ -19,7 +21,6 @@ import {
   collectStream,
   createProvider,
   createRequest,
-  exponentialBackoff,
   extractCoercedResponse,
   gemini,
   geminiVertex,
@@ -29,6 +30,7 @@ import {
   MAX_MODEL_LIST_PAGES,
   MAX_SSE_LINE_BYTES,
   ModelRoutingError,
+  NoRetry,
   openai,
   openaiCompatible,
   openrouter,
@@ -38,17 +40,20 @@ import {
   parseMessage,
   parseModelSpec,
   parseProviderCapability,
-  parseRetryAfter,
+  parseDelayHint,
   parseStreamingChunk,
   ProfileValidationError,
   ProviderCredential,
   ProviderProfile,
+  RateLimitRetry,
+  rateLimitReason,
   RecordingProvider,
   reconcileCatalog,
   refuseAmbiguousRoutes,
   ReplayProvider,
   requestDigest,
   requestToJson,
+  ResilientRetry,
   resolveModelRoute,
   responseParseJson,
   responseText,
@@ -67,11 +72,25 @@ import {
   toolResultsMessage,
   userMessage,
   validateDialect,
+  type AimdParams,
+  type AttemptOutcome,
+  type CallInfo,
   type ChunkStream,
   type AttemptEndEvent,
   type CallEndEvent,
   type ClientOptions,
+  type Limiter,
   type LlmObserver,
+  type Operation,
+  type Permit,
+  type RateLimitReason,
+  type RetryContext,
+  type RetryDecision,
+  type RetryParams,
+  type RetryPolicy,
+  type RetrySource,
+  type Step,
+  type UpstreamTimeoutPhase,
   type ContentBlock,
   type FinishReason,
   type JsonValue,
@@ -621,35 +640,48 @@ function runSafeHeaderVectors(passed: string[], failed: string[]): void {
 
 function runRetryVectors(passed: string[], failed: string[]): void {
   const doc = loadJson(join(REPO_ROOT, "tck/vectors/retry-policy.json")) as {
-    cases: Array<{
-      id: string;
-      operation: string;
-      base_ms?: number;
-      ceiling_ms?: number;
-      max_retries?: number;
-      expected_delays_ms?: number[];
-      header?: string;
-      now_epoch_s?: number;
-      max_retry_after_s?: number;
-      expected_delay_ms?: number | null;
-    }>;
+    cases: Array<Record<string, unknown> & { id: string; operation: string }>;
   };
 
   for (const c of doc.cases) {
-    let ok = false;
-    if (c.operation === "backoff_schedule") {
-      const got: number[] = [];
-      for (let i = 0; i < c.max_retries!; i++) {
-        got.push(exponentialBackoff(i, c.base_ms!, c.ceiling_ms!));
+    let ok: boolean;
+    switch (c.operation) {
+      case "parse_delay_hint": {
+        const headers = new Headers();
+        for (const [name, value] of Object.entries(c["headers"] as Record<string, string>)) {
+          headers.append(name, value);
+        }
+        const hint = parseDelayHint(headers, (c["now_epoch_s"] as number) * 1000);
+        const got = hint === undefined ? null : Math.min(hint, c["cap_ms"] as number);
+        ok = got === c["expected_ms"];
+        break;
       }
-      ok = deepEqual(got, c.expected_delays_ms);
-    } else if (c.operation === "parse_retry_after") {
-      const got = parseRetryAfter(
-        c.header!,
-        c.now_epoch_s! * 1000,
-        c.max_retry_after_s! * 1000,
-      );
-      ok = got === c.expected_delay_ms;
+      case "rate_limit_reason":
+        ok =
+          rateLimitReason(
+            c["provider_kind"] as ProviderKind,
+            new TextEncoder().encode(c["body"] as string),
+          ) === c["expected"];
+        break;
+      case "decide": {
+        const policy = buildShippedPolicy(c["policy"] as Record<string, unknown>);
+        const decision = policy.decide(retryContextFrom(c["context"] as Record<string, unknown>));
+        ok = deepEqual(decisionProjection(decision), c["expected"]);
+        break;
+      }
+      case "construct_policy": {
+        let got: string;
+        try {
+          buildShippedPolicy(c["policy"] as Record<string, unknown>);
+          got = "ok";
+        } catch (err) {
+          got = err instanceof LlmClientError && err.kind === "configuration" ? "configuration" : "other";
+        }
+        ok = got === c["expected"];
+        break;
+      }
+      default:
+        throw new Error(`unknown retry op ${c.operation}`);
     }
     if (ok) {
       passed.push(c.id);
@@ -658,6 +690,282 @@ function runRetryVectors(passed: string[], failed: string[]): void {
       failed.push(c.id);
     }
   }
+}
+
+/** A shipped policy from its TCK form: `kind`, durations in `_ms`, and `random` fixing `r`. */
+function buildShippedPolicy(params: Record<string, unknown>): RetryPolicy {
+  const random = params["random"];
+  const shared: RetryParams = {
+    ...(typeof params["max_retries"] === "number" ? { maxRetries: params["max_retries"] } : {}),
+    ...(typeof params["backoff_base_ms"] === "number"
+      ? { backoffBaseMs: params["backoff_base_ms"] }
+      : {}),
+    ...(typeof params["backoff_ceiling_ms"] === "number"
+      ? { backoffCeilingMs: params["backoff_ceiling_ms"] }
+      : {}),
+    ...(typeof params["max_retry_after_ms"] === "number"
+      ? { maxRetryAfterMs: params["max_retry_after_ms"] }
+      : {}),
+    ...(typeof random === "number" ? { random: () => random } : {}),
+  };
+  switch (params["kind"]) {
+    case "rate_limit":
+      return new RateLimitRetry(shared);
+    case "resilient":
+      return new ResilientRetry({
+        ...shared,
+        ...(typeof params["max_elapsed_ms"] === "number"
+          ? { maxElapsedMs: params["max_elapsed_ms"] }
+          : {}),
+      });
+    case "none":
+      return new NoRetry();
+    default:
+      throw new Error(`unknown policy kind ${String(params["kind"])}`);
+  }
+}
+
+/** An `LlmProviderError` from its TCK form `{kind, reason?, retry_after_seconds?, status?, phase?}`. */
+function errorFrom(v: Record<string, unknown>): LlmProviderError {
+  const status = typeof v["status"] === "number" ? v["status"] : 0;
+  switch (v["kind"]) {
+    case "rate_limited":
+      return {
+        kind: "rate_limited",
+        reason: v["reason"] as RateLimitReason,
+        ...(typeof v["retry_after_seconds"] === "number"
+          ? { retry_after_seconds: v["retry_after_seconds"] }
+          : {}),
+      };
+    case "transient":
+      return { kind: "transient", status, detail: "" };
+    case "status":
+      return { kind: "status", status, message: "" };
+    case "upstream_timeout":
+      return { kind: "upstream_timeout", phase: v["phase"] as UpstreamTimeoutPhase };
+    case "http":
+      return { kind: "http", detail: "" };
+    case "cancelled":
+      return { kind: "cancelled" };
+    default:
+      throw new Error(`unsupported TCK error kind ${String(v["kind"])}`);
+  }
+}
+
+/** The TCK projection of an error: its kind and the fields a case may state. */
+function errorProjection(e: LlmProviderError): Record<string, unknown> {
+  switch (e.kind) {
+    case "rate_limited":
+      return {
+        kind: e.kind,
+        reason: e.reason,
+        ...(e.retry_after_seconds !== undefined ? { retry_after_seconds: e.retry_after_seconds } : {}),
+      };
+    case "transient":
+    case "status":
+      return { kind: e.kind, status: e.status };
+    case "upstream_timeout":
+      return { kind: e.kind, phase: e.phase };
+    case "cancelled":
+    case "configuration":
+    case "capability_unsupported":
+    case "context_exceeded":
+    case "filtered":
+    case "parse":
+    case "http":
+    case "internal":
+      return { kind: e.kind };
+    default:
+      return assertNever(e);
+  }
+}
+
+function callInfoFrom(v: Record<string, unknown>): CallInfo {
+  return {
+    operation: v["operation"] as Operation,
+    provider: v["provider"] as string,
+    provider_kind: v["provider_kind"] as ProviderKind,
+    ...(typeof v["model"] === "string" ? { model: v["model"] } : {}),
+  };
+}
+
+function retryContextFrom(v: Record<string, unknown>): RetryContext {
+  return {
+    ...callInfoFrom(v),
+    attempt: v["attempt"] as number,
+    elapsed_ms: v["elapsed_ms"] as number,
+    error: errorFrom(v["error"] as Record<string, unknown>),
+    ...(typeof v["retry_after_ms"] === "number" ? { retry_after_ms: v["retry_after_ms"] } : {}),
+  };
+}
+
+/** A decision in the TCK's form: `"stop"` or `{ delay_ms, source }`. */
+function decisionProjection(decision: RetryDecision): unknown {
+  switch (decision.kind) {
+    case "stop":
+      return "stop";
+    case "retry":
+      return { delay_ms: decision.delay_ms, source: decision.source };
+    default:
+      return assertNever(decision);
+  }
+}
+
+/** A decision from the TCK's scripted form: `"stop"` or `{ retry: { delay_ms, source } }`. */
+function decisionFrom(v: unknown): RetryDecision {
+  if (v === "stop") {
+    return { kind: "stop" };
+  }
+  const retry = (v as { retry: { delay_ms: number; source: RetrySource } }).retry;
+  return { kind: "retry", delay_ms: retry.delay_ms, source: retry.source };
+}
+
+function aimdParamsFrom(v: Record<string, unknown>): AimdParams {
+  const num = (name: string): number | undefined =>
+    typeof v[name] === "number" ? (v[name] as number) : undefined;
+  const params: Record<string, unknown> = {
+    key: v["key"],
+    initialLimit: num("initial_limit"),
+    minLimit: num("min_limit"),
+    maxLimit: num("max_limit"),
+    decreaseFactor: num("decrease_factor"),
+    hintedDecreaseFactor: num("hinted_decrease_factor"),
+    maxPauseMs: num("max_pause_ms"),
+    maxQueueWaitMs: num("max_queue_wait_ms"),
+  };
+  return Object.fromEntries(
+    Object.entries(params).filter(([, value]) => value !== undefined),
+  ) as AimdParams;
+}
+
+function outcomeFrom(v: Record<string, unknown>): AttemptOutcome {
+  return {
+    ...(typeof v["http_status"] === "number" ? { http_status: v["http_status"] } : {}),
+    ...(v["error"] !== undefined ? { error: errorFrom(v["error"] as Record<string, unknown>) } : {}),
+    ...(typeof v["retry_after_ms"] === "number" ? { retry_after_ms: v["retry_after_ms"] } : {}),
+    safe_headers: {},
+    ...(v["usage"] === true
+      ? { usage: { input_tokens: 0, output_tokens: 0, cached_tokens: 0 } }
+      : {}),
+  };
+}
+
+function runLimiterVectors(passed: string[], failed: string[]): void {
+  const doc = loadJson(join(REPO_ROOT, "tck/vectors/limiter-aimd.json")) as {
+    cases: Array<Record<string, unknown> & { id: string; operation: string }>;
+  };
+  for (const c of doc.cases) {
+    let problem: string | undefined;
+    switch (c.operation) {
+      case "construct_aimd": {
+        let got: string;
+        try {
+          new AimdCore(aimdParamsFrom(c["limiter"] as Record<string, unknown>));
+          got = "ok";
+        } catch (err) {
+          got = err instanceof LlmClientError && err.kind === "configuration" ? "configuration" : "other";
+        }
+        if (got !== c["expected"]) {
+          problem = `construct: got ${got}`;
+        }
+        break;
+      }
+      case "aimd_sequence":
+        problem = runAimdSequence(c);
+        break;
+      default:
+        throw new Error(`unknown limiter op ${c.operation}`);
+    }
+    if (problem === undefined) {
+      passed.push(c.id);
+    } else {
+      console.error(`FAIL ${c.id}: ${problem}`);
+      failed.push(c.id);
+    }
+  }
+}
+
+function runAimdSequence(c: Record<string, unknown>): string | undefined {
+  const core = new AimdCore(aimdParamsFrom(c["limiter"] as Record<string, unknown>));
+  const ids = new Map<string, number>();
+  const names = new Map<number, string>();
+  const idOf = (name: string): number => {
+    let id = ids.get(name);
+    if (id === undefined) {
+      id = ids.size + 1;
+      ids.set(name, id);
+      names.set(id, name);
+    }
+    return id;
+  };
+  const steps = c["steps"] as Array<Record<string, unknown>>;
+  for (const [i, step] of steps.entries()) {
+    const now = step["at_ms"] as number;
+    let gotStep: Step | undefined;
+    if (typeof step["acquire"] === "string") {
+      const admission = core.tryAcquire(
+        callInfoFrom(step["call"] as Record<string, unknown>),
+        idOf(step["acquire"]),
+        now,
+      );
+      let got: unknown;
+      switch (admission.kind) {
+        case "admitted":
+        case "queued":
+          got = admission.kind;
+          break;
+        case "refused":
+          got = { refused: { retry_after_seconds: admission.retry_after_seconds ?? null } };
+          break;
+        default:
+          assertNever(admission);
+      }
+      if (!deepEqual(got, step["expect"])) {
+        return `step ${i}: got ${JSON.stringify(got)}, exp ${JSON.stringify(step["expect"])}`;
+      }
+    }
+    if (typeof step["release"] === "string") {
+      gotStep = core.release(
+        idOf(step["release"]),
+        outcomeFrom(step["outcome"] as Record<string, unknown>),
+        now,
+      );
+    }
+    if (typeof step["withdraw"] === "string") {
+      gotStep = core.withdraw(idOf(step["withdraw"]), now);
+    }
+    if (step["advance"] === true) {
+      gotStep = core.advance(now);
+    }
+    if (step["expect_step"] !== undefined) {
+      if (gotStep === undefined) {
+        return `step ${i}: no step to compare`;
+      }
+      const got = {
+        admitted: gotStep.admitted.map((id) => names.get(id)),
+        refused: gotStep.refused.map((r) => ({
+          id: names.get(r.id),
+          retry_after_seconds: r.retry_after_seconds ?? null,
+        })),
+      };
+      if (!deepEqual(got, step["expect_step"])) {
+        return `step ${i}: got ${JSON.stringify(got)}, exp ${JSON.stringify(step["expect_step"])}`;
+      }
+    }
+    if (step["expect_snapshot"] !== undefined) {
+      const snap = core.snapshot(callInfoFrom(step["snapshot"] as Record<string, unknown>));
+      const exp = step["expect_snapshot"] as Record<string, unknown>;
+      const ok =
+        Math.abs(snap.limit - (exp["limit"] as number)) < 1e-9 &&
+        snap.in_flight === exp["in_flight"] &&
+        snap.waiting === exp["waiting"] &&
+        (snap.paused_until_ms ?? null) === exp["paused_until_ms"];
+      if (!ok) {
+        return `step ${i}: snapshot ${JSON.stringify(snap)}, exp ${JSON.stringify(exp)}`;
+      }
+    }
+  }
+  return undefined;
 }
 
 function runCassetteVectors(passed: string[], failed: string[]): void {
@@ -1019,7 +1327,8 @@ function checkObserver(
     );
   }
   expAttempts.forEach((exp, i) => {
-    const got = recorder.attempts[i];
+    const event = recorder.attempts[i]!;
+    const got = { ...event, has_queued_ms: event.queued_ms !== undefined };
     // safe_headers is compared exactly: a header outside the allowlist must be absent (§6.3).
     const want = exp as Record<string, unknown>;
     const headersDiffer =
@@ -1052,6 +1361,99 @@ function checkObserver(
   }
   if (secret !== undefined && JSON.stringify([recorder.attempts, recorder.calls]).includes(secret)) {
     throw new Error("observer: an event carries the credential");
+  }
+}
+
+/**
+ * A caller's own policy (spec §8.2): returns the scripted decisions in order, then `stop`, and records
+ * every context it receives.
+ */
+class ScriptedPolicy implements RetryPolicy {
+  readonly contexts: unknown[] = [];
+  readonly #decisions: RetryDecision[];
+
+  constructor(decisions: RetryDecision[]) {
+    this.#decisions = decisions;
+  }
+
+  decide(context: RetryContext): RetryDecision {
+    this.contexts.push({
+      operation: context.operation,
+      provider: context.provider,
+      provider_kind: context.provider_kind,
+      ...(context.model !== undefined ? { model: context.model } : {}),
+      attempt: context.attempt,
+      error: errorProjection(context.error),
+      ...(context.retry_after_ms !== undefined ? { retry_after_ms: context.retry_after_ms } : {}),
+    });
+    return this.#decisions.shift() ?? { kind: "stop" };
+  }
+}
+
+/** A limiter that admits every attempt at once and records each acquire and release (spec §8.2). */
+class RecordingLimiter implements Limiter {
+  readonly events: unknown[] = [];
+
+  async acquire(info: CallInfo, _signal?: AbortSignal): Promise<Permit> {
+    this.events.push({
+      acquire: {
+        operation: info.operation,
+        provider: info.provider,
+        provider_kind: info.provider_kind,
+        ...(info.model !== undefined ? { model: info.model } : {}),
+      },
+    });
+    return {
+      release: (outcome: AttemptOutcome): void => {
+        let error: Record<string, unknown> | undefined;
+        if (outcome.error !== undefined) {
+          const { retry_after_seconds: _seconds, phase: _phase, ...rest } = errorProjection(
+            outcome.error,
+          );
+          error = rest;
+        }
+        this.events.push({
+          release: {
+            usage: outcome.usage !== undefined,
+            ...(outcome.http_status !== undefined ? { http_status: outcome.http_status } : {}),
+            ...(error !== undefined ? { error } : {}),
+            ...(outcome.retry_after_ms !== undefined
+              ? { retry_after_ms: outcome.retry_after_ms }
+              : {}),
+          },
+        });
+      },
+    };
+  }
+}
+
+/** `expected.policy_contexts` and `expected.limiter_events` (spec §8.2), each compared exactly. */
+function checkRetryParts(
+  expected: Record<string, unknown>,
+  policy: ScriptedPolicy | undefined,
+  limiter: RecordingLimiter | undefined,
+): void {
+  const expContexts = expected["policy_contexts"];
+  if (expContexts !== undefined) {
+    if (policy === undefined) {
+      throw new Error("policy_contexts without a scripted policy");
+    }
+    if (!deepEqual(policy.contexts, expContexts)) {
+      throw new Error(
+        `policy_contexts mismatch\ngot: ${JSON.stringify(policy.contexts)}\nexp: ${JSON.stringify(expContexts)}`,
+      );
+    }
+  }
+  const expEvents = expected["limiter_events"];
+  if (expEvents !== undefined) {
+    if (limiter === undefined) {
+      throw new Error("limiter_events without a recording limiter");
+    }
+    if (!deepEqual(limiter.events, expEvents)) {
+      throw new Error(
+        `limiter_events mismatch\ngot: ${JSON.stringify(limiter.events)}\nexp: ${JSON.stringify(expEvents)}`,
+      );
+    }
   }
 }
 
@@ -1099,6 +1501,35 @@ async function executeWireScenario(
 
   let cancelAfterMs: number | undefined;
   const co = sc["client_options"] as Record<string, unknown> | undefined;
+  let retryPolicy: RetryPolicy | undefined;
+  let scriptedPolicy: ScriptedPolicy | undefined;
+  const policyV = co?.["retry_policy"] as Record<string, unknown> | undefined;
+  if (policyV !== undefined) {
+    if (policyV["kind"] === "scripted") {
+      scriptedPolicy = new ScriptedPolicy((policyV["decisions"] as unknown[]).map(decisionFrom));
+      retryPolicy = scriptedPolicy;
+    } else {
+      retryPolicy = buildShippedPolicy(policyV);
+    }
+  }
+  let limiter: Limiter | undefined;
+  let recordingLimiter: RecordingLimiter | undefined;
+  const limiterV = co?.["limiter"] as Record<string, unknown> | undefined;
+  if (limiterV !== undefined) {
+    switch (limiterV["kind"]) {
+      case "recording":
+        recordingLimiter = new RecordingLimiter();
+        limiter = recordingLimiter;
+        break;
+      case "aimd": {
+        const { kind: _kind, ...params } = limiterV;
+        limiter = new AimdLimiter(aimdParamsFrom(params));
+        break;
+      }
+      default:
+        throw new Error(`unknown limiter kind ${String(limiterV["kind"])}`);
+    }
+  }
   const opts: ClientOptions = {
     ...(capabilitiesOverride !== undefined ? { capabilitiesOverride } : {}),
     ...(typeof co?.["connect_timeout_ms"] === "number"
@@ -1111,12 +1542,8 @@ async function executeWireScenario(
       ? { awaitingResponseMs: co["awaiting_response_ms"] }
       : {}),
     ...(typeof co?.["stream_idle_ms"] === "number" ? { streamIdleMs: co["stream_idle_ms"] } : {}),
-    ...(typeof co?.["retry_backoff_base_ms"] === "number"
-      ? { retryBackoffBaseMs: co["retry_backoff_base_ms"] }
-      : {}),
-    ...(typeof co?.["max_rate_limit_retries"] === "number"
-      ? { maxRateLimitRetries: co["max_rate_limit_retries"] }
-      : {}),
+    ...(retryPolicy !== undefined ? { retryPolicy } : {}),
+    ...(limiter !== undefined ? { limiter } : {}),
     ...(typeof co?.["openrouter_referer"] === "string"
       ? { openrouterReferer: co["openrouter_referer"] }
       : {}),
@@ -1337,6 +1764,9 @@ async function executeWireScenario(
         }
         break;
       case "rate_limited":
+        if (typeof expErr["reason"] === "string" && e.reason !== expErr["reason"]) {
+          throw new Error(`reason mismatch: got ${e.reason}, exp ${expErr["reason"]}`);
+        }
         if (
           typeof expErr["retry_after_seconds"] === "number" &&
           e.retry_after_seconds !== expErr["retry_after_seconds"]
@@ -1366,6 +1796,7 @@ async function executeWireScenario(
   }
 
   checkObserver(recorder, expectedBlock, secret);
+  checkRetryParts(expectedBlock, scriptedPolicy, recordingLimiter);
 
   // Verify server-side outbound wire expectations (headers, query, body, exchange count).
   const verifyRes = await fetch(`${serverUrl}/__tck/session/${begin.session_id}/verify`, {
@@ -1424,6 +1855,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
       runAggregatorVectors(passed, failed);
       runSchemaVectors(passed, failed);
       runRetryVectors(passed, failed);
+      runLimiterVectors(passed, failed);
       runSafeHeaderVectors(passed, failed);
       runCassetteVectors(passed, failed);
       runRequestDecodingVectors(passed, failed);

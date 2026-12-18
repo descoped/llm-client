@@ -177,9 +177,29 @@ const parsed = responseParseJson(response);
 console.log(parsed);
 ```
 
+## Retries and Limits
+
+Every `dispatch`, `dispatchStream` and `listModels` page runs through one attempt loop with two replaceable parts in `ClientOptions`:
+
+- `retryPolicy` decides whether a failed attempt is tried again. The default `RateLimitRetry` retries only a `429` whose `rate_limited.reason` is `"rate"`, waiting the vendor's `retry-after-ms` or `Retry-After` (capped at `maxRetryAfterMs`), else an equal-jitter backoff. `ResilientRetry` also retries `transient` (`5xx`, overload) and `http` failures within `maxElapsedMs`; `NoRetry` never retries. A `429` that says the account's quota or spend limit is reached has `reason: "quota"` and is never retried. Nothing is retried after a `2xx` head arrived.
+- `limiter` admits each attempt (absent by default). `AimdLimiter` keeps an additive-increase, multiplicative-decrease concurrency limit per profile and model, pauses a key for a `429`'s delay hint, and refuses an attempt that would wait past `maxQueueWaitMs` as `rate_limited` with `reason: "limiter"`. Pass one instance to several providers to share its limits.
+
+```ts
+import { AimdLimiter, anthropic, ResilientRetry } from "@descoped/llm-client";
+
+const limiter = new AimdLimiter({ initialLimit: 8, maxQueueWaitMs: 30_000 });
+
+using provider = anthropic(process.env["ANTHROPIC_API_KEY"]!, {
+  retryPolicy: new ResilientRetry({ maxRetries: 3, maxElapsedMs: 60_000 }),
+  limiter,
+});
+```
+
+A caller's own policy implements `decide(context)` (synchronous, returning `{ kind: "stop" }` or `{ kind: "retry", delay_ms, source }`), and its own limiter implements `acquire(info, signal)`, resolving to a permit whose `release(outcome)` is called exactly once per admitted attempt.
+
 ## Observing Calls
 
-Pass `observer: { onAttemptEnd(event) {}, onCallEnd(event) {} }` in `ClientOptions`. `onAttemptEnd` fires after every HTTP attempt (status, safe headers, duration, the wait before a retried `429`); `onCallEnd` fires once per `dispatch`, `dispatchStream` and `listModels` call (outcome, attempts, time to first output chunk, error kind). A throw or a rejected promise inside a callback is swallowed and never changes the call.
+Pass `observer: { onAttemptEnd(event) {}, onCallEnd(event) {} }` in `ClientOptions`. `onAttemptEnd` fires after every HTTP attempt (status, safe headers, duration, the wait the retry policy chose before a retry, and the time queued in a `Limiter` when one is set); `onCallEnd` fires once per `dispatch`, `dispatchStream` and `listModels` call (outcome, attempts, time to first output chunk, error kind). A throw or a rejected promise inside a callback is swallowed and never changes the call.
 
 ## Cassette Recording & Deterministic Replay
 

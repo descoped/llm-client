@@ -6,7 +6,7 @@ import {
   type ProviderAuthMode,
   type ProviderCredential,
 } from "../credential.js";
-import { classifyGenericStatus, HttpEgress } from "../egress.js";
+import { CallSpec, classifyGenericStatus, HttpEgress, type ErrorResponse } from "../egress.js";
 import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
 import type { ProviderKind, ProviderProfile } from "../profile.js";
@@ -97,7 +97,7 @@ export class GeminiProvider implements LlmProvider {
 
     const resolved = resolveClientOptions(options);
     // The egress refuses an observer; build it before the secret is copied, so a refusal leaves no copy.
-    this.#egress = new HttpEgress(resolved);
+    this.#egress = new HttpEgress(resolved, profile);
     this.#profile = profile;
     this.#credential = cloneCredential(credential);
     this.#capabilities =
@@ -141,32 +141,29 @@ export class GeminiProvider implements LlmProvider {
     const body = jsonBody(buildGeminiBody(request));
     const url = this.#endpointUrl(request.model, false);
 
-    const resp = await this.#egress.sendUnaryWithRetry(signal, () => ({
-      url,
-      method: "POST",
-      headers: this.#buildHeaders(false),
-      body,
-    }));
-
-    if (resp.status < 200 || resp.status >= 300) {
-      throw classifyGeminiError(
-        resp.status,
-        resp.headers,
-        resp.body,
-        request.model,
-        this.#egress.options.maxRetryAfterMs,
-      );
-    }
-
-    let val: unknown;
-    try {
-      val = parseWireJson(decodeUtf8Lossy(resp.body));
-    } catch (err) {
-      throw LlmClientError.parse(
-        `invalid Gemini JSON: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
-    return parseGeminiBody(val, request.model);
+    return this.#egress.unary(
+      signal,
+      CallSpec.dispatch(request.model),
+      () => ({
+        url,
+        method: "POST",
+        headers: this.#buildHeaders(false),
+        body,
+      }),
+      (resp) => classifyGeminiError(resp, request.model),
+      (raw) => {
+        let val: unknown;
+        try {
+          val = parseWireJson(decodeUtf8Lossy(raw));
+        } catch (err) {
+          throw LlmClientError.parse(
+            `invalid Gemini JSON: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+        return parseGeminiBody(val, request.model);
+      },
+      (response) => response.usage,
+    );
   }
 
   async dispatchStream(request: LlmRequest, signal?: AbortSignal): Promise<ChunkStream> {
@@ -180,27 +177,20 @@ export class GeminiProvider implements LlmProvider {
     const body = jsonBody(buildGeminiBody(request));
     const url = this.#endpointUrl(request.model, true);
 
-    const handle = await this.#egress.sendStreamWithRetry(signal, () => ({
-      url,
-      method: "POST",
-      headers: this.#buildHeaders(true),
-      body,
-    }));
-
-    const status = handle.response.status;
-    if (status < 200 || status >= 300) {
-      const rawBody = await this.#egress.readErrorBody(handle, signal);
-      throw classifyGeminiError(
-        status,
-        handle.response.headers,
-        rawBody,
-        request.model,
-        this.#egress.options.maxRetryAfterMs,
-      );
-    }
+    const head = await this.#egress.stream(
+      signal,
+      CallSpec.dispatchStream(request.model),
+      () => ({
+        url,
+        method: "POST",
+        headers: this.#buildHeaders(true),
+        body,
+      }),
+      (resp) => classifyGeminiError(resp, request.model),
+    );
 
     const initial: StreamingChunk[] = [{ kind: "model_id", model: request.model }];
-    return this.#egress.createSseStream(handle, initial, signal, translateGeminiSse);
+    return this.#egress.createSseStream(head, initial, signal, translateGeminiSse);
   }
 
   async listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]> {
@@ -219,33 +209,30 @@ export class GeminiProvider implements LlmProvider {
     const models: ModelInfo[] = [];
     const seenTokens = new Set<string>();
     let pageToken: string | undefined;
+    const call = CallSpec.listModels();
 
     for (let page = 1; page <= MAX_MODEL_LIST_PAGES; page++) {
       const url = this.#modelsUrl(pageToken);
-      const resp = await this.#egress.sendUnaryWithRetry(signal, () => ({
-        url,
-        method: "GET",
-        headers: this.#buildAuthHeaders(),
-      }));
-
-      if (resp.status < 200 || resp.status >= 300) {
-        throw classifyGeminiError(
-          resp.status,
-          resp.headers,
-          resp.body,
-          "",
-          this.#egress.options.maxRetryAfterMs,
-        );
-      }
-
-      let val: unknown;
-      try {
-        val = parseWireJson(decodeUtf8Strict(resp.body));
-      } catch (err) {
-        throw LlmClientError.parse(
-          `invalid Gemini models JSON: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
+      const val = await this.#egress.unary(
+        signal,
+        call,
+        () => ({
+          url,
+          method: "GET",
+          headers: this.#buildAuthHeaders(),
+        }),
+        (resp) => classifyGeminiError(resp, ""),
+        (raw): unknown => {
+          try {
+            return parseWireJson(decodeUtf8Strict(raw));
+          } catch (err) {
+            throw LlmClientError.parse(
+              `invalid Gemini models JSON: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          }
+        },
+        () => undefined,
+      );
       const root = asRecord(val);
       const items = root?.["models"];
       if (!Array.isArray(items)) {
@@ -788,14 +775,8 @@ function translateGeminiSse(ev: SseEvent): StreamingChunk[] {
   return chunks;
 }
 
-function classifyGeminiError(
-  status: number,
-  headers: Headers,
-  rawBody: Uint8Array,
-  model: string,
-  maxRetryAfterMs: number,
-): LlmClientError {
-  const raw = decodeUtf8Lossy(rawBody);
+function classifyGeminiError(resp: ErrorResponse, model: string): LlmClientError {
+  const raw = decodeUtf8Lossy(resp.body);
   let val: unknown;
   try {
     val = parseWireJson(raw);
@@ -808,7 +789,7 @@ function classifyGeminiError(
     const msg = asString(err["message"]) ?? raw;
     const lower = msg.toLowerCase();
     if (
-      status === 400 &&
+      resp.status === 400 &&
       errStatus === "INVALID_ARGUMENT" &&
       lower.includes("input token count") &&
       lower.includes("exceeds the maximum number of tokens")
@@ -817,7 +798,7 @@ function classifyGeminiError(
     }
     const codeNum = nonNegIntField(err, "code");
     const codeStr = codeNum !== undefined ? `${codeNum}: ${msg}` : msg;
-    return classifyGenericStatus(status, headers, codeStr, maxRetryAfterMs);
+    return classifyGenericStatus(resp, codeStr);
   }
-  return classifyGenericStatus(status, headers, raw, maxRetryAfterMs);
+  return classifyGenericStatus(resp, raw);
 }
