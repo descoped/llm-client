@@ -395,7 +395,8 @@
         "wire/openai-chat/usage-counts-not-non-negative-integers-unreported",
         "wire/openai-chat/usage-counts-written-with-fraction-or-exponent-unreported",
         "wire/openai-chat/usage-counts-beyond-2-53-unreported",
-        "wire/openai-chat/err-400-body-number-overflows-double-classified-from-raw-text"
+        "wire/openai-chat/err-400-body-number-overflows-double-classified-from-raw-text",
+        "wire/openai-chat/replay-tool-arguments-canonical-json"
       ]
     },
     {
@@ -445,7 +446,8 @@
         "wire/openai-responses/faulty-observer-does-not-break-the-call",
         "wire/openai-responses/stream-abandoned-after-first-output",
         "wire/openai-responses/stream-tool-call-chunks-arrive-live",
-        "wire/openai-responses/err-unary-tool-args-number-overflows-double"
+        "wire/openai-responses/err-unary-tool-args-number-overflows-double",
+        "wire/openai-responses/replay-tool-arguments-canonical-json"
       ]
     },
     {

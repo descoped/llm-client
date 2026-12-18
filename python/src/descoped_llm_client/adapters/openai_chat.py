@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import math
 import uuid
 from collections.abc import Mapping
@@ -16,9 +15,9 @@ from descoped_llm_client.adapters._common import (
     as_token_count,
     encode_path_segment,
     json_body,
+    json_in_string,
     parse_openai_error,
     parse_openai_models_list,
-    tool_input_json,
 )
 from descoped_llm_client.credential import (
     ApiKeyCredential,
@@ -461,11 +460,7 @@ def _build_chat_body(
                 for block in msg.content:
                     match block:
                         case ToolResultBlock(tool_use_id=tid, output=output, is_error=is_error):
-                            content = (
-                                json.dumps({"error": output}, ensure_ascii=False)
-                                if is_error
-                                else output
-                            )
+                            content = json_in_string({"error": output}) if is_error else output
                             wire_messages.append(
                                 {
                                     "role": "tool",
@@ -498,7 +493,7 @@ def _build_chat_body(
                                     "type": "function",
                                     "function": {
                                         "name": name,
-                                        "arguments": tool_input_json(inp),
+                                        "arguments": json_in_string(inp),
                                     },
                                 }
                             )

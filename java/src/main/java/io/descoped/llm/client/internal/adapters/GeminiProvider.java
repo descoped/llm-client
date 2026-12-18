@@ -778,7 +778,7 @@ public final class GeminiProvider implements LlmProvider {
                         String argsStr =
                                 (argsVal == null || argsVal.isNull())
                                         ? "{}"
-                                        : JsonCodec.stringify(argsVal);
+                                        : AdapterSupport.jsonInString(argsVal);
                         chunks.add(new StreamingChunk.ToolUseStart(id, name));
                         chunks.add(new StreamingChunk.ToolUseDelta(argsStr));
                         if (sig != null) {

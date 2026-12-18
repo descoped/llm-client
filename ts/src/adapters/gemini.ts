@@ -39,6 +39,7 @@ import {
   decodeUtf8Lossy,
   encodePathSegment,
   extractSingleSystemText,
+  jsonInString,
   nonNegIntField,
   sumTokenCounts,
 } from "./shared.js";
@@ -736,7 +737,7 @@ function translateGeminiSse(ev: SseEvent): StreamingChunk[] {
             const id = asNonEmptyString(fc["id"]) ?? `gemini:${name}:${randomUUID()}`;
             const rawArgs = fc["args"];
             const argsStr =
-              rawArgs === undefined || rawArgs === null ? "{}" : JSON.stringify(rawArgs);
+              rawArgs === undefined || rawArgs === null ? "{}" : jsonInString(rawArgs);
             chunks.push({ kind: "tool_use_start", id, name });
             chunks.push({ kind: "tool_use_delta", partial_args: argsStr });
             if (sig !== undefined) {

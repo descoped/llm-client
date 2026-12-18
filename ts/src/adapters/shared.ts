@@ -11,6 +11,44 @@ import {
 
 const lossyDecoder = new TextDecoder("utf-8", { fatal: false });
 
+/** Orders two strings by Unicode code point, not by UTF-16 code unit as `<` does. */
+function compareCodePoints(a: string, b: string): number {
+  const ia = a[Symbol.iterator]();
+  const ib = b[Symbol.iterator]();
+  for (;;) {
+    const ca = ia.next();
+    const cb = ib.next();
+    if (ca.done || cb.done) {
+      return (ca.done ? 0 : 1) - (cb.done ? 0 : 1);
+    }
+    const d = (ca.value.codePointAt(0) ?? 0) - (cb.value.codePointAt(0) ?? 0);
+    if (d !== 0) {
+      return d;
+    }
+  }
+}
+
+/**
+ * JSON written into a string value of a vendor's wire (spec §7, "JSON inside a string"): no
+ * whitespace, object keys sorted by code point at every level, non-ASCII text as itself.
+ */
+export function jsonInString(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(jsonInString).join(",")}]`;
+  }
+  if (isPlainObject(value)) {
+    const keys = Object.keys(value).sort(compareCodePoints);
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${jsonInString(value[k])}`).join(",")}}`;
+  }
+  const text: string | undefined = JSON.stringify(value);
+  if (text === undefined) {
+    // undefined, a function or a symbol: not JSON. The request validation refuses these before
+    // a request is built, so only a caller that casts around the types reaches here.
+    throw LlmClientError.configuration("request is not encodable: a value is not JSON");
+  }
+  return text;
+}
+
 export function decodeUtf8Lossy(bytes: Uint8Array): string {
   return lossyDecoder.decode(bytes);
 }

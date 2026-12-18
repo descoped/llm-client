@@ -74,6 +74,96 @@ public final class AdapterSupport {
     }
 
     /**
+     * Writes JSON that goes into a string value of a vendor's wire (spec §7, "JSON inside a
+     * string"): no whitespace, object keys sorted by code point at every level ({@link
+     * String#compareTo} orders by UTF-16 unit instead), every character other than the quote, the
+     * backslash and U+0000 to U+001F as itself, and a control character as {@code \b}, {@code \f},
+     * {@code \n}, {@code \r}, {@code \t} or a six-character escape with lowercase hex. Numbers keep
+     * the codec's form.
+     *
+     * @param value the JSON value
+     * @return its text
+     */
+    public static String jsonInString(JsonValue value) {
+        StringBuilder out = new StringBuilder();
+        writeInString(value, out);
+        return out.toString();
+    }
+
+    private static void writeInString(JsonValue value, StringBuilder out) {
+        switch (value) {
+            case JsonValue.JsonNull _ -> out.append("null");
+            case JsonValue.JsonBool(var b) -> out.append(b);
+            case JsonValue.JsonNumber n -> out.append(JsonCodec.stringify(n));
+            case JsonValue.JsonString(var s) -> writeStringInString(s, out);
+            case JsonValue.JsonArray(var elements) -> {
+                out.append('[');
+                for (int i = 0; i < elements.size(); i++) {
+                    if (i > 0) {
+                        out.append(',');
+                    }
+                    writeInString(elements.get(i), out);
+                }
+                out.append(']');
+            }
+            case JsonValue.JsonObject(var fields) -> {
+                List<String> keys = new ArrayList<>(fields.keySet());
+                keys.sort(AdapterSupport::compareCodePoints);
+                out.append('{');
+                for (int i = 0; i < keys.size(); i++) {
+                    if (i > 0) {
+                        out.append(',');
+                    }
+                    writeStringInString(keys.get(i), out);
+                    out.append(':');
+                    writeInString(fields.get(keys.get(i)), out);
+                }
+                out.append('}');
+            }
+        }
+    }
+
+    private static void writeStringInString(String s, StringBuilder out) {
+        out.append('"');
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '"' -> out.append("\\\"");
+                case '\\' -> out.append("\\\\");
+                case '\b' -> out.append("\\b");
+                case '\f' -> out.append("\\f");
+                case '\n' -> out.append("\\n");
+                case '\r' -> out.append("\\r");
+                case '\t' -> out.append("\\t");
+                default -> {
+                    if (c < 0x20) {
+                        out.append(String.format(Locale.ROOT, "\\u%04x", (int) c));
+                    } else {
+                        out.append(c);
+                    }
+                }
+            }
+        }
+        out.append('"');
+    }
+
+    /** Orders two strings by Unicode code point. */
+    private static int compareCodePoints(String a, String b) {
+        int i = 0;
+        int j = 0;
+        while (i < a.length() && j < b.length()) {
+            int ca = a.codePointAt(i);
+            int cb = b.codePointAt(j);
+            if (ca != cb) {
+                return Integer.compare(ca, cb);
+            }
+            i += Character.charCount(ca);
+            j += Character.charCount(cb);
+        }
+        return Integer.compare(a.length() - i, b.length() - j);
+    }
+
+    /**
      * Extracts at most one text-only {@link Role#SYSTEM} message ({@code spec/v0.1.md} §7).
      *
      * @param messages conversation messages

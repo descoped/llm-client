@@ -20,14 +20,18 @@ from descoped_llm_client.types import (
 )
 
 
-def tool_input_json(inp: Mapping[str, Any]) -> str:
-    """Serialize a tool input as an `arguments` string; NaN or a non-JSON value is configuration.
+def json_in_string(value: Any) -> str:
+    """JSON written into a string value of a vendor's wire (spec §7, "JSON inside a string").
 
+    No whitespace, keys sorted by code point at every level (``sort_keys`` compares ``str``, which
+    is code point order), non-ASCII text as itself. NaN or a non-JSON value is configuration.
     ``ensure_ascii=False`` keeps a lone surrogate as is, so ``json_body`` refuses it instead of
     sending it escaped.
     """
     try:
-        return json.dumps(inp, ensure_ascii=False, allow_nan=False)
+        return json.dumps(
+            value, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")
+        )
     except (ValueError, TypeError) as exc:
         error = type(exc).__name__
     raise LlmProviderError.configuration(f"request is not encodable: {error}")

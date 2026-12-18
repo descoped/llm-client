@@ -433,7 +433,7 @@ public final class OpenAiChatProvider implements LlmProvider {
                                             var toolUseId, var output, var isError) -> {
                                 String content =
                                         isError
-                                                ? JsonCodec.stringify(
+                                                ? AdapterSupport.jsonInString(
                                                         JsonValue.objectBuilder()
                                                                 .put("error", output)
                                                                 .build())
@@ -469,7 +469,7 @@ public final class OpenAiChatProvider implements LlmProvider {
                         switch (block) {
                             case ContentBlock.Text(var text) -> textParts.append(text);
                             case ContentBlock.ToolUse(var id, var name, var input, _) -> {
-                                String args = JsonCodec.stringify(input);
+                                String args = AdapterSupport.jsonInString(input);
                                 toolCalls.add(
                                         JsonValue.objectBuilder()
                                                 .put("id", id)

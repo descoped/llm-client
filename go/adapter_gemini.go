@@ -751,7 +751,7 @@ func translateGeminiSSE(ev SSEEvent) ([]StreamingChunk, error) {
 							}
 							argsStr := "{}"
 							if argsVal, exists := fc["args"]; exists && argsVal != nil {
-								b, err := marshalJSONNoEscape(argsVal)
+								b, err := jsonInString(argsVal)
 								if err != nil {
 									return nil, NewParseError(fmt.Sprintf("serialize Gemini args: %v", err))
 								}

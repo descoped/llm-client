@@ -345,7 +345,7 @@ func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
 				if inp == nil {
 					inp = map[string]any{}
 				}
-				argsBytes, err := marshalJSONNoEscape(inp)
+				argsBytes, err := jsonInString(inp)
 				if err != nil {
 					return nil, NewInternalError(fmt.Sprintf("serialize tool args: %v", err))
 				}
@@ -359,7 +359,7 @@ func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
 				flushParts()
 				wireOut := b.Output
 				if b.IsError {
-					wrapped, err := marshalJSONNoEscape(map[string]any{"error": b.Output})
+					wrapped, err := jsonInString(map[string]any{"error": b.Output})
 					if err != nil {
 						return nil, NewInternalError(fmt.Sprintf("serialize tool error: %v", err))
 					}

@@ -40,6 +40,7 @@ import {
   asString,
   decodeUtf8Lossy,
   encodePathSegment,
+  jsonInString,
   nonNegIntField,
   parseOpenAiError,
   parseOpenAiModelsList,
@@ -476,7 +477,7 @@ function buildChatBody(
           switch (block.kind) {
             case "tool_result": {
               const content = block.is_error
-                ? JSON.stringify({ error: block.output })
+                ? jsonInString({ error: block.output })
                 : block.output;
               wireMessages.push({
                 role: "tool",
@@ -515,7 +516,7 @@ function buildChatBody(
               toolCalls.push({
                 id: block.id,
                 type: "function",
-                function: { name: block.name, arguments: JSON.stringify(block.input) },
+                function: { name: block.name, arguments: jsonInString(block.input) },
               });
               break;
             // Chat Completions has no standard structured thinking replay field;

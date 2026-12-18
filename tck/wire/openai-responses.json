@@ -3060,6 +3060,192 @@
           "kind": "parse"
         }
       }
+    },
+    {
+      "id": "wire/openai-responses/replay-tool-arguments-canonical-json",
+      "description": "A replayed tool_use input is sent as function_call.arguments in compact JSON with keys sorted by code point at every level and non-ASCII characters as themselves, and an error tool_result as the same form of {\"error\": output} (spec §7), so every language sends the same bytes",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather in Ærø and Oslo?"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "call_a",
+                "name": "get_weather",
+                "input": {
+                  "unit": "celsius",
+                  "city": "Ærø 🙂",
+                  "days": 3,
+                  "note": "tab\there \u2028 \u001f \"q\" back\\slash",
+                  "opts": {
+                    "z": true,
+                    "a": null,
+                    "！": 1,
+                    "😀": 2,
+                    "list": [
+                      1,
+                      "x",
+                      false
+                    ]
+                  }
+                }
+              },
+              {
+                "kind": "tool_use",
+                "id": "call_b",
+                "name": "get_weather",
+                "input": {
+                  "city": "Oslo"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "call_a",
+                "output": "Sunny 18C",
+                "is_error": false
+              },
+              {
+                "kind": "tool_result",
+                "tool_use_id": "call_b",
+                "output": "tjenesten er nede: Ærø\tnå",
+                "is_error": true
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get weather",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ],
+        "tool_choice": {
+          "kind": "auto"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "body_contains": {
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user"
+                },
+                {
+                  "type": "function_call",
+                  "call_id": "call_a",
+                  "name": "get_weather",
+                  "arguments": "{\"city\":\"Ærø 🙂\",\"days\":3,\"note\":\"tab\\there \u2028 \\u001f \\\"q\\\" back\\\\slash\",\"opts\":{\"a\":null,\"list\":[1,\"x\",false],\"z\":true,\"！\":1,\"😀\":2},\"unit\":\"celsius\"}"
+                },
+                {
+                  "type": "function_call",
+                  "call_id": "call_b",
+                  "name": "get_weather",
+                  "arguments": "{\"city\":\"Oslo\"}"
+                },
+                {
+                  "type": "function_call_output",
+                  "call_id": "call_a",
+                  "output": "Sunny 18C"
+                },
+                {
+                  "type": "function_call_output",
+                  "call_id": "call_b",
+                  "output": "{\"error\":\"tjenesten er nede: Ærø\\tnå\"}"
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "resp_args_1",
+              "model": "gpt-6.2-sol",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "Ærø is sunny."
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 40,
+                "output_tokens": 5
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Ærø is sunny."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 40,
+            "output_tokens": 5,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
+        }
+      }
     }
   ]
 }

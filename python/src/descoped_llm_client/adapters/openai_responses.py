@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import uuid
 from collections.abc import Mapping
 from typing import Any, assert_never
@@ -13,9 +12,9 @@ from descoped_llm_client.adapters._common import (
     extract_single_system_text,
     is_openai_context_overflow,
     json_body,
+    json_in_string,
     parse_openai_error,
     parse_openai_models_list,
-    tool_input_json,
 )
 from descoped_llm_client.credential import (
     ApiKeyCredential,
@@ -309,14 +308,12 @@ def _build_responses_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
                             "type": "function_call",
                             "call_id": id_,
                             "name": name,
-                            "arguments": tool_input_json(inp),
+                            "arguments": json_in_string(inp),
                         }
                     )
                 case ToolResultBlock(tool_use_id=tid, output=output, is_error=is_error):
                     _flush_parts()
-                    wire_out = (
-                        json.dumps({"error": output}, ensure_ascii=False) if is_error else output
-                    )
+                    wire_out = json_in_string({"error": output}) if is_error else output
                     input_items.append(
                         {
                             "type": "function_call_output",

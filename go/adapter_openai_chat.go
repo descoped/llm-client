@@ -529,7 +529,7 @@ func buildChatBody(req LlmRequest, stream bool, dialect chatDialect, opts Client
 				case ToolResultBlock:
 					content := b.Output
 					if b.IsError {
-						wrapped, err := marshalJSONNoEscape(map[string]any{"error": b.Output})
+						wrapped, err := jsonInString(map[string]any{"error": b.Output})
 						if err != nil {
 							return nil, NewInternalError(fmt.Sprintf("serialize tool error: %v", err))
 						}
@@ -569,7 +569,7 @@ func buildChatBody(req LlmRequest, stream bool, dialect chatDialect, opts Client
 					if inp == nil {
 						inp = map[string]any{}
 					}
-					argsBytes, err := marshalJSONNoEscape(inp)
+					argsBytes, err := jsonInString(inp)
 					if err != nil {
 						return nil, NewInternalError(fmt.Sprintf("serialize tool args: %v", err))
 					}
