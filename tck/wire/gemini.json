@@ -1433,6 +1433,137 @@
           "model_id": "gemini-3.8-flash"
         }
       }
+    },
+    {
+      "id": "wire/gemini/resilient-retries-503-backoff",
+      "description": "ResilientRetry retries Gemini's 503 UNAVAILABLE, which carries no delay hint, after equal-jitter backoff (base 40 ms, r = 0.5: 30 ms)",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "client_options": {
+        "retry_policy": {
+          "kind": "resilient",
+          "backoff_base_ms": 40,
+          "random": 0.5
+        }
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent"
+          },
+          "response": {
+            "status": 503,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "code": 503,
+                "message": "This model is currently experiencing high demand.",
+                "status": "UNAVAILABLE"
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "text": "Pong"
+                      }
+                    ]
+                  },
+                  "finishReason": "STOP"
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 3,
+                "candidatesTokenCount": 2
+              },
+              "modelVersion": "gemini-3.8-flash"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Pong"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 3,
+            "output_tokens": 2,
+            "cached_tokens": 0
+          },
+          "model_id": "gemini-3.8-flash"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 503,
+              "retry": {
+                "delay_ms": 30,
+                "source": "backoff"
+              }
+            },
+            {
+              "operation": "dispatch",
+              "attempt": 2,
+              "http_status": 200
+            }
+          ]
+        }
+      }
     }
   ]
 }

@@ -115,8 +115,8 @@
             "unary_deadline_ms": { "type": "integer", "minimum": 1 },
             "awaiting_response_ms": { "type": "integer", "minimum": 1 },
             "stream_idle_ms": { "type": "integer", "minimum": 1 },
-            "retry_backoff_base_ms": { "type": "integer", "minimum": 0 },
-            "max_rate_limit_retries": { "type": "integer", "minimum": 0 },
+            "retry_policy": { "$ref": "#/$defs/RetryPolicyOption" },
+            "limiter": { "$ref": "#/$defs/LimiterOption" },
             "cancel_after_ms": { "type": "integer", "minimum": 0 },
             "openrouter_referer": { "type": "string" },
             "openrouter_title": { "type": "string" },
@@ -158,6 +158,16 @@
             "error": { "type": "object" },
             "min_chunks": { "type": "integer", "minimum": 0 },
             "max_chunks": { "type": "integer", "minimum": 0, "description": "Streaming only: the stream delivered at most this many chunks to the caller." },
+            "policy_contexts": {
+              "type": "array",
+              "description": "Spec §6.2.2 and §8.2: with a scripted retry_policy, the exact RetryContext of each call to decide, in order; elapsed_ms is never compared.",
+              "items": { "$ref": "#/$defs/PolicyContext" }
+            },
+            "limiter_events": {
+              "type": "array",
+              "description": "Spec §6.2.5 and §8.2: with a recording limiter, the exact sequence of acquire (its CallInfo) and release (the attempt's outcome; usage as a boolean) events.",
+              "items": { "$ref": "#/$defs/LimiterEvent" }
+            },
             "observer": {
               "type": "object",
               "additionalProperties": false,
@@ -173,6 +183,7 @@
                       "attempt": { "type": "integer", "minimum": 1 },
                       "http_status": { "type": "integer" },
                       "safe_headers": { "type": "object", "additionalProperties": { "type": "string" } },
+                      "has_queued_ms": { "type": "boolean", "description": "Whether queued_ms is present (spec §6.5): it is when a Limiter is set." },
                       "retry": {
                         "type": "object",
                         "additionalProperties": false,
@@ -269,6 +280,342 @@
                   "data": { "type": "string", "minLength": 1 }
                 }
               }
+            }
+          }
+        }
+      }
+    },
+    "RetryPolicyOption": {
+      "type": "object",
+      "description": "Spec §6.2.3: a shipped policy with its parameters, or a scripted test policy (§8.2).",
+      "required": [
+        "kind"
+      ],
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "rate_limit"
+            },
+            "max_retries": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "backoff_base_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "backoff_ceiling_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max_retry_after_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "random": {
+              "type": "number",
+              "minimum": 0,
+              "exclusiveMaximum": 1
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "resilient"
+            },
+            "max_elapsed_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max_retries": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "backoff_base_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "backoff_ceiling_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max_retry_after_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "random": {
+              "type": "number",
+              "minimum": 0,
+              "exclusiveMaximum": 1
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "none"
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "decisions"
+          ],
+          "properties": {
+            "kind": {
+              "const": "scripted"
+            },
+            "decisions": {
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "const": "stop"
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "retry"
+                    ],
+                    "properties": {
+                      "retry": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "delay_ms",
+                          "source"
+                        ],
+                        "properties": {
+                          "delay_ms": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "source": {
+                            "enum": [
+                              "retry_after",
+                              "backoff"
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "LimiterOption": {
+      "type": "object",
+      "description": "Spec §6.2.6: the shipped AimdLimiter with its parameters, or a recording test limiter (§8.2).",
+      "required": [
+        "kind"
+      ],
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "aimd"
+            },
+            "key": {
+              "enum": [
+                "provider_model",
+                "provider"
+              ]
+            },
+            "initial_limit": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "min_limit": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_limit": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "decrease_factor": {
+              "type": "number"
+            },
+            "hinted_decrease_factor": {
+              "type": "number"
+            },
+            "max_pause_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max_queue_wait_ms": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "recording"
+            }
+          }
+        }
+      ]
+    },
+    "PolicyContext": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "operation",
+        "provider",
+        "provider_kind",
+        "attempt",
+        "error"
+      ],
+      "properties": {
+        "operation": {
+          "enum": [
+            "dispatch",
+            "dispatch_stream",
+            "list_models"
+          ]
+        },
+        "provider": {
+          "type": "string"
+        },
+        "provider_kind": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "error": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "reason": {
+              "enum": [
+                "rate",
+                "quota",
+                "limiter"
+              ]
+            },
+            "retry_after_seconds": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "status": {
+              "type": "integer"
+            },
+            "phase": {
+              "type": "string"
+            }
+          }
+        },
+        "retry_after_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "LimiterEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "maxProperties": 1,
+      "properties": {
+        "acquire": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "operation",
+            "provider",
+            "provider_kind"
+          ],
+          "properties": {
+            "operation": {
+              "enum": [
+                "dispatch",
+                "dispatch_stream",
+                "list_models"
+              ]
+            },
+            "provider": {
+              "type": "string"
+            },
+            "provider_kind": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            }
+          }
+        },
+        "release": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "usage"
+          ],
+          "properties": {
+            "http_status": {
+              "type": "integer"
+            },
+            "error": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind"
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "reason": {
+                  "enum": [
+                    "rate",
+                    "quota",
+                    "limiter"
+                  ]
+                },
+                "retry_after_seconds": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "status": {
+                  "type": "integer"
+                },
+                "phase": {
+                  "type": "string"
+                }
+              }
+            },
+            "retry_after_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "usage": {
+              "type": "boolean"
             }
           }
         }

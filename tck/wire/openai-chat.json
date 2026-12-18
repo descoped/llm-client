@@ -1292,6 +1292,143 @@
           "model_id": "local-model"
         }
       }
+    },
+    {
+      "id": "wire/openai-chat/azure-retry-after-ms-honoured",
+      "description": "Azure's retry-after-ms (milliseconds) wins over Retry-After and reaches the observer: a 9 s Retry-After would outlast the 2 s deadline",
+      "mode": "unary",
+      "profile": {
+        "id": "azure-eu",
+        "kind": "openai_compatible",
+        "api_version": "2025-04-01-preview",
+        "deployment": "gpt-prod"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "az-tck-secret"
+      },
+      "client_options": {
+        "unary_deadline_ms": 2000
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Azure ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 100,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/openai/deployments/gpt-prod/chat/completions",
+            "query": {
+              "api-version": "2025-04-01-preview"
+            }
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after-ms": "20",
+              "retry-after": "9"
+            },
+            "body_json": {
+              "error": {
+                "code": "429",
+                "message": "Rate limit is exceeded."
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/openai/deployments/gpt-prod/chat/completions",
+            "query": {
+              "api-version": "2025-04-01-preview"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "model": "gpt-6.2-sol",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "Azure pong"
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 6,
+                "completion_tokens": 3
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Azure pong"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 6,
+            "output_tokens": 3,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 429,
+              "safe_headers": {
+                "retry-after-ms": "20",
+                "retry-after": "9"
+              },
+              "retry": {
+                "delay_ms": 20,
+                "source": "retry_after"
+              }
+            },
+            {
+              "operation": "dispatch",
+              "attempt": 2,
+              "http_status": 200
+            }
+          ]
+        }
+      }
     }
   ]
 }
