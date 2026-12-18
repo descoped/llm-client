@@ -21,11 +21,13 @@ how each provider kind maps to an endpoint.
 | `openai` (Responses) | `reasoning: {"effort": "none"}` | `reasoning: {"effort": "minimal"}` | `reasoning: {"effort": "low"}` | `reasoning: {"effort": "medium"}` | `reasoning: {"effort": "high"}` |
 | `openai_compatible` (Chat Completions, Azure) | `reasoning_effort: "none"` | `reasoning_effort: "minimal"` | `reasoning_effort: "low"` | `reasoning_effort: "medium"` | `reasoning_effort: "high"` |
 | `openrouter` | `reasoning: {"effort": "none"}` | `reasoning: {"effort": "minimal"}` | `reasoning: {"effort": "low"}` | `reasoning: {"effort": "medium"}` | `reasoning: {"effort": "high"}` |
-| `gemini` (`generationConfig.thinkingConfig`) | `includeThoughts: false`, `thinkingLevel: "NONE"` | `includeThoughts: true`, `thinkingLevel: "MINIMAL"` | `includeThoughts: true`, `thinkingLevel: "LOW"` | `includeThoughts: true`, `thinkingLevel: "MEDIUM"` | `includeThoughts: true`, `thinkingLevel: "HIGH"` |
+| `gemini` (`generationConfig.thinkingConfig`) | refused before the network (`configuration`) | `includeThoughts: true`, `thinkingLevel: "MINIMAL"` | `includeThoughts: true`, `thinkingLevel: "LOW"` | `includeThoughts: true`, `thinkingLevel: "MEDIUM"` | `includeThoughts: true`, `thinkingLevel: "HIGH"` |
 | `anthropic` | `thinking: {"type": "disabled"}` | `thinking: {"type": "adaptive"}`, `output_config.effort: "low"` | `thinking: {"type": "adaptive"}`, `output_config.effort: "low"` | `thinking: {"type": "adaptive"}`, `output_config.effort: "medium"` | `thinking: {"type": "adaptive"}`, `output_config.effort: "high"` |
 
-Anthropic has no effort level below `low`, so `minimal` maps to `low`. When `response_format` is `json_schema`,
-Anthropic merges `effort` and `format` into one `output_config` object and never sends `budget_tokens`.
+Gemini has no thinking level that turns thinking off, so `none` fails as `configuration` before any call; leave
+`reasoning` unset for the model's default, or use `minimal`. Anthropic has no effort level below `low`, so `minimal`
+maps to `low`. When `response_format` is `json_schema`, Anthropic merges `effort` and `format` into one `output_config`
+object and never sends `budget_tokens`.
 
 The Chat Completions adapter (`openai_compatible` and `openrouter`) sends the effort parameter on requests, and it does
 not read vendor-specific `reasoning` or `reasoning_content` fields from responses. Whether a given model accepts

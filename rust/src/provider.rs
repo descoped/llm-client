@@ -5,7 +5,8 @@ use crate::observer::LlmObserver;
 use crate::profile::ProviderKind;
 use crate::schema::validate_dialect;
 use crate::types::{
-    LlmRequest, LlmResponse, ModelInfo, ProviderCapability, ResponseFormat, StreamingChunk,
+    LlmRequest, LlmResponse, ModelInfo, ProviderCapability, ReasoningEffort, ResponseFormat,
+    StreamingChunk,
 };
 use futures_core::Stream;
 use serde_json::Value;
@@ -223,6 +224,19 @@ pub fn preflight_check(
             }
         }
         ProviderKind::Gemini | ProviderKind::Anthropic => {}
+    }
+    match provider.kind() {
+        ProviderKind::Gemini => {
+            if request.reasoning == Some(ReasoningEffort::None) {
+                return Err(LlmProviderError::configuration(
+                    "reasoning none is not supported by Gemini: thinkingLevel cannot turn thinking off",
+                ));
+            }
+        }
+        ProviderKind::Openai
+        | ProviderKind::OpenaiCompatible
+        | ProviderKind::Openrouter
+        | ProviderKind::Anthropic => {}
     }
     Ok(())
 }

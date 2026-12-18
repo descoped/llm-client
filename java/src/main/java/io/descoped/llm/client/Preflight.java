@@ -113,7 +113,14 @@ public final class Preflight {
                             .toException();
                 }
             }
-            case GEMINI, ANTHROPIC -> {}
+            case GEMINI -> {
+                if (request.reasoning() == ReasoningEffort.NONE) {
+                    throw new LlmProviderError.Configuration(
+                                    "reasoning none is not supported by Gemini: thinkingLevel cannot turn thinking off")
+                            .toException();
+                }
+            }
+            case ANTHROPIC -> {}
         }
     }
 }

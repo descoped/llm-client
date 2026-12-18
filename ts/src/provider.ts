@@ -307,6 +307,12 @@ export function preflightCheck(
       }
       break;
     case "gemini":
+      if (request.reasoning === "none") {
+        throw LlmClientError.configuration(
+          "reasoning none is not supported by Gemini: thinkingLevel cannot turn thinking off",
+        );
+      }
+      break;
     case "anthropic":
       break;
     default:

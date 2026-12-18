@@ -458,7 +458,12 @@ fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
     }
     if let Some(effort) = request.reasoning {
         let tc = match effort {
-            ReasoningEffort::None => json!({ "includeThoughts": false, "thinkingLevel": "NONE" }),
+            // Refused pre-flight (spec §2.5 step 8): Gemini has no level that turns thinking off.
+            ReasoningEffort::None => {
+                return Err(LlmProviderError::configuration(
+                    "reasoning none is not supported by Gemini: thinkingLevel cannot turn thinking off",
+                ));
+            }
             ReasoningEffort::Minimal => {
                 json!({ "includeThoughts": true, "thinkingLevel": "MINIMAL" })
             }

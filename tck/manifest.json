@@ -482,6 +482,7 @@
         "wire/preflight/err-openai-unsupported-top-k",
         "wire/preflight/err-compat-unsupported-top-k",
         "wire/preflight/err-openrouter-unsupported-top-k",
+        "wire/preflight/err-gemini-reasoning-none",
         "wire/preflight/err-capability-unsupported-tool-use",
         "wire/preflight/err-capability-unsupported-prompt-caching",
         "wire/preflight/err-capability-unsupported-streaming",

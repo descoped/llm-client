@@ -480,7 +480,11 @@ def _build_gemini_body(request: LlmRequest) -> dict[str, Any]:
         effort = request.reasoning
         match effort:
             case ReasoningEffort.NONE:
-                gen_cfg["thinkingConfig"] = {"includeThoughts": False, "thinkingLevel": "NONE"}
+                # Refused pre-flight (spec §2.5 step 8): no Gemini level turns thinking off.
+                raise LlmProviderError.configuration(
+                    "reasoning none is not supported by Gemini: "
+                    "thinkingLevel cannot turn thinking off"
+                )
             case ReasoningEffort.MINIMAL:
                 gen_cfg["thinkingConfig"] = {"includeThoughts": True, "thinkingLevel": "MINIMAL"}
             case ReasoningEffort.LOW:

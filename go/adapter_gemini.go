@@ -526,7 +526,8 @@ func buildGeminiBody(req LlmRequest) (map[string]any, error) {
 	if req.Reasoning != nil {
 		switch *req.Reasoning {
 		case ReasoningNone:
-			genCfg["thinkingConfig"] = map[string]any{"includeThoughts": false, "thinkingLevel": "NONE"}
+			// Refused pre-flight (spec §2.5 step 8): no Gemini level turns thinking off.
+			return nil, NewConfigurationError("reasoning none is not supported by Gemini: thinkingLevel cannot turn thinking off")
 		case ReasoningMinimal:
 			genCfg["thinkingConfig"] = map[string]any{"includeThoughts": true, "thinkingLevel": "MINIMAL"}
 		case ReasoningLow:

@@ -22,6 +22,7 @@ from descoped_llm_client.types import (
     ProviderAuthMode,
     ProviderCapability,
     ProviderKind,
+    ReasoningEffort,
     ResponseFormatJsonSchema,
     StreamingChunk,
 )
@@ -273,7 +274,13 @@ def preflight_check(
                 raise LlmProviderError.configuration(
                     "sampling.top_k is not supported by OpenAI-family providers"
                 )
-        case ProviderKind.GEMINI | ProviderKind.ANTHROPIC:
+        case ProviderKind.GEMINI:
+            if request.reasoning is ReasoningEffort.NONE:
+                raise LlmProviderError.configuration(
+                    "reasoning none is not supported by Gemini: "
+                    "thinkingLevel cannot turn thinking off"
+                )
+        case ProviderKind.ANTHROPIC:
             pass
         case _:
             assert_never(kind)

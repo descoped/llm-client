@@ -514,11 +514,11 @@ public final class GeminiProvider implements LlmProvider {
         if (request.reasoning() != null) {
             JsonValue.JsonObject tc =
                     switch (request.reasoning()) {
+                        // Refused pre-flight (spec §2.5 step 8): no Gemini level turns thinking off.
                         case NONE ->
-                                JsonValue.objectBuilder()
-                                        .put("includeThoughts", false)
-                                        .put("thinkingLevel", "NONE")
-                                        .build();
+                                throw new LlmProviderError.Configuration(
+                                                "reasoning none is not supported by Gemini: thinkingLevel cannot turn thinking off")
+                                        .toException();
                         case MINIMAL ->
                                 JsonValue.objectBuilder()
                                         .put("includeThoughts", true)
