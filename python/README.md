@@ -334,7 +334,7 @@ The transport is `httpx` with its default `trust_env`, so the standard environme
 
 ## Live Smoke Test
 
-The test suite includes a 5-check smoke harness (`unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`, and `list_models`) in `tests/test_live_smoke.py`:
+The test suite includes a smoke harness (`unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`, `prompt_cache` for Anthropic, `list_models`) in `tests/test_live_smoke.py`:
 
 - **Loopback self-test (skipped in CI):** `uv run pytest` (needs a Rust toolchain: it builds `tck/server`) runs `test_smoke_harness_loopback_selftest` against the shared loopback TCK mock server across all 6 provider dialects (`openai`, `gemini`, `anthropic`, `openrouter`, `azure`, and keyless `openai_compatible`).
 - **Live vendor smoke test (opt-in):** Set `LLM_CLIENT_LIVE_SMOKE=1` along with credentials for one or more targets:

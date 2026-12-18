@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -78,8 +79,21 @@ func assertTextFinishReason(t *testing.T, targetName, check string, fr FinishRea
 	}
 }
 
-// runSmokeTarget executes the 4 normative smoke checks in exact order against any LlmProvider.
-func runSmokeTarget(t *testing.T, ctx context.Context, provider LlmProvider, targetName, model string) {
+// smokeCachePrompt is the prompt of the prompt_cache check: the same text in every language,
+// longer than the vendor's minimum cacheable prompt.
+func smokeCachePrompt() string {
+	var b strings.Builder
+	b.WriteString("Reference list for the prompt cache check.\n")
+	for i := 1; i <= 40; i++ {
+		fmt.Fprintf(&b, "Entry %d: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\n", i)
+	}
+	b.WriteString("Reply with exactly the single word OK.")
+	return b.String()
+}
+
+// runSmokeTarget runs the smoke checks in order against any LlmProvider; promptCache adds the
+// prompt_cache check before list_models.
+func runSmokeTarget(t *testing.T, ctx context.Context, provider LlmProvider, targetName, model string, promptCache bool) {
 	t.Helper()
 
 	textReq := LlmRequest{
@@ -169,9 +183,10 @@ func runSmokeTarget(t *testing.T, ctx context.Context, provider LlmProvider, tar
 				SystemMessage(smokeSystemPrompt),
 				UserMessage("Use the get_weather tool to check the weather in Oslo."),
 			},
-			MaxTokens:  256,
-			Tools:      []ToolDefinition{getWeather},
-			ToolChoice: ToolChoiceTool{Name: "get_weather"},
+			MaxTokens: 256,
+			Tools:     []ToolDefinition{getWeather},
+			// Auto, not forced: some models (Claude Opus 5.5, Fable 5.2) refuse a forced tool choice, and the prompt asks for the tool.
+			ToolChoice: ToolChoiceAuto{},
 		}
 		turn1Resp, err := provider.Dispatch(ctx, turn1Req)
 		if err != nil {
@@ -290,6 +305,33 @@ func runSmokeTarget(t *testing.T, ctx context.Context, provider LlmProvider, tar
 		logSmokeOK(t, targetName, model, "structured_output", resp.Usage)
 	})
 
+	// prompt_cache, for anthropic only: the one vendor whose wire the flag changes. The same
+	// request twice; the second reads the prompt the first wrote to the cache.
+	if promptCache && !t.Failed() {
+		t.Run("prompt_cache", func(t *testing.T) {
+			req := LlmRequest{
+				Model:         model,
+				Messages:      []Message{SystemMessage(smokeSystemPrompt), UserMessage(smokeCachePrompt())},
+				MaxTokens:     16,
+				PromptCaching: true,
+			}
+			first, err := provider.Dispatch(ctx, req)
+			if err != nil {
+				t.Fatalf("%s/prompt_cache: call 1 failed: %v", targetName, err)
+			}
+			second, err := provider.Dispatch(ctx, req)
+			if err != nil {
+				t.Fatalf("%s/prompt_cache: call 2 failed: %v", targetName, err)
+			}
+			cached := second.Usage.CachedTokens
+			if cached == 0 || cached > second.Usage.InputTokens {
+				t.Fatalf("%s/prompt_cache: expected 0 < cached_tokens <= input_tokens on call 2, got cached=%d input=%d",
+					targetName, cached, second.Usage.InputTokens)
+			}
+			logSmokeOK(t, targetName, model, "prompt_cache", first.Usage, second.Usage)
+		})
+	}
+
 	// A failed check ends the target: the calls after it would cost money and show nothing new.
 	if t.Failed() {
 		return
@@ -317,12 +359,17 @@ func runSmokeTarget(t *testing.T, ctx context.Context, provider LlmProvider, tar
 // logSmokeOK reports a passed check with the tokens of its calls, in the line every runner prints.
 func logSmokeOK(t *testing.T, targetName, model, check string, usages ...TokenUsage) {
 	t.Helper()
-	var in, out uint64
+	var in, out, cached uint64
 	for _, u := range usages {
 		in += u.InputTokens
 		out += u.OutputTokens
+		cached += u.CachedTokens
 	}
-	t.Logf("[smoke] target=%s model=%s check=%s ok input_tokens=%d output_tokens=%d", targetName, model, check, in, out)
+	extra := ""
+	if check == "prompt_cache" {
+		extra = fmt.Sprintf(" cached_tokens=%d", cached)
+	}
+	t.Logf("[smoke] target=%s model=%s check=%s ok input_tokens=%d output_tokens=%d%s", targetName, model, check, in, out, extra)
 }
 
 // writeSmokeCassette writes the cassette to SMOKE_CASSETTE_DIR/go-<target>.json when that is set.
@@ -514,7 +561,7 @@ func TestSmokeHarnessLoopbackSelfTest(t *testing.T) {
 
 			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 			defer cancel()
-			runSmokeTarget(t, ctx, provider, sc.scenarioID, sc.model)
+			runSmokeTarget(t, ctx, provider, sc.scenarioID, sc.model, sc.kind == ProviderKindAnthropic)
 
 			verifyResp, err := httpClient.Post(serverURL+"/__tck/session/"+sid+"/verify", "application/json", nil)
 			if err != nil {
@@ -706,7 +753,7 @@ func TestLiveVendorSmoke(t *testing.T) {
 			// Closing the recorder closes the provider, which wipes its copy of the key.
 			defer recorder.Close()
 
-			runSmokeTarget(t, t.Context(), recorder, target.name, target.model)
+			runSmokeTarget(t, t.Context(), recorder, target.name, target.model, target.name == "anthropic")
 			if t.Failed() {
 				t.Logf("[smoke] FAIL %s: see the failure above", target.name)
 				return

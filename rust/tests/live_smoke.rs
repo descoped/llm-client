@@ -107,6 +107,19 @@ fn collect_text(blocks: &[ContentBlock]) -> String {
     out
 }
 
+/// The prompt of the `prompt_cache` check: the same text in every language, longer than the
+/// vendor's minimum cacheable prompt.
+fn cache_prompt() -> String {
+    let mut text = String::from("Reference list for the prompt cache check.\n");
+    for i in 1..=40 {
+        text.push_str(&format!(
+            "Entry {i}: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\n"
+        ));
+    }
+    text.push_str("Reply with exactly the single word OK.");
+    text
+}
+
 fn weather_tool_definition() -> ToolDefinition {
     ToolDefinition {
         name: WEATHER_TOOL_NAME.into(),
@@ -129,6 +142,7 @@ async fn run_smoke_target(
     provider: &dyn LlmProvider,
     target_name: &str,
     model: &str,
+    prompt_cache: bool,
 ) -> Result<(), String> {
     let cancel = CancellationToken::new();
 
@@ -238,9 +252,8 @@ async fn run_smoke_target(
         256,
     )
     .with_tools(vec![tool.clone()])
-    .with_tool_choice(ToolChoice::Tool {
-        name: WEATHER_TOOL_NAME.into(),
-    });
+    // Auto, not forced: some models (Claude Opus 5.5, Fable 5.2) refuse a forced tool choice, and the prompt asks for the tool.
+    .with_tool_choice(ToolChoice::Auto);
     let turn1_resp = provider
         .dispatch(turn1_req, &cancel)
         .await
@@ -377,7 +390,42 @@ async fn run_smoke_target(
         structured_resp.usage.input_tokens, structured_resp.usage.output_tokens
     );
 
-    // 5. list_models
+    // prompt_cache, for anthropic only: the one vendor whose wire the flag changes. The same
+    // request twice; the second reads the prompt the first wrote to the cache.
+    if prompt_cache {
+        let cache_req = LlmRequest::new(
+            model,
+            vec![
+                Message::system(SYSTEM_PROMPT),
+                Message::user(cache_prompt()),
+            ],
+            16,
+        )
+        .with_prompt_caching(true);
+        let first = provider
+            .dispatch(cache_req.clone(), &cancel)
+            .await
+            .map_err(|e| format!("{target_name}/prompt_cache call 1 failed: {e}"))?;
+        let second = provider
+            .dispatch(cache_req, &cancel)
+            .await
+            .map_err(|e| format!("{target_name}/prompt_cache call 2 failed: {e}"))?;
+        let cached = second.usage.cached_tokens;
+        if cached == 0 || cached > second.usage.input_tokens {
+            return Err(format!(
+                "{target_name}/prompt_cache expected 0 < cached_tokens <= input_tokens on call 2, got cached={cached} input={}",
+                second.usage.input_tokens
+            ));
+        }
+        println!(
+            "[smoke] target={target_name} model={model} check=prompt_cache ok input_tokens={} output_tokens={} cached_tokens={}",
+            first.usage.input_tokens + second.usage.input_tokens,
+            first.usage.output_tokens + second.usage.output_tokens,
+            first.usage.cached_tokens + cached
+        );
+    }
+
+    // list_models
     let models = provider
         .list_models(&cancel)
         .await
@@ -504,7 +552,10 @@ async fn smoke_harness_loopback_selftest() {
         let provider = create_provider(profile, credential, ClientOptions::default())
             .unwrap_or_else(|e| panic!("{}: create_provider failed: {e}", sc.scenario_id));
 
-        if let Err(err) = run_smoke_target(provider.as_ref(), sc.scenario_id, sc.model).await {
+        let prompt_cache = sc.kind == ProviderKind::Anthropic;
+        if let Err(err) =
+            run_smoke_target(provider.as_ref(), sc.scenario_id, sc.model, prompt_cache).await
+        {
             panic!("{err}");
         }
 
@@ -705,7 +756,8 @@ async fn live_vendor_smoke() {
                 // The recorder passes every call through and keeps the unary replies, so a passing
                 // target leaves a cassette at no extra cost.
                 let recorder = RecordingProvider::new(provider);
-                match run_smoke_target(&recorder, target.name, &target.model).await {
+                let prompt_cache = target.name == "anthropic";
+                match run_smoke_target(&recorder, target.name, &target.model, prompt_cache).await {
                     Ok(()) => write_cassette(&recorder, target.name),
                     Err(err) => {
                         eprintln!("[smoke] FAIL {err}");

@@ -41,7 +41,7 @@ types, and unit plus conformance tests, and verifies its `tck-report-<lang>.json
 | Go | `go/go.mod` floor (`1.26`) and `stable` (latest) | `gofmt -l go`, `go vet ./...`, `go test -race -count=1 ./...` |
 
 Every language suite includes a loopback smoke self-test that starts `tck/server` with
-`tck/smoke-selftest/smoke-scenarios.json`. The self-test runs the same five smoke assertions against all six target
+`tck/smoke-selftest/smoke-scenarios.json`. The self-test runs the same smoke checks against all six target
 shapes (`smoke/openai`, `smoke/gemini`, `smoke/anthropic`, `smoke/openrouter`, `smoke/azure`, and `smoke/compat`) and
 verifies captured wire traffic. Like the live smoke tests, it runs only on a developer machine (`just check`): every
 language skips it when `CI` is set.
@@ -100,27 +100,33 @@ vendors can be added one at a time.
 | `azure` | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT` (or `azure-openai-api-key`, `azure-openai-endpoint`, `azure-openai-deployment`) | `SMOKE_AZURE_MODEL` or `azure-model`, `SMOKE_AZURE_API_VERSION` or `azure-api-version` |
 | `compat` | `SMOKE_COMPAT_BASE_URL` or `compat-base-url`, `SMOKE_COMPAT_MODEL` or `compat-model` | `SMOKE_COMPAT_API_KEY` or `compat-api-key` |
 
-Each configured target runs five checks in order.
+Each configured target runs these checks in order.
 
 1. `unary_text`: unary dispatch verifying non-empty `model_id`, non-empty text, positive token counts, and a normal
    finish reason (`end_turn`, `max_tokens`, or `stop_sequence`).
 2. `stream_text`: streaming dispatch fed through `StreamAggregator`, verifying at least one text delta chunk and a
    complete finalized response.
-3. `tool_roundtrip`: forced `get_weather` tool call on turn 1 followed by a turn 2 `ToolResult` with tool choice set to
-   none.
+3. `tool_roundtrip`: a `get_weather` tool call on turn 1, asked for in the prompt with tool choice `auto` (Claude Opus
+   5.5 and Fable 5.2 refuse a forced tool choice), followed by a turn 2 `ToolResult` with tool choice set to
+   none. A turn 1 that fails with no tool call means the model answered in text instead (a small local model behind
+   `compat` can), not that the client is wrong.
 4. `structured_output`: JSON Schema response format (`smoke_answer`) verifying valid JSON with `ok: true` and
    `answer: 42`.
-5. `list_models`: live model listing verifying at least one entry with non-empty `id` and `capabilities`.
+5. `prompt_cache`, for `anthropic` only (the one vendor whose wire `prompt_caching` changes): the same request with a
+   prompt of about 1,700 tokens sent twice with `prompt_caching`, verifying that the second reply reports
+   `0 < cached_tokens <= input_tokens`. The prompt is above every current Claude model's minimum cacheable length.
+6. `list_models`: live model listing verifying at least one entry with non-empty `id` and `capabilities`.
 
-Each target makes five paid calls per language, and a target stops at its first failed check. A target that fails in
-one language is skipped in the languages after it, so a wrong key or a retired model costs one call
-(`--keep-going` runs it in every language). The run ends with a summary of each language and target, the tokens they
-used, and whether the cassettes agree.
+Each target makes five paid calls per language (seven for `anthropic`), and a target stops at its first failed
+check. A target that fails in one language is skipped in the languages after it, so a wrong key or a retired model
+costs one call (`--keep-going` runs it in every language). The run ends with a summary of each language and target,
+the tokens they used, and whether the cassettes agree.
 
 Every passing target leaves a cassette of its unary replies in `target/live-smoke/<language>-<target>.json`, recorded
 by wrapping the provider in a `RecordingProvider`, so it costs no extra call. A cassette holds request digests and
 `LlmResponse` values only: no headers, credentials or hosts. The runner compares the digests of the requests built from
-fixed inputs across languages, so every language must turn the same smoke request into the same canonical request.
+fixed inputs (every entry but tool turn 2, which carries the vendor's call id) across languages, so every language
+must turn the same smoke request into the same canonical request.
 
 The default models, used when no model is given, are the same in every language: `gpt-6-luna` (`openai`),
 `gemini-3.5-flash-lite` (`gemini`), `claude-haiku-5-5` (`anthropic`), `openai/gpt-6-luna` (`openrouter`), the

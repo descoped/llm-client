@@ -304,7 +304,7 @@ go test -v -race -count=1 ./...
 
 ## Live Smoke Test
 
-The smoke harness in `live_smoke_test.go` runs five sequential checks (`unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`, `list_models`) against every configured provider:
+The smoke harness in `live_smoke_test.go` runs its checks in order (`unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`, `prompt_cache` for Anthropic, `list_models`) against every configured provider:
 
 - **Offline loopback self-test (`TestSmokeHarnessLoopbackSelfTest`):** Runs during `go test -race ./...` outside CI (it is skipped when `CI` is set), verifying all six vendor protocols (`openai`, `gemini`, `anthropic`, `openrouter`, `azure`, `compat`) against `tck/server` using `tck/smoke-selftest`.
 - **Opt-in live vendor test (`TestLiveVendorSmoke`):** Skipped unless `LLM_CLIENT_LIVE_SMOKE=1` is set (for example via `just smoke-go`).

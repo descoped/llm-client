@@ -91,11 +91,27 @@ final class LiveSmokeTest {
             String deployment) {}
 
     /**
-     * Executes the 4 normative smoke checks in order against {@code provider}:
-     * {@code unary_text}, {@code stream_text}, {@code tool_roundtrip}, and
-     * {@code structured_output}.
+     * The prompt of the {@code prompt_cache} check: the same text in every language, longer than the
+     * vendor's minimum cacheable prompt.
      */
-    static void runSmokeTarget(LlmProvider provider, String targetName, String model) {
+    private static String cachePrompt() {
+        StringBuilder text = new StringBuilder("Reference list for the prompt cache check.\n");
+        for (int i = 1; i <= 40; i++) {
+            text.append("Entry ")
+                    .append(i)
+                    .append(": alpha bravo charlie delta echo foxtrot golf hotel india juliet")
+                    .append(" kilo lima mike.\n");
+        }
+        return text.append("Reply with exactly the single word OK.").toString();
+    }
+
+    /**
+     * Runs the smoke checks in order against {@code provider}: {@code unary_text}, {@code
+     * stream_text}, {@code tool_roundtrip}, {@code structured_output}, {@code prompt_cache} when
+     * {@code promptCache} is set, and {@code list_models}.
+     */
+    static void runSmokeTarget(
+            LlmProvider provider, String targetName, String model, boolean promptCache) {
         // 1. unary_text
         LlmRequest textRequest =
                 LlmRequest.builder(
@@ -173,7 +189,9 @@ final class LiveSmokeTest {
         LlmRequest turn1Req =
                 LlmRequest.builder(model, List.of(systemMsg, toolUserMsg), 256)
                         .tools(List.of(GET_WEATHER_TOOL))
-                        .toolChoice(new ToolChoice.Tool("get_weather"))
+                        // Auto, not forced: some models (Claude Opus 5.5, Fable 5.2) refuse a
+                        // forced tool choice, and the prompt asks for the tool.
+                        .toolChoice(new ToolChoice.Auto())
                         .build();
 
         LlmResponse turn1Resp = provider.dispatch(turn1Req, CancellationToken.none());
@@ -264,7 +282,34 @@ final class LiveSmokeTest {
                                 + structuredText);
         reportOk(targetName, model, "structured_output", structuredResp.usage());
 
-        // 5. list_models
+        // prompt_cache, for anthropic only: the one vendor whose wire the flag changes. The same
+        // request twice; the second reads the prompt the first wrote to the cache.
+        if (promptCache) {
+            LlmRequest cacheRequest =
+                    LlmRequest.builder(
+                                    model,
+                                    List.of(
+                                            Message.system(SYSTEM_PROMPT),
+                                            Message.user(cachePrompt())),
+                                    16)
+                            .promptCaching(true)
+                            .build();
+            LlmResponse first = provider.dispatch(cacheRequest, CancellationToken.none());
+            LlmResponse second = provider.dispatch(cacheRequest, CancellationToken.none());
+            long cached = second.usage().cachedTokens();
+            assertTrue(
+                    cached > 0 && cached <= second.usage().inputTokens(),
+                    () ->
+                            targetName
+                                    + " [prompt_cache]: expected 0 < cached_tokens <= input_tokens"
+                                    + " on call 2, got cached="
+                                    + cached
+                                    + " input="
+                                    + second.usage().inputTokens());
+            reportOk(targetName, model, "prompt_cache", first.usage(), second.usage());
+        }
+
+        // list_models
         List<ModelInfo> models = provider.listModels();
         assertFalse(models.isEmpty(), () -> targetName + " [list_models]: expected at least one model");
         for (ModelInfo info : models) {
@@ -288,9 +333,11 @@ final class LiveSmokeTest {
             String targetName, String model, String check, TokenUsage... usages) {
         long in = 0;
         long out = 0;
+        long cached = 0;
         for (TokenUsage usage : usages) {
             in += usage.inputTokens();
             out += usage.outputTokens();
+            cached += usage.cachedTokens();
         }
         System.out.println(
                 "[smoke] target="
@@ -302,7 +349,8 @@ final class LiveSmokeTest {
                         + " ok input_tokens="
                         + in
                         + " output_tokens="
-                        + out);
+                        + out
+                        + (check.equals("prompt_cache") ? " cached_tokens=" + cached : ""));
     }
 
     /** Writes the cassette to {@code SMOKE_CASSETTE_DIR/java-<target>.json} when that is set. */
@@ -419,7 +467,11 @@ final class LiveSmokeTest {
 
                 try (ProviderCredential _ = credential;
                         LlmProvider provider = LlmProviders.create(profile, credential)) {
-                    runSmokeTarget(provider, scenario.scenarioId(), scenario.model());
+                    runSmokeTarget(
+                            provider,
+                            scenario.scenarioId(),
+                            scenario.model(),
+                            scenario.kind() == ProviderKind.ANTHROPIC);
                 }
 
                 HttpRequest verifyReq =
@@ -483,7 +535,8 @@ final class LiveSmokeTest {
             try (ProviderCredential credential = target.openCredential();
                     RecordingProvider recorder =
                             new RecordingProvider(LlmProviders.create(target.profile(), credential))) {
-                runSmokeTarget(recorder, target.name(), target.model());
+                runSmokeTarget(
+                        recorder, target.name(), target.model(), target.name().equals("anthropic"));
                 writeCassette(recorder, target.name());
             } catch (RuntimeException | AssertionError e) {
                 String msg =
