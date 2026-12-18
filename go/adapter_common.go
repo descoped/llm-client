@@ -400,6 +400,44 @@ func parseOpenAIError(status int, body []byte, model string) (*LlmProviderError,
 	return nil, msg, false
 }
 
+// jsonInString writes JSON that goes into a string value of a vendor's wire (spec §7, "JSON
+// inside a string"): no whitespace, keys sorted by code point (encoding/json sorts map keys by
+// bytes, which for UTF-8 is code point order) and non-ASCII text as itself. encoding/json escapes
+// U+2028 and U+2029 even without HTML escaping, so those two escapes are written back as the
+// characters; the scan steps over whole escape sequences, so an escaped backslash followed by
+// "u2028" stays as it is.
+func jsonInString(v any) ([]byte, error) {
+	b, err := marshalJSONNoEscape(v)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Contains(b, []byte(`\u202`)) {
+		return b, nil
+	}
+	out := make([]byte, 0, len(b))
+	for i := 0; i < len(b); i++ {
+		if b[i] != '\\' || i+1 >= len(b) {
+			out = append(out, b[i])
+			continue
+		}
+		if b[i+1] == 'u' && i+6 <= len(b) {
+			switch string(b[i+2 : i+6]) {
+			case "2028":
+				out = append(out, "\u2028"...)
+				i += 5
+				continue
+			case "2029":
+				out = append(out, "\u2029"...)
+				i += 5
+				continue
+			}
+		}
+		out = append(out, b[i], b[i+1])
+		i++
+	}
+	return out, nil
+}
+
 func marshalJSONNoEscape(v any) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)

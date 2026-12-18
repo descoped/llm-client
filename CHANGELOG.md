@@ -12,6 +12,15 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **TypeScript, Python, Java and Go:** JSON that goes into a string value of a vendor's wire (a replayed tool call's
+  `arguments` on OpenAI Responses and Chat Completions, the `{"error": output}` wrap of an error tool result, and the
+  `tool_use_delta` the Gemini adapter makes from a whole `functionCall.args`) is written in one form in every language:
+  no whitespace, keys sorted by code point at every level, non-ASCII text as itself and control characters as short or
+  lowercase escapes (spec §7). Python wrote `{"city": "Oslo"}` with spaces and in the order received, TypeScript and
+  Java kept the order received (Java with uppercase escape hex), and Go escaped U+2028 and U+2029, so the same
+  conversation went out as different bytes. TCK cases `wire/openai-responses/replay-tool-arguments-canonical-json` and
+  `wire/openai-chat/replay-tool-arguments-canonical-json`, the first wire cases that replay tool calls and tool results
+  on OpenAI.
 - **TypeScript:** a vendor integer written with a fraction or an exponent (`"completion_tokens": 12.0`, `1e2`) is no longer read as an integer. `JSON.parse` gives `12.0` the same value as `12`, so TypeScript reported 12 tokens where Rust, Python, Java and Go report the count as unreported (spec §7). Integer fields are now read with the written form `JSON.parse` exposes; TCK wire case `wire/openai-chat/usage-counts-written-with-fraction-or-exponent-unreported` pins it in every language. Only vendor bodies and SSE data are read this way, and only whole numbers are recorded: tool arguments and the text `responseParseJson` reads are parsed as before. A runtime without `JSON.parse` source text access fails with `configuration` when a provider is built, before any request, instead of when the package is imported.
 - **TCK server:** verification is strict. The method matches case-sensitively; a header or query key sent twice, a
   malformed or non-UTF-8 query escape, or whitespace before a header's colon fails; a `delay_ms` or

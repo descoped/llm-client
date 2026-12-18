@@ -41,6 +41,7 @@ import {
   nonNegIntField,
   parseOpenAiError,
   parseOpenAiModelsList,
+  jsonInString,
 } from "./shared.js";
 
 export const OPENAI_DEFAULT_BASE_URL = "https://api.openai.com";
@@ -307,12 +308,12 @@ function buildResponsesBody(request: LlmRequest, stream: boolean): Record<string
             type: "function_call",
             call_id: block.id,
             name: block.name,
-            arguments: JSON.stringify(block.input),
+            arguments: jsonInString(block.input),
           });
           break;
         case "tool_result": {
           flushParts();
-          const wireOut = block.is_error ? JSON.stringify({ error: block.output }) : block.output;
+          const wireOut = block.is_error ? jsonInString({ error: block.output }) : block.output;
           inputItems.push({
             type: "function_call_output",
             call_id: block.tool_use_id,

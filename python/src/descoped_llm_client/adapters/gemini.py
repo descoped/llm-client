@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import uuid
 from collections.abc import Mapping
 from typing import Any, assert_never
@@ -13,6 +12,7 @@ from descoped_llm_client.adapters._common import (
     encode_path_segment,
     extract_single_system_text,
     json_body,
+    json_in_string,
     sum_token_counts,
 )
 from descoped_llm_client.credential import (
@@ -696,7 +696,7 @@ def _translate_gemini_sse(ev: SseEvent) -> list[StreamingChunk]:
                         else f"gemini:{name}:{uuid.uuid4()}"
                     )
                     raw_args = fc.get("args")
-                    args_str = "{}" if raw_args is None else json.dumps(raw_args)
+                    args_str = "{}" if raw_args is None else json_in_string(raw_args)
                     chunks.append(ToolUseStartChunk(id=call_id, name=name))
                     chunks.append(ToolUseDeltaChunk(partial_args=args_str))
                     if sig is not None:

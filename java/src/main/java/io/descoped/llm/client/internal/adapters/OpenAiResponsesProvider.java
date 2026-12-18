@@ -290,7 +290,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                             .build());
                     case ContentBlock.ToolUse(var id, var name, var input, _) -> {
                         flushParts(roleStr, pendingParts, inputItems);
-                        String args = JsonCodec.stringify(input);
+                        String args = AdapterSupport.jsonInString(input);
                         inputItems.add(
                                 JsonValue.objectBuilder()
                                         .put("type", "function_call")
@@ -303,7 +303,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                         flushParts(roleStr, pendingParts, inputItems);
                         String wireOut =
                                 isError
-                                        ? JsonCodec.stringify(
+                                        ? AdapterSupport.jsonInString(
                                                 JsonValue.objectBuilder()
                                                         .put("error", output)
                                                         .build())
