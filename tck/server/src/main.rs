@@ -1114,21 +1114,22 @@ mod tests {
             .join("..")
             .join("smoke-selftest");
         let scenarios = load_scenarios(&smoke_dir).expect("load smoke-selftest scenarios");
-        for id in [
-            "smoke/openai",
-            "smoke/gemini",
-            "smoke/anthropic",
-            "smoke/openrouter",
-            "smoke/azure",
-            "smoke/compat",
+        // Five checks, tool_roundtrip with two exchanges; anthropic adds prompt_cache's two.
+        for (id, exchanges) in [
+            ("smoke/openai", 6),
+            ("smoke/gemini", 6),
+            ("smoke/anthropic", 8),
+            ("smoke/openrouter", 6),
+            ("smoke/azure", 6),
+            ("smoke/compat", 6),
         ] {
             let sc = scenarios
                 .get(id)
                 .unwrap_or_else(|| panic!("missing smoke selftest scenario {id}"));
             assert_eq!(
                 sc.exchanges.len(),
-                6,
-                "smoke selftest scenario {id} must define 6 exchanges (5 checks, tool_roundtrip uses 2)"
+                exchanges,
+                "smoke selftest scenario {id} must define {exchanges} exchanges"
             );
         }
     }

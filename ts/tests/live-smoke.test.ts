@@ -79,6 +79,15 @@ function envNonEmpty(name: string): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+/** The prompt of the `prompt_cache` check: the same text in every language, longer than the vendor's minimum. */
+function cachePrompt(): string {
+  let text = "Reference list for the prompt cache check.\n";
+  for (let i = 1; i <= 40; i++) {
+    text += `Entry ${i}: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\n`;
+  }
+  return `${text}Reply with exactly the single word OK.`;
+}
+
 function reportOk(targetName: string, model: string, check: string, usage: TokenUsage): void {
   console.info(
     `[smoke] target=${targetName} model=${model} check=${check} ok input_tokens=${usage.input_tokens} output_tokens=${usage.output_tokens}`,
@@ -89,6 +98,7 @@ export async function runSmokeTarget(
   provider: LlmProvider,
   targetName: string,
   model: string,
+  promptCache: boolean,
 ): Promise<void> {
   // 1. unary_text
   const pongRequest = createRequest({
@@ -135,7 +145,8 @@ export async function runSmokeTarget(
     messages: [systemMessage(SYSTEM_PROMPT), userMessage(toolPrompt)],
     max_tokens: 256,
     tools: [WEATHER_TOOL],
-    tool_choice: { kind: "tool", name: "get_weather" },
+    // Auto, not forced: some models (Claude Opus 5.5, Fable 5.2) refuse a forced tool choice, and the prompt asks for the tool.
+    tool_choice: { kind: "auto" },
   });
 
   const turn1Resp = await provider.dispatch(turn1Req);
@@ -220,7 +231,29 @@ export async function runSmokeTarget(
   }
   reportOk(targetName, model, "structured_output", structuredResp.usage);
 
-  // 5. list_models
+  // prompt_cache, for anthropic only: the one vendor whose wire the flag changes. The same
+  // request twice; the second reads the prompt the first wrote to the cache.
+  if (promptCache) {
+    const cacheReq = createRequest({
+      model,
+      messages: [systemMessage(SYSTEM_PROMPT), userMessage(cachePrompt())],
+      max_tokens: 16,
+      prompt_caching: true,
+    });
+    const first = await provider.dispatch(cacheReq);
+    const second = await provider.dispatch(cacheReq);
+    const cached = second.usage.cached_tokens;
+    if (cached === 0 || cached > second.usage.input_tokens) {
+      throw new Error(
+        `${targetName} prompt_cache: expected 0 < cached_tokens <= input_tokens on call 2, got cached=${cached} input=${second.usage.input_tokens}`,
+      );
+    }
+    console.info(
+      `[smoke] target=${targetName} model=${model} check=prompt_cache ok input_tokens=${first.usage.input_tokens + second.usage.input_tokens} output_tokens=${first.usage.output_tokens + second.usage.output_tokens} cached_tokens=${first.usage.cached_tokens + cached}`,
+    );
+  }
+
+  // list_models
   const models = await provider.listModels();
   expect(models.length, `${targetName} list_models: at least one model`).toBeGreaterThan(0);
   for (const info of models) {
@@ -504,7 +537,12 @@ describe("@descoped/llm-client live smoke harness", () => {
           const { profile, credential } = scenario.build(begin.base_url);
           try {
             using provider = createProvider(profile, credential, SELFTEST_OPTIONS);
-            await runSmokeTarget(provider, scenario.targetName, scenario.model);
+            await runSmokeTarget(
+              provider,
+              scenario.targetName,
+              scenario.model,
+              scenario.scenarioId === "smoke/anthropic",
+            );
           } finally {
             credential?.close();
           }
@@ -559,7 +597,7 @@ describe("@descoped/llm-client live smoke harness", () => {
           // The recorder passes every call through and keeps the unary replies, so a passing
           // target leaves a cassette at no extra cost.
           using recorder = new RecordingProvider(createProvider(profile, credential));
-          await runSmokeTarget(recorder, target.targetName, target.model);
+          await runSmokeTarget(recorder, target.targetName, target.model, target.targetName === "anthropic");
           writeCassette(recorder, target.targetName);
         } catch (err) {
           const msg = `${target.targetName} (model=${target.model}): ${err instanceof Error ? err.message : String(err)}`;

@@ -79,7 +79,7 @@
             "body_contains": {
               "model": "gpt-6-luna",
               "max_output_tokens": 256,
-              "tool_choice": { "type": "function", "name": "get_weather" }
+              "tool_choice": "auto"
             }
           },
           "response": {
@@ -282,10 +282,7 @@
             "body_contains": {
               "generationConfig": { "maxOutputTokens": 256 },
               "toolConfig": {
-                "functionCallingConfig": {
-                  "mode": "ANY",
-                  "allowedFunctionNames": ["get_weather"]
-                }
+                "functionCallingConfig": { "mode": "AUTO" }
               }
             }
           },
@@ -504,7 +501,7 @@
             "body_contains": {
               "model": "claude-sonnet-4-6",
               "max_tokens": 256,
-              "tool_choice": { "type": "tool", "name": "get_weather" }
+              "tool_choice": { "type": "auto" }
             }
           },
           "response": {
@@ -620,6 +617,68 @@
         },
         {
           "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 16,
+              "cache_control": { "type": "ephemeral" }
+            },
+            "body_absent_keys": ["tools", "stream"]
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "msg_smoke_cache_1",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-6",
+              "content": [{ "type": "text", "text": "OK" }],
+              "stop_reason": "end_turn",
+              "usage": { "input_tokens": 14, "cache_creation_input_tokens": 1650, "cache_read_input_tokens": 0, "output_tokens": 1 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 16,
+              "cache_control": { "type": "ephemeral" }
+            },
+            "body_absent_keys": ["tools", "stream"]
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "msg_smoke_cache_2",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-6",
+              "content": [{ "type": "text", "text": "OK" }],
+              "stop_reason": "end_turn",
+              "usage": { "input_tokens": 14, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 1650, "output_tokens": 1 }
+            }
+          }
+        },
+        {
+          "expect_request": {
             "method": "GET",
             "path": "/v1/models",
             "query": {"limit": "1000"},
@@ -715,7 +774,7 @@
             "body_contains": {
               "model": "openai/gpt-6-luna",
               "max_tokens": 256,
-              "tool_choice": { "type": "function", "function": { "name": "get_weather" } }
+              "tool_choice": "auto"
             }
           },
           "response": {
@@ -921,7 +980,7 @@
             "body_contains": {
               "model": "gpt-6-luna",
               "max_completion_tokens": 256,
-              "tool_choice": { "type": "function", "function": { "name": "get_weather" } }
+              "tool_choice": "auto"
             }
           },
           "response": {
@@ -1122,7 +1181,7 @@
             "body_contains": {
               "model": "llama3.3",
               "max_tokens": 256,
-              "tool_choice": { "type": "function", "function": { "name": "get_weather" } }
+              "tool_choice": "auto"
             }
           },
           "response": {

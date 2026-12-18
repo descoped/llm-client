@@ -30,8 +30,8 @@ from descoped_llm_client import (
     TextBlock,
     TextDeltaChunk,
     TokenUsage,
+    ToolChoiceAuto,
     ToolChoiceNone,
-    ToolChoiceTool,
     ToolDefinition,
     ToolResultBlock,
     ToolUseBlock,
@@ -209,8 +209,23 @@ _SELFTEST_SPECS: tuple[_SelftestSpec, ...] = (
 )
 
 
-async def run_smoke_target(provider: LlmProvider, target_name: str, model: str) -> None:
-    """Run the 4-check smoke suite (unary, streaming, tool roundtrip, structured output)."""
+def _cache_prompt() -> str:
+    """The prompt of the prompt_cache check: the same text in every language, longer than the
+    vendor's minimum cacheable prompt."""
+    words = "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike"
+    lines = [f"Entry {i}: {words}.\n" for i in range(1, 41)]
+    return (
+        "Reference list for the prompt cache check.\n"
+        + "".join(lines)
+        + "Reply with exactly the single word OK."
+    )
+
+
+async def run_smoke_target(
+    provider: LlmProvider, target_name: str, model: str, prompt_cache: bool
+) -> None:
+    """Run the smoke checks: unary, streaming, tool roundtrip, structured output, prompt cache
+    (anthropic only) and list_models."""
     # 1. unary_text
     unary_req = LlmRequest(
         model=model,
@@ -270,7 +285,9 @@ async def run_smoke_target(provider: LlmProvider, target_name: str, model: str) 
         messages=(system_msg, tool_user_msg),
         max_tokens=256,
         tools=(_WEATHER_TOOL,),
-        tool_choice=ToolChoiceTool(name="get_weather"),
+        # Auto, not forced: some models (Claude Opus 5.5, Fable 5.2) refuse a forced tool
+        # choice, and the prompt asks for the tool.
+        tool_choice=ToolChoiceAuto(),
     )
     turn1_resp = await provider.dispatch(turn1_req)
     tool_uses = [block for block in turn1_resp.content if isinstance(block, ToolUseBlock)]
@@ -349,7 +366,25 @@ async def run_smoke_target(provider: LlmProvider, target_name: str, model: str) 
     )
     _report_ok(target_name, model, "structured_output", structured_resp.usage)
 
-    # 5. list_models
+    # prompt_cache, for anthropic only: the one vendor whose wire the flag changes. The same
+    # request twice; the second reads the prompt the first wrote to the cache.
+    if prompt_cache:
+        cache_req = LlmRequest(
+            model=model,
+            messages=(Message.system(_SYSTEM_PROMPT), Message.user(_cache_prompt())),
+            max_tokens=16,
+            prompt_caching=True,
+        )
+        first = await provider.dispatch(cache_req)
+        second = await provider.dispatch(cache_req)
+        cached = second.usage.cached_tokens
+        assert 0 < cached <= second.usage.input_tokens, (
+            f"{target_name}: prompt_cache expected 0 < cached_tokens <= input_tokens on call 2, "
+            f"got cached={cached} input={second.usage.input_tokens}"
+        )
+        _report_ok(target_name, model, "prompt_cache", first.usage, second.usage)
+
+    # list_models
     models = await provider.list_models()
     assert models, f"{target_name}: list_models returned no models"
     for info in models:
@@ -361,9 +396,11 @@ async def run_smoke_target(provider: LlmProvider, target_name: str, model: str) 
 def _report_ok(target_name: str, model: str, check: str, *usages: TokenUsage) -> None:
     input_tokens = sum(u.input_tokens for u in usages)
     output_tokens = sum(u.output_tokens for u in usages)
+    cached_tokens = sum(u.cached_tokens for u in usages)
+    cached = f" cached_tokens={cached_tokens}" if check == "prompt_cache" else ""
     print(
         f"[smoke] target={target_name} model={model} check={check} ok "
-        f"input_tokens={input_tokens} output_tokens={output_tokens}"
+        f"input_tokens={input_tokens} output_tokens={output_tokens}{cached}"
     )
 
 
@@ -523,7 +560,12 @@ async def test_smoke_harness_loopback_selftest() -> None:
                 cred_ctx = credential if credential is not None else contextlib.nullcontext()
                 with cred_ctx:
                     async with create_provider(profile, credential, ClientOptions()) as provider:
-                        await run_smoke_target(provider, spec.scenario_id, spec.model)
+                        await run_smoke_target(
+                            provider,
+                            spec.scenario_id,
+                            spec.model,
+                            spec.kind is ProviderKind.ANTHROPIC,
+                        )
 
                 verify_resp = await http.post(
                     f"{server.base_url}/__tck/session/{session_id}/verify"
@@ -575,7 +617,9 @@ async def test_live_vendor_smoke() -> None:
                 async with RecordingProvider(
                     create_provider(target.profile, target.credential, ClientOptions())
                 ) as recorder:
-                    await run_smoke_target(recorder, target.name, target.model)
+                    await run_smoke_target(
+                        recorder, target.name, target.model, target.name == "anthropic"
+                    )
                     _write_cassette(recorder, target.name)
         except (Exception, pytest.fail.Exception) as exc:
             msg = f"{target.name} ({target.model}): {exc}"

@@ -113,20 +113,31 @@ VENDORS: dict[str, Vendor] = {
 # Another environment variable the runners accept for a required one, never passed on itself.
 ALIASES = {"GEMINI_API_KEY": "GOOGLE_API_KEY"}
 
-# Per target: unary_text, stream_text, two tool_roundtrip turns and structured_output.
-# list_models is not billed.
-PAID_CALLS_PER_TARGET = 5
-# The cassette entries made from fixed inputs (unary_text, tool turn 1, structured_output);
-# tool turn 2 carries the vendor's call id, so it differs from run to run.
-FIXED_ENTRIES = (0, 1, 3)
+# The cassette entry of tool turn 2 carries the vendor's call id, so it differs from run to run;
+# every other entry is made from fixed inputs.
+TOOL_TURN_2 = 2
 
 OK = re.compile(
     r"\[smoke\] target=(\w+) model=\S+ check=(\w+) ok"
-    r"(?: input_tokens=(\d+) output_tokens=(\d+)| models=\d+)"
+    r"(?: input_tokens=(\d+) output_tokens=(\d+)(?: cached_tokens=(\d+))?| models=\d+)"
 )
 FAIL = re.compile(r"\[smoke\] FAIL (\w+)")
 # The order every runner checks a target in: a failure is at the first check not reported ok.
+# prompt_cache runs for anthropic only, the one vendor whose wire the caching flag changes.
 CHECKS = ("unary_text", "stream_text", "tool_roundtrip", "structured_output", "list_models")
+CACHE_CHECKS = (*CHECKS[:-1], "prompt_cache", CHECKS[-1])
+
+
+def checks_for(vendor: str) -> tuple[str, ...]:
+    return CACHE_CHECKS if vendor == "anthropic" else CHECKS
+
+
+def paid_calls(vendor: str) -> int:
+    """unary_text, stream_text, two tool turns, structured_output; prompt_cache adds two.
+
+    list_models is not billed.
+    """
+    return 5 + (2 if vendor == "anthropic" else 0)
 
 
 class SecretFileError(Exception):
@@ -181,14 +192,20 @@ def child_env(chosen: dict[str, dict[str, str]]) -> dict[str, str]:
 
 @dataclass
 class Outcome:
+    expected: tuple[str, ...]
     checks: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
+    cached_tokens: int = 0
     failed_at: str | None = None
+
+    @property
+    def complete(self) -> bool:
+        return self.checks == len(self.expected)
 
 
 def run_language(lang: str, chosen: dict[str, dict[str, str]]) -> tuple[dict[str, Outcome], int]:
-    outcomes = {name: Outcome() for name in chosen}
+    outcomes = {name: Outcome(checks_for(name)) for name in chosen}
     print(f"\n=== {lang}: {', '.join(chosen)}", flush=True)
     proc = subprocess.Popen(
         LANGUAGES[lang],
@@ -208,10 +225,13 @@ def run_language(lang: str, chosen: dict[str, dict[str, str]]) -> tuple[dict[str
                 outcome.checks += 1
                 outcome.input_tokens += int(m.group(3) or 0)
                 outcome.output_tokens += int(m.group(4) or 0)
+                outcome.cached_tokens += int(m.group(5) or 0)
         elif m := FAIL.search(line):
             outcome = outcomes.get(m.group(1))
             if outcome is not None and outcome.failed_at is None:
-                outcome.failed_at = CHECKS[min(outcome.checks, len(CHECKS) - 1)]
+                outcome.failed_at = outcome.expected[
+                    min(outcome.checks, len(outcome.expected) - 1)
+                ]
     return outcomes, proc.wait()
 
 
@@ -222,7 +242,7 @@ def compare_cassettes(vendor: str, langs: list[str]) -> str | None:
         if not path.is_file():
             continue
         entries = json.loads(path.read_text(encoding="utf-8"))["entries"]
-        digests[lang] = [entries[i]["request_digest"] for i in FIXED_ENTRIES if i < len(entries)]
+        digests[lang] = [e["request_digest"] for i, e in enumerate(entries) if i != TOOL_TURN_2]
     if len(digests) < 2:
         return None
     first_lang, first = next(iter(digests.items()))
@@ -287,7 +307,7 @@ def main() -> int:
         print(f"nothing to run: no vendor has its credentials (secrets directory: {directory})")
         return 1
 
-    calls = PAID_CALLS_PER_TARGET * len(chosen) * len(langs)
+    calls = sum(paid_calls(name) for name in chosen) * len(langs)
     print(
         f"vendors: {', '.join(chosen)}; languages: {', '.join(langs)}; at most {calls} paid calls"
     )
@@ -313,7 +333,7 @@ def main() -> int:
         for name, outcome in outcomes.items():
             # A target with no check reported and no failure never ran (a build that failed, a
             # toolchain missing): the exit code tells, and the vendor still runs in other languages.
-            if outcome.failed_at is not None or 0 < outcome.checks < len(CHECKS):
+            if outcome.failed_at is not None or (outcome.checks and not outcome.complete):
                 failed.setdefault(name, lang)
 
     print("\n=== summary")
@@ -325,12 +345,14 @@ def main() -> int:
             total_out += o.output_tokens
             if o.failed_at is not None:
                 state = f"FAIL at {o.failed_at}"
-            elif o.checks < len(CHECKS):
+            elif not o.complete:
                 state = f"incomplete ({o.checks} checks)"
             else:
                 state = "ok"
             ok = ok and state == "ok"
             tokens = f"input {o.input_tokens:>6}  output {o.output_tokens:>6}"
+            if o.cached_tokens:
+                tokens += f"  cached {o.cached_tokens:>6}"
             print(f"{lang:<7} {name:<11} {state:<24} {tokens}")
         if exits[lang] != 0 and all(o.failed_at is None for o in outcomes.values()):
             print(f"{lang:<7} exited {exits[lang]} without a smoke failure: see its output above")
