@@ -23,6 +23,8 @@ import {
   type LlmProvider,
   type LlmRequest,
   type LlmResponse,
+  type ProviderKind,
+  type ReasoningEffort,
   type Sampling,
   type StreamingChunk,
   type TokenUsage,
@@ -58,8 +60,59 @@ const WEATHER_TOOL_OUTPUT = '{"city":"Oslo","temp_c":2,"condition":"clear"}';
 const UNICODE_PROMPT =
   'Repeat this line exactly and write nothing else: Ærø Ωμέγα 日本語 مرحبا 🙂 "quoted" back\\slash';
 const UNICODE_NEEDLES: readonly string[] = ["Ærø", "日本語", "🙂"];
-/** A credential Anthropic refuses, for the `error_bad_key` check. */
-const BAD_ANTHROPIC_KEY = "sk-ant-api03-not-a-real-key";
+/** What differs between the vendors that run the edge checks. */
+interface EdgeVendor {
+  readonly kind: ProviderKind;
+  /** The profile id and the base URL variable of the provider that holds the refused key. */
+  readonly badKeyProfile: string;
+  readonly baseUrlEnv: string;
+  readonly badKey: string;
+  readonly unknownModel: string;
+  /** The adapter's `min_output_tokens`: the smallest `max_tokens` a request may carry. */
+  readonly minTokens: number;
+  /** `top_k` is refused before the network (the adapter has no such parameter), not sent. */
+  readonly topKPreflight: boolean;
+  /** Replayed thinking is checked by its signature (Anthropic) or encrypted content (OpenAI). */
+  readonly thinkingSigned: boolean;
+}
+
+const ANTHROPIC_EDGES: EdgeVendor = {
+  kind: "anthropic",
+  badKeyProfile: "smoke-anthropic-bad-key",
+  baseUrlEnv: "SMOKE_ANTHROPIC_BASE_URL",
+  badKey: "sk-ant-api03-not-a-real-key",
+  unknownModel: "claude-no-such-model",
+  minTokens: 1,
+  topKPreflight: false,
+  thinkingSigned: true,
+};
+
+const OPENAI_EDGES: EdgeVendor = {
+  kind: "openai",
+  badKeyProfile: "smoke-openai-bad-key",
+  baseUrlEnv: "SMOKE_OPENAI_BASE_URL",
+  badKey: "sk-proj-not-a-real-key",
+  unknownModel: "gpt-no-such-model",
+  minTokens: 16,
+  topKPreflight: true,
+  thinkingSigned: false,
+};
+
+/** The edge checks of a provider kind, if it has them. */
+function edgeVendor(kind: ProviderKind): EdgeVendor | undefined {
+  switch (kind) {
+    case "anthropic":
+      return ANTHROPIC_EDGES;
+    case "openai":
+      return OPENAI_EDGES;
+    case "openai_compatible":
+    case "gemini":
+    case "openrouter":
+      return undefined;
+  }
+}
+
+const REASONING_LEVELS: readonly ReasoningEffort[] = ["none", "minimal", "low", "medium", "high"];
 const PONG_PROMPT = "Reply with exactly the single word PONG.";
 /** How long `cancel_stream` waits for the stream to end as cancelled. */
 const CANCEL_WAIT_MS = 30_000;
@@ -100,7 +153,7 @@ function envNonEmpty(name: string): string | undefined {
 /** The prompt of the `prompt_cache` check: the same text in every language, longer than the vendor's minimum. */
 function cachePrompt(): string {
   let text = "Reference list for the prompt cache check.\n";
-  for (let i = 1; i <= 40; i++) {
+  for (let i = 1; i <= 80; i++) {
     text += `Entry ${i}: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\n`;
   }
   return `${text}Reply with exactly the single word OK.`;
@@ -249,8 +302,8 @@ export async function runSmokeTarget(
   }
   reportOk(targetName, model, "structured_output", structuredResp.usage);
 
-  // prompt_cache, for anthropic only: the one vendor whose wire the flag changes. The same
-  // request twice; the second reads the prompt the first wrote to the cache.
+  // prompt_cache, for anthropic (whose wire the flag changes) and openai (which caches a long
+  // prompt on its own). The same request twice; the second reads what the first cached.
   if (promptCache) {
     const cacheReq = createRequest({
       model,
@@ -282,20 +335,24 @@ export async function runSmokeTarget(
 }
 
 // ---------------------------------------------------------------------------------------------
-// Anthropic edge checks: every request feature the Anthropic adapter maps, run live once per
-// language after the shared checks. `recorded` keeps the replies of requests built from fixed
-// inputs; `direct` serves the calls whose request carries an earlier reply (or a stream), and
-// `badKey` holds a credential Anthropic refuses.
+// Edge checks (Anthropic and OpenAI): every request feature the adapter maps, run live once
+// per language after the shared checks. `recorded` keeps the replies of requests built from
+// fixed inputs; `direct` serves the calls whose request carries an earlier reply (or a stream),
+// and `badKey` holds a credential the vendor refuses.
 
 type ToolUseBlock = Extract<ContentBlock, { kind: "tool_use" }>;
 
-function anthropicBadKeyProvider(baseUrl: string | undefined, options?: ClientOptions): LlmProvider {
+function badKeyProvider(
+  vendor: EdgeVendor,
+  baseUrl: string | undefined,
+  options?: ClientOptions,
+): LlmProvider {
   const profile = ProviderProfile.create({
-    id: "smoke-anthropic-bad-key",
-    kind: "anthropic",
+    id: vendor.badKeyProfile,
+    kind: vendor.kind,
     ...(baseUrl !== undefined ? { base_url: baseUrl } : {}),
   });
-  const credential = ProviderCredential.apiKey(BAD_ANTHROPIC_KEY);
+  const credential = ProviderCredential.apiKey(vendor.badKey);
   try {
     return createProvider(profile, credential, options);
   } finally {
@@ -324,6 +381,24 @@ function report(targetName: string, model: string, check: string, usages: readon
   const output = usages.reduce((sum, u) => sum + u.output_tokens, 0);
   console.info(
     `[smoke] target=${targetName} model=${model} check=${check} ok input_tokens=${input} output_tokens=${output}`,
+  );
+}
+
+/**
+ * One line for a check that sends one request per parameter value: which were accepted (`:ok`),
+ * refused by the model (`:refused`) or refused before the network (`:preflight`).
+ */
+function reportParams(
+  targetName: string,
+  model: string,
+  check: string,
+  usages: readonly TokenUsage[],
+  seen: readonly string[],
+): void {
+  const input = usages.reduce((sum, u) => sum + u.input_tokens, 0);
+  const output = usages.reduce((sum, u) => sum + u.output_tokens, 0);
+  console.info(
+    `[smoke] target=${targetName} model=${model} check=${check} ok input_tokens=${input} output_tokens=${output} ${seen.join(",")}`,
   );
 }
 
@@ -358,12 +433,12 @@ async function streamCollect(
     switch (chunk.kind) {
       case "thinking_delta":
       case "thinking_signature":
+      case "thinking_encrypted":
       case "tool_use_start":
       case "tool_use_delta":
         seen.push(chunk.kind);
         break;
       case "text_delta":
-      case "thinking_encrypted":
       case "redacted_thinking":
       case "tool_use_signature":
       case "tool_use_stop":
@@ -377,7 +452,8 @@ async function streamCollect(
   return { resp: aggregator.finalize(), seen };
 }
 
-export async function runAnthropicEdges(
+export async function runEdges(
+  vendor: EdgeVendor,
   recorded: LlmProvider,
   direct: LlmProvider,
   badKey: LlmProvider,
@@ -406,24 +482,30 @@ export async function runAnthropicEdges(
     report(targetName, model, "unicode", [resp.usage]);
   }
 
-  // reasoning_none: thinking disabled, so the reply holds no thinking; a model may refuse it.
+  // reasoning: every level, one call each; `none` sends thinking disabled, so its reply holds
+  // no thinking. A model may refuse any level.
   {
-    const req = createRequest({ model, messages: pongMessages, max_tokens: 64, reasoning: "none" });
-    let resp: LlmResponse | undefined;
-    try {
-      resp = await recorded.dispatch(req);
-    } catch (e) {
-      if (!refusedByModel(e)) {
-        throw fail("reasoning_none", `dispatch failed: ${errorText(e)}`);
+    const usages: TokenUsage[] = [];
+    const seen: string[] = [];
+    for (const level of REASONING_LEVELS) {
+      const req = createRequest({ model, messages: pongMessages, max_tokens: 256, reasoning: level });
+      let resp: LlmResponse;
+      try {
+        resp = await recorded.dispatch(req);
+      } catch (e) {
+        if (!refusedByModel(e)) {
+          throw fail("reasoning", `${level} dispatch failed: ${errorText(e)}`);
+        }
+        seen.push(`${level}:refused`);
+        continue;
       }
-      reportRefused(targetName, model, "reasoning_none", e);
-    }
-    if (resp !== undefined) {
-      if (resp.content.some((b) => b.kind === "thinking")) {
-        throw fail("reasoning_none", "returned thinking with reasoning none");
+      if (level === "none" && resp.content.some((b) => b.kind === "thinking")) {
+        throw fail("reasoning", "none returned thinking");
       }
-      report(targetName, model, "reasoning_none", [resp.usage]);
+      seen.push(`${level}:ok`);
+      usages.push(resp.usage);
     }
+    reportParams(targetName, model, "reasoning", usages, seen);
   }
 
   // max_tokens: a reply cut at the caller's limit finishes as max_tokens.
@@ -431,7 +513,7 @@ export async function runAnthropicEdges(
     const req = createRequest({
       model,
       messages: [systemMessage(SYSTEM_PROMPT), userMessage("Count from 1 to 50, separated by spaces.")],
-      max_tokens: 1,
+      max_tokens: vendor.minTokens,
     });
     const resp = await recorded.dispatch(req).catch((e: unknown) => {
       throw fail("max_tokens", `dispatch failed: ${errorText(e)}`);
@@ -452,7 +534,22 @@ export async function runAnthropicEdges(
       ["top_k", { top_k: 1 }],
     ];
     for (const [name, sampling] of variants) {
+      const preflight = name === "top_k" && vendor.topKPreflight;
       const req = createRequest({ model, messages: pongMessages, max_tokens: 64, sampling });
+      if (preflight) {
+        let outcome: string;
+        try {
+          const resp = await recorded.dispatch(req);
+          outcome = `a reply from ${resp.model_id}`;
+        } catch (e) {
+          if (e instanceof LlmClientError && e.kind === "configuration") {
+            seen.push(`${name}:preflight`);
+            continue;
+          }
+          outcome = errorText(e);
+        }
+        throw fail("sampling", `${name} expected a configuration refusal, got ${outcome}`);
+      }
       let resp: LlmResponse;
       try {
         resp = await recorded.dispatch(req);
@@ -469,11 +566,7 @@ export async function runAnthropicEdges(
       seen.push(`${name}:ok`);
       usages.push(resp.usage);
     }
-    const input = usages.reduce((sum, u) => sum + u.input_tokens, 0);
-    const output = usages.reduce((sum, u) => sum + u.output_tokens, 0);
-    console.info(
-      `[smoke] target=${targetName} model=${model} check=sampling ok input_tokens=${input} output_tokens=${output} ${seen.join(",")}`,
-    );
+    reportParams(targetName, model, "sampling", usages, seen);
   }
 
   // structured_reasoning: a JSON schema together with adaptive thinking, one output_config.
@@ -488,19 +581,27 @@ export async function runAnthropicEdges(
       reasoning: "low",
       response_format: { kind: "json_schema", name: "smoke_answer", schema: SMOKE_ANSWER_SCHEMA },
     });
-    const resp = await recorded.dispatch(req).catch((e: unknown) => {
-      throw fail("structured_reasoning", `dispatch failed: ${errorText(e)}`);
-    });
-    let parsed: unknown;
+    let resp: LlmResponse | undefined;
     try {
-      parsed = JSON.parse(concatText(resp.content).trim());
+      resp = await recorded.dispatch(req);
     } catch (e) {
-      throw fail("structured_reasoning", `reply is not JSON: ${errorText(e)}`);
+      if (!refusedByModel(e)) {
+        throw fail("structured_reasoning", `dispatch failed: ${errorText(e)}`);
+      }
+      reportRefused(targetName, model, "structured_reasoning", e);
     }
-    if (!isPlainObject(parsed) || parsed["ok"] !== true || parsed["answer"] !== 42) {
-      throw fail("structured_reasoning", `unexpected JSON ${JSON.stringify(parsed)}`);
+    if (resp !== undefined) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(concatText(resp.content).trim());
+      } catch (e) {
+        throw fail("structured_reasoning", `reply is not JSON: ${errorText(e)}`);
+      }
+      if (!isPlainObject(parsed) || parsed["ok"] !== true || parsed["answer"] !== 42) {
+        throw fail("structured_reasoning", `unexpected JSON ${JSON.stringify(parsed)}`);
+      }
+      report(targetName, model, "structured_reasoning", [resp.usage]);
     }
-    report(targetName, model, "structured_reasoning", [resp.usage]);
   }
 
   // tool_choice_required: the model must call a tool.
@@ -591,8 +692,9 @@ export async function runAnthropicEdges(
     report(targetName, model, "stream_tool", [resp.usage]);
   }
 
-  // thinking_replay: streamed adaptive thinking with its signature, then the reply replayed
-  // verbatim with the tool result; Anthropic checks the signature.
+  // thinking_replay: streamed reasoning with its signature (Anthropic) or encrypted content
+  // (OpenAI), then the reply replayed verbatim with the tool result; the vendor checks it. A
+  // model without reasoning refuses the level.
   {
     const turn1 = weatherRequest(
       model,
@@ -600,38 +702,52 @@ export async function runAnthropicEdges(
       4096,
       { tool_choice: { kind: "auto" }, reasoning: "high" },
     );
-    const { resp: turn1Resp, seen } = await streamCollect(direct, turn1).catch((e: unknown) => {
-      throw fail("thinking_replay", `turn 1 stream failed: ${errorText(e)}`);
-    });
-    const signed = turn1Resp.content.some(
-      (b) => b.kind === "thinking" && b.signature !== undefined && b.signature.length > 0,
-    );
-    const calls = responseToolUses(turn1Resp);
-    if (!signed || !seen.includes("thinking_signature") || calls.length === 0) {
-      throw fail(
-        "thinking_replay",
-        `expected signed thinking and a tool call, saw ${JSON.stringify(seen)} and ${calls.length} calls`,
-      );
+    let collected: { resp: LlmResponse; seen: StreamingChunk["kind"][] } | undefined;
+    try {
+      collected = await streamCollect(direct, turn1);
+    } catch (e) {
+      if (!refusedByModel(e)) {
+        throw fail("thinking_replay", `turn 1 stream failed: ${errorText(e)}`);
+      }
+      reportRefused(targetName, model, "thinking_replay", e);
     }
-    const turn2 = createRequest({
-      model,
-      messages: [
-        ...turn1.messages,
-        toAssistantMessage(turn1Resp),
-        toolResultsMessage(calls.map((call) => toolResultBlock(call.id, WEATHER_TOOL_OUTPUT))),
-      ],
-      max_tokens: 4096,
-      tools: [WEATHER_TOOL],
-      tool_choice: { kind: "auto" },
-      reasoning: "high",
-    });
-    const turn2Resp = await direct.dispatch(turn2).catch((e: unknown) => {
-      throw fail("thinking_replay", `turn 2 failed: ${errorText(e)}`);
-    });
-    if (concatText(turn2Resp.content).trim().length === 0) {
-      throw fail("thinking_replay", "turn 2 returned no text");
+    if (collected !== undefined) {
+      const { resp: turn1Resp, seen } = collected;
+      const chunk: StreamingChunk["kind"] = vendor.thinkingSigned ? "thinking_signature" : "thinking_encrypted";
+      const proof = turn1Resp.content.some((b) => {
+        if (b.kind !== "thinking") {
+          return false;
+        }
+        const value = vendor.thinkingSigned ? b.signature : b.encrypted;
+        return value !== undefined && value.length > 0;
+      });
+      const calls = responseToolUses(turn1Resp);
+      if (!proof || !seen.includes(chunk) || calls.length === 0) {
+        throw fail(
+          "thinking_replay",
+          `expected replayable thinking (${chunk}) and a tool call, saw ${JSON.stringify(seen)} and ${calls.length} calls`,
+        );
+      }
+      const turn2 = createRequest({
+        model,
+        messages: [
+          ...turn1.messages,
+          toAssistantMessage(turn1Resp),
+          toolResultsMessage(calls.map((call) => toolResultBlock(call.id, WEATHER_TOOL_OUTPUT))),
+        ],
+        max_tokens: 4096,
+        tools: [WEATHER_TOOL],
+        tool_choice: { kind: "auto" },
+        reasoning: "high",
+      });
+      const turn2Resp = await direct.dispatch(turn2).catch((e: unknown) => {
+        throw fail("thinking_replay", `turn 2 failed: ${errorText(e)}`);
+      });
+      if (concatText(turn2Resp.content).trim().length === 0) {
+        throw fail("thinking_replay", "turn 2 returned no text");
+      }
+      report(targetName, model, "thinking_replay", [turn1Resp.usage, turn2Resp.usage]);
     }
-    report(targetName, model, "thinking_replay", [turn1Resp.usage, turn2Resp.usage]);
   }
 
   // cancel_stream: cancelling after the first text delta ends the stream as cancelled.
@@ -707,7 +823,7 @@ export async function runAnthropicEdges(
   await expectStatus(
     "error_unknown_model",
     direct,
-    createRequest({ model: "claude-no-such-model", messages: [userMessage(PONG_PROMPT)], max_tokens: 16 }),
+    createRequest({ model: vendor.unknownModel, messages: [userMessage(PONG_PROMPT)], max_tokens: 16 }),
     404,
   );
   await expectStatus(
@@ -829,6 +945,18 @@ interface LiveTargetConfig {
     profile: ProviderProfile;
     credential: ProviderCredential | undefined;
   };
+}
+
+/** The edge checks of a live target, by its name: only the direct vendors have them. */
+function liveEdgeVendor(targetName: string): EdgeVendor | undefined {
+  switch (targetName) {
+    case "anthropic":
+      return ANTHROPIC_EDGES;
+    case "openai":
+      return OPENAI_EDGES;
+    default:
+      return undefined;
+  }
 }
 
 function discoverLiveTargets(): LiveTargetConfig[] {
@@ -992,11 +1120,11 @@ describe("@descoped/llm-client live smoke harness", () => {
           const { profile, credential } = scenario.build(begin.base_url);
           try {
             using provider = createProvider(profile, credential, SELFTEST_OPTIONS);
-            const anthropic = profile.kind === "anthropic";
-            await runSmokeTarget(provider, scenario.targetName, scenario.model, anthropic);
-            if (anthropic) {
-              using badKey = anthropicBadKeyProvider(begin.base_url, SELFTEST_OPTIONS);
-              await runAnthropicEdges(provider, provider, badKey, scenario.targetName, scenario.model);
+            const edges = edgeVendor(profile.kind);
+            await runSmokeTarget(provider, scenario.targetName, scenario.model, edges !== undefined);
+            if (edges !== undefined) {
+              using badKey = badKeyProvider(edges, begin.base_url, SELFTEST_OPTIONS);
+              await runEdges(edges, provider, provider, badKey, scenario.targetName, scenario.model);
             }
           } finally {
             credential?.close();
@@ -1054,11 +1182,13 @@ describe("@descoped/llm-client live smoke harness", () => {
           // Closing the recorder closes `direct`, the provider it wraps.
           const direct = createProvider(profile, credential);
           using recorder = new RecordingProvider(direct);
-          const anthropic = target.targetName === "anthropic";
-          await runSmokeTarget(recorder, target.targetName, target.model, anthropic);
-          if (anthropic) {
-            using badKey = anthropicBadKeyProvider(envNonEmpty("SMOKE_ANTHROPIC_BASE_URL"));
-            await runAnthropicEdges(recorder, direct, badKey, target.targetName, target.model);
+          // Only the direct vendors run the edge checks (azure and compat are also
+          // openai_compatible, openrouter fronts other vendors).
+          const edges = liveEdgeVendor(target.targetName);
+          await runSmokeTarget(recorder, target.targetName, target.model, edges !== undefined);
+          if (edges !== undefined) {
+            using badKey = badKeyProvider(edges, envNonEmpty(edges.baseUrlEnv));
+            await runEdges(edges, recorder, direct, badKey, target.targetName, target.model);
           }
           writeCassette(recorder, target.targetName);
         } catch (err) {

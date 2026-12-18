@@ -26,6 +26,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -53,8 +54,71 @@ final class LiveSmokeTest {
 
     private static final List<String> UNICODE_NEEDLES = List.of("Ærø", "日本語", "🙂");
 
-    /** A credential Anthropic refuses, for the {@code error_bad_key} check. */
-    private static final String BAD_ANTHROPIC_KEY = "sk-ant-api03-not-a-real-key";
+    /**
+     * What differs between the vendors that run the edge checks.
+     *
+     * @param kind the provider kind
+     * @param badKeyProfile the profile id of the provider that holds the refused key
+     * @param baseUrlEnv the base URL variable of that provider
+     * @param badKey a credential the vendor refuses, for the {@code error_bad_key} check
+     * @param unknownModel a model the vendor does not have, for {@code error_unknown_model}
+     * @param minTokens the adapter's {@code min_output_tokens}: the smallest {@code max_tokens} a
+     *     request may carry
+     * @param topKPreflight {@code top_k} is refused before the network (the adapter has no such
+     *     parameter), not sent
+     * @param thinkingSigned replayed thinking is checked by its signature (Anthropic) or its
+     *     encrypted content (OpenAI)
+     */
+    private record EdgeVendor(
+            ProviderKind kind,
+            String badKeyProfile,
+            String baseUrlEnv,
+            String badKey,
+            String unknownModel,
+            int minTokens,
+            boolean topKPreflight,
+            boolean thinkingSigned) {}
+
+    private static final EdgeVendor ANTHROPIC_EDGES =
+            new EdgeVendor(
+                    ProviderKind.ANTHROPIC,
+                    "smoke-anthropic-bad-key",
+                    "SMOKE_ANTHROPIC_BASE_URL",
+                    "sk-ant-api03-not-a-real-key",
+                    "claude-no-such-model",
+                    1,
+                    false,
+                    true);
+
+    private static final EdgeVendor OPENAI_EDGES =
+            new EdgeVendor(
+                    ProviderKind.OPENAI,
+                    "smoke-openai-bad-key",
+                    "SMOKE_OPENAI_BASE_URL",
+                    "sk-proj-not-a-real-key",
+                    "gpt-no-such-model",
+                    16,
+                    true,
+                    false);
+
+    /** The edge checks of a provider kind, if it has them. */
+    private static Optional<EdgeVendor> edgeVendor(ProviderKind kind) {
+        return switch (kind) {
+            case ANTHROPIC -> Optional.of(ANTHROPIC_EDGES);
+            case OPENAI -> Optional.of(OPENAI_EDGES);
+            case OPENAI_COMPATIBLE, GEMINI, OPENROUTER -> Optional.empty();
+        };
+    }
+
+    private record ReasoningLevel(String name, ReasoningEffort effort) {}
+
+    private static final List<ReasoningLevel> REASONING_LEVELS =
+            List.of(
+                    new ReasoningLevel("none", ReasoningEffort.NONE),
+                    new ReasoningLevel("minimal", ReasoningEffort.MINIMAL),
+                    new ReasoningLevel("low", ReasoningEffort.LOW),
+                    new ReasoningLevel("medium", ReasoningEffort.MEDIUM),
+                    new ReasoningLevel("high", ReasoningEffort.HIGH));
 
     private static final String PONG_PROMPT = "Reply with exactly the single word PONG.";
 
@@ -116,7 +180,7 @@ final class LiveSmokeTest {
      */
     private static String cachePrompt() {
         StringBuilder text = new StringBuilder("Reference list for the prompt cache check.\n");
-        for (int i = 1; i <= 40; i++) {
+        for (int i = 1; i <= 80; i++) {
             text.append("Entry ")
                     .append(i)
                     .append(": alpha bravo charlie delta echo foxtrot golf hotel india juliet")
@@ -302,8 +366,8 @@ final class LiveSmokeTest {
                                 + structuredText);
         reportOk(targetName, model, "structured_output", structuredResp.usage());
 
-        // prompt_cache, for anthropic only: the one vendor whose wire the flag changes. The same
-        // request twice; the second reads the prompt the first wrote to the cache.
+        // prompt_cache, for anthropic (whose wire the flag changes) and openai (which caches a long
+        // prompt on its own). The same request twice; the second reads what the first cached.
         if (promptCache) {
             LlmRequest cacheRequest =
                     LlmRequest.builder(
@@ -374,20 +438,19 @@ final class LiveSmokeTest {
     }
 
     // -----------------------------------------------------------------------------------------
-    // Anthropic edge checks: every request feature the Anthropic adapter maps, run live once per
-    // language after the shared checks. `recorded` keeps the replies of requests built from fixed
-    // inputs; `direct` serves the calls whose request carries an earlier reply (or a stream), and
-    // `badKey` holds a credential Anthropic refuses.
+    // Edge checks (Anthropic and OpenAI): every request feature the adapter maps, run live once
+    // per language after the shared checks. `recorded` keeps the replies of requests built from
+    // fixed inputs; `direct` serves the calls whose request carries an earlier reply (or a
+    // stream), and `badKey` holds a credential the vendor refuses.
 
-    /** A provider for Anthropic at {@code baseUrl} (the vendor when null) with a refused key. */
-    private static LlmProvider anthropicBadKeyProvider(String baseUrl) {
+    /** A provider for {@code vendor} at {@code baseUrl} (its own when null) with a refused key. */
+    private static LlmProvider badKeyProvider(EdgeVendor vendor, String baseUrl) {
         ProviderProfile profile =
                 ProviderProfile.of(
-                        ProviderProfileParams.builder(
-                                        "smoke-anthropic-bad-key", ProviderKind.ANTHROPIC)
+                        ProviderProfileParams.builder(vendor.badKeyProfile(), vendor.kind())
                                 .baseUrl(baseUrl)
                                 .build());
-        try (ProviderCredential credential = ProviderCredential.apiKey(BAD_ANTHROPIC_KEY)) {
+        try (ProviderCredential credential = ProviderCredential.apiKey(vendor.badKey())) {
             return LlmProviders.create(profile, credential);
         }
     }
@@ -468,6 +531,38 @@ final class LiveSmokeTest {
                         + ")");
     }
 
+    /**
+     * One line for a check that sends one request per parameter value: which were accepted
+     * ({@code :ok}), refused by the model ({@code :refused}) or refused before the network ({@code
+     * :preflight}).
+     */
+    private static void reportParams(
+            String targetName,
+            String model,
+            String check,
+            List<TokenUsage> usages,
+            List<String> seen) {
+        long in = 0;
+        long out = 0;
+        for (TokenUsage usage : usages) {
+            in += usage.inputTokens();
+            out += usage.outputTokens();
+        }
+        System.out.println(
+                "[smoke] target="
+                        + targetName
+                        + " model="
+                        + model
+                        + " check="
+                        + check
+                        + " ok input_tokens="
+                        + in
+                        + " output_tokens="
+                        + out
+                        + " "
+                        + String.join(",", seen));
+    }
+
     private static AssertionError edgeFailure(String targetName, String check, String message) {
         return new AssertionError(targetName + " [" + check + "]: " + message);
     }
@@ -504,10 +599,10 @@ final class LiveSmokeTest {
                         switch (chunk) {
                             case StreamingChunk.ThinkingDelta _ -> "thinking_delta";
                             case StreamingChunk.ThinkingSignature _ -> "thinking_signature";
+                            case StreamingChunk.ThinkingEncrypted _ -> "thinking_encrypted";
                             case StreamingChunk.ToolUseStart _ -> "tool_use_start";
                             case StreamingChunk.ToolUseDelta _ -> "tool_use_delta";
                             case StreamingChunk.TextDelta _,
-                                    StreamingChunk.ThinkingEncrypted _,
                                     StreamingChunk.RedactedThinking _,
                                     StreamingChunk.ToolUseSignature _,
                                     StreamingChunk.ToolUseStop _,
@@ -526,13 +621,110 @@ final class LiveSmokeTest {
         }
     }
 
+    /** The {@code structured_reasoning} reply: JSON with {@code ok} true and {@code answer} 42. */
+    private static void checkStructuredReasoning(
+            LlmResponse structuredResp, String targetName, String model) {
+        String structuredText = concatText(structuredResp.content()).trim();
+        JsonValue.JsonObject structured;
+        try {
+            structured =
+                    JsonCodec.parse(structuredText)
+                            .asObject()
+                            .orElseThrow(
+                                    () ->
+                                            edgeFailure(
+                                                    targetName,
+                                                    "structured_reasoning",
+                                                    "unexpected JSON " + structuredText));
+        } catch (RuntimeException e) {
+            throw edgeFailure(
+                    targetName,
+                    "structured_reasoning",
+                    "reply is not JSON: " + e.getMessage(),
+                    e);
+        }
+        if (!structured.getBoolean("ok").equals(Optional.of(Boolean.TRUE))
+                || !structured.getLong("answer").equals(Optional.of(42L))) {
+            throw edgeFailure(
+                    targetName, "structured_reasoning", "unexpected JSON " + structuredText);
+        }
+        reportOk(targetName, model, "structured_reasoning", structuredResp.usage());
+    }
+
     /**
-     * Runs the Anthropic edge checks in order: {@code unicode}, {@code reasoning_none}, {@code
+     * Turn 2 of {@code thinking_replay}: checks that turn 1 carried replayable thinking and a tool
+     * call, then replays it verbatim with the tool result.
+     */
+    private static void thinkingReplay(
+            EdgeVendor vendor,
+            LlmProvider direct,
+            LlmRequest replayTurn1,
+            Streamed replay1,
+            String targetName,
+            String model) {
+        boolean proof =
+                replay1.response().content().stream()
+                        .anyMatch(
+                                b ->
+                                        b instanceof ContentBlock.Thinking t
+                                                && !Objects.requireNonNullElse(
+                                                                vendor.thinkingSigned()
+                                                                        ? t.signature()
+                                                                        : t.encrypted(),
+                                                                "")
+                                                        .isEmpty());
+        String chunk = vendor.thinkingSigned() ? "thinking_signature" : "thinking_encrypted";
+        List<ContentBlock.ToolUse> replayCalls = replay1.response().toolUses();
+        if (!proof || !replay1.seen().contains(chunk) || replayCalls.isEmpty()) {
+            throw edgeFailure(
+                    targetName,
+                    "thinking_replay",
+                    "expected replayable thinking ("
+                            + chunk
+                            + ") and a tool call, saw "
+                            + replay1.seen()
+                            + " and "
+                            + replayCalls.size()
+                            + " calls");
+        }
+        List<ContentBlock.ToolResult> replayResults = new ArrayList<>();
+        for (ContentBlock.ToolUse call : replayCalls) {
+            replayResults.add(ContentBlock.toolResult(call.id(), TOOL_OUTPUT_OSLO));
+        }
+        List<Message> replayMessages = new ArrayList<>(replayTurn1.messages());
+        replayMessages.add(replay1.response().toAssistantMessage());
+        replayMessages.add(Message.toolResults(replayResults));
+        LlmRequest replayTurn2 =
+                LlmRequest.builder(model, replayMessages, 4096)
+                        .tools(List.of(GET_WEATHER_TOOL))
+                        .toolChoice(new ToolChoice.Auto())
+                        .reasoning(ReasoningEffort.HIGH)
+                        .build();
+        LlmResponse replayResp2;
+        try {
+            replayResp2 = direct.dispatch(replayTurn2, CancellationToken.none());
+        } catch (LlmProviderException e) {
+            throw edgeFailure(targetName, "thinking_replay", "turn 2 failed: " + e.getMessage(), e);
+        }
+        if (concatText(replayResp2.content()).isBlank()) {
+            throw edgeFailure(targetName, "thinking_replay", "turn 2 returned no text");
+        }
+        reportOk(
+                targetName,
+                model,
+                "thinking_replay",
+                replay1.response().usage(),
+                replayResp2.usage());
+    }
+
+    /**
+     * Runs the edge checks of {@code vendor} in order: {@code unicode}, {@code reasoning}, {@code
      * max_tokens}, {@code sampling}, {@code structured_reasoning}, {@code tool_choice_required},
      * {@code parallel_tools}, {@code stream_tool}, {@code thinking_replay}, {@code cancel_stream},
      * {@code error_unknown_model} and {@code error_bad_key}.
      */
-    static void runAnthropicEdges(
+    private static void runEdges(
+            EdgeVendor vendor,
             LlmProvider recorded,
             LlmProvider direct,
             LlmProvider badKey,
@@ -562,22 +754,42 @@ final class LiveSmokeTest {
         }
         reportOk(targetName, model, "unicode", unicodeResp.usage());
 
-        // reasoning_none: thinking disabled, so the reply holds no thinking; a model may refuse it.
-        try {
-            LlmResponse resp =
-                    recorded.dispatch(pongRequest(model).reasoning(ReasoningEffort.NONE).build(), cancel);
-            if (resp.content().stream().anyMatch(b -> b instanceof ContentBlock.Thinking)) {
-                throw edgeFailure(
-                        targetName, "reasoning_none", "returned thinking with reasoning none");
+        // reasoning: every level, one call each; `none` sends thinking disabled, so its reply
+        // holds no thinking. A model may refuse any level.
+        List<TokenUsage> reasoningUsage = new ArrayList<>();
+        List<String> reasoningSeen = new ArrayList<>();
+        for (ReasoningLevel level : REASONING_LEVELS) {
+            LlmRequest req =
+                    LlmRequest.builder(
+                                    model,
+                                    List.of(
+                                            Message.system(SYSTEM_PROMPT),
+                                            Message.user(PONG_PROMPT)),
+                                    256)
+                            .reasoning(level.effort())
+                            .build();
+            LlmResponse resp;
+            try {
+                resp = recorded.dispatch(req, cancel);
+            } catch (LlmProviderException e) {
+                if (!refusedByModel(e.error())) {
+                    throw edgeFailure(
+                            targetName,
+                            "reasoning",
+                            level.name() + " dispatch failed: " + e.getMessage(),
+                            e);
+                }
+                reasoningSeen.add(level.name() + ":refused");
+                continue;
             }
-            reportOk(targetName, model, "reasoning_none", resp.usage());
-        } catch (LlmProviderException e) {
-            if (!refusedByModel(e.error())) {
-                throw edgeFailure(
-                        targetName, "reasoning_none", "dispatch failed: " + e.getMessage(), e);
+            if (level.effort() == ReasoningEffort.NONE
+                    && resp.content().stream().anyMatch(b -> b instanceof ContentBlock.Thinking)) {
+                throw edgeFailure(targetName, "reasoning", "none returned thinking");
             }
-            reportRefused(targetName, model, "reasoning_none", e);
+            reasoningSeen.add(level.name() + ":ok");
+            reasoningUsage.add(resp.usage());
         }
+        reportParams(targetName, model, "reasoning", reasoningUsage, reasoningSeen);
 
         // max_tokens: a reply cut at the caller's limit finishes as max_tokens.
         LlmRequest maxTokensReq =
@@ -586,7 +798,7 @@ final class LiveSmokeTest {
                                 List.of(
                                         Message.system(SYSTEM_PROMPT),
                                         Message.user("Count from 1 to 50, separated by spaces.")),
-                                1)
+                                vendor.minTokens())
                         .build();
         LlmResponse maxTokensResp;
         try {
@@ -612,10 +824,22 @@ final class LiveSmokeTest {
         List<TokenUsage> samplingUsage = new ArrayList<>();
         List<String> samplingSeen = new ArrayList<>();
         for (SamplingCase sc : samplingCases) {
+            boolean preflight = sc.name().equals("top_k") && vendor.topKPreflight();
             LlmResponse resp;
             try {
                 resp = recorded.dispatch(pongRequest(model).sampling(sc.sampling()).build(), cancel);
             } catch (LlmProviderException e) {
+                if (preflight) {
+                    if (!(e.error() instanceof LlmProviderError.Configuration)) {
+                        throw edgeFailure(
+                                targetName,
+                                "sampling",
+                                sc.name() + " expected a configuration refusal, got " + e.error(),
+                                e);
+                    }
+                    samplingSeen.add(sc.name() + ":preflight");
+                    continue;
+                }
                 if (!refusedByModel(e.error())) {
                     throw edgeFailure(
                             targetName,
@@ -626,29 +850,19 @@ final class LiveSmokeTest {
                 samplingSeen.add(sc.name() + ":refused");
                 continue;
             }
+            if (preflight) {
+                throw edgeFailure(
+                        targetName,
+                        "sampling",
+                        sc.name() + " expected a configuration refusal, got a reply");
+            }
             if (concatText(resp.content()).isBlank()) {
                 throw edgeFailure(targetName, "sampling", sc.name() + " returned empty text");
             }
             samplingSeen.add(sc.name() + ":ok");
             samplingUsage.add(resp.usage());
         }
-        long samplingIn = 0;
-        long samplingOut = 0;
-        for (TokenUsage usage : samplingUsage) {
-            samplingIn += usage.inputTokens();
-            samplingOut += usage.outputTokens();
-        }
-        System.out.println(
-                "[smoke] target="
-                        + targetName
-                        + " model="
-                        + model
-                        + " check=sampling ok input_tokens="
-                        + samplingIn
-                        + " output_tokens="
-                        + samplingOut
-                        + " "
-                        + String.join(",", samplingSeen));
+        reportParams(targetName, model, "sampling", samplingUsage, samplingSeen);
 
         // structured_reasoning: a JSON schema together with adaptive thinking, one output_config.
         LlmRequest structuredReq =
@@ -663,38 +877,22 @@ final class LiveSmokeTest {
                         .responseFormat(
                                 new ResponseFormat.JsonSchema("smoke_answer", SMOKE_ANSWER_SCHEMA))
                         .build();
-        LlmResponse structuredResp;
+        LlmResponse structuredResp = null;
         try {
             structuredResp = recorded.dispatch(structuredReq, cancel);
         } catch (LlmProviderException e) {
-            throw edgeFailure(
-                    targetName, "structured_reasoning", "dispatch failed: " + e.getMessage(), e);
+            if (!refusedByModel(e.error())) {
+                throw edgeFailure(
+                        targetName,
+                        "structured_reasoning",
+                        "dispatch failed: " + e.getMessage(),
+                        e);
+            }
+            reportRefused(targetName, model, "structured_reasoning", e);
         }
-        String structuredText = concatText(structuredResp.content()).trim();
-        JsonValue.JsonObject structured;
-        try {
-            structured =
-                    JsonCodec.parse(structuredText)
-                            .asObject()
-                            .orElseThrow(
-                                    () ->
-                                            edgeFailure(
-                                                    targetName,
-                                                    "structured_reasoning",
-                                                    "unexpected JSON " + structuredText));
-        } catch (RuntimeException e) {
-            throw edgeFailure(
-                    targetName,
-                    "structured_reasoning",
-                    "reply is not JSON: " + e.getMessage(),
-                    e);
+        if (structuredResp != null) {
+            checkStructuredReasoning(structuredResp, targetName, model);
         }
-        if (!structured.getBoolean("ok").equals(Optional.of(Boolean.TRUE))
-                || !structured.getLong("answer").equals(Optional.of(42L))) {
-            throw edgeFailure(
-                    targetName, "structured_reasoning", "unexpected JSON " + structuredText);
-        }
-        reportOk(targetName, model, "structured_reasoning", structuredResp.usage());
 
         // tool_choice_required: the model must call a tool.
         try {
@@ -802,8 +1000,9 @@ final class LiveSmokeTest {
         }
         reportOk(targetName, model, "stream_tool", streamTool.response().usage());
 
-        // thinking_replay: streamed adaptive thinking with its signature, then the reply replayed
-        // verbatim with the tool result; Anthropic checks the signature.
+        // thinking_replay: streamed reasoning with its signature (Anthropic) or encrypted content
+        // (OpenAI), then the reply replayed verbatim with the tool result; the vendor checks it. A
+        // model without reasoning refuses the level.
         LlmRequest replayTurn1 =
                 weatherRequest(
                                 model,
@@ -813,59 +1012,22 @@ final class LiveSmokeTest {
                         .toolChoice(new ToolChoice.Auto())
                         .reasoning(ReasoningEffort.HIGH)
                         .build();
-        Streamed replay1;
+        Streamed replay1 = null;
         try {
             replay1 = streamCollect(direct, replayTurn1, cancel);
         } catch (LlmProviderException e) {
-            throw edgeFailure(
-                    targetName, "thinking_replay", "turn 1 stream failed: " + e.getMessage(), e);
+            if (!refusedByModel(e.error())) {
+                throw edgeFailure(
+                        targetName,
+                        "thinking_replay",
+                        "turn 1 stream failed: " + e.getMessage(),
+                        e);
+            }
+            reportRefused(targetName, model, "thinking_replay", e);
         }
-        boolean signed =
-                replay1.response().content().stream()
-                        .anyMatch(
-                                b ->
-                                        b instanceof ContentBlock.Thinking t
-                                                && t.signature() != null
-                                                && !t.signature().isEmpty());
-        List<ContentBlock.ToolUse> replayCalls = replay1.response().toolUses();
-        if (!signed || !replay1.seen().contains("thinking_signature") || replayCalls.isEmpty()) {
-            throw edgeFailure(
-                    targetName,
-                    "thinking_replay",
-                    "expected signed thinking and a tool call, saw "
-                            + replay1.seen()
-                            + " and "
-                            + replayCalls.size()
-                            + " calls");
+        if (replay1 != null) {
+            thinkingReplay(vendor, direct, replayTurn1, replay1, targetName, model);
         }
-        List<ContentBlock.ToolResult> replayResults = new ArrayList<>();
-        for (ContentBlock.ToolUse call : replayCalls) {
-            replayResults.add(ContentBlock.toolResult(call.id(), TOOL_OUTPUT_OSLO));
-        }
-        List<Message> replayMessages = new ArrayList<>(replayTurn1.messages());
-        replayMessages.add(replay1.response().toAssistantMessage());
-        replayMessages.add(Message.toolResults(replayResults));
-        LlmRequest replayTurn2 =
-                LlmRequest.builder(model, replayMessages, 4096)
-                        .tools(List.of(GET_WEATHER_TOOL))
-                        .toolChoice(new ToolChoice.Auto())
-                        .reasoning(ReasoningEffort.HIGH)
-                        .build();
-        LlmResponse replayResp2;
-        try {
-            replayResp2 = direct.dispatch(replayTurn2, cancel);
-        } catch (LlmProviderException e) {
-            throw edgeFailure(targetName, "thinking_replay", "turn 2 failed: " + e.getMessage(), e);
-        }
-        if (concatText(replayResp2.content()).isBlank()) {
-            throw edgeFailure(targetName, "thinking_replay", "turn 2 returned no text");
-        }
-        reportOk(
-                targetName,
-                model,
-                "thinking_replay",
-                replay1.response().usage(),
-                replayResp2.usage());
 
         // cancel_stream: cancelling after the first text delta ends the stream as cancelled.
         LlmRequest cancelReq =
@@ -882,7 +1044,7 @@ final class LiveSmokeTest {
 
         // error_unknown_model and error_bad_key: vendor refusals surface as status errors.
         LlmRequest unknownModelReq =
-                LlmRequest.builder("claude-no-such-model", List.of(Message.user(PONG_PROMPT)), 16)
+                LlmRequest.builder(vendor.unknownModel(), List.of(Message.user(PONG_PROMPT)), 16)
                         .build();
         expectStatus(direct, unknownModelReq, 404, targetName, "error_unknown_model");
         reportOk(targetName, model, "error_unknown_model");
@@ -1084,16 +1246,16 @@ final class LiveSmokeTest {
                                 ? ProviderCredential.apiKey(scenario.apiKey())
                                 : null;
 
+                Optional<EdgeVendor> edges = edgeVendor(scenario.kind());
                 try (ProviderCredential _ = credential;
                         LlmProvider provider = LlmProviders.create(profile, credential)) {
                     runSmokeTarget(
-                            provider,
-                            scenario.scenarioId(),
-                            scenario.model(),
-                            scenario.kind() == ProviderKind.ANTHROPIC);
-                    if (scenario.kind() == ProviderKind.ANTHROPIC) {
-                        try (LlmProvider badKey = anthropicBadKeyProvider(baseUrl)) {
-                            runAnthropicEdges(
+                            provider, scenario.scenarioId(), scenario.model(), edges.isPresent());
+                    if (edges.isPresent()) {
+                        EdgeVendor vendor = edges.get();
+                        try (LlmProvider badKey = badKeyProvider(vendor, baseUrl)) {
+                            runEdges(
+                                    vendor,
                                     provider,
                                     provider,
                                     badKey,
@@ -1168,12 +1330,21 @@ final class LiveSmokeTest {
             try (ProviderCredential credential = target.openCredential();
                     LlmProvider direct = LlmProviders.create(target.profile(), credential)) {
                 RecordingProvider recorder = new RecordingProvider(direct);
-                boolean anthropic = target.name().equals("anthropic");
-                runSmokeTarget(recorder, target.name(), target.model(), anthropic);
-                if (anthropic) {
+                // Only the direct vendors run the edge checks (azure and compat are also
+                // openai_compatible, openrouter fronts other vendors).
+                Optional<EdgeVendor> edges =
+                        switch (target.name()) {
+                            case "anthropic" -> Optional.of(ANTHROPIC_EDGES);
+                            case "openai" -> Optional.of(OPENAI_EDGES);
+                            default -> Optional.empty();
+                        };
+                runSmokeTarget(recorder, target.name(), target.model(), edges.isPresent());
+                if (edges.isPresent()) {
+                    EdgeVendor vendor = edges.get();
                     try (LlmProvider badKey =
-                            anthropicBadKeyProvider(envOrNull("SMOKE_ANTHROPIC_BASE_URL"))) {
-                        runAnthropicEdges(recorder, direct, badKey, target.name(), target.model());
+                            badKeyProvider(vendor, envOrNull(vendor.baseUrlEnv()))) {
+                        runEdges(
+                                vendor, recorder, direct, badKey, target.name(), target.model());
                     }
                 }
                 writeCassette(recorder, target.name());

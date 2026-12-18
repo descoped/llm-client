@@ -24,11 +24,74 @@ const (
 	smokeToolOutput   = `{"city":"Oslo","temp_c":2,"condition":"clear"}`
 	// smokeUnicodePrompt holds non-ASCII text in several scripts, an emoji, and characters JSON escapes.
 	smokeUnicodePrompt = "Repeat this line exactly and write nothing else: Ærø Ωμέγα 日本語 مرحبا 🙂 \"quoted\" back\\slash"
-	// smokeBadAnthropicKey is a credential Anthropic refuses, for the error_bad_key check.
-	smokeBadAnthropicKey = "sk-ant-api03-not-a-real-key"
 )
 
 var smokeUnicodeNeedles = []string{"Ærø", "日本語", "🙂"}
+
+// smokeEdgeVendor is what differs between the vendors that run the edge checks.
+type smokeEdgeVendor struct {
+	kind ProviderKind
+	// badKeyProfile and baseURLEnv are the profile id and the base URL variable of the provider
+	// that holds the refused key.
+	badKeyProfile string
+	baseURLEnv    string
+	badKey        string
+	unknownModel  string
+	// minTokens is the adapter's min_output_tokens: the smallest max_tokens a request may carry.
+	minTokens uint32
+	// topKPreflight: top_k is refused before the network (the adapter has no such parameter), not sent.
+	topKPreflight bool
+	// thinkingSigned: replayed thinking is checked by its signature (Anthropic) or encrypted
+	// content (OpenAI).
+	thinkingSigned bool
+}
+
+var smokeAnthropicEdges = smokeEdgeVendor{
+	kind:           ProviderKindAnthropic,
+	badKeyProfile:  "smoke-anthropic-bad-key",
+	baseURLEnv:     "SMOKE_ANTHROPIC_BASE_URL",
+	badKey:         "sk-ant-api03-not-a-real-key",
+	unknownModel:   "claude-no-such-model",
+	minTokens:      1,
+	topKPreflight:  false,
+	thinkingSigned: true,
+}
+
+var smokeOpenAIEdges = smokeEdgeVendor{
+	kind:           ProviderKindOpenAI,
+	badKeyProfile:  "smoke-openai-bad-key",
+	baseURLEnv:     "SMOKE_OPENAI_BASE_URL",
+	badKey:         "sk-proj-not-a-real-key",
+	unknownModel:   "gpt-no-such-model",
+	minTokens:      16,
+	topKPreflight:  true,
+	thinkingSigned: false,
+}
+
+// smokeEdgeVendorFor returns the edge checks of a provider kind, or nil when it has none.
+func smokeEdgeVendorFor(kind ProviderKind) *smokeEdgeVendor {
+	switch kind {
+	case ProviderKindAnthropic:
+		return &smokeAnthropicEdges
+	case ProviderKindOpenAI:
+		return &smokeOpenAIEdges
+	case ProviderKindOpenAICompatible, ProviderKindGemini, ProviderKindOpenRouter:
+		return nil
+	default:
+		panic(fmt.Sprintf("unknown provider kind %q", kind))
+	}
+}
+
+var smokeReasoningLevels = []struct {
+	name  string
+	level ReasoningEffort
+}{
+	{"none", ReasoningNone},
+	{"minimal", ReasoningMinimal},
+	{"low", ReasoningLow},
+	{"medium", ReasoningMedium},
+	{"high", ReasoningHigh},
+}
 
 func smokeWeatherTool() ToolDefinition {
 	return ToolDefinition{
@@ -93,7 +156,7 @@ func assertTextFinishReason(t *testing.T, targetName, check string, fr FinishRea
 func smokeCachePrompt() string {
 	var b strings.Builder
 	b.WriteString("Reference list for the prompt cache check.\n")
-	for i := 1; i <= 40; i++ {
+	for i := 1; i <= 80; i++ {
 		fmt.Fprintf(&b, "Entry %d: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike.\n", i)
 	}
 	b.WriteString("Reply with exactly the single word OK.")
@@ -314,8 +377,8 @@ func runSmokeTarget(t *testing.T, ctx context.Context, provider LlmProvider, tar
 		logSmokeOK(t, targetName, model, "structured_output", resp.Usage)
 	})
 
-	// prompt_cache, for anthropic only: the one vendor whose wire the flag changes. The same
-	// request twice; the second reads the prompt the first wrote to the cache.
+	// prompt_cache, for anthropic (whose wire the flag changes) and openai (which caches a long
+	// prompt on its own). The same request twice; the second reads what the first cached.
 	if promptCache && !t.Failed() {
 		t.Run("prompt_cache", func(t *testing.T) {
 			req := LlmRequest{
@@ -382,16 +445,16 @@ func logSmokeOK(t *testing.T, targetName, model, check string, usages ...TokenUs
 }
 
 // ---------------------------------------------------------------------------------------------
-// Anthropic edge checks: every request feature the Anthropic adapter maps, run live once per
+// Edge checks (Anthropic and OpenAI): every request feature the adapter maps, run live once per
 // language after the shared checks. recorded keeps the replies of requests built from fixed
 // inputs; direct serves the calls whose request carries an earlier reply (or a stream), and
-// badKey holds a credential Anthropic refuses.
+// badKey holds a credential the vendor refuses.
 
-// newAnthropicBadKeyProvider builds an Anthropic provider with a key Anthropic refuses, for the
-// error_bad_key check; the caller closes it.
-func newAnthropicBadKeyProvider(t *testing.T, baseURL string) LlmProvider {
+// newSmokeBadKeyProvider builds a provider of the vendor's kind with a key the vendor refuses,
+// for the error_bad_key check; the caller closes it.
+func newSmokeBadKeyProvider(t *testing.T, vendor *smokeEdgeVendor, baseURL string) LlmProvider {
 	t.Helper()
-	params := ProviderProfileParams{ID: "smoke-anthropic-bad-key", Kind: ProviderKindAnthropic}
+	params := ProviderProfileParams{ID: vendor.badKeyProfile, Kind: vendor.kind}
 	if baseURL != "" {
 		u := baseURL
 		params.BaseURL = &u
@@ -400,7 +463,7 @@ func newAnthropicBadKeyProvider(t *testing.T, baseURL string) LlmProvider {
 	if err != nil {
 		t.Fatalf("bad-key profile: %v", err)
 	}
-	cred, err := NewAPIKeyCredential(smokeBadAnthropicKey)
+	cred, err := NewAPIKeyCredential(vendor.badKey)
 	if err != nil {
 		t.Fatalf("bad-key credential: %v", err)
 	}
@@ -441,6 +504,19 @@ func isSmokeStatus(err error, status uint16) bool {
 	return pe != nil && pe.Kind == ErrKindStatus && pe.Status == status
 }
 
+// logSmokeParams reports a check that sends one request per parameter value: which were accepted
+// (:ok), refused by the model (:refused) or refused before the network (:preflight).
+func logSmokeParams(t *testing.T, targetName, model, check string, usages []TokenUsage, seen []string) {
+	t.Helper()
+	var in, out uint64
+	for _, u := range usages {
+		in += u.InputTokens
+		out += u.OutputTokens
+	}
+	t.Logf("[smoke] target=%s model=%s check=%s ok input_tokens=%d output_tokens=%d %s",
+		targetName, model, check, in, out, strings.Join(seen, ","))
+}
+
 func logSmokeRefused(t *testing.T, targetName, model, check string, err error) {
 	t.Helper()
 	t.Logf("[smoke] target=%s model=%s check=%s ok refused_by_model (%v)", targetName, model, check, err)
@@ -479,11 +555,13 @@ func smokeStreamCollect(ctx context.Context, provider LlmProvider, req LlmReques
 			seen = append(seen, "thinking_delta")
 		case ThinkingSignatureChunk:
 			seen = append(seen, "thinking_signature")
+		case ThinkingEncryptedChunk:
+			seen = append(seen, "thinking_encrypted")
 		case ToolUseStartChunk:
 			seen = append(seen, "tool_use_start")
 		case ToolUseDeltaChunk:
 			seen = append(seen, "tool_use_delta")
-		case TextDeltaChunk, ThinkingEncryptedChunk, RedactedThinkingChunk, ToolUseSignatureChunk,
+		case TextDeltaChunk, RedactedThinkingChunk, ToolUseSignatureChunk,
 			ToolUseStopChunk, MessageDeltaChunk, ModelIDChunk, UpstreamRouteChunk:
 		default:
 			return nil, nil, NewParseError(fmt.Sprintf("unknown streaming chunk %#v", c))
@@ -520,8 +598,8 @@ func smokeDecodeAnswer(text string) error {
 	return nil
 }
 
-// runAnthropicEdges runs the Anthropic edge checks in order; a failed check ends the run.
-func runAnthropicEdges(t *testing.T, ctx context.Context, recorded, direct, badKey LlmProvider, targetName, model string) {
+// runSmokeEdges runs the vendor's edge checks in order; a failed check ends the run.
+func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, recorded, direct, badKey LlmProvider, targetName, model string) {
 	t.Helper()
 	pong := "Reply with exactly the single word PONG."
 
@@ -548,34 +626,41 @@ func runAnthropicEdges(t *testing.T, ctx context.Context, recorded, direct, badK
 			}
 			logSmokeOK(t, targetName, model, "unicode", resp.Usage)
 		}},
-		// reasoning_none: thinking disabled, so the reply holds no thinking; a model may refuse it.
-		{"reasoning_none", func(t *testing.T) {
-			none := ReasoningNone
-			req := LlmRequest{
-				Model:     model,
-				Messages:  []Message{SystemMessage(smokeSystemPrompt), UserMessage(pong)},
-				MaxTokens: 64,
-				Reasoning: &none,
+		// reasoning: every level, one call each; none sends thinking disabled, so its reply holds
+		// no thinking. A model may refuse any level.
+		{"reasoning", func(t *testing.T) {
+			var usages []TokenUsage
+			var seen []string
+			for _, lv := range smokeReasoningLevels {
+				level := lv.level
+				req := LlmRequest{
+					Model:     model,
+					Messages:  []Message{SystemMessage(smokeSystemPrompt), UserMessage(pong)},
+					MaxTokens: 256,
+					Reasoning: &level,
+				}
+				resp, err := recorded.Dispatch(ctx, req)
+				switch {
+				case err == nil:
+					if level == ReasoningNone && smokeHasThinking(resp.Content) {
+						t.Fatalf("%s/reasoning: none returned thinking", targetName)
+					}
+					seen = append(seen, lv.name+":ok")
+					usages = append(usages, resp.Usage)
+				case smokeRefusedByModel(err):
+					seen = append(seen, lv.name+":refused")
+				default:
+					t.Fatalf("%s/reasoning: %s dispatch failed: %v", targetName, lv.name, err)
+				}
 			}
-			resp, err := recorded.Dispatch(ctx, req)
-			if smokeRefusedByModel(err) {
-				logSmokeRefused(t, targetName, model, "reasoning_none", err)
-				return
-			}
-			if err != nil {
-				t.Fatalf("%s/reasoning_none: dispatch failed: %v", targetName, err)
-			}
-			if smokeHasThinking(resp.Content) {
-				t.Fatalf("%s/reasoning_none: returned thinking with reasoning none", targetName)
-			}
-			logSmokeOK(t, targetName, model, "reasoning_none", resp.Usage)
+			logSmokeParams(t, targetName, model, "reasoning", usages, seen)
 		}},
 		// max_tokens: a reply cut at the caller's limit finishes as max_tokens.
 		{"max_tokens", func(t *testing.T) {
 			req := LlmRequest{
 				Model:     model,
 				Messages:  []Message{SystemMessage(smokeSystemPrompt), UserMessage("Count from 1 to 50, separated by spaces.")},
-				MaxTokens: 1,
+				MaxTokens: vendor.minTokens,
 			}
 			resp, err := recorded.Dispatch(ctx, req)
 			if err != nil {
@@ -600,6 +685,7 @@ func runAnthropicEdges(t *testing.T, ctx context.Context, recorded, direct, badK
 			var usages []TokenUsage
 			var seen []string
 			for _, v := range variants {
+				preflight := v.name == "top_k" && vendor.topKPreflight
 				req := LlmRequest{
 					Model:     model,
 					Messages:  []Message{SystemMessage(smokeSystemPrompt), UserMessage(pong)},
@@ -607,6 +693,13 @@ func runAnthropicEdges(t *testing.T, ctx context.Context, recorded, direct, badK
 					Sampling:  v.sampling,
 				}
 				resp, err := recorded.Dispatch(ctx, req)
+				if preflight {
+					if pe := smokeProviderError(err); pe == nil || pe.Kind != ErrKindConfiguration {
+						t.Fatalf("%s/sampling: %s expected a configuration refusal, got %#v, %v", targetName, v.name, resp, err)
+					}
+					seen = append(seen, v.name+":preflight")
+					continue
+				}
 				switch {
 				case err == nil && strings.TrimSpace(concatTextBlocks(resp.Content)) != "":
 					seen = append(seen, v.name+":ok")
@@ -619,13 +712,7 @@ func runAnthropicEdges(t *testing.T, ctx context.Context, recorded, direct, badK
 					t.Fatalf("%s/sampling: %s dispatch failed: %v", targetName, v.name, err)
 				}
 			}
-			var in, out uint64
-			for _, u := range usages {
-				in += u.InputTokens
-				out += u.OutputTokens
-			}
-			t.Logf("[smoke] target=%s model=%s check=sampling ok input_tokens=%d output_tokens=%d %s",
-				targetName, model, in, out, strings.Join(seen, ","))
+			logSmokeParams(t, targetName, model, "sampling", usages, seen)
 		}},
 		// structured_reasoning: a JSON schema together with adaptive thinking, one output_config.
 		{"structured_reasoning", func(t *testing.T) {
@@ -641,6 +728,10 @@ func runAnthropicEdges(t *testing.T, ctx context.Context, recorded, direct, badK
 				},
 			}
 			resp, err := recorded.Dispatch(ctx, req)
+			if smokeRefusedByModel(err) {
+				logSmokeRefused(t, targetName, model, "structured_reasoning", err)
+				return
+			}
 			if err != nil {
 				t.Fatalf("%s/structured_reasoning: dispatch failed: %v", targetName, err)
 			}
@@ -727,21 +818,30 @@ func runAnthropicEdges(t *testing.T, ctx context.Context, recorded, direct, badK
 			}
 			logSmokeOK(t, targetName, model, "stream_tool", resp.Usage)
 		}},
-		// thinking_replay: streamed adaptive thinking with its signature, then the reply replayed
-		// verbatim with the tool result; Anthropic checks the signature.
+		// thinking_replay: streamed reasoning with its signature (Anthropic) or encrypted content
+		// (OpenAI), then the reply replayed verbatim with the tool result; the vendor checks it. A
+		// model without reasoning refuses the level.
 		{"thinking_replay", func(t *testing.T) {
 			high := ReasoningHigh
 			turn1 := smokeWeatherRequest(model, "First work out 17 * 23 + 4 step by step, then call get_weather for Oslo.", 4096)
 			turn1.ToolChoice = ToolChoiceAuto{}
 			turn1.Reasoning = &high
 			turn1Resp, seen, err := smokeStreamCollect(ctx, direct, turn1)
+			if smokeRefusedByModel(err) {
+				logSmokeRefused(t, targetName, model, "thinking_replay", err)
+				return
+			}
 			if err != nil {
 				t.Fatalf("%s/thinking_replay: turn 1 stream failed: %v", targetName, err)
 			}
+			proof, chunk := smokeHasEncryptedThinking(turn1Resp.Content), "thinking_encrypted"
+			if vendor.thinkingSigned {
+				proof, chunk = smokeHasSignedThinking(turn1Resp.Content), "thinking_signature"
+			}
 			calls := turn1Resp.ToolUses()
-			if !smokeHasSignedThinking(turn1Resp.Content) || !slices.Contains(seen, "thinking_signature") || len(calls) == 0 {
-				t.Fatalf("%s/thinking_replay: expected signed thinking and a tool call, saw %v and %d calls",
-					targetName, seen, len(calls))
+			if !proof || !slices.Contains(seen, chunk) || len(calls) == 0 {
+				t.Fatalf("%s/thinking_replay: expected replayable thinking (%s) and a tool call, saw %v and %d calls",
+					targetName, chunk, seen, len(calls))
 			}
 			results := make([]ToolResultBlock, 0, len(calls))
 			for _, call := range calls {
@@ -817,7 +917,7 @@ func runAnthropicEdges(t *testing.T, ctx context.Context, recorded, direct, badK
 		// error_unknown_model and error_bad_key: vendor refusals surface as status errors.
 		{"error_unknown_model", func(t *testing.T) {
 			req := LlmRequest{
-				Model:     "claude-no-such-model",
+				Model:     vendor.unknownModel,
 				Messages:  []Message{UserMessage(pong)},
 				MaxTokens: 16,
 			}
@@ -866,6 +966,19 @@ func smokeHasSignedThinking(blocks []ContentBlock) bool {
 		switch b := block.(type) {
 		case ThinkingBlock:
 			if b.Signature != nil && *b.Signature != "" {
+				return true
+			}
+		case TextBlock, ToolUseBlock, ToolResultBlock, RedactedThinkingBlock:
+		}
+	}
+	return false
+}
+
+func smokeHasEncryptedThinking(blocks []ContentBlock) bool {
+	for _, block := range blocks {
+		switch b := block.(type) {
+		case ThinkingBlock:
+			if b.Encrypted != nil && *b.Encrypted != "" {
 				return true
 			}
 		case TextBlock, ToolUseBlock, ToolResultBlock, RedactedThinkingBlock:
@@ -1063,11 +1176,12 @@ func TestSmokeHarnessLoopbackSelfTest(t *testing.T) {
 
 			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 			defer cancel()
-			runSmokeTarget(t, ctx, provider, sc.scenarioID, sc.model, sc.kind == ProviderKindAnthropic)
-			if sc.kind == ProviderKindAnthropic && !t.Failed() {
-				badKey := newAnthropicBadKeyProvider(t, baseURL)
+			edges := smokeEdgeVendorFor(sc.kind)
+			runSmokeTarget(t, ctx, provider, sc.scenarioID, sc.model, edges != nil)
+			if edges != nil && !t.Failed() {
+				badKey := newSmokeBadKeyProvider(t, edges, baseURL)
 				defer badKey.Close()
-				runAnthropicEdges(t, ctx, provider, provider, badKey, sc.scenarioID, sc.model)
+				runSmokeEdges(t, ctx, edges, provider, provider, badKey, sc.scenarioID, sc.model)
 			}
 
 			verifyResp, err := httpClient.Post(serverURL+"/__tck/session/"+sid+"/verify", "application/json", nil)
@@ -1261,13 +1375,21 @@ func TestLiveVendorSmoke(t *testing.T) {
 			// Closing the recorder closes the provider, which wipes its copy of the key.
 			defer recorder.Close()
 
-			anthropic := target.name == "anthropic"
-			runSmokeTarget(t, t.Context(), recorder, target.name, target.model, anthropic)
-			if anthropic && !t.Failed() {
-				badKey := newAnthropicBadKeyProvider(t, target.baseURL)
+			// Only the direct vendors run the edge checks (azure and compat are also
+			// openai_compatible, openrouter fronts other vendors).
+			var edges *smokeEdgeVendor
+			switch target.name {
+			case "anthropic":
+				edges = &smokeAnthropicEdges
+			case "openai":
+				edges = &smokeOpenAIEdges
+			}
+			runSmokeTarget(t, t.Context(), recorder, target.name, target.model, edges != nil)
+			if edges != nil && !t.Failed() {
+				badKey := newSmokeBadKeyProvider(t, edges, envTrimmed(edges.baseURLEnv))
 				defer badKey.Close()
 				// Calls whose request carries an earlier reply, or a stream, go to the unwrapped provider.
-				runAnthropicEdges(t, t.Context(), recorder, provider, badKey, target.name, target.model)
+				runSmokeEdges(t, t.Context(), edges, recorder, provider, badKey, target.name, target.model)
 			}
 			if t.Failed() {
 				t.Logf("[smoke] FAIL %s: see the failure above", target.name)
