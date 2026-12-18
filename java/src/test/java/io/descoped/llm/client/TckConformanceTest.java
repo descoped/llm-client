@@ -831,6 +831,10 @@ final class TckConformanceTest {
         if (v.asString().filter("stop"::equals).isPresent()) {
             return RetryDecision.stop();
         }
+        if (v.asString().filter("invalid"::equals).isPresent()) {
+            // spec section 8.2: a 1.5 ms delay, which no language may accept.
+            return RetryDecision.retry(Duration.ofNanos(1_500_000), RetrySource.BACKOFF);
+        }
         JsonValue.JsonObject retry = v.asObject().orElseThrow().getObject("retry").orElseThrow();
         return RetryDecision.retry(
                 Duration.ofMillis(retry.getLong("delay_ms").orElseThrow()),
@@ -1728,7 +1732,8 @@ final class TckConformanceTest {
             if (actualErr != null) {
                 throw new AssertionError("expected ok, got error: " + actualErr);
             }
-            if (abandonAfterChunks == null) {
+            // A case that pins only the limiter's events states no response.
+            if (abandonAfterChunks == null && exp.containsKey("response")) {
                 LlmResponse expResp = LlmResponse.fromJson(exp.get("response"));
                 if (!expResp.equals(actualResp)) {
                     throw new AssertionError(

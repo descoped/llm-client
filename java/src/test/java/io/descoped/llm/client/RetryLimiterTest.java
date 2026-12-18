@@ -39,7 +39,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * The retry policy and limiter paths the TCK does not reach (spec section 6.2): containment of a
- * throwing policy or limiter, an invalid delay, transport-error retries, the unary deadline over an
+ * throwing policy or limiter, a missing or invalid decision, transport-error retries, the unary deadline over an
  * admission, and {@link AimdLimiter}'s queue on real threads, cancellation and interrupts included.
  */
 final class RetryLimiterTest {
@@ -108,6 +108,35 @@ final class RetryLimiterTest {
         assertInstanceOf(LlmProviderError.Http.class, observed.error());
         assertEquals(1, observed.attempts().size());
         assertNull(observed.attempts().getFirst().retry());
+    }
+
+    @Test
+    void noDecisionEndsAsInternalNotAsAStop() {
+        Observed observed = dispatchObserved(ClientOptions.builder().retryPolicy(_ -> null));
+        assertInstanceOf(LlmProviderError.Internal.class, observed.error());
+        assertEquals(1, observed.attempts().size());
+        assertNull(observed.attempts().getFirst().retry());
+    }
+
+    @Test
+    void aRetryWithoutASourceEndsAsInternal() {
+        Observed observed =
+                dispatchObserved(
+                        ClientOptions.builder()
+                                .retryPolicy(_ -> RetryDecision.retry(Duration.ZERO, null)));
+        assertInstanceOf(LlmProviderError.Internal.class, observed.error());
+        assertEquals(1, observed.attempts().size());
+        assertNull(observed.attempts().getFirst().retry());
+    }
+
+    @Test
+    void aRetryWithoutADelayEndsAsInternal() {
+        Observed observed =
+                dispatchObserved(
+                        ClientOptions.builder()
+                                .retryPolicy(_ -> RetryDecision.retry(null, RetrySource.BACKOFF)));
+        assertInstanceOf(LlmProviderError.Internal.class, observed.error());
+        assertEquals(1, observed.attempts().size());
     }
 
     @Test

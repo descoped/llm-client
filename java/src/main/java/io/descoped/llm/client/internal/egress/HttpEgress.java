@@ -496,24 +496,17 @@ public final class HttpEgress implements AutoCloseable {
                         failure = new Failure(ex.error(), null, null, null, inFlight.elapsed());
                     }
                     permit.release(failure.error(), failure.retryAfter(), null);
-                    switch (decide(call, attempt, failure)) {
+                    RetryDecision decision = decide(call, attempt, failure);
+                    switch (decision) {
+                        case null -> throw invalidDecision(inFlight, failure);
                         case RetryDecision.Stop _ -> {
                             inFlight.report(
                                     failure.status(), failure.headers(), failure.duration(), null);
                             throw failure.error().toException();
                         }
                         case RetryDecision.Retry(var delay, var source) -> {
-                            if (!isWholeMillis(delay)) {
-                                inFlight.report(
-                                        failure.status(),
-                                        failure.headers(),
-                                        failure.duration(),
-                                        null);
-                                throw new LlmProviderError.Internal(
-                                                "retry policy returned a delay that is negative,"
-                                                        + " unbounded or not a whole number of"
-                                                        + " milliseconds")
-                                        .toException();
+                            if (delay == null || source == null || !isWholeMillis(delay)) {
+                                throw invalidDecision(inFlight, failure);
                             }
                             inFlight.report(
                                     failure.status(),
@@ -562,10 +555,25 @@ public final class HttpEgress implements AutoCloseable {
     }
 
     /**
-     * Calls the retry policy for a failure retryable in kind: never for a cancellation or a refused
-     * redirect. A policy fault counts as {@code Stop} ({@code spec/v0.1.md} §6.2.2).
+     * Reports a failed attempt whose policy decision is neither {@code Stop} nor a valid {@code
+     * Retry}, and returns the {@code internal} error that ends the call ({@code spec/v0.1.md}
+     * §6.2.2): never read as a stop, never as a retry without a wait.
      */
-    private RetryDecision decide(CallSpec call, int attempt, Failure failure) {
+    private static LlmProviderException invalidDecision(InFlightAttempt inFlight, Failure failure) {
+        inFlight.report(failure.status(), failure.headers(), failure.duration(), null);
+        return new LlmProviderError.Internal(
+                        "retry policy returned no decision, a retry without a source, or a delay"
+                                + " that is negative, unbounded or not a whole number of"
+                                + " milliseconds")
+                .toException();
+    }
+
+    /**
+     * Calls the retry policy for a failure retryable in kind: never for a cancellation or a refused
+     * redirect. A policy fault counts as {@code Stop}; a {@code null} decision is returned as is, for
+     * the caller to end the call as {@code internal} ({@code spec/v0.1.md} §6.2.2).
+     */
+    private @Nullable RetryDecision decide(CallSpec call, int attempt, Failure failure) {
         Integer status = failure.status();
         boolean redirect = status != null && status >= 300 && status < 400;
         if (redirect || failure.error() instanceof LlmProviderError.Cancelled) {
@@ -582,8 +590,7 @@ public final class HttpEgress implements AutoCloseable {
                         failure.error(),
                         failure.retryAfter());
         try {
-            RetryDecision decision = options.retryPolicy().decide(context);
-            return decision == null ? RetryDecision.stop() : decision;
+            return options.retryPolicy().decide(context);
         } catch (Throwable t) {
             rethrowIfFatal(t);
             return RetryDecision.stop();

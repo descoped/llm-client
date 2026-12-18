@@ -2,12 +2,12 @@ package io.descoped.llm.client.egress;
 
 import io.descoped.llm.client.observer.RetrySource;
 import java.time.Duration;
-import java.util.Objects;
 
 /**
  * A {@link RetryPolicy}'s answer ({@code spec/v0.1.md} §6.2.2): {@link Stop}, or {@link Retry}
- * after a delay. A {@code Retry} whose delay is negative or not a whole number of milliseconds ends
- * the call with {@code LlmProviderError.Internal}.
+ * after a delay. A decision that is neither, no decision at all ({@code null}) or a {@code Retry}
+ * with no source or a delay that is negative or not a whole number of milliseconds, ends the call
+ * with {@code LlmProviderError.Internal}; it is never read as a stop or as a retry without a wait.
  */
 public sealed interface RetryDecision permits RetryDecision.Stop, RetryDecision.Retry {
 
@@ -43,11 +43,5 @@ public sealed interface RetryDecision permits RetryDecision.Stop, RetryDecision.
      * @param delay the wait, in whole milliseconds
      * @param source where the delay came from
      */
-    record Retry(Duration delay, RetrySource source) implements RetryDecision {
-        /** Compact constructor checking non-null components. */
-        public Retry {
-            Objects.requireNonNull(delay, "delay");
-            Objects.requireNonNull(source, "source");
-        }
-    }
+    record Retry(Duration delay, RetrySource source) implements RetryDecision {}
 }
