@@ -4,7 +4,7 @@
 
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   AimdLimiter,
   createProvider,
@@ -88,9 +88,17 @@ describe("retry policy containment", () => {
     },
   );
 
-  it("a decision that is neither stop nor retry ends as internal", async () => {
-    const { error } = await dispatchObserved({ retryPolicy: policy(() => "stop") });
+  it.each([
+    ["a bare string", "stop"],
+    ["no decision", undefined],
+    ["null", null],
+    ["an unknown kind", { kind: "later" }],
+    ["an unknown source", { kind: "retry", delay_ms: 0, source: "jitter" }],
+    ["a retry without a delay", { kind: "retry", source: "backoff" }],
+  ])("a decision that is neither stop nor a valid retry (%s) ends as internal", async (_name, d) => {
+    const { error, attempts } = await dispatchObserved({ retryPolicy: policy(() => d) });
     expect(error?.kind).toBe("internal");
+    expect(attempts).toHaveLength(1);
   });
 
   it("ResilientRetry retries a transport error before any head", async () => {
@@ -128,8 +136,8 @@ describe("shipped policy parameters", () => {
     expect(() => new ResilientRetry(params as never)).toThrow(LlmClientError);
   });
 
-  it("a random outside [0, 1) counts as 0", () => {
-    const decision = new ResilientRetry({ random: () => 7 }).decide({
+  it.each([7, 1, -0.5, Number.NaN, "0.5", undefined])("a random of %s counts as 0", (r) => {
+    const decision = new ResilientRetry({ random: () => r as number }).decide({
       operation: "dispatch",
       provider: "p",
       provider_kind: "openai",
@@ -316,6 +324,33 @@ describe("AimdLimiter queue", () => {
     expect(attempts).toHaveLength(0);
     expect(limiter.snapshot({ ...call("m"), provider: "loopback" }).waiting).toBe(0);
     held.release({ http_status: 200, safe_headers: {} });
+  });
+});
+
+describe("AimdLimiter timers", () => {
+  it("cap a queue wait beyond Node's timer range instead of busy-looping", async () => {
+    const delays: number[] = [];
+    const realSetTimeout = globalThis.setTimeout;
+    const spy = vi
+      .spyOn(globalThis, "setTimeout")
+      .mockImplementation(((fn: () => void, ms?: number) => {
+        delays.push(ms ?? 0);
+        return realSetTimeout(fn, ms);
+      }) as typeof setTimeout);
+    const limiter = new AimdLimiter({ initialLimit: 1, maxQueueWaitMs: 40 * 24 * 3_600_000 });
+    const held = await limiter.acquire(call("m"));
+    const ac = new AbortController();
+    const waiter = limiter.acquire(call("m"), ac.signal);
+    try {
+      await new Promise((resolve) => realSetTimeout(resolve, 30));
+      expect(delays).toEqual([2_147_483_647]);
+      expect(limiter.snapshot(call("m")).waiting).toBe(1);
+    } finally {
+      spy.mockRestore();
+      ac.abort();
+      await waiter.catch(() => {});
+      held.release({ http_status: 200, safe_headers: {} });
+    }
   });
 });
 

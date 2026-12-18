@@ -28,7 +28,7 @@ export const MAX_RESPONSE_BODY_BYTES = 33_554_432;
  * Node fires a `setTimeout` delay above 2^31-1 ms after 1 ms, so every timer is capped here. About 24.8 days
  * cannot be told apart from a longer limit for an HTTP call.
  */
-const MAX_TIMER_MS = 2_147_483_647;
+export const MAX_TIMER_MS = 2_147_483_647;
 
 /**
  * The agent for plain `http://` requests, which reach only loopback (spec §2.3). It has no proxy,

@@ -3,6 +3,7 @@
 // machine on a caller-given clock; `AimdLimiter` drives it with the runtime's timers.
 
 import { performance } from "node:perf_hooks";
+import { MAX_TIMER_MS } from "./egress.js";
 import { LlmClientError, type LlmProviderError, type RateLimitReason } from "./error.js";
 import { assertNever } from "./exhaustive.js";
 import type { Operation } from "./observer.js";
@@ -600,7 +601,9 @@ export class AimdLimiter implements Limiter {
         reject(LlmClientError.cancelled());
         this.#deliver(this.#core.withdraw(id, this.#nowMs()));
       };
-      // Wakes when the key's pause ends or the attempt's queue wait is over, whichever is first.
+      // Wakes when the key's pause ends or the attempt's queue wait is over, whichever is first. The
+      // delay is capped at MAX_TIMER_MS (Node fires a longer one after 1 ms); a capped timer that
+      // fires early finds the attempt still waiting and re-arms.
       const schedule = (): void => {
         const pausedUntil = this.#core.snapshot(info).paused_until_ms;
         const wakeMs = pausedUntil === undefined ? queueEndMs : Math.min(pausedUntil, queueEndMs);
@@ -612,7 +615,7 @@ export class AimdLimiter implements Limiter {
               schedule();
             }
           },
-          Math.max(1, wakeMs - this.#nowMs()),
+          Math.min(Math.max(1, wakeMs - this.#nowMs()), MAX_TIMER_MS),
         );
       };
       this.#waiters.set(id, {

@@ -179,7 +179,8 @@ class SharedParams {
         ? 0
         : Math.min(this.backoffBaseMs * 2 ** exponent, this.backoffCeilingMs);
     const drawn = this.random();
-    const r = drawn >= 0 && drawn < 1 ? drawn : 0;
+    // A value outside [0, 1), or not a number, is r = 0 (§6.2.3).
+    const r = typeof drawn === "number" && drawn >= 0 && drawn < 1 ? drawn : 0;
     return Math.floor(cap / 2 + (r * cap) / 2);
   }
 }

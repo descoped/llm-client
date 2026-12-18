@@ -811,10 +811,16 @@ function decisionProjection(decision: RetryDecision): unknown {
   }
 }
 
-/** A decision from the TCK's scripted form: `"stop"` or `{ retry: { delay_ms, source } }`. */
+/**
+ * A decision from the TCK's scripted form: `"stop"`, `"invalid"` (a retry with a 1.5 ms delay, which is
+ * not a whole number of milliseconds) or `{ retry: { delay_ms, source } }`.
+ */
 function decisionFrom(v: unknown): RetryDecision {
   if (v === "stop") {
     return { kind: "stop" };
+  }
+  if (v === "invalid") {
+    return { kind: "retry", delay_ms: 1.5, source: "backoff" };
   }
   const retry = (v as { retry: { delay_ms: number; source: RetrySource } }).retry;
   return { kind: "retry", delay_ms: retry.delay_ms, source: retry.source };
@@ -1716,11 +1722,14 @@ async function executeWireScenario(
         }
       }
     } else {
-      const expResp = parseLlmResponse(exp["response"]);
-      if (!deepEqual(response, expResp)) {
-        throw new Error(
-          `response mismatch\ngot: ${JSON.stringify(response, null, 2)}\nexp: ${JSON.stringify(expResp, null, 2)}`,
-        );
+      // A case about something else (the limiter's events) may leave the response unstated.
+      if (exp["response"] !== undefined) {
+        const expResp = parseLlmResponse(exp["response"]);
+        if (!deepEqual(response, expResp)) {
+          throw new Error(
+            `response mismatch\ngot: ${JSON.stringify(response, null, 2)}\nexp: ${JSON.stringify(expResp, null, 2)}`,
+          );
+        }
       }
       if (typeof exp["min_chunks"] === "number" && chunkCount < exp["min_chunks"]) {
         throw new Error(`expected at least ${exp["min_chunks"]} stream chunks, got ${chunkCount}`);
