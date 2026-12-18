@@ -4369,6 +4369,9 @@
             },
             "stream_chunks": [
               {
+                "data": "event: response.created\ndata: {\"response\":{\"id\":\"resp_l1\",\"model\":\"gpt-6.2-sol\"}}\n\n"
+              },
+              {
                 "data": "event: response.output_text.delta\ndata: {\"delta\":\"Hi\"}\n\n"
               },
               {
@@ -4383,6 +4386,23 @@
       ],
       "expected": {
         "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Hi there"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 3,
+            "output_tokens": 2,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
+        },
         "limiter_events": [
           {
             "acquire": {
