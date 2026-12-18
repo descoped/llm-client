@@ -127,8 +127,9 @@ The adapter reads both from the attempt's response.
 ## Limiters
 
 A limiter admits each attempt before it is sent and is told how it ended, so it can hold attempts back while a vendor
-is busy. None is set by default. The shipped `AimdLimiter`, the `AimdCore` rules behind it, and how to write your own
-are in [Limiters](limiters.md).
+is busy. None is set by default. The policy decides whether an attempt is tried again; the limiter decides when an
+attempt may go. When your own limiter alone decides when to try again, pair it with `NoRetry`. The shipped
+`AimdLimiter`, the `AimdCore` rules behind it, and how to write your own are in [Limiters](limiters.md).
 
 ## Redirects and body limits
 

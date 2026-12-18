@@ -75,9 +75,9 @@ synchronously or shared across processes.
 
 ## Writing your own limiter
 
-Implement `acquire` and a permit with `release`. `safe_headers` carry `retry-after`,
-`retry-after-ms`, `x-ratelimit-*` and `anthropic-ratelimit-*` (remaining requests and tokens, reset times), and `usage`
-carries the tokens an answer used, so a limiter can keep a budget of requests or tokens per key or per host. When the
+Implement `acquire` and a permit with `release`. `safe_headers` carry `retry-after`, `retry-after-ms`,
+`x-ratelimit-*` and `anthropic-ratelimit-*` (remaining requests and tokens, reset times), and `usage` carries the
+tokens an answer used, so a limiter can keep a budget of requests or tokens per key or per host. When the
 limiter alone decides when to try again, pair it with `NoRetry`: every call then makes one attempt, and a `429`
 returns `rate_limited` at once with its reason and `retry_after_seconds`.
 
