@@ -1,7 +1,10 @@
 package io.descoped.llm.client;
 
+import io.descoped.llm.client.egress.RateLimitRetry;
+import io.descoped.llm.client.egress.RetryPolicy;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.json.JsonValue;
+import io.descoped.llm.client.limiter.Limiter;
 import io.descoped.llm.client.observer.LlmObserver;
 import java.time.Duration;
 import java.util.Collections;
@@ -11,16 +14,17 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Caller-configurable HTTP egress, retry, and provider options ({@code spec/v0.1.md} §6.1–6.2).
+ * Caller-configurable HTTP egress, retry policy, limiter, and provider options ({@code
+ * spec/v0.1.md} §6.1–6.2).
  *
  * @param connectTimeout TCP connect timeout (default 30 s)
  * @param unaryDeadline total unary request deadline (default 120 s)
  * @param awaitingResponse streaming response header timeout (default 600 s)
  * @param streamIdle streaming raw-byte inter-chunk idle timeout (default 600 s)
- * @param retryBackoffBase base backoff delay for 429 retries without Retry-After (default 500 ms)
- * @param retryBackoffCeiling maximum exponential backoff delay (default 8 s)
- * @param maxRetryAfter maximum honoured Retry-After delay (default 60 s)
- * @param maxRateLimitRetries maximum number of 429 retries (default 6 -> up to 7 attempts)
+ * @param retryPolicy decides whether a failed attempt is retried ({@code spec/v0.1.md} §6.2;
+ *     default {@link RateLimitRetry} with its defaults)
+ * @param limiter optional {@link Limiter} that admits each attempt ({@code spec/v0.1.md} §6.2.5);
+ *     without one there is no admission step and no overhead
  * @param capabilitiesOverride optional override for advertised provider capabilities
  * @param openrouterReferer optional {@code HTTP-Referer} attribution header for OpenRouter
  * @param openrouterTitle optional {@code X-Title} attribution header for OpenRouter
@@ -34,10 +38,8 @@ public record ClientOptions(
         Duration unaryDeadline,
         Duration awaitingResponse,
         Duration streamIdle,
-        Duration retryBackoffBase,
-        Duration retryBackoffCeiling,
-        Duration maxRetryAfter,
-        int maxRateLimitRetries,
+        RetryPolicy retryPolicy,
+        @Nullable Limiter limiter,
         @Nullable Set<ProviderCapability> capabilitiesOverride,
         @Nullable String openrouterReferer,
         @Nullable String openrouterTitle,
@@ -52,14 +54,8 @@ public record ClientOptions(
     public static final Duration DEFAULT_AWAITING_RESPONSE = Duration.ofSeconds(600);
     /** Default streaming raw-byte idle timeout (600 s). */
     public static final Duration DEFAULT_STREAM_IDLE = Duration.ofSeconds(600);
-    /** Default retry backoff base (500 ms). */
-    public static final Duration DEFAULT_RETRY_BACKOFF_BASE = Duration.ofMillis(500);
-    /** Default retry backoff ceiling (8 s). */
-    public static final Duration DEFAULT_RETRY_BACKOFF_CEILING = Duration.ofSeconds(8);
-    /** Default max Retry-After cap (60 s). */
-    public static final Duration DEFAULT_MAX_RETRY_AFTER = Duration.ofSeconds(60);
-    /** Default max 429 retries (6 -> 7 total attempts). */
-    public static final int DEFAULT_MAX_RATE_LIMIT_RETRIES = 6;
+    /** Default retry policy: {@link RateLimitRetry} with its defaults. */
+    public static final RetryPolicy DEFAULT_RETRY_POLICY = new RateLimitRetry();
 
     /** The largest duration the egress can arm: it counts time in {@code long} nanoseconds. */
     private static final Duration MAX_DURATION = Duration.ofNanos(Long.MAX_VALUE);
@@ -73,21 +69,11 @@ public record ClientOptions(
         unaryDeadline = unaryDeadline == null ? DEFAULT_UNARY_DEADLINE : unaryDeadline;
         awaitingResponse = awaitingResponse == null ? DEFAULT_AWAITING_RESPONSE : awaitingResponse;
         streamIdle = streamIdle == null ? DEFAULT_STREAM_IDLE : streamIdle;
-        retryBackoffBase = retryBackoffBase == null ? DEFAULT_RETRY_BACKOFF_BASE : retryBackoffBase;
-        retryBackoffCeiling =
-                retryBackoffCeiling == null ? DEFAULT_RETRY_BACKOFF_CEILING : retryBackoffCeiling;
-        maxRetryAfter = maxRetryAfter == null ? DEFAULT_MAX_RETRY_AFTER : maxRetryAfter;
+        retryPolicy = retryPolicy == null ? DEFAULT_RETRY_POLICY : retryPolicy;
         requirePositiveDuration(connectTimeout, "connectTimeout");
         requirePositiveDuration(unaryDeadline, "unaryDeadline");
         requirePositiveDuration(awaitingResponse, "awaitingResponse");
         requirePositiveDuration(streamIdle, "streamIdle");
-        requireNonNegativeDuration(retryBackoffBase, "retryBackoffBase");
-        requireNonNegativeDuration(retryBackoffCeiling, "retryBackoffCeiling");
-        requireNonNegativeDuration(maxRetryAfter, "maxRetryAfter");
-        if (maxRateLimitRetries < 0) {
-            throw new LlmProviderError.Configuration("maxRateLimitRetries must be >= 0")
-                    .toException();
-        }
         if (openrouterReferer != null) {
             validateHeaderOption(openrouterReferer, "openrouterReferer");
         }
@@ -105,13 +91,6 @@ public record ClientOptions(
     private static void requirePositiveDuration(Duration d, String name) {
         if (d.isZero() || d.isNegative()) {
             throw new LlmProviderError.Configuration(name + " must be positive").toException();
-        }
-        requireFinite(d, name);
-    }
-
-    private static void requireNonNegativeDuration(Duration d, String name) {
-        if (d.isNegative()) {
-            throw new LlmProviderError.Configuration(name + " must not be negative").toException();
         }
         requireFinite(d, name);
     }
@@ -154,10 +133,8 @@ public record ClientOptions(
         private Duration unaryDeadline = DEFAULT_UNARY_DEADLINE;
         private Duration awaitingResponse = DEFAULT_AWAITING_RESPONSE;
         private Duration streamIdle = DEFAULT_STREAM_IDLE;
-        private Duration retryBackoffBase = DEFAULT_RETRY_BACKOFF_BASE;
-        private Duration retryBackoffCeiling = DEFAULT_RETRY_BACKOFF_CEILING;
-        private Duration maxRetryAfter = DEFAULT_MAX_RETRY_AFTER;
-        private int maxRateLimitRetries = DEFAULT_MAX_RATE_LIMIT_RETRIES;
+        private RetryPolicy retryPolicy = DEFAULT_RETRY_POLICY;
+        private @Nullable Limiter limiter;
         private @Nullable Set<ProviderCapability> capabilitiesOverride;
         private @Nullable String openrouterReferer;
         private @Nullable String openrouterTitle;
@@ -211,47 +188,29 @@ public record ClientOptions(
         }
 
         /**
-         * Sets retry backoff base delay.
+         * Sets the retry policy that decides whether a failed attempt is retried ({@code
+         * spec/v0.1.md} §6.2). It is called concurrently from many calls and must not block.
          *
-         * @param retryBackoffBase backoff base
+         * @param retryPolicy the policy, for example {@link RateLimitRetry}, {@link
+         *     io.descoped.llm.client.egress.ResilientRetry} or {@link
+         *     io.descoped.llm.client.egress.NoRetry}
          * @return this builder
          */
-        public Builder retryBackoffBase(Duration retryBackoffBase) {
-            this.retryBackoffBase = Objects.requireNonNull(retryBackoffBase, "retryBackoffBase");
+        public Builder retryPolicy(RetryPolicy retryPolicy) {
+            this.retryPolicy = Objects.requireNonNull(retryPolicy, "retryPolicy");
             return this;
         }
 
         /**
-         * Sets retry backoff ceiling delay.
+         * Sets the limiter that admits each attempt ({@code spec/v0.1.md} §6.2.5). One limiter may
+         * be shared by several providers so that they share its state.
          *
-         * @param retryBackoffCeiling backoff ceiling
+         * @param limiter the limiter, for example {@link
+         *     io.descoped.llm.client.limiter.AimdLimiter}, or {@code null} for none
          * @return this builder
          */
-        public Builder retryBackoffCeiling(Duration retryBackoffCeiling) {
-            this.retryBackoffCeiling =
-                    Objects.requireNonNull(retryBackoffCeiling, "retryBackoffCeiling");
-            return this;
-        }
-
-        /**
-         * Sets maximum honoured {@code Retry-After} cap.
-         *
-         * @param maxRetryAfter max Retry-After duration
-         * @return this builder
-         */
-        public Builder maxRetryAfter(Duration maxRetryAfter) {
-            this.maxRetryAfter = Objects.requireNonNull(maxRetryAfter, "maxRetryAfter");
-            return this;
-        }
-
-        /**
-         * Sets maximum number of 429 retries.
-         *
-         * @param maxRateLimitRetries max retries
-         * @return this builder
-         */
-        public Builder maxRateLimitRetries(int maxRateLimitRetries) {
-            this.maxRateLimitRetries = maxRateLimitRetries;
+        public Builder limiter(@Nullable Limiter limiter) {
+            this.limiter = limiter;
             return this;
         }
 
@@ -325,10 +284,8 @@ public record ClientOptions(
                     unaryDeadline,
                     awaitingResponse,
                     streamIdle,
-                    retryBackoffBase,
-                    retryBackoffCeiling,
-                    maxRetryAfter,
-                    maxRateLimitRetries,
+                    retryPolicy,
+                    limiter,
                     capabilitiesOverride,
                     openrouterReferer,
                     openrouterTitle,

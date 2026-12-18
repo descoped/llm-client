@@ -1,8 +1,10 @@
 use crate::aggregator::StreamAggregator;
 use crate::credential::ProviderAuthMode;
 use crate::error::LlmProviderError;
+use crate::limiter::Limiter;
 use crate::observer::LlmObserver;
 use crate::profile::ProviderKind;
+use crate::retry::{RateLimitRetry, RetryPolicy};
 use crate::schema::validate_dialect;
 use crate::types::{
     LlmRequest, LlmResponse, ModelInfo, ProviderCapability, ReasoningEffort, ResponseFormat,
@@ -23,10 +25,6 @@ pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 pub const DEFAULT_UNARY_DEADLINE: Duration = Duration::from_secs(120);
 pub const DEFAULT_AWAITING_RESPONSE: Duration = Duration::from_secs(600);
 pub const DEFAULT_STREAM_IDLE: Duration = Duration::from_secs(600);
-pub const DEFAULT_RETRY_BACKOFF_BASE: Duration = Duration::from_millis(500);
-pub const DEFAULT_RETRY_BACKOFF_CEILING: Duration = Duration::from_secs(8);
-pub const DEFAULT_MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
-pub const MAX_RATE_LIMIT_RETRIES: usize = 6;
 pub const MAX_MODEL_LIST_PAGES: usize = 20;
 
 #[derive(Debug, Clone)]
@@ -35,10 +33,10 @@ pub struct ClientOptions {
     pub unary_deadline: Duration,
     pub awaiting_response: Duration,
     pub stream_idle: Duration,
-    pub retry_backoff_base: Duration,
-    pub retry_backoff_ceiling: Duration,
-    pub max_retry_after: Duration,
-    pub max_rate_limit_retries: usize,
+    /// Decides whether a failed attempt is retried (`spec/v0.1.md` §6.2); `RateLimitRetry` by default.
+    pub retry_policy: Arc<dyn RetryPolicy>,
+    /// Admits each attempt (§6.2.5); `None` means no admission step and no overhead.
+    pub limiter: Option<Arc<dyn Limiter>>,
     pub capabilities_override: Option<BTreeSet<ProviderCapability>>,
     pub openrouter_referer: Option<String>,
     pub openrouter_title: Option<String>,
@@ -86,10 +84,8 @@ impl Default for ClientOptions {
             unary_deadline: DEFAULT_UNARY_DEADLINE,
             awaiting_response: DEFAULT_AWAITING_RESPONSE,
             stream_idle: DEFAULT_STREAM_IDLE,
-            retry_backoff_base: DEFAULT_RETRY_BACKOFF_BASE,
-            retry_backoff_ceiling: DEFAULT_RETRY_BACKOFF_CEILING,
-            max_retry_after: DEFAULT_MAX_RETRY_AFTER,
-            max_rate_limit_retries: MAX_RATE_LIMIT_RETRIES,
+            retry_policy: Arc::new(RateLimitRetry::default()),
+            limiter: None,
             capabilities_override: None,
             openrouter_referer: None,
             openrouter_title: None,

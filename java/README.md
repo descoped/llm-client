@@ -186,7 +186,7 @@ System.out.println(extracted);
 
 ### 5. Live Model Discovery (`listModels`)
 
-Every concrete provider queries the vendor's model listing endpoint over `HttpEgress` (with pagination capped at `LlmProvider.MAX_MODEL_LIST_PAGES = 20`, `429`-only retries, and no redirects) and populates each `ModelInfo.capabilities()` via `capabilitiesFor(id)`. Gemini on Vertex (`gcp_adc`) and `ReplayProvider` do not list models: they fail closed with a `configuration` error instead of returning an empty list.
+Every concrete provider queries the vendor's model listing endpoint over `HttpEgress` (with pagination capped at `LlmProvider.MAX_MODEL_LIST_PAGES = 20`, the retry policy and limiter applied to each page request, and no redirects) and populates each `ModelInfo.capabilities()` via `capabilitiesFor(id)`. Gemini on Vertex (`gcp_adc`) and `ReplayProvider` do not list models: they fail closed with a `configuration` error instead of returning an empty list.
 
 
 ```java
@@ -203,7 +203,28 @@ try (LlmProvider provider = LlmProviders.gemini(System.getenv("GEMINI_API_KEY"))
 
 ### Observing calls (`ClientOptions.observer`)
 
-Implement `io.descoped.llm.client.observer.LlmObserver` (both methods default to no-ops) and pass it with `ClientOptions.builder().observer(...)`. `onAttemptEnd` fires after every HTTP attempt (status, safe headers, duration, the wait before a retried `429`); `onCallEnd` fires once per `dispatch`, `dispatchStream` and `listModels` call (outcome, attempts, time to first output chunk, error kind). A `Throwable` thrown by a callback is contained and never changes the call.
+Implement `io.descoped.llm.client.observer.LlmObserver` (both methods default to no-ops) and pass it with `ClientOptions.builder().observer(...)`. `onAttemptEnd` fires after every HTTP attempt (status, safe headers, duration, the wait the retry policy chose, and with a limiter the time the attempt queued); `onCallEnd` fires once per `dispatch`, `dispatchStream` and `listModels` call (outcome, attempts, time to first output chunk, error kind). A `Throwable` thrown by a callback is contained and never changes the call.
+
+### Retry policy and limiter (`ClientOptions.retryPolicy`, `ClientOptions.limiter`)
+
+Every `dispatch`, `dispatchStream` and `listModels` page request runs through one attempt loop. A `RetryPolicy` (`io.descoped.llm.client.egress`) decides whether a failed attempt is tried again and after how long; the default is `RateLimitRetry`, which retries a vendor's rate limit (`429` with `reason` `RATE`) up to 6 times, waiting the `retry-after-ms` or `Retry-After` hint (capped at 60 s) or equal-jitter exponential backoff (500 ms to 8 s). `ResilientRetry` also retries `5xx` answers and transport errors within `maxElapsed`, and `NoRetry` never retries. A `429` that says the account's credit or spend limit is reached ends at once as `RateLimited` with `reason` `QUOTA`. Nothing is retried once a `2xx` head has arrived.
+
+An optional `Limiter` (`io.descoped.llm.client.limiter`) admits each attempt. `AimdLimiter` keeps an additive-increase, multiplicative-decrease concurrency limit per profile id and model: `acquire` blocks the calling (virtual) thread while the attempt waits, ends with `Cancelled` when the call is cancelled or the thread is interrupted, and refuses an attempt that would wait past `maxQueueWait` with `RateLimited` and `reason` `LIMITER`. One limiter may be shared by several providers.
+
+```java
+import io.descoped.llm.client.*;
+import io.descoped.llm.client.egress.ResilientRetry;
+import io.descoped.llm.client.limiter.AimdLimiter;
+
+AimdLimiter limiter = new AimdLimiter();
+ClientOptions options =
+        ClientOptions.builder().retryPolicy(new ResilientRetry()).limiter(limiter).build();
+
+try (LlmProvider provider =
+        LlmProviders.anthropic(System.getenv("ANTHROPIC_API_KEY"), null, options)) {
+    System.out.println(provider.dispatch(request).text());
+}
+```
 
 ### 6. Deterministic Cassette Recording & Replay
 
@@ -346,7 +367,7 @@ fun formatError(e: LlmProviderException): String = when (val err = e.error()) {
     is LlmProviderError.CapabilityUnsupported -> "unsupported: ${err.capability()}"
     is LlmProviderError.ContextExceeded -> "context exceeded: ${err.model()}"
     is LlmProviderError.Filtered -> "filtered: ${err.reason()}"
-    is LlmProviderError.RateLimited -> "rate limited: ${err.retryAfterSeconds() ?: 0}s"
+    is LlmProviderError.RateLimited -> "rate limited (${err.reason()}): ${err.retryAfterSeconds() ?: 0}s"
     is LlmProviderError.Transient -> "transient ${err.status()}: ${err.detail()}"
     is LlmProviderError.UpstreamTimeout -> "timeout: ${err.phase()}"
     is LlmProviderError.Status -> "status ${err.status()}: ${err.message()}"

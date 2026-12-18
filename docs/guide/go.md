@@ -1,7 +1,7 @@
 ---
 title: Go
 description: Go 1.26 idioms and runnable examples for providers, requests, streaming, errors, cancellation and observers.
-order: 22
+order: 23
 section: Languages
 ---
 
@@ -80,22 +80,31 @@ defer prov.Close()
 
 See [Retries and timeouts](retries-and-timeouts.md) for default durations and retry rules.
 
-`ClientOptions` represents timeouts and backoff intervals as `time.Duration` fields (`ConnectTimeout`, `UnaryDeadline`,
-`AwaitingResponse`, `StreamIdle`, `RetryBackoffBase`, `RetryBackoffCeiling`, and `MaxRetryAfter`) and retry budget as
-`MaxRateLimitRetries` (`int`). Because Go struct literals leave omitted fields at zero, zero durations and zero
-`MaxRateLimitRetries` fall back to normative defaults.
+`ClientOptions` represents timeouts as `time.Duration` fields (`ConnectTimeout`, `UnaryDeadline`, `AwaitingResponse`
+and `StreamIdle`). Because Go struct literals leave omitted fields at zero, a zero duration falls back to its normative
+default, and a negative one fails with `ErrKindConfiguration`. A nil `RetryPolicy` selects `RateLimitRetry` with its
+defaults, and a nil `Limiter` means no admission step.
 
-Set `MaxRateLimitRetriesSet: true` or `RetryBackoffBaseSet: true` when you want an explicit zero value instead of the
-default. `DefaultClientOptions()` populates every normative default with both flags set to `true`, and negative values
-fail with `ErrKindConfiguration`.
+`RetryParams` and `AimdParams` work the other way: their fields are used as given, so start from
+`DefaultRetryParams()` or `DefaultAimdParams()` and change what you need. A zero `MaxRetries` means one attempt.
+`NewRateLimitRetry`, `NewResilientRetry`, `NewAimdLimiter` and `NewAimdCore` refuse bad parameters with
+`ErrKindConfiguration`.
 
 ```go
+params := llmclient.DefaultRetryParams()
+params.MaxRetries = 3
+policy, err := llmclient.NewResilientRetry(params, 30*time.Second)
+if err != nil {
+    return err
+}
+limiter, err := llmclient.NewAimdLimiter(llmclient.DefaultAimdParams())
+if err != nil {
+    return err
+}
 opts := llmclient.ClientOptions{
-    UnaryDeadline:          30 * time.Second,
-    MaxRateLimitRetries:    0,
-    MaxRateLimitRetriesSet: true,
-    RetryBackoffBase:       0,
-    RetryBackoffBaseSet:    true,
+    UnaryDeadline: 30 * time.Second,
+    RetryPolicy:   policy,
+    Limiter:       limiter,
 }
 ```
 
@@ -253,10 +262,10 @@ if errors.As(err, &pe) {
     case llmclient.ErrKindUpstreamTimeout:
         fmt.Printf("upstream_timeout phase=%s\n", pe.Phase)
     case llmclient.ErrKindRateLimited:
-        if s := pe.RetryAfterSeconds; s != nil { // nil when the final 429 had no Retry-After
-            fmt.Printf("rate_limited retry_after=%ds\n", *s)
+        if s := pe.RetryAfterSeconds; s != nil { // nil when the last 429 had no delay hint
+            fmt.Printf("rate_limited reason=%s retry_after=%ds\n", pe.RateLimitReason, *s)
         } else {
-            fmt.Println("rate_limited")
+            fmt.Printf("rate_limited reason=%s\n", pe.RateLimitReason)
         }
     case llmclient.ErrKindContextExceeded:
         fmt.Printf("context_exceeded model=%s\n", pe.Model)

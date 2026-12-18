@@ -433,7 +433,7 @@ describe("ts/README.md quickstart snippets", () => {
   it("typechecks every verbatim TypeScript code block in ts/README.md", () => {
     const readme = readFileSync(README_PATH, "utf8");
     const tsBlocks = [...readme.matchAll(/```ts\n([\s\S]*?)```/g)].map((m) => m[1] ?? "");
-    expect(tsBlocks.length).toBe(6);
+    expect(tsBlocks.length).toBe(7);
 
     const combined = tsBlocks.join("\n");
     expect(combined).toContain('"gpt-6-luna"');
@@ -447,6 +447,8 @@ describe("ts/README.md quickstart snippets", () => {
     expect(combined).toContain("responseParseJson(");
     expect(combined).toContain("resolveModelRoute(");
     expect(combined).toContain("provider.listModels()");
+    expect(combined).toContain("new ResilientRetry(");
+    expect(combined).toContain("new AimdLimiter(");
 
     const tsRoot = join(__dirname, "..");
     const tscBin = join(tsRoot, "node_modules/.bin/tsc");

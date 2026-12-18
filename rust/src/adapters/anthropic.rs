@@ -1,7 +1,9 @@
 use crate::adapters::{encode_query_value, extract_single_system_text};
 use crate::credential::{ProviderAuthMode, ProviderCredential};
-use crate::egress::{HttpEgress, classify_generic_status, sensitive_header_value};
-use crate::error::LlmProviderError;
+use crate::egress::{
+    CallSpec, ErrorResponse, HttpEgress, classify_generic_status, sensitive_header_value,
+};
+use crate::error::{LlmProviderError, RateLimitReason};
 use crate::profile::{ProviderKind, ProviderProfile};
 use crate::provider::{
     ChunkStream, ClientOptions, LlmProvider, MAX_MODEL_LIST_PAGES, preflight_check,
@@ -53,7 +55,7 @@ impl AnthropicProvider {
                 ProviderCapability::PromptCaching,
             ])
         });
-        let egress = HttpEgress::for_base_url(options, profile.base_url())?;
+        let egress = HttpEgress::new(options, &profile)?;
         Ok(Self {
             profile,
             credential: cred,
@@ -168,26 +170,22 @@ impl LlmProvider for AnthropicProvider {
         let body = build_anthropic_body(&request, false)?;
         let url = self.endpoint_url();
 
-        let (status, headers, raw_body) = self
-            .egress
-            .send_unary_with_retry(cancel, |client| {
-                Ok(self.apply_headers(client.post(&url), false)?.json(&body))
-            })
-            .await?;
-
-        if !(200..300).contains(&status) {
-            return Err(classify_anthropic_error(
-                status,
-                &headers,
-                &raw_body,
-                &request.model,
-                self.egress.options().max_retry_after,
-            ));
-        }
-
-        let val: Value = serde_json::from_slice(&raw_body)
-            .map_err(|e| LlmProviderError::parse(format!("invalid Anthropic JSON: {e}")))?;
-        parse_anthropic_body(&val, &request.model)
+        let model = request.model.as_str();
+        self.egress
+            .unary(
+                cancel,
+                &CallSpec::dispatch(model),
+                |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
+                |resp| classify_anthropic_error(resp, model),
+                |raw_body| {
+                    let val: Value = serde_json::from_slice(raw_body).map_err(|e| {
+                        LlmProviderError::parse(format!("invalid Anthropic JSON: {e}"))
+                    })?;
+                    parse_anthropic_body(&val, model)
+                },
+                |response| Some(response.usage),
+            )
+            .await
     }
 
     async fn dispatch_stream(
@@ -199,25 +197,15 @@ impl LlmProvider for AnthropicProvider {
         let body = build_anthropic_body(&request, true)?;
         let url = self.endpoint_url();
 
-        let resp = self
+        let head = self
             .egress
-            .send_stream_with_retry(cancel, |client| {
-                Ok(self.apply_headers(client.post(&url), true)?.json(&body))
-            })
+            .stream(
+                cancel,
+                &CallSpec::dispatch_stream(&request.model),
+                |client| Ok(self.apply_headers(client.post(&url), true)?.json(&body)),
+                |resp| classify_anthropic_error(resp, &request.model),
+            )
             .await?;
-
-        let status = resp.status().as_u16();
-        if !(200..300).contains(&status) {
-            let headers = resp.headers().clone();
-            let raw_body = self.egress.read_error_body(resp, cancel).await?;
-            return Err(classify_anthropic_error(
-                status,
-                &headers,
-                &raw_body,
-                &request.model,
-                self.egress.options().max_retry_after,
-            ));
-        }
 
         let initial = vec![StreamingChunk::ModelId {
             model: request.model.clone(),
@@ -228,7 +216,7 @@ impl LlmProvider for AnthropicProvider {
         };
         Ok(self
             .egress
-            .spawn_sse_stream(resp, initial, cancel.clone(), move |ev| {
+            .spawn_sse_stream(head, initial, cancel.clone(), move |ev| {
                 translator.translate(ev)
             }))
     }
@@ -244,29 +232,25 @@ impl LlmProvider for AnthropicProvider {
         let mut models = Vec::new();
         let mut seen_cursors: HashSet<String> = HashSet::new();
         let mut after_id: Option<String> = None;
+        let call = CallSpec::list_models();
 
         for page in 1..=MAX_MODEL_LIST_PAGES {
             let url = self.models_url(after_id.as_deref());
-            let (status, headers, raw_body) = self
+            let val: Value = self
                 .egress
-                .send_unary_with_retry(cancel, |client| {
-                    self.apply_auth_and_version_headers(client.get(&url))
-                })
+                .unary(
+                    cancel,
+                    &call,
+                    |client| self.apply_auth_and_version_headers(client.get(&url)),
+                    |resp| classify_anthropic_error(resp, ""),
+                    |raw_body| {
+                        serde_json::from_slice(raw_body).map_err(|e| {
+                            LlmProviderError::parse(format!("invalid Anthropic models JSON: {e}"))
+                        })
+                    },
+                    |_| None,
+                )
                 .await?;
-
-            if !(200..300).contains(&status) {
-                return Err(classify_anthropic_error(
-                    status,
-                    &headers,
-                    &raw_body,
-                    "",
-                    self.egress.options().max_retry_after,
-                ));
-            }
-
-            let val: Value = serde_json::from_slice(&raw_body).map_err(|e| {
-                LlmProviderError::parse(format!("invalid Anthropic models JSON: {e}"))
-            })?;
             let items = val.get("data").and_then(Value::as_array).ok_or_else(|| {
                 LlmProviderError::parse("Anthropic models response missing 'data' array")
             })?;
@@ -787,6 +771,7 @@ impl AnthropicStreamTranslator {
                         detail: format!("500: {err_ty}: {msg}"),
                     },
                     "rate_limit_error" => LlmProviderError::RateLimited {
+                        reason: RateLimitReason::Rate,
                         retry_after_seconds: None,
                     },
                     "invalid_request_error" if is_anthropic_context_overflow(msg) => {
@@ -822,20 +807,15 @@ fn is_anthropic_context_overflow(msg: &str) -> bool {
         || lower.starts_with("input length and `max_tokens` exceed context limit")
 }
 
-fn classify_anthropic_error(
-    status: u16,
-    headers: &reqwest::header::HeaderMap,
-    raw_body: &[u8],
-    model: &str,
-    max_retry_after: std::time::Duration,
-) -> LlmProviderError {
-    let raw = String::from_utf8_lossy(raw_body);
+fn classify_anthropic_error(resp: &ErrorResponse<'_>, model: &str) -> LlmProviderError {
+    let raw = String::from_utf8_lossy(resp.body);
     if let Ok(val) = serde_json::from_str::<Value>(&raw)
         && let Some(err) = val.get("error").and_then(Value::as_object)
     {
         let ty = err.get("type").and_then(Value::as_str).unwrap_or("");
         let msg = err.get("message").and_then(Value::as_str).unwrap_or(&raw);
-        if status == 400 && ty == "invalid_request_error" && is_anthropic_context_overflow(msg) {
+        if resp.status == 400 && ty == "invalid_request_error" && is_anthropic_context_overflow(msg)
+        {
             return LlmProviderError::ContextExceeded {
                 model: model.to_string(),
                 limit_tokens: None,
@@ -847,7 +827,7 @@ fn classify_anthropic_error(
         } else {
             format!("{ty}: {msg}")
         };
-        return classify_generic_status(status, headers, formatted, max_retry_after);
+        return classify_generic_status(resp, formatted);
     }
-    classify_generic_status(status, headers, raw.into_owned(), max_retry_after)
+    classify_generic_status(resp, raw.into_owned())
 }

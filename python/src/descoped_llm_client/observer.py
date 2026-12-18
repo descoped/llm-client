@@ -35,7 +35,7 @@ class CallOutcome(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class RetryWait:
-    """The wait that follows a `429` that will be retried."""
+    """The wait the retry policy decided on after an attempt (spec §6.2)."""
 
     delay_ms: int
     source: RetrySource
@@ -51,6 +51,8 @@ class AttemptEndEvent:
     duration_ms: int
     safe_headers: dict[str, str] = field(default_factory=dict)
     retry: RetryWait | None = None
+    #: Present only when a `Limiter` is set: what this attempt waited in `acquire` (spec §6.2.5).
+    queued_ms: int | None = None
 
     def to_json(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -64,6 +66,8 @@ class AttemptEndEvent:
             out["http_status"] = self.http_status
         if self.retry is not None:
             out["retry"] = {"delay_ms": self.retry.delay_ms, "source": self.retry.source.value}
+        if self.queued_ms is not None:
+            out["queued_ms"] = self.queued_ms
         return out
 
 
@@ -145,6 +149,7 @@ def attempt_end(
     safe_headers: dict[str, str],
     duration: float,
     retry: RetryWait | None,
+    queued: float | None,
 ) -> None:
     """Reports one finished HTTP attempt of the call in scope; a no-op outside an observed call."""
     call = _CURRENT.get()
@@ -159,6 +164,7 @@ def attempt_end(
         duration_ms=_ms(duration),
         safe_headers=safe_headers,
         retry=retry,
+        queued_ms=None if queued is None else _ms(queued),
     )
     # `Exception` only: a native `asyncio.CancelledError` must still propagate (spec §1.7).
     with contextlib.suppress(Exception):

@@ -24,7 +24,7 @@ All six languages expose the same twelve `LlmProviderError` kinds and fields. `u
 | `capability_unsupported` | `capability` | Caller bug | No | Request requires `tool_use`, `structured_outputs`, `streaming`, or `prompt_caching` not advertised |
 | `context_exceeded` | `model`, optional `limit_tokens`, optional `requested_tokens` | Deterministic refusal | No | Input exceeds the model context window |
 | `filtered` | `reason` (`SafetyCategory`) | Deterministic refusal | No | Vendor refused the request on safety or policy grounds |
-| `rate_limited` | optional `retry_after_seconds` | Vendor transient | Yes (after waiting) | HTTP `429` persisted past the in-call retry budget |
+| `rate_limited` | `reason` (`RateLimitReason`), optional `retry_after_seconds` | Vendor transient | `rate` and `limiter` after waiting; `quota` no | HTTP `429` the retry policy did not retry, a rate limit inside a stream, or a limiter refusal |
 | `transient` | `status`, `detail` | Vendor transient | Yes | Vendor returned `5xx`, mid-stream overload or server error, or OpenRouter `408`, or `502` with a non-null `metadata.provider_name` (without one, `configuration`) |
 | `upstream_timeout` | `phase` (`UpstreamTimeoutPhase`) | Network/vendor transient | Yes | Exceeded `request_deadline`, `awaiting_response`, or `stream_idle` |
 | `status` | `status`, `message` | Caller or vendor | No | Other non-2xx HTTP status (such as `400`, `401`, `403`, `404`, or refused `3xx` redirect) |
@@ -37,8 +37,15 @@ completion is never returned as a response: it gets the kind the same error woul
 sends such a body when the upstream provider fails after the headers went out; its `error.code` goes through
 OpenRouter's mapping, so `502` with a `provider_name` is `transient` and `402` is `configuration`.
 
-In-call egress retries only HTTP `429` responses. `transient`, `upstream_timeout`, and `http` return immediately so
-callers apply their own retry policy; see [Retries and timeouts](retries-and-timeouts.md).
+`rate_limited.reason` is a closed `RateLimitReason`: `rate` (the vendor's rate limit; trying later can succeed),
+`quota` (the account's credit, spend or billing limit is reached; trying later does not help), or `limiter` (the
+caller's limiter refused to admit the attempt). `retry_after_seconds` is the attempt's delay hint rounded up to whole
+seconds, or a limiter's remaining pause.
+
+The egress retries a failed attempt only when the retry policy says so, and only before any `2xx` response head. The
+default `RateLimitRetry` retries `rate_limited` with reason `rate`; `ResilientRetry` also retries `transient` and
+`http`. No shipped policy retries `upstream_timeout`, and `cancelled`, `3xx` and preflight refusals never reach the
+policy; see [Retries and timeouts](retries-and-timeouts.md).
 
 ## Related error sets
 
@@ -100,8 +107,8 @@ def classify(detail: llm.LlmProviderErrorDetail) -> str:
             return f"context exceeded for {model}"
         case llm.FilteredErrorDetail(reason=reason):
             return f"safety filtered: {reason.kind}"
-        case llm.RateLimitedErrorDetail(retry_after_seconds=secs):
-            return f"retry after {secs}s"
+        case llm.RateLimitedErrorDetail(reason=reason, retry_after_seconds=secs):
+            return f"rate limited ({reason.value}), retry after {secs}s"
         case llm.TransientErrorDetail(status=status):
             return f"retryable vendor status {status}"
         case llm.UpstreamTimeoutErrorDetail(phase=phase):

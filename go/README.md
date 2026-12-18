@@ -292,7 +292,21 @@ To keep the catalog in step with a platform, compare the output of `list_models(
 ### Lifecycle and observability
 
 - Always call `defer prov.Close()` (and `defer cred.Close()` when constructing `ProviderCredential` directly) to wipe secret byte slices in-place and release idle connections.
-- Set `ClientOptions.Observer` to an `LlmObserver` to see every HTTP attempt (status, duration, safe response headers, the wait before a retried `429`) and how each call ended (outcome, duration, attempts, time to first output chunk, error kind); both methods are synchronous, must not block, and a panic in one is recovered and never changes the call. With no observer the client emits nothing and never touches `slog.Default()`.
+- Failed attempts go through `ClientOptions.RetryPolicy`. Left `nil` it is `RateLimitRetry` with its defaults (`DefaultRetryParams()`): only a `429` with `RateLimitReason` `rate` is retried, at most 6 times, waiting the vendor's `retry-after-ms` or `Retry-After` hint capped at 60 s, else equal-jitter backoff from 0.5 s to 8 s. `NewResilientRetry` also retries `5xx`, overload and transport errors before a `2xx` head (opt-in: a request ended by a `5xx` or a connection reset may already have run at the vendor, and been billed, and it is sent again); `NoRetry{}` never retries; a type with a `Decide(RetryContext) RetryDecision` method is your own policy. A `429` for spent credit or a spend limit ends at once as `rate_limited` with `RateLimitReason` `quota`. Unlike a `ClientOptions` timeout, a zero `RetryParams` field is a real value, not the default: `MaxRetries` 0 makes one attempt and `MaxRetryAfter` 0 caps every vendor delay hint at 0. Start from `DefaultRetryParams()` and change the fields you need:
+
+  ```go
+  params := llmclient.DefaultRetryParams()
+  params.MaxRetries = 2
+  policy, err := llmclient.NewRateLimitRetry(params)
+  if err != nil {
+  	return err
+  }
+  opts := llmclient.DefaultClientOptions()
+  opts.RetryPolicy = policy
+  prov, err := llmclient.OpenAI(os.Getenv("OPENAI_API_KEY"), llmclient.WithClientOptions(opts))
+  ```
+- Set `ClientOptions.Limiter` to admit each attempt: `NewAimdLimiter(DefaultAimdParams())` keeps an additive-increase, multiplicative-decrease concurrency limit per profile and model and pauses for a vendor's delay hint; its refusal is `rate_limited` with `RateLimitReason` `limiter`. One limiter may be shared by several providers. Its rules are the clock-driven `AimdCore`.
+- Set `ClientOptions.Observer` to an `LlmObserver` to see every HTTP attempt (status, duration, safe response headers, the wait the retry policy chose before a retry, the time queued in a `Limiter`) and how each call ended (outcome, duration, attempts, time to first output chunk, error kind); both methods are synchronous, must not block, and a panic in one is recovered and never changes the call. With no observer the client emits nothing and never touches `slog.Default()`.
 
 ## Verification
 

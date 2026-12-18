@@ -132,12 +132,21 @@ public sealed interface LlmProviderError
     }
 
     /**
-     * Vendor returned HTTP 429 past in-call retry budget.
+     * The vendor's rate limit or the account's quota answered {@code 429}, or the caller's limiter
+     * refused the attempt ({@code spec/v0.1.md} §2.6, §6.2).
      *
-     * @param retryAfterSeconds optional parsed integer seconds from final 429
+     * @param reason why the call was rate limited
+     * @param retryAfterSeconds the delay hint of that {@code 429} (or the limiter's remaining pause),
+     *     rounded up to whole seconds, or {@code null} when there is none
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
-    record RateLimited(@Nullable Long retryAfterSeconds) implements LlmProviderError {
+    record RateLimited(RateLimitReason reason, @Nullable Long retryAfterSeconds)
+            implements LlmProviderError {
+        /** Compact constructor checking non-null reason. */
+        public RateLimited {
+            Objects.requireNonNull(reason, "reason");
+        }
+
         /**
          * Returns the optional retry-after seconds.
          *

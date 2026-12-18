@@ -23,7 +23,7 @@ Each adapter owns protocol-specific wire translation while sharing pre-flight ch
 | Request construction | Extracts system text and maps messages, tools, JSON Schema format, reasoning controls, and sampling fields into vendor JSON and endpoint URLs. |
 | Auth injection | Checks credential compatibility eagerly, owns a secret copy wiped on close, and injects auth headers per request (`Authorization: Bearer`, `api-key`, `x-goog-api-key`, or `x-api-key` plus `anthropic-version` and OAuth `anthropic-beta`). |
 | Unary and stream translation | Parses unary JSON into `LlmResponse`, emits an initial `ModelId` chunk on streams, and maps vendor SSE frames into `StreamingChunk` events without double-counting reasoning tokens. `OpenAiChatProvider` also extracts OpenRouter `UpstreamRoute`. |
-| Error mapping | Maps vendor HTTP error bodies and mid-stream SSE errors before falling back to generic status handling (`429` to `RateLimited`, `5xx` to `Transient`, others to `Status`). |
+| Error mapping | Maps vendor HTTP error bodies and mid-stream SSE errors before falling back to generic status handling (`429` to `RateLimited` with its reason, `5xx` to `Transient`, others to `Status`), and reads each non-`2xx` response's delay hint. |
 | Model listing | Implements `list_models` and fills each `ModelInfo` entry using `capabilities_for(id)`. |
 
 Error translation covers four vendor-specific failure classes across unary and streaming paths.
@@ -33,9 +33,10 @@ Error translation covers four vendor-specific failure classes across unary and s
 - Refusals and safety blocks map to `FinishReason::Filtered` with the matching `SafetyCategory`. OpenRouter HTTP `403`
   moderation responses containing a non-null `metadata.reasons` map to `LlmProviderError::Filtered`; a `null` field
   counts as absent.
-- Rate limits (`429`) extract bounded `Retry-After` values. OpenRouter also maps `402` to `Configuration`, `408` to
-  `Transient`, and `502` to `Transient` when `metadata.provider_name` is present and not `null` (otherwise
-  `Configuration`).
+- Rate limits (`429`) read the reason from the error body (`quota` for a spent credit, spend or billing limit, else
+  `rate`), and every non-`2xx` response reads its delay hint from `retry-after-ms` or `Retry-After`. OpenRouter also
+  maps `402` to `Configuration`, `408` to `Transient`, and `502` to `Transient` when `metadata.provider_name` is
+  present and not `null` (otherwise `Configuration`).
 - Mid-stream SSE errors return typed stream errors (`ContextExceeded`, `RateLimited`, `Transient`, or `Status`). This
   covers `error` events on Responses and Anthropic plus inline `error` payloads on Chat Completions.
 
@@ -63,8 +64,9 @@ implementations.
 - **Adapter-level `capabilities_for`**: `capabilities_for(model)` currently returns the adapter-level `capabilities()`
   set for every model. Both `preflight_check` and `list_models` read from this method.
 - **Delegation to `HttpEgress`**: concrete adapters delegate HTTP transport, no-redirect policy, all four timeouts, and
-  bounded `429` retries to shared `HttpEgress`. `HttpEgress` also enforces body caps (32 MiB unary response, 1 MiB
-  error body), streaming `Accept-Encoding: identity`, safe diagnostic header capture, and attempt-level observer hooks.
+  the attempt loop with its retry policy and limiter to shared `HttpEgress`. `HttpEgress` also enforces body caps
+  (32 MiB unary response, 1 MiB error body), streaming `Accept-Encoding: identity`, safe diagnostic header capture,
+  and attempt-level observer hooks.
 - **Observer attachment in factories only**: call-level observation wraps the adapter inside `create_provider` (Java
   `LlmProviders.create`) and direct factories. Concrete adapter constructors never accept `ClientOptions.observer`
   directly. Rust, TypeScript, Python, and Go fail closed with a configuration error if `observer` is set on a concrete

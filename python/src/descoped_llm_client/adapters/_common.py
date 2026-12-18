@@ -5,11 +5,13 @@ from collections.abc import Mapping, Sequence
 from typing import Any, assert_never
 from urllib.parse import quote
 
-from descoped_llm_client.error import LlmProviderError
+from descoped_llm_client.egress import ErrorResponse, ceil_seconds
+from descoped_llm_client.error import LlmProviderError, RateLimitReason
 from descoped_llm_client.provider import LlmProvider
 from descoped_llm_client.types import (
     Message,
     ModelInfo,
+    ProviderKind,
     RedactedThinkingBlock,
     Role,
     TextBlock,
@@ -147,6 +149,61 @@ def is_openai_context_overflow(code: str | None, ty: str | None, message: str) -
         or "context window" in lower
         or "n_ctx" in lower
     )
+
+
+_OPENAI_QUOTA_CODES: frozenset[str] = frozenset(
+    {
+        "insufficient_quota",
+        "credit_balance_exhausted",
+        "project_spend_limit_exceeded",
+        "organization_spend_limit_exceeded",
+    }
+)
+
+
+def _json_path(body: bytes, *path: str) -> object:
+    """The value at ``path`` in a JSON object body, or None when the body or a step is missing."""
+    try:
+        value: object = _loads_strict_json(body)
+    except (ValueError, RecursionError):
+        return None
+    for name in path:
+        if not isinstance(value, dict):
+            return None
+        value = value.get(name)
+    return value
+
+
+def rate_limit_reason(kind: ProviderKind, body: bytes) -> RateLimitReason:
+    """The ``reason`` of a ``429`` (spec/v0.1.md §6.2.4): ``quota`` when the error body says the
+    account's credit, spend or billing limit is reached, else ``rate``. A body that is not JSON, or
+    lacks the vendor's field, gives ``rate``."""
+    match kind:
+        case ProviderKind.OPENAI | ProviderKind.OPENAI_COMPATIBLE:
+            code = _json_path(body, "error", "code")
+            quota = isinstance(code, str) and code in _OPENAI_QUOTA_CODES
+        case ProviderKind.ANTHROPIC:
+            quota = _json_path(body, "error", "details", "error_code") == (
+                "enforced_spend_limit_reached"
+            )
+        case ProviderKind.GEMINI | ProviderKind.OPENROUTER:
+            quota = False
+        case _:
+            assert_never(kind)
+    return RateLimitReason.QUOTA if quota else RateLimitReason.RATE
+
+
+def classify_generic_status(resp: ErrorResponse, message: str) -> LlmProviderError:
+    """Generic non-2xx HTTP status classification after provider-specific checks."""
+    status = resp.status
+    if status == 429:
+        return LlmProviderError.rate_limited(
+            rate_limit_reason(resp.kind, resp.body),
+            None if resp.retry_after_ms is None else ceil_seconds(resp.retry_after_ms),
+        )
+    if 500 <= status <= 599:
+        return LlmProviderError.transient(status=status, detail=f"{status}: {message}")
+    return LlmProviderError.status_error(status=status, message=message)
 
 
 def parse_openai_error(status: int, body: bytes, model: str) -> LlmProviderError | str:

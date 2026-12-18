@@ -6,6 +6,7 @@ use crate::egress::capture_safe_headers;
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
 use crate::provider::{ChunkStream, LlmProvider};
+use crate::retry::RetrySource;
 use crate::types::{
     LlmRequest, LlmResponse, ModelInfo, ProviderCapability, StreamingChunk, TokenUsage,
 };
@@ -30,7 +31,7 @@ pub trait LlmObserver: Send + Sync + std::fmt::Debug {
     fn on_call_end(&self, _event: &CallEndEvent) {}
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Operation {
     Dispatch,
@@ -38,14 +39,7 @@ pub enum Operation {
     ListModels,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RetrySource {
-    RetryAfter,
-    Backoff,
-}
-
-/// The wait that follows a `429` that will be retried.
+/// The wait the retry policy decided on after an attempt (§6.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct RetryWait {
     pub delay_ms: u64,
@@ -64,6 +58,9 @@ pub struct AttemptEndEvent {
     pub safe_headers: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retry: Option<RetryWait>,
+    /// Present only when a `Limiter` is set: what this attempt waited in `acquire` (§6.2.5).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queued_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -124,8 +121,9 @@ fn millis(d: Duration) -> u64 {
 pub(crate) fn attempt_end(
     status: Option<u16>,
     headers: Option<&HeaderMap>,
-    sent_at: Instant,
+    duration: Duration,
     retry: Option<RetryWait>,
+    queued: Option<Duration>,
 ) {
     let _ = CALL.try_with(|call| {
         let attempt = call.attempts.fetch_add(1, Ordering::Relaxed) + 1;
@@ -134,9 +132,10 @@ pub(crate) fn attempt_end(
             operation: call.operation,
             attempt,
             http_status: status,
-            duration_ms: millis(sent_at.elapsed()),
+            duration_ms: millis(duration),
             safe_headers: headers.map(capture_safe_headers).unwrap_or_default(),
             retry,
+            queued_ms: queued.map(millis),
         };
         contain(|| call.observer.on_attempt_end(&event));
     });

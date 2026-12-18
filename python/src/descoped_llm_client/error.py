@@ -13,6 +13,18 @@ class UpstreamTimeoutPhase(StrEnum):
     STREAM_IDLE = "stream_idle"
 
 
+class RateLimitReason(StrEnum):
+    """Why a call ended as `rate_limited` (spec/v0.1.md §2.6, §6.2.4)."""
+
+    #: The vendor's rate limit answered `429`; retrying later can succeed.
+    RATE = "rate"
+    #: The `429` says the account's credit, spend or billing limit is reached; retrying cannot
+    #: succeed until the account changes.
+    QUOTA = "quota"
+    #: The caller's `Limiter` refused to admit the attempt.
+    LIMITER = "limiter"
+
+
 # --- Closed LlmProviderError variants (12) ---
 
 
@@ -49,6 +61,7 @@ class FilteredErrorDetail:
 
 @dataclass(frozen=True, slots=True)
 class RateLimitedErrorDetail:
+    reason: RateLimitReason
     retry_after_seconds: int | None = None
     kind: Literal["rate_limited"] = "rate_limited"
 
@@ -119,8 +132,8 @@ def _format_provider_error(detail: LlmProviderErrorDetail) -> str:
             return f"context window exceeded for model {model}"
         case FilteredErrorDetail(reason=reason):
             return f"request filtered: {reason}"
-        case RateLimitedErrorDetail():
-            return "rate limited"
+        case RateLimitedErrorDetail(reason=reason):
+            return f"rate limited ({reason.value})"
         case TransientErrorDetail(status=status, detail=msg):
             return f"transient upstream error ({status}): {msg}"
         case UpstreamTimeoutErrorDetail(phase=phase):
@@ -204,8 +217,12 @@ class LlmProviderError(Exception):
         return cls(FilteredErrorDetail(reason=reason))
 
     @classmethod
-    def rate_limited(cls, retry_after_seconds: int | None = None) -> LlmProviderError:
-        return cls(RateLimitedErrorDetail(retry_after_seconds=retry_after_seconds))
+    def rate_limited(
+        cls,
+        reason: RateLimitReason,
+        retry_after_seconds: int | None = None,
+    ) -> LlmProviderError:
+        return cls(RateLimitedErrorDetail(reason=reason, retry_after_seconds=retry_after_seconds))
 
     @classmethod
     def transient(cls, status: int, detail: str) -> LlmProviderError:

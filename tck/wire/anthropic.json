@@ -1056,11 +1056,11 @@
     },
     {
       "id": "wire/anthropic/err-429-zero-retries-caller-paces",
-      "description": "max_rate_limit_retries 0: the first 429 returns rate_limited at once with no retry and no sleep (a sleep on Retry-After 7 would hit the 2 s unary deadline as upstream_timeout), and the observer gets the status, Retry-After and the anthropic-ratelimit headers a caller's own limiter reads",
+      "description": "RateLimitRetry with max_retries 0: the first 429 returns rate_limited at once with no retry and no sleep (a sleep on Retry-After 7 would hit the 2 s unary deadline as upstream_timeout), and the observer gets the status, Retry-After and the anthropic-ratelimit headers a caller's own limiter reads",
       "mode": "unary",
       "profile": { "id": "anthropic-tck", "kind": "anthropic" },
       "credential": { "kind": "api_key", "key": "sk-ant-tck" },
-      "client_options": { "max_rate_limit_retries": 0, "unary_deadline_ms": 2000 },
+      "client_options": { "retry_policy": { "kind": "rate_limit", "max_retries": 0 }, "unary_deadline_ms": 2000 },
       "request": {
         "model": "claude-sonnet-4-5",
         "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi Claude" }] }],
@@ -1095,7 +1095,7 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "rate_limited", "retry_after_seconds": 7 },
+        "error": { "kind": "rate_limited", "reason": "rate", "retry_after_seconds": 7 },
         "observer": {
           "attempts": [
             {
@@ -1121,6 +1121,169 @@
             "error_kind": "rate_limited"
           }
         }
+      }
+    },
+    {
+      "id": "wire/anthropic/err-429-spend-limit-not-retried",
+      "description": "A 429 whose error.details.error_code is enforced_spend_limit_reached is rate_limited with reason quota and is not retried",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-sonnet-4-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Spend"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages"
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "type": "error",
+              "error": {
+                "type": "rate_limit_error",
+                "message": "spend limit",
+                "details": {
+                  "error_code": "enforced_spend_limit_reached"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "rate_limited",
+          "reason": "quota"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 429
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/resilient-no-retry-after-2xx-head",
+      "description": "ResilientRetry never retries a stream after its 2xx head: a mid-stream overloaded_error is transient 529 after exactly one request, and the recording limiter sees it released with that outcome",
+      "mode": "stream",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "client_options": {
+        "retry_policy": {
+          "kind": "resilient"
+        },
+        "limiter": {
+          "kind": "recording"
+        }
+      },
+      "request": {
+        "model": "claude-sonnet-4-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Overload"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_ov\",\"model\":\"claude-sonnet-4-5\",\"usage\":{\"input_tokens\":5,\"output_tokens\":0}}}\n\n"
+              },
+              {
+                "data": "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "transient",
+          "status": 529
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch_stream",
+              "provider": "anthropic-tck",
+              "provider_kind": "anthropic",
+              "model": "claude-sonnet-4-5"
+            }
+          },
+          {
+            "release": {
+              "http_status": 200,
+              "error": {
+                "kind": "transient",
+                "status": 529
+              },
+              "usage": false
+            }
+          }
+        ]
       }
     }
   ]

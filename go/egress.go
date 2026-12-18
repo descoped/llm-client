@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -23,89 +24,95 @@ const MaxErrorBodyBytes = 1_048_576
 // MaxResponseBodyBytes caps a unary response body (32 MiB, spec §6.1); a larger one fails closed as parse.
 const MaxResponseBodyBytes = 33_554_432
 
-// ExponentialBackoff computes deterministic min(base * 2^attempt, ceiling) (spec §6.2).
-func ExponentialBackoff(attempt int, base, ceiling time.Duration) time.Duration {
-	if attempt < 0 {
-		attempt = 0
-	}
-	if base <= 0 || ceiling <= 0 {
-		return 0
-	}
-	if attempt > 62 {
-		return ceiling
-	}
-	factor := uint64(1) << uint(attempt)
-	baseNs := uint64(base)
-	ceilNs := uint64(ceiling)
-	if baseNs > ceilNs/factor {
-		return ceiling
-	}
-	scaled := baseNs * factor
-	if scaled > ceilNs {
-		return ceiling
-	}
-	if scaled > uint64(math.MaxInt64) {
-		return ceiling
-	}
-	return time.Duration(scaled)
-}
-
-// ParseRetryAfter parses Retry-After as trimmed unsigned integer delta-seconds or RFC 9110 HTTP-date,
-// capping at maxRetryAfter. Past HTTP-dates yield (0, true). Invalid values yield (0, false).
-func ParseRetryAfter(headerValue string, now time.Time, maxRetryAfter time.Duration) (time.Duration, bool) {
-	// Only ASCII space and tab are trimmed (RFC 9110 OWS), never Unicode whitespace.
-	trimmed := strings.Trim(headerValue, " \t")
+// parseUnsignedOWS parses an unsigned decimal integer trimmed of ASCII space and tab only (RFC 9110 OWS,
+// never Unicode whitespace); one beyond 64 bits saturates.
+func parseUnsignedOWS(value string) (uint64, bool) {
+	trimmed := strings.Trim(value, " \t")
 	if trimmed == "" {
 		return 0, false
 	}
-	allDigits := true
 	for i := 0; i < len(trimmed); i++ {
 		if trimmed[i] < '0' || trimmed[i] > '9' {
-			allDigits = false
-			break
-		}
-	}
-	if allDigits {
-		secs, err := strconv.ParseUint(trimmed, 10, 64)
-		if err != nil {
-			// Overflow on a huge digit string -> cap at maxRetryAfter.
-			if errors.Is(err, strconv.ErrRange) {
-				if maxRetryAfter <= 0 {
-					return 0, true
-				}
-				return maxRetryAfter, true
-			}
 			return 0, false
 		}
-		if maxRetryAfter <= 0 {
-			return 0, true
-		}
-		maxSecs := uint64(maxRetryAfter / time.Second)
-		if secs > maxSecs {
-			return maxRetryAfter, true
-		}
-		d := time.Duration(secs) * time.Second
-		if d > maxRetryAfter {
-			d = maxRetryAfter
-		}
-		return d, true
 	}
+	n, err := strconv.ParseUint(trimmed, 10, 64)
+	if err != nil {
+		// All digits, so the only failure is overflow.
+		return math.MaxUint64, true
+	}
+	return n, true
+}
 
-	target, err := http.ParseTime(trimmed)
-	if err == nil {
-		if maxRetryAfter <= 0 {
-			return 0, true
-		}
-		delta := target.Sub(now)
-		if delta < 0 {
-			delta = 0
-		}
-		if delta > maxRetryAfter {
-			delta = maxRetryAfter
-		}
-		return delta, true
+// saturatingDuration is n units as a time.Duration, saturating at the largest Duration.
+func saturatingDuration(n uint64, unit time.Duration) time.Duration {
+	if n > math.MaxInt64 {
+		return time.Duration(math.MaxInt64)
 	}
-	return 0, false
+	signed := int64(n)
+	if signed > math.MaxInt64/int64(unit) {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(signed) * unit
+}
+
+// ParseDelayHint reads the delay hint of a non-2xx response (spec §6.2.4), uncapped and in whole
+// milliseconds: a valid retry-after-ms wins over Retry-After (delta-seconds or an RFC 9110 HTTP-date; a
+// date in the past is a 0 ms hint). Anything else is no hint (ok false). A hint beyond the largest
+// time.Duration saturates.
+func ParseDelayHint(headers http.Header, now time.Time) (time.Duration, bool) {
+	if raw := headers.Values("Retry-After-Ms"); len(raw) > 0 {
+		if ms, ok := parseUnsignedOWS(raw[0]); ok {
+			return saturatingDuration(ms, time.Millisecond), true
+		}
+	}
+	raw := headers.Values("Retry-After")
+	if len(raw) == 0 {
+		return 0, false
+	}
+	if secs, ok := parseUnsignedOWS(raw[0]); ok {
+		return saturatingDuration(secs, time.Second), true
+	}
+	target, err := http.ParseTime(strings.Trim(raw[0], " \t"))
+	if err != nil {
+		return 0, false
+	}
+	delta := target.Sub(now)
+	if delta < 0 {
+		delta = 0
+	}
+	return delta.Truncate(time.Millisecond), true
+}
+
+// RateLimitReasonFor reads the reason of a 429 from its error body (spec §6.2.4): quota when the body
+// says the account's credit, spend or billing limit is reached, else rate. A body that is not JSON, or
+// lacks the vendor's field, gives rate.
+func RateLimitReasonFor(kind ProviderKind, body []byte) RateLimitReason {
+	quota := false
+	switch kind {
+	case ProviderKindOpenAI, ProviderKindOpenAICompatible:
+		if val, err := decodeJSONMap(body); err == nil {
+			errObj, _ := jsonMap(val, "error")
+			code, _ := jsonString(errObj, "code")
+			switch code {
+			case "insufficient_quota", "credit_balance_exhausted",
+				"project_spend_limit_exceeded", "organization_spend_limit_exceeded":
+				quota = true
+			}
+		}
+	case ProviderKindAnthropic:
+		if val, err := decodeJSONMap(body); err == nil {
+			errObj, _ := jsonMap(val, "error")
+			details, _ := jsonMap(errObj, "details")
+			code, _ := jsonString(details, "error_code")
+			quota = code == "enforced_spend_limit_reached"
+		}
+	case ProviderKindGemini, ProviderKindOpenRouter:
+	}
+	if quota {
+		return RateLimitReasonQuota
+	}
+	return RateLimitReasonRate
 }
 
 // transportErrorText is the text of a transport failure without the request URL that net/http wraps
@@ -118,7 +125,7 @@ func transportErrorText(err error) string {
 	return err.Error()
 }
 
-// CaptureSafeHeaders extracts only the 6-item safe diagnostic header allowlist (spec §6.3).
+// CaptureSafeHeaders extracts only the safe diagnostic header allowlist (spec §6.3).
 // A header sent more than once is reported once, its values joined with ", " in the order
 // received. A value with any character outside 0x20..0x7E and HTAB renders as "<non-ascii>".
 // All secret headers are omitted completely.
@@ -127,6 +134,7 @@ func CaptureSafeHeaders(headers http.Header) map[string]string {
 	for _, name := range slices.Sorted(maps.Keys(headers)) {
 		lower := strings.ToLower(name)
 		allowed := lower == "retry-after" ||
+			lower == "retry-after-ms" ||
 			lower == "request-id" ||
 			lower == "anthropic-request-id" ||
 			lower == "x-request-id" ||
@@ -157,9 +165,20 @@ func isSafeASCIIHeaderValue(s string) bool {
 	return true
 }
 
+// asProviderError is err as the call's typed error; anything else is an internal error.
+func asProviderError(err error) *LlmProviderError {
+	var pe *LlmProviderError
+	if errors.As(err, &pe) {
+		return pe
+	}
+	return NewInternalError(err.Error())
+}
+
 type httpEgress struct {
-	client  *http.Client
-	options ClientOptions
+	client   *http.Client
+	options  ClientOptions
+	provider string // the profile id
+	kind     ProviderKind
 }
 
 // proxyUnlessPlainHTTP sends a plain http:// request, which can only reach a loopback host
@@ -172,7 +191,9 @@ func proxyUnlessPlainHTTP(r *http.Request) (*url.URL, error) {
 	return http.ProxyFromEnvironment(r)
 }
 
-func newHTTPEgress(options ClientOptions) *httpEgress {
+// newHTTPEgress is the egress of one provider's profile: the retry policy and limiter are told its id
+// and kind.
+func newHTTPEgress(options ClientOptions, profile *ProviderProfile) *httpEgress {
 	opts := options.withDefaults()
 	dialer := &net.Dialer{
 		Timeout:   opts.ConnectTimeout,
@@ -194,7 +215,9 @@ func newHTTPEgress(options ClientOptions) *httpEgress {
 				return http.ErrUseLastResponse
 			},
 		},
-		options: opts,
+		options:  opts,
+		provider: profile.ID(),
+		kind:     profile.Kind(),
 	}
 }
 
@@ -210,123 +233,323 @@ func (e *httpEgress) Close() {
 
 type reqBuilder func(ctx context.Context) (*http.Request, error)
 
-// sendUnaryWithRetry executes a unary request with 429-only RateLimitRetry,
-// total unary_deadline covering retries + body read, and biased cancellation.
-func (e *httpEgress) sendUnaryWithRetry(
-	ctx context.Context,
-	build reqBuilder,
-) (int, http.Header, []byte, error) {
-	if ctx.Err() != nil {
-		return 0, nil, nil, NewCancelledError()
+// callSpec is the call an egress request belongs to: what the retry policy and the limiter are told.
+type callSpec struct {
+	operation Operation
+	model     string
+	started   time.Time
+}
+
+func dispatchCall(model string) *callSpec {
+	return &callSpec{operation: OperationDispatch, model: model, started: time.Now()}
+}
+
+func dispatchStreamCall(model string) *callSpec {
+	return &callSpec{operation: OperationDispatchStream, model: model, started: time.Now()}
+}
+
+// listModelsCall is one list_models call; every page request of it shares the call's clock.
+func listModelsCall() *callSpec {
+	return &callSpec{operation: OperationListModels, started: time.Now()}
+}
+
+// errorResponse is a non-2xx response as an adapter's classifier sees it: the adapter owns the vendor's
+// error format and the 429 reason; the egress has already read the delay hint.
+type errorResponse struct {
+	status     int
+	body       []byte
+	retryAfter *time.Duration
+	kind       ProviderKind
+}
+
+// classifier turns a non-2xx response into the call's error.
+type classifier func(errorResponse) *LlmProviderError
+
+// classifyGenericStatus classifies a non-2xx status after the vendor-specific checks: 429 as
+// rate_limited with the body's reason and the hint rounded up to whole seconds, 5xx as transient, any
+// other as status.
+func classifyGenericStatus(r errorResponse, message string) *LlmProviderError {
+	if r.status == http.StatusTooManyRequests {
+		var secs *uint64
+		if r.retryAfter != nil {
+			s := ceilSeconds(durationMs(*r.retryAfter))
+			secs = &s
+		}
+		return NewRateLimitedErrorWithReason(RateLimitReasonFor(r.kind, r.body), secs)
 	}
-	deadline := time.Now().Add(e.options.UnaryDeadline)
-	resp, cancelReq, err := e.retry429(ctx, &deadline, TimeoutPhaseRequestDeadline, build)
+	if r.status >= 500 && r.status <= 599 {
+		return NewTransientError(uint16(r.status), fmt.Sprintf("%d: %s", r.status, message))
+	}
+	return NewStatusError(uint16(r.status), message)
+}
+
+// permitGuard is an admitted attempt's permit (spec §6.2.5). It is released exactly once: with the
+// attempt's outcome, or as cancelled with the 2xx status when a stream is closed or cancelled first. A
+// panicking Release is recovered. A nil guard (no limiter) does nothing.
+type permitGuard struct {
+	mu          sync.Mutex
+	permit      Permit
+	httpStatus  *int
+	safeHeaders map[string]string
+}
+
+func newPermitGuard(permit Permit) *permitGuard {
+	if permit == nil {
+		return nil
+	}
+	return &permitGuard{permit: permit}
+}
+
+// head records that the attempt's response head arrived.
+func (g *permitGuard) head(status int, headers http.Header) {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.httpStatus = &status
+	g.safeHeaders = CaptureSafeHeaders(headers)
+}
+
+func (g *permitGuard) release(err *LlmProviderError, retryAfter *time.Duration, usage *TokenUsage) {
+	if g == nil {
+		return
+	}
+	// The limiter gets its own copy: the call returns err itself.
 	if err != nil {
-		return 0, nil, nil, err
+		own := *err
+		err = &own
 	}
+	g.mu.Lock()
+	permit := g.permit
+	g.permit = nil
+	outcome := AttemptOutcome{
+		HTTPStatus:  g.httpStatus,
+		Error:       err,
+		RetryAfter:  retryAfter,
+		SafeHeaders: g.safeHeaders,
+		Usage:       usage,
+	}
+	g.mu.Unlock()
+	if permit == nil {
+		return
+	}
+	if outcome.SafeHeaders == nil {
+		outcome.SafeHeaders = map[string]string{}
+	}
+	contain(func() { permit.Release(outcome) })
+}
+
+func (g *permitGuard) releaseCancelled() {
+	g.release(NewCancelledError(), nil, nil)
+}
+
+// bounds is how one kind of request bounds its attempts: a unary call by one deadline over the whole
+// call, waits included; a stream by awaiting_response per attempt (deadline zero).
+type bounds struct {
+	deadline time.Time
+	phase    UpstreamTimeoutPhase
+}
+
+func (b bounds) timeout() *LlmProviderError {
+	return NewUpstreamTimeoutError(b.phase)
+}
+
+// remaining is the time left before a unary call's deadline, or the per-attempt awaiting_response.
+func (e *httpEgress) remaining(b bounds) (time.Duration, *LlmProviderError) {
+	if b.deadline.IsZero() {
+		return e.options.AwaitingResponse, nil
+	}
+	rem := time.Until(b.deadline)
+	if rem <= 0 {
+		return 0, b.timeout()
+	}
+	return rem, nil
+}
+
+// failure is an attempt that failed before any 2xx response head arrived.
+type failure struct {
+	err        *LlmProviderError
+	status     int // 0 when no response head arrived
+	headers    http.Header
+	retryAfter *time.Duration
+	duration   time.Duration
+}
+
+// unaryCall runs a unary request through the attempt loop (spec §6.2.1) within one unary_deadline,
+// then reads and parses the 2xx body. classify turns a non-2xx response into the call's error; parse
+// turns the 2xx body into the result, whose usage is reported to the limiter.
+func unaryCall[T any](
+	e *httpEgress,
+	ctx context.Context,
+	call *callSpec,
+	build reqBuilder,
+	classify classifier,
+	parse func(body []byte) (T, error),
+	usage func(T) *TokenUsage,
+) (T, error) {
+	var zero T
+	if ctx.Err() != nil {
+		return zero, NewCancelledError()
+	}
+	b := bounds{deadline: time.Now().Add(e.options.UnaryDeadline), phase: TimeoutPhaseRequestDeadline}
+	resp, cancelReq, permit, err := e.attempts(ctx, call, b, build, classify)
+	if err != nil {
+		return zero, err
+	}
+	body, readErr := e.readSuccessBody(ctx, resp, cancelReq, b)
+	if readErr != nil {
+		permit.release(readErr, nil, nil)
+		return zero, readErr
+	}
+	value, parseErr := parse(body)
+	if parseErr != nil {
+		pe := asProviderError(parseErr)
+		permit.release(pe, nil, nil)
+		return zero, pe
+	}
+	permit.release(nil, nil, usage(value))
+	return value, nil
+}
+
+// noUsage is the usage function of a request whose result carries none (a list_models page).
+func noUsage[T any](T) *TokenUsage { return nil }
+
+// readSuccessBody reads a 2xx unary body within the call's deadline, capped at MaxResponseBodyBytes
+// (larger fails as parse).
+func (e *httpEgress) readSuccessBody(
+	ctx context.Context,
+	resp *http.Response,
+	cancelReq context.CancelFunc,
+	b bounds,
+) ([]byte, *LlmProviderError) {
 	defer func() {
 		_ = resp.Body.Close()
 		cancelReq()
 	}()
-
 	if ctx.Err() != nil {
-		return 0, nil, nil, NewCancelledError()
+		return nil, NewCancelledError()
 	}
-	rem := time.Until(deadline)
-	if rem <= 0 {
-		return 0, nil, nil, NewUpstreamTimeoutError(TimeoutPhaseRequestDeadline)
+	rem, err := e.remaining(b)
+	if err != nil {
+		return nil, err
 	}
+	body, readErr := e.readBody(ctx, resp, cancelReq, rem, b.phase, MaxResponseBodyBytes+1)
+	if readErr != nil {
+		return nil, readErr
+	}
+	if len(body) > MaxResponseBodyBytes {
+		return nil, NewParseError(fmt.Sprintf("response body exceeds %d bytes", MaxResponseBodyBytes))
+	}
+	return body, nil
+}
 
+// readBody reads at most limit bytes of resp's body under ctx and timeout.
+func (e *httpEgress) readBody(
+	ctx context.Context,
+	resp *http.Response,
+	cancelReq context.CancelFunc,
+	timeout time.Duration,
+	phase UpstreamTimeoutPhase,
+	limit int64,
+) ([]byte, *LlmProviderError) {
 	var timedOut atomic.Bool
-	timer := time.AfterFunc(rem, func() {
+	timer := time.AfterFunc(timeout, func() {
 		timedOut.Store(true)
 		cancelReq()
 	})
 	defer timer.Stop()
-
-	reader := io.LimitReader(resp.Body, MaxResponseBodyBytes+1)
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		reader = io.LimitReader(resp.Body, MaxErrorBodyBytes)
-	}
-	body, readErr := io.ReadAll(reader)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 	stoppedBeforeFire := timer.Stop()
 	if ctx.Err() != nil {
-		return 0, nil, nil, NewCancelledError()
+		return nil, NewCancelledError()
 	}
-	if readErr != nil {
-		if !stoppedBeforeFire || timedOut.Load() || isTimeoutError(readErr) {
-			return 0, nil, nil, NewUpstreamTimeoutError(TimeoutPhaseRequestDeadline)
+	if err != nil {
+		if !stoppedBeforeFire || timedOut.Load() || isTimeoutError(err) {
+			return nil, NewUpstreamTimeoutError(phase)
 		}
-		return 0, nil, nil, NewHTTPError(transportErrorText(readErr))
+		return nil, NewHTTPError(transportErrorText(err))
 	}
-	if len(body) > MaxResponseBodyBytes {
-		return 0, nil, nil, NewParseError(fmt.Sprintf("response body exceeds %d bytes", MaxResponseBodyBytes))
-	}
-	return resp.StatusCode, resp.Header.Clone(), body, nil
+	return body, nil
 }
 
-// sendStreamWithRetry executes a streaming request with 429-only RateLimitRetry,
-// per-attempt awaiting_response header timeout, and biased cancellation.
-// Caller owns closing resp.Body and calling the returned cancelReq.
-func (e *httpEgress) sendStreamWithRetry(
+// streamHead is a streaming response whose 2xx head arrived, with the permit its stream releases.
+type streamHead struct {
+	resp      *http.Response
+	cancelReq context.CancelFunc
+	permit    *permitGuard
+}
+
+// stream runs a streaming request through the attempt loop (spec §6.2.1), each attempt bounded by
+// awaiting_response, until a 2xx head arrives.
+func (e *httpEgress) stream(
 	ctx context.Context,
+	call *callSpec,
 	build reqBuilder,
-) (*http.Response, context.CancelFunc, error) {
+	classify classifier,
+) (*streamHead, error) {
+	if ctx.Err() != nil {
+		return nil, NewCancelledError()
+	}
 	// Stream idle is measured on raw wire bytes, so the body must not be content-encoded: an explicit
 	// Accept-Encoding also stops net/http from transparently decompressing.
-	resp, cancelReq, err := e.retry429(ctx, nil, TimeoutPhaseAwaitingResponse, func(ctx context.Context) (*http.Request, error) {
+	identity := func(ctx context.Context) (*http.Request, error) {
 		req, err := build(ctx)
 		if err == nil && req.Header.Get("Accept-Encoding") == "" {
 			req.Header.Set("Accept-Encoding", "identity")
 		}
 		return req, err
-	})
+	}
+	b := bounds{phase: TimeoutPhaseAwaitingResponse}
+	resp, cancelReq, permit, err := e.attempts(ctx, call, b, identity, classify)
 	if err != nil {
-		return resp, cancelReq, err
+		return nil, err
 	}
 	// A server that ignores identity would feed compressed bytes to the SSE parser: refuse.
-	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		for _, value := range resp.Header.Values("Content-Encoding") {
-			for _, token := range strings.Split(value, ",") {
-				if token = strings.TrimSpace(token); token != "" && !strings.EqualFold(token, "identity") {
-					_ = resp.Body.Close()
-					cancelReq()
-					return nil, nil, NewParseError("streaming response is content-encoded although identity was requested")
-				}
+	for _, value := range resp.Header.Values("Content-Encoding") {
+		for _, token := range strings.Split(value, ",") {
+			if token = strings.TrimSpace(token); token != "" && !strings.EqualFold(token, "identity") {
+				_ = resp.Body.Close()
+				cancelReq()
+				refused := NewParseError("streaming response is content-encoded although identity was requested")
+				permit.release(refused, nil, nil)
+				return nil, refused
 			}
 		}
 	}
-	return resp, cancelReq, nil
+	return &streamHead{resp: resp, cancelReq: cancelReq, permit: permit}, nil
 }
 
-func (e *httpEgress) retry429(
+// attempts is the attempt loop (spec §6.2.1): admit, send, classify, release, decide. It returns the
+// first response with a 2xx head, its request's cancel function and its still-held permit, or the
+// call's error.
+func (e *httpEgress) attempts(
 	ctx context.Context,
-	overallDeadline *time.Time,
-	timeoutPhase UpstreamTimeoutPhase,
+	call *callSpec,
+	b bounds,
 	build reqBuilder,
-) (*http.Response, context.CancelFunc, error) {
-	attempt := 0
-	for {
+	classify classifier,
+) (*http.Response, context.CancelFunc, *permitGuard, error) {
+	for attempt := 1; ; attempt++ {
 		if ctx.Err() != nil {
-			return nil, nil, NewCancelledError()
+			return nil, nil, nil, NewCancelledError()
 		}
-
-		var stepTimeout time.Duration
-		if overallDeadline != nil {
-			rem := time.Until(*overallDeadline)
-			if rem <= 0 {
-				return nil, nil, NewUpstreamTimeoutError(timeoutPhase)
-			}
-			stepTimeout = rem
-		} else {
-			stepTimeout = e.options.AwaitingResponse
-		}
-
 		reqCtx, cancelReq := context.WithCancel(ctx)
 		req, err := build(reqCtx)
 		if err != nil {
 			cancelReq()
-			return nil, nil, err
+			return nil, nil, nil, err
+		}
+		permit, queued, admitErr := e.admit(ctx, call, b)
+		if admitErr != nil {
+			cancelReq()
+			return nil, nil, nil, admitErr
+		}
+		stepTimeout, remErr := e.remaining(b)
+		if remErr != nil {
+			cancelReq()
+			permit.release(remErr, nil, nil)
+			return nil, nil, nil, remErr
 		}
 
 		var timedOut atomic.Bool
@@ -334,94 +557,107 @@ func (e *httpEgress) retry429(
 			timedOut.Store(true)
 			cancelReq()
 		})
-
 		sentAt := time.Now()
 		resp, doErr := e.client.Do(req)
 		stoppedBeforeFire := timer.Stop()
+		duration := time.Since(sentAt)
 
-		if ctx.Err() != nil {
+		var f failure
+		switch {
+		case ctx.Err() != nil:
 			if resp != nil {
 				_ = resp.Body.Close()
 			}
 			cancelReq()
-			reportAttempt(ctx, 0, nil, sentAt, nil)
-			return nil, nil, NewCancelledError()
-		}
-		if doErr != nil {
+			f = failure{err: NewCancelledError(), duration: duration}
+		case doErr != nil:
 			cancelReq()
-			reportAttempt(ctx, 0, nil, sentAt, nil)
+			f = failure{err: NewHTTPError(transportErrorText(doErr)), duration: duration}
 			if !stoppedBeforeFire || timedOut.Load() || isTimeoutError(doErr) {
-				return nil, nil, NewUpstreamTimeoutError(timeoutPhase)
+				f.err = b.timeout()
 			}
-			return nil, nil, NewHTTPError(transportErrorText(doErr))
-		}
-		if !stoppedBeforeFire {
+		case !stoppedBeforeFire:
 			_ = resp.Body.Close()
 			cancelReq()
-			reportAttempt(ctx, 0, nil, sentAt, nil)
-			return nil, nil, NewUpstreamTimeoutError(timeoutPhase)
-		}
-
-		if resp.StatusCode != http.StatusTooManyRequests || attempt >= e.options.MaxRateLimitRetries {
-			reportAttempt(ctx, resp.StatusCode, resp.Header, sentAt, nil)
-			return resp, cancelReq, nil
-		}
-
-		// Compute retry delay before closing this 429 response.
-		delay := ExponentialBackoff(attempt, e.options.RetryBackoffBase, e.options.RetryBackoffCeiling)
-		source := RetrySourceBackoff
-		if ra := resp.Header.Get("Retry-After"); ra != "" {
-			if parsed, ok := ParseRetryAfter(ra, time.Now(), e.options.MaxRetryAfter); ok {
-				delay = parsed
-				source = RetrySourceRetryAfter
+			f = failure{err: b.timeout(), duration: duration}
+		default:
+			status := resp.StatusCode
+			permit.head(status, resp.Header)
+			if status >= 200 && status < 300 {
+				reportAttempt(ctx, status, resp.Header, duration, nil, queued)
+				return resp, cancelReq, permit, nil
+			}
+			headers := resp.Header.Clone()
+			f = failure{status: status, headers: headers, duration: duration}
+			if hint, ok := ParseDelayHint(headers, time.Now()); ok {
+				f.retryAfter = &hint
+			}
+			body, readErr := e.readErrorBody(ctx, resp, cancelReq, b)
+			if readErr != nil {
+				f.err = readErr
+			} else {
+				f.err = classify(errorResponse{status: status, body: body, retryAfter: f.retryAfter, kind: e.kind})
+			}
+			if f.err == nil {
+				f.err = NewInternalError(fmt.Sprintf("HTTP status %d was not classified", status))
 			}
 		}
-		reportAttempt(ctx, resp.StatusCode, resp.Header, sentAt, &RetryWait{DelayMs: millis(delay), Source: source})
-		_ = resp.Body.Close()
-		cancelReq()
-		attempt++
+		permit.release(f.err, f.retryAfter, nil)
 
-		if delay > 0 {
-			if overallDeadline != nil {
-				rem := time.Until(*overallDeadline)
-				if rem <= 0 {
-					return nil, nil, NewUpstreamTimeoutError(timeoutPhase)
-				}
-				if delay >= rem {
-					t := time.NewTimer(rem)
-					select {
-					case <-ctx.Done():
-						t.Stop()
-						return nil, nil, NewCancelledError()
-					case <-t.C:
-						if ctx.Err() != nil {
-							return nil, nil, NewCancelledError()
-						}
-						return nil, nil, NewUpstreamTimeoutError(timeoutPhase)
-					}
-				}
-			}
-			t := time.NewTimer(delay)
-			select {
-			case <-ctx.Done():
-				t.Stop()
-				return nil, nil, NewCancelledError()
-			case <-t.C:
-				if ctx.Err() != nil {
-					return nil, nil, NewCancelledError()
-				}
-			}
+		// Retryable in kind: a non-2xx, non-3xx status, a transport error or a timeout, all before any
+		// 2xx head. Never a cancellation or a refused redirect.
+		var decision RetryDecision = RetryDecisionStop{}
+		redirect := f.status >= 300 && f.status < 400
+		if !redirect && f.err.Kind != ErrKindCancelled {
+			decision = e.decide(call, attempt, f)
+		}
+		retry, invalid := checkDecision(decision)
+		if invalid != nil {
+			reportAttempt(ctx, f.status, f.headers, f.duration, nil, queued)
+			return nil, nil, nil, invalid
+		}
+		if retry == nil {
+			reportAttempt(ctx, f.status, f.headers, f.duration, nil, queued)
+			return nil, nil, nil, f.err
+		}
+		reportAttempt(ctx, f.status, f.headers, f.duration, &RetryWait{DelayMs: millis(retry.Delay), Source: retry.Source}, queued)
+		if err := e.wait(ctx, b, retry.Delay); err != nil {
+			return nil, nil, nil, err
 		}
 	}
 }
 
-// readErrorBody reads a non-2xx streaming error body bounded by ctx cancellation,
-// awaiting_response timeout, and MaxErrorBodyBytes (1 MiB).
+// checkDecision reads a policy's decision (spec §6.2.2): nil for RetryDecisionStop, the retry for a
+// valid RetryDecisionRetry, and an internal error for anything else: no decision, a value of another
+// type (also one that embeds RetryDecisionStop or RetryDecisionRetry: the type switch matches exact
+// types only), a Source outside RetrySource, or a delay that is negative or not whole milliseconds. An
+// invalid decision is never read as stop, and never as a retry without a wait.
+func checkDecision(decision RetryDecision) (*RetryDecisionRetry, *LlmProviderError) {
+	switch d := decision.(type) {
+	case RetryDecisionStop:
+		return nil, nil
+	case RetryDecisionRetry:
+		if !d.Source.IsValid() {
+			return nil, NewInternalError(fmt.Sprintf("retry policy returned a retry with source %q, which is not a RetrySource", d.Source))
+		}
+		if d.Delay < 0 || d.Delay%time.Millisecond != 0 {
+			return nil, NewInternalError("retry policy returned a delay that is negative or not a whole number of milliseconds")
+		}
+		return &d, nil
+	case nil:
+		return nil, NewInternalError("retry policy returned no decision")
+	}
+	return nil, NewInternalError(fmt.Sprintf("retry policy returned a decision of type %T, which is neither RetryDecisionStop nor RetryDecisionRetry", decision))
+}
+
+// readErrorBody reads a non-2xx body, truncated at MaxErrorBodyBytes, within a unary call's deadline or
+// a stream attempt's awaiting_response.
 func (e *httpEgress) readErrorBody(
 	ctx context.Context,
 	resp *http.Response,
 	cancelReq context.CancelFunc,
-) ([]byte, error) {
+	b bounds,
+) ([]byte, *LlmProviderError) {
 	defer func() {
 		_ = resp.Body.Close()
 		cancelReq()
@@ -429,25 +665,119 @@ func (e *httpEgress) readErrorBody(
 	if ctx.Err() != nil {
 		return nil, NewCancelledError()
 	}
-	var timedOut atomic.Bool
-	timer := time.AfterFunc(e.options.AwaitingResponse, func() {
-		timedOut.Store(true)
-		cancelReq()
-	})
-	defer timer.Stop()
+	timeout := e.options.AwaitingResponse
+	if !b.deadline.IsZero() {
+		timeout = max(time.Until(b.deadline), 0)
+	}
+	return e.readBody(ctx, resp, cancelReq, timeout, b.phase, MaxErrorBodyBytes)
+}
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxErrorBodyBytes))
-	stoppedBeforeFire := timer.Stop()
+// admit asks the limiter, when one is set, to admit the attempt; it returns the permit and the time
+// spent waiting. A unary call's deadline bounds the wait.
+func (e *httpEgress) admit(ctx context.Context, call *callSpec, b bounds) (*permitGuard, *time.Duration, *LlmProviderError) {
+	limiter := e.options.Limiter
+	if limiter == nil {
+		return nil, nil, nil
+	}
+	info := CallInfo{Operation: call.operation, Provider: e.provider, ProviderKind: e.kind, Model: call.model}
+	acquireCtx := ctx
+	if !b.deadline.IsZero() {
+		var cancel context.CancelFunc
+		acquireCtx, cancel = context.WithDeadline(ctx, b.deadline)
+		defer cancel()
+	}
+	started := time.Now()
+	permit, err, panicked := acquireContained(limiter, acquireCtx, info)
+	queued := time.Since(started)
+	if panicked {
+		return nil, nil, NewInternalError("limiter acquire panicked")
+	}
 	if ctx.Err() != nil {
-		return nil, NewCancelledError()
+		newPermitGuard(permit).releaseCancelled()
+		return nil, nil, NewCancelledError()
 	}
 	if err != nil {
-		if !stoppedBeforeFire || timedOut.Load() || isTimeoutError(err) {
-			return nil, NewUpstreamTimeoutError(TimeoutPhaseAwaitingResponse)
+		var pe *LlmProviderError
+		isProviderErr := errors.As(err, &pe)
+		switch {
+		case isProviderErr && pe.Kind != ErrKindCancelled:
+			return nil, nil, pe
+		case errors.Is(acquireCtx.Err(), context.DeadlineExceeded):
+			return nil, nil, b.timeout()
+		case isProviderErr:
+			return nil, nil, pe
 		}
-		return nil, NewHTTPError(transportErrorText(err))
+		return nil, nil, NewInternalError("limiter acquire failed: " + err.Error())
 	}
-	return body, nil
+	if permit == nil {
+		return nil, nil, NewInternalError("limiter acquire returned neither a permit nor an error")
+	}
+	return newPermitGuard(permit), &queued, nil
+}
+
+// acquireContained calls Acquire, recovering a panic.
+func acquireContained(limiter Limiter, ctx context.Context, info CallInfo) (permit Permit, err error, panicked bool) {
+	defer func() {
+		if recover() != nil {
+			permit, err, panicked = nil, nil, true
+		}
+	}()
+	permit, err = limiter.Acquire(ctx, info)
+	return permit, err, false
+}
+
+// decide calls the retry policy; a panic inside it counts as RetryDecisionStop (spec §6.2.2).
+func (e *httpEgress) decide(call *callSpec, attempt int, f failure) (decision RetryDecision) {
+	// The policy gets its own copy: the call returns f.err itself.
+	own := *f.err
+	rc := RetryContext{
+		Operation:    call.operation,
+		Provider:     e.provider,
+		ProviderKind: e.kind,
+		Model:        call.model,
+		Attempt:      attempt,
+		Elapsed:      time.Since(call.started),
+		Error:        &own,
+		RetryAfter:   f.retryAfter,
+	}
+	defer func() {
+		if recover() != nil {
+			decision = RetryDecisionStop{}
+		}
+	}()
+	return e.options.RetryPolicy.Decide(rc)
+}
+
+// wait sleeps a retry's delay, cancellably. A wait that would outlast a unary call's deadline ends at
+// the deadline as upstream_timeout.
+func (e *httpEgress) wait(ctx context.Context, b bounds, delay time.Duration) *LlmProviderError {
+	if delay == 0 {
+		return nil
+	}
+	var timeoutErr *LlmProviderError
+	if !b.deadline.IsZero() {
+		if ctx.Err() != nil {
+			return NewCancelledError()
+		}
+		rem, err := e.remaining(b)
+		if err != nil {
+			return err
+		}
+		if delay >= rem {
+			delay, timeoutErr = rem, b.timeout()
+		}
+	}
+	t := time.NewTimer(delay)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return NewCancelledError()
+	case <-t.C:
+		if ctx.Err() != nil {
+			return NewCancelledError()
+		}
+		return timeoutErr
+	}
 }
 
 type rawReadResult struct {
@@ -459,26 +789,35 @@ type rawReadResult struct {
 // biased cancellation, and prompt teardown when the consumer calls Close().
 func (e *httpEgress) spawnSSEStream(
 	ctx context.Context,
-	resp *http.Response,
-	cancelReq context.CancelFunc,
+	head *streamHead,
 	initialChunks []StreamingChunk,
 	translate func(SSEEvent) ([]StreamingChunk, error),
 ) *ChunkStream {
 	idle := e.options.StreamIdle
+	resp, cancelReq, permit := head.resp, head.cancelReq, head.permit
 	outCh := make(chan streamItem, 32)
 	consumerDone := make(chan struct{})
+	producerDone := make(chan struct{})
 
+	// Close waits for the producer to stop, so the stream's permit is released when Close returns.
 	closeFn := func() {
 		close(consumerDone)
 		cancelReq()
+		<-producerDone
 	}
 
 	go func() {
+		defer close(producerDone)
 		defer func() {
 			cancelReq()
 			_ = resp.Body.Close()
 			close(outCh)
 		}()
+		// Every path that has not released the permit (a close, a cancellation) releases it as
+		// cancelled, before the consumer can see the end of the stream.
+		defer permit.releaseCancelled()
+		// usage is the latest message_delta usage: what StreamAggregator keeps.
+		usage := TokenUsage{}
 
 		sendItem := func(item streamItem) bool {
 			// Biased check for consumer close or caller cancellation.
@@ -493,6 +832,9 @@ func (e *httpEgress) spawnSSEStream(
 				case <-consumerDone:
 				}
 				return false
+			}
+			if delta, ok := item.chunk.(MessageDeltaChunk); ok && delta.Usage != nil {
+				usage = *delta.Usage
 			}
 			select {
 			case <-consumerDone:
@@ -515,6 +857,12 @@ func (e *httpEgress) spawnSSEStream(
 			case outCh <- item:
 				return true
 			}
+		}
+		// fail releases the permit with the stream's error, then delivers the error, so a consumer that
+		// sees the error also sees the permit released.
+		fail := func(err error) {
+			permit.release(asProviderError(err), nil, nil)
+			_ = sendItem(streamItem{err: err})
 		}
 
 		for _, chunk := range initialChunks {
@@ -592,8 +940,10 @@ func (e *httpEgress) spawnSSEStream(
 					}
 					return
 				}
+				idleErr := NewUpstreamTimeoutError(TimeoutPhaseStreamIdle)
+				permit.release(idleErr, nil, nil)
 				select {
-				case outCh <- streamItem{err: NewUpstreamTimeoutError(TimeoutPhaseStreamIdle)}:
+				case outCh <- streamItem{err: idleErr}:
 				case <-consumerDone:
 				}
 				return
@@ -608,13 +958,13 @@ func (e *httpEgress) spawnSSEStream(
 				if len(res.data) > 0 {
 					events, parseErr := parser.PushBytes(res.data)
 					if parseErr != nil {
-						_ = sendItem(streamItem{err: sseErrorToProviderError(parseErr)})
+						fail(sseErrorToProviderError(parseErr))
 						return
 					}
 					for _, ev := range events {
 						chunks, trErr := translate(ev)
 						if trErr != nil {
-							_ = sendItem(streamItem{err: trErr})
+							fail(trErr)
 							return
 						}
 						for _, c := range chunks {
@@ -638,13 +988,13 @@ func (e *httpEgress) spawnSSEStream(
 					if errors.Is(res.err, io.EOF) {
 						events, parseErr := parser.Finish()
 						if parseErr != nil {
-							_ = sendItem(streamItem{err: sseErrorToProviderError(parseErr)})
+							fail(sseErrorToProviderError(parseErr))
 							return
 						}
 						for _, ev := range events {
 							chunks, trErr := translate(ev)
 							if trErr != nil {
-								_ = sendItem(streamItem{err: trErr})
+								fail(trErr)
 								return
 							}
 							for _, c := range chunks {
@@ -653,6 +1003,7 @@ func (e *httpEgress) spawnSSEStream(
 								}
 							}
 						}
+						permit.release(nil, nil, &usage)
 						return
 					}
 					if ctx.Err() != nil {
@@ -662,12 +1013,13 @@ func (e *httpEgress) spawnSSEStream(
 						}
 						return
 					}
-					var errOut error
+					var errOut *LlmProviderError
 					if isTimeoutError(res.err) {
 						errOut = NewUpstreamTimeoutError(TimeoutPhaseStreamIdle)
 					} else {
 						errOut = NewHTTPError(transportErrorText(res.err))
 					}
+					permit.release(errOut, nil, nil)
 					select {
 					case outCh <- streamItem{err: errOut}:
 					case <-consumerDone:
@@ -690,27 +1042,4 @@ func isTimeoutError(err error) bool {
 		return true
 	}
 	return false
-}
-
-// classifyGenericStatus classifies non-2xx HTTP status codes after provider-specific checks.
-func classifyGenericStatus(
-	status int,
-	headers http.Header,
-	message string,
-	maxRetryAfter time.Duration,
-) *LlmProviderError {
-	if status == http.StatusTooManyRequests {
-		var retryAfterSecs *uint64
-		if ra := headers.Get("Retry-After"); ra != "" {
-			if d, ok := ParseRetryAfter(ra, time.Now(), maxRetryAfter); ok {
-				s := uint64(d / time.Second)
-				retryAfterSecs = &s
-			}
-		}
-		return NewRateLimitedError(retryAfterSecs)
-	}
-	if status >= 500 && status <= 599 {
-		return NewTransientError(uint16(status), fmt.Sprintf("%d: %s", status, message))
-	}
-	return NewStatusError(uint16(status), message)
 }

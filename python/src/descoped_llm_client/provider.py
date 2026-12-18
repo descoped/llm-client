@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import inspect
 import math
 import threading
@@ -12,8 +13,10 @@ from typing import Any, Self, assert_never
 
 from descoped_llm_client.aggregator import StreamAggregator
 from descoped_llm_client.error import AggregatorError, LlmProviderError
+from descoped_llm_client.limiter import Limiter
 from descoped_llm_client.observer import LlmObserver
 from descoped_llm_client.profile import WHITE_SPACE
+from descoped_llm_client.retry import RateLimitRetry, RetryPolicy
 from descoped_llm_client.schema import DialectViolationError, validate_dialect
 from descoped_llm_client.types import (
     LlmRequest,
@@ -31,10 +34,6 @@ DEFAULT_CONNECT_TIMEOUT: float = 30.0
 DEFAULT_UNARY_DEADLINE: float = 120.0
 DEFAULT_AWAITING_RESPONSE: float = 600.0
 DEFAULT_STREAM_IDLE: float = 600.0
-DEFAULT_RETRY_BACKOFF_BASE: float = 0.5
-DEFAULT_RETRY_BACKOFF_CEILING: float = 8.0
-DEFAULT_MAX_RETRY_AFTER: float = 60.0
-MAX_RATE_LIMIT_RETRIES: int = 6
 MAX_MODEL_LIST_PAGES: int = 20
 
 
@@ -93,10 +92,10 @@ class ClientOptions:
     unary_deadline: float = DEFAULT_UNARY_DEADLINE
     awaiting_response: float = DEFAULT_AWAITING_RESPONSE
     stream_idle: float = DEFAULT_STREAM_IDLE
-    retry_backoff_base: float = DEFAULT_RETRY_BACKOFF_BASE
-    retry_backoff_ceiling: float = DEFAULT_RETRY_BACKOFF_CEILING
-    max_retry_after: float = DEFAULT_MAX_RETRY_AFTER
-    max_rate_limit_retries: int = MAX_RATE_LIMIT_RETRIES
+    #: Decides whether a failed attempt is retried (spec §6.2); `RateLimitRetry` by default.
+    retry_policy: RetryPolicy = dataclasses.field(default_factory=RateLimitRetry)
+    #: Admits each attempt (spec §6.2.5); None means no admission step and no overhead.
+    limiter: Limiter | None = None
     capabilities_override: frozenset[ProviderCapability] | None = None
     openrouter_referer: str | None = None
     openrouter_title: str | None = None
@@ -111,20 +110,13 @@ class ClientOptions:
                 raise LlmProviderError.configuration(f"ClientOptions.{name} must be a number")
             if not (math.isfinite(value) and value > 0):
                 raise LlmProviderError.configuration(f"ClientOptions.{name} must be positive")
-        for name in ("retry_backoff_base", "retry_backoff_ceiling", "max_retry_after"):
-            value = getattr(self, name)
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
-                raise LlmProviderError.configuration(f"ClientOptions.{name} must be a number")
-            if not (math.isfinite(value) and value >= 0):
-                raise LlmProviderError.configuration(f"ClientOptions.{name} must not be negative")
+        if not isinstance(self.retry_policy, RetryPolicy):
+            raise LlmProviderError.configuration("ClientOptions.retry_policy must implement decide")
+        if self.limiter is not None and not isinstance(self.limiter, Limiter):
+            raise LlmProviderError.configuration("ClientOptions.limiter must implement acquire")
         if self.observer is not None and not isinstance(self.observer, LlmObserver):
             raise LlmProviderError.configuration(
                 "ClientOptions.observer must implement on_attempt_end and on_call_end"
-            )
-        retries = self.max_rate_limit_retries
-        if isinstance(retries, bool) or not isinstance(retries, int) or retries < 0:
-            raise LlmProviderError.configuration(
-                "ClientOptions.max_rate_limit_retries must be an integer >= 0"
             )
         for name in ("openrouter_referer", "openrouter_title"):
             text = getattr(self, name)

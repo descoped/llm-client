@@ -5,9 +5,13 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.descoped.llm.client.cassette.LlmCassette;
+import io.descoped.llm.client.egress.RetryContext;
 import io.descoped.llm.client.egress.RetryPolicy;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.json.JsonValue;
+import io.descoped.llm.client.limiter.AttemptOutcome;
+import io.descoped.llm.client.limiter.CallInfo;
+import io.descoped.llm.client.limiter.Limiter;
 import io.descoped.llm.client.observer.AttemptEndEvent;
 import io.descoped.llm.client.observer.CallEndEvent;
 import io.descoped.llm.client.routing.ModelRouter;
@@ -43,6 +47,7 @@ final class JSpecifyContractTest {
                         SchemaValidator.class,
                         LlmCassette.class,
                         RetryPolicy.class,
+                        Limiter.class,
                         AttemptEndEvent.class);
 
         Set<String> anchoredPackages =
@@ -99,6 +104,11 @@ final class JSpecifyContractTest {
         assertNullableReturn(SseEvent.class.getMethod("event"));
         assertNullableReturn(StreamingChunk.MessageDelta.class.getMethod("finishReason"));
         assertNullableReturn(LlmProviderError.RateLimited.class.getMethod("retryAfterSeconds"));
+        assertNullableReturn(ClientOptions.class.getMethod("limiter"));
+        assertNullableReturn(AttemptEndEvent.class.getMethod("queuedMs"));
+        assertNullableReturn(RetryContext.class.getMethod("retryAfter"));
+        assertNullableReturn(CallInfo.class.getMethod("model"));
+        assertNullableReturn(AttemptOutcome.class.getMethod("error"));
     }
 
     @Test
@@ -106,6 +116,8 @@ final class JSpecifyContractTest {
         assertNonNullReturn(LlmResponse.class.getMethod("text"));
         assertNonNullReturn(LlmRequest.class.getMethod("tools"));
         assertNonNullReturn(ClientOptions.class.getMethod("connectTimeout"));
+        assertNonNullReturn(ClientOptions.class.getMethod("retryPolicy"));
+        assertNonNullReturn(LlmProviderError.RateLimited.class.getMethod("reason"));
         assertNonNullReturn(ProviderProfile.class.getMethod("id"));
     }
 

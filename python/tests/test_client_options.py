@@ -7,7 +7,13 @@ from typing import Any
 
 import pytest
 
-from descoped_llm_client import ClientOptions, LlmProviderError
+from descoped_llm_client import (
+    AimdParams,
+    ClientOptions,
+    LlmProviderError,
+    RateLimitRetry,
+    ResilientRetry,
+)
 from descoped_llm_client.error import ConfigurationErrorDetail
 
 
@@ -20,11 +26,8 @@ from descoped_llm_client.error import ConfigurationErrorDetail
         {"stream_idle": math.inf},
         {"stream_idle": math.nan},
         {"connect_timeout": True},
-        {"retry_backoff_base": -0.1},
-        {"retry_backoff_ceiling": -0.1},
-        {"max_retry_after": math.inf},
-        {"max_rate_limit_retries": -1},
-        {"max_rate_limit_retries": 1.5},
+        {"retry_policy": object()},
+        {"limiter": object()},
         {"openrouter_referer": ""},
         {"openrouter_referer": "   "},
         {"openrouter_title": "a\nb"},
@@ -40,11 +43,55 @@ def test_unusable_options_are_refused(kwargs: dict[str, Any]) -> None:
 def test_defaults_and_zero_backoff_are_accepted() -> None:
     ClientOptions()
     ClientOptions(
-        retry_backoff_base=0,
-        max_rate_limit_retries=0,
+        retry_policy=RateLimitRetry(backoff_base=0, max_retries=0),
         openrouter_referer="https://example.test/app",
         openrouter_title="My App",
     )
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"backoff_base": -0.1},
+        {"backoff_ceiling": -0.1},
+        {"max_retry_after": math.inf},
+        {"backoff_base": math.nan},
+        {"backoff_base": True},
+        {"backoff_base": 2.0, "backoff_ceiling": 1.0},
+        {"max_retries": -1},
+        {"max_retries": 1.5},
+        {"max_retries": True},
+        {"random": 0.5},
+    ],
+)
+def test_unusable_retry_parameters_are_refused(kwargs: dict[str, Any]) -> None:
+    for policy in (RateLimitRetry, ResilientRetry):
+        with pytest.raises(LlmProviderError) as info:
+            policy(**kwargs)
+        assert isinstance(info.value.detail, ConfigurationErrorDetail)
+    with pytest.raises(LlmProviderError) as info:
+        ResilientRetry(max_elapsed=-1)
+    assert isinstance(info.value.detail, ConfigurationErrorDetail)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"key": "provider"},
+        {"min_limit": 0, "initial_limit": 1},
+        {"initial_limit": 8, "max_limit": 4},
+        {"initial_limit": 1.5},
+        {"decrease_factor": 1.0},
+        {"hinted_decrease_factor": 0.0},
+        {"decrease_factor": math.nan},
+        {"max_pause": -1},
+        {"max_queue_wait": math.inf},
+    ],
+)
+def test_unusable_aimd_parameters_are_refused(kwargs: dict[str, Any]) -> None:
+    with pytest.raises(LlmProviderError) as info:
+        AimdParams(**kwargs)
+    assert isinstance(info.value.detail, ConfigurationErrorDetail)
 
 
 class _NoopObserver:

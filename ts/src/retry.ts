@@ -1,0 +1,281 @@
+// The retry policy (`spec/v0.1.md` §6.2.2, §6.2.3): a caller-replaceable part of the attempt loop that
+// decides whether a failed attempt is tried again and after how long. It sees only typed, vendor-neutral
+// data: the adapter has already read the vendor's error and delay hint.
+
+import { LlmClientError, type LlmProviderError, type RateLimitReason } from "./error.js";
+import { assertNever } from "./exhaustive.js";
+import type { Operation } from "./observer.js";
+import type { ProviderKind } from "./profile.js";
+
+export const DEFAULT_MAX_RETRIES = 6;
+export const DEFAULT_BACKOFF_BASE_MS = 500;
+export const DEFAULT_BACKOFF_CEILING_MS = 8_000;
+export const DEFAULT_MAX_RETRY_AFTER_MS = 60_000;
+export const DEFAULT_MAX_ELAPSED_MS = 120_000;
+
+/** What a policy sees of one failed attempt. */
+export interface RetryContext {
+  readonly operation: Operation;
+  /** The profile id. */
+  readonly provider: string;
+  readonly provider_kind: ProviderKind;
+  /** Absent for `list_models`. */
+  readonly model?: string;
+  /** 1-based number of the attempt that failed. */
+  readonly attempt: number;
+  /** Milliseconds since the call started, waits included. */
+  readonly elapsed_ms: number;
+  /** Exactly what the call returns if the policy stops. */
+  readonly error: LlmProviderError;
+  /** The attempt's delay hint (§6.2.4) in milliseconds, uncapped. */
+  readonly retry_after_ms?: number;
+}
+
+/** Where a retry's delay came from. */
+export type RetrySource = "retry_after" | "backoff";
+
+/**
+ * A policy's answer. A `retry` whose `delay_ms` is negative, not an integer or not finite ends the
+ * call with `LlmClientError` kind `internal` (spec §6.2.2).
+ */
+export type RetryDecision =
+  | { readonly kind: "stop" }
+  | { readonly kind: "retry"; readonly delay_ms: number; readonly source: RetrySource };
+
+/**
+ * Decides whether a failed attempt is retried. `decide` is synchronous, must not block, and is called
+ * concurrently from many calls. A throw (or a returned promise) is contained and counts as `stop`.
+ */
+export interface RetryPolicy {
+  decide(context: RetryContext): RetryDecision;
+}
+
+/** The parameters both shipped retrying policies share (§6.2.3); every field is optional. */
+export interface RetryParams {
+  /** Retries after the first attempt: `6` makes at most 7 attempts, `0` exactly one. */
+  readonly maxRetries?: number;
+  readonly backoffBaseMs?: number;
+  readonly backoffCeilingMs?: number;
+  /** Caps a delay hint. */
+  readonly maxRetryAfterMs?: number;
+  /** Returns a number in `[0, 1)`; `Math.random` by default. A parameter so that tests can fix it. */
+  readonly random?: () => number;
+}
+
+/** `ResilientRetry`'s parameters: the shared ones and the bound on a call's elapsed time. */
+export interface ResilientRetryParams extends RetryParams {
+  readonly maxElapsedMs?: number;
+}
+
+const STOP: RetryDecision = { kind: "stop" };
+
+const RETRY_PARAM_KEYS: ReadonlySet<string> = new Set([
+  "maxRetries",
+  "backoffBaseMs",
+  "backoffCeilingMs",
+  "maxRetryAfterMs",
+  "random",
+]);
+
+const RESILIENT_PARAM_KEYS: ReadonlySet<string> = new Set([...RETRY_PARAM_KEYS, "maxElapsedMs"]);
+
+/** Refuses anything but a plain object whose keys are all known. */
+export function requireParamsObject(
+  value: unknown,
+  known: ReadonlySet<string>,
+  owner: string,
+): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw LlmClientError.configuration(`${owner} parameters must be a plain object`);
+  }
+  for (const key of Object.keys(value)) {
+    if (!known.has(key)) {
+      throw LlmClientError.configuration(`unknown ${owner} parameter '${key}'`);
+    }
+  }
+  return value as Record<string, unknown>;
+}
+
+/** A duration parameter: a finite, non-negative, whole number of milliseconds. */
+export function durationMsParam(
+  value: unknown,
+  defaultValue: number,
+  owner: string,
+  field: string,
+): number {
+  if (value === undefined) {
+    return defaultValue;
+  }
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw LlmClientError.configuration(
+      `${owner}.${field} must be a finite non-negative whole number of milliseconds`,
+    );
+  }
+  return value;
+}
+
+class SharedParams {
+  readonly maxRetries: number;
+  readonly backoffBaseMs: number;
+  readonly backoffCeilingMs: number;
+  readonly maxRetryAfterMs: number;
+  readonly random: () => number;
+
+  constructor(params: Record<string, unknown>, owner: string) {
+    const maxRetries = params["maxRetries"] ?? DEFAULT_MAX_RETRIES;
+    if (typeof maxRetries !== "number" || !Number.isSafeInteger(maxRetries) || maxRetries < 0) {
+      throw LlmClientError.configuration(`${owner}.maxRetries must be an integer >= 0`);
+    }
+    this.maxRetries = maxRetries;
+    this.backoffBaseMs = durationMsParam(
+      params["backoffBaseMs"],
+      DEFAULT_BACKOFF_BASE_MS,
+      owner,
+      "backoffBaseMs",
+    );
+    this.backoffCeilingMs = durationMsParam(
+      params["backoffCeilingMs"],
+      DEFAULT_BACKOFF_CEILING_MS,
+      owner,
+      "backoffCeilingMs",
+    );
+    this.maxRetryAfterMs = durationMsParam(
+      params["maxRetryAfterMs"],
+      DEFAULT_MAX_RETRY_AFTER_MS,
+      owner,
+      "maxRetryAfterMs",
+    );
+    if (this.backoffCeilingMs < this.backoffBaseMs) {
+      throw LlmClientError.configuration(
+        `${owner}.backoffCeilingMs must not be below backoffBaseMs`,
+      );
+    }
+    const random = params["random"] ?? Math.random;
+    if (typeof random !== "function") {
+      throw LlmClientError.configuration(`${owner}.random must be a function`);
+    }
+    this.random = random as () => number;
+  }
+
+  /** Steps 2 and 3 of §6.2.3: the attempt budget, then the delay. */
+  delay(context: RetryContext): { delayMs: number; source: RetrySource } | undefined {
+    if (context.attempt > this.maxRetries) {
+      return undefined;
+    }
+    if (context.retry_after_ms !== undefined) {
+      return {
+        delayMs: Math.min(context.retry_after_ms, this.maxRetryAfterMs),
+        source: "retry_after",
+      };
+    }
+    return { delayMs: this.equalJitter(context.attempt), source: "backoff" };
+  }
+
+  /** `cap = min(base * 2^(attempt - 1), ceiling)`, `delay = floor(cap / 2 + r * cap / 2)`. */
+  equalJitter(attempt: number): number {
+    const exponent = Math.min(Math.max(attempt - 1, 0), 1023);
+    const cap =
+      this.backoffBaseMs === 0
+        ? 0
+        : Math.min(this.backoffBaseMs * 2 ** exponent, this.backoffCeilingMs);
+    const drawn = this.random();
+    // A value outside [0, 1), or not a number, is r = 0 (§6.2.3).
+    const r = typeof drawn === "number" && drawn >= 0 && drawn < 1 ? drawn : 0;
+    return Math.floor(cap / 2 + (r * cap) / 2);
+  }
+}
+
+/** The default policy: retries `rate_limited` with reason `rate` only. */
+export class RateLimitRetry implements RetryPolicy {
+  readonly #params: SharedParams;
+
+  constructor(params: RetryParams = {}) {
+    this.#params = new SharedParams(
+      requireParamsObject(params, RETRY_PARAM_KEYS, "RateLimitRetry"),
+      "RateLimitRetry",
+    );
+  }
+
+  decide(context: RetryContext): RetryDecision {
+    if (!retriedBy(context.error, false)) {
+      return STOP;
+    }
+    const next = this.#params.delay(context);
+    return next === undefined
+      ? STOP
+      : { kind: "retry", delay_ms: next.delayMs, source: next.source };
+  }
+}
+
+/** Retries `rate_limited` with reason `rate`, `transient` and `http`, within `maxElapsedMs`. */
+export class ResilientRetry implements RetryPolicy {
+  readonly #params: SharedParams;
+  readonly #maxElapsedMs: number;
+
+  constructor(params: ResilientRetryParams = {}) {
+    const checked = requireParamsObject(params, RESILIENT_PARAM_KEYS, "ResilientRetry");
+    this.#params = new SharedParams(checked, "ResilientRetry");
+    this.#maxElapsedMs = durationMsParam(
+      checked["maxElapsedMs"],
+      DEFAULT_MAX_ELAPSED_MS,
+      "ResilientRetry",
+      "maxElapsedMs",
+    );
+  }
+
+  decide(context: RetryContext): RetryDecision {
+    if (!retriedBy(context.error, true)) {
+      return STOP;
+    }
+    const next = this.#params.delay(context);
+    if (next === undefined || context.elapsed_ms + next.delayMs > this.#maxElapsedMs) {
+      return STOP;
+    }
+    return { kind: "retry", delay_ms: next.delayMs, source: next.source };
+  }
+}
+
+/** Never retries: for a caller that paces its own calls. */
+export class NoRetry implements RetryPolicy {
+  decide(_context: RetryContext): RetryDecision {
+    return STOP;
+  }
+}
+
+function retriedReason(reason: RateLimitReason): boolean {
+  switch (reason) {
+    case "rate":
+      return true;
+    case "quota":
+    case "limiter":
+      return false;
+    default:
+      return assertNever(reason, "unhandled RateLimitReason");
+  }
+}
+
+/**
+ * Whether a shipped retrying policy retries this error kind: `rate_limited` with reason `rate` always;
+ * `transient` and `http` only when `resilient`.
+ */
+function retriedBy(error: LlmProviderError, resilient: boolean): boolean {
+  switch (error.kind) {
+    case "rate_limited":
+      return retriedReason(error.reason);
+    case "transient":
+    case "http":
+      return resilient;
+    case "cancelled":
+    case "configuration":
+    case "capability_unsupported":
+    case "context_exceeded":
+    case "filtered":
+    case "upstream_timeout":
+    case "status":
+    case "parse":
+    case "internal":
+      return false;
+    default:
+      return assertNever(error, "unhandled LlmProviderError");
+  }
+}

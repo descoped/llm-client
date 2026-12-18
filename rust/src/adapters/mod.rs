@@ -4,7 +4,7 @@ pub mod openai_chat;
 pub mod openai_responses;
 
 use crate::credential::ProviderCredential;
-use crate::error::LlmProviderError;
+use crate::error::{LlmProviderError, RateLimitReason};
 use crate::profile::{ProviderKind, ProviderProfile, ProviderProfileParams};
 use crate::provider::{ClientOptions, LlmProvider};
 use crate::types::{ContentBlock, Message, ModelInfo, Role};
@@ -351,6 +351,37 @@ pub(crate) fn encode_path_segment(segment: &str) -> String {
         }
     }
     out
+}
+
+/// The `reason` of a `429` (`spec/v0.1.md` §6.2.4): `quota` when the error body says the account's
+/// credit, spend or billing limit is reached, else `rate`. A body that is not JSON, or lacks the
+/// vendor's field, gives `rate`.
+pub fn rate_limit_reason(kind: ProviderKind, body: &[u8]) -> RateLimitReason {
+    let parsed = || serde_json::from_slice::<Value>(body).ok();
+    let quota = match kind {
+        ProviderKind::Openai | ProviderKind::OpenaiCompatible => parsed().is_some_and(|v| {
+            matches!(
+                v.pointer("/error/code").and_then(Value::as_str),
+                Some(
+                    "insufficient_quota"
+                        | "credit_balance_exhausted"
+                        | "project_spend_limit_exceeded"
+                        | "organization_spend_limit_exceeded"
+                )
+            )
+        }),
+        ProviderKind::Anthropic => parsed().is_some_and(|v| {
+            v.pointer("/error/details/error_code")
+                .and_then(Value::as_str)
+                == Some("enforced_spend_limit_reached")
+        }),
+        ProviderKind::Gemini | ProviderKind::Openrouter => false,
+    };
+    if quota {
+        RateLimitReason::Quota
+    } else {
+        RateLimitReason::Rate
+    }
 }
 
 /// Classifies OpenAI-family `{ error: { code, type, message } }` error bodies.

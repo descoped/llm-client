@@ -1,0 +1,275 @@
+package llmclient
+
+import (
+	"math"
+	"math/rand/v2"
+	"time"
+)
+
+// The parameters of the shipped retry policies (spec §6.2.3).
+const (
+	DefaultMaxRetries     = 6
+	DefaultBackoffBase    = 500 * time.Millisecond
+	DefaultBackoffCeiling = 8 * time.Second
+	DefaultMaxRetryAfter  = 60 * time.Second
+	DefaultMaxElapsed     = 120 * time.Second
+)
+
+// RetryPolicy decides whether a failed attempt is retried (spec §6.2.2). Decide is synchronous, must
+// not block, and is called concurrently from many calls. A panic inside it is recovered and counts as
+// RetryDecisionStop: the call returns the attempt's own error.
+type RetryPolicy interface {
+	Decide(RetryContext) RetryDecision
+}
+
+// RetryContext is what a policy sees of one failed attempt.
+type RetryContext struct {
+	Operation Operation
+	// Provider is the profile id.
+	Provider     string
+	ProviderKind ProviderKind
+	// Model is empty for list_models.
+	Model string
+	// Attempt is the 1-based number of the attempt that failed.
+	Attempt int
+	// Elapsed is the time since the call started, waits included (spec elapsed_ms).
+	Elapsed time.Duration
+	// Error is exactly what the call returns if the policy stops.
+	Error *LlmProviderError
+	// RetryAfter is the attempt's delay hint (spec §6.2.4), uncapped and in whole milliseconds; nil
+	// when the response gave none.
+	RetryAfter *time.Duration
+}
+
+// RetrySource says whether a retry's delay came from the vendor's delay hint or from the backoff curve.
+type RetrySource string
+
+const (
+	RetrySourceRetryAfter RetrySource = "retry_after"
+	RetrySourceBackoff    RetrySource = "backoff"
+)
+
+// AllRetrySources returns every closed variant of RetrySource.
+func AllRetrySources() []RetrySource {
+	return []RetrySource{RetrySourceRetryAfter, RetrySourceBackoff}
+}
+
+// IsValid reports whether s is a valid closed RetrySource variant.
+func (s RetrySource) IsValid() bool {
+	switch s {
+	case RetrySourceRetryAfter, RetrySourceBackoff:
+		return true
+	}
+	return false
+}
+
+// RetryDecision is a policy's answer: RetryDecisionStop or RetryDecisionRetry.
+type RetryDecision interface {
+	isRetryDecision()
+}
+
+// RetryDecisionStop ends the call with the attempt's error.
+type RetryDecisionStop struct{}
+
+// RetryDecisionRetry waits Delay, then starts the next attempt. A Delay that is negative or not a whole
+// number of milliseconds ends the call with an internal error (spec §6.2.2).
+type RetryDecisionRetry struct {
+	Delay  time.Duration
+	Source RetrySource
+}
+
+func (RetryDecisionStop) isRetryDecision()  {}
+func (RetryDecisionRetry) isRetryDecision() {}
+
+// DefaultRandom is the ordinary non-cryptographic generator of math/rand/v2: a number in [0, 1).
+func DefaultRandom() float64 {
+	return rand.Float64()
+}
+
+// RetryParams are the parameters both shipped retrying policies share (spec §6.2.3).
+//
+// Unlike ClientOptions, a zero field is a real value here, not "use the default": MaxRetries 0 makes
+// exactly one attempt, BackoffBase 0 retries without a wait, and MaxRetryAfter 0 caps every vendor delay
+// hint at 0. Start from DefaultRetryParams() and change the fields you need:
+//
+//	params := llmclient.DefaultRetryParams()
+//	params.MaxRetries = 2
+//	policy, err := llmclient.NewRateLimitRetry(params)
+type RetryParams struct {
+	// MaxRetries is the number of retries after the first attempt: 6 makes at most 7 attempts, 0 one.
+	MaxRetries     int
+	BackoffBase    time.Duration
+	BackoffCeiling time.Duration
+	// MaxRetryAfter caps a delay hint.
+	MaxRetryAfter time.Duration
+	// Random returns a number in [0, 1) for the equal jitter; nil selects DefaultRandom. A parameter so
+	// that tests can fix it. A value outside [0, 1), or NaN, is taken as 0.
+	Random func() float64
+}
+
+// DefaultRetryParams returns the normative defaults: 6 retries, 500 ms to 8 s backoff, hints capped at 60 s.
+func DefaultRetryParams() RetryParams {
+	return RetryParams{
+		MaxRetries:     DefaultMaxRetries,
+		BackoffBase:    DefaultBackoffBase,
+		BackoffCeiling: DefaultBackoffCeiling,
+		MaxRetryAfter:  DefaultMaxRetryAfter,
+		Random:         DefaultRandom,
+	}
+}
+
+func (p RetryParams) validated(policy string) (RetryParams, error) {
+	if p.MaxRetries < 0 {
+		return p, NewConfigurationError(policy + ".MaxRetries must not be negative")
+	}
+	for _, d := range []struct {
+		name  string
+		value time.Duration
+	}{
+		{"BackoffBase", p.BackoffBase},
+		{"BackoffCeiling", p.BackoffCeiling},
+		{"MaxRetryAfter", p.MaxRetryAfter},
+	} {
+		if d.value < 0 {
+			return p, NewConfigurationError(policy + "." + d.name + " must not be negative")
+		}
+	}
+	if p.BackoffCeiling < p.BackoffBase {
+		return p, NewConfigurationError(policy + ".BackoffCeiling must not be below BackoffBase")
+	}
+	if p.Random == nil {
+		p.Random = DefaultRandom
+	}
+	return p, nil
+}
+
+// delay is steps 2 and 3 of spec §6.2.3: the attempt budget, then the delay. ok is false when the
+// budget is spent.
+func (p RetryParams) delay(c RetryContext) (time.Duration, RetrySource, bool) {
+	if c.Attempt > p.MaxRetries {
+		return 0, "", false
+	}
+	if c.RetryAfter != nil {
+		return min(*c.RetryAfter, p.MaxRetryAfter), RetrySourceRetryAfter, true
+	}
+	return p.equalJitter(c.Attempt), RetrySourceBackoff, true
+}
+
+// equalJitter is cap = min(base * 2^(attempt - 1), ceiling) and delay = floor(cap / 2 + r * cap / 2), in ms.
+func (p RetryParams) equalJitter(attempt int) time.Duration {
+	baseMs := float64(p.BackoffBase) / float64(time.Millisecond)
+	ceilingMs := float64(p.BackoffCeiling) / float64(time.Millisecond)
+	exponent := min(max(attempt-1, 0), 1023)
+	capMs := 0.0
+	if baseMs != 0 {
+		capMs = math.Min(baseMs*math.Pow(2, float64(exponent)), ceilingMs)
+	}
+	r := p.Random()
+	if !(r >= 0 && r < 1) {
+		r = 0
+	}
+	delayMs := math.Floor(capMs/2 + r*capMs/2)
+	return time.Duration(delayMs) * time.Millisecond
+}
+
+// RateLimitRetry is the default policy: it retries rate_limited with reason rate only.
+type RateLimitRetry struct {
+	params RetryParams
+}
+
+// NewRateLimitRetry validates params; bad parameters fail with configuration.
+func NewRateLimitRetry(params RetryParams) (*RateLimitRetry, error) {
+	validated, err := params.validated("RateLimitRetry")
+	if err != nil {
+		return nil, err
+	}
+	return &RateLimitRetry{params: validated}, nil
+}
+
+// Params returns the policy's parameters.
+func (p *RateLimitRetry) Params() RetryParams { return p.params }
+
+func (p *RateLimitRetry) Decide(c RetryContext) RetryDecision {
+	if !retriedBy(c.Error, false) {
+		return RetryDecisionStop{}
+	}
+	delay, source, ok := p.params.delay(c)
+	if !ok {
+		return RetryDecisionStop{}
+	}
+	return RetryDecisionRetry{Delay: delay, Source: source}
+}
+
+// ResilientRetry retries rate_limited with reason rate, transient and http before any 2xx head, while
+// the call's elapsed time plus the next delay stays within MaxElapsed.
+type ResilientRetry struct {
+	params     RetryParams
+	maxElapsed time.Duration
+}
+
+// NewResilientRetry validates params and maxElapsed (DefaultMaxElapsed is the default); bad parameters
+// fail with configuration.
+func NewResilientRetry(params RetryParams, maxElapsed time.Duration) (*ResilientRetry, error) {
+	validated, err := params.validated("ResilientRetry")
+	if err != nil {
+		return nil, err
+	}
+	if maxElapsed < 0 {
+		return nil, NewConfigurationError("ResilientRetry.MaxElapsed must not be negative")
+	}
+	return &ResilientRetry{params: validated, maxElapsed: maxElapsed}, nil
+}
+
+// Params returns the policy's parameters.
+func (p *ResilientRetry) Params() RetryParams { return p.params }
+
+// MaxElapsed returns the bound on elapsed time plus the next delay.
+func (p *ResilientRetry) MaxElapsed() time.Duration { return p.maxElapsed }
+
+func (p *ResilientRetry) Decide(c RetryContext) RetryDecision {
+	if !retriedBy(c.Error, true) {
+		return RetryDecisionStop{}
+	}
+	delay, source, ok := p.params.delay(c)
+	if !ok {
+		return RetryDecisionStop{}
+	}
+	if c.Elapsed.Milliseconds()+delay.Milliseconds() > p.maxElapsed.Milliseconds() {
+		return RetryDecisionStop{}
+	}
+	return RetryDecisionRetry{Delay: delay, Source: source}
+}
+
+// NoRetry never retries: for a caller that paces its own calls.
+type NoRetry struct{}
+
+func (NoRetry) Decide(RetryContext) RetryDecision { return RetryDecisionStop{} }
+
+// retriedBy reports whether a shipped retrying policy retries this error: rate_limited with reason rate
+// always; transient and http only when resilient.
+func retriedBy(err *LlmProviderError, resilient bool) bool {
+	if err == nil {
+		return false
+	}
+	switch err.Kind {
+	case ErrKindRateLimited:
+		switch err.RateLimitReason {
+		case RateLimitReasonRate:
+			return true
+		case RateLimitReasonQuota, RateLimitReasonLimiter:
+			return false
+		}
+		return false
+	case ErrKindTransient, ErrKindHTTP:
+		return resilient
+	case ErrKindCancelled, ErrKindConfiguration, ErrKindCapabilityUnsupported, ErrKindContextExceeded,
+		ErrKindFiltered, ErrKindUpstreamTimeout, ErrKindStatus, ErrKindParse, ErrKindInternal:
+		return false
+	}
+	return false
+}
+
+// defaultRetryPolicy is what a nil ClientOptions.RetryPolicy selects: RateLimitRetry with its defaults.
+func defaultRetryPolicy() RetryPolicy {
+	return &RateLimitRetry{params: DefaultRetryParams()}
+}

@@ -2,7 +2,7 @@
 title: Names across languages
 description: >-
   Every llm-client type, factory, method, option and error name across Rust, TypeScript, Python, Java, Kotlin and Go.
-order: 17
+order: 18
 section: Languages
 ---
 
@@ -167,34 +167,71 @@ Java schema helpers live in `io.descoped.llm.client.schema`.
 ## Egress, options and observer
 
 Java egress helpers live in `io.descoped.llm.client.egress`, and observer types live in
-`io.descoped.llm.client.observer`. Go adds `RetryBackoffBaseSet` and `MaxRateLimitRetriesSet` on `ClientOptions` to
-distinguish explicit zero from unset fields.
+`io.descoped.llm.client.observer`.
 
 In TypeScript, `ClientOptions` keys use camelCase with `Ms` suffixes. Observer event records (`AttemptEndEvent`,
-`CallEndEvent`, `RetryWait`) use snake_case fields matching the JSON format, and `RetrySource` is inlined on
-`RetryWait.source`.
+`CallEndEvent`, `RetryWait`) use snake_case fields matching the JSON format.
 
 | Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
 | Client options type | `ClientOptions` | `ClientOptions` | `ClientOptions` | `ClientOptions` | `ClientOptions` |
 | Default options | `ClientOptions::default()` | `{}` (`resolveClientOptions`) | `ClientOptions()` | `ClientOptions.DEFAULTS` | `DefaultClientOptions()` |
 | Timeout fields | `connect_timeout`, `unary_deadline`, `awaiting_response`, `stream_idle` | `connectTimeoutMs`, `unaryDeadlineMs`, `awaitingResponseMs`, `streamIdleMs` | `connect_timeout`, `unary_deadline`, `awaiting_response`, `stream_idle` | `connectTimeout`, `unaryDeadline`, `awaitingResponse`, `streamIdle` | `ConnectTimeout`, `UnaryDeadline`, `AwaitingResponse`, `StreamIdle` |
-| Retry fields | `retry_backoff_base`, `retry_backoff_ceiling`, `max_retry_after`, `max_rate_limit_retries` | `retryBackoffBaseMs`, `retryBackoffCeilingMs`, `maxRetryAfterMs`, `maxRateLimitRetries` | `retry_backoff_base`, `retry_backoff_ceiling`, `max_retry_after`, `max_rate_limit_retries` | `retryBackoffBase`, `retryBackoffCeiling`, `maxRetryAfter`, `maxRateLimitRetries` | `RetryBackoffBase`, `RetryBackoffCeiling`, `MaxRetryAfter`, `MaxRateLimitRetries` |
+| Retry policy and limiter fields | `retry_policy`, `limiter` | `retryPolicy`, `limiter` | `retry_policy`, `limiter` | `retryPolicy`, `limiter` | `RetryPolicy`, `Limiter` |
 | OpenRouter options | `openrouter_referer`, `openrouter_title`, `openrouter_provider_preferences` | `openrouterReferer`, `openrouterTitle`, `openrouterProviderPreferences` | `openrouter_referer`, `openrouter_title`, `openrouter_provider_preferences` | `openrouterReferer`, `openrouterTitle`, `openrouterProviderPreferences` | `OpenRouterReferer`, `OpenRouterTitle`, `OpenRouterProviderPreferences` |
 | Capability override | `capabilities_override` | `capabilitiesOverride` | `capabilities_override` | `capabilitiesOverride` | `CapabilitiesOverride` |
 | Observer option | `observer` | `observer` | `observer` | `observer` | `Observer` |
 | Safe header allowlist | `capture_safe_headers` | `captureSafeHeaders` | `capture_safe_headers` | `SafeHeaders.capture` | `CaptureSafeHeaders` |
-| Backoff calculation | `exponential_backoff` | `exponentialBackoff` | `exponential_backoff` | `RetryPolicy.exponentialBackoff` | `ExponentialBackoff` |
-| Parse `Retry-After` | `parse_retry_after` | `parseRetryAfter` | `parse_retry_after` | `RetryPolicy.parseRetryAfter` | `ParseRetryAfter` |
 | Observer hook | `LlmObserver` | `LlmObserver` | `LlmObserver` | `LlmObserver` | `LlmObserver` |
 | Per-attempt callback | `on_attempt_end` | `onAttemptEnd` | `on_attempt_end` | `onAttemptEnd` | `OnAttemptEnd` |
 | Per-call callback | `on_call_end` | `onCallEnd` | `on_call_end` | `onCallEnd` | `OnCallEnd` |
 | Attempt event | `AttemptEndEvent` | `AttemptEndEvent` | `AttemptEndEvent` | `AttemptEndEvent` | `AttemptEndEvent` |
 | Call event | `CallEndEvent` | `CallEndEvent` | `CallEndEvent` | `CallEndEvent` | `CallEndEvent` |
-| 429 retry wait | `RetryWait` | `RetryWait` | `RetryWait` | `RetryWait` | `RetryWait` |
-| Retry wait source | `RetrySource` | `"retry_after" \| "backoff"` | `RetrySource` | `RetrySource` | `RetrySource` |
+| Retry wait | `RetryWait` | `RetryWait` | `RetryWait` | `RetryWait` | `RetryWait` |
+| Retry wait source | `RetrySource` | `RetrySource` (`"retry_after" \| "backoff"`) | `RetrySource` | `RetrySource` | `RetrySource` |
+| Limiter wait on an attempt | `queued_ms` | `queued_ms` | `queued_ms` | `queuedMs` | `QueuedMs` |
 | Operation enum | `Operation` | `Operation` | `Operation` | `Operation` | `Operation` |
 | Call outcome enum | `CallOutcome` | `CallOutcome` | `CallOutcome` | `CallOutcome` | `CallOutcome` |
+
+## Retry policy and limiter
+
+See [Retries and timeouts](retries-and-timeouts.md) and [Limiters](limiters.md) for what these do. Java retry policies
+live in `io.descoped.llm.client.egress` and limiter types in `io.descoped.llm.client.limiter`.
+Rust, Java and Go give durations as `Duration` values; TypeScript and Python give `RetryContext`, `RetryDecision` and
+`AttemptOutcome` times as integer milliseconds (`_ms` fields), and Python gives policy and limiter parameters as `float`
+seconds.
+
+| Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
+| --- | --- | --- | --- | --- | --- |
+| Retry policy interface | `RetryPolicy` (trait) | `RetryPolicy` | `RetryPolicy` (Protocol) | `RetryPolicy` | `RetryPolicy` |
+| Decide method | `decide` | `decide` | `decide` | `decide` | `Decide` |
+| Failed attempt context | `RetryContext` | `RetryContext` | `RetryContext` | `RetryContext` | `RetryContext` |
+| Elapsed time and delay hint | `elapsed`, `retry_after` | `elapsed_ms`, `retry_after_ms` | `elapsed_ms`, `retry_after_ms` | `elapsed()`, `retryAfter()` | `Elapsed`, `RetryAfter` |
+| Stop decision | `RetryDecision::Stop` | `{ kind: "stop" }` | `RetryDecisionStop()` | `RetryDecision.stop()` | `RetryDecisionStop{}` |
+| Retry decision | `RetryDecision::Retry { delay, source }` | `{ kind: "retry", delay_ms, source }` | `RetryDecisionRetry(delay_ms, source)` | `RetryDecision.retry(delay, source)` | `RetryDecisionRetry{Delay, Source}` |
+| Default policy | `RateLimitRetry::default()`, `RateLimitRetry::new(params)` | `new RateLimitRetry(params?)` | `RateLimitRetry(...)` | `new RateLimitRetry()`, `new RateLimitRetry(params)` | `NewRateLimitRetry(params)` |
+| Resilient policy | `ResilientRetry::new(params, max_elapsed)` | `new ResilientRetry({ ..., maxElapsedMs })` | `ResilientRetry(..., max_elapsed=...)` | `new ResilientRetry(params, maxElapsed)` | `NewResilientRetry(params, maxElapsed)` |
+| No retries | `NoRetry` | `new NoRetry()` | `NoRetry()` | `NoRetry.INSTANCE` | `NoRetry{}` |
+| Shared policy parameters | `RetryParams` (`RetryParams::default()`) | `RetryParams` | keyword arguments | `RetryParams` (`RetryParams.DEFAULTS`, `RetryParams.builder()`) | `RetryParams` (`DefaultRetryParams()`) |
+| Parameter names | `max_retries`, `backoff_base`, `backoff_ceiling`, `max_retry_after`, `random` | `maxRetries`, `backoffBaseMs`, `backoffCeilingMs`, `maxRetryAfterMs`, `random` | `max_retries`, `backoff_base`, `backoff_ceiling`, `max_retry_after`, `random` | `maxRetries`, `backoffBase`, `backoffCeiling`, `maxRetryAfter`, `random` | `MaxRetries`, `BackoffBase`, `BackoffCeiling`, `MaxRetryAfter`, `Random` |
+| Default random source | `default_random` | `Math.random` | `random.random` | `ThreadLocalRandom` | `DefaultRandom` |
+| Limiter interface | `Limiter` (async trait) | `Limiter` | `Limiter` (Protocol) | `Limiter` | `Limiter` |
+| Admit an attempt | `acquire(&info, &cancel)` | `acquire(info, signal?)` | `acquire(info, cancel)` | `acquire(info, cancel)` (blocking) | `Acquire(ctx, info)` |
+| Admitted place | `Permit` (`release`) | `Permit` (`release`) | `Permit` (`release`) | `Permit` (`release`) | `Permit` (`Release`) |
+| Call description | `CallInfo` | `CallInfo` | `CallInfo` | `CallInfo` | `CallInfo` |
+| Attempt outcome | `AttemptOutcome` | `AttemptOutcome` | `AttemptOutcome` | `AttemptOutcome` | `AttemptOutcome` |
+| Shipped limiter | `AimdLimiter::default()`, `AimdLimiter::new(params)` | `new AimdLimiter(params?)` | `AimdLimiter(params=None)` | `new AimdLimiter()`, `new AimdLimiter(params)` | `NewAimdLimiter(params)` |
+| Limiter parameters | `AimdParams` (`AimdParams::default()`) | `AimdParams` | `AimdParams` | `AimdParams` (`AimdParams.DEFAULTS`, `AimdParams.builder()`) | `AimdParams` (`DefaultAimdParams()`) |
+| Limiter parameter names | `initial_limit`, `max_pause`, `max_queue_wait`, ... | `initialLimit`, `maxPauseMs`, `maxQueueWaitMs`, ... | `initial_limit`, `max_pause`, `max_queue_wait`, ... | `initialLimit`, `maxPause`, `maxQueueWait`, ... | `InitialLimit`, `MaxPause`, `MaxQueueWait`, ... |
+| Limiter key | `AimdKey::ProviderModel`, `AimdKey::Provider` | `"provider_model"`, `"provider"` | `AimdKey.PROVIDER_MODEL`, `AimdKey.PROVIDER` | `AimdKey.PROVIDER_MODEL`, `AimdKey.PROVIDER` | `AimdKeyProviderModel`, `AimdKeyProvider` |
+| State machine | `AimdCore::default()`, `AimdCore::new(params)` | `new AimdCore(params?)` | `AimdCore(params=None)` | `new AimdCore(params)` | `NewAimdCore(params)` |
+| State machine methods | `try_acquire`, `release`, `advance`, `withdraw`, `snapshot` | `tryAcquire`, `release`, `advance`, `withdraw`, `snapshot` | `try_acquire`, `release`, `advance`, `withdraw`, `snapshot` | `tryAcquire`, `release`, `advance`, `withdraw`, `snapshot` | `TryAcquire`, `Release`, `Advance`, `Withdraw`, `Snapshot` |
+| Admission answer | `Admission::{Admitted, Queued, Refused}` | `{ kind: "admitted" \| "queued" \| "refused" }` | `AdmissionAdmitted`, `AdmissionQueued`, `AdmissionRefused` | `Admission.Admitted`, `Admission.Queued`, `Admission.Refused` | `AdmissionAdmitted`, `AdmissionQueued`, `AdmissionRefused` |
+| Step, refusal and key state | `Step`, `Refusal`, `AimdSnapshot` | `Step`, `Refusal`, `AimdSnapshot` | `Step`, `Refusal`, `AimdSnapshot` | `Step`, `Refusal`, `AimdSnapshot` | `Step`, `Refusal`, `AimdSnapshot` |
+| Rate limit reason | `RateLimitReason::{Rate, Quota, Limiter}` | `"rate" \| "quota" \| "limiter"` | `RateLimitReason.RATE`, `.QUOTA`, `.LIMITER` | `RateLimitReason.RATE`, `.QUOTA`, `.LIMITER` | `RateLimitReasonRate`, `RateLimitReasonQuota`, `RateLimitReasonLimiter` |
+| Reason on the error | `RateLimited { reason, .. }` | `reason` | `RateLimitedErrorDetail.reason` | `RateLimited.reason()` | `RateLimitReason` field |
+| Read the delay hint | `parse_delay_hint` | `parseDelayHint` | `parse_delay_hint` | `RetryPolicy.parseDelayHint` | `ParseDelayHint` |
+| Read the `429` reason | `rate_limit_reason` | `rateLimitReason` | `rate_limit_reason` | `RetryPolicy.rateLimitReason` | `RateLimitReasonFor` |
 
 ## Cassettes
 

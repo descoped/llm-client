@@ -28,7 +28,8 @@ Files under `tck/vectors/` hold deterministic test cases that each language exec
 | `profile-validation.json` | `ProviderProfile` normalization, loopback `http://` rules, Azure field pairing, and `ProfileError` rejections. |
 | `request-decoding.json` | The strict JSON form of `LlmRequest`: unknown keys on `tool_choice` and `response_format` variants, unit variants included, are refused. |
 | `response-helpers.json` | `text`, `thinking`, `tool_uses`, verbatim `to_assistant_message` signature preservation, and strict `parse_json`. |
-| `retry-policy.json` | Exponential backoff delays and `Retry-After` parsing for integer seconds, RFC 9110 HTTP-dates, caps, and invalid values. |
+| `limiter-aimd.json` | `AimdParams` validation and `AimdCore` sequences on a fixed clock: admission, queueing, growth on good answers, one cut per overload epoch, hinted pauses, queue-wait refusals, withdrawal, and key order. |
+| `retry-policy.json` | Shipped policy construction and `decide` (budgets, equal-jitter backoff with a fixed `random`, hint caps, `max_elapsed`), `retry-after-ms` and `Retry-After` delay hints, and the `429` reason per provider kind. |
 | `safe-headers.json` | `capture_safe_headers` allowlist matching, secret omission, duplicate value joining, and `<non-ascii>` rendering. |
 | `schema-dialect.json` | `validate_dialect` (each refused keyword, format, `$ref` rule and limit, at its JSON pointer), OpenAI `is_strict_conformant`, and `coerce_via_tool_use` / `extract_coerced_response` round-trips. |
 | `sse-parser.json` | LF and CRLF framing, split chunks, multi-line `data:`, comments, BOM handling, EOF flush, `>1 MiB` line refusal (also for a line that never ends), and the 32 MiB event cap. |
@@ -40,11 +41,11 @@ Files under `tck/wire/` script real HTTP and SSE exchanges against a standalone 
 
 | File | What it verifies |
 | --- | --- |
-| `anthropic.json` | Messages API unary and SSE calls, API-key and OAuth-bearer auth, three-bucket usage, adaptive reasoning, signed thinking, and mid-stream errors. |
-| `gemini.json` | `generateContent` unary and `?alt=sse` streaming, `thoughtSignature` echo, tool-name recovery, safety filtering, and encoded path segments. |
+| `anthropic.json` | Messages API unary and SSE calls, API-key and OAuth-bearer auth, three-bucket usage, adaptive reasoning, signed thinking, mid-stream errors, spend-limit `429`s, and no retry after a `2xx` head. |
+| `gemini.json` | `generateContent` unary and `?alt=sse` streaming, `thoughtSignature` echo, tool-name recovery, safety filtering, encoded path segments, and `ResilientRetry` backoff on a `503`. |
 | `list-models.json` | `list_models` across all five adapters, pagination, Vertex refusal, `429` retry, `302` refusal, and pagination cycle or page-cap errors. |
-| `openai-chat.json` | Chat Completions over loopback and Azure deployment URLs, streaming usage, tool-name deduplication, refusal parity, and body size caps. |
-| `openai-responses.json` | Responses API unary and SSE calls, `429` retry and exhaustion, timeouts, keep-alives, cancellation, `302` refusal, observer events, and stream abandonment. |
+| `openai-chat.json` | Chat Completions over loopback and Azure deployment URLs, streaming usage, tool-name deduplication, refusal parity, body size caps, and Azure's `retry-after-ms`. |
+| `openai-responses.json` | Responses API unary and SSE calls, `429` retry and exhaustion, the shipped and scripted retry policies, quota `429`s, recording and AIMD limiters, timeouts, keep-alives, cancellation, `302` refusal, observer events, and stream abandonment. |
 | `openrouter.json` | Attribution headers, provider preferences, `upstream_route` cost and receipt projection, `402` configuration errors, and `502` transient errors. |
 | `preflight.json` | Zero-network (`exchanges: []`) preflight refusals for cancellation, empty models, `min_output_tokens`, blank and duplicate tool names, schema dialect, `top_k` on each OpenAI-family kind, and capabilities. |
 

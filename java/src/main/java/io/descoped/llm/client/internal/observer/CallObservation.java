@@ -10,12 +10,12 @@ import io.descoped.llm.client.observer.CallEndEvent;
 import io.descoped.llm.client.observer.CallOutcome;
 import io.descoped.llm.client.observer.LlmObserver;
 import io.descoped.llm.client.observer.Operation;
-import io.descoped.llm.client.observer.RetrySource;
 import io.descoped.llm.client.observer.RetryWait;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Per-call observer state ({@code spec/v0.1.md} §6.5): the call's identity, its attempt counter and
@@ -58,28 +58,27 @@ public final class CallObservation {
      *
      * @param httpStatus response status, or {@code null} when no response head arrived
      * @param safeHeaders §6.3 safe headers of the response, empty without a response
-     * @param sentNanos {@link System#nanoTime()} taken when the request was sent
-     * @param retryDelay the wait that follows a retried {@code 429}, or {@code null}
-     * @param retrySource where {@code retryDelay} came from; ignored when it is {@code null}
+     * @param duration from sending the request to the response head or the failure
+     * @param retry the wait the retry policy decided on after this attempt, or {@code null}
+     * @param queued the time the attempt waited for admission, or {@code null} without a limiter
      */
     public void attemptEnd(
-            Integer httpStatus,
+            @Nullable Integer httpStatus,
             Map<String, String> safeHeaders,
-            long sentNanos,
-            Duration retryDelay,
-            RetrySource retrySource) {
+            Duration duration,
+            @Nullable RetryWait retry,
+            @Nullable Duration queued) {
         int attempt = attempts.incrementAndGet();
-        RetryWait retry =
-                retryDelay == null ? null : new RetryWait(retryDelay.toMillis(), retrySource);
         AttemptEndEvent event =
                 new AttemptEndEvent(
                         callId,
                         operation,
                         attempt,
                         httpStatus,
-                        millisSince(sentNanos),
+                        duration.toMillis(),
                         safeHeaders,
-                        retry);
+                        retry,
+                        queued == null ? null : queued.toMillis());
         try {
             observer.onAttemptEnd(event);
         } catch (Throwable t) {

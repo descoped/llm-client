@@ -3,7 +3,7 @@
 use descoped_llm_client::adapters::openai_chat::OpenAiChatProvider;
 use descoped_llm_client::{
     ClientOptions, LlmProviderError, ProviderCredential, ProviderKind, ProviderProfile,
-    ProviderProfileParams,
+    ProviderProfileParams, RateLimitRetry, RetryParams,
 };
 use std::time::Duration;
 
@@ -61,9 +61,14 @@ fn blank_or_multiline_openrouter_headers_are_refused() {
 fn defaults_and_zero_backoff_are_accepted() {
     assert!(ClientOptions::default().validate().is_ok());
     assert!(build_adapter(ClientOptions::default()).is_ok());
+    let policy = RateLimitRetry::new(RetryParams {
+        backoff_base: Duration::ZERO,
+        max_retries: 0,
+        ..RetryParams::default()
+    })
+    .unwrap();
     let options = ClientOptions {
-        retry_backoff_base: Duration::ZERO,
-        max_rate_limit_retries: 0,
+        retry_policy: std::sync::Arc::new(policy),
         openrouter_referer: Some("https://example.test/app".into()),
         openrouter_title: Some("My App".into()),
         ..ClientOptions::default()

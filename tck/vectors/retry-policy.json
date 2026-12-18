@@ -2,85 +2,936 @@
   "suite": "retry-policy",
   "cases": [
     {
-      "id": "vectors/retry/exponential-backoff-curve",
-      "description": "Deterministic exponential backoff curve with 500ms base and 8000ms ceiling (6 retries)",
-      "operation": "backoff_schedule",
-      "base_ms": 500,
-      "ceiling_ms": 8000,
-      "max_retries": 6,
-      "expected_delays_ms": [500, 1000, 2000, 4000, 8000, 8000]
+      "id": "vectors/retry/hint-retry-after-seconds-trimmed",
+      "description": "Retry-After delta-seconds, trimmed of ASCII space and tab, in milliseconds",
+      "operation": "parse_delay_hint",
+      "headers": {
+        "Retry-After": "  7  "
+      },
+      "now_epoch_s": 1765738800,
+      "cap_ms": 3600000000,
+      "expected_ms": 7000
     },
     {
-      "id": "vectors/retry/retry-after-integer-seconds",
-      "description": "Parses trimmed unsigned integer delta-seconds verbatim",
-      "operation": "parse_retry_after",
-      "header": "  7  ",
+      "id": "vectors/retry/hint-retry-after-zero",
+      "description": "Retry-After: 0 is a 0 ms hint, not the absence of one",
+      "operation": "parse_delay_hint",
+      "headers": {
+        "Retry-After": "0"
+      },
       "now_epoch_s": 1765738800,
-      "max_retry_after_s": 60,
-      "expected_delay_ms": 7000
+      "cap_ms": 3600000000,
+      "expected_ms": 0
     },
     {
-      "id": "vectors/retry/retry-after-zero-honored",
-      "description": "Retry-After: 0 is honored as 0ms rather than falling back to backoff",
-      "operation": "parse_retry_after",
-      "header": "0",
+      "id": "vectors/retry/hint-retry-after-uncapped",
+      "description": "The hint is not capped: capping is the policy's (here 3600 s)",
+      "operation": "parse_delay_hint",
+      "headers": {
+        "Retry-After": "3600"
+      },
       "now_epoch_s": 1765738800,
-      "max_retry_after_s": 60,
-      "expected_delay_ms": 0
+      "cap_ms": 3600000000,
+      "expected_ms": 3600000
     },
     {
-      "id": "vectors/retry/retry-after-capped-at-max",
-      "description": "Excessively large Retry-After is capped at max_retry_after_s (60s)",
-      "operation": "parse_retry_after",
-      "header": "3600",
+      "id": "vectors/retry/hint-retry-after-http-date-future",
+      "description": "An RFC 9110 IMF-fixdate counts from now",
+      "operation": "parse_delay_hint",
+      "headers": {
+        "Retry-After": "Sun, 14 Dec 2025 19:00:15 GMT"
+      },
       "now_epoch_s": 1765738800,
-      "max_retry_after_s": 60,
-      "expected_delay_ms": 60000
+      "cap_ms": 3600000000,
+      "expected_ms": 15000
     },
     {
-      "id": "vectors/retry/retry-after-http-date-future",
-      "description": "Parses RFC 9110 IMF-fixdate relative to now",
-      "operation": "parse_retry_after",
-      "header": "Sun, 14 Dec 2025 19:00:15 GMT",
+      "id": "vectors/retry/hint-retry-after-http-date-past",
+      "description": "A date in the past is a 0 ms hint",
+      "operation": "parse_delay_hint",
+      "headers": {
+        "Retry-After": "Sun, 14 Dec 2025 18:59:50 GMT"
+      },
       "now_epoch_s": 1765738800,
-      "max_retry_after_s": 60,
-      "expected_delay_ms": 15000
+      "cap_ms": 3600000000,
+      "expected_ms": 0
     },
     {
-      "id": "vectors/retry/retry-after-http-date-past-zero",
-      "description": "Past HTTP-date yields 0ms delay",
-      "operation": "parse_retry_after",
-      "header": "Sun, 14 Dec 2025 18:59:50 GMT",
+      "id": "vectors/retry/hint-retry-after-decimal-none",
+      "description": "A decimal is no hint",
+      "operation": "parse_delay_hint",
+      "headers": {
+        "Retry-After": "1.5"
+      },
       "now_epoch_s": 1765738800,
-      "max_retry_after_s": 60,
-      "expected_delay_ms": 0
+      "cap_ms": 3600000000,
+      "expected_ms": null
     },
     {
-      "id": "vectors/retry/retry-after-invalid-returns-null",
-      "description": "Decimal, negative, or garbage Retry-After returns null (triggers backoff)",
-      "operation": "parse_retry_after",
-      "header": "1.5",
+      "id": "vectors/retry/hint-retry-after-negative-none",
+      "description": "A negative number is no hint",
+      "operation": "parse_delay_hint",
+      "headers": {
+        "Retry-After": "-1"
+      },
       "now_epoch_s": 1765738800,
-      "max_retry_after_s": 60,
-      "expected_delay_ms": null
+      "cap_ms": 3600000000,
+      "expected_ms": null
     },
     {
-      "id": "vectors/retry/retry-after-huge-integer-capped",
-      "description": "An integer beyond 64 bits is still delta-seconds and is capped at max_retry_after_s",
-      "operation": "parse_retry_after",
-      "header": "99999999999999999999999999",
+      "id": "vectors/retry/hint-retry-after-huge-saturates",
+      "description": "An integer beyond 64 bits saturates (compared here at cap_ms)",
+      "operation": "parse_delay_hint",
+      "headers": {
+        "Retry-After": "99999999999999999999999999"
+      },
       "now_epoch_s": 1765738800,
-      "max_retry_after_s": 60,
-      "expected_delay_ms": 60000
+      "cap_ms": 3600000000,
+      "expected_ms": 3600000000
     },
     {
-      "id": "vectors/retry/retry-after-non-ascii-whitespace-invalid",
-      "description": "Only ASCII space and tab are trimmed: a leading no-break space (U+00A0) makes the value invalid (null, triggers backoff)",
-      "operation": "parse_retry_after",
-      "header": "\u00a07",
+      "id": "vectors/retry/hint-retry-after-nbsp-none",
+      "description": "Only ASCII space and tab are trimmed: a leading U+00A0 makes the value invalid",
+      "operation": "parse_delay_hint",
+      "headers": {
+        "Retry-After": " 7"
+      },
       "now_epoch_s": 1765738800,
-      "max_retry_after_s": 60,
-      "expected_delay_ms": null
+      "cap_ms": 3600000000,
+      "expected_ms": null
+    },
+    {
+      "id": "vectors/retry/hint-retry-after-ms",
+      "description": "retry-after-ms is a hint in milliseconds",
+      "operation": "parse_delay_hint",
+      "headers": {
+        "retry-after-ms": "1500"
+      },
+      "now_epoch_s": 1765738800,
+      "cap_ms": 3600000000,
+      "expected_ms": 1500
+    },
+    {
+      "id": "vectors/retry/hint-retry-after-ms-wins",
+      "description": "retry-after-ms wins over Retry-After; names match case-insensitively",
+      "operation": "parse_delay_hint",
+      "headers": {
+        "Retry-After-Ms": " 250\t",
+        "Retry-After": "9"
+      },
+      "now_epoch_s": 1765738800,
+      "cap_ms": 3600000000,
+      "expected_ms": 250
+    },
+    {
+      "id": "vectors/retry/hint-retry-after-ms-invalid-falls-back",
+      "description": "An invalid retry-after-ms falls back to Retry-After",
+      "operation": "parse_delay_hint",
+      "headers": {
+        "retry-after-ms": "1.5",
+        "retry-after": "2"
+      },
+      "now_epoch_s": 1765738800,
+      "cap_ms": 3600000000,
+      "expected_ms": 2000
+    },
+    {
+      "id": "vectors/retry/hint-absent",
+      "description": "No hint header is no hint",
+      "operation": "parse_delay_hint",
+      "headers": {
+        "x-request-id": "r-1"
+      },
+      "now_epoch_s": 1765738800,
+      "cap_ms": 3600000000,
+      "expected_ms": null
+    },
+    {
+      "id": "vectors/retry/reason-openai-insufficient-quota",
+      "description": "OpenAI insufficient_quota is quota",
+      "operation": "rate_limit_reason",
+      "provider_kind": "openai",
+      "body": "{\"error\": {\"message\": \"m\", \"type\": \"t\", \"code\": \"insufficient_quota\"}}",
+      "expected": "quota"
+    },
+    {
+      "id": "vectors/retry/reason-openai-credit-balance",
+      "description": "OpenAI credit_balance_exhausted is quota",
+      "operation": "rate_limit_reason",
+      "provider_kind": "openai",
+      "body": "{\"error\": {\"message\": \"m\", \"type\": \"t\", \"code\": \"credit_balance_exhausted\"}}",
+      "expected": "quota"
+    },
+    {
+      "id": "vectors/retry/reason-openai-project-spend",
+      "description": "OpenAI project_spend_limit_exceeded is quota",
+      "operation": "rate_limit_reason",
+      "provider_kind": "openai",
+      "body": "{\"error\": {\"message\": \"m\", \"type\": \"t\", \"code\": \"project_spend_limit_exceeded\"}}",
+      "expected": "quota"
+    },
+    {
+      "id": "vectors/retry/reason-compatible-org-spend",
+      "description": "organization_spend_limit_exceeded is quota on openai_compatible too",
+      "operation": "rate_limit_reason",
+      "provider_kind": "openai_compatible",
+      "body": "{\"error\": {\"message\": \"m\", \"type\": \"t\", \"code\": \"organization_spend_limit_exceeded\"}}",
+      "expected": "quota"
+    },
+    {
+      "id": "vectors/retry/reason-openai-rate",
+      "description": "OpenAI rate_limit_exceeded is rate",
+      "operation": "rate_limit_reason",
+      "provider_kind": "openai",
+      "body": "{\"error\": {\"message\": \"m\", \"type\": \"t\", \"code\": \"rate_limit_exceeded\"}}",
+      "expected": "rate"
+    },
+    {
+      "id": "vectors/retry/reason-openai-not-json",
+      "description": "A body that is not JSON is rate",
+      "operation": "rate_limit_reason",
+      "provider_kind": "openai",
+      "body": "Too Many Requests",
+      "expected": "rate"
+    },
+    {
+      "id": "vectors/retry/reason-anthropic-spend-limit",
+      "description": "Anthropic enforced_spend_limit_reached is quota",
+      "operation": "rate_limit_reason",
+      "provider_kind": "anthropic",
+      "body": "{\"type\": \"error\", \"error\": {\"type\": \"rate_limit_error\", \"message\": \"m\", \"details\": {\"error_code\": \"enforced_spend_limit_reached\"}}}",
+      "expected": "quota"
+    },
+    {
+      "id": "vectors/retry/reason-anthropic-ramp",
+      "description": "Anthropic ramp_limit_exceeded is rate",
+      "operation": "rate_limit_reason",
+      "provider_kind": "anthropic",
+      "body": "{\"type\": \"error\", \"error\": {\"type\": \"rate_limit_error\", \"message\": \"m\", \"details\": {\"error_code\": \"ramp_limit_exceeded\"}}}",
+      "expected": "rate"
+    },
+    {
+      "id": "vectors/retry/reason-anthropic-plain",
+      "description": "A plain Anthropic rate_limit_error is rate",
+      "operation": "rate_limit_reason",
+      "provider_kind": "anthropic",
+      "body": "{\"type\": \"error\", \"error\": {\"type\": \"rate_limit_error\", \"message\": \"m\"}}",
+      "expected": "rate"
+    },
+    {
+      "id": "vectors/retry/reason-anthropic-openai-shape-ignored",
+      "description": "An OpenAI-shaped code is not read for anthropic",
+      "operation": "rate_limit_reason",
+      "provider_kind": "anthropic",
+      "body": "{\"error\": {\"message\": \"m\", \"type\": \"t\", \"code\": \"insufficient_quota\"}}",
+      "expected": "rate"
+    },
+    {
+      "id": "vectors/retry/reason-gemini-always-rate",
+      "description": "Gemini RESOURCE_EXHAUSTED is rate, even when its message says quota",
+      "operation": "rate_limit_reason",
+      "provider_kind": "gemini",
+      "body": "{\"error\": {\"code\": 429, \"message\": \"Quota exceeded for metric\", \"status\": \"RESOURCE_EXHAUSTED\"}}",
+      "expected": "rate"
+    },
+    {
+      "id": "vectors/retry/reason-openrouter-always-rate",
+      "description": "OpenRouter 429 is rate, whatever its body",
+      "operation": "rate_limit_reason",
+      "provider_kind": "openrouter",
+      "body": "{\"error\": {\"message\": \"m\", \"type\": \"t\", \"code\": \"insufficient_quota\"}}",
+      "expected": "rate"
+    },
+    {
+      "id": "vectors/retry/rate-limit-first-backoff-r0",
+      "description": "First retry without a hint: cap 500 ms, equal jitter with r = 0 gives 250 ms",
+      "operation": "decide",
+      "policy": {
+        "kind": "rate_limit",
+        "random": 0.0
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 1,
+        "elapsed_ms": 0,
+        "error": {
+          "kind": "rate_limited",
+          "reason": "rate"
+        }
+      },
+      "expected": {
+        "delay_ms": 250,
+        "source": "backoff"
+      }
+    },
+    {
+      "id": "vectors/retry/rate-limit-first-backoff-r-half",
+      "description": "r = 0.5 gives 375 ms",
+      "operation": "decide",
+      "policy": {
+        "kind": "rate_limit",
+        "random": 0.5
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 1,
+        "elapsed_ms": 0,
+        "error": {
+          "kind": "rate_limited",
+          "reason": "rate"
+        }
+      },
+      "expected": {
+        "delay_ms": 375,
+        "source": "backoff"
+      }
+    },
+    {
+      "id": "vectors/retry/rate-limit-third-backoff",
+      "description": "Third retry: cap 2000 ms, r = 0.75 gives 1750 ms",
+      "operation": "decide",
+      "policy": {
+        "kind": "rate_limit",
+        "random": 0.75
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 3,
+        "elapsed_ms": 0,
+        "error": {
+          "kind": "rate_limited",
+          "reason": "rate"
+        }
+      },
+      "expected": {
+        "delay_ms": 1750,
+        "source": "backoff"
+      }
+    },
+    {
+      "id": "vectors/retry/rate-limit-sixth-backoff-ceiling",
+      "description": "Sixth retry: cap held at the 8000 ms ceiling, r = 0 gives 4000 ms",
+      "operation": "decide",
+      "policy": {
+        "kind": "rate_limit",
+        "random": 0.0
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 6,
+        "elapsed_ms": 0,
+        "error": {
+          "kind": "rate_limited",
+          "reason": "rate"
+        }
+      },
+      "expected": {
+        "delay_ms": 4000,
+        "source": "backoff"
+      }
+    },
+    {
+      "id": "vectors/retry/rate-limit-floor",
+      "description": "The delay is floored: base 333 ms, r = 0.5 gives floor(249.75) = 249 ms",
+      "operation": "decide",
+      "policy": {
+        "kind": "rate_limit",
+        "random": 0.5,
+        "backoff_base_ms": 333
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 1,
+        "elapsed_ms": 0,
+        "error": {
+          "kind": "rate_limited",
+          "reason": "rate"
+        }
+      },
+      "expected": {
+        "delay_ms": 249,
+        "source": "backoff"
+      }
+    },
+    {
+      "id": "vectors/retry/rate-limit-budget-spent",
+      "description": "Attempt 7 with max_retries 6 stops",
+      "operation": "decide",
+      "policy": {
+        "kind": "rate_limit",
+        "random": 0.0
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 7,
+        "elapsed_ms": 0,
+        "error": {
+          "kind": "rate_limited",
+          "reason": "rate"
+        }
+      },
+      "expected": "stop"
+    },
+    {
+      "id": "vectors/retry/rate-limit-zero-retries",
+      "description": "max_retries 0 stops at once",
+      "operation": "decide",
+      "policy": {
+        "kind": "rate_limit",
+        "random": 0.0,
+        "max_retries": 0
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 1,
+        "elapsed_ms": 0,
+        "error": {
+          "kind": "rate_limited",
+          "reason": "rate"
+        },
+        "retry_after_ms": 0
+      },
+      "expected": "stop"
+    },
+    {
+      "id": "vectors/retry/rate-limit-hint",
+      "description": "A hint is used as is",
+      "operation": "decide",
+      "policy": {
+        "kind": "rate_limit",
+        "random": 0.0
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 1,
+        "elapsed_ms": 0,
+        "error": {
+          "kind": "rate_limited",
+          "reason": "rate",
+          "retry_after_seconds": 7
+        },
+        "retry_after_ms": 7000
+      },
+      "expected": {
+        "delay_ms": 7000,
+        "source": "retry_after"
+      }
+    },
+    {
+      "id": "vectors/retry/rate-limit-hint-capped",
+      "description": "A hint is capped at max_retry_after",
+      "operation": "decide",
+      "policy": {
+        "kind": "rate_limit",
+        "random": 0.0
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 1,
+        "elapsed_ms": 0,
+        "error": {
+          "kind": "rate_limited",
+          "reason": "rate",
+          "retry_after_seconds": 120
+        },
+        "retry_after_ms": 120000
+      },
+      "expected": {
+        "delay_ms": 60000,
+        "source": "retry_after"
+      }
+    },
+    {
+      "id": "vectors/retry/rate-limit-hint-zero",
+      "description": "A 0 ms hint is a 0 ms retry",
+      "operation": "decide",
+      "policy": {
+        "kind": "rate_limit",
+        "random": 0.0
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 2,
+        "elapsed_ms": 0,
+        "error": {
+          "kind": "rate_limited",
+          "reason": "rate",
+          "retry_after_seconds": 0
+        },
+        "retry_after_ms": 0
+      },
+      "expected": {
+        "delay_ms": 0,
+        "source": "retry_after"
+      }
+    },
+    {
+      "id": "vectors/retry/rate-limit-quota-stops",
+      "description": "reason quota is never retried",
+      "operation": "decide",
+      "policy": {
+        "kind": "rate_limit",
+        "random": 0.0
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 1,
+        "elapsed_ms": 0,
+        "error": {
+          "kind": "rate_limited",
+          "reason": "quota"
+        }
+      },
+      "expected": "stop"
+    },
+    {
+      "id": "vectors/retry/rate-limit-limiter-stops",
+      "description": "reason limiter is never retried",
+      "operation": "decide",
+      "policy": {
+        "kind": "rate_limit",
+        "random": 0.0
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 1,
+        "elapsed_ms": 0,
+        "error": {
+          "kind": "rate_limited",
+          "reason": "limiter"
+        }
+      },
+      "expected": "stop"
+    },
+    {
+      "id": "vectors/retry/rate-limit-transient-stops",
+      "description": "RateLimitRetry does not retry transient",
+      "operation": "decide",
+      "policy": {
+        "kind": "rate_limit",
+        "random": 0.0
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 1,
+        "elapsed_ms": 0,
+        "error": {
+          "kind": "transient",
+          "status": 503
+        }
+      },
+      "expected": "stop"
+    },
+    {
+      "id": "vectors/retry/rate-limit-http-stops",
+      "description": "RateLimitRetry does not retry a transport error",
+      "operation": "decide",
+      "policy": {
+        "kind": "rate_limit",
+        "random": 0.0
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 1,
+        "elapsed_ms": 0,
+        "error": {
+          "kind": "http"
+        }
+      },
+      "expected": "stop"
+    },
+    {
+      "id": "vectors/retry/resilient-transient",
+      "description": "ResilientRetry retries a 503: r = 0.5 gives 375 ms",
+      "operation": "decide",
+      "policy": {
+        "kind": "resilient",
+        "random": 0.5
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 1,
+        "elapsed_ms": 0,
+        "error": {
+          "kind": "transient",
+          "status": 503
+        }
+      },
+      "expected": {
+        "delay_ms": 375,
+        "source": "backoff"
+      }
+    },
+    {
+      "id": "vectors/retry/resilient-transient-hint",
+      "description": "A 503 with a hint uses the hint",
+      "operation": "decide",
+      "policy": {
+        "kind": "resilient",
+        "random": 0.0
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 1,
+        "elapsed_ms": 0,
+        "error": {
+          "kind": "transient",
+          "status": 503
+        },
+        "retry_after_ms": 2000
+      },
+      "expected": {
+        "delay_ms": 2000,
+        "source": "retry_after"
+      }
+    },
+    {
+      "id": "vectors/retry/resilient-http",
+      "description": "ResilientRetry retries a transport error: attempt 2, cap 1000 ms, r = 0 gives 500 ms",
+      "operation": "decide",
+      "policy": {
+        "kind": "resilient",
+        "random": 0.0
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 2,
+        "elapsed_ms": 0,
+        "error": {
+          "kind": "http"
+        }
+      },
+      "expected": {
+        "delay_ms": 500,
+        "source": "backoff"
+      }
+    },
+    {
+      "id": "vectors/retry/resilient-rate",
+      "description": "ResilientRetry retries a rate limit as RateLimitRetry does",
+      "operation": "decide",
+      "policy": {
+        "kind": "resilient",
+        "random": 0.25
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 2,
+        "elapsed_ms": 0,
+        "error": {
+          "kind": "rate_limited",
+          "reason": "rate"
+        }
+      },
+      "expected": {
+        "delay_ms": 625,
+        "source": "backoff"
+      }
+    },
+    {
+      "id": "vectors/retry/resilient-timeout-stops",
+      "description": "ResilientRetry does not retry upstream_timeout",
+      "operation": "decide",
+      "policy": {
+        "kind": "resilient",
+        "random": 0.0
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 1,
+        "elapsed_ms": 0,
+        "error": {
+          "kind": "upstream_timeout",
+          "phase": "request_deadline"
+        }
+      },
+      "expected": "stop"
+    },
+    {
+      "id": "vectors/retry/resilient-status-stops",
+      "description": "ResilientRetry does not retry a 400",
+      "operation": "decide",
+      "policy": {
+        "kind": "resilient",
+        "random": 0.0
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 1,
+        "elapsed_ms": 0,
+        "error": {
+          "kind": "status",
+          "status": 400
+        }
+      },
+      "expected": "stop"
+    },
+    {
+      "id": "vectors/retry/resilient-quota-stops",
+      "description": "ResilientRetry never retries quota",
+      "operation": "decide",
+      "policy": {
+        "kind": "resilient",
+        "random": 0.0
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 1,
+        "elapsed_ms": 0,
+        "error": {
+          "kind": "rate_limited",
+          "reason": "quota"
+        }
+      },
+      "expected": "stop"
+    },
+    {
+      "id": "vectors/retry/resilient-elapsed-at-bound",
+      "description": "elapsed + delay equal to max_elapsed still retries",
+      "operation": "decide",
+      "policy": {
+        "kind": "resilient",
+        "random": 0.0
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 1,
+        "elapsed_ms": 119750,
+        "error": {
+          "kind": "transient",
+          "status": 503
+        }
+      },
+      "expected": {
+        "delay_ms": 250,
+        "source": "backoff"
+      }
+    },
+    {
+      "id": "vectors/retry/resilient-elapsed-past-bound",
+      "description": "elapsed + delay past max_elapsed stops",
+      "operation": "decide",
+      "policy": {
+        "kind": "resilient",
+        "random": 0.0
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 1,
+        "elapsed_ms": 119751,
+        "error": {
+          "kind": "transient",
+          "status": 503
+        }
+      },
+      "expected": "stop"
+    },
+    {
+      "id": "vectors/retry/resilient-budget-spent",
+      "description": "Attempt 7 with max_retries 6 stops",
+      "operation": "decide",
+      "policy": {
+        "kind": "resilient",
+        "random": 0.0
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 7,
+        "elapsed_ms": 0,
+        "error": {
+          "kind": "transient",
+          "status": 502
+        }
+      },
+      "expected": "stop"
+    },
+    {
+      "id": "vectors/retry/no-retry",
+      "description": "NoRetry stops on a rate limit",
+      "operation": "decide",
+      "policy": {
+        "kind": "none"
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 1,
+        "elapsed_ms": 0,
+        "error": {
+          "kind": "rate_limited",
+          "reason": "rate"
+        },
+        "retry_after_ms": 0
+      },
+      "expected": "stop"
+    },
+    {
+      "id": "vectors/retry/construct-ceiling-below-base",
+      "description": "backoff_ceiling below backoff_base is refused",
+      "operation": "construct_policy",
+      "policy": {
+        "kind": "rate_limit",
+        "backoff_base_ms": 500,
+        "backoff_ceiling_ms": 100
+      },
+      "expected": "configuration"
+    },
+    {
+      "id": "vectors/retry/construct-resilient-ceiling-below-base",
+      "description": "The same rule holds for ResilientRetry",
+      "operation": "construct_policy",
+      "policy": {
+        "kind": "resilient",
+        "backoff_base_ms": 1000,
+        "backoff_ceiling_ms": 999
+      },
+      "expected": "configuration"
+    },
+    {
+      "id": "vectors/retry/construct-defaults",
+      "description": "The defaults construct",
+      "operation": "construct_policy",
+      "policy": {
+        "kind": "rate_limit"
+      },
+      "expected": "ok"
+    },
+    {
+      "id": "vectors/retry/construct-zero-durations",
+      "description": "Zero durations are allowed",
+      "operation": "construct_policy",
+      "policy": {
+        "kind": "resilient",
+        "backoff_base_ms": 0,
+        "backoff_ceiling_ms": 0,
+        "max_retry_after_ms": 0,
+        "max_elapsed_ms": 0
+      },
+      "expected": "ok"
+    },
+    {
+      "id": "vectors/retry/random-one-taken-as-zero",
+      "description": "A random source that returns 1.0, outside [0, 1), is taken as r = 0: cap 500 ms gives 250 ms",
+      "operation": "decide",
+      "policy": {
+        "kind": "rate_limit",
+        "random": 1.0
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 1,
+        "elapsed_ms": 0,
+        "error": {
+          "kind": "rate_limited",
+          "reason": "rate"
+        }
+      },
+      "expected": {
+        "delay_ms": 250,
+        "source": "backoff"
+      }
+    },
+    {
+      "id": "vectors/retry/random-negative-taken-as-zero",
+      "description": "A random source that returns -0.5, outside [0, 1), is taken as r = 0: cap 500 ms gives 250 ms",
+      "operation": "decide",
+      "policy": {
+        "kind": "rate_limit",
+        "random": -0.5
+      },
+      "context": {
+        "operation": "dispatch",
+        "provider": "tck",
+        "provider_kind": "openai",
+        "model": "tck-model",
+        "attempt": 1,
+        "elapsed_ms": 0,
+        "error": {
+          "kind": "rate_limited",
+          "reason": "rate"
+        }
+      },
+      "expected": {
+        "delay_ms": 250,
+        "source": "backoff"
+      }
     }
   ]
 }

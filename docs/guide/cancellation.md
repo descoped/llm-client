@@ -1,7 +1,7 @@
 ---
 title: Cancellation
 description: Cancel requests, streams and retry waits in each language so every abort surfaces as cancelled.
-order: 13
+order: 14
 section: Reliability and security
 ---
 
@@ -31,8 +31,8 @@ listings.
 - **Checked first on entry.** Every `dispatch`, `dispatch_stream`, and `list_models` call checks cancellation before
   the closed-provider check, before preflight validation, and before any network call. A pre-cancelled call sends zero
   HTTP requests, and `ReplayProvider` checks cancellation before reading a cassette entry.
-- **Wakes immediately during retry waits.** When a call is sleeping for a `429` `Retry-After` header or exponential
-  backoff delay, cancelling wakes the sleep immediately without sending the next attempt. See
+- **Wakes immediately during retry waits and admission.** When a call is sleeping for a retry delay or waiting in the
+  limiter's `acquire`, cancelling ends the wait immediately without sending the next attempt. See
   [Retries and timeouts](retries-and-timeouts.md).
 - **Checked during active reads and streams.** Egress checks cancellation while awaiting response headers, while
   reading unary or error bodies, before each SSE read, and before yielding every `StreamingChunk`. Cancelling a stream

@@ -1,6 +1,8 @@
 use crate::adapters::{encode_path_segment, encode_query_value, extract_single_system_text};
 use crate::credential::{ProviderAuthMode, ProviderCredential};
-use crate::egress::{HttpEgress, classify_generic_status, sensitive_header_value};
+use crate::egress::{
+    CallSpec, ErrorResponse, HttpEgress, classify_generic_status, sensitive_header_value,
+};
 use crate::error::LlmProviderError;
 use crate::profile::{ProviderKind, ProviderProfile};
 use crate::provider::{
@@ -52,7 +54,7 @@ impl GeminiProvider {
                 ProviderCapability::PromptCaching,
             ])
         });
-        let egress = HttpEgress::for_base_url(options, profile.base_url())?;
+        let egress = HttpEgress::new(options, &profile)?;
         Ok(Self {
             profile,
             credential: cred,
@@ -174,26 +176,22 @@ impl LlmProvider for GeminiProvider {
         let body = build_gemini_body(&request)?;
         let url = self.endpoint_url(&request.model, false);
 
-        let (status, headers, raw_body) = self
-            .egress
-            .send_unary_with_retry(cancel, |client| {
-                Ok(self.apply_headers(client.post(&url), false)?.json(&body))
-            })
-            .await?;
-
-        if !(200..300).contains(&status) {
-            return Err(classify_gemini_error(
-                status,
-                &headers,
-                &raw_body,
-                &request.model,
-                self.egress.options().max_retry_after,
-            ));
-        }
-
-        let val: Value = serde_json::from_slice(&raw_body)
-            .map_err(|e| LlmProviderError::parse(format!("invalid Gemini JSON: {e}")))?;
-        parse_gemini_body(&val, &request.model)
+        let model = request.model.as_str();
+        self.egress
+            .unary(
+                cancel,
+                &CallSpec::dispatch(model),
+                |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
+                |resp| classify_gemini_error(resp, model),
+                |raw_body| {
+                    let val: Value = serde_json::from_slice(raw_body).map_err(|e| {
+                        LlmProviderError::parse(format!("invalid Gemini JSON: {e}"))
+                    })?;
+                    parse_gemini_body(&val, model)
+                },
+                |response| Some(response.usage),
+            )
+            .await
     }
 
     async fn dispatch_stream(
@@ -205,32 +203,22 @@ impl LlmProvider for GeminiProvider {
         let body = build_gemini_body(&request)?;
         let url = self.endpoint_url(&request.model, true);
 
-        let resp = self
+        let head = self
             .egress
-            .send_stream_with_retry(cancel, |client| {
-                Ok(self.apply_headers(client.post(&url), true)?.json(&body))
-            })
+            .stream(
+                cancel,
+                &CallSpec::dispatch_stream(&request.model),
+                |client| Ok(self.apply_headers(client.post(&url), true)?.json(&body)),
+                |resp| classify_gemini_error(resp, &request.model),
+            )
             .await?;
-
-        let status = resp.status().as_u16();
-        if !(200..300).contains(&status) {
-            let headers = resp.headers().clone();
-            let raw_body = self.egress.read_error_body(resp, cancel).await?;
-            return Err(classify_gemini_error(
-                status,
-                &headers,
-                &raw_body,
-                &request.model,
-                self.egress.options().max_retry_after,
-            ));
-        }
 
         let initial = vec![StreamingChunk::ModelId {
             model: request.model.clone(),
         }];
         Ok(self
             .egress
-            .spawn_sse_stream(resp, initial, cancel.clone(), translate_gemini_sse))
+            .spawn_sse_stream(head, initial, cancel.clone(), translate_gemini_sse))
     }
 
     async fn list_models(
@@ -249,26 +237,25 @@ impl LlmProvider for GeminiProvider {
         let mut models = Vec::new();
         let mut seen_tokens: HashSet<String> = HashSet::new();
         let mut page_token: Option<String> = None;
+        let call = CallSpec::list_models();
 
         for page in 1..=MAX_MODEL_LIST_PAGES {
             let url = self.models_url(page_token.as_deref());
-            let (status, headers, raw_body) = self
+            let val: Value = self
                 .egress
-                .send_unary_with_retry(cancel, |client| self.apply_auth_header(client.get(&url)))
+                .unary(
+                    cancel,
+                    &call,
+                    |client| self.apply_auth_header(client.get(&url)),
+                    |resp| classify_gemini_error(resp, ""),
+                    |raw_body| {
+                        serde_json::from_slice(raw_body).map_err(|e| {
+                            LlmProviderError::parse(format!("invalid Gemini models JSON: {e}"))
+                        })
+                    },
+                    |_| None,
+                )
                 .await?;
-
-            if !(200..300).contains(&status) {
-                return Err(classify_gemini_error(
-                    status,
-                    &headers,
-                    &raw_body,
-                    "",
-                    self.egress.options().max_retry_after,
-                ));
-            }
-
-            let val: Value = serde_json::from_slice(&raw_body)
-                .map_err(|e| LlmProviderError::parse(format!("invalid Gemini models JSON: {e}")))?;
             let items = val.get("models").and_then(Value::as_array).ok_or_else(|| {
                 LlmProviderError::parse("Gemini models response missing 'models' array")
             })?;
@@ -790,21 +777,15 @@ fn translate_gemini_sse(ev: SseEvent) -> Result<Vec<StreamingChunk>, LlmProvider
     Ok(chunks)
 }
 
-fn classify_gemini_error(
-    status: u16,
-    headers: &reqwest::header::HeaderMap,
-    raw_body: &[u8],
-    model: &str,
-    max_retry_after: std::time::Duration,
-) -> LlmProviderError {
-    let raw = String::from_utf8_lossy(raw_body);
+fn classify_gemini_error(resp: &ErrorResponse<'_>, model: &str) -> LlmProviderError {
+    let raw = String::from_utf8_lossy(resp.body);
     if let Ok(val) = serde_json::from_str::<Value>(&raw)
         && let Some(err) = val.get("error").and_then(Value::as_object)
     {
         let err_status = err.get("status").and_then(Value::as_str).unwrap_or("");
         let msg = err.get("message").and_then(Value::as_str).unwrap_or(&raw);
         let lower = msg.to_ascii_lowercase();
-        if status == 400
+        if resp.status == 400
             && err_status == "INVALID_ARGUMENT"
             && lower.contains("input token count")
             && lower.contains("exceeds the maximum number of tokens")
@@ -820,9 +801,9 @@ fn classify_gemini_error(
             .and_then(Value::as_u64)
             .map(|c| format!("{c}: {msg}"))
             .unwrap_or_else(|| msg.to_string());
-        return classify_generic_status(status, headers, code_str, max_retry_after);
+        return classify_generic_status(resp, code_str);
     }
-    classify_generic_status(status, headers, raw.into_owned(), max_retry_after)
+    classify_generic_status(resp, raw.into_owned())
 }
 
 #[cfg(test)]

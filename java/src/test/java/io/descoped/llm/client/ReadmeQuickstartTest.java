@@ -9,8 +9,10 @@ import io.descoped.llm.client.cassette.JcsCanonicalizer;
 import io.descoped.llm.client.cassette.LlmCassette;
 import io.descoped.llm.client.cassette.RecordingProvider;
 import io.descoped.llm.client.cassette.ReplayProvider;
+import io.descoped.llm.client.egress.ResilientRetry;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
+import io.descoped.llm.client.limiter.AimdLimiter;
 import io.descoped.llm.client.routing.ModelRouter;
 import io.descoped.llm.client.routing.ResolvedModelRoute;
 import io.descoped.llm.client.streaming.ChunkStream;
@@ -65,6 +67,24 @@ final class ReadmeQuickstartTest {
             for (ModelInfo model : models) {
                 System.out.println(model.id() + " -> " + model.capabilities());
             }
+        }
+    }
+
+    /**
+     * Compile-checks the retry policy and limiter snippet from {@code java/README.md} without
+     * hitting the network.
+     *
+     * @param request the request the snippet sends
+     */
+    @SuppressWarnings("unused")
+    static void readmeRetryPolicyAndLimiterCompileCheck(LlmRequest request) {
+        AimdLimiter limiter = new AimdLimiter();
+        ClientOptions options =
+                ClientOptions.builder().retryPolicy(new ResilientRetry()).limiter(limiter).build();
+
+        try (LlmProvider provider =
+                LlmProviders.anthropic(System.getenv("ANTHROPIC_API_KEY"), null, options)) {
+            System.out.println(provider.dispatch(request).text());
         }
     }
 

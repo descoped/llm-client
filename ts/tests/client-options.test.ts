@@ -2,13 +2,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AnthropicProvider,
   GeminiProvider,
+  AimdLimiter,
   LlmClientError,
+  NoRetry,
   OpenAiChatProvider,
   OpenAiResponsesProvider,
   ProviderCredential,
   ProviderProfile,
+  RateLimitRetry,
   createProvider,
   resolveClientOptions,
+  type ClientOptions,
 } from "../src/index.js";
 
 // Records every provider-owned copy of a credential, so a test can see whether it was wiped.
@@ -33,11 +37,12 @@ describe("resolveClientOptions", () => {
     { awaitingResponseMs: -1 },
     { streamIdleMs: Number.POSITIVE_INFINITY },
     { streamIdleMs: Number.NaN },
-    { retryBackoffBaseMs: -1 },
-    { retryBackoffCeilingMs: -1 },
-    { maxRetryAfterMs: -1 },
-    { maxRateLimitRetries: -1 },
-    { maxRateLimitRetries: 1.5 },
+    { retryPolicy: {} } as unknown as ClientOptions,
+    { retryPolicy: null } as unknown as ClientOptions,
+    { limiter: { acquire: 1 } } as unknown as ClientOptions,
+    // The four retry fields the retry policy replaced are unknown keys now.
+    { maxRateLimitRetries: 0 } as unknown as ClientOptions,
+    { retryBackoffBaseMs: 0 } as unknown as ClientOptions,
     { openrouterReferer: "" },
     { openrouterReferer: "   " },
     { openrouterTitle: "a\nb" },
@@ -46,14 +51,18 @@ describe("resolveClientOptions", () => {
     expect(() => resolveClientOptions(options)).toThrow(LlmClientError);
   });
 
-  it("accepts defaults and a zero backoff", () => {
-    resolveClientOptions({});
-    resolveClientOptions({
-      retryBackoffBaseMs: 0,
-      maxRateLimitRetries: 0,
+  it("accepts defaults, a retry policy and a limiter", () => {
+    expect(resolveClientOptions({}).retryPolicy).toBeInstanceOf(RateLimitRetry);
+    expect(resolveClientOptions({}).limiter).toBeUndefined();
+    const limiter = new AimdLimiter();
+    const resolved = resolveClientOptions({
+      retryPolicy: new NoRetry(),
+      limiter,
       openrouterReferer: "https://example.test/app",
       openrouterTitle: "My App",
     });
+    expect(resolved.retryPolicy).toBeInstanceOf(NoRetry);
+    expect(resolved.limiter).toBe(limiter);
   });
 });
 

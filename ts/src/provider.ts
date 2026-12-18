@@ -2,8 +2,10 @@ import { StreamAggregator } from "./aggregator.js";
 import type { ProviderAuthMode } from "./credential.js";
 import { LlmClientError, StreamAggregatorError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
+import type { Limiter } from "./limiter.js";
 import type { LlmObserver } from "./observer.js";
 import type { ProviderKind } from "./profile.js";
+import { RateLimitRetry, type RetryPolicy } from "./retry.js";
 import { SchemaDialectError, validateDialect } from "./schema.js";
 import type {
   JsonValue,
@@ -20,10 +22,6 @@ export const DEFAULT_CONNECT_TIMEOUT_MS = 30_000;
 export const DEFAULT_UNARY_DEADLINE_MS = 120_000;
 export const DEFAULT_AWAITING_RESPONSE_MS = 600_000;
 export const DEFAULT_STREAM_IDLE_MS = 600_000;
-export const DEFAULT_RETRY_BACKOFF_BASE_MS = 500;
-export const DEFAULT_RETRY_BACKOFF_CEILING_MS = 8_000;
-export const DEFAULT_MAX_RETRY_AFTER_MS = 60_000;
-export const MAX_RATE_LIMIT_RETRIES = 6;
 export const MAX_MODEL_LIST_PAGES = 20;
 
 export interface ClientOptions {
@@ -31,10 +29,10 @@ export interface ClientOptions {
   readonly unaryDeadlineMs?: number;
   readonly awaitingResponseMs?: number;
   readonly streamIdleMs?: number;
-  readonly retryBackoffBaseMs?: number;
-  readonly retryBackoffCeilingMs?: number;
-  readonly maxRetryAfterMs?: number;
-  readonly maxRateLimitRetries?: number;
+  /** Decides whether a failed attempt is retried (`spec/v0.1.md` §6.2); `new RateLimitRetry()` by default. */
+  readonly retryPolicy?: RetryPolicy;
+  /** Admits each attempt (§6.2.5); absent means no admission step and no overhead. */
+  readonly limiter?: Limiter;
   readonly capabilitiesOverride?: ReadonlySet<ProviderCapability>;
   readonly openrouterReferer?: string;
   readonly openrouterTitle?: string;
@@ -48,10 +46,8 @@ export interface ResolvedClientOptions {
   readonly unaryDeadlineMs: number;
   readonly awaitingResponseMs: number;
   readonly streamIdleMs: number;
-  readonly retryBackoffBaseMs: number;
-  readonly retryBackoffCeilingMs: number;
-  readonly maxRetryAfterMs: number;
-  readonly maxRateLimitRetries: number;
+  readonly retryPolicy: RetryPolicy;
+  readonly limiter: Limiter | undefined;
   readonly capabilitiesOverride: ReadonlySet<ProviderCapability> | undefined;
   readonly openrouterReferer: string | undefined;
   readonly openrouterTitle: string | undefined;
@@ -64,10 +60,8 @@ const KNOWN_CLIENT_OPTION_KEYS: ReadonlySet<string> = new Set([
   "unaryDeadlineMs",
   "awaitingResponseMs",
   "streamIdleMs",
-  "retryBackoffBaseMs",
-  "retryBackoffCeilingMs",
-  "maxRetryAfterMs",
-  "maxRateLimitRetries",
+  "retryPolicy",
+  "limiter",
   "capabilitiesOverride",
   "openrouterReferer",
   "openrouterTitle",
@@ -75,24 +69,12 @@ const KNOWN_CLIENT_OPTION_KEYS: ReadonlySet<string> = new Set([
   "observer",
 ]);
 
-function validateNonNegFiniteNumber(
-  value: unknown,
-  defaultValue: number,
-  field: string,
-  requireInteger = false,
-): number {
+function validateNonNegFiniteNumber(value: unknown, defaultValue: number, field: string): number {
   if (value === undefined) {
     return defaultValue;
   }
-  if (
-    typeof value !== "number" ||
-    !Number.isFinite(value) ||
-    value < 0 ||
-    (requireInteger && !Number.isInteger(value))
-  ) {
-    throw LlmClientError.configuration(
-      `ClientOptions.${field} must be a finite non-negative ${requireInteger ? "integer" : "number"}`,
-    );
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    throw LlmClientError.configuration(`ClientOptions.${field} must be a finite non-negative number`);
   }
   return value;
 }
@@ -151,6 +133,28 @@ function validateObserver(value: unknown): LlmObserver | undefined {
   return o as LlmObserver;
 }
 
+function validateRetryPolicy(value: unknown): RetryPolicy {
+  if (value === undefined) {
+    return new RateLimitRetry();
+  }
+  const p = value as Partial<RetryPolicy> | null;
+  if (typeof p !== "object" || p === null || typeof p.decide !== "function") {
+    throw LlmClientError.configuration("ClientOptions.retryPolicy must have a decide function");
+  }
+  return p as RetryPolicy;
+}
+
+function validateLimiter(value: unknown): Limiter | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  const l = value as Partial<Limiter> | null;
+  if (typeof l !== "object" || l === null || typeof l.acquire !== "function") {
+    throw LlmClientError.configuration("ClientOptions.limiter must have an acquire function");
+  }
+  return l as Limiter;
+}
+
 export function resolveClientOptions(options: ClientOptions = {}): ResolvedClientOptions {
   if (typeof options !== "object" || options === null || Array.isArray(options)) {
     throw LlmClientError.configuration("ClientOptions must be a plain object");
@@ -181,27 +185,8 @@ export function resolveClientOptions(options: ClientOptions = {}): ResolvedClien
       DEFAULT_STREAM_IDLE_MS,
       "streamIdleMs",
     ),
-    retryBackoffBaseMs: validateNonNegFiniteNumber(
-      options.retryBackoffBaseMs,
-      DEFAULT_RETRY_BACKOFF_BASE_MS,
-      "retryBackoffBaseMs",
-    ),
-    retryBackoffCeilingMs: validateNonNegFiniteNumber(
-      options.retryBackoffCeilingMs,
-      DEFAULT_RETRY_BACKOFF_CEILING_MS,
-      "retryBackoffCeilingMs",
-    ),
-    maxRetryAfterMs: validateNonNegFiniteNumber(
-      options.maxRetryAfterMs,
-      DEFAULT_MAX_RETRY_AFTER_MS,
-      "maxRetryAfterMs",
-    ),
-    maxRateLimitRetries: validateNonNegFiniteNumber(
-      options.maxRateLimitRetries,
-      MAX_RATE_LIMIT_RETRIES,
-      "maxRateLimitRetries",
-      true,
-    ),
+    retryPolicy: validateRetryPolicy(options.retryPolicy),
+    limiter: validateLimiter(options.limiter),
     capabilitiesOverride: options.capabilitiesOverride,
     openrouterReferer: validatePrintableAsciiHeader(
       options.openrouterReferer,

@@ -1,7 +1,7 @@
 ---
 title: TypeScript
 description: TypeScript and Node 24 idioms and runnable examples for providers, requests, streaming, errors, cancellation and observers.
-order: 19
+order: 20
 section: Languages
 ---
 
@@ -278,7 +278,7 @@ try {
       console.log("filtered:", err.error.reason.kind);
       break;
     case "rate_limited":
-      console.log("rate_limited:", err.error.retry_after_seconds ?? "unspecified");
+      console.log("rate_limited:", err.error.reason, err.error.retry_after_seconds ?? "unspecified");
       break;
     case "transient":
       console.log("transient:", err.error.status);

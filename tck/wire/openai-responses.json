@@ -448,7 +448,7 @@
         "kind": "openai"
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
-      "client_options": { "retry_backoff_base_ms": 0 },
+      "client_options": { "retry_policy": { "kind": "rate_limit", "backoff_base_ms": 0 } },
       "request": {
         "model": "gpt-6.2-sol",
         "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Ping" }] }],
@@ -1490,7 +1490,7 @@
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "client_options": {
         "unary_deadline_ms": 5000,
-        "retry_backoff_base_ms": 0
+        "retry_policy": { "kind": "rate_limit", "backoff_base_ms": 0 }
       },
       "request": {
         "model": "gpt-6.2-sol",
@@ -1532,7 +1532,7 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "rate_limited", "retry_after_seconds": 12 },
+        "error": { "kind": "rate_limited", "reason": "rate", "retry_after_seconds": 12 },
         "observer": {
           "attempts": [
             {
@@ -2772,7 +2772,7 @@
         "key": "sk-tck-openai"
       },
       "client_options": {
-        "retry_backoff_base_ms": 0
+        "retry_policy": { "kind": "rate_limit", "backoff_base_ms": 0 }
       },
       "request": {
         "model": "gpt-6.2-sol",
@@ -3245,6 +3245,1266 @@
           },
           "model_id": "gpt-6.2-sol"
         }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-429-insufficient-quota-not-retried",
+      "description": "A 429 whose error.code is insufficient_quota is rate_limited with reason quota and is not retried by the default policy, Retry-After or not",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after": "0"
+            },
+            "body_json": {
+              "error": {
+                "message": "m",
+                "type": "insufficient_quota",
+                "code": "insufficient_quota"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "rate_limited",
+          "reason": "quota",
+          "retry_after_seconds": 0
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 429
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "outcome": "error",
+            "attempts": 1,
+            "error_kind": "rate_limited"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/default-policy-does-not-retry-503",
+      "description": "The default RateLimitRetry returns a 503 as transient after one attempt, even with Retry-After",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 503,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after": "0"
+            },
+            "body_json": {
+              "error": {
+                "message": "The server is overloaded",
+                "type": "service_unavailable_error",
+                "code": "server_is_overloaded"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "transient",
+          "status": 503
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 503
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "outcome": "error",
+            "attempts": 1,
+            "error_kind": "transient"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/resilient-retries-503-with-retry-after",
+      "description": "ResilientRetry retries a 503 before any 2xx head, waiting the vendor's Retry-After, and succeeds",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "retry_policy": {
+          "kind": "resilient"
+        }
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 503,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after": "0"
+            },
+            "body_json": {
+              "error": {
+                "message": "The server is overloaded",
+                "type": "service_unavailable_error",
+                "code": "server_is_overloaded"
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "model": "gpt-6.2-sol",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "Pong"
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 3,
+                "output_tokens": 2
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Pong"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 3,
+            "output_tokens": 2,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 503,
+              "retry": {
+                "delay_ms": 0,
+                "source": "retry_after"
+              }
+            },
+            {
+              "operation": "dispatch",
+              "attempt": 2,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "outcome": "ok",
+            "attempts": 2
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/no-retry-policy-returns-429-at-once",
+      "description": "NoRetry returns the first 429 at once as rate_limited with reason rate",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "retry_policy": {
+          "kind": "none"
+        }
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after": "0"
+            },
+            "body_json": {
+              "error": {
+                "message": "m",
+                "type": "rate_limit_error",
+                "code": "rate_limit_exceeded"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "rate_limited",
+          "reason": "rate",
+          "retry_after_seconds": 0
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 429
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/scripted-policy-receives-contexts",
+      "description": "A caller's own policy gets the same RetryContext in every language: the typed error and the delay hint of each failed attempt; when it stops, the call returns that attempt's error",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "retry_policy": {
+          "kind": "scripted",
+          "decisions": [
+            {
+              "retry": {
+                "delay_ms": 0,
+                "source": "backoff"
+              }
+            },
+            "stop"
+          ]
+        }
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 503,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after-ms": "1234"
+            },
+            "body_json": {
+              "error": {
+                "message": "The server is overloaded",
+                "type": "service_unavailable_error",
+                "code": "server_is_overloaded"
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after": "3"
+            },
+            "body_json": {
+              "error": {
+                "message": "m",
+                "type": "rate_limit_error",
+                "code": "rate_limit_exceeded"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "rate_limited",
+          "reason": "rate",
+          "retry_after_seconds": 3
+        },
+        "policy_contexts": [
+          {
+            "operation": "dispatch",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "attempt": 1,
+            "error": {
+              "kind": "transient",
+              "status": 503
+            },
+            "retry_after_ms": 1234
+          },
+          {
+            "operation": "dispatch",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "attempt": 2,
+            "error": {
+              "kind": "rate_limited",
+              "reason": "rate",
+              "retry_after_seconds": 3
+            },
+            "retry_after_ms": 3000
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 503,
+              "safe_headers": {
+                "retry-after-ms": "1234"
+              },
+              "retry": {
+                "delay_ms": 0,
+                "source": "backoff"
+              }
+            },
+            {
+              "operation": "dispatch",
+              "attempt": 2,
+              "http_status": 429
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/scripted-policy-may-retry-a-400",
+      "description": "A caller's own policy may retry any failure before a 2xx head, a 400 included",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "retry_policy": {
+          "kind": "scripted",
+          "decisions": [
+            {
+              "retry": {
+                "delay_ms": 0,
+                "source": "backoff"
+              }
+            }
+          ]
+        }
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "bad",
+                "type": "invalid_request_error"
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "model": "gpt-6.2-sol",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "Pong"
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 3,
+                "output_tokens": 2
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Pong"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 3,
+            "output_tokens": 2,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
+        },
+        "policy_contexts": [
+          {
+            "operation": "dispatch",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "attempt": 1,
+            "error": {
+              "kind": "status",
+              "status": 400
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/openai-responses/scripted-policy-not-consulted-for-redirect",
+      "description": "A 3xx is refused as status and never handed to the policy",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "retry_policy": {
+          "kind": "scripted",
+          "decisions": [
+            {
+              "retry": {
+                "delay_ms": 0,
+                "source": "backoff"
+              }
+            }
+          ]
+        }
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 302,
+            "headers": {
+              "location": "http://127.0.0.1:1/x",
+              "content-type": "text/plain"
+            },
+            "body_text": "Found"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status"
+        },
+        "policy_contexts": []
+      }
+    },
+    {
+      "id": "wire/openai-responses/recording-limiter-acquire-and-release",
+      "description": "Every attempt is admitted before it is sent and released exactly once with its outcome: the 429 with its hint, the 200 with usage",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "retry_policy": {
+          "kind": "rate_limit",
+          "backoff_base_ms": 0
+        },
+        "limiter": {
+          "kind": "recording"
+        }
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after": "0"
+            },
+            "body_json": {
+              "error": {
+                "message": "m",
+                "type": "rate_limit_error",
+                "code": "rate_limit_exceeded"
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "model": "gpt-6.2-sol",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "Pong"
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 3,
+                "output_tokens": 2
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Pong"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 3,
+            "output_tokens": 2,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch",
+              "provider": "openai-tck",
+              "provider_kind": "openai",
+              "model": "gpt-6.2-sol"
+            }
+          },
+          {
+            "release": {
+              "http_status": 429,
+              "error": {
+                "kind": "rate_limited",
+                "reason": "rate"
+              },
+              "retry_after_ms": 0,
+              "usage": false
+            }
+          },
+          {
+            "acquire": {
+              "operation": "dispatch",
+              "provider": "openai-tck",
+              "provider_kind": "openai",
+              "model": "gpt-6.2-sol"
+            }
+          },
+          {
+            "release": {
+              "http_status": 200,
+              "usage": true
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 429,
+              "has_queued_ms": true
+            },
+            {
+              "operation": "dispatch",
+              "attempt": 2,
+              "http_status": 200,
+              "has_queued_ms": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/aimd-refuses-while-paused",
+      "description": "AimdLimiter pauses the key for a 429's hint; an attempt that would wait past max_queue_wait is refused as rate_limited with reason limiter, without another request",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "retry_policy": {
+          "kind": "scripted",
+          "decisions": [
+            {
+              "retry": {
+                "delay_ms": 0,
+                "source": "backoff"
+              }
+            }
+          ]
+        },
+        "limiter": {
+          "kind": "aimd",
+          "max_queue_wait_ms": 0
+        }
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after": "5"
+            },
+            "body_json": {
+              "error": {
+                "message": "m",
+                "type": "rate_limit_error",
+                "code": "rate_limit_exceeded"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "rate_limited",
+          "reason": "limiter",
+          "retry_after_seconds": 5
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 429,
+              "retry": {
+                "delay_ms": 0,
+                "source": "backoff"
+              }
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "outcome": "error",
+            "attempts": 1,
+            "error_kind": "rate_limited"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/scripted-invalid-decision-is-internal",
+      "description": "A policy decision that is neither stop nor a valid retry (here a 1.5 ms delay) ends the call as internal, with no second request",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "retry_policy": {
+          "kind": "scripted",
+          "decisions": ["invalid"]
+        }
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "m",
+                "type": "rate_limit_error",
+                "code": "rate_limit_exceeded"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "internal"
+        },
+        "policy_contexts": [
+          {
+            "operation": "dispatch",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "attempt": 1,
+            "error": {
+              "kind": "rate_limited",
+              "reason": "rate"
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 429
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "outcome": "error",
+            "attempts": 1,
+            "error_kind": "internal"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/recording-limiter-stream-drained",
+      "description": "A stream read to its end releases its permit once, with its 2xx status and the stream's usage",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "limiter": {
+          "kind": "recording"
+        }
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: response.created\ndata: {\"response\":{\"id\":\"resp_l1\",\"model\":\"gpt-6.2-sol\"}}\n\n"
+              },
+              {
+                "data": "event: response.output_text.delta\ndata: {\"delta\":\"Hi\"}\n\n"
+              },
+              {
+                "data": "event: response.output_text.delta\ndata: {\"delta\":\" there\"}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":3,\"output_tokens\":2}}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Hi there"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 3,
+            "output_tokens": 2,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch_stream",
+              "provider": "openai-tck",
+              "provider_kind": "openai",
+              "model": "gpt-6.2-sol"
+            }
+          },
+          {
+            "release": {
+              "http_status": 200,
+              "usage": true
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/openai-responses/recording-limiter-stream-abandoned",
+      "description": "A stream closed after its first chunk releases its permit once, as cancelled with the 2xx status it started with",
+      "mode": "stream",
+      "abandon_after_chunks": 1,
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "limiter": {
+          "kind": "recording"
+        }
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: response.output_text.delta\ndata: {\"delta\":\"Hi\"}\n\n"
+              },
+              {
+                "data": "event: response.output_text.delta\ndata: {\"delta\":\" there\"}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":3,\"output_tokens\":2}}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch_stream",
+              "provider": "openai-tck",
+              "provider_kind": "openai",
+              "model": "gpt-6.2-sol"
+            }
+          },
+          {
+            "release": {
+              "http_status": 200,
+              "error": {
+                "kind": "cancelled"
+              },
+              "usage": false
+            }
+          }
+        ]
       }
     }
   ]

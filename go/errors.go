@@ -33,6 +33,33 @@ func (p UpstreamTimeoutPhase) IsValid() bool {
 	return false
 }
 
+// RateLimitReason says why a call ended as rate_limited (spec §2.6, §6.2.4).
+type RateLimitReason string
+
+const (
+	// RateLimitReasonRate: the vendor's rate limit answered 429; retrying later can succeed.
+	RateLimitReasonRate RateLimitReason = "rate"
+	// RateLimitReasonQuota: the 429 says the account's credit, spend or billing limit is reached;
+	// retrying cannot succeed until the account changes.
+	RateLimitReasonQuota RateLimitReason = "quota"
+	// RateLimitReasonLimiter: the caller's Limiter refused to admit the attempt.
+	RateLimitReasonLimiter RateLimitReason = "limiter"
+)
+
+// AllRateLimitReasons returns every closed variant of RateLimitReason.
+func AllRateLimitReasons() []RateLimitReason {
+	return []RateLimitReason{RateLimitReasonRate, RateLimitReasonQuota, RateLimitReasonLimiter}
+}
+
+// IsValid reports whether r is a valid closed RateLimitReason variant.
+func (r RateLimitReason) IsValid() bool {
+	switch r {
+	case RateLimitReasonRate, RateLimitReasonQuota, RateLimitReasonLimiter:
+		return true
+	}
+	return false
+}
+
 // LlmProviderErrorKind is the closed discriminator for LlmProviderError (12 variants).
 type LlmProviderErrorKind string
 
@@ -71,13 +98,15 @@ func AllLlmProviderErrorKinds() []LlmProviderErrorKind {
 
 // LlmProviderError is the closed 12-variant error type returned by LlmProvider operations.
 type LlmProviderError struct {
-	Kind              LlmProviderErrorKind
-	Message           string
-	Capability        ProviderCapability
-	Model             string
-	LimitTokens       *uint64
-	RequestedTokens   *uint64
-	Reason            SafetyCategory
+	Kind            LlmProviderErrorKind
+	Message         string
+	Capability      ProviderCapability
+	Model           string
+	LimitTokens     *uint64
+	RequestedTokens *uint64
+	Reason          SafetyCategory
+	// RateLimitReason is set on rate_limited only (its spec field reason; Reason is filtered's).
+	RateLimitReason   RateLimitReason
 	RetryAfterSeconds *uint64
 	Status            uint16
 	Phase             UpstreamTimeoutPhase
@@ -108,8 +137,14 @@ func NewFilteredError(reason SafetyCategory) *LlmProviderError {
 	return &LlmProviderError{Kind: ErrKindFiltered, Reason: reason}
 }
 
+// NewRateLimitedError is a rate_limited error with reason rate: the vendor's rate limit answered.
 func NewRateLimitedError(retryAfterSeconds *uint64) *LlmProviderError {
-	return &LlmProviderError{Kind: ErrKindRateLimited, RetryAfterSeconds: retryAfterSeconds}
+	return NewRateLimitedErrorWithReason(RateLimitReasonRate, retryAfterSeconds)
+}
+
+// NewRateLimitedErrorWithReason is a rate_limited error with the given reason (spec §2.6).
+func NewRateLimitedErrorWithReason(reason RateLimitReason, retryAfterSeconds *uint64) *LlmProviderError {
+	return &LlmProviderError{Kind: ErrKindRateLimited, RateLimitReason: reason, RetryAfterSeconds: retryAfterSeconds}
 }
 
 func NewTransientError(status uint16, detail string) *LlmProviderError {
@@ -154,7 +189,7 @@ func (e *LlmProviderError) Error() string {
 	case ErrKindFiltered:
 		return fmt.Sprintf("request filtered: %v", e.Reason)
 	case ErrKindRateLimited:
-		return "rate limited"
+		return fmt.Sprintf("rate limited (%s)", e.RateLimitReason)
 	case ErrKindTransient:
 		return fmt.Sprintf("transient upstream error (%d): %s", e.Status, e.Message)
 	case ErrKindUpstreamTimeout:
@@ -190,6 +225,7 @@ func (e *LlmProviderError) MarshalJSON() ([]byte, error) {
 	case ErrKindFiltered:
 		m["reason"] = e.Reason
 	case ErrKindRateLimited:
+		m["reason"] = string(e.RateLimitReason)
 		if e.RetryAfterSeconds != nil {
 			m["retry_after_seconds"] = *e.RetryAfterSeconds
 		}

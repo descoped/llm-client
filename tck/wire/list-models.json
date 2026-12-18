@@ -1330,7 +1330,7 @@
         "key": "sk-tck-retry"
       },
       "client_options": {
-        "retry_backoff_base_ms": 0
+        "retry_policy": { "kind": "rate_limit", "backoff_base_ms": 0 }
       },
       "exchanges": [
         {

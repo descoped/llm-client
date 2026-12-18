@@ -247,13 +247,11 @@ func TestGeminiVertexAndMintedIDHandling(t *testing.T) {
 	}
 
 	// Context overflow 400 INVALID_ARGUMENT classification.
-	overflow := classifyGeminiError(
-		400,
-		http.Header{},
-		[]byte(`{"error":{"code":400,"status":"INVALID_ARGUMENT","message":"The input token count (2000000) exceeds the maximum number of tokens allowed (1048576)."}}`),
-		"gemini-3.8-flash",
-		60*time.Second,
-	)
+	overflow := classifyGeminiError(errorResponse{
+		status: 400,
+		body:   []byte(`{"error":{"code":400,"status":"INVALID_ARGUMENT","message":"The input token count (2000000) exceeds the maximum number of tokens allowed (1048576)."}}`),
+		kind:   ProviderKindGemini,
+	}, "gemini-3.8-flash")
 	if overflow.Kind != ErrKindContextExceeded || overflow.Model != "gemini-3.8-flash" {
 		t.Fatalf("expected ContextExceeded, got %+v", overflow)
 	}
@@ -305,13 +303,11 @@ func TestAnthropicValidationAndErrorClassification(t *testing.T) {
 	}
 
 	// 400 invalid_request_error prompt too long classifies as context_exceeded.
-	ce := classifyAnthropicError(
-		400,
-		http.Header{},
-		[]byte(`{"error":{"type":"invalid_request_error","message":"prompt is too long: 210000 tokens > 200000 maximum"}}`),
-		"claude-sonnet-4-5",
-		60*time.Second,
-	)
+	ce := classifyAnthropicError(errorResponse{
+		status: 400,
+		body:   []byte(`{"error":{"type":"invalid_request_error","message":"prompt is too long: 210000 tokens > 200000 maximum"}}`),
+		kind:   ProviderKindAnthropic,
+	}, "claude-sonnet-4-5")
 	if ce.Kind != ErrKindContextExceeded || ce.Model != "claude-sonnet-4-5" {
 		t.Fatalf("expected ContextExceeded, got %+v", ce)
 	}
@@ -341,7 +337,12 @@ func (b *burstReadCloser) Close() error {
 }
 
 func TestSpawnSSEStreamEarlyParseErrorNoDeadlock(t *testing.T) {
-	egress := newHTTPEgress(DefaultClientOptions())
+	loopback := "http://127.0.0.1:1"
+	profile, err := NewProviderProfile(ProviderProfileParams{ID: "sse", Kind: ProviderKindOpenAICompatible, BaseURL: &loopback})
+	if err != nil {
+		t.Fatalf("NewProviderProfile: %v", err)
+	}
+	egress := newHTTPEgress(DefaultClientOptions(), profile)
 	defer egress.Close()
 
 	// Supply 4 immediate chunks so the reader goroutine fills rawCh (cap 1) and blocks
@@ -365,7 +366,7 @@ func TestSpawnSSEStreamEarlyParseErrorNoDeadlock(t *testing.T) {
 	defer cancelReq()
 
 	translator := &chatStreamTranslator{model: "test-model"}
-	stream := egress.spawnSSEStream(callerCtx, resp, cancelReq, nil, translator.translate)
+	stream := egress.spawnSSEStream(callerCtx, &streamHead{resp: resp, cancelReq: cancelReq}, nil, translator.translate)
 
 	done := make(chan error, 1)
 	go func() {
@@ -778,31 +779,6 @@ func TestSchemaJudgedByWireForm(t *testing.T) {
 	}
 }
 
-func TestParseRetryAfterSubSecondAndZeroCaps(t *testing.T) {
-	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
-	cases := []struct {
-		header string
-		cap    time.Duration
-		wantD  time.Duration
-		wantOK bool
-	}{
-		{"0", 500 * time.Millisecond, 0, true},
-		{"1", 500 * time.Millisecond, 500 * time.Millisecond, true},
-		{"1", 1500 * time.Millisecond, 1 * time.Second, true},
-		{"2", 1500 * time.Millisecond, 1500 * time.Millisecond, true},
-		{"5", 0, 0, true},
-		{"5", -1 * time.Second, 0, true},
-		{"not-valid", 0, 0, false},
-		{now.Add(10 * time.Second).Format(http.TimeFormat), 0, 0, true},
-	}
-	for _, tc := range cases {
-		gotD, gotOK := ParseRetryAfter(tc.header, now, tc.cap)
-		if gotOK != tc.wantOK || gotD != tc.wantD {
-			t.Fatalf("ParseRetryAfter(%q, cap=%v) = (%v, %v), want (%v, %v)", tc.header, tc.cap, gotD, gotOK, tc.wantD, tc.wantOK)
-		}
-	}
-}
-
 type recordingObserver struct {
 	mu       sync.Mutex
 	attempts []AttemptEndEvent
@@ -951,8 +927,6 @@ func TestHardeningAdapterAndEgressEdgeCases(t *testing.T) {
 	rBase := retrySrv.URL
 	rProf, _ := NewProviderProfile(ProviderProfileParams{ID: "o-retry", Kind: ProviderKindOpenAI, BaseURL: &rBase})
 	rOpts := DefaultClientOptions()
-	rOpts.RetryBackoffBase = 5 * time.Millisecond
-	rOpts.RetryBackoffBaseSet = true
 	provToClose, err = NewOpenAIResponsesProvider(rProf, oCred, rOpts)
 	if err != nil {
 		t.Fatalf("NewOpenAIResponsesProvider: %v", err)
@@ -1638,10 +1612,6 @@ func TestClientOptionsValidation(t *testing.T) {
 		"negative unary":    func(o *ClientOptions) { o.UnaryDeadline = -time.Second },
 		"negative awaiting": func(o *ClientOptions) { o.AwaitingResponse = -time.Second },
 		"negative idle":     func(o *ClientOptions) { o.StreamIdle = -time.Second },
-		"negative backoff":  func(o *ClientOptions) { o.RetryBackoffBase = -time.Millisecond },
-		"negative ceiling":  func(o *ClientOptions) { o.RetryBackoffCeiling = -time.Millisecond },
-		"negative max wait": func(o *ClientOptions) { o.MaxRetryAfter = -time.Second },
-		"negative retries":  func(o *ClientOptions) { o.MaxRateLimitRetries = -1 },
 		"blank referer":     func(o *ClientOptions) { o.OpenRouterReferer = &blank },
 		"multiline title":   func(o *ClientOptions) { o.OpenRouterTitle = &multiline },
 		"non-ascii title":   func(o *ClientOptions) { o.OpenRouterTitle = &nonASCII },

@@ -6,12 +6,41 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Changed
 
+- **Breaking, all five languages:** `ClientOptions.retry_policy` replaces `max_rate_limit_retries`,
+  `retry_backoff_base`, `retry_backoff_ceiling` and `max_retry_after`. The values are now parameters of the shipped
+  `RateLimitRetry`, which stays the default with today's semantics: only a `429` rate limit is retried, at most 6
+  times, waiting the vendor's delay hint capped at 60 s, else backoff from 0.5 s to 8 s (spec §6.2). Callers that set
+  none of the four fields need no change.
+- **All five languages:** the backoff without a delay hint uses equal jitter: each wait falls in the upper half of its
+  cap (`250`..`500` ms for the first retry with the defaults), so callers that hit a limit together stop retrying in
+  step. The random draw is a parameter, so tests and the TCK fix it.
 - **Spec §1.1, READMEs, docs and site:** the lists of what llm-client leaves out no longer name agent loops; the
   library serves any caller. Nothing changes in behaviour: §1.1 still forbids automatic tool executors, and
   application control flow stays in the caller's code.
 
+### Added
+
+- **All five languages:** a pluggable retry policy and limiter (spec §6.2). A `RetryPolicy` decides whether a failed
+  attempt is tried again; an optional `ClientOptions.limiter` admits each attempt. Both are vendor- and model-neutral:
+  each adapter reads its vendor's delay hint and the reason of a `429` into the typed error first. Shipped:
+  `RateLimitRetry` (the default), `ResilientRetry` (opt-in: also `5xx`, overload and transport errors before a `2xx`
+  head, bounded by `max_elapsed`), `NoRetry`, and `AimdLimiter`, an additive-increase, multiplicative-decrease
+  concurrency limit per profile and model that pauses for a vendor's delay hint. Its rules are the public, clock-driven
+  `AimdCore`. A caller may pass its own policy or limiter; nothing is retried after a `2xx` head, and `cancelled`,
+  `3xx` and pre-flight refusals are never retried. The TCK pins the plug-in points too: a scripted policy and a
+  recording limiter check the exact `RetryContext`, `acquire` and `release` sequence in every language.
+- **All five languages:** `rate_limited` carries `reason`: `rate`, `quota` (the account's credit or spend limit) or
+  `limiter` (the caller's limiter refused). It is a field, not a new error kind, so code that switches on the kind
+  keeps working. `AttemptEndEvent` gains `queued_ms` when a limiter is set.
+
 ### Fixed
 
+- **All five languages:** a `429` for spent credit or a spend limit (OpenAI `insufficient_quota` and the spend-limit
+  codes, Anthropic `enforced_spend_limit_reached`) is no longer retried six times: it cannot succeed until the account
+  changes. It returns `rate_limited` with `reason: "quota"` after one attempt. TCK cases
+  `wire/openai-responses/err-429-insufficient-quota-not-retried` and `wire/anthropic/err-429-spend-limit-not-retried`.
+- **All five languages:** Azure's `retry-after-ms` delay hint is honoured (it wins over `Retry-After`) and reaches the
+  observer through the safe header allowlist (spec §6.2.4, §6.3). TCK case `wire/openai-chat/azure-retry-after-ms-honoured`.
 - **All five languages:** `reasoning: none` on kind `gemini` is refused with `configuration` before the network (spec
   §2.5, step 8). It was sent as `thinkingConfig.thinkingLevel: "NONE"`, a value the Gemini API does not have, so every
   model answered `400 INVALID_ARGUMENT`; no Gemini thinking level turns thinking off. Leave `reasoning` unset for the

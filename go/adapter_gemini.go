@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"strings"
 	"sync"
-	"time"
 	"unicode/utf8"
 )
 
@@ -98,7 +97,7 @@ func NewGeminiProvider(
 		isVertex:       isVertex,
 		vertexProject:  vertexProject,
 		vertexLocation: vertexLocation,
-		egress:         newHTTPEgress(options),
+		egress:         newHTTPEgress(options, profile),
 		capabilities:   caps,
 	}, nil
 }
@@ -243,29 +242,27 @@ func (p *GeminiProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResp
 	}
 	endpoint := p.endpointURL(req.Model, false)
 
-	status, headers, rawBody, err := p.egress.sendUnaryWithRetry(ctx, func(reqCtx context.Context) (*http.Request, error) {
-		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
-		if err != nil {
-			return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-		}
-		if err := p.applyHeaders(httpReq, false); err != nil {
-			return nil, err
-		}
-		return httpReq, nil
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	if status < 200 || status >= 300 {
-		return nil, classifyGeminiError(status, headers, rawBody, req.Model, p.egress.Options().MaxRetryAfter)
-	}
-
-	val, err := decodeJSONMap(rawBody)
-	if err != nil {
-		return nil, NewParseError(fmt.Sprintf("invalid Gemini JSON: %v", err))
-	}
-	return parseGeminiBody(val, req.Model)
+	return unaryCall(p.egress, ctx, dispatchCall(req.Model),
+		func(reqCtx context.Context) (*http.Request, error) {
+			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
+			if err != nil {
+				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
+			}
+			if err := p.applyHeaders(httpReq, false); err != nil {
+				return nil, err
+			}
+			return httpReq, nil
+		},
+		func(r errorResponse) *LlmProviderError { return classifyGeminiError(r, req.Model) },
+		func(rawBody []byte) (*LlmResponse, error) {
+			val, err := decodeJSONMap(rawBody)
+			if err != nil {
+				return nil, NewParseError(fmt.Sprintf("invalid Gemini JSON: %v", err))
+			}
+			return parseGeminiBody(val, req.Model)
+		},
+		responseUsage,
+	)
 }
 
 func (p *GeminiProvider) DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error) {
@@ -288,31 +285,25 @@ func (p *GeminiProvider) DispatchStream(ctx context.Context, req LlmRequest) (*C
 	}
 	endpoint := p.endpointURL(req.Model, true)
 
-	resp, cancelReq, err := p.egress.sendStreamWithRetry(ctx, func(reqCtx context.Context) (*http.Request, error) {
-		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
-		if err != nil {
-			return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-		}
-		if err := p.applyHeaders(httpReq, true); err != nil {
-			return nil, err
-		}
-		return httpReq, nil
-	})
+	head, err := p.egress.stream(ctx, dispatchStreamCall(req.Model),
+		func(reqCtx context.Context) (*http.Request, error) {
+			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
+			if err != nil {
+				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
+			}
+			if err := p.applyHeaders(httpReq, true); err != nil {
+				return nil, err
+			}
+			return httpReq, nil
+		},
+		func(r errorResponse) *LlmProviderError { return classifyGeminiError(r, req.Model) },
+	)
 	if err != nil {
 		return nil, err
 	}
 
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		headers := resp.Header.Clone()
-		rawBody, readErr := p.egress.readErrorBody(ctx, resp, cancelReq)
-		if readErr != nil {
-			return nil, readErr
-		}
-		return nil, classifyGeminiError(resp.StatusCode, headers, rawBody, req.Model, p.egress.Options().MaxRetryAfter)
-	}
-
 	initial := []StreamingChunk{ModelIDChunk{Model: req.Model}}
-	return p.egress.spawnSSEStream(ctx, resp, cancelReq, initial, translateGeminiSSE), nil
+	return p.egress.spawnSSEStream(ctx, head, initial, translateGeminiSSE), nil
 }
 
 func (p *GeminiProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
@@ -329,33 +320,29 @@ func (p *GeminiProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 	models := []ModelInfo{}
 	seenTokens := make(map[string]struct{})
 	pageToken := ""
+	call := listModelsCall()
 
 	for page := 1; page <= MaxModelListPages; page++ {
 		endpoint := p.modelsURL(pageToken)
-		status, headers, rawBody, err := p.egress.sendUnaryWithRetry(ctx, func(reqCtx context.Context) (*http.Request, error) {
-			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
-			if err != nil {
-				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-			}
-			if err := p.applyAuthHeader(httpReq); err != nil {
-				return nil, err
-			}
-			return httpReq, nil
-		})
+		pageBody, err := unaryCall(p.egress, ctx, call,
+			func(reqCtx context.Context) (*http.Request, error) {
+				httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
+				if err != nil {
+					return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
+				}
+				if err := p.applyAuthHeader(httpReq); err != nil {
+					return nil, err
+				}
+				return httpReq, nil
+			},
+			func(r errorResponse) *LlmProviderError { return classifyGeminiError(r, "") },
+			parseModelsPage("Gemini"),
+			noUsage[modelsPage],
+		)
 		if err != nil {
 			return nil, err
 		}
-		if status < 200 || status >= 300 {
-			return nil, classifyGeminiError(status, headers, rawBody, "", p.egress.Options().MaxRetryAfter)
-		}
-
-		if !utf8.Valid(rawBody) {
-			return nil, NewParseError("invalid Gemini models JSON: the body is not UTF-8")
-		}
-		val, err := decodeJSONMap(rawBody)
-		if err != nil {
-			return nil, NewParseError(fmt.Sprintf("invalid Gemini models JSON: %v", err))
-		}
+		val, rawBody := pageBody.val, pageBody.raw
 		items, ok := jsonSlice(val, "models")
 		if !ok {
 			return nil, NewParseError("Gemini models response missing 'models' array")
@@ -802,15 +789,10 @@ func translateGeminiSSE(ev SSEEvent) ([]StreamingChunk, error) {
 	return chunks, nil
 }
 
-func classifyGeminiError(
-	status int,
-	headers http.Header,
-	rawBody []byte,
-	model string,
-	maxRetryAfter time.Duration,
-) *LlmProviderError {
-	raw := string(rawBody)
-	if val, err := decodeJSONMap(rawBody); err == nil {
+func classifyGeminiError(r errorResponse, model string) *LlmProviderError {
+	status := r.status
+	raw := string(r.body)
+	if val, err := decodeJSONMap(r.body); err == nil {
 		if errObj, ok := jsonMap(val, "error"); ok {
 			errStatus, _ := jsonString(errObj, "status")
 			msg, hasMsg := jsonString(errObj, "message")
@@ -825,10 +807,10 @@ func classifyGeminiError(
 				return NewContextExceededError(model, nil, nil)
 			}
 			if code, ok := jsonUint64(errObj, "code"); ok {
-				return classifyGenericStatus(status, headers, fmt.Sprintf("%d: %s", code, msg), maxRetryAfter)
+				return classifyGenericStatus(r, fmt.Sprintf("%d: %s", code, msg))
 			}
-			return classifyGenericStatus(status, headers, msg, maxRetryAfter)
+			return classifyGenericStatus(r, msg)
 		}
 	}
-	return classifyGenericStatus(status, headers, raw, maxRetryAfter)
+	return classifyGenericStatus(r, raw)
 }

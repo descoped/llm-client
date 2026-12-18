@@ -35,14 +35,15 @@ export {
   type ProviderAuthMode,
   type ProviderCredentialKind,
 } from "./credential.js";
+export { rateLimitReason } from "./adapters/shared.js";
 export {
   captureSafeHeaders,
-  classifyGenericStatus,
-  exponentialBackoff,
   MAX_ERROR_BODY_BYTES,
-  parseRetryAfter,
+  MAX_RESPONSE_BODY_BYTES,
+  parseDelayHint,
 } from "./egress.js";
 export {
+  ALL_RATE_LIMIT_REASONS,
   ALL_UPSTREAM_TIMEOUT_PHASES,
   formatAggregatorError,
   formatCoercionError,
@@ -59,9 +60,31 @@ export {
   type LlmProviderError,
   type ModelRouteError,
   type ProfileError,
+  type RateLimitReason,
   type UpstreamTimeoutPhase,
 } from "./error.js";
 export { assertNever } from "./exhaustive.js";
+export {
+  AimdCore,
+  AimdLimiter,
+  DEFAULT_DECREASE_FACTOR,
+  DEFAULT_HINTED_DECREASE_FACTOR,
+  DEFAULT_INITIAL_LIMIT,
+  DEFAULT_MAX_LIMIT,
+  DEFAULT_MAX_PAUSE_MS,
+  DEFAULT_MAX_QUEUE_WAIT_MS,
+  DEFAULT_MIN_LIMIT,
+  type Admission,
+  type AimdKey,
+  type AimdParams,
+  type AimdSnapshot,
+  type AttemptOutcome,
+  type CallInfo,
+  type Limiter,
+  type Permit,
+  type Refusal,
+  type Step,
+} from "./limiter.js";
 export {
   ALL_PROVIDER_KINDS,
   catalogProviderForKind,
@@ -75,13 +98,9 @@ export {
   collectStream,
   DEFAULT_AWAITING_RESPONSE_MS,
   DEFAULT_CONNECT_TIMEOUT_MS,
-  DEFAULT_MAX_RETRY_AFTER_MS,
-  DEFAULT_RETRY_BACKOFF_BASE_MS,
-  DEFAULT_RETRY_BACKOFF_CEILING_MS,
   DEFAULT_STREAM_IDLE_MS,
   DEFAULT_UNARY_DEADLINE_MS,
   MAX_MODEL_LIST_PAGES,
-  MAX_RATE_LIMIT_RETRIES,
   preflightCheck,
   resolveClientOptions,
   type ChunkStream,
@@ -97,6 +116,22 @@ export type {
   Operation,
   RetryWait,
 } from "./observer.js";
+export {
+  DEFAULT_BACKOFF_BASE_MS,
+  DEFAULT_BACKOFF_CEILING_MS,
+  DEFAULT_MAX_ELAPSED_MS,
+  DEFAULT_MAX_RETRIES,
+  DEFAULT_MAX_RETRY_AFTER_MS,
+  NoRetry,
+  RateLimitRetry,
+  ResilientRetry,
+  type ResilientRetryParams,
+  type RetryContext,
+  type RetryDecision,
+  type RetryParams,
+  type RetryPolicy,
+  type RetrySource,
+} from "./retry.js";
 export {
   reconcileCatalog,
   refuseAmbiguousRoutes,

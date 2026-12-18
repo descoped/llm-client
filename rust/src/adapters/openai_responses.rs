@@ -1,7 +1,9 @@
 use crate::adapters::{extract_single_system_text, parse_openai_error, parse_openai_models_list};
 use crate::credential::{ProviderAuthMode, ProviderCredential};
-use crate::egress::{HttpEgress, classify_generic_status, sensitive_header_value};
-use crate::error::LlmProviderError;
+use crate::egress::{
+    CallSpec, ErrorResponse, HttpEgress, classify_generic_status, sensitive_header_value,
+};
+use crate::error::{LlmProviderError, RateLimitReason};
 use crate::profile::{ProviderKind, ProviderProfile};
 use crate::provider::{ChunkStream, ClientOptions, LlmProvider, preflight_check};
 use crate::schema::is_strict_conformant;
@@ -50,7 +52,7 @@ impl OpenAiResponsesProvider {
                 ProviderCapability::PromptCaching,
             ])
         });
-        let egress = HttpEgress::for_base_url(options, profile.base_url())?;
+        let egress = HttpEgress::new(options, &profile)?;
         Ok(Self {
             profile,
             credential: cred,
@@ -135,28 +137,22 @@ impl LlmProvider for OpenAiResponsesProvider {
         let body = build_responses_body(&request, false)?;
         let url = self.endpoint_url();
 
-        let (status, headers, raw_body) = self
-            .egress
-            .send_unary_with_retry(cancel, |client| {
-                Ok(self.apply_headers(client.post(&url), false)?.json(&body))
-            })
-            .await?;
-
-        if !(200..300).contains(&status) {
-            return match parse_openai_error(status, &raw_body, &request.model) {
-                Ok(err) => Err(err),
-                Err(msg) => Err(classify_generic_status(
-                    status,
-                    &headers,
-                    msg,
-                    self.egress.options().max_retry_after,
-                )),
-            };
-        }
-
-        let val: Value = serde_json::from_slice(&raw_body)
-            .map_err(|e| LlmProviderError::parse(format!("invalid Responses JSON: {e}")))?;
-        parse_responses_body(&val, &request.model)
+        let model = request.model.as_str();
+        self.egress
+            .unary(
+                cancel,
+                &CallSpec::dispatch(model),
+                |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
+                |resp| classify_openai_error(resp, model),
+                |raw_body| {
+                    let val: Value = serde_json::from_slice(raw_body).map_err(|e| {
+                        LlmProviderError::parse(format!("invalid Responses JSON: {e}"))
+                    })?;
+                    parse_responses_body(&val, model)
+                },
+                |response| Some(response.usage),
+            )
+            .await
     }
 
     async fn dispatch_stream(
@@ -168,27 +164,15 @@ impl LlmProvider for OpenAiResponsesProvider {
         let body = build_responses_body(&request, true)?;
         let url = self.endpoint_url();
 
-        let resp = self
+        let head = self
             .egress
-            .send_stream_with_retry(cancel, |client| {
-                Ok(self.apply_headers(client.post(&url), true)?.json(&body))
-            })
+            .stream(
+                cancel,
+                &CallSpec::dispatch_stream(&request.model),
+                |client| Ok(self.apply_headers(client.post(&url), true)?.json(&body)),
+                |resp| classify_openai_error(resp, &request.model),
+            )
             .await?;
-
-        let status = resp.status().as_u16();
-        if !(200..300).contains(&status) {
-            let headers = resp.headers().clone();
-            let raw_body = self.egress.read_error_body(resp, cancel).await?;
-            return match parse_openai_error(status, &raw_body, &request.model) {
-                Ok(err) => Err(err),
-                Err(msg) => Err(classify_generic_status(
-                    status,
-                    &headers,
-                    msg,
-                    self.egress.options().max_retry_after,
-                )),
-            };
-        }
 
         let initial = vec![StreamingChunk::ModelId {
             model: request.model.clone(),
@@ -199,7 +183,7 @@ impl LlmProvider for OpenAiResponsesProvider {
         };
         Ok(self
             .egress
-            .spawn_sse_stream(resp, initial, cancel.clone(), move |ev| {
+            .spawn_sse_stream(head, initial, cancel.clone(), move |ev| {
                 translator.translate(ev)
             }))
     }
@@ -212,23 +196,24 @@ impl LlmProvider for OpenAiResponsesProvider {
             return Err(LlmProviderError::Cancelled);
         }
         let url = self.models_url();
-        let (status, headers, raw_body) = self
-            .egress
-            .send_unary_with_retry(cancel, |client| self.apply_auth_header(client.get(&url)))
-            .await?;
+        self.egress
+            .unary(
+                cancel,
+                &CallSpec::list_models(),
+                |client| self.apply_auth_header(client.get(&url)),
+                |resp| classify_openai_error(resp, ""),
+                |raw_body| parse_openai_models_list(self, raw_body, false),
+                |_| None,
+            )
+            .await
+    }
+}
 
-        if !(200..300).contains(&status) {
-            return match parse_openai_error(status, &raw_body, "") {
-                Ok(err) => Err(err),
-                Err(msg) => Err(classify_generic_status(
-                    status,
-                    &headers,
-                    msg,
-                    self.egress.options().max_retry_after,
-                )),
-            };
-        }
-        parse_openai_models_list(self, &raw_body, false)
+/// Classifies a non-2xx Responses API answer.
+fn classify_openai_error(resp: &ErrorResponse<'_>, model: &str) -> LlmProviderError {
+    match parse_openai_error(resp.status, resp.body, model) {
+        Ok(err) => err,
+        Err(msg) => classify_generic_status(resp, msg),
     }
 }
 
@@ -805,6 +790,7 @@ impl ResponsesStreamTranslator {
                 }
                 if code == Some("rate_limit_exceeded") || ty == Some("rate_limit_error") {
                     return Err(LlmProviderError::RateLimited {
+                        reason: RateLimitReason::Rate,
                         retry_after_seconds: None,
                     });
                 }

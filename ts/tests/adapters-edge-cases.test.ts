@@ -10,7 +10,7 @@ import {
   LlmClientError,
   MAX_ERROR_BODY_BYTES,
   parseLlmRequest,
-  parseRetryAfter,
+  parseDelayHint,
   ProfileValidationError,
   ProviderCredential,
   ProviderProfile,
@@ -911,7 +911,9 @@ describe("adapter, egress, schema, and credential edge cases", () => {
     ).toThrow(LlmClientError);
     expect(() => resolveClientOptions({ unaryDeadlineMs: -1 })).toThrow(LlmClientError);
     expect(() => resolveClientOptions({ connectTimeoutMs: Number.NaN })).toThrow(LlmClientError);
-    expect(() => resolveClientOptions({ maxRateLimitRetries: 1.5 })).toThrow(LlmClientError);
+    expect(() =>
+      resolveClientOptions({ maxRateLimitRetries: 1 } as unknown as ClientOptions),
+    ).toThrow(LlmClientError);
     expect(() =>
       resolveClientOptions({ openrouterReferer: "https://example.com\r\nX-Inject: 1" }),
     ).toThrow(LlmClientError);
@@ -933,9 +935,11 @@ describe("adapter, egress, schema, and credential edge cases", () => {
     ).toThrow(ProfileValidationError);
 
     // Non-ASCII Retry-After (e.g. NBSP) must be rejected fail-closed.
-    expect(parseRetryAfter("\u00a05", 0, 60_000)).toBeNull();
-    expect(parseRetryAfter("\t 5 \t", 0, 60_000)).toBe(5_000);
-    expect(parseRetryAfter("5\n", 0, 60_000)).toBeNull();
+    expect(parseDelayHint(new Headers({ "retry-after": "\u00a05" }), 0)).toBeUndefined();
+    expect(parseDelayHint(new Headers({ "retry-after": "\t 5 \t" }), 0)).toBe(5_000);
+    expect(parseDelayHint(new Headers({ "retry-after-ms": "\u00a05", "retry-after": "1" }), 0)).toBe(
+      1_000,
+    );
 
     // Ergonomic helpers createRequest + toolResultMessage
     const tr = toolResultMessage("call_1", '{"ok":true}');

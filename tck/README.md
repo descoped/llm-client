@@ -14,7 +14,8 @@
    - `sse-parser.json` — LF/CRLF framing, split chunks, multi-line `data:`, `:comment` keep-alives, EOF flush, `>1 MiB` line refusal (also unterminated), 32 MiB event cap
    - `stream-aggregator.json` — full `StreamAggregator` state machine and all 7 `AggregatorError` variants
    - `schema-dialect.json` — `validate_dialect`, OpenAI `is_strict_conformant`, `coerce_via_tool_use` / `extract_coerced_response`
-   - `retry-policy.json` — `Retry-After` delta-seconds + RFC 9110 HTTP-date + cap + deterministic exponential backoff
+   - `retry-policy.json` — delay hints (`retry-after-ms`, `Retry-After` delta-seconds and HTTP-date), the `429` reason per provider kind, and the shipped policies' decisions with equal-jitter backoff
+   - `limiter-aimd.json` — `AimdCore` sequences on a fixed clock: admission, growth, one cut per epoch, pauses and refusals
    - `cassette-digest.json` — RFC 8785 (JCS) canonical JSON SHA-256 request digests
    - `response-helpers.json` — `LlmResponse` projections (`text`, `thinking`, `tool_uses`, verbatim `to_assistant_message`, strict `parse_json`)
    - `message-helpers.json` — `Message` tool-result constructors (`tool_result`, `tool_error`, `tool_results` including empty refusal)

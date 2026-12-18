@@ -186,9 +186,13 @@ async with openai_compatible("http://127.0.0.1:11434") as local:
     print(resp.text)
 ```
 
+### Retries and admission (`ClientOptions.retry_policy`, `ClientOptions.limiter`)
+
+Every attempt goes through one loop: an optional `limiter` admits it, then a failed attempt is handed to `retry_policy`, which decides whether it is tried again and after how long. The default `RateLimitRetry()` retries only a `429` with `reason` `rate` (a `quota` `429` is never retried), honouring `retry-after-ms` / `Retry-After` up to `max_retry_after`, else equal-jitter backoff; `ResilientRetry()` also retries `transient` and `http` failures before any `2xx` head, within `max_elapsed`; `NoRetry()` never retries. `AimdLimiter(AimdParams(...))` caps concurrent attempts per profile and model, cutting the limit on busy answers and pausing on a delay hint. Both are protocols (`RetryPolicy.decide`, `Limiter.acquire`), so you can pass your own.
+
 ### Observing calls (`ClientOptions.observer`)
 
-Pass an object with `on_attempt_end(event)` and `on_call_end(event)` as `ClientOptions(observer=...)` (both synchronous). `on_attempt_end` fires after every HTTP attempt (status, safe headers, duration, the wait before a retried `429`); `on_call_end` fires once per `dispatch`, `dispatch_stream` and `list_models` call (outcome, attempts, time to first output chunk, error kind). An `Exception` inside a callback is contained and never changes the call; `asyncio.CancelledError` still propagates.
+Pass an object with `on_attempt_end(event)` and `on_call_end(event)` as `ClientOptions(observer=...)` (both synchronous). `on_attempt_end` fires after every HTTP attempt (status, safe headers, duration, the wait the retry policy chose before a retry, and the time queued in a `Limiter` when one is set); `on_call_end` fires once per `dispatch`, `dispatch_stream` and `list_models` call (outcome, attempts, time to first output chunk, error kind). An `Exception` inside a callback is contained and never changes the call; `asyncio.CancelledError` still propagates.
 
 ### Cassette recording and deterministic replay
 

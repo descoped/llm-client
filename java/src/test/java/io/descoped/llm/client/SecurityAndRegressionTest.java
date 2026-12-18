@@ -9,6 +9,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import io.descoped.llm.client.cassette.LlmCassette;
 import io.descoped.llm.client.cassette.RecordingProvider;
 import io.descoped.llm.client.cassette.ReplayProvider;
+import io.descoped.llm.client.egress.RateLimitRetry;
+import io.descoped.llm.client.egress.RetryParams;
 import io.descoped.llm.client.egress.RetryPolicy;
 import io.descoped.llm.client.egress.SafeHeaders;
 import io.descoped.llm.client.error.AggregatorError;
@@ -380,19 +382,24 @@ final class SecurityAndRegressionTest {
 
     @Test
     void hardeningEgressRetryOptionsAndPathEncoding() {
-        // 1. RFC 850 2-digit year parses cleanly to Duration.ZERO when in the past.
+        // 1. RFC 850 2-digit year parses cleanly to a 0 ms delay hint when in the past.
         Instant now = Instant.parse("2026-12-14T23:00:00Z");
         Optional<Duration> rfc850 =
-                RetryPolicy.parseRetryAfter(
-                        "Sunday, 06-Nov-94 08:49:37 GMT", now, Duration.ofSeconds(60));
+                RetryPolicy.parseDelayHint(
+                        Map.of("Retry-After", List.of("Sunday, 06-Nov-94 08:49:37 GMT")), now);
         assertEquals(Optional.of(Duration.ZERO), rfc850);
 
         // 2. SseChunkStream.close() clears pending chunks so subsequent next() returns empty.
-        try (HttpEgress egress = new HttpEgress(ClientOptions.DEFAULTS)) {
+        ProviderProfile profile =
+                ProviderProfile.of(
+                        ProviderProfileParams.builder("loopback", ProviderKind.OPENAI_COMPATIBLE)
+                                .baseUrl("http://127.0.0.1:1")
+                                .build());
+        try (HttpEgress egress = new HttpEgress(ClientOptions.DEFAULTS, profile)) {
             HttpEgress.RawByteStream raw = new HttpEgress.RawByteStream();
             ChunkStream stream =
                     egress.openSseStream(
-                            raw,
+                            new HttpEgress.StreamHead(raw, HttpEgress.PermitGuard.none()),
                             List.of(
                                     new StreamingChunk.ModelId("m1"),
                                     new StreamingChunk.TextDelta("buffered-after-close")),
@@ -403,7 +410,7 @@ final class SecurityAndRegressionTest {
             assertEquals(Optional.empty(), stream.next());
         }
 
-        // 3. ClientOptions rejects non-positive timeouts, negative retries, and invalid OpenRouter headers.
+        // 3. ClientOptions rejects non-positive timeouts and invalid OpenRouter headers.
         for (Runnable invalid :
                 List.<Runnable>of(
                         () -> ClientOptions.builder().connectTimeout(Duration.ZERO).build(),
@@ -411,13 +418,8 @@ final class SecurityAndRegressionTest {
                         () -> ClientOptions.builder().unaryDeadline(Duration.ZERO).build(),
                         () -> ClientOptions.builder().awaitingResponse(Duration.ZERO).build(),
                         () -> ClientOptions.builder().streamIdle(Duration.ofMillis(-5)).build(),
-                        () -> ClientOptions.builder().retryBackoffBase(Duration.ofMillis(-1)).build(),
-                        () ->
-                                ClientOptions.builder()
-                                        .retryBackoffCeiling(Duration.ofMillis(-1))
-                                        .build(),
-                        () -> ClientOptions.builder().maxRetryAfter(Duration.ofSeconds(-1)).build(),
-                        () -> ClientOptions.builder().maxRateLimitRetries(-1).build(),
+                        () -> RetryParams.builder().backoffBase(Duration.ofMillis(-1)).build(),
+                        () -> RetryParams.builder().maxRetries(-1).build(),
                         () ->
                                 ClientOptions.builder()
                                         .openrouterReferer("https://example.com\r\nX-Evil: 1")
@@ -430,16 +432,20 @@ final class SecurityAndRegressionTest {
         }
 
         // Zero retry backoff / zero retries remain valid.
-        ClientOptions zeroRetry =
-                ClientOptions.builder()
-                        .retryBackoffBase(Duration.ZERO)
-                        .retryBackoffCeiling(Duration.ZERO)
-                        .maxRetryAfter(Duration.ZERO)
-                        .maxRateLimitRetries(0)
-                        .openrouterReferer("https://example.com")
-                        .openrouterTitle("My App")
-                        .build();
-        assertEquals(0, zeroRetry.maxRateLimitRetries());
+        RateLimitRetry zeroRetry =
+                new RateLimitRetry(
+                        RetryParams.builder()
+                                .backoffBase(Duration.ZERO)
+                                .backoffCeiling(Duration.ZERO)
+                                .maxRetryAfter(Duration.ZERO)
+                                .maxRetries(0)
+                                .build());
+        ClientOptions.builder()
+                .retryPolicy(zeroRetry)
+                .openrouterReferer("https://example.com")
+                .openrouterTitle("My App")
+                .build();
+        assertEquals(0, zeroRetry.params().maxRetries());
 
         // 4. Dot-segment path encoding prevents path traversal.
         assertEquals("%2E", AdapterSupport.encodePathSegment("."));

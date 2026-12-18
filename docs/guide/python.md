@@ -2,7 +2,7 @@
 title: Python
 description: >-
   Python 3.11 idioms and runnable examples for providers, requests, streaming, errors, cancellation and observers.
-order: 20
+order: 21
 section: Languages
 ---
 
@@ -39,8 +39,9 @@ Direct factories (`openai`, `gemini`, `gemini_vertex`, `anthropic`, `openrouter`
 For profile-driven construction, pass a `ProviderProfile` and a `ProviderCredential` (`ApiKeyCredential`,
 `OauthBearerCredential`, or `GcpAdcCredential`) to `create_provider`. Wrap credentials in `with` or call `cred.close()`
 after `create_provider` clones its own copy. `ClientOptions` is a frozen dataclass whose durations are `float` seconds
-(`connect_timeout`, `unary_deadline`, `awaiting_response`, `stream_idle`, `retry_backoff_base`,
-`retry_backoff_ceiling`, and `max_retry_after`).
+(`connect_timeout`, `unary_deadline`, `awaiting_response`, and `stream_idle`). `retry_policy` defaults to
+`RateLimitRetry()` and `limiter` to `None`; the policies and `AimdParams` also take their durations as `float` seconds,
+while `RetryContext`, `RetryDecisionRetry` and `AttemptOutcome` carry integer milliseconds.
 
 ```python
 import asyncio
@@ -475,6 +476,7 @@ from descoped_llm_client import (
     LlmRequest,
     Message,
     ProviderKind,
+    RateLimitRetry,
     RecordingProvider,
     ReplayProvider,
     openai,
@@ -495,7 +497,7 @@ class JsonObserver:
 
 async def run_observer_and_cassette(api_key: str, base_url: str | None) -> None:
     observer = JsonObserver()
-    options = ClientOptions(retry_backoff_base=0.0, observer=observer)
+    options = ClientOptions(retry_policy=RateLimitRetry(backoff_base=0.0), observer=observer)
     request = LlmRequest(
         model="gpt-6.2-sol",
         messages=[Message.user("Ping")],
@@ -528,7 +530,7 @@ output (`duration_ms` varies per run).
 
 ```text
 attempts: [{"call_id": 1, "operation": "dispatch", "attempt": 1, "duration_ms": 1, "safe_headers": {"retry-after": "0"}, "http_status": 429, "retry": {"delay_ms": 0, "source": "retry_after"}}, {"call_id": 1, "operation": "dispatch", "attempt": 2, "duration_ms": 1, "safe_headers": {}, "http_status": 200}]
-calls: [{"call_id": 1, "operation": "dispatch", "provider": "openai", "provider_kind": "openai", "outcome": "ok", "duration_ms": 3, "attempts": 2, "model": "gpt-6.2-sol"}]
+calls: [{"call_id": 1, "operation": "dispatch", "provider": "openai", "provider_kind": "openai", "outcome": "ok", "duration_ms": 3, "attempts": 2, "model": "gpt-6.2-sol", "usage": {"input_tokens": 3, "output_tokens": 2, "cached_tokens": 0}}]
 replayed: Pong
 ```
 

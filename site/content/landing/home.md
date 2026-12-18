@@ -56,8 +56,8 @@ async fn ask() -> Result<(), Box<dyn std::error::Error>> {
 ## How a call travels from your code to the vendor
 
 Every call passes through four layers inside `llm-client`. The provider validates the request and holds an isolated
-copy of the credential. The adapter builds the vendor's payload, egress enforces timeouts and `429` retries over HTTP,
-and the answer returns as one typed `LlmResponse`.
+copy of the credential. The adapter builds the vendor's payload, egress sends it over HTTP under timeouts and a retry
+policy, and the answer returns as one typed `LlmResponse`.
 
 Two optional wrappers sit at the edge. Cassettes record and replay unary calls offline, and an
 [observer](/docs/glossary/#observer) receives attempt and call events without touching the payload.
@@ -201,13 +201,16 @@ credentials never leave their origin. Unary responses cap at 32 MiB and error bo
 
 [Read retries and timeouts](/docs/guide/retries-and-timeouts/)
 
-### Rate-limit retries only
+### Retries follow a policy you choose
 
-Only HTTP `429` is retried automatically, up to 6 retries (7 attempts). The client honours `Retry-After` seconds or
-HTTP-date values capped at `60 s`, or falls back to exponential backoff from `0.5 s` to `8 s`. Server `5xx`, timeouts,
-and transport failures return immediately so callers decide whether to retry.
+By default only a `429` rate limit is retried, up to 6 times. Each wait is the vendor's delay hint capped at `60 s`,
+or a jittered backoff from `0.5 s` to `8 s`.
 
-[Read errors](/docs/guide/errors/)
+Opting in to `ResilientRetry` also retries `5xx`, overload and transport errors, only before the vendor answers
+`2xx`. Such a request may already have run at the vendor and been billed, so it is a choice you make. An optional [limiter](/docs/guide/limiters/) admits each attempt,
+and the shipped one holds back while a vendor is busy.
+
+[Read retry policies](/docs/guide/retries-and-timeouts/#retry-policies)
 
 ### One cancellation error
 
@@ -220,8 +223,8 @@ transport errors, and surfaces as `cancelled`.
 ## Watch every attempt with one hook
 
 Attach one optional `observer` in `ClientOptions` when building a provider. `on_attempt_end` fires after each HTTP
-attempt with the status, duration, [safe headers](/docs/glossary/#safe-header) from an explicit allowlist, and any
-`429` retry delay. `on_call_end` fires once per call with the outcome (`ok`, `error`, or `abandoned`), attempt count,
+attempt with the status, duration, [safe headers](/docs/glossary/#safe-header) from an explicit allowlist, and the
+retry delay when the attempt is retried. `on_call_end` fires once per call with the outcome (`ok`, `error`, or `abandoned`), attempt count,
 duration, time to first output chunk, and error kind.
 
 Events hold numbers and short names only: no bodies, URLs, credentials, or model output. An observer that throws or

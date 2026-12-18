@@ -655,56 +655,6 @@ func runSafeHeaderVectors(t *testing.T, root string, passed, failed *[]string) {
 	}
 }
 
-func runRetryVectors(t *testing.T, root string, passed, failed *[]string) {
-	doc := loadJSONFile(t, filepath.Join(root, "tck", "vectors", "retry-policy.json"))
-	cases, _ := jsonSlice(doc, "cases")
-	for _, rawCase := range cases {
-		c := rawCase.(map[string]any)
-		id, _ := jsonString(c, "id")
-		op, _ := jsonString(c, "operation")
-
-		ok := false
-		switch op {
-		case "backoff_schedule":
-			baseMs, _ := jsonUint64(c, "base_ms")
-			ceilMs, _ := jsonUint64(c, "ceiling_ms")
-			maxRetries, _ := jsonUint64(c, "max_retries")
-			got := make([]uint64, 0, maxRetries)
-			for i := 0; i < int(maxRetries); i++ {
-				d := ExponentialBackoff(i, time.Duration(baseMs)*time.Millisecond, time.Duration(ceilMs)*time.Millisecond)
-				got = append(got, uint64(d.Milliseconds()))
-			}
-			expArr, _ := jsonSlice(c, "expected_delays_ms")
-			exp := make([]uint64, 0, len(expArr))
-			for _, item := range expArr {
-				n, _ := asNonNegInt(item)
-				exp = append(exp, n)
-			}
-			ok = slices.Equal(got, exp)
-		case "parse_retry_after":
-			header, _ := jsonString(c, "header")
-			nowEpoch, _ := jsonUint64(c, "now_epoch_s")
-			maxS, _ := jsonUint64(c, "max_retry_after_s")
-			now := time.Unix(int64(nowEpoch), 0).UTC()
-			d, parsed := ParseRetryAfter(header, now, time.Duration(maxS)*time.Second)
-			if expMs, hasExp := jsonUint64(c, "expected_delay_ms"); hasExp {
-				ok = parsed && uint64(d.Milliseconds()) == expMs
-			} else {
-				ok = !parsed
-			}
-		default:
-			t.Fatalf("unknown retry op %q", op)
-		}
-
-		if ok {
-			*passed = append(*passed, id)
-		} else {
-			t.Logf("FAIL %s", id)
-			*failed = append(*failed, id)
-		}
-	}
-}
-
 func runCassetteVectors(t *testing.T, root string, passed, failed *[]string) {
 	doc := loadJSONFile(t, filepath.Join(root, "tck", "vectors", "cassette-digest.json"))
 	cases, _ := jsonSlice(doc, "cases")
@@ -1130,6 +1080,7 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 	}
 
 	var cancelAfterMs *uint64
+	var parts retryParts
 	if co, ok := jsonMap(sc, "client_options"); ok {
 		if v, ok := jsonUint64(co, "connect_timeout_ms"); ok {
 			opts.ConnectTimeout = time.Duration(v) * time.Millisecond
@@ -1143,13 +1094,9 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 		if v, ok := jsonUint64(co, "stream_idle_ms"); ok {
 			opts.StreamIdle = time.Duration(v) * time.Millisecond
 		}
-		if v, ok := jsonUint64(co, "retry_backoff_base_ms"); ok {
-			opts.RetryBackoffBase = time.Duration(v) * time.Millisecond
-			opts.RetryBackoffBaseSet = true
-		}
-		if v, ok := jsonUint64(co, "max_rate_limit_retries"); ok {
-			opts.MaxRateLimitRetries = int(v)
-			opts.MaxRateLimitRetriesSet = true
+		var err error
+		if parts, err = applyRetryOptions(co, &opts); err != nil {
+			return err
 		}
 		if v, ok := jsonUint64(co, "cancel_after_ms"); ok {
 			cp := v
@@ -1279,6 +1226,9 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 		if err := checkObserver(recorder, exp, secret); err != nil {
 			return err
 		}
+		if err := parts.check(exp); err != nil {
+			return err
+		}
 		verifyResp, err := httpClient.Post(serverURL+"/__tck/session/"+sid+"/verify", "application/json", nil)
 		if err != nil {
 			return fmt.Errorf("verify HTTP error: %w", err)
@@ -1374,6 +1324,9 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 	if err := checkObserver(recorder, exp, secret); err != nil {
 		return err
 	}
+	if err := parts.check(exp); err != nil {
+		return err
+	}
 
 	// Verify server-side outbound wire expectations (headers, query, body, exchange count).
 	verifyResp, err := httpClient.Post(serverURL+"/__tck/session/"+sid+"/verify", "application/json", nil)
@@ -1454,6 +1407,7 @@ func checkObserver(rec *recordingObserver, exp map[string]any, secret string) er
 		if err != nil {
 			return err
 		}
+		got["has_queued_ms"] = attempts[i].QueuedMs != nil
 		// safe_headers is compared exactly: a header outside the allowlist must be absent (§6.3).
 		expObj, _ := expAttempt.(map[string]any)
 		expHeaders, statesHeaders := expObj["safe_headers"]
@@ -1535,6 +1489,9 @@ func verifyExpectedProviderError(callErr error, expErr map[string]any) error {
 			return fmt.Errorf("phase mismatch: got %q, exp %q", pe.Phase, wantPhase)
 		}
 	case ErrKindRateLimited:
+		if wantReason, ok := jsonString(expErr, "reason"); ok && string(pe.RateLimitReason) != wantReason {
+			return fmt.Errorf("reason mismatch: got %q, exp %q", pe.RateLimitReason, wantReason)
+		}
 		if wantSec, ok := jsonUint64(expErr, "retry_after_seconds"); ok {
 			if pe.RetryAfterSeconds == nil || *pe.RetryAfterSeconds != wantSec {
 				return fmt.Errorf("retry_after_seconds mismatch: got %v, exp %d", pe.RetryAfterSeconds, wantSec)
@@ -1559,6 +1516,7 @@ func TestTCKConformance100Percent(t *testing.T) {
 	runAggregatorVectors(t, root, &passed, &failed)
 	runSchemaVectors(t, root, &passed, &failed)
 	runRetryVectors(t, root, &passed, &failed)
+	runLimiterVectors(t, root, &passed, &failed)
 	runSafeHeaderVectors(t, root, &passed, &failed)
 	runCassetteVectors(t, root, &passed, &failed)
 	runRequestDecodingVectors(t, root, &passed, &failed)
@@ -1724,6 +1682,43 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 		case CapabilityBasicCompletion, CapabilityStreaming, CapabilityToolUse, CapabilityStructuredOutputs, CapabilityMultiTurnReasoning, CapabilityPromptCaching:
 		default:
 			t.Fatalf("unhandled ProviderCapability: %v", c)
+		}
+	}
+	for _, r := range AllRateLimitReasons() {
+		switch r {
+		case RateLimitReasonRate, RateLimitReasonQuota, RateLimitReasonLimiter:
+		default:
+			t.Fatalf("unhandled RateLimitReason: %v", r)
+		}
+	}
+	for _, k := range AllAimdKeys() {
+		switch k {
+		case AimdKeyProviderModel, AimdKeyProvider:
+		default:
+			t.Fatalf("unhandled AimdKey: %v", k)
+		}
+	}
+	for _, src := range AllRetrySources() {
+		switch src {
+		case RetrySourceRetryAfter, RetrySourceBackoff:
+		default:
+			t.Fatalf("unhandled RetrySource: %v", src)
+		}
+	}
+	decisions := []RetryDecision{RetryDecisionStop{}, RetryDecisionRetry{}}
+	for _, d := range decisions {
+		switch d.(type) {
+		case RetryDecisionStop, RetryDecisionRetry:
+		default:
+			t.Fatalf("unhandled RetryDecision: %T", d)
+		}
+	}
+	admissions := []Admission{AdmissionAdmitted{}, AdmissionQueued{}, AdmissionRefused{}}
+	for _, a := range admissions {
+		switch a.(type) {
+		case AdmissionAdmitted, AdmissionQueued, AdmissionRefused:
+		default:
+			t.Fatalf("unhandled Admission: %T", a)
 		}
 	}
 	for _, ek := range AllLlmProviderErrorKinds() {

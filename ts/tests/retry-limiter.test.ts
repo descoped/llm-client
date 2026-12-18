@@ -1,0 +1,372 @@
+// The retry policy and limiter paths the TCK does not reach (`spec/v0.1.md` §6.2): containment of a
+// throwing policy or limiter, an invalid delay, transport-error retries, the permit of a stream closed
+// early, and `AimdLimiter`'s queue under Node's timers.
+
+import { createServer, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { describe, expect, it, vi } from "vitest";
+import {
+  AimdLimiter,
+  createProvider,
+  createRequest,
+  LlmClientError,
+  ProviderProfile,
+  rateLimitReason,
+  ResilientRetry,
+  type AttemptEndEvent,
+  type AttemptOutcome,
+  type CallInfo,
+  type ClientOptions,
+  type Limiter,
+  type LlmProviderError,
+  type Permit,
+  type RetryDecision,
+  type RetryPolicy,
+} from "../src/index.js";
+
+const REQUEST = createRequest({
+  model: "m",
+  max_tokens: 16,
+  messages: [{ role: "user", content: [{ kind: "text", text: "ping" }] }],
+});
+
+/** Dispatches to a loopback port nothing listens on, so every attempt fails as a transport error. */
+async function dispatchObserved(
+  options: ClientOptions,
+  baseUrl = "http://127.0.0.1:1",
+): Promise<{ error: LlmProviderError | undefined; attempts: AttemptEndEvent[] }> {
+  const attempts: AttemptEndEvent[] = [];
+  const profile = ProviderProfile.create({ id: "loopback", kind: "openai_compatible", base_url: baseUrl });
+  using provider = createProvider(profile, null, {
+    ...options,
+    observer: { onAttemptEnd: (event) => attempts.push(event), onCallEnd: () => {} },
+  });
+  try {
+    await provider.dispatch(REQUEST);
+    return { error: undefined, attempts };
+  } catch (err) {
+    if (!(err instanceof LlmClientError)) {
+      throw err;
+    }
+    return { error: err.error, attempts };
+  }
+}
+
+function policy(decide: () => unknown): RetryPolicy {
+  return { decide: decide as () => RetryDecision };
+}
+
+describe("retry policy containment", () => {
+  it("a throwing policy stops with the attempt's error", async () => {
+    const { error, attempts } = await dispatchObserved({
+      retryPolicy: policy(() => {
+        throw new Error("policy throws");
+      }),
+    });
+    expect(error?.kind).toBe("http");
+    expect(attempts).toHaveLength(1);
+    expect(attempts[0]!.retry).toBeUndefined();
+  });
+
+  it("a policy that returns a promise stops, and its rejection is contained", async () => {
+    const { error, attempts } = await dispatchObserved({
+      retryPolicy: policy(() => Promise.reject(new Error("async policy"))),
+    });
+    expect(error?.kind).toBe("http");
+    expect(attempts).toHaveLength(1);
+  });
+
+  it.each([1.5, -1, Number.NaN, Number.POSITIVE_INFINITY])(
+    "a retry delay of %s ms ends as internal",
+    async (delay) => {
+      const { error, attempts } = await dispatchObserved({
+        retryPolicy: policy(() => ({ kind: "retry", delay_ms: delay, source: "backoff" })),
+      });
+      expect(error?.kind).toBe("internal");
+      expect(attempts).toHaveLength(1);
+      expect(attempts[0]!.retry).toBeUndefined();
+    },
+  );
+
+  it.each([
+    ["a bare string", "stop"],
+    ["no decision", undefined],
+    ["null", null],
+    ["an unknown kind", { kind: "later" }],
+    ["an unknown source", { kind: "retry", delay_ms: 0, source: "jitter" }],
+    ["a retry without a delay", { kind: "retry", source: "backoff" }],
+  ])("a decision that is neither stop nor a valid retry (%s) ends as internal", async (_name, d) => {
+    const { error, attempts } = await dispatchObserved({ retryPolicy: policy(() => d) });
+    expect(error?.kind).toBe("internal");
+    expect(attempts).toHaveLength(1);
+  });
+
+  it("ResilientRetry retries a transport error before any head", async () => {
+    const { error, attempts } = await dispatchObserved({
+      retryPolicy: new ResilientRetry({ maxRetries: 2, backoffBaseMs: 0, backoffCeilingMs: 0 }),
+    });
+    expect(error?.kind).toBe("http");
+    expect(attempts).toHaveLength(3);
+    expect(attempts.slice(0, 2).every((a) => a.retry !== undefined)).toBe(true);
+    expect(attempts[2]!.retry).toBeUndefined();
+  });
+
+  it("a wait that outlasts the unary deadline ends as upstream_timeout", async () => {
+    const { error, attempts } = await dispatchObserved({
+      unaryDeadlineMs: 50,
+      retryPolicy: policy(() => ({ kind: "retry", delay_ms: 10_000, source: "backoff" })),
+    });
+    expect(error).toEqual({ kind: "upstream_timeout", phase: "request_deadline" });
+    expect(attempts).toHaveLength(1);
+    expect(attempts[0]!.retry).toEqual({ delay_ms: 10_000, source: "backoff" });
+  });
+});
+
+describe("shipped policy parameters", () => {
+  it.each([
+    { maxRetries: -1 },
+    { maxRetries: 1.5 },
+    { backoffBaseMs: 0.5 },
+    { backoffBaseMs: Number.POSITIVE_INFINITY },
+    { maxRetryAfterMs: -1 },
+    { maxElapsedMs: Number.NaN },
+    { random: 0.5 },
+    { bogus: 1 },
+  ])("ResilientRetry refuses %j", (params) => {
+    expect(() => new ResilientRetry(params as never)).toThrow(LlmClientError);
+  });
+
+  it.each([7, 1, -0.5, Number.NaN, "0.5", undefined])("a random of %s counts as 0", (r) => {
+    const decision = new ResilientRetry({ random: () => r as number }).decide({
+      operation: "dispatch",
+      provider: "p",
+      provider_kind: "openai",
+      model: "m",
+      attempt: 1,
+      elapsed_ms: 0,
+      error: { kind: "transient", status: 503, detail: "" },
+    });
+    expect(decision).toEqual({ kind: "retry", delay_ms: 250, source: "backoff" });
+  });
+});
+
+describe("limiter containment", () => {
+  it("a refusal ends the call without an attempt", async () => {
+    const refusing: Limiter = {
+      acquire: () => Promise.reject(LlmClientError.rateLimited("limiter", 2)),
+    };
+    const { error, attempts } = await dispatchObserved({ limiter: refusing });
+    expect(error).toEqual({ kind: "rate_limited", reason: "limiter", retry_after_seconds: 2 });
+    expect(attempts).toHaveLength(0);
+  });
+
+  it.each([
+    ["throws", () => {
+      throw new Error("limiter throws");
+    }],
+    ["rejects with a plain error", () => Promise.reject(new Error("limiter rejects"))],
+    ["resolves to no permit", () => Promise.resolve(undefined)],
+  ])("a limiter that %s ends the call as internal", async (_name, acquire) => {
+    const { error, attempts } = await dispatchObserved({
+      limiter: { acquire: acquire as unknown as Limiter["acquire"] },
+    });
+    expect(error?.kind).toBe("internal");
+    expect(attempts).toHaveLength(0);
+  });
+
+  it("a throwing release is contained", async () => {
+    const limiter: Limiter = {
+      acquire: async () => ({
+        release: () => {
+          throw new Error("release throws");
+        },
+      }),
+    };
+    const { error, attempts } = await dispatchObserved({ limiter });
+    expect(error?.kind).toBe("http");
+    expect(attempts).toHaveLength(1);
+  });
+
+  it("a place granted after the unary deadline is released as cancelled", async () => {
+    const released: AttemptOutcome[] = [];
+    let signalAborted = false;
+    const late: Limiter = {
+      acquire: (_info, signal) =>
+        new Promise<Permit>((resolve) => {
+          signal?.addEventListener("abort", () => {
+            signalAborted = true;
+          });
+          setTimeout(() => resolve({ release: (outcome) => released.push(outcome) }), 100);
+        }),
+    };
+    const { error, attempts } = await dispatchObserved({ unaryDeadlineMs: 20, limiter: late });
+    expect(error).toEqual({ kind: "upstream_timeout", phase: "request_deadline" });
+    expect(attempts).toHaveLength(0);
+    expect(signalAborted).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(released).toEqual([{ error: { kind: "cancelled" }, safe_headers: {} }]);
+  });
+});
+
+describe("AimdLimiter through the egress", () => {
+  it("an admitted attempt reports its queue time and releases its place", async () => {
+    const limiter = new AimdLimiter();
+    const { error, attempts } = await dispatchObserved({ limiter });
+    expect(error?.kind).toBe("http");
+    expect(attempts).toHaveLength(1);
+    expect(attempts[0]!.queued_ms).toBeTypeOf("number");
+    expect(limiter.snapshot(call("m")).in_flight).toBe(0);
+  });
+
+  it("a stream closed early releases its place as cancelled with its 2xx status", async () => {
+    const outcomes: AttemptOutcome[] = [];
+    const recording: Limiter = {
+      acquire: async () => ({ release: (outcome) => outcomes.push(outcome) }),
+    };
+    await withSseServer(async (baseUrl) => {
+      const profile = ProviderProfile.create({ id: "sse", kind: "openai_compatible", base_url: baseUrl });
+      using provider = createProvider(profile, null, { limiter: recording });
+      const stream = await provider.dispatchStream(REQUEST);
+      const iterator = stream[Symbol.asyncIterator]();
+      expect((await iterator.next()).done).toBe(false);
+      expect(outcomes).toEqual([]);
+      await iterator.return?.();
+    });
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0]!.http_status).toBe(200);
+    expect(outcomes[0]!.error).toEqual({ kind: "cancelled" });
+  });
+
+  it("a stream that is never iterated releases its place when its signal aborts", async () => {
+    const outcomes: AttemptOutcome[] = [];
+    const recording: Limiter = {
+      acquire: async () => ({ release: (outcome) => outcomes.push(outcome) }),
+    };
+    await withSseServer(async (baseUrl) => {
+      const profile = ProviderProfile.create({ id: "sse", kind: "openai_compatible", base_url: baseUrl });
+      using provider = createProvider(profile, null, { limiter: recording });
+      const ac = new AbortController();
+      await provider.dispatchStream(REQUEST, ac.signal);
+      ac.abort();
+    });
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0]!.error).toEqual({ kind: "cancelled" });
+  });
+});
+
+/** Serves one SSE chunk, then holds the stream open until the client goes away. */
+async function withSseServer(fn: (baseUrl: string) => Promise<void>): Promise<void> {
+  const open = new Set<ServerResponse>();
+  const server = createServer((req, res) => {
+    req.resume();
+    open.add(res);
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.write(
+      'data: {"model":"m","choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":null}]}\n\n',
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  try {
+    await fn(`http://127.0.0.1:${port}`);
+  } finally {
+    for (const res of open) {
+      res.destroy();
+    }
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
+function call(model: string): CallInfo {
+  return { operation: "dispatch", provider: "p", provider_kind: "openai", model };
+}
+
+describe("AimdLimiter queue", () => {
+  it("a waiting attempt is admitted when a place is released", async () => {
+    const limiter = new AimdLimiter({ initialLimit: 1, maxQueueWaitMs: 5_000 });
+    const first = await limiter.acquire(call("m"));
+    const waiter = limiter.acquire(call("m"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(limiter.snapshot(call("m")).waiting).toBe(1);
+    first.release({ http_status: 200, safe_headers: {} });
+    await expect(waiter).resolves.toHaveProperty("release");
+  });
+
+  it("a waiting attempt is refused after maxQueueWaitMs", async () => {
+    const limiter = new AimdLimiter({ initialLimit: 1, maxQueueWaitMs: 50 });
+    await limiter.acquire(call("m"));
+    await expect(limiter.acquire(call("m"))).rejects.toMatchObject({
+      error: { kind: "rate_limited", reason: "limiter" },
+    });
+    expect(limiter.snapshot(call("m")).waiting).toBe(0);
+  });
+
+  it("a cancelled waiter leaves the queue", async () => {
+    const limiter = new AimdLimiter({ initialLimit: 1, maxQueueWaitMs: 5_000 });
+    const held = await limiter.acquire(call("m"));
+    const ac = new AbortController();
+    const cancelled = limiter.acquire(call("m"), ac.signal);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    ac.abort();
+    await expect(cancelled).rejects.toMatchObject({ error: { kind: "cancelled" } });
+    expect(limiter.snapshot(call("m")).waiting).toBe(0);
+    held.release({ http_status: 200, safe_headers: {} });
+    held.release({ http_status: 200, safe_headers: {} });
+    const snapshot = limiter.snapshot(call("m"));
+    expect([snapshot.in_flight, snapshot.waiting]).toEqual([0, 0]);
+  });
+
+  it("a unary deadline cuts a queued admission short and withdraws it", async () => {
+    const limiter = new AimdLimiter({ initialLimit: 1, maxQueueWaitMs: 5_000 });
+    const held = await limiter.acquire({ ...call("m"), provider: "loopback" });
+    const { error, attempts } = await dispatchObserved({ unaryDeadlineMs: 30, limiter });
+    expect(error).toEqual({ kind: "upstream_timeout", phase: "request_deadline" });
+    expect(attempts).toHaveLength(0);
+    expect(limiter.snapshot({ ...call("m"), provider: "loopback" }).waiting).toBe(0);
+    held.release({ http_status: 200, safe_headers: {} });
+  });
+});
+
+describe("AimdLimiter timers", () => {
+  it("cap a queue wait beyond Node's timer range instead of busy-looping", async () => {
+    const delays: number[] = [];
+    const realSetTimeout = globalThis.setTimeout;
+    const spy = vi
+      .spyOn(globalThis, "setTimeout")
+      .mockImplementation(((fn: () => void, ms?: number) => {
+        delays.push(ms ?? 0);
+        return realSetTimeout(fn, ms);
+      }) as typeof setTimeout);
+    const limiter = new AimdLimiter({ initialLimit: 1, maxQueueWaitMs: 40 * 24 * 3_600_000 });
+    const held = await limiter.acquire(call("m"));
+    const ac = new AbortController();
+    const waiter = limiter.acquire(call("m"), ac.signal);
+    try {
+      await new Promise((resolve) => realSetTimeout(resolve, 30));
+      expect(delays).toEqual([2_147_483_647]);
+      expect(limiter.snapshot(call("m")).waiting).toBe(1);
+    } finally {
+      spy.mockRestore();
+      ac.abort();
+      await waiter.catch(() => {});
+      held.release({ http_status: 200, safe_headers: {} });
+    }
+  });
+});
+
+describe("rate limit reason", () => {
+  it("reads the vendor's quota field and defaults to rate", () => {
+    const body = (text: string): Uint8Array => new TextEncoder().encode(text);
+    expect(rateLimitReason("openai", body('{"error":{"code":"insufficient_quota"}}'))).toBe("quota");
+    expect(rateLimitReason("openrouter", body('{"error":{"code":"insufficient_quota"}}'))).toBe(
+      "rate",
+    );
+    expect(rateLimitReason("anthropic", body("not json"))).toBe("rate");
+  });
+
+  it("is part of the error text", () => {
+    expect(LlmClientError.rateLimited("quota", 3).message).toBe(
+      "rate limited (quota, retry after 3s)",
+    );
+  });
+});

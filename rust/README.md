@@ -9,7 +9,7 @@ Owns one clean boundary: **profile & credentials → wire request → typed `Llm
 - **Strict separation of concerns:** `ProviderKind`, secret-free `ProviderProfile`, and opaque `ProviderCredential` (`Zeroizing<String>` wiped on drop; `Debug`/`Display` always emit `<redacted:kind>`).
 - **Direct vendor factories & config-driven path:** Start in a few lines with `openai`, `gemini`, `gemini_vertex`, `anthropic`, `openrouter`, `openai_compatible`, or `azure_openai`, or wire validated `ProviderProfile` + `ProviderCredential` via `create_provider`.
 - **Fail-closed defaults:** Refuses unknown fields (`deny_unknown_fields`), non-ASCII or control bytes in secrets, non-loopback `http://` base URLs, unadvertised capabilities, and HTTP `3xx` redirects.
-- **Explicit budgets & cancellation:** `model` and `max_tokens` are always caller-supplied. Every call accepts a `CancellationToken` (re-exported at the crate root) with cancel-biased streaming and `429`-only `Retry-After` / exponential backoff.
+- **Explicit budgets & cancellation:** `model` and `max_tokens` are always caller-supplied. Every call accepts a `CancellationToken` (re-exported at the crate root) with cancel-biased streaming. Failed attempts go through a pluggable `RetryPolicy` (default `RateLimitRetry`: `429` with reason `rate` only, honouring `retry-after-ms` / `Retry-After`, else equal-jitter backoff) and an optional `Limiter` (`AimdLimiter` ships).
 - **Normative `StreamAggregator` & `collect_stream`:** Folds any provider's `ChunkStream` into a typed `LlmResponse` matching unary parity.
 - **Live model listing:** `provider.list_models(&cancel)` queries each vendor's models endpoint (paginated for Gemini Developer API and Anthropic; Vertex `gcp_adc` and `ReplayProvider` fail closed with `configuration`).
 - **Deterministic cassettes:** RFC 8785 (JCS) SHA-256 request digests via `RecordingProvider` and `ReplayProvider`.
@@ -236,7 +236,7 @@ To keep the catalog in step with a platform, compare the output of `list_models(
 
 ### Observing calls (`ClientOptions.observer`)
 
-Set `observer: Some(Arc::new(MyObserver))` on `ClientOptions`, with `MyObserver` implementing `LlmObserver`. `on_attempt_end` receives an `AttemptEndEvent` after every HTTP attempt (status, safe headers, duration, the wait before a retried `429`); `on_call_end` receives one `CallEndEvent` per `dispatch`, `dispatch_stream` and `list_models` (outcome, attempts, time to first output chunk, error kind). A panic inside a callback is contained and never changes the call.
+Set `observer: Some(Arc::new(MyObserver))` on `ClientOptions`, with `MyObserver` implementing `LlmObserver`. `on_attempt_end` receives an `AttemptEndEvent` after every HTTP attempt (status, safe headers, duration, the wait the retry policy chose before a retry, and the time queued in a `Limiter` when one is set); `on_call_end` receives one `CallEndEvent` per `dispatch`, `dispatch_stream` and `list_models` (outcome, attempts, time to first output chunk, error kind). A panic inside a callback is contained and never changes the call.
 
 ### Deterministic cassette recording & replay
 

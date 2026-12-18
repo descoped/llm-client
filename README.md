@@ -31,8 +31,9 @@ program behaves the same in every language.
   kept verbatim so a conversation can be replayed.
 - **Fails closed.** Unknown parameters, incompatible credentials, duplicate tool names, capabilities a model does not
   advertise and non-loopback `http://` URLs are refused before any network call. Secrets never appear in output.
-- **Built-in egress rules.** Timeouts, `429` retries that honour `Retry-After`, cancellation, and an observer hook for
-  every HTTP attempt and every call.
+- **Built-in egress rules.** Timeouts, a replaceable retry policy (by default `429` retries that honour the vendor's
+  delay hint), an optional limiter that admits each attempt, cancellation, and an observer hook for every HTTP attempt
+  and every call.
 - **Offline testing.** Record exchanges as cassettes and replay them without a network.
 
 | Provider kind | Vendor API |
@@ -126,7 +127,7 @@ are in the environment or in `~/.config/llm-client/secrets`, in all five languag
   reads; `collect_stream` runs a stream to its end and returns the final response.
 - `list_models()` lists what a credential can use, and `reconcile_catalog` compares that list with your own catalog.
 - Record and replay with `RecordingProvider` and `ReplayProvider`.
-- `ClientOptions` sets timeouts, retry limits and the observer.
+- `ClientOptions` sets timeouts, the retry policy, the limiter and the observer.
 
 ## Documentation
 
@@ -139,7 +140,7 @@ that write code against the library. The index lists every page.
 | [`docs/README.md`](docs/README.md) | The index of all pages |
 | [`docs/how-it-works.md`](docs/how-it-works.md) | The topology: the parts a call passes through, and how the repository is built and tested |
 | [`docs/design.md`](docs/design.md) | Design principles and the wire boundary llm-client owns |
-| [`docs/guide/`](docs/README.md#using-llm-client) | Using llm-client: providers, credentials, requests, responses, tool use, reasoning, structured output, streaming, models and routing, errors, retries, cancellation, secrets, cassettes, observer, cross-language names, and one page per language |
+| [`docs/guide/`](docs/README.md#using-llm-client) | Using llm-client: providers, credentials, requests, responses, tool use, reasoning, structured output, streaming, models and routing, errors, retries, limiters, cancellation, secrets, cassettes, observer, cross-language names, and one page per language |
 | [`docs/developer/`](docs/README.md#working-on-llm-client) | Working on llm-client: architecture, specification, conformance suite, wire adapters, changing behaviour, CI and releases |
 | [`docs/glossary.md`](docs/glossary.md) | Each term, defined once |
 | [`spec/v0.1.md`](spec/v0.1.md) | The normative specification, with JSON schemas in [`spec/schemas/`](spec/schemas) |

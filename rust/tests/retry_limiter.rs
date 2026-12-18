@@ -1,0 +1,313 @@
+//! The retry policy and limiter paths the TCK does not reach (`spec/v0.1.md` §6.2): containment of a
+//! panicking policy or limiter, an invalid delay, transport-error retries, and `AimdLimiter`'s
+//! queue under the runtime's timers.
+
+use descoped_llm_client::{
+    AimdCore, AimdLimiter, AimdParams, AttemptEndEvent, AttemptOutcome, CallEndEvent, CallInfo,
+    CancellationToken, ClientOptions, Limiter, LlmObserver, LlmProvider, LlmProviderError,
+    LlmRequest, Message, Operation, Permit, ProviderKind, ProviderProfile, ProviderProfileParams,
+    RateLimitReason, ResilientRetry, RetryContext, RetryDecision, RetryParams, RetryPolicy,
+    RetrySource, create_provider,
+};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+#[derive(Debug, Default)]
+struct Attempts(Mutex<Vec<AttemptEndEvent>>);
+
+impl LlmObserver for Attempts {
+    fn on_attempt_end(&self, event: &AttemptEndEvent) {
+        self.0.lock().unwrap().push(event.clone());
+    }
+    fn on_call_end(&self, _event: &CallEndEvent) {}
+}
+
+/// A provider whose every attempt fails as a transport error: nothing listens on port 1.
+fn unreachable_provider(options: ClientOptions) -> Arc<dyn LlmProvider> {
+    let profile = ProviderProfile::new(
+        ProviderProfileParams::new("loopback", ProviderKind::OpenaiCompatible)
+            .with_base_url("http://127.0.0.1:1"),
+    )
+    .unwrap();
+    create_provider(profile, None, options).unwrap()
+}
+
+fn request() -> LlmRequest {
+    LlmRequest::new("m", vec![Message::user("ping")], 16)
+}
+
+async fn dispatch_observed(
+    options: ClientOptions,
+) -> (Result<(), LlmProviderError>, Vec<AttemptEndEvent>) {
+    let observer = Arc::new(Attempts::default());
+    let provider = unreachable_provider(ClientOptions {
+        observer: Some(observer.clone()),
+        ..options
+    });
+    let result = provider
+        .dispatch(request(), &CancellationToken::new())
+        .await
+        .map(|_| ());
+    let attempts = observer.0.lock().unwrap().clone();
+    (result, attempts)
+}
+
+#[derive(Debug)]
+struct Panicking;
+
+impl RetryPolicy for Panicking {
+    fn decide(&self, _context: &RetryContext) -> RetryDecision {
+        panic!("policy panics");
+    }
+}
+
+#[tokio::test]
+async fn a_panicking_policy_stops_with_the_attempts_error() {
+    let (result, attempts) = dispatch_observed(ClientOptions {
+        retry_policy: Arc::new(Panicking),
+        ..ClientOptions::default()
+    })
+    .await;
+    assert!(
+        matches!(result, Err(LlmProviderError::Http { .. })),
+        "{result:?}"
+    );
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0].retry, None);
+}
+
+#[derive(Debug)]
+struct FractionalDelay;
+
+impl RetryPolicy for FractionalDelay {
+    fn decide(&self, _context: &RetryContext) -> RetryDecision {
+        RetryDecision::Retry {
+            delay: Duration::from_micros(1500),
+            source: RetrySource::Backoff,
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_delay_that_is_not_whole_milliseconds_ends_as_internal() {
+    let (result, attempts) = dispatch_observed(ClientOptions {
+        retry_policy: Arc::new(FractionalDelay),
+        ..ClientOptions::default()
+    })
+    .await;
+    assert!(
+        matches!(result, Err(LlmProviderError::Internal { .. })),
+        "{result:?}"
+    );
+    assert_eq!(attempts.len(), 1);
+}
+
+#[tokio::test]
+async fn resilient_retry_retries_a_transport_error_before_any_head() {
+    let policy = ResilientRetry::new(
+        RetryParams {
+            max_retries: 2,
+            backoff_base: Duration::ZERO,
+            backoff_ceiling: Duration::ZERO,
+            ..RetryParams::default()
+        },
+        Duration::from_secs(120),
+    )
+    .unwrap();
+    let (result, attempts) = dispatch_observed(ClientOptions {
+        retry_policy: Arc::new(policy),
+        ..ClientOptions::default()
+    })
+    .await;
+    assert!(
+        matches!(result, Err(LlmProviderError::Http { .. })),
+        "{result:?}"
+    );
+    assert_eq!(attempts.len(), 3);
+    assert!(attempts[..2].iter().all(|a| a.retry.is_some()));
+    assert_eq!(attempts[2].retry, None);
+}
+
+#[derive(Debug)]
+struct Refusing;
+
+#[async_trait::async_trait]
+impl Limiter for Refusing {
+    async fn acquire(
+        &self,
+        _info: &CallInfo,
+        _cancel: &CancellationToken,
+    ) -> Result<Box<dyn Permit>, LlmProviderError> {
+        Err(LlmProviderError::RateLimited {
+            reason: RateLimitReason::Limiter,
+            retry_after_seconds: Some(2),
+        })
+    }
+}
+
+#[derive(Debug)]
+struct PanickingLimiter;
+
+#[async_trait::async_trait]
+impl Limiter for PanickingLimiter {
+    async fn acquire(
+        &self,
+        _info: &CallInfo,
+        _cancel: &CancellationToken,
+    ) -> Result<Box<dyn Permit>, LlmProviderError> {
+        panic!("limiter panics");
+    }
+}
+
+#[tokio::test]
+async fn a_limiter_refusal_ends_the_call_without_an_attempt() {
+    let (result, attempts) = dispatch_observed(ClientOptions {
+        limiter: Some(Arc::new(Refusing)),
+        ..ClientOptions::default()
+    })
+    .await;
+    assert_eq!(
+        result,
+        Err(LlmProviderError::RateLimited {
+            reason: RateLimitReason::Limiter,
+            retry_after_seconds: Some(2),
+        })
+    );
+    assert!(attempts.is_empty());
+}
+
+#[tokio::test]
+async fn a_panicking_limiter_ends_the_call_as_internal() {
+    let (result, attempts) = dispatch_observed(ClientOptions {
+        limiter: Some(Arc::new(PanickingLimiter)),
+        ..ClientOptions::default()
+    })
+    .await;
+    assert!(
+        matches!(result, Err(LlmProviderError::Internal { .. })),
+        "{result:?}"
+    );
+    assert!(attempts.is_empty());
+}
+
+#[tokio::test]
+async fn an_admitted_attempt_reports_its_queue_time_and_releases_its_place() {
+    let limiter = Arc::new(AimdLimiter::default());
+    let (result, attempts) = dispatch_observed(ClientOptions {
+        limiter: Some(limiter.clone()),
+        ..ClientOptions::default()
+    })
+    .await;
+    assert!(
+        matches!(result, Err(LlmProviderError::Http { .. })),
+        "{result:?}"
+    );
+    assert_eq!(attempts.len(), 1);
+    assert!(attempts[0].queued_ms.is_some());
+    let snapshot = limiter.snapshot(&call("m"));
+    assert_eq!(snapshot.in_flight, 0);
+}
+
+fn call(model: &str) -> CallInfo {
+    CallInfo {
+        operation: Operation::Dispatch,
+        provider: "p".into(),
+        provider_kind: ProviderKind::Openai,
+        model: Some(model.into()),
+    }
+}
+
+fn one_place(max_queue_wait: Duration) -> AimdLimiter {
+    AimdLimiter::new(AimdParams {
+        initial_limit: 1,
+        max_queue_wait,
+        ..AimdParams::default()
+    })
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_waiting_attempt_is_admitted_when_a_place_is_released() {
+    let limiter = one_place(Duration::from_secs(5));
+    let cancel = CancellationToken::new();
+    let first = limiter.acquire(&call("m"), &cancel).await.unwrap();
+    let waiter = {
+        let limiter = limiter.clone();
+        let cancel = cancel.clone();
+        tokio::spawn(async move { limiter.acquire(&call("m"), &cancel).await.map(|_| ()) })
+    };
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert_eq!(limiter.snapshot(&call("m")).waiting, 1);
+    first.release(AttemptOutcome {
+        http_status: Some(200),
+        ..AttemptOutcome::default()
+    });
+    assert_eq!(waiter.await.unwrap(), Ok(()));
+}
+
+#[tokio::test]
+async fn a_waiting_attempt_is_refused_after_max_queue_wait() {
+    let limiter = one_place(Duration::from_millis(50));
+    let cancel = CancellationToken::new();
+    let _held = limiter.acquire(&call("m"), &cancel).await.unwrap();
+    let refused = limiter.acquire(&call("m"), &cancel).await.map(|_| ());
+    assert_eq!(
+        refused,
+        Err(LlmProviderError::RateLimited {
+            reason: RateLimitReason::Limiter,
+            retry_after_seconds: None,
+        })
+    );
+    assert_eq!(limiter.snapshot(&call("m")).waiting, 0);
+}
+
+#[tokio::test]
+async fn a_cancelled_or_dropped_waiter_leaves_the_queue() {
+    let limiter = one_place(Duration::from_secs(5));
+    let cancel = CancellationToken::new();
+    let held = limiter.acquire(&call("m"), &cancel).await.unwrap();
+
+    let waiting_cancel = CancellationToken::new();
+    let cancelled = {
+        let limiter = limiter.clone();
+        let waiting_cancel = waiting_cancel.clone();
+        tokio::spawn(async move {
+            limiter
+                .acquire(&call("m"), &waiting_cancel)
+                .await
+                .map(|_| ())
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    waiting_cancel.cancel();
+    assert_eq!(cancelled.await.unwrap(), Err(LlmProviderError::Cancelled));
+    assert_eq!(limiter.snapshot(&call("m")).waiting, 0);
+
+    // Dropping the acquire future (Rust's native cancellation) withdraws it too.
+    let dropped = tokio::time::timeout(
+        Duration::from_millis(20),
+        limiter.acquire(&call("m"), &cancel),
+    )
+    .await;
+    assert!(dropped.is_err());
+    assert_eq!(limiter.snapshot(&call("m")).waiting, 0);
+
+    held.release(AttemptOutcome {
+        http_status: Some(200),
+        ..AttemptOutcome::default()
+    });
+    let snapshot = limiter.snapshot(&call("m"));
+    assert_eq!((snapshot.in_flight, snapshot.waiting), (0, 0));
+}
+
+#[tokio::test]
+async fn the_default_limiter_and_core_use_the_default_parameters() {
+    assert_eq!(AimdCore::default().params(), &AimdParams::default());
+    let core = AimdCore::new(AimdParams::default()).unwrap();
+    assert_eq!(
+        AimdCore::default().snapshot(&call("m")),
+        core.snapshot(&call("m"))
+    );
+    let limiter = AimdLimiter::default();
+    assert_eq!(limiter.snapshot(&call("m")).limit, 4.0);
+}

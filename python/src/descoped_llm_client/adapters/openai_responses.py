@@ -4,11 +4,10 @@ import uuid
 from collections.abc import Mapping
 from typing import Any, assert_never
 
-import httpx
-
 from descoped_llm_client.adapters._common import (
     as_nonneg_int,
     as_token_count,
+    classify_generic_status,
     extract_single_system_text,
     is_openai_context_overflow,
     json_body,
@@ -23,8 +22,8 @@ from descoped_llm_client.credential import (
     ProviderCredential,
     _clone_credential,
 )
-from descoped_llm_client.egress import ChunkStream, HttpEgress, classify_generic_status
-from descoped_llm_client.error import LlmProviderError
+from descoped_llm_client.egress import CallSpec, ChunkStream, ErrorResponse, HttpEgress
+from descoped_llm_client.error import LlmProviderError, RateLimitReason
 from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import (
     CancellationToken,
@@ -125,7 +124,7 @@ class OpenAiResponsesProvider(LlmProvider):
             else _DEFAULT_CAPABILITIES
         )
         try:
-            self._egress = HttpEgress(opts)
+            self._egress = HttpEgress(opts, profile)
         except BaseException:
             # The egress refuses an observer (spec §6.5); wipe the copy of the secret made above.
             self._credential.close()
@@ -179,28 +178,27 @@ class OpenAiResponsesProvider(LlmProvider):
         body = _build_responses_body(req, stream=False)
         url = self._endpoint_url()
 
-        status, headers, raw_body = await self._egress.send_unary_with_retry(
+        model = req.model
+
+        def parse(raw_body: bytes) -> LlmResponse:
+            try:
+                val = _loads_strict_json(raw_body)
+            except (ValueError, RecursionError) as exc:
+                raise LlmProviderError.parse(f"invalid Responses JSON: {exc}") from exc
+            if not isinstance(val, dict):
+                raise LlmProviderError.parse("invalid Responses JSON: root must be object")
+            return _parse_responses_body(val, model)
+
+        return await self._egress.unary(
             cancel,
+            CallSpec.dispatch(model),
             lambda client: client.build_request(
                 "POST", url, headers=self._headers(stream=False), content=json_body(body)
             ),
+            lambda resp: _classify_openai_error(resp, model),
+            parse,
+            lambda response: response.usage,
         )
-
-        if not (200 <= status < 300):
-            classified = parse_openai_error(status, raw_body, req.model)
-            if isinstance(classified, LlmProviderError):
-                raise classified
-            raise classify_generic_status(
-                status, headers, classified, self._egress.options.max_retry_after
-            )
-
-        try:
-            val = _loads_strict_json(raw_body)
-        except (ValueError, RecursionError) as exc:
-            raise LlmProviderError.parse(f"invalid Responses JSON: {exc}") from exc
-        if not isinstance(val, dict):
-            raise LlmProviderError.parse("invalid Responses JSON: root must be object")
-        return _parse_responses_body(val, req.model)
 
     async def dispatch_stream(
         self,
@@ -216,27 +214,18 @@ class OpenAiResponsesProvider(LlmProvider):
         body = _build_responses_body(req, stream=True)
         url = self._endpoint_url()
 
-        resp = await self._egress.send_stream_with_retry(
+        head = await self._egress.stream(
             cancel,
+            CallSpec.dispatch_stream(req.model),
             lambda client: client.build_request(
                 "POST", url, headers=self._headers(stream=True), content=json_body(body)
             ),
+            lambda resp: _classify_openai_error(resp, req.model),
         )
-
-        status = resp.status_code
-        if not (200 <= status < 300):
-            headers = httpx.Headers(resp.headers)
-            raw_body = await self._egress.read_error_body(resp, cancel)
-            classified = parse_openai_error(status, raw_body, req.model)
-            if isinstance(classified, LlmProviderError):
-                raise classified
-            raise classify_generic_status(
-                status, headers, classified, self._egress.options.max_retry_after
-            )
 
         initial = [ModelIdChunk(model=req.model)]
         translator = _ResponsesStreamTranslator(model=req.model)
-        return self._egress.iter_sse_stream(resp, initial, cancel, translator.translate)
+        return self._egress.iter_sse_stream(head, initial, cancel, translator.translate)
 
     async def list_models(
         self,
@@ -247,18 +236,16 @@ class OpenAiResponsesProvider(LlmProvider):
         if self._closed:
             raise LlmProviderError.configuration("provider has been closed")
         url = self._models_url()
-        status, headers, raw_body = await self._egress.send_unary_with_retry(
+        return await self._egress.unary(
             cancel,
+            CallSpec.list_models(),
             lambda client: client.build_request("GET", url, headers=self._auth_headers()),
+            lambda resp: _classify_openai_error(resp, ""),
+            lambda raw_body: parse_openai_models_list(
+                self, raw_body, include_openrouter_fields=False
+            ),
+            lambda _models: None,
         )
-        if not (200 <= status < 300):
-            classified = parse_openai_error(status, raw_body, "")
-            if isinstance(classified, LlmProviderError):
-                raise classified
-            raise classify_generic_status(
-                status, headers, classified, self._egress.options.max_retry_after
-            )
-        return parse_openai_models_list(self, raw_body, include_openrouter_fields=False)
 
     async def aclose(self) -> None:
         self._closed = True
@@ -591,7 +578,7 @@ class _ResponsesStreamTranslator:
             if is_openai_context_overflow(code, err_ty, message):
                 raise LlmProviderError.context_exceeded(model=self._model)
             if code == "rate_limit_exceeded" or err_ty == "rate_limit_error" or status == 429:
-                raise LlmProviderError.rate_limited()
+                raise LlmProviderError.rate_limited(RateLimitReason.RATE)
             if err_ty in ("server_error", "overloaded_error") or (
                 status is not None and 500 <= status <= 599
             ):
@@ -691,3 +678,10 @@ class _ResponsesStreamTranslator:
             usage = _parse_responses_usage(usage_val) if usage_val is not None else None
             chunks.append(MessageDeltaChunk(finish_reason=finish_reason, usage=usage))
         return chunks
+
+
+def _classify_openai_error(resp: ErrorResponse, model: str) -> LlmProviderError:
+    classified = parse_openai_error(resp.status, resp.body, model)
+    if isinstance(classified, LlmProviderError):
+        return classified
+    return classify_generic_status(resp, classified)

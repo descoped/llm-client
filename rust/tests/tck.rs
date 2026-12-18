@@ -25,10 +25,15 @@ use descoped_llm_client::types::{
     ProviderCapability, ReasoningEffort, ResponseFormat, SafetyCategory, StreamingChunk,
     ToolChoice,
 };
-use descoped_llm_client::{AttemptEndEvent, CallEndEvent, LlmObserver};
-use descoped_llm_client::{capture_safe_headers, exponential_backoff, parse_retry_after};
+use descoped_llm_client::{
+    Admission, AimdCore, AimdKey, AimdLimiter, AimdParams, AttemptEndEvent, AttemptOutcome,
+    CallEndEvent, CallInfo, Limiter, LlmObserver, NoRetry, Operation, Permit, RateLimitReason,
+    RateLimitRetry, ResilientRetry, RetryContext, RetryDecision, RetryParams, RetryPolicy,
+    RetrySource, TokenUsage,
+};
+use descoped_llm_client::{capture_safe_headers, parse_delay_hint, rate_limit_reason};
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -587,24 +592,46 @@ fn run_retry_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<Str
     for case in doc["cases"].as_array().unwrap() {
         let id = case["id"].as_str().unwrap().to_string();
         let ok = match case["operation"].as_str().unwrap() {
-            "backoff_schedule" => {
-                let base = Duration::from_millis(case["base_ms"].as_u64().unwrap());
-                let ceiling = Duration::from_millis(case["ceiling_ms"].as_u64().unwrap());
-                let max_retries = case["max_retries"].as_u64().unwrap() as usize;
-                let got: Vec<u64> = (0..max_retries)
-                    .map(|i| exponential_backoff(i, base, ceiling).as_millis() as u64)
-                    .collect();
-                let exp: Vec<u64> =
-                    serde_json::from_value(case["expected_delays_ms"].clone()).unwrap();
-                got == exp
-            }
-            "parse_retry_after" => {
-                let header = case["header"].as_str().unwrap();
+            "parse_delay_hint" => {
+                let mut headers = reqwest::header::HeaderMap::new();
+                let mut refused = false;
+                for (name, value) in case["headers"].as_object().unwrap() {
+                    let name = reqwest::header::HeaderName::from_bytes(name.as_bytes()).unwrap();
+                    match reqwest::header::HeaderValue::from_bytes(
+                        value.as_str().unwrap().as_bytes(),
+                    ) {
+                        Ok(v) => {
+                            headers.append(name, v);
+                        }
+                        Err(_) => refused = true,
+                    }
+                }
+                assert!(!refused, "{id}: header value refused by HeaderValue");
                 let now = UNIX_EPOCH + Duration::from_secs(case["now_epoch_s"].as_u64().unwrap());
-                let max = Duration::from_secs(case["max_retry_after_s"].as_u64().unwrap());
-                let got = parse_retry_after(header, now, max).map(|d| d.as_millis() as u64);
-                let exp = case["expected_delay_ms"].as_u64();
-                got == exp
+                let cap = case["cap_ms"].as_u64().unwrap();
+                let got = parse_delay_hint(&headers, now)
+                    .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX).min(cap));
+                got == case["expected_ms"].as_u64()
+            }
+            "rate_limit_reason" => {
+                let kind: ProviderKind =
+                    serde_json::from_value(case["provider_kind"].clone()).unwrap();
+                let expected: RateLimitReason =
+                    serde_json::from_value(case["expected"].clone()).unwrap();
+                rate_limit_reason(kind, case["body"].as_str().unwrap().as_bytes()) == expected
+            }
+            "decide" => {
+                let policy = build_shipped_policy(&case["policy"]).expect("valid policy");
+                let context = retry_context_from(&case["context"]);
+                decision_matches(policy.decide(&context), &case["expected"])
+            }
+            "construct_policy" => {
+                let got = match build_shipped_policy(&case["policy"]) {
+                    Ok(_) => "ok",
+                    Err(LlmProviderError::Configuration { .. }) => "configuration",
+                    Err(_) => "other",
+                };
+                got == case["expected"].as_str().unwrap()
             }
             other => panic!("unknown retry op {other}"),
         };
@@ -615,6 +642,315 @@ fn run_retry_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<Str
             failed.push(id);
         }
     }
+}
+
+fn duration_ms(params: &Value, name: &str) -> Option<Duration> {
+    params
+        .get(name)
+        .and_then(Value::as_u64)
+        .map(Duration::from_millis)
+}
+
+/// A shipped policy from its TCK form: `kind`, durations in `_ms`, and `random` fixing `r`.
+fn build_shipped_policy(params: &Value) -> Result<Arc<dyn RetryPolicy>, LlmProviderError> {
+    let mut retry = RetryParams::default();
+    if let Some(v) = params.get("max_retries").and_then(Value::as_u64) {
+        retry.max_retries = u32::try_from(v).unwrap();
+    }
+    if let Some(v) = duration_ms(params, "backoff_base_ms") {
+        retry.backoff_base = v;
+    }
+    if let Some(v) = duration_ms(params, "backoff_ceiling_ms") {
+        retry.backoff_ceiling = v;
+    }
+    if let Some(v) = duration_ms(params, "max_retry_after_ms") {
+        retry.max_retry_after = v;
+    }
+    if let Some(r) = params.get("random").and_then(Value::as_f64) {
+        retry.random = Arc::new(move || r);
+    }
+    match params["kind"].as_str().unwrap() {
+        "rate_limit" => Ok(Arc::new(RateLimitRetry::new(retry)?)),
+        "resilient" => {
+            let max_elapsed =
+                duration_ms(params, "max_elapsed_ms").unwrap_or(Duration::from_secs(120));
+            Ok(Arc::new(ResilientRetry::new(retry, max_elapsed)?))
+        }
+        "none" => Ok(Arc::new(NoRetry)),
+        other => panic!("unknown policy kind {other}"),
+    }
+}
+
+/// An `LlmProviderError` from its TCK form `{kind, reason?, retry_after_seconds?, status?, phase?}`.
+fn error_from(v: &Value) -> LlmProviderError {
+    let status = || u16::try_from(v["status"].as_u64().unwrap_or(0)).unwrap();
+    match v["kind"].as_str().unwrap() {
+        "rate_limited" => LlmProviderError::RateLimited {
+            reason: serde_json::from_value(v["reason"].clone()).unwrap(),
+            retry_after_seconds: v.get("retry_after_seconds").and_then(Value::as_u64),
+        },
+        "transient" => LlmProviderError::Transient {
+            status: status(),
+            detail: String::new(),
+        },
+        "status" => LlmProviderError::Status {
+            status: status(),
+            message: String::new(),
+        },
+        "upstream_timeout" => LlmProviderError::UpstreamTimeout {
+            phase: serde_json::from_value(v["phase"].clone()).unwrap(),
+        },
+        "http" => LlmProviderError::http(""),
+        "cancelled" => LlmProviderError::Cancelled,
+        other => panic!("unsupported TCK error kind {other}"),
+    }
+}
+
+/// The TCK projection of an error: its kind and the fields a case may state.
+fn error_projection(e: &LlmProviderError) -> Value {
+    let mut out = json!({ "kind": e.kind_str() });
+    match e {
+        LlmProviderError::RateLimited {
+            reason,
+            retry_after_seconds,
+        } => {
+            out["reason"] = json!(reason);
+            if let Some(s) = retry_after_seconds {
+                out["retry_after_seconds"] = json!(s);
+            }
+        }
+        LlmProviderError::Transient { status, .. } | LlmProviderError::Status { status, .. } => {
+            out["status"] = json!(status);
+        }
+        LlmProviderError::UpstreamTimeout { phase } => out["phase"] = json!(phase),
+        LlmProviderError::Cancelled
+        | LlmProviderError::Configuration { .. }
+        | LlmProviderError::CapabilityUnsupported { .. }
+        | LlmProviderError::ContextExceeded { .. }
+        | LlmProviderError::Filtered { .. }
+        | LlmProviderError::Parse { .. }
+        | LlmProviderError::Http { .. }
+        | LlmProviderError::Internal { .. } => {}
+    }
+    out
+}
+
+fn operation_from(v: &Value) -> Operation {
+    match v.as_str().unwrap() {
+        "dispatch" => Operation::Dispatch,
+        "dispatch_stream" => Operation::DispatchStream,
+        "list_models" => Operation::ListModels,
+        other => panic!("unknown operation {other}"),
+    }
+}
+
+fn call_info_from(v: &Value) -> CallInfo {
+    CallInfo {
+        operation: operation_from(&v["operation"]),
+        provider: v["provider"].as_str().unwrap().to_string(),
+        provider_kind: serde_json::from_value(v["provider_kind"].clone()).unwrap(),
+        model: v
+            .get("model")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned),
+    }
+}
+
+fn retry_context_from(v: &Value) -> RetryContext {
+    let info = call_info_from(v);
+    RetryContext {
+        operation: info.operation,
+        provider: info.provider,
+        provider_kind: info.provider_kind,
+        model: info.model,
+        attempt: u32::try_from(v["attempt"].as_u64().unwrap()).unwrap(),
+        elapsed: Duration::from_millis(v["elapsed_ms"].as_u64().unwrap()),
+        error: error_from(&v["error"]),
+        retry_after: duration_ms(v, "retry_after_ms"),
+    }
+}
+
+/// A scripted decision (spec §8.2): `"stop"`, `{ retry: { delay_ms, source } }`, or `"invalid"`,
+/// which in Rust is a retry whose delay is not a whole number of milliseconds (1.5 ms).
+fn decision_from(v: &Value) -> RetryDecision {
+    match v.as_str() {
+        Some("stop") => return RetryDecision::Stop,
+        Some("invalid") => {
+            return RetryDecision::Retry {
+                delay: Duration::from_micros(1500),
+                source: RetrySource::Backoff,
+            };
+        }
+        _ => {}
+    }
+    let retry = &v["retry"];
+    RetryDecision::Retry {
+        delay: Duration::from_millis(retry["delay_ms"].as_u64().unwrap()),
+        source: source_from(&retry["source"]),
+    }
+}
+
+fn source_from(v: &Value) -> RetrySource {
+    match v.as_str().unwrap() {
+        "retry_after" => RetrySource::RetryAfter,
+        "backoff" => RetrySource::Backoff,
+        other => panic!("unknown retry source {other}"),
+    }
+}
+
+fn decision_matches(got: RetryDecision, expected: &Value) -> bool {
+    match got {
+        RetryDecision::Stop => expected.as_str() == Some("stop"),
+        RetryDecision::Retry { delay, source } => {
+            expected.get("delay_ms").and_then(Value::as_u64)
+                == u64::try_from(delay.as_millis()).ok()
+                && source_from(&expected["source"]) == source
+        }
+    }
+}
+
+fn aimd_params_from(v: &Value) -> AimdParams {
+    let mut params = AimdParams::default();
+    let limit = |name: &str| {
+        v.get(name)
+            .and_then(Value::as_u64)
+            .map(|n| u32::try_from(n).unwrap())
+    };
+    if let Some(key) = v.get("key") {
+        params.key = serde_json::from_value::<AimdKey>(key.clone()).unwrap();
+    }
+    if let Some(n) = limit("initial_limit") {
+        params.initial_limit = n;
+    }
+    if let Some(n) = limit("min_limit") {
+        params.min_limit = n;
+    }
+    if let Some(n) = limit("max_limit") {
+        params.max_limit = n;
+    }
+    if let Some(f) = v.get("decrease_factor").and_then(Value::as_f64) {
+        params.decrease_factor = f;
+    }
+    if let Some(f) = v.get("hinted_decrease_factor").and_then(Value::as_f64) {
+        params.hinted_decrease_factor = f;
+    }
+    if let Some(d) = duration_ms(v, "max_pause_ms") {
+        params.max_pause = d;
+    }
+    if let Some(d) = duration_ms(v, "max_queue_wait_ms") {
+        params.max_queue_wait = d;
+    }
+    params
+}
+
+fn outcome_from(v: &Value) -> AttemptOutcome {
+    AttemptOutcome {
+        http_status: v
+            .get("http_status")
+            .and_then(Value::as_u64)
+            .map(|s| u16::try_from(s).unwrap()),
+        error: v.get("error").map(error_from),
+        retry_after: duration_ms(v, "retry_after_ms"),
+        safe_headers: Default::default(),
+        usage: (v.get("usage").and_then(Value::as_bool) == Some(true)).then(TokenUsage::default),
+    }
+}
+
+fn run_limiter_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<String>) {
+    let doc = load_json(&root.join("tck/vectors/limiter-aimd.json"));
+    for case in doc["cases"].as_array().unwrap() {
+        let id = case["id"].as_str().unwrap().to_string();
+        let result = match case["operation"].as_str().unwrap() {
+            "construct_aimd" => {
+                let got = match AimdCore::new(aimd_params_from(&case["limiter"])) {
+                    Ok(_) => "ok",
+                    Err(LlmProviderError::Configuration { .. }) => "configuration",
+                    Err(_) => "other",
+                };
+                if got == case["expected"].as_str().unwrap() {
+                    Ok(())
+                } else {
+                    Err(format!("construct: got {got}"))
+                }
+            }
+            "aimd_sequence" => run_aimd_sequence(case),
+            other => panic!("unknown limiter op {other}"),
+        };
+        match result {
+            Ok(()) => passed.push(id),
+            Err(msg) => {
+                eprintln!("FAIL {id}: {msg}");
+                failed.push(id);
+            }
+        }
+    }
+}
+
+fn run_aimd_sequence(case: &Value) -> Result<(), String> {
+    let mut core =
+        AimdCore::new(aimd_params_from(&case["limiter"])).map_err(|e| format!("construct: {e}"))?;
+    let mut ids: HashMap<String, u64> = HashMap::new();
+    let mut names: HashMap<u64, String> = HashMap::new();
+    let mut id_of = |name: &str, names: &mut HashMap<u64, String>| -> u64 {
+        let next = ids.len() as u64 + 1;
+        let id = *ids.entry(name.to_string()).or_insert(next);
+        names.insert(id, name.to_string());
+        id
+    };
+    for (i, step) in case["steps"].as_array().unwrap().iter().enumerate() {
+        let now = step["at_ms"].as_u64().unwrap();
+        let mut got_step = None;
+        if let Some(name) = step.get("acquire").and_then(Value::as_str) {
+            let info = call_info_from(&step["call"]);
+            let got = match core.try_acquire(&info, id_of(name, &mut names), now) {
+                Admission::Admitted => json!("admitted"),
+                Admission::Queued => json!("queued"),
+                Admission::Refused {
+                    retry_after_seconds,
+                } => json!({ "refused": { "retry_after_seconds": retry_after_seconds } }),
+            };
+            if got != step["expect"] {
+                return Err(format!("step {i}: got {got}, exp {}", step["expect"]));
+            }
+        }
+        if let Some(name) = step.get("release").and_then(Value::as_str) {
+            got_step = Some(core.release(
+                id_of(name, &mut names),
+                &outcome_from(&step["outcome"]),
+                now,
+            ));
+        }
+        if let Some(name) = step.get("withdraw").and_then(Value::as_str) {
+            got_step = Some(core.withdraw(id_of(name, &mut names), now));
+        }
+        if step.get("advance").and_then(Value::as_bool) == Some(true) {
+            got_step = Some(core.advance(now));
+        }
+        if let Some(expected) = step.get("expect_step") {
+            let got = got_step.ok_or_else(|| format!("step {i}: no step to compare"))?;
+            let got = json!({
+                "admitted": got.admitted.iter().map(|id| names[id].clone()).collect::<Vec<_>>(),
+                "refused": got.refused.iter().map(|r| json!({
+                    "id": names[&r.id].clone(),
+                    "retry_after_seconds": r.retry_after_seconds,
+                })).collect::<Vec<_>>(),
+            });
+            if &got != expected {
+                return Err(format!("step {i}: got {got}, exp {expected}"));
+            }
+        }
+        if let Some(expected) = step.get("expect_snapshot") {
+            let snap = core.snapshot(&call_info_from(&step["snapshot"]));
+            let limit_ok = (snap.limit - expected["limit"].as_f64().unwrap()).abs() < 1e-9;
+            let rest_ok = Some(u64::from(snap.in_flight)) == expected["in_flight"].as_u64()
+                && Some(u64::from(snap.waiting)) == expected["waiting"].as_u64()
+                && snap.paused_until_ms == expected["paused_until_ms"].as_u64();
+            if !(limit_ok && rest_ok) {
+                return Err(format!("step {i}: snapshot {snap:?}, exp {expected}"));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn run_safe_header_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<String>) {
@@ -831,6 +1167,94 @@ impl LlmObserver for FaultyObserver {
     }
 }
 
+/// A caller's own policy (spec §8.2): returns the scripted decisions in order, then `Stop`, and
+/// records every context it receives.
+#[derive(Debug, Default)]
+struct ScriptedPolicy {
+    decisions: Mutex<VecDeque<RetryDecision>>,
+    contexts: Mutex<Vec<Value>>,
+}
+
+impl RetryPolicy for ScriptedPolicy {
+    fn decide(&self, context: &RetryContext) -> RetryDecision {
+        let mut recorded = json!({
+            "operation": context.operation,
+            "provider": context.provider,
+            "provider_kind": context.provider_kind,
+            "attempt": context.attempt,
+            "error": error_projection(&context.error),
+        });
+        if let Some(model) = &context.model {
+            recorded["model"] = json!(model);
+        }
+        if let Some(hint) = context.retry_after {
+            recorded["retry_after_ms"] = json!(hint.as_millis() as u64);
+        }
+        self.contexts.lock().unwrap().push(recorded);
+        self.decisions
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or(RetryDecision::Stop)
+    }
+}
+
+/// A limiter that admits every attempt at once and records each acquire and release (spec §8.2).
+#[derive(Debug, Default)]
+struct RecordingLimiter {
+    events: Arc<Mutex<Vec<Value>>>,
+}
+
+struct RecordingPermit {
+    events: Arc<Mutex<Vec<Value>>>,
+}
+
+#[async_trait::async_trait]
+impl Limiter for RecordingLimiter {
+    async fn acquire(
+        &self,
+        info: &CallInfo,
+        _cancel: &CancellationToken,
+    ) -> Result<Box<dyn Permit>, LlmProviderError> {
+        let mut call = json!({
+            "operation": info.operation,
+            "provider": info.provider,
+            "provider_kind": info.provider_kind,
+        });
+        if let Some(model) = &info.model {
+            call["model"] = json!(model);
+        }
+        self.events.lock().unwrap().push(json!({ "acquire": call }));
+        Ok(Box::new(RecordingPermit {
+            events: Arc::clone(&self.events),
+        }))
+    }
+}
+
+impl Permit for RecordingPermit {
+    fn release(self: Box<Self>, outcome: AttemptOutcome) {
+        let mut release = json!({ "usage": outcome.usage.is_some() });
+        if let Some(status) = outcome.http_status {
+            release["http_status"] = json!(status);
+        }
+        if let Some(error) = &outcome.error {
+            let mut projected = error_projection(error);
+            if let Some(obj) = projected.as_object_mut() {
+                obj.remove("retry_after_seconds");
+                obj.remove("phase");
+            }
+            release["error"] = projected;
+        }
+        if let Some(hint) = outcome.retry_after {
+            release["retry_after_ms"] = json!(hint.as_millis() as u64);
+        }
+        self.events
+            .lock()
+            .unwrap()
+            .push(json!({ "release": release }));
+    }
+}
+
 /// `expected` is satisfied by `actual` when every expected object key is present and satisfied;
 /// anything else must be equal.
 fn is_subset(expected: &Value, actual: &Value) -> bool {
@@ -864,7 +1288,9 @@ fn check_observer(
         ));
     }
     for (i, (exp, got)) in exp_attempts.iter().zip(&attempts).enumerate() {
-        let got = serde_json::to_value(got).unwrap();
+        let has_queued_ms = got.queued_ms.is_some();
+        let mut got = serde_json::to_value(got).unwrap();
+        got["has_queued_ms"] = Value::Bool(has_queued_ms);
         // safe_headers is compared exactly: a header outside the allowlist must be absent (§6.3).
         let headers_differ = exp
             .get("safe_headers")
@@ -966,6 +1392,8 @@ async fn execute_wire_scenario(
         opts.capabilities_override = Some(set);
     }
     let mut cancel_after_ms: Option<u64> = None;
+    let mut scripted_policy: Option<Arc<ScriptedPolicy>> = None;
+    let mut limiter_events: Option<Arc<Mutex<Vec<Value>>>> = None;
     if let Some(co) = sc.get("client_options").and_then(Value::as_object) {
         if let Some(v) = co.get("connect_timeout_ms").and_then(Value::as_u64) {
             opts.connect_timeout = Duration::from_millis(v);
@@ -979,12 +1407,39 @@ async fn execute_wire_scenario(
         if let Some(v) = co.get("stream_idle_ms").and_then(Value::as_u64) {
             opts.stream_idle = Duration::from_millis(v);
         }
-        if let Some(v) = co.get("retry_backoff_base_ms").and_then(Value::as_u64) {
-            opts.retry_backoff_base = Duration::from_millis(v);
+        if let Some(policy) = co.get("retry_policy") {
+            opts.retry_policy = match policy["kind"].as_str().unwrap() {
+                "scripted" => {
+                    let scripted = Arc::new(ScriptedPolicy {
+                        decisions: Mutex::new(
+                            policy["decisions"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .map(decision_from)
+                                .collect(),
+                        ),
+                        contexts: Mutex::new(Vec::new()),
+                    });
+                    scripted_policy = Some(Arc::clone(&scripted));
+                    scripted
+                }
+                _ => build_shipped_policy(policy).map_err(|e| format!("retry_policy: {e}"))?,
+            };
         }
-        if let Some(v) = co.get("max_rate_limit_retries").and_then(Value::as_u64) {
-            opts.max_rate_limit_retries =
-                usize::try_from(v).expect("max_rate_limit_retries fits usize");
+        if let Some(limiter) = co.get("limiter") {
+            opts.limiter = Some(match limiter["kind"].as_str().unwrap() {
+                "recording" => {
+                    let recording = Arc::new(RecordingLimiter::default());
+                    limiter_events = Some(Arc::clone(&recording.events));
+                    recording
+                }
+                "aimd" => Arc::new(
+                    AimdLimiter::new(aimd_params_from(limiter))
+                        .map_err(|e| format!("limiter: {e}"))?,
+                ),
+                other => return Err(format!("unknown limiter kind {other}")),
+            });
         }
         if let Some(v) = co.get("cancel_after_ms").and_then(Value::as_u64) {
             cancel_after_ms = Some(v);
@@ -1106,6 +1561,11 @@ async fn execute_wire_scenario(
         }
 
         check_observer(&recorder, &sc["expected"], secret.as_deref())?;
+        check_retry_parts(
+            &sc["expected"],
+            scripted_policy.as_deref(),
+            limiter_events.as_deref(),
+        )?;
 
         let verify: Value = http
             .post(format!("{server_url}/__tck/session/{sid}/verify"))
@@ -1203,14 +1663,17 @@ async fn execute_wire_scenario(
         "abandoned" => {}
         "ok" => {
             let resp = call_outcome.map_err(|e| format!("expected ok, got error: {e:?}"))?;
-            let exp_resp: LlmResponse = serde_json::from_value(exp["response"].clone())
-                .map_err(|e| format!("parse expected response: {e}"))?;
-            if resp != exp_resp {
-                return Err(format!(
-                    "response mismatch\ngot: {}\nexp: {}",
-                    serde_json::to_string_pretty(&resp).unwrap(),
-                    serde_json::to_string_pretty(&exp_resp).unwrap()
-                ));
+            // `expected.response` is optional: a case may pin only the outcome and its events.
+            if let Some(exp_value) = exp.get("response") {
+                let exp_resp: LlmResponse = serde_json::from_value(exp_value.clone())
+                    .map_err(|e| format!("parse expected response: {e}"))?;
+                if resp != exp_resp {
+                    return Err(format!(
+                        "response mismatch\ngot: {}\nexp: {}",
+                        serde_json::to_string_pretty(&resp).unwrap(),
+                        serde_json::to_string_pretty(&exp_resp).unwrap()
+                    ));
+                }
             }
             if let Some(min_c) = exp.get("min_chunks").and_then(Value::as_u64)
                 && (chunk_count as u64) < min_c
@@ -1231,6 +1694,11 @@ async fn execute_wire_scenario(
 
     // Verify server-side outbound wire expectations (headers, query, body, exchange count).
     check_observer(&recorder, &sc["expected"], secret.as_deref())?;
+    check_retry_parts(
+        &sc["expected"],
+        scripted_policy.as_deref(),
+        limiter_events.as_deref(),
+    )?;
 
     let verify: Value = http
         .post(format!("{server_url}/__tck/session/{sid}/verify"))
@@ -1242,6 +1710,40 @@ async fn execute_wire_scenario(
         .map_err(|e| format!("verify JSON error: {e}"))?;
     if verify["ok"].as_bool() != Some(true) {
         return Err(format!("tck/server wire verification failed: {verify}"));
+    }
+    Ok(())
+}
+
+/// `expected.policy_contexts` and `expected.limiter_events` (spec §8.2), each compared exactly.
+fn check_retry_parts(
+    expected: &Value,
+    policy: Option<&ScriptedPolicy>,
+    limiter_events: Option<&Mutex<Vec<Value>>>,
+) -> Result<(), String> {
+    if let Some(exp) = expected.get("policy_contexts") {
+        let got = Value::Array(
+            policy
+                .ok_or("policy_contexts without a scripted policy")?
+                .contexts
+                .lock()
+                .unwrap()
+                .clone(),
+        );
+        if &got != exp {
+            return Err(format!("policy_contexts mismatch\ngot: {got}\nexp: {exp}"));
+        }
+    }
+    if let Some(exp) = expected.get("limiter_events") {
+        let got = Value::Array(
+            limiter_events
+                .ok_or("limiter_events without a recording limiter")?
+                .lock()
+                .unwrap()
+                .clone(),
+        );
+        if &got != exp {
+            return Err(format!("limiter_events mismatch\ngot: {got}\nexp: {exp}"));
+        }
     }
     Ok(())
 }
@@ -1285,8 +1787,14 @@ fn verify_expected_error(err: &LlmProviderError, exp_err: &Value) -> Result<(), 
             }
         }
         LlmProviderError::RateLimited {
+            reason,
             retry_after_seconds,
         } => {
+            if let Some(r) = exp_err.get("reason")
+                && json!(reason) != *r
+            {
+                return Err(format!("reason mismatch: got {reason:?}, exp {r}"));
+            }
             if let Some(s) = exp_err.get("retry_after_seconds").and_then(Value::as_u64)
                 && *retry_after_seconds != Some(s)
             {
@@ -1438,6 +1946,7 @@ async fn tck_conformance_100_percent() {
     run_aggregator_vectors(&root, &mut passed, &mut failed);
     run_schema_vectors(&root, &mut passed, &mut failed);
     run_retry_vectors(&root, &mut passed, &mut failed);
+    run_limiter_vectors(&root, &mut passed, &mut failed);
     run_safe_header_vectors(&root, &mut passed, &mut failed);
     run_cassette_vectors(&root, &mut passed, &mut failed);
     run_request_decoding_vectors(&root, &mut passed, &mut failed);

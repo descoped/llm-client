@@ -1,136 +1,64 @@
 package io.descoped.llm.client.egress;
 
+import io.descoped.llm.client.ProviderKind;
+import io.descoped.llm.client.error.RateLimitReason;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneOffset;
-import java.time.ZonedDateTime;
-import java.time.format.DateTimeFormatter;
-import java.time.format.DateTimeFormatterBuilder;
-import java.time.format.DateTimeParseException;
-import java.time.temporal.ChronoField;
-import java.util.Locale;
-import java.util.Objects;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
-import org.jspecify.annotations.Nullable;
 
 /**
- * Deterministic {@code 429}-only retry delay calculations ({@code spec/v0.1.md} §6.2).
+ * Decides whether a failed attempt is tried again and after how long ({@code spec/v0.1.md}
+ * §6.2.2). It sees only typed, vendor-neutral data: the adapter has already read the vendor's error
+ * and delay hint.
+ *
+ * <p>{@link #decide} is synchronous, must not block, and is called concurrently from many calls. If
+ * it throws, the egress contains the fault and treats the decision as {@link RetryDecision.Stop}: the
+ * call returns the attempt's own error. A {@link RetryDecision.Retry} whose delay is negative or not
+ * a whole number of milliseconds ends the call with {@code LlmProviderError.Internal}.
+ *
+ * <p>llm-client ships {@link RateLimitRetry} (the default), {@link ResilientRetry} and {@link
+ * NoRetry}; a caller may pass its own through {@code ClientOptions.retryPolicy}.
  */
-public final class RetryPolicy {
-    private static final DateTimeFormatter IMF_FIXDATE_FORMATTER =
-            DateTimeFormatter.ofPattern("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US)
-                    .withZone(ZoneOffset.UTC);
-    private static final DateTimeFormatter ASCTIME_FORMATTER =
-            DateTimeFormatter.ofPattern("EEE MMM ppd HH:mm:ss yyyy", Locale.US)
-                    .withZone(ZoneOffset.UTC);
-
-    private RetryPolicy() {}
+@FunctionalInterface
+public interface RetryPolicy {
 
     /**
-     * Computes deterministic exponential backoff: {@code min(base * 2^attempt, ceiling)} with zero
-     * jitter ({@code spec/v0.1.md} §6.2).
+     * Decides what follows one failed attempt.
      *
-     * @param attempt zero-based retry attempt index
-     * @param base base delay duration
-     * @param ceiling maximum backoff ceiling
-     * @return computed backoff duration
+     * @param context the failed attempt
+     * @return {@link RetryDecision.Stop} or {@link RetryDecision.Retry}
      */
-    public static Duration exponentialBackoff(int attempt, Duration base, Duration ceiling) {
-        Objects.requireNonNull(base, "base");
-        Objects.requireNonNull(ceiling, "ceiling");
-        if (attempt < 0) {
-            throw new IllegalArgumentException("attempt must be >= 0");
-        }
-        if (base.isZero() || base.isNegative() || ceiling.isZero() || ceiling.isNegative()) {
-            return Duration.ZERO;
-        }
-        int shift = Math.min(attempt, 62);
-        Duration scaled = base;
-        for (int i = 0; i < shift; i++) {
-            if (scaled.compareTo(ceiling) >= 0) {
-                return ceiling;
-            }
-            scaled = scaled.multipliedBy(2);
-        }
-        return scaled.compareTo(ceiling) > 0 ? ceiling : scaled;
+    RetryDecision decide(RetryContext context);
+
+    /**
+     * The delay hint of a non-{@code 2xx} response ({@code spec/v0.1.md} §6.2.4), uncapped and in
+     * whole milliseconds. A valid {@code retry-after-ms} (unsigned integer milliseconds) wins over
+     * {@code Retry-After} (unsigned integer delta-seconds, or an RFC 9110 HTTP-date, where a date in
+     * the past is a {@code 0 ms} hint). Values are trimmed of ASCII space and horizontal tab only;
+     * an integer beyond 64 bits saturates. Anything else is no hint. Header names match
+     * case-insensitively; the first value of a header is read.
+     *
+     * @param headers the response headers
+     * @param now the current wall-clock time, from which an HTTP-date counts
+     * @return the hint, or empty when there is none
+     */
+    static Optional<Duration> parseDelayHint(Map<String, List<String>> headers, Instant now) {
+        return DelayHints.parse(headers, now);
     }
 
     /**
-     * Parses a {@code Retry-After} header value as trimmed unsigned integer delta-seconds or RFC
-     * 9110 HTTP-date, capped at {@code maxRetryAfter}. Past HTTP-dates return
-     * {@code Optional.of(Duration.ZERO)}. Invalid values return {@link Optional#empty()}.
+     * The {@code reason} of a {@code 429} ({@code spec/v0.1.md} §6.2.4): {@link
+     * RateLimitReason#QUOTA} when the error body says the account's credit, spend or billing limit
+     * is reached, else {@link RateLimitReason#RATE}. A body that is not JSON, or lacks the vendor's
+     * field, gives {@code RATE}.
      *
-     * @param headerValue raw {@code Retry-After} header string
-     * @param now current wall-clock instant
-     * @param maxRetryAfter maximum delay cap
-     * @return optional parsed delay
+     * @param kind the provider's wire kind
+     * @param body the {@code 429}'s error body
+     * @return the reason
      */
-    @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
-    public static Optional<Duration> parseRetryAfter(
-            @Nullable String headerValue, Instant now, Duration maxRetryAfter) {
-        Objects.requireNonNull(now, "now");
-        Objects.requireNonNull(maxRetryAfter, "maxRetryAfter");
-        if (headerValue == null) {
-            return Optional.empty();
-        }
-        // Only ASCII space and tab are trimmed (RFC 9110 OWS), never other whitespace.
-        int start = 0;
-        int end = headerValue.length();
-        while (start < end && (headerValue.charAt(start) == ' ' || headerValue.charAt(start) == '\t')) {
-            start++;
-        }
-        while (end > start
-                && (headerValue.charAt(end - 1) == ' ' || headerValue.charAt(end - 1) == '\t')) {
-            end--;
-        }
-        String trimmed = headerValue.substring(start, end);
-        if (trimmed.isEmpty()) {
-            return Optional.empty();
-        }
-        if (isAllAsciiDigits(trimmed)) {
-            long secs;
-            try {
-                secs = Long.parseLong(trimmed);
-            } catch (NumberFormatException ex) {
-                // All digits, so the only failure is overflow: a huge delta-seconds is capped like any other.
-                return Optional.of(maxRetryAfter);
-            }
-            Duration d = Duration.ofSeconds(secs);
-            return Optional.of(d.compareTo(maxRetryAfter) > 0 ? maxRetryAfter : d);
-        }
-        DateTimeFormatter rfc850Formatter =
-                new DateTimeFormatterBuilder()
-                        .appendPattern("EEEE, dd-MMM-")
-                        .appendValueReduced(
-                                ChronoField.YEAR, 2, 2, now.atZone(ZoneOffset.UTC).getYear() - 49)
-                        .appendPattern(" HH:mm:ss 'GMT'")
-                        .toFormatter(Locale.US)
-                        .withZone(ZoneOffset.UTC);
-        for (DateTimeFormatter fmt :
-                new DateTimeFormatter[] {
-                    IMF_FIXDATE_FORMATTER, rfc850Formatter, ASCTIME_FORMATTER
-                }) {
-            try {
-                Instant target = ZonedDateTime.parse(trimmed, fmt).toInstant();
-                Duration delta = Duration.between(now, target);
-                if (delta.isNegative()) {
-                    return Optional.of(Duration.ZERO);
-                }
-                return Optional.of(delta.compareTo(maxRetryAfter) > 0 ? maxRetryAfter : delta);
-            } catch (DateTimeParseException ignored) {
-                // Try next RFC 9110 format.
-            }
-        }
-        return Optional.empty();
-    }
-
-    private static boolean isAllAsciiDigits(String s) {
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (c < '0' || c > '9') {
-                return false;
-            }
-        }
-        return true;
+    static RateLimitReason rateLimitReason(ProviderKind kind, byte[] body) {
+        return DelayHints.rateLimitReason(kind, body);
     }
 }

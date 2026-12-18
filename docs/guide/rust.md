@@ -3,7 +3,7 @@ title: Rust
 description: >-
   Rust 2024 idioms and runnable examples for building providers, calling models, streaming, errors, cancellation and
   observers.
-order: 18
+order: 19
 section: Languages
 ---
 
@@ -252,7 +252,7 @@ fn classify_error(err: &LlmProviderError) -> &'static str {
         LlmProviderError::CapabilityUnsupported { .. } => "provider lacks capability",
         LlmProviderError::ContextExceeded { .. } => "prompt exceeds context window",
         LlmProviderError::Filtered { .. } => "blocked by safety filter",
-        LlmProviderError::RateLimited { .. } => "rate limited after retries",
+        LlmProviderError::RateLimited { .. } => "rate limited (rate, quota or limiter)",
         LlmProviderError::Transient { .. } => "transient upstream failure",
         LlmProviderError::UpstreamTimeout { .. } => "upstream timeout",
         LlmProviderError::Status { .. } => "non-retryable HTTP status",

@@ -10,7 +10,7 @@ export function TopologyFigure(): React.ReactElement {
   const stages = [
     { y: 48, title: 'Provider', sub: 'refuses a bad request before any network call', at: [0, 3] },
     { y: 120, title: 'Adapter for the provider kind', sub: "builds the vendor's request and reads its answer", at: [1, 2] },
-    { y: 192, title: 'Egress', sub: 'timeouts, 429 retries, SSE parsing, cancellation', at: [1, 2] },
+    { y: 192, title: 'Egress', sub: 'timeouts, retries, SSE parsing, cancellation', at: [1, 2] },
     { y: 264, title: 'Typed response', sub: "a stream's chunks fold into the same LlmResponse", at: [2, 3] },
   ]
   const caption = [

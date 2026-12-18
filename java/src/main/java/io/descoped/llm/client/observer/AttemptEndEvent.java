@@ -15,8 +15,10 @@ import org.jspecify.annotations.Nullable;
  * @param httpStatus the response status, or {@code null} when no response head arrived
  * @param durationMs milliseconds from sending the request to the response head or the failure
  * @param safeHeaders the §6.3 safe headers of the response; empty when there was no response
- * @param retry the wait that follows, or {@code null} unless this was a {@code 429} that will be
- *     retried
+ * @param retry the wait that follows, or {@code null} unless the retry policy decided to retry
+ *     this attempt ({@code spec/v0.1.md} §6.2)
+ * @param queuedMs milliseconds this attempt waited for admission in {@code Limiter.acquire}, or
+ *     {@code null} when no limiter is set ({@code spec/v0.1.md} §6.2.5)
  */
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record AttemptEndEvent(
@@ -26,7 +28,8 @@ public record AttemptEndEvent(
         @Nullable Integer httpStatus,
         long durationMs,
         Map<String, String> safeHeaders,
-        @Nullable RetryWait retry) {
+        @Nullable RetryWait retry,
+        @Nullable Long queuedMs) {
 
     /** Compact constructor validating and defensively copying. */
     public AttemptEndEvent {
@@ -55,6 +58,9 @@ public record AttemptEndEvent(
         b.put("duration_ms", durationMs).put("safe_headers", headers.build());
         if (retry != null) {
             b.put("retry", retry.toJson());
+        }
+        if (queuedMs != null) {
+            b.put("queued_ms", queuedMs);
         }
         return b.build();
     }

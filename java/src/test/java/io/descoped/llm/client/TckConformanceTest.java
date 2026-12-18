@@ -6,6 +6,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import io.descoped.llm.client.cassette.JcsCanonicalizer;
 import io.descoped.llm.client.cassette.LlmCassette;
 import io.descoped.llm.client.cassette.ReplayProvider;
+import io.descoped.llm.client.egress.NoRetry;
+import io.descoped.llm.client.egress.RateLimitRetry;
+import io.descoped.llm.client.egress.ResilientRetry;
+import io.descoped.llm.client.egress.RetryContext;
+import io.descoped.llm.client.egress.RetryDecision;
+import io.descoped.llm.client.egress.RetryParams;
 import io.descoped.llm.client.egress.RetryPolicy;
 import io.descoped.llm.client.egress.SafeHeaders;
 import io.descoped.llm.client.error.AggregatorException;
@@ -15,12 +21,28 @@ import io.descoped.llm.client.error.ModelRouteError;
 import io.descoped.llm.client.error.ModelRouteException;
 import io.descoped.llm.client.error.ProfileError;
 import io.descoped.llm.client.error.ProfileException;
+import io.descoped.llm.client.error.RateLimitReason;
 import io.descoped.llm.client.error.SseParseException;
+import io.descoped.llm.client.error.UpstreamTimeoutPhase;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
+import io.descoped.llm.client.limiter.Admission;
+import io.descoped.llm.client.limiter.AimdCore;
+import io.descoped.llm.client.limiter.AimdKey;
+import io.descoped.llm.client.limiter.AimdLimiter;
+import io.descoped.llm.client.limiter.AimdParams;
+import io.descoped.llm.client.limiter.AimdSnapshot;
+import io.descoped.llm.client.limiter.AttemptOutcome;
+import io.descoped.llm.client.limiter.CallInfo;
+import io.descoped.llm.client.limiter.Limiter;
+import io.descoped.llm.client.limiter.Permit;
+import io.descoped.llm.client.limiter.Refusal;
+import io.descoped.llm.client.limiter.Step;
 import io.descoped.llm.client.observer.AttemptEndEvent;
 import io.descoped.llm.client.observer.CallEndEvent;
 import io.descoped.llm.client.observer.LlmObserver;
+import io.descoped.llm.client.observer.Operation;
+import io.descoped.llm.client.observer.RetrySource;
 import io.descoped.llm.client.routing.CatalogReconciliation;
 import io.descoped.llm.client.routing.ModelRouter;
 import io.descoped.llm.client.routing.ResolvedModelRoute;
@@ -110,6 +132,7 @@ final class TckConformanceTest {
             runAggregatorVectors(root, passed, failed);
             runSchemaVectors(root, passed, failed);
             runRetryVectors(root, passed, failed);
+            runLimiterVectors(root, passed, failed);
             runSafeHeaderVectors(root, passed, failed);
             runCassetteVectors(root, passed, failed);
             runRequestDecodingVectors(root, passed, failed);
@@ -621,33 +644,55 @@ final class TckConformanceTest {
             String op = c.getString("operation").orElseThrow();
             boolean ok =
                     switch (op) {
-                        case "backoff_schedule" -> {
-                            Duration base = Duration.ofMillis(c.getLong("base_ms").orElseThrow());
-                            Duration ceiling =
-                                    Duration.ofMillis(c.getLong("ceiling_ms").orElseThrow());
-                            int maxRetries = c.getLong("max_retries").orElseThrow().intValue();
-                            List<Long> got = new ArrayList<>(maxRetries);
-                            for (int i = 0; i < maxRetries; i++) {
-                                got.add(
-                                        RetryPolicy.exponentialBackoff(i, base, ceiling)
-                                                .toMillis());
-                            }
-                            List<Long> exp =
-                                    c.getArray("expected_delays_ms").orElseThrow().elements().stream()
-                                            .map(v -> v.asNumber().orElseThrow().longValue())
-                                            .toList();
-                            yield got.equals(exp);
-                        }
-                        case "parse_retry_after" -> {
-                            String header = c.getString("header").orElseThrow();
-                            Instant now = Instant.ofEpochSecond(c.getLong("now_epoch_s").orElseThrow());
-                            Duration max =
-                                    Duration.ofSeconds(c.getLong("max_retry_after_s").orElseThrow());
+                        case "parse_delay_hint" -> {
+                            Map<String, List<String>> headers = new LinkedHashMap<>();
+                            c.getObject("headers")
+                                    .orElseThrow()
+                                    .fields()
+                                    .forEach(
+                                            (name, value) ->
+                                                    headers.computeIfAbsent(
+                                                                    name, _ -> new ArrayList<>())
+                                                            .add(value.asString().orElseThrow()));
+                            Instant now =
+                                    Instant.ofEpochSecond(c.getLong("now_epoch_s").orElseThrow());
+                            long cap = c.getLong("cap_ms").orElseThrow();
                             Optional<Long> got =
-                                    RetryPolicy.parseRetryAfter(header, now, max)
-                                            .map(Duration::toMillis);
-                            Optional<Long> exp = c.getLong("expected_delay_ms");
-                            yield got.equals(exp);
+                                    RetryPolicy.parseDelayHint(headers, now)
+                                            .map(d -> Math.min(d.toMillis(), cap));
+                            yield got.equals(c.getLong("expected_ms"));
+                        }
+                        case "rate_limit_reason" -> {
+                            ProviderKind kind =
+                                    ProviderKind.fromWireValue(
+                                            c.getString("provider_kind").orElseThrow());
+                            byte[] body =
+                                    c.getString("body")
+                                            .orElseThrow()
+                                            .getBytes(StandardCharsets.UTF_8);
+                            yield RetryPolicy.rateLimitReason(kind, body)
+                                    .wireValue()
+                                    .equals(c.getString("expected").orElseThrow());
+                        }
+                        case "decide" -> {
+                            RetryPolicy policy =
+                                    buildShippedPolicy(c.getObject("policy").orElseThrow());
+                            RetryContext context =
+                                    retryContextFrom(c.getObject("context").orElseThrow());
+                            yield decisionMatches(policy.decide(context), c.get("expected"));
+                        }
+                        case "construct_policy" -> {
+                            String got;
+                            try {
+                                buildShippedPolicy(c.getObject("policy").orElseThrow());
+                                got = "ok";
+                            } catch (LlmProviderException ex) {
+                                got =
+                                        ex.error() instanceof LlmProviderError.Configuration
+                                                ? "configuration"
+                                                : "other";
+                            }
+                            yield got.equals(c.getString("expected").orElseThrow());
                         }
                         default -> throw new IllegalStateException("Unknown retry op: " + op);
                     };
@@ -656,6 +701,332 @@ final class TckConformanceTest {
             }
             (ok ? passed : failed).add(id);
         }
+    }
+
+    private static Optional<Duration> durationMs(JsonValue.JsonObject params, String name) {
+        return params.getLong(name).map(Duration::ofMillis);
+    }
+
+    /** A shipped policy from its TCK form: {@code kind}, durations in {@code _ms}, and {@code random} fixing r. */
+    private static RetryPolicy buildShippedPolicy(JsonValue.JsonObject p) {
+        RetryParams.Builder params = RetryParams.builder();
+        p.getLong("max_retries").ifPresent(v -> params.maxRetries(Math.toIntExact(v)));
+        durationMs(p, "backoff_base_ms").ifPresent(params::backoffBase);
+        durationMs(p, "backoff_ceiling_ms").ifPresent(params::backoffCeiling);
+        durationMs(p, "max_retry_after_ms").ifPresent(params::maxRetryAfter);
+        p.getNumber("random")
+                .ifPresent(
+                        r -> {
+                            double fixed = r.doubleValue();
+                            params.random(() -> fixed);
+                        });
+        String kind = p.getString("kind").orElseThrow();
+        return switch (kind) {
+            case "rate_limit" -> new RateLimitRetry(params.build());
+            case "resilient" ->
+                    new ResilientRetry(
+                            params.build(),
+                            durationMs(p, "max_elapsed_ms")
+                                    .orElse(ResilientRetry.DEFAULT_MAX_ELAPSED));
+            case "none" -> NoRetry.INSTANCE;
+            default -> throw new IllegalStateException("unknown policy kind " + kind);
+        };
+    }
+
+    /** An error from its TCK form {@code {kind, reason?, retry_after_seconds?, status?, phase?}}. */
+    private static LlmProviderError errorFrom(JsonValue.JsonObject v) {
+        String kind = v.getString("kind").orElseThrow();
+        int status = v.getLong("status").orElse(0L).intValue();
+        return switch (kind) {
+            case "rate_limited" ->
+                    new LlmProviderError.RateLimited(
+                            RateLimitReason.fromWireValue(v.getString("reason").orElseThrow()),
+                            v.getLong("retry_after_seconds").orElse(null));
+            case "transient" -> new LlmProviderError.Transient(status, "");
+            case "status" -> new LlmProviderError.Status(status, "");
+            case "upstream_timeout" ->
+                    new LlmProviderError.UpstreamTimeout(
+                            Arrays.stream(UpstreamTimeoutPhase.values())
+                                    .filter(
+                                            ph ->
+                                                    ph.wireValue()
+                                                            .equals(
+                                                                    v.getString("phase")
+                                                                            .orElseThrow()))
+                                    .findFirst()
+                                    .orElseThrow());
+            case "http" -> new LlmProviderError.Http("");
+            case "cancelled" -> new LlmProviderError.Cancelled();
+            default -> throw new IllegalStateException("unsupported TCK error kind " + kind);
+        };
+    }
+
+    /** The TCK projection of an error: its kind and the fields a case may state. */
+    private static JsonValue.JsonObject errorProjection(LlmProviderError e) {
+        JsonValue.JsonObject.Builder out = JsonValue.objectBuilder().put("kind", e.kind());
+        switch (e) {
+            case LlmProviderError.RateLimited(var reason, var secs) -> {
+                out.put("reason", reason.wireValue());
+                if (secs != null) {
+                    out.put("retry_after_seconds", (long) secs);
+                }
+            }
+            case LlmProviderError.Transient(var status, _) -> out.put("status", (long) status);
+            case LlmProviderError.Status(var status, _) -> out.put("status", (long) status);
+            case LlmProviderError.UpstreamTimeout(var phase) -> out.put("phase", phase.wireValue());
+            case LlmProviderError.Cancelled _,
+                    LlmProviderError.Configuration _,
+                    LlmProviderError.CapabilityUnsupported _,
+                    LlmProviderError.ContextExceeded _,
+                    LlmProviderError.Filtered _,
+                    LlmProviderError.Parse _,
+                    LlmProviderError.Http _,
+                    LlmProviderError.Internal _ -> {}
+        }
+        return out.build();
+    }
+
+    private static Operation operationFrom(String wire) {
+        return Arrays.stream(Operation.values())
+                .filter(op -> op.wireValue().equals(wire))
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException("unknown operation " + wire));
+    }
+
+    private static CallInfo callInfoFrom(JsonValue.JsonObject v) {
+        return new CallInfo(
+                operationFrom(v.getString("operation").orElseThrow()),
+                v.getString("provider").orElseThrow(),
+                ProviderKind.fromWireValue(v.getString("provider_kind").orElseThrow()),
+                v.getString("model").orElse(null));
+    }
+
+    private static JsonValue.JsonObject callInfoJson(
+            Operation operation, String provider, ProviderKind kind, String model) {
+        JsonValue.JsonObject.Builder b =
+                JsonValue.objectBuilder()
+                        .put("operation", operation.wireValue())
+                        .put("provider", provider)
+                        .put("provider_kind", kind.wireValue());
+        if (model != null) {
+            b.put("model", model);
+        }
+        return b.build();
+    }
+
+    private static RetryContext retryContextFrom(JsonValue.JsonObject v) {
+        CallInfo info = callInfoFrom(v);
+        return new RetryContext(
+                info.operation(),
+                info.provider(),
+                info.providerKind(),
+                info.model(),
+                Math.toIntExact(v.getLong("attempt").orElseThrow()),
+                Duration.ofMillis(v.getLong("elapsed_ms").orElseThrow()),
+                errorFrom(v.getObject("error").orElseThrow()),
+                durationMs(v, "retry_after_ms").orElse(null));
+    }
+
+    private static RetryDecision decisionFrom(JsonValue v) {
+        if (v.asString().filter("stop"::equals).isPresent()) {
+            return RetryDecision.stop();
+        }
+        if (v.asString().filter("invalid"::equals).isPresent()) {
+            // spec section 8.2: a 1.5 ms delay, which no language may accept.
+            return RetryDecision.retry(Duration.ofNanos(1_500_000), RetrySource.BACKOFF);
+        }
+        JsonValue.JsonObject retry = v.asObject().orElseThrow().getObject("retry").orElseThrow();
+        return RetryDecision.retry(
+                Duration.ofMillis(retry.getLong("delay_ms").orElseThrow()),
+                sourceFrom(retry.getString("source").orElseThrow()));
+    }
+
+    private static RetrySource sourceFrom(String wire) {
+        return Arrays.stream(RetrySource.values())
+                .filter(s -> s.wireValue().equals(wire))
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException("unknown retry source " + wire));
+    }
+
+    private static boolean decisionMatches(RetryDecision got, JsonValue expected) {
+        return switch (got) {
+            case RetryDecision.Stop _ -> expected.asString().filter("stop"::equals).isPresent();
+            case RetryDecision.Retry(var delay, var source) -> {
+                Optional<JsonValue.JsonObject> exp = expected.asObject();
+                yield exp.isPresent()
+                        && exp.get().getLong("delay_ms").equals(Optional.of(delay.toMillis()))
+                        && sourceFrom(exp.get().getString("source").orElseThrow()) == source;
+            }
+        };
+    }
+
+    private static AimdParams aimdParamsFrom(JsonValue.JsonObject v) {
+        AimdParams.Builder params = AimdParams.builder();
+        v.getString("key").map(AimdKey::fromWireValue).ifPresent(params::key);
+        v.getLong("initial_limit").ifPresent(n -> params.initialLimit(Math.toIntExact(n)));
+        v.getLong("min_limit").ifPresent(n -> params.minLimit(Math.toIntExact(n)));
+        v.getLong("max_limit").ifPresent(n -> params.maxLimit(Math.toIntExact(n)));
+        v.getNumber("decrease_factor").ifPresent(f -> params.decreaseFactor(f.doubleValue()));
+        v.getNumber("hinted_decrease_factor")
+                .ifPresent(f -> params.hintedDecreaseFactor(f.doubleValue()));
+        durationMs(v, "max_pause_ms").ifPresent(params::maxPause);
+        durationMs(v, "max_queue_wait_ms").ifPresent(params::maxQueueWait);
+        return params.build();
+    }
+
+    private static AttemptOutcome outcomeFrom(JsonValue.JsonObject v) {
+        return new AttemptOutcome(
+                v.getLong("http_status").map(Long::intValue).orElse(null),
+                v.getObject("error").map(TckConformanceTest::errorFrom).orElse(null),
+                durationMs(v, "retry_after_ms").orElse(null),
+                Map.of(),
+                v.getBoolean("usage").orElse(false) ? TokenUsage.ZERO : null);
+    }
+
+    private static void runLimiterVectors(Path root, List<String> passed, List<String> failed)
+            throws IOException {
+        JsonValue.JsonObject doc = loadJsonObject(root.resolve("tck/vectors/limiter-aimd.json"));
+        for (JsonValue caseVal : doc.getArray("cases").orElseThrow().elements()) {
+            JsonValue.JsonObject c = caseVal.asObject().orElseThrow();
+            String id = c.getString("id").orElseThrow();
+            String op = c.getString("operation").orElseThrow();
+            String problem =
+                    switch (op) {
+                        case "construct_aimd" -> {
+                            String got;
+                            try {
+                                new AimdCore(aimdParamsFrom(c.getObject("limiter").orElseThrow()));
+                                got = "ok";
+                            } catch (LlmProviderException ex) {
+                                got =
+                                        ex.error() instanceof LlmProviderError.Configuration
+                                                ? "configuration"
+                                                : "other";
+                            }
+                            yield got.equals(c.getString("expected").orElseThrow())
+                                    ? null
+                                    : "construct: got " + got;
+                        }
+                        case "aimd_sequence" -> runAimdSequence(c);
+                        default -> throw new IllegalStateException("Unknown limiter op: " + op);
+                    };
+            if (problem != null) {
+                System.err.println("FAIL " + id + ": " + problem);
+            }
+            (problem == null ? passed : failed).add(id);
+        }
+    }
+
+    /** Runs one {@code aimd_sequence} case; returns what went wrong, or {@code null}. */
+    private static String runAimdSequence(JsonValue.JsonObject c) {
+        AimdCore core;
+        try {
+            core = new AimdCore(aimdParamsFrom(c.getObject("limiter").orElseThrow()));
+        } catch (LlmProviderException ex) {
+            return "construct: " + ex.getMessage();
+        }
+        Map<String, Long> ids = new LinkedHashMap<>();
+        Map<Long, String> names = new LinkedHashMap<>();
+        java.util.function.Function<String, Long> idOf =
+                name -> {
+                    long id = ids.computeIfAbsent(name, _ -> (long) ids.size() + 1);
+                    names.put(id, name);
+                    return id;
+                };
+        List<JsonValue> steps = c.getArray("steps").orElseThrow().elements();
+        for (int i = 0; i < steps.size(); i++) {
+            JsonValue.JsonObject step = steps.get(i).asObject().orElseThrow();
+            long now = step.getLong("at_ms").orElseThrow();
+            Step gotStep = null;
+            Optional<String> acquire = step.getString("acquire");
+            if (acquire.isPresent()) {
+                CallInfo info = callInfoFrom(step.getObject("call").orElseThrow());
+                JsonValue got =
+                        switch (core.tryAcquire(info, idOf.apply(acquire.get()), now)) {
+                            case Admission.Admitted _ -> JsonValue.of("admitted");
+                            case Admission.Queued _ -> JsonValue.of("queued");
+                            case Admission.Refused(var secs) ->
+                                    JsonValue.objectBuilder()
+                                            .put(
+                                                    "refused",
+                                                    JsonValue.objectBuilder()
+                                                            .put(
+                                                                    "retry_after_seconds",
+                                                                    secs == null
+                                                                            ? null
+                                                                            : JsonValue.of(
+                                                                                    (long) secs))
+                                                            .build())
+                                            .build();
+                        };
+                if (!got.equals(step.get("expect"))) {
+                    return "step " + i + ": got " + got + ", exp " + step.get("expect");
+                }
+            }
+            Optional<String> release = step.getString("release");
+            if (release.isPresent()) {
+                gotStep =
+                        core.release(
+                                idOf.apply(release.get()),
+                                outcomeFrom(step.getObject("outcome").orElseThrow()),
+                                now);
+            }
+            Optional<String> withdraw = step.getString("withdraw");
+            if (withdraw.isPresent()) {
+                gotStep = core.withdraw(idOf.apply(withdraw.get()), now);
+            }
+            if (step.getBoolean("advance").orElse(false)) {
+                gotStep = core.advance(now);
+            }
+            if (step.containsKey("expect_step")) {
+                if (gotStep == null) {
+                    return "step " + i + ": no step to compare";
+                }
+                List<JsonValue> admitted = new ArrayList<>();
+                for (long id : gotStep.admitted()) {
+                    admitted.add(JsonValue.of(names.get(id)));
+                }
+                List<JsonValue> refused = new ArrayList<>();
+                for (Refusal r : gotStep.refused()) {
+                    refused.add(
+                            JsonValue.objectBuilder()
+                                    .put("id", names.get(r.id()))
+                                    .put(
+                                            "retry_after_seconds",
+                                            r.retryAfterSeconds() == null
+                                                    ? null
+                                                    : JsonValue.of((long) r.retryAfterSeconds()))
+                                    .build());
+                }
+                JsonValue got =
+                        JsonValue.objectBuilder()
+                                .put("admitted", JsonValue.array(admitted))
+                                .put("refused", JsonValue.array(refused))
+                                .build();
+                if (!got.equals(step.get("expect_step"))) {
+                    return "step " + i + ": got " + got + ", exp " + step.get("expect_step");
+                }
+            }
+            Optional<JsonValue.JsonObject> expSnap = step.getObject("expect_snapshot");
+            if (expSnap.isPresent()) {
+                JsonValue.JsonObject exp = expSnap.get();
+                AimdSnapshot snap =
+                        core.snapshot(callInfoFrom(step.getObject("snapshot").orElseThrow()));
+                boolean limitOk =
+                        Math.abs(snap.limit() - exp.getNumber("limit").orElseThrow().doubleValue())
+                                < 1e-9;
+                boolean restOk =
+                        exp.getLong("in_flight").equals(Optional.of((long) snap.inFlight()))
+                                && exp.getLong("waiting")
+                                        .equals(Optional.of((long) snap.waiting()))
+                                && exp.getLong("paused_until_ms")
+                                        .equals(Optional.ofNullable(snap.pausedUntilMs()));
+                if (!(limitOk && restOk)) {
+                    return "step " + i + ": snapshot " + snap + ", exp " + exp;
+                }
+            }
+        }
+        return null;
     }
 
     private static void runSafeHeaderVectors(Path root, List<String> passed, List<String> failed)
@@ -1102,6 +1473,8 @@ final class TckConformanceTest {
         }
 
         Long cancelAfterMs = null;
+        ScriptedPolicy scripted = null;
+        RecordingLimiter recording = null;
         Optional<JsonValue.JsonObject> coOpt = sc.getObject("client_options");
         if (coOpt.isPresent()) {
             JsonValue.JsonObject co = coOpt.get();
@@ -1113,10 +1486,31 @@ final class TckConformanceTest {
                     .ifPresent(v -> optsBuilder.awaitingResponse(Duration.ofMillis(v)));
             co.getLong("stream_idle_ms")
                     .ifPresent(v -> optsBuilder.streamIdle(Duration.ofMillis(v)));
-            co.getLong("retry_backoff_base_ms")
-                    .ifPresent(v -> optsBuilder.retryBackoffBase(Duration.ofMillis(v)));
-            co.getLong("max_rate_limit_retries")
-                    .ifPresent(v -> optsBuilder.maxRateLimitRetries(Math.toIntExact(v)));
+            Optional<JsonValue.JsonObject> policy = co.getObject("retry_policy");
+            if (policy.isPresent()) {
+                if ("scripted".equals(policy.get().getString("kind").orElseThrow())) {
+                    List<RetryDecision> decisions = new ArrayList<>();
+                    for (JsonValue d : policy.get().getArray("decisions").orElseThrow().elements()) {
+                        decisions.add(decisionFrom(d));
+                    }
+                    scripted = new ScriptedPolicy(decisions);
+                    optsBuilder.retryPolicy(scripted);
+                } else {
+                    optsBuilder.retryPolicy(buildShippedPolicy(policy.get()));
+                }
+            }
+            Optional<JsonValue.JsonObject> limiter = co.getObject("limiter");
+            if (limiter.isPresent()) {
+                String limiterKind = limiter.get().getString("kind").orElseThrow();
+                switch (limiterKind) {
+                    case "recording" -> {
+                        recording = new RecordingLimiter();
+                        optsBuilder.limiter(recording);
+                    }
+                    case "aimd" -> optsBuilder.limiter(new AimdLimiter(aimdParamsFrom(limiter.get())));
+                    default -> throw new IllegalStateException("unknown limiter kind " + limiterKind);
+                }
+            }
             cancelAfterMs = co.getLong("cancel_after_ms").orElse(null);
             co.getString("openrouter_referer").ifPresent(optsBuilder::openrouterReferer);
             co.getString("openrouter_title").ifPresent(optsBuilder::openrouterTitle);
@@ -1261,6 +1655,7 @@ final class TckConformanceTest {
             }
 
             verifyObserver(recorder, expObserver, secret);
+            verifyRetryParts(exp, scripted, recording);
             verifyServerSession(controlHttp, serverUrl, sid);
             return;
         }
@@ -1363,7 +1758,106 @@ final class TckConformanceTest {
         }
 
         verifyObserver(recorder, expObserver, secret);
+        verifyRetryParts(exp, scripted, recording);
         verifyServerSession(controlHttp, serverUrl, sid);
+    }
+
+    /**
+     * A caller's own policy (spec section 8.2): returns the scripted decisions in order, then stop,
+     * and records every context it receives.
+     */
+    private static final class ScriptedPolicy implements RetryPolicy {
+        private final java.util.Deque<RetryDecision> decisions;
+        final List<JsonValue> contexts = new CopyOnWriteArrayList<>();
+
+        ScriptedPolicy(List<RetryDecision> decisions) {
+            this.decisions = new java.util.concurrent.ConcurrentLinkedDeque<>(decisions);
+        }
+
+        @Override
+        public RetryDecision decide(RetryContext context) {
+            JsonValue.JsonObject call =
+                    callInfoJson(
+                            context.operation(),
+                            context.provider(),
+                            context.providerKind(),
+                            context.model());
+            JsonValue.JsonObject.Builder recorded = JsonValue.objectBuilder();
+            call.fields().forEach(recorded::put);
+            recorded.put("attempt", (long) context.attempt())
+                    .put("error", errorProjection(context.error()));
+            if (context.retryAfter() != null) {
+                recorded.put("retry_after_ms", context.retryAfter().toMillis());
+            }
+            contexts.add(recorded.build());
+            RetryDecision next = decisions.pollFirst();
+            return next == null ? RetryDecision.stop() : next;
+        }
+    }
+
+    /** A limiter that admits every attempt at once and records each acquire and release (spec section 8.2). */
+    private static final class RecordingLimiter implements Limiter {
+        final List<JsonValue> events = new CopyOnWriteArrayList<>();
+
+        @Override
+        public Permit acquire(CallInfo info, CancellationToken cancel) {
+            events.add(
+                    JsonValue.objectBuilder()
+                            .put(
+                                    "acquire",
+                                    callInfoJson(
+                                            info.operation(),
+                                            info.provider(),
+                                            info.providerKind(),
+                                            info.model()))
+                            .build());
+            return outcome -> {
+                JsonValue.JsonObject.Builder release =
+                        JsonValue.objectBuilder().put("usage", outcome.usage() != null);
+                if (outcome.httpStatus() != null) {
+                    release.put("http_status", (long) outcome.httpStatus());
+                }
+                if (outcome.error() != null) {
+                    JsonValue.JsonObject.Builder projected = JsonValue.objectBuilder();
+                    errorProjection(outcome.error()).fields().forEach(
+                            (k, v) -> {
+                                if (!k.equals("retry_after_seconds") && !k.equals("phase")) {
+                                    projected.put(k, v);
+                                }
+                            });
+                    release.put("error", projected.build());
+                }
+                if (outcome.retryAfter() != null) {
+                    release.put("retry_after_ms", outcome.retryAfter().toMillis());
+                }
+                events.add(JsonValue.objectBuilder().put("release", release.build()).build());
+            };
+        }
+    }
+
+    /** {@code expected.policy_contexts} and {@code expected.limiter_events} (spec section 8.2), each compared exactly. */
+    private static void verifyRetryParts(
+            JsonValue.JsonObject exp, ScriptedPolicy scripted, RecordingLimiter recording) {
+        if (exp.containsKey("policy_contexts")) {
+            if (scripted == null) {
+                throw new AssertionError("policy_contexts without a scripted policy");
+            }
+            JsonValue got = JsonValue.array(List.copyOf(scripted.contexts));
+            if (!got.equals(exp.get("policy_contexts"))) {
+                throw new AssertionError(
+                        "policy_contexts mismatch\ngot: " + got + "\nexp: " + exp.get("policy_contexts"));
+            }
+        }
+        if (exp.containsKey("limiter_events")) {
+            if (recording == null) {
+                throw new AssertionError("limiter_events without a recording limiter");
+            }
+            JsonValue got = JsonValue.array(List.copyOf(recording.events));
+            if (!got.equals(exp.get("limiter_events"))) {
+                throw new AssertionError(
+                        "limiter_events mismatch\ngot: " + got + "\nexp: " + exp.get("limiter_events"));
+            }
+        }
     }
 
     /** Records every observer event as its JSON projection. */
@@ -1401,7 +1895,8 @@ final class TckConformanceTest {
             return;
         }
         JsonValue.JsonObject exp = expected.orElseThrow();
-        JsonValue.JsonArray expAttempts = exp.getArray("attempts").orElseThrow();
+        List<JsonValue> expAttempts =
+                exp.getArray("attempts").map(JsonValue.JsonArray::elements).orElse(List.of());
         if (recorder.attempts.size() != expAttempts.size()) {
             throw new AssertionError(
                     "observer attempts: got "
@@ -1413,14 +1908,17 @@ final class TckConformanceTest {
         }
         for (int i = 0; i < expAttempts.size(); i++) {
             JsonValue.JsonObject want = expAttempts.get(i).asObject().orElseThrow();
+            JsonValue.JsonObject.Builder withQueued = JsonValue.objectBuilder();
+            recorder.attempts.get(i).fields().forEach(withQueued::put);
+            withQueued.put("has_queued_ms", recorder.attempts.get(i).containsKey("queued_ms"));
+            JsonValue.JsonObject gotAttempt = withQueued.build();
             // safe_headers is compared exactly: a header outside the allowlist must be absent (§6.3).
             boolean headersDiffer = want.containsKey("safe_headers")
                     && !want.fields().get("safe_headers")
-                            .equals(recorder.attempts.get(i).fields().get("safe_headers"));
-            if (headersDiffer || !isSubset(want, recorder.attempts.get(i))) {
+                            .equals(gotAttempt.fields().get("safe_headers"));
+            if (headersDiffer || !isSubset(want, gotAttempt)) {
                 throw new AssertionError(
-                        "observer attempts[" + i + "]: got " + recorder.attempts.get(i)
-                                + ", exp " + want);
+                        "observer attempts[" + i + "]: got " + gotAttempt + ", exp " + want);
             }
         }
         if (recorder.calls.size() != 1) {
@@ -1438,9 +1936,9 @@ final class TckConformanceTest {
         call.fields().forEach(withTtft::put);
         withTtft.put("has_ttft", call.containsKey("ttft_ms"));
         withTtft.put("has_usage", call.containsKey("usage"));
-        JsonValue.JsonObject want = exp.getObject("call_end").orElseThrow();
-        if (!isSubset(want, withTtft.build())) {
-            throw new AssertionError("observer call_end: got " + call + ", exp " + want);
+        Optional<JsonValue.JsonObject> want = exp.getObject("call_end");
+        if (want.isPresent() && !isSubset(want.get(), withTtft.build())) {
+            throw new AssertionError("observer call_end: got " + call + ", exp " + want.get());
         }
         if (secret != null) {
             String all = recorder.attempts + " " + recorder.calls;
@@ -1516,7 +2014,11 @@ final class TckConformanceTest {
                             "phase mismatch: got " + phase.wireValue() + ", exp " + p.get());
                 }
             }
-            case LlmProviderError.RateLimited(var secs) -> {
+            case LlmProviderError.RateLimited(var reason, var secs) -> {
+                Optional<String> r = expErr.getString("reason");
+                if (r.isPresent() && !reason.wireValue().equals(r.get())) {
+                    throw new AssertionError("reason mismatch: got " + reason + ", exp " + r.get());
+                }
                 Optional<Long> s = expErr.getLong("retry_after_seconds");
                 if (s.isPresent() && !s.get().equals(secs)) {
                     throw new AssertionError(

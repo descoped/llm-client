@@ -28,10 +28,8 @@ import io.descoped.llm.client.streaming.ChunkStream;
 import io.descoped.llm.client.streaming.SseEvent;
 import io.descoped.llm.client.streaming.StreamingChunk;
 import java.net.URI;
-import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -99,7 +97,7 @@ public final class GeminiProvider implements LlmProvider {
         this.authMode = Objects.requireNonNull(authMode, "authMode");
         this.authApplier = Objects.requireNonNull(authApplier, "authApplier");
         this.vertexTarget = vertexTarget;
-        this.egress = new HttpEgress(Objects.requireNonNull(options, "options"));
+        this.egress = new HttpEgress(Objects.requireNonNull(options, "options"), profile);
         this.capabilities =
                 options.capabilitiesOverride() != null
                         ? options.capabilitiesOverride()
@@ -195,27 +193,23 @@ public final class GeminiProvider implements LlmProvider {
         byte[] payload = AdapterSupport.jsonBody(buildBody(request));
         URI uri = endpointUri(request.model(), false);
 
-        HttpEgress.UnaryResponse resp =
-                egress.sendUnaryWithRetry(cancel, () -> buildHttpRequest(uri, payload, false));
-
-        if (resp.status() < 200 || resp.status() >= 300) {
-            throw classifyError(
-                            resp.status(),
-                            resp.headers(),
-                            resp.body(),
-                            request.model(),
-                            egress.options().maxRetryAfter())
-                    .toException();
-        }
-
-        JsonValue val;
-        try {
-            val = JsonCodec.parse(resp.body());
-        } catch (IllegalArgumentException ex) {
-            throw new LlmProviderError.Parse("invalid Gemini JSON: " + ex.getMessage())
-                    .toException();
-        }
-        return parseBody(val, request.model());
+        String model = request.model();
+        return egress.unary(
+                cancel,
+                HttpEgress.CallSpec.dispatch(model),
+                () -> buildHttpRequest(uri, payload, false),
+                resp -> classifyError(resp, model),
+                body -> {
+                    JsonValue val;
+                    try {
+                        val = JsonCodec.parse(body);
+                    } catch (IllegalArgumentException ex) {
+                        throw new LlmProviderError.Parse("invalid Gemini JSON: " + ex.getMessage())
+                                .toException();
+                    }
+                    return parseBody(val, model);
+                },
+                LlmResponse::usage);
     }
 
     @Override
@@ -228,22 +222,15 @@ public final class GeminiProvider implements LlmProvider {
         byte[] payload = AdapterSupport.jsonBody(buildBody(request));
         URI uri = endpointUri(request.model(), true);
 
-        HttpEgress.StreamResponse resp =
-                egress.sendStreamWithRetry(cancel, () -> buildHttpRequest(uri, payload, true));
-
-        if (resp.status() < 200 || resp.status() >= 300) {
-            byte[] rawBody = egress.readErrorBody(resp.rawStream(), cancel);
-            throw classifyError(
-                            resp.status(),
-                            resp.headers(),
-                            rawBody,
-                            request.model(),
-                            egress.options().maxRetryAfter())
-                    .toException();
-        }
+        HttpEgress.StreamHead head =
+                egress.stream(
+                        cancel,
+                        HttpEgress.CallSpec.dispatchStream(request.model()),
+                        () -> buildHttpRequest(uri, payload, true),
+                        resp -> classifyError(resp, request.model()));
 
         List<StreamingChunk> initial = List.of(new StreamingChunk.ModelId(request.model()));
-        return egress.openSseStream(resp.rawStream(), initial, cancel, GeminiProvider::translateSse);
+        return egress.openSseStream(head, initial, cancel, GeminiProvider::translateSse);
     }
 
     @Override
@@ -260,29 +247,27 @@ public final class GeminiProvider implements LlmProvider {
         List<ModelInfo> models = new ArrayList<>();
         Set<String> seenTokens = new HashSet<>();
         String pageToken = null;
+        HttpEgress.CallSpec call = HttpEgress.CallSpec.listModels();
 
         for (int page = 1; page <= LlmProvider.MAX_MODEL_LIST_PAGES; page++) {
             URI uri = modelsUri(pageToken);
-            HttpEgress.UnaryResponse resp =
-                    egress.sendUnaryWithRetry(cancel, () -> buildGetRequest(uri));
-
-            if (resp.status() < 200 || resp.status() >= 300) {
-                throw classifyError(
-                                resp.status(),
-                                resp.headers(),
-                                resp.body(),
-                                "",
-                                egress.options().maxRetryAfter())
-                        .toException();
-            }
-
-            JsonValue parsed;
-            try {
-                parsed = JsonCodec.parse(resp.body());
-            } catch (IllegalArgumentException ex) {
-                throw new LlmProviderError.Parse("invalid Gemini models JSON: " + ex.getMessage())
-                        .toException();
-            }
+            JsonValue parsed =
+                    egress.unary(
+                            cancel,
+                            call,
+                            () -> buildGetRequest(uri),
+                            resp -> classifyError(resp, ""),
+                            body -> {
+                                try {
+                                    return JsonCodec.parse(body);
+                                } catch (IllegalArgumentException ex) {
+                                    throw new LlmProviderError.Parse(
+                                                    "invalid Gemini models JSON: "
+                                                            + ex.getMessage())
+                                            .toException();
+                                }
+                            },
+                            _ -> null);
             JsonValue.JsonObject root =
                     parsed.asObject()
                             .orElseThrow(
@@ -821,9 +806,8 @@ public final class GeminiProvider implements LlmProvider {
         return chunks;
     }
 
-    private static LlmProviderError classifyError(
-            int status, HttpHeaders headers, byte[] rawBody, String model, Duration maxRetryAfter) {
-        String raw = new String(rawBody, StandardCharsets.UTF_8);
+    private static LlmProviderError classifyError(HttpEgress.ErrorResponse resp, String model) {
+        String raw = new String(resp.body(), StandardCharsets.UTF_8);
         try {
             Optional<JsonValue.JsonObject> errOpt =
                     JsonCodec.parse(raw).asObject().flatMap(v -> v.getObject("error"));
@@ -832,7 +816,7 @@ public final class GeminiProvider implements LlmProvider {
                 String errStatus = err.getString("status").orElse("");
                 String msg = err.getString("message").orElse(raw);
                 String lower = msg.toLowerCase(Locale.ROOT);
-                if (status == 400
+                if (resp.status() == 400
                         && "INVALID_ARGUMENT".equals(errStatus)
                         && lower.contains("input token count")
                         && lower.contains("exceeds the maximum number of tokens")) {
@@ -840,11 +824,11 @@ public final class GeminiProvider implements LlmProvider {
                 }
                 String formatted =
                         err.getLong("code").map(c -> c + ": " + msg).orElse(msg);
-                return HttpEgress.classifyGenericStatus(status, headers, formatted, maxRetryAfter);
+                return HttpEgress.classifyGenericStatus(resp, formatted);
             }
         } catch (IllegalArgumentException ignored) {
             // Non-JSON error body.
         }
-        return HttpEgress.classifyGenericStatus(status, headers, raw, maxRetryAfter);
+        return HttpEgress.classifyGenericStatus(resp, raw);
     }
 }

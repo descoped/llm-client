@@ -67,7 +67,7 @@ func NewOpenAIResponsesProvider(
 		profile:      profile,
 		authMode:     cred.AuthMode(),
 		authHeader:   newSecretBytes(authHeader),
-		egress:       newHTTPEgress(options),
+		egress:       newHTTPEgress(options, profile),
 		capabilities: caps,
 	}, nil
 }
@@ -179,36 +179,30 @@ func (p *OpenAIResponsesProvider) Dispatch(ctx context.Context, req LlmRequest) 
 	}
 	url := p.endpointURL()
 
-	status, headers, rawBody, err := p.egress.sendUnaryWithRetry(ctx, func(reqCtx context.Context) (*http.Request, error) {
-		authVal, err := p.authHeaderString()
-		if err != nil {
-			return nil, err
-		}
-		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(bodyBytes))
-		if err != nil {
-			return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-		}
-		httpReq.Header.Set("Authorization", authVal)
-		httpReq.Header.Set("Content-Type", "application/json")
-		return httpReq, nil
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	if status < 200 || status >= 300 {
-		if classified, msg, ok := parseOpenAIError(status, rawBody, req.Model); ok {
-			return nil, classified
-		} else {
-			return nil, classifyGenericStatus(status, headers, msg, p.egress.Options().MaxRetryAfter)
-		}
-	}
-
-	val, err := decodeJSONMap(rawBody)
-	if err != nil {
-		return nil, NewParseError(fmt.Sprintf("invalid Responses JSON: %v", err))
-	}
-	return parseResponsesBody(val, req.Model)
+	return unaryCall(p.egress, ctx, dispatchCall(req.Model),
+		func(reqCtx context.Context) (*http.Request, error) {
+			authVal, err := p.authHeaderString()
+			if err != nil {
+				return nil, err
+			}
+			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(bodyBytes))
+			if err != nil {
+				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
+			}
+			httpReq.Header.Set("Authorization", authVal)
+			httpReq.Header.Set("Content-Type", "application/json")
+			return httpReq, nil
+		},
+		func(r errorResponse) *LlmProviderError { return classifyOpenAIError(r, req.Model) },
+		func(rawBody []byte) (*LlmResponse, error) {
+			val, err := decodeJSONMap(rawBody)
+			if err != nil {
+				return nil, NewParseError(fmt.Sprintf("invalid Responses JSON: %v", err))
+			}
+			return parseResponsesBody(val, req.Model)
+		},
+		responseUsage,
+	)
 }
 
 func (p *OpenAIResponsesProvider) DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error) {
@@ -231,35 +225,25 @@ func (p *OpenAIResponsesProvider) DispatchStream(ctx context.Context, req LlmReq
 	}
 	url := p.endpointURL()
 
-	resp, cancelReq, err := p.egress.sendStreamWithRetry(ctx, func(reqCtx context.Context) (*http.Request, error) {
-		authVal, err := p.authHeaderString()
-		if err != nil {
-			return nil, err
-		}
-		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(bodyBytes))
-		if err != nil {
-			return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-		}
-		httpReq.Header.Set("Authorization", authVal)
-		httpReq.Header.Set("Content-Type", "application/json")
-		httpReq.Header.Set("Accept", "text/event-stream")
-		return httpReq, nil
-	})
+	head, err := p.egress.stream(ctx, dispatchStreamCall(req.Model),
+		func(reqCtx context.Context) (*http.Request, error) {
+			authVal, err := p.authHeaderString()
+			if err != nil {
+				return nil, err
+			}
+			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(bodyBytes))
+			if err != nil {
+				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
+			}
+			httpReq.Header.Set("Authorization", authVal)
+			httpReq.Header.Set("Content-Type", "application/json")
+			httpReq.Header.Set("Accept", "text/event-stream")
+			return httpReq, nil
+		},
+		func(r errorResponse) *LlmProviderError { return classifyOpenAIError(r, req.Model) },
+	)
 	if err != nil {
 		return nil, err
-	}
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		headers := resp.Header.Clone()
-		rawBody, readErr := p.egress.readErrorBody(ctx, resp, cancelReq)
-		if readErr != nil {
-			return nil, readErr
-		}
-		if classified, msg, ok := parseOpenAIError(resp.StatusCode, rawBody, req.Model); ok {
-			return nil, classified
-		} else {
-			return nil, classifyGenericStatus(resp.StatusCode, headers, msg, p.egress.Options().MaxRetryAfter)
-		}
 	}
 
 	initial := []StreamingChunk{ModelIDChunk{Model: req.Model}}
@@ -268,7 +252,7 @@ func (p *OpenAIResponsesProvider) DispatchStream(ctx context.Context, req LlmReq
 		openItems: make(map[uint64]string),
 		callArgs:  make(map[uint64]*strings.Builder),
 	}
-	return p.egress.spawnSSEStream(ctx, resp, cancelReq, initial, translator.translate), nil
+	return p.egress.spawnSSEStream(ctx, head, initial, translator.translate), nil
 }
 
 func (p *OpenAIResponsesProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
@@ -279,29 +263,32 @@ func (p *OpenAIResponsesProvider) ListModels(ctx context.Context) ([]ModelInfo, 
 		ctx = context.Background()
 	}
 	endpoint := p.modelsURL()
-	status, headers, rawBody, err := p.egress.sendUnaryWithRetry(ctx, func(reqCtx context.Context) (*http.Request, error) {
-		authVal, err := p.authHeaderString()
-		if err != nil {
-			return nil, err
-		}
-		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
-		if err != nil {
-			return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
-		}
-		httpReq.Header.Set("Authorization", authVal)
-		return httpReq, nil
-	})
-	if err != nil {
-		return nil, err
+	return unaryCall(p.egress, ctx, listModelsCall(),
+		func(reqCtx context.Context) (*http.Request, error) {
+			authVal, err := p.authHeaderString()
+			if err != nil {
+				return nil, err
+			}
+			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
+			if err != nil {
+				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
+			}
+			httpReq.Header.Set("Authorization", authVal)
+			return httpReq, nil
+		},
+		func(r errorResponse) *LlmProviderError { return classifyOpenAIError(r, "") },
+		func(rawBody []byte) ([]ModelInfo, error) { return parseOpenAIModelsList(p, rawBody, false) },
+		noUsage[[]ModelInfo],
+	)
+}
+
+// classifyOpenAIError classifies a non-2xx OpenAI-family answer.
+func classifyOpenAIError(r errorResponse, model string) *LlmProviderError {
+	if classified, msg, ok := parseOpenAIError(r.status, r.body, model); ok {
+		return classified
+	} else {
+		return classifyGenericStatus(r, msg)
 	}
-	if status < 200 || status >= 300 {
-		if classified, msg, ok := parseOpenAIError(status, rawBody, ""); ok {
-			return nil, classified
-		} else {
-			return nil, classifyGenericStatus(status, headers, msg, p.egress.Options().MaxRetryAfter)
-		}
-	}
-	return parseOpenAIModelsList(p, rawBody, false)
 }
 
 func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {

@@ -198,19 +198,96 @@
       ]
     },
     {
+      "name": "limiter-aimd",
+      "layer": "vectors",
+      "file": "vectors/limiter-aimd.json",
+      "cases": [
+        "vectors/limiter/admit-up-to-limit-then-queue",
+        "vectors/limiter/keys-are-independent",
+        "vectors/limiter/key-provider",
+        "vectors/limiter/grow-after-window",
+        "vectors/limiter/cut-without-hint",
+        "vectors/limiter/cut-with-hint-and-pause",
+        "vectors/limiter/one-cut-per-epoch",
+        "vectors/limiter/pause-applies-in-old-epoch",
+        "vectors/limiter/floor-at-min-limit",
+        "vectors/limiter/pause-capped-at-max-pause",
+        "vectors/limiter/refuse-when-pause-outlasts-queue-wait",
+        "vectors/limiter/refuse-after-queue-wait",
+        "vectors/limiter/quota-and-errors-only-free",
+        "vectors/limiter/release-unknown-ignored",
+        "vectors/limiter/withdraw-a-waiting-attempt",
+        "vectors/limiter/growth-counts-old-epoch",
+        "vectors/limiter/step-order-across-keys",
+        "vectors/limiter/list-models-keys-on-provider",
+        "vectors/limiter/construct-defaults",
+        "vectors/limiter/construct-initial-above-max",
+        "vectors/limiter/construct-min-zero",
+        "vectors/limiter/construct-factor-one",
+        "vectors/limiter/construct-factor-zero"
+      ]
+    },
+    {
       "name": "retry-policy",
       "layer": "vectors",
       "file": "vectors/retry-policy.json",
       "cases": [
-        "vectors/retry/exponential-backoff-curve",
-        "vectors/retry/retry-after-integer-seconds",
-        "vectors/retry/retry-after-zero-honored",
-        "vectors/retry/retry-after-capped-at-max",
-        "vectors/retry/retry-after-http-date-future",
-        "vectors/retry/retry-after-http-date-past-zero",
-        "vectors/retry/retry-after-invalid-returns-null",
-        "vectors/retry/retry-after-huge-integer-capped",
-        "vectors/retry/retry-after-non-ascii-whitespace-invalid"
+        "vectors/retry/hint-retry-after-seconds-trimmed",
+        "vectors/retry/hint-retry-after-zero",
+        "vectors/retry/hint-retry-after-uncapped",
+        "vectors/retry/hint-retry-after-http-date-future",
+        "vectors/retry/hint-retry-after-http-date-past",
+        "vectors/retry/hint-retry-after-decimal-none",
+        "vectors/retry/hint-retry-after-negative-none",
+        "vectors/retry/hint-retry-after-huge-saturates",
+        "vectors/retry/hint-retry-after-nbsp-none",
+        "vectors/retry/hint-retry-after-ms",
+        "vectors/retry/hint-retry-after-ms-wins",
+        "vectors/retry/hint-retry-after-ms-invalid-falls-back",
+        "vectors/retry/hint-absent",
+        "vectors/retry/reason-openai-insufficient-quota",
+        "vectors/retry/reason-openai-credit-balance",
+        "vectors/retry/reason-openai-project-spend",
+        "vectors/retry/reason-compatible-org-spend",
+        "vectors/retry/reason-openai-rate",
+        "vectors/retry/reason-openai-not-json",
+        "vectors/retry/reason-anthropic-spend-limit",
+        "vectors/retry/reason-anthropic-ramp",
+        "vectors/retry/reason-anthropic-plain",
+        "vectors/retry/reason-anthropic-openai-shape-ignored",
+        "vectors/retry/reason-gemini-always-rate",
+        "vectors/retry/reason-openrouter-always-rate",
+        "vectors/retry/rate-limit-first-backoff-r0",
+        "vectors/retry/rate-limit-first-backoff-r-half",
+        "vectors/retry/rate-limit-third-backoff",
+        "vectors/retry/rate-limit-sixth-backoff-ceiling",
+        "vectors/retry/rate-limit-floor",
+        "vectors/retry/rate-limit-budget-spent",
+        "vectors/retry/rate-limit-zero-retries",
+        "vectors/retry/rate-limit-hint",
+        "vectors/retry/rate-limit-hint-capped",
+        "vectors/retry/rate-limit-hint-zero",
+        "vectors/retry/rate-limit-quota-stops",
+        "vectors/retry/rate-limit-limiter-stops",
+        "vectors/retry/rate-limit-transient-stops",
+        "vectors/retry/rate-limit-http-stops",
+        "vectors/retry/resilient-transient",
+        "vectors/retry/resilient-transient-hint",
+        "vectors/retry/resilient-http",
+        "vectors/retry/resilient-rate",
+        "vectors/retry/resilient-timeout-stops",
+        "vectors/retry/resilient-status-stops",
+        "vectors/retry/resilient-quota-stops",
+        "vectors/retry/resilient-elapsed-at-bound",
+        "vectors/retry/resilient-elapsed-past-bound",
+        "vectors/retry/resilient-budget-spent",
+        "vectors/retry/no-retry",
+        "vectors/retry/construct-ceiling-below-base",
+        "vectors/retry/construct-resilient-ceiling-below-base",
+        "vectors/retry/construct-defaults",
+        "vectors/retry/construct-zero-durations",
+        "vectors/retry/random-one-taken-as-zero",
+        "vectors/retry/random-negative-taken-as-zero"
       ]
     },
     {
@@ -323,7 +400,9 @@
         "wire/anthropic/err-unary-tool-input-number-overflows-double",
         "wire/anthropic/err-400-body-number-overflows-double-classified-from-raw-text",
         "wire/anthropic/err-unary-tool-input-non-finite",
-        "wire/anthropic/err-429-zero-retries-caller-paces"
+        "wire/anthropic/err-429-zero-retries-caller-paces",
+        "wire/anthropic/err-429-spend-limit-not-retried",
+        "wire/anthropic/resilient-no-retry-after-2xx-head"
       ]
     },
     {
@@ -349,7 +428,8 @@
         "wire/gemini/usage-beyond-2-53-unreported-and-sum-capped",
         "wire/gemini/err-unary-function-args-number-overflows-double",
         "wire/gemini/err-400-body-number-overflows-double-classified-from-raw-text",
-        "wire/gemini/tools-send-parameters-json-schema"
+        "wire/gemini/tools-send-parameters-json-schema",
+        "wire/gemini/resilient-retries-503-backoff"
       ]
     },
     {
@@ -397,7 +477,8 @@
         "wire/openai-chat/usage-counts-written-with-fraction-or-exponent-unreported",
         "wire/openai-chat/usage-counts-beyond-2-53-unreported",
         "wire/openai-chat/err-400-body-number-overflows-double-classified-from-raw-text",
-        "wire/openai-chat/replay-tool-arguments-canonical-json"
+        "wire/openai-chat/replay-tool-arguments-canonical-json",
+        "wire/openai-chat/azure-retry-after-ms-honoured"
       ]
     },
     {
@@ -448,7 +529,19 @@
         "wire/openai-responses/stream-abandoned-after-first-output",
         "wire/openai-responses/stream-tool-call-chunks-arrive-live",
         "wire/openai-responses/err-unary-tool-args-number-overflows-double",
-        "wire/openai-responses/replay-tool-arguments-canonical-json"
+        "wire/openai-responses/replay-tool-arguments-canonical-json",
+        "wire/openai-responses/err-429-insufficient-quota-not-retried",
+        "wire/openai-responses/default-policy-does-not-retry-503",
+        "wire/openai-responses/resilient-retries-503-with-retry-after",
+        "wire/openai-responses/no-retry-policy-returns-429-at-once",
+        "wire/openai-responses/scripted-policy-receives-contexts",
+        "wire/openai-responses/scripted-policy-may-retry-a-400",
+        "wire/openai-responses/scripted-policy-not-consulted-for-redirect",
+        "wire/openai-responses/recording-limiter-acquire-and-release",
+        "wire/openai-responses/aimd-refuses-while-paused",
+        "wire/openai-responses/scripted-invalid-decision-is-internal",
+        "wire/openai-responses/recording-limiter-stream-drained",
+        "wire/openai-responses/recording-limiter-stream-abandoned"
       ]
     },
     {

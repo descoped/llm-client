@@ -27,6 +27,35 @@ impl UpstreamTimeoutPhase {
     }
 }
 
+/// Why a call ended as `rate_limited` (`spec/v0.1.md` §2.6, §6.2.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RateLimitReason {
+    /// The vendor's rate limit answered `429`; retrying later can succeed.
+    Rate,
+    /// The `429` says the account's credit, spend or billing limit is reached; retrying cannot
+    /// succeed until the account changes.
+    Quota,
+    /// The caller's `Limiter` refused to admit the attempt.
+    Limiter,
+}
+
+impl RateLimitReason {
+    pub const ALL: [RateLimitReason; 3] = [
+        RateLimitReason::Rate,
+        RateLimitReason::Quota,
+        RateLimitReason::Limiter,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Rate => "rate",
+            Self::Quota => "quota",
+            Self::Limiter => "limiter",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Error, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum LlmProviderError {
@@ -47,8 +76,9 @@ pub enum LlmProviderError {
     },
     #[error("request filtered: {reason:?}")]
     Filtered { reason: SafetyCategory },
-    #[error("rate limited")]
+    #[error("rate limited ({})", reason.as_str())]
     RateLimited {
+        reason: RateLimitReason,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         retry_after_seconds: Option<u64>,
     },

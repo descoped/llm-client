@@ -8,11 +8,10 @@ from enum import StrEnum
 from typing import Any, assert_never
 from urllib.parse import quote, quote_plus
 
-import httpx
-
 from descoped_llm_client.adapters._common import (
     as_nonneg_int,
     as_token_count,
+    classify_generic_status,
     encode_path_segment,
     json_body,
     json_in_string,
@@ -27,8 +26,8 @@ from descoped_llm_client.credential import (
     ProviderCredential,
     _clone_credential,
 )
-from descoped_llm_client.egress import ChunkStream, HttpEgress, classify_generic_status
-from descoped_llm_client.error import LlmProviderError
+from descoped_llm_client.egress import CallSpec, ChunkStream, ErrorResponse, HttpEgress
+from descoped_llm_client.error import LlmProviderError, RateLimitReason
 from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import (
     CancellationToken,
@@ -156,7 +155,7 @@ class OpenAiChatProvider(LlmProvider):
             else _DEFAULT_CAPABILITIES
         )
         try:
-            self._egress = HttpEgress(opts)
+            self._egress = HttpEgress(opts, profile)
         except BaseException:
             # The egress refuses an observer (spec §6.5); wipe the copy of the secret made above.
             if api_key_cred is not None:
@@ -257,23 +256,15 @@ class OpenAiChatProvider(LlmProvider):
             headers["accept"] = "text/event-stream"
         return headers
 
-    def _classify_error(
-        self,
-        status: int,
-        headers: httpx.Headers,
-        raw_body: bytes,
-        model: str,
-    ) -> LlmProviderError:
+    def _classify_error(self, resp: ErrorResponse, model: str) -> LlmProviderError:
         if self._dialect is _ChatDialect.OPENROUTER:
-            or_err = _classify_openrouter_error(status, raw_body)
+            or_err = _classify_openrouter_error(resp.status, resp.body)
             if or_err is not None:
                 return or_err
-        classified = parse_openai_error(status, raw_body, model)
+        classified = parse_openai_error(resp.status, resp.body, model)
         if isinstance(classified, LlmProviderError):
             return classified
-        return classify_generic_status(
-            status, headers, classified, self._egress.options.max_retry_after
-        )
+        return classify_generic_status(resp, classified)
 
     def name(self) -> str:
         return self._profile.id
@@ -306,32 +297,35 @@ class OpenAiChatProvider(LlmProvider):
         )
         url = self._endpoint_url()
 
-        status, headers, raw_body = await self._egress.send_unary_with_retry(
+        model = req.model
+        is_openrouter = self._dialect is _ChatDialect.OPENROUTER
+
+        def parse(raw_body: bytes) -> LlmResponse:
+            try:
+                val = _loads_strict_json(raw_body)
+            except (ValueError, RecursionError) as exc:
+                raise LlmProviderError.parse(f"invalid Chat Completions JSON: {exc}") from exc
+            if not isinstance(val, dict):
+                raise LlmProviderError.parse("invalid Chat Completions JSON: root must be object")
+            err_obj = val.get("error")
+            if isinstance(err_obj, dict):
+                raise _classify_chat_error_object(
+                    err_obj,
+                    raw_body.decode("utf-8", errors="replace"),
+                    model=model,
+                    is_openrouter=is_openrouter,
+                )
+            return _parse_chat_body(val, model, is_openrouter=is_openrouter)
+
+        return await self._egress.unary(
             cancel,
+            CallSpec.dispatch(model),
             lambda client: client.build_request(
                 "POST", url, headers=self._headers(stream=False), content=json_body(body)
             ),
-        )
-
-        if not (200 <= status < 300):
-            raise self._classify_error(status, headers, raw_body, req.model)
-
-        try:
-            val = _loads_strict_json(raw_body)
-        except (ValueError, RecursionError) as exc:
-            raise LlmProviderError.parse(f"invalid Chat Completions JSON: {exc}") from exc
-        if not isinstance(val, dict):
-            raise LlmProviderError.parse("invalid Chat Completions JSON: root must be object")
-        err_obj = val.get("error")
-        if isinstance(err_obj, dict):
-            raise _classify_chat_error_object(
-                err_obj,
-                raw_body.decode("utf-8", errors="replace"),
-                model=req.model,
-                is_openrouter=self._dialect is _ChatDialect.OPENROUTER,
-            )
-        return _parse_chat_body(
-            val, req.model, is_openrouter=self._dialect is _ChatDialect.OPENROUTER
+            lambda resp: self._classify_error(resp, model),
+            parse,
+            lambda response: response.usage,
         )
 
     async def dispatch_stream(
@@ -350,25 +344,21 @@ class OpenAiChatProvider(LlmProvider):
         )
         url = self._endpoint_url()
 
-        resp = await self._egress.send_stream_with_retry(
+        head = await self._egress.stream(
             cancel,
+            CallSpec.dispatch_stream(req.model),
             lambda client: client.build_request(
                 "POST", url, headers=self._headers(stream=True), content=json_body(body)
             ),
+            lambda resp: self._classify_error(resp, req.model),
         )
-
-        status = resp.status_code
-        if not (200 <= status < 300):
-            headers = httpx.Headers(resp.headers)
-            raw_body = await self._egress.read_error_body(resp, cancel)
-            raise self._classify_error(status, headers, raw_body, req.model)
 
         initial = [ModelIdChunk(model=req.model)]
         translator = _ChatStreamTranslator(
             is_openrouter=self._dialect is _ChatDialect.OPENROUTER,
             model=req.model,
         )
-        return self._egress.iter_sse_stream(resp, initial, cancel, translator.translate)
+        return self._egress.iter_sse_stream(head, initial, cancel, translator.translate)
 
     async def list_models(
         self,
@@ -379,16 +369,17 @@ class OpenAiChatProvider(LlmProvider):
         if self._closed:
             raise LlmProviderError.configuration("provider has been closed")
         url = self._models_url()
-        status, headers, raw_body = await self._egress.send_unary_with_retry(
+        return await self._egress.unary(
             cancel,
+            CallSpec.list_models(),
             lambda client: client.build_request(
                 "GET", url, headers=self._auth_and_vendor_headers()
             ),
-        )
-        if not (200 <= status < 300):
-            raise self._classify_error(status, headers, raw_body, "")
-        return parse_openai_models_list(
-            self, raw_body, include_openrouter_fields=self._dialect is _ChatDialect.OPENROUTER
+            lambda resp: self._classify_error(resp, ""),
+            lambda raw_body: parse_openai_models_list(
+                self, raw_body, include_openrouter_fields=self._dialect is _ChatDialect.OPENROUTER
+            ),
+            lambda _models: None,
         )
 
     async def aclose(self) -> None:
@@ -752,7 +743,7 @@ def _classify_chat_error_object(
     if code == "context_length_exceeded" or err_ty == "exceed_context_size_error":
         return LlmProviderError.context_exceeded(model=model)
     if status == 429 or err_ty == "rate_limit_error" or code == "rate_limit_exceeded":
-        return LlmProviderError.rate_limited()
+        return LlmProviderError.rate_limited(RateLimitReason.RATE)
     if (status is not None and 500 <= status <= 599) or err_ty in (
         "server_error",
         "overloaded_error",

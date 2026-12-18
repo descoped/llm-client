@@ -21,6 +21,7 @@ import io.descoped.llm.client.ToolChoice;
 import io.descoped.llm.client.ToolDefinition;
 import io.descoped.llm.client.UpstreamRoute;
 import io.descoped.llm.client.error.LlmProviderError;
+import io.descoped.llm.client.error.RateLimitReason;
 import io.descoped.llm.client.internal.egress.HttpEgress;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
@@ -30,7 +31,6 @@ import io.descoped.llm.client.streaming.SseEvent;
 import io.descoped.llm.client.streaming.StreamingChunk;
 import java.math.BigDecimal;
 import java.net.URI;
-import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -97,7 +97,7 @@ public final class OpenAiChatProvider implements LlmProvider {
         this.authMode = Objects.requireNonNull(authMode, "authMode");
         this.authApplier = Objects.requireNonNull(authApplier, "authApplier");
         this.dialect = Objects.requireNonNull(dialect, "dialect");
-        this.egress = new HttpEgress(Objects.requireNonNull(options, "options"));
+        this.egress = new HttpEgress(Objects.requireNonNull(options, "options"), profile);
         this.capabilities =
                 options.capabilitiesOverride() != null
                         ? options.capabilitiesOverride()
@@ -233,21 +233,19 @@ public final class OpenAiChatProvider implements LlmProvider {
         return rb.build();
     }
 
-    private LlmProviderError classifyError(
-            int status, HttpHeaders headers, byte[] rawBody, String model) {
+    private LlmProviderError classifyError(HttpEgress.ErrorResponse resp, String model) {
         if (dialect == ChatDialect.OPENROUTER) {
-            Optional<LlmProviderError> orErr = classifyOpenRouterError(status, rawBody);
+            Optional<LlmProviderError> orErr = classifyOpenRouterError(resp.status(), resp.body());
             if (orErr.isPresent()) {
                 return orErr.get();
             }
         }
         AdapterSupport.OpenAiErrorParse err =
-                AdapterSupport.parseOpenAiError(status, rawBody, model);
+                AdapterSupport.parseOpenAiError(resp.status(), resp.body(), model);
         if (err.classified() != null) {
             return err.classified();
         }
-        return HttpEgress.classifyGenericStatus(
-                status, headers, err.fallbackMessage(), egress.options().maxRetryAfter());
+        return HttpEgress.classifyGenericStatus(resp, err.fallbackMessage());
     }
 
     @Override
@@ -281,31 +279,31 @@ public final class OpenAiChatProvider implements LlmProvider {
                 AdapterSupport.jsonBody(buildBody(request, false, dialect, egress.options()));
         URI uri = endpointUri();
 
-        HttpEgress.UnaryResponse resp =
-                egress.sendUnaryWithRetry(cancel, () -> buildHttpRequest(uri, payload, false));
-
-        if (resp.status() < 200 || resp.status() >= 300) {
-            throw classifyError(resp.status(), resp.headers(), resp.body(), request.model())
-                    .toException();
-        }
-
-        JsonValue val;
-        try {
-            val = JsonCodec.parse(resp.body());
-        } catch (IllegalArgumentException ex) {
-            throw new LlmProviderError.Parse("invalid Chat Completions JSON: " + ex.getMessage())
-                    .toException();
-        }
-        Optional<JsonValue.JsonObject> errObj = val.asObject().flatMap(o -> o.getObject("error"));
-        if (errObj.isPresent()) {
-            throw classifyErrorObject(
-                            errObj.get(),
-                            resp.body(),
-                            request.model(),
-                            dialect == ChatDialect.OPENROUTER)
-                    .toException();
-        }
-        return parseBody(val, request.model(), dialect == ChatDialect.OPENROUTER);
+        String model = request.model();
+        boolean isOpenRouter = dialect == ChatDialect.OPENROUTER;
+        return egress.unary(
+                cancel,
+                HttpEgress.CallSpec.dispatch(model),
+                () -> buildHttpRequest(uri, payload, false),
+                resp -> classifyError(resp, model),
+                body -> {
+                    JsonValue val;
+                    try {
+                        val = JsonCodec.parse(body);
+                    } catch (IllegalArgumentException ex) {
+                        throw new LlmProviderError.Parse(
+                                        "invalid Chat Completions JSON: " + ex.getMessage())
+                                .toException();
+                    }
+                    Optional<JsonValue.JsonObject> errObj =
+                            val.asObject().flatMap(o -> o.getObject("error"));
+                    if (errObj.isPresent()) {
+                        throw classifyErrorObject(errObj.get(), body, model, isOpenRouter)
+                                .toException();
+                    }
+                    return parseBody(val, model, isOpenRouter);
+                },
+                LlmResponse::usage);
     }
 
     @Override
@@ -319,19 +317,17 @@ public final class OpenAiChatProvider implements LlmProvider {
                 AdapterSupport.jsonBody(buildBody(request, true, dialect, egress.options()));
         URI uri = endpointUri();
 
-        HttpEgress.StreamResponse resp =
-                egress.sendStreamWithRetry(cancel, () -> buildHttpRequest(uri, payload, true));
-
-        if (resp.status() < 200 || resp.status() >= 300) {
-            byte[] rawBody = egress.readErrorBody(resp.rawStream(), cancel);
-            throw classifyError(resp.status(), resp.headers(), rawBody, request.model())
-                    .toException();
-        }
+        HttpEgress.StreamHead head =
+                egress.stream(
+                        cancel,
+                        HttpEgress.CallSpec.dispatchStream(request.model()),
+                        () -> buildHttpRequest(uri, payload, true),
+                        resp -> classifyError(resp, request.model()));
 
         List<StreamingChunk> initial = List.of(new StreamingChunk.ModelId(request.model()));
         ChatStreamTranslator translator =
                 new ChatStreamTranslator(dialect == ChatDialect.OPENROUTER, request.model());
-        return egress.openSseStream(resp.rawStream(), initial, cancel, translator::translate);
+        return egress.openSseStream(head, initial, cancel, translator::translate);
     }
 
     @Override
@@ -341,15 +337,15 @@ public final class OpenAiChatProvider implements LlmProvider {
         checkNotClosed();
         URI uri = modelsUri();
 
-        HttpEgress.UnaryResponse resp =
-                egress.sendUnaryWithRetry(cancel, () -> buildGetRequest(uri));
-
-        if (resp.status() < 200 || resp.status() >= 300) {
-            throw classifyError(resp.status(), resp.headers(), resp.body(), "").toException();
-        }
-
-        return AdapterSupport.parseOpenAiModelsList(
-                this, resp.body(), dialect == ChatDialect.OPENROUTER);
+        return egress.unary(
+                cancel,
+                HttpEgress.CallSpec.listModels(),
+                () -> buildGetRequest(uri),
+                resp -> classifyError(resp, ""),
+                body ->
+                        AdapterSupport.parseOpenAiModelsList(
+                                this, body, dialect == ChatDialect.OPENROUTER),
+                _ -> null);
     }
 
     @Override
@@ -763,7 +759,7 @@ public final class OpenAiChatProvider implements LlmProvider {
         if (status == 429
                 || "rate_limit_error".equals(type)
                 || "rate_limit_exceeded".equals(codeStr)) {
-            return new LlmProviderError.RateLimited(null);
+            return new LlmProviderError.RateLimited(RateLimitReason.RATE, null);
         }
         AdapterSupport.OpenAiErrorParse parsedErr =
                 AdapterSupport.parseOpenAiError(
