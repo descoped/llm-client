@@ -72,9 +72,10 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["kind"],
+          "required": ["kind", "reason"],
           "properties": {
             "kind": { "const": "rate_limited" },
+            "reason": { "enum": ["rate", "quota", "limiter"] },
             "retry_after_seconds": { "type": ["integer", "null"], "minimum": 0 }
           }
         },

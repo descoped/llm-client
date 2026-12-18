@@ -105,7 +105,7 @@ HTTP `3xx` redirects so authorization headers cannot leak across origins or down
 cancellation wins same-poll ties and surfaces as `cancelled`, as detailed in [Errors](guide/errors.md).
 
 `ClientOptions.observer` is the single telemetry hook, emitting closed, secret-free attempt and call events with a
-6-item diagnostic header allowlist. The client contains any observer exception or panic so telemetry cannot alter a
+safe diagnostic header allowlist. The client contains any observer exception or panic so telemetry cannot alter a
 call. Built-in loggers, metrics, and trace exporters are omitted; see [Observer](guide/observer.md) to wire your own
 stack.
 

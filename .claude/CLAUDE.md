@@ -83,10 +83,13 @@ disagrees with a TCK case, fix the language, not the fixture, unless `spec/v0.1.
   producing the exact same `LlmResponse` (including `FinishReason`) as `dispatch()`. Every `AggregatorError` maps to
   `LlmProviderError.parse`.
 - **Egress & errors:** configurable timeouts (`connect = 30 s`, `unary_deadline = 120 s`, `awaiting_response = 600 s`,
-  `stream_idle = 600 s` on raw wire bytes). `RateLimitRetry` retries only `429` (max 6 / 7 attempts, `Retry-After`
-  delta-seconds or RFC 9110 HTTP-date capped at `60 s`, else deterministic `0.5 s`..`8 s` backoff, re-invoking the send
-  closure, cancellable while sleeping). HTTP 3xx redirects are never followed (fail closed as `status`). Only the 6-item
-  safe diagnostic header allowlist reaches the observer (`ClientOptions.observer`, the one telemetry hook, spec §6.5: closed,
+  `stream_idle = 600 s` on raw wire bytes). Retries follow the pluggable `RetryPolicy` (spec §6.2): the default
+  `RateLimitRetry` retries only a `429` rate limit (`reason: rate`; max 6 retries, a `retry-after-ms` or `Retry-After`
+  delay hint capped at `60 s`, else equal-jitter `0.5 s`..`8 s` backoff with an injectable random source, re-invoking
+  the send closure, cancellable while waiting); `ResilientRetry` (opt-in) also retries `transient` and `http` before a
+  `2xx` head; `NoRetry` never retries. A quota `429` is never retried. Nothing is retried after a `2xx` head. An
+  optional `Limiter` (shipped: `AimdLimiter`, with the pure `AimdCore`) admits each attempt. HTTP 3xx redirects are
+  never followed (fail closed as `status`). Only the safe diagnostic header allowlist (spec §6.3) reaches the observer (`ClientOptions.observer`, the one telemetry hook, spec §6.5: closed,
   secret-free events; no logging beyond it). Cooperative cancellation surfaces exclusively as
   `LlmProviderError.cancelled` (in Python 3.11+, native `asyncio.CancelledError` aborts in-flight I/O cleanly and
   re-raises `asyncio.CancelledError` so `asyncio.timeout`/`wait_for`/`TaskGroup` work properly).
