@@ -664,13 +664,18 @@ export async function runAnthropicEdges(
     const timeout = new Promise<"timeout">((resolve) => {
       timer = setTimeout(() => resolve("timeout"), CANCEL_WAIT_MS);
     });
+    const consumed = consume();
+    // A late rejection after the timeout has already failed the check is not unhandled.
+    consumed.catch(() => {});
     let outcome: "cancelled" | "ended" | "timeout";
     try {
-      outcome = await Promise.race([consume(), timeout]);
+      outcome = await Promise.race([consumed, timeout]);
     } finally {
       clearTimeout(timer);
     }
     if (outcome === "timeout") {
+      // Stop the live stream so it is not read (and billed) on after the check failed.
+      controller.abort();
       throw fail("cancel_stream", "no cancelled within 30 s");
     }
     if (outcome === "ended") {

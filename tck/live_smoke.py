@@ -122,6 +122,8 @@ OK = re.compile(
     r"(?: input_tokens=(\d+) output_tokens=(\d+)(?: cached_tokens=(\d+))?"
     r"| models=\d+|( refused_by_model))"
 )
+# A check sending one request per parameter (sampling) names each refused one `<name>:refused`.
+REFUSED_PARAM = re.compile(r"\b(\w+):refused\b")
 FAIL = re.compile(r"\[smoke\] FAIL (\w+)")
 # The order every runner checks a target in: a failure is at the first check not reported ok.
 # anthropic adds prompt_cache (the one vendor whose wire the caching flag changes) and its edge
@@ -250,6 +252,7 @@ def run_language(lang: str, chosen: dict[str, dict[str, str]]) -> tuple[dict[str
                 outcome.cached_tokens += int(m.group(5) or 0)
                 if m.group(6):
                     outcome.refused.append(m.group(2))
+                outcome.refused.extend(f"{m.group(2)}:{p}" for p in REFUSED_PARAM.findall(line))
         elif m := FAIL.search(line):
             outcome = outcomes.get(m.group(1))
             if outcome is not None and outcome.failed_at is None:

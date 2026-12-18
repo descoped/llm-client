@@ -464,8 +464,6 @@ async fn run_smoke_target(
 // inputs; `direct` serves the calls whose request carries an earlier reply (or a stream), and
 // `bad_key` holds a credential Anthropic refuses.
 
-/// A `400` saying the model does not accept a request feature: the vendor's choice per model,
-/// reported as `refused_by_model` rather than failed.
 fn anthropic_bad_key_provider(base_url: Option<&str>) -> Arc<dyn LlmProvider> {
     let mut params = ProviderProfileParams::new("smoke-anthropic-bad-key", ProviderKind::Anthropic);
     if let Some(url) = base_url {
@@ -476,6 +474,8 @@ fn anthropic_bad_key_provider(base_url: Option<&str>) -> Arc<dyn LlmProvider> {
     create_provider(profile, Some(credential), ClientOptions::default()).expect("bad-key provider")
 }
 
+/// A `400` saying the model does not accept a request feature: the vendor's choice per model,
+/// reported as `refused_by_model` rather than failed.
 fn refused_by_model(err: &LlmProviderError) -> bool {
     match err {
         LlmProviderError::Status {
