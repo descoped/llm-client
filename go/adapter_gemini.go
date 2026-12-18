@@ -558,9 +558,9 @@ func buildGeminiBody(req LlmRequest) (map[string]any, error) {
 		decls := make([]any, 0, len(req.Tools))
 		for _, t := range req.Tools {
 			decls = append(decls, map[string]any{
-				"name":        t.Name,
-				"description": t.Description,
-				"parameters":  t.InputSchema,
+				"name":                 t.Name,
+				"description":          t.Description,
+				"parametersJsonSchema": t.InputSchema,
 			})
 		}
 		body["tools"] = []any{map[string]any{"functionDeclarations": decls}}

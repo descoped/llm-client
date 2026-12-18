@@ -16,6 +16,11 @@ All notable changes to `descoped/llm-client` are documented here.
   §2.5, step 8). It was sent as `thinkingConfig.thinkingLevel: "NONE"`, a value the Gemini API does not have, so every
   model answered `400 INVALID_ARGUMENT`; no Gemini thinking level turns thinking off. Leave `reasoning` unset for the
   model's default, or use `minimal`. TCK case `wire/preflight/err-gemini-reasoning-none`.
+- **All five languages:** Gemini tool declarations send the caller's `input_schema` verbatim as
+  `functionDeclarations[].parametersJsonSchema` (spec §7). It went out as `parameters`, which takes only Google's
+  OpenAPI subset: the live API refused any schema with `additionalProperties` (`400 Invalid JSON payload ... Unknown name
+  "additionalProperties"`), so tool calls failed on Gemini with a strict schema. TCK case
+  `wire/gemini/tools-send-parameters-json-schema`.
 - **TypeScript, Python, Java and Go:** a string that is not well-formed Unicode (a lone UTF-16 surrogate in TypeScript,
   Python and Java, bytes that are not UTF-8 in Go) is refused with `configuration` before the network (spec §7,
   "Well-formed text"), wherever it would go: the body, JSON inside a string, a URL path segment such as the Gemini model

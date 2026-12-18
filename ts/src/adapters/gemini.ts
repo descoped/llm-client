@@ -536,7 +536,7 @@ function buildGeminiBody(request: LlmRequest): Record<string, unknown> {
         functionDeclarations: request.tools.map((t) => ({
           name: t.name,
           description: t.description,
-          parameters: t.input_schema,
+          parametersJsonSchema: t.input_schema,
         })),
       },
     ];

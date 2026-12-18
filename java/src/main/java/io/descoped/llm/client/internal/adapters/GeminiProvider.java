@@ -574,7 +574,7 @@ public final class GeminiProvider implements LlmProvider {
                         JsonValue.objectBuilder()
                                 .put("name", t.name())
                                 .put("description", t.description())
-                                .put("parameters", t.inputSchema())
+                                .put("parametersJsonSchema", t.inputSchema())
                                 .build());
             }
             body.put(
