@@ -2,7 +2,7 @@
 
 Direct, zero-framework multi-provider LLM client for Python 3.11+ (`httpx` as the sole runtime dependency).
 
-`descoped-llm-client` owns a single boundary: **validated parameters & credentials -> vendor wire request -> typed response or chunk stream**. There are no prompt template engines, chains, agent loops, memory stores, RAG pipelines, or configuration-file loaders.
+`descoped-llm-client` owns a single boundary: **validated parameters & credentials -> vendor wire request -> typed response or chunk stream**. There are no prompt template engines, chains, memory stores, RAG pipelines, or configuration-file loaders.
 
 ## Supported providers
 

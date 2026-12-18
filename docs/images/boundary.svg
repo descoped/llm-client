@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 320" width="720" height="320" role="img" aria-labelledby="boundary-title boundary-desc">
   <title id="boundary-title">What llm-client owns and what stays in your application</title>
-  <desc id="boundary-desc">Three columns from left to right. Your application owns configuration and secret storage, prompts, tools and agent loops, and logging, metrics and tracing. llm-client sits in the middle and owns one wire boundary: validated profiles and isolated credentials, pre-flight and schema checks, native vendor wire adapters, timeouts, 429 retries, SSE parsing and cancellation, typed responses and stream aggregation, and cassettes plus an observer hook. Vendor APIs sit on the right over HTTPS.</desc>
+  <desc id="boundary-desc">Three columns from left to right. Your application owns configuration and secret storage, prompts, tool runs and control flow, and logging, metrics and tracing. llm-client sits in the middle and owns one wire boundary: validated profiles and isolated credentials, pre-flight and schema checks, native vendor wire adapters, timeouts, 429 retries, SSE parsing and cancellation, typed responses and stream aggregation, and cassettes plus an observer hook. Vendor APIs sit on the right over HTTPS.</desc>
   <style>
     .bg { fill: var(--diagram-bg, #ffffff); }
     .box { fill: var(--diagram-box, #f6f8fa); stroke: var(--diagram-line, #8c959f); stroke-width: 1.2; }
@@ -42,7 +42,7 @@
   <rect class="box" x="24" y="132" width="180" height="80" rx="8"/>
   <text class="title" x="36" y="158">Prompts and loops</text>
   <text class="small" x="36" y="178">templates, memory, RAG</text>
-  <text class="small" x="36" y="195">tool runs and agent loops</text>
+  <text class="small" x="36" y="195">tool runs and control flow</text>
   <rect class="box" x="24" y="228" width="180" height="64" rx="8"/>
   <text class="title" x="36" y="252">Observability</text>
   <text class="small" x="36" y="272">logging, metrics, tracing</text>

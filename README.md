@@ -5,7 +5,7 @@ and a credential, it sends the vendor's own wire request, and it returns a typed
 Anthropic, OpenAI, Gemini, OpenRouter and any OpenAI-compatible endpoint (Azure OpenAI deployments, local servers such
 as Ollama) are supported.
 
-llm-client stops at that boundary. It has no chains, prompt templates, agent loops, memory stores, retrieval pipelines,
+llm-client stops at that boundary. It has no chains, prompt templates, memory stores, retrieval pipelines,
 configuration-file loaders or proxy servers, and it adds no framework dependency. Five independent implementations
 (Kotlin uses the Java 25 artifact directly with optional JSpecify nullability annotations) follow one normative
 specification ([`spec/v0.1.md`](spec/v0.1.md)) and pass one shared executable test suite ([`tck/`](tck/README.md)), so a
