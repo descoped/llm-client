@@ -40,10 +40,10 @@ import {
   asString,
   decodeUtf8Lossy,
   encodePathSegment,
+  jsonInString,
   nonNegIntField,
   parseOpenAiError,
   parseOpenAiModelsList,
-  jsonInString,
 } from "./shared.js";
 
 export const OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";

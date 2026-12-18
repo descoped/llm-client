@@ -38,10 +38,10 @@ import {
   asString,
   decodeUtf8Lossy,
   extractSingleSystemText,
+  jsonInString,
   nonNegIntField,
   parseOpenAiError,
   parseOpenAiModelsList,
-  jsonInString,
 } from "./shared.js";
 
 export const OPENAI_DEFAULT_BASE_URL = "https://api.openai.com";

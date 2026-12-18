@@ -40,7 +40,13 @@ export function jsonInString(value: unknown): string {
     const keys = Object.keys(value).sort(compareCodePoints);
     return `{${keys.map((k) => `${JSON.stringify(k)}:${jsonInString(value[k])}`).join(",")}}`;
   }
-  return JSON.stringify(value);
+  const text: string | undefined = JSON.stringify(value);
+  if (text === undefined) {
+    // undefined, a function or a symbol: not JSON. The request validation refuses these before
+    // a request is built, so only a caller that casts around the types reaches here.
+    throw LlmClientError.configuration("request is not encodable: a value is not JSON");
+  }
+  return text;
 }
 
 export function decodeUtf8Lossy(bytes: Uint8Array): string {

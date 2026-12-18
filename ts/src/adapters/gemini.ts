@@ -39,9 +39,9 @@ import {
   decodeUtf8Lossy,
   encodePathSegment,
   extractSingleSystemText,
+  jsonInString,
   nonNegIntField,
   sumTokenCounts,
-  jsonInString,
 } from "./shared.js";
 
 export const GEMINI_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com";
