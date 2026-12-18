@@ -373,7 +373,7 @@ func hex4(b []byte, at int) (rune, bool) {
 	if at+4 > len(b) {
 		return 0, false
 	}
-	n, err := strconv.ParseUint(string(b[at:at+4]), 16, 32)
+	n, err := strconv.ParseUint(string(b[at:at+4]), 16, 16)
 	return rune(n), err == nil
 }
 
