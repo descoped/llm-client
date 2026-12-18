@@ -11,6 +11,7 @@ from descoped_llm_client.adapters._common import (
     as_token_count,
     as_token_count_or_none,
     extract_single_system_text,
+    is_well_formed,
     json_body,
     sum_token_counts,
 )
@@ -318,6 +319,10 @@ class AnthropicProvider(LlmProvider):
             if not isinstance(last_id, str) or not last_id:
                 raise LlmProviderError.parse(
                     "Anthropic models response set has_more=true without non-empty last_id"
+                )
+            if not is_well_formed(last_id):
+                raise LlmProviderError.parse(
+                    "Anthropic models list last_id cursor is not well-formed Unicode"
                 )
             if last_id in seen_cursors:
                 raise LlmProviderError.parse("Anthropic models list repeated last_id cursor")

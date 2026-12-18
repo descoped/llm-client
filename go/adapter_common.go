@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // CreateProvider constructs the concrete LlmProvider for any validated ProviderProfile and optional
@@ -330,6 +331,50 @@ func formatProviderSummary(profile *ProviderProfile, kind ProviderKind, authMode
 		id = profile.ID()
 	}
 	return fmt.Sprintf("<provider id=%s kind=%s auth_mode=%s>", id, kind, authMode)
+}
+
+// rawJSONWellFormed reports whether JSON text holds only well-formed Unicode: valid UTF-8 and no
+// \u escape of a lone surrogate. encoding/json decodes either into U+FFFD without a word, so a
+// vendor's pagination cursor is checked against the raw body it came in.
+func rawJSONWellFormed(b []byte) bool {
+	if !utf8.Valid(b) {
+		return false
+	}
+	for i := 0; i < len(b); i++ {
+		if b[i] != '\\' || i+1 >= len(b) {
+			continue
+		}
+		if b[i+1] != 'u' {
+			i++
+			continue
+		}
+		r, ok := hex4(b, i+2)
+		switch {
+		case !ok:
+			i++
+		case r >= 0xD800 && r <= 0xDBFF:
+			if lo, ok := hex4(b, i+8); ok && i+7 < len(b) && b[i+6] == '\\' && b[i+7] == 'u' &&
+				lo >= 0xDC00 && lo <= 0xDFFF {
+				i += 11
+				continue
+			}
+			return false
+		case r >= 0xDC00 && r <= 0xDFFF:
+			return false
+		default:
+			i += 5
+		}
+	}
+	return true
+}
+
+// hex4 reads the four hex digits at b[at:at+4].
+func hex4(b []byte, at int) (rune, bool) {
+	if at+4 > len(b) {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(string(b[at:at+4]), 16, 16)
+	return rune(n), err == nil
 }
 
 // encodePathSegment percent-encodes a single URL path segment per RFC 3986 unreserved characters

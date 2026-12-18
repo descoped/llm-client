@@ -278,8 +278,7 @@ public final class OpenAiChatProvider implements LlmProvider {
         checkNotClosed();
         Preflight.check(this, request, false, cancel);
         byte[] payload =
-                JsonCodec.stringify(buildBody(request, false, dialect, egress.options()))
-                        .getBytes(StandardCharsets.UTF_8);
+                AdapterSupport.jsonBody(buildBody(request, false, dialect, egress.options()));
         URI uri = endpointUri();
 
         HttpEgress.UnaryResponse resp =
@@ -317,8 +316,7 @@ public final class OpenAiChatProvider implements LlmProvider {
         checkNotClosed();
         Preflight.check(this, request, true, cancel);
         byte[] payload =
-                JsonCodec.stringify(buildBody(request, true, dialect, egress.options()))
-                        .getBytes(StandardCharsets.UTF_8);
+                AdapterSupport.jsonBody(buildBody(request, true, dialect, egress.options()));
         URI uri = endpointUri();
 
         HttpEgress.StreamResponse resp =

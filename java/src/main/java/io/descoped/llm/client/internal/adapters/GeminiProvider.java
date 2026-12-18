@@ -192,7 +192,7 @@ public final class GeminiProvider implements LlmProvider {
         cancel.throwIfCancelled();
         checkNotClosed();
         Preflight.check(this, request, false, cancel);
-        byte[] payload = JsonCodec.stringify(buildBody(request)).getBytes(StandardCharsets.UTF_8);
+        byte[] payload = AdapterSupport.jsonBody(buildBody(request));
         URI uri = endpointUri(request.model(), false);
 
         HttpEgress.UnaryResponse resp =
@@ -225,7 +225,7 @@ public final class GeminiProvider implements LlmProvider {
         cancel.throwIfCancelled();
         checkNotClosed();
         Preflight.check(this, request, true, cancel);
-        byte[] payload = JsonCodec.stringify(buildBody(request)).getBytes(StandardCharsets.UTF_8);
+        byte[] payload = AdapterSupport.jsonBody(buildBody(request));
         URI uri = endpointUri(request.model(), true);
 
         HttpEgress.StreamResponse resp =
@@ -341,6 +341,11 @@ public final class GeminiProvider implements LlmProvider {
             String next = root.getString("nextPageToken").filter(s -> !s.isEmpty()).orElse(null);
             if (next == null) {
                 return List.copyOf(models);
+            }
+            if (!AdapterSupport.isWellFormed(next)) {
+                throw new LlmProviderError.Parse(
+                                "Gemini models list nextPageToken is not well-formed Unicode")
+                        .toException();
             }
             if (!seenTokens.add(next)) {
                 throw new LlmProviderError.Parse("Gemini models list repeated nextPageToken")

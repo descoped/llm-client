@@ -11,6 +11,7 @@ from descoped_llm_client.adapters._common import (
     as_token_count,
     encode_path_segment,
     extract_single_system_text,
+    is_well_formed,
     json_body,
     json_in_string,
     sum_token_counts,
@@ -352,6 +353,10 @@ class GeminiProvider(LlmProvider):
             next_token = raw_next if isinstance(raw_next, str) and raw_next else None
             if next_token is None:
                 return models
+            if not is_well_formed(next_token):
+                raise LlmProviderError.parse(
+                    "Gemini models list nextPageToken is not well-formed Unicode"
+                )
             if next_token in seen_tokens:
                 raise LlmProviderError.parse("Gemini models list repeated nextPageToken")
             seen_tokens.add(next_token)

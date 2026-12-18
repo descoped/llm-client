@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const GeminiDefaultBaseURL = "https://generativelanguage.googleapis.com"
@@ -348,6 +349,9 @@ func (p *GeminiProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 			return nil, classifyGeminiError(status, headers, rawBody, "", p.egress.Options().MaxRetryAfter)
 		}
 
+		if !utf8.Valid(rawBody) {
+			return nil, NewParseError("invalid Gemini models JSON: the body is not UTF-8")
+		}
 		val, err := decodeJSONMap(rawBody)
 		if err != nil {
 			return nil, NewParseError(fmt.Sprintf("invalid Gemini models JSON: %v", err))
@@ -397,6 +401,9 @@ func (p *GeminiProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 		next, ok := jsonString(val, "nextPageToken")
 		if !ok || next == "" {
 			return models, nil
+		}
+		if !rawJSONWellFormed(rawBody) && strings.ContainsRune(next, utf8.RuneError) {
+			return nil, NewParseError("Gemini models list nextPageToken is not well-formed Unicode")
 		}
 		if _, dup := seenTokens[next]; dup {
 			return nil, NewParseError("Gemini models list repeated nextPageToken")

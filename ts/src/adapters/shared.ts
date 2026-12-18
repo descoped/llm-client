@@ -10,6 +10,12 @@ import {
 } from "../types.js";
 
 const lossyDecoder = new TextDecoder("utf-8", { fatal: false });
+const strictDecoder = new TextDecoder("utf-8", { fatal: true });
+
+/** Decodes a list-models page; bytes that are not UTF-8 throw (spec §7, "Well-formed text"). */
+export function decodeUtf8Strict(bytes: Uint8Array): string {
+  return strictDecoder.decode(bytes);
+}
 
 /** Orders two strings by Unicode code point, not by UTF-16 code unit as `<` does. */
 function compareCodePoints(a: string, b: string): number {
@@ -28,17 +34,47 @@ function compareCodePoints(a: string, b: string): number {
   }
 }
 
+const NOT_WELL_FORMED = "request is not encodable: a string is not well-formed Unicode";
+
+/** A lone surrogate as `JSON.stringify` writes it: `\udxxx` after an even run of backslashes. */
+const LONE_SURROGATE_ESCAPE = /(?:^|[^\\])(?:\\\\)*\\ud[89a-f][0-9a-f]{2}/;
+
+/** Refuses JSON text that holds a string with a lone surrogate (spec §7, "Well-formed text"). */
+function requireWellFormedJson(text: string): string {
+  if (LONE_SURROGATE_ESCAPE.test(text)) {
+    throw LlmClientError.configuration(NOT_WELL_FORMED);
+  }
+  return text;
+}
+
+/** The request body as JSON text; a string in it that is not well-formed is `configuration`. */
+export function jsonBody(body: Record<string, unknown>): string {
+  return requireWellFormedJson(JSON.stringify(body));
+}
+
+/** A query value written into a request URL; one that is not well-formed is `configuration`. */
+export function encodeQueryValue(value: string): string {
+  if (!value.isWellFormed()) {
+    throw LlmClientError.configuration(NOT_WELL_FORMED);
+  }
+  return encodeURIComponent(value);
+}
+
 /**
  * JSON written into a string value of a vendor's wire (spec §7, "JSON inside a string"): no
  * whitespace, object keys sorted by code point at every level, non-ASCII text as itself.
  */
 export function jsonInString(value: unknown): string {
+  return requireWellFormedJson(writeInString(value));
+}
+
+function writeInString(value: unknown): string {
   if (Array.isArray(value)) {
-    return `[${value.map(jsonInString).join(",")}]`;
+    return `[${value.map(writeInString).join(",")}]`;
   }
   if (isPlainObject(value)) {
     const keys = Object.keys(value).sort(compareCodePoints);
-    return `{${keys.map((k) => `${JSON.stringify(k)}:${jsonInString(value[k])}`).join(",")}}`;
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${writeInString(value[k])}`).join(",")}}`;
   }
   const text: string | undefined = JSON.stringify(value);
   if (text === undefined) {
@@ -172,6 +208,9 @@ const utf8Encoder = new TextEncoder();
  * caller-controlled model/deployment names cannot inject path traversal or query delimiters.
  */
 export function encodePathSegment(segment: string): string {
+  if (!segment.isWellFormed()) {
+    throw LlmClientError.configuration(NOT_WELL_FORMED);
+  }
   if (segment === ".") {
     return "%2E";
   }

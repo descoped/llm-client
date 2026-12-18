@@ -74,8 +74,27 @@ def extract_single_system_text(messages: Sequence[Message]) -> str | None:
     return found
 
 
+def is_well_formed(text: str) -> bool:
+    """True when ``text`` holds no lone surrogate (spec §7, "Well-formed text")."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def require_well_formed(text: str) -> str:
+    """Return ``text`` for a request URL; a lone surrogate in it is ``configuration``."""
+    if not is_well_formed(text):
+        raise LlmProviderError.configuration(
+            "request is not encodable: a string is not well-formed Unicode"
+        )
+    return text
+
+
 def encode_path_segment(segment: str) -> str:
     """Percent-encode a single URL path segment per RFC 3986, escaping dot-segments."""
+    require_well_formed(segment)
     if segment == ".":
         return "%2E"
     if segment == "..":

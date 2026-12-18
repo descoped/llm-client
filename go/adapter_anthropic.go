@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -327,6 +328,9 @@ func (p *AnthropicProvider) ListModels(ctx context.Context) ([]ModelInfo, error)
 			return nil, classifyAnthropicError(status, headers, rawBody, "", p.egress.Options().MaxRetryAfter)
 		}
 
+		if !utf8.Valid(rawBody) {
+			return nil, NewParseError("invalid Anthropic models JSON: the body is not UTF-8")
+		}
 		val, err := decodeJSONMap(rawBody)
 		if err != nil {
 			return nil, NewParseError(fmt.Sprintf("invalid Anthropic models JSON: %v", err))
@@ -367,6 +371,9 @@ func (p *AnthropicProvider) ListModels(ctx context.Context) ([]ModelInfo, error)
 		nextCursor, ok := jsonString(val, "last_id")
 		if !ok || nextCursor == "" {
 			return nil, NewParseError("Anthropic models response set has_more=true without non-empty last_id")
+		}
+		if !rawJSONWellFormed(rawBody) && strings.ContainsRune(nextCursor, utf8.RuneError) {
+			return nil, NewParseError("Anthropic models list last_id cursor is not well-formed Unicode")
 		}
 		if _, dup := seenCursors[nextCursor]; dup {
 			return nil, NewParseError("Anthropic models list repeated last_id cursor")

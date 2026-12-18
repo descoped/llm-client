@@ -38,6 +38,7 @@ import {
   asString,
   decodeUtf8Lossy,
   extractSingleSystemText,
+  jsonBody,
   jsonInString,
   nonNegIntField,
   parseOpenAiError,
@@ -127,7 +128,7 @@ export class OpenAiResponsesProvider implements LlmProvider {
       throw LlmClientError.configuration("provider has been closed");
     }
     preflightCheck(this, request, false, signal);
-    const body = JSON.stringify(buildResponsesBody(request, false));
+    const body = jsonBody(buildResponsesBody(request, false));
     const url = this.#endpointUrl();
 
     const resp = await this.#egress.sendUnaryWithRetry(signal, () => ({
@@ -172,7 +173,7 @@ export class OpenAiResponsesProvider implements LlmProvider {
       throw LlmClientError.configuration("provider has been closed");
     }
     preflightCheck(this, request, true, signal);
-    const body = JSON.stringify(buildResponsesBody(request, true));
+    const body = jsonBody(buildResponsesBody(request, true));
     const url = this.#endpointUrl();
 
     const handle = await this.#egress.sendStreamWithRetry(signal, () => ({

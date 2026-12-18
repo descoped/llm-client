@@ -36,7 +36,10 @@ import {
   asRecord,
   asString,
   decodeUtf8Lossy,
+  decodeUtf8Strict,
+  encodeQueryValue,
   extractSingleSystemText,
+  jsonBody,
   nonNegIntField,
   sumTokenCounts,
 } from "./shared.js";
@@ -134,7 +137,7 @@ export class AnthropicProvider implements LlmProvider {
       throw LlmClientError.configuration("provider has been closed");
     }
     preflightCheck(this, request, false, signal);
-    const body = JSON.stringify(buildAnthropicBody(request, false));
+    const body = jsonBody(buildAnthropicBody(request, false));
     const url = this.#endpointUrl();
 
     const resp = await this.#egress.sendUnaryWithRetry(signal, () => ({
@@ -173,7 +176,7 @@ export class AnthropicProvider implements LlmProvider {
       throw LlmClientError.configuration("provider has been closed");
     }
     preflightCheck(this, request, true, signal);
-    const body = JSON.stringify(buildAnthropicBody(request, true));
+    const body = jsonBody(buildAnthropicBody(request, true));
     const url = this.#endpointUrl();
 
     const handle = await this.#egress.sendStreamWithRetry(signal, () => ({
@@ -232,7 +235,7 @@ export class AnthropicProvider implements LlmProvider {
 
       let val: unknown;
       try {
-        val = parseWireJson(decodeUtf8Lossy(resp.body));
+        val = parseWireJson(decodeUtf8Strict(resp.body));
       } catch (err) {
         throw LlmClientError.parse(
           `invalid Anthropic models JSON: ${err instanceof Error ? err.message : String(err)}`,
@@ -272,6 +275,9 @@ export class AnthropicProvider implements LlmProvider {
           "Anthropic models response set has_more=true without non-empty last_id",
         );
       }
+      if (!nextCursor.isWellFormed()) {
+        throw LlmClientError.parse("Anthropic models list last_id cursor is not well-formed Unicode");
+      }
       if (seenCursors.has(nextCursor)) {
         throw LlmClientError.parse("Anthropic models list repeated last_id cursor");
       }
@@ -306,7 +312,7 @@ export class AnthropicProvider implements LlmProvider {
   #modelsUrl(afterId?: string): string {
     const base = this.#profile.baseUrl ?? ANTHROPIC_DEFAULT_BASE_URL;
     if (afterId !== undefined) {
-      return `${base}/v1/models?limit=1000&after_id=${encodeURIComponent(afterId)}`;
+      return `${base}/v1/models?limit=1000&after_id=${encodeQueryValue(afterId)}`;
     }
     return `${base}/v1/models?limit=1000`;
   }

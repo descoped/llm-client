@@ -40,6 +40,8 @@ import {
   asString,
   decodeUtf8Lossy,
   encodePathSegment,
+  encodeQueryValue,
+  jsonBody,
   jsonInString,
   nonNegIntField,
   parseOpenAiError,
@@ -177,7 +179,7 @@ export class OpenAiChatProvider implements LlmProvider {
       throw LlmClientError.configuration("provider has been closed");
     }
     preflightCheck(this, request, false, signal);
-    const body = JSON.stringify(
+    const body = jsonBody(
       buildChatBody(request, false, this.#dialect, this.#egress.options),
     );
     const url = this.#endpointUrl();
@@ -221,7 +223,7 @@ export class OpenAiChatProvider implements LlmProvider {
       throw LlmClientError.configuration("provider has been closed");
     }
     preflightCheck(this, request, true, signal);
-    const body = JSON.stringify(
+    const body = jsonBody(
       buildChatBody(request, true, this.#dialect, this.#egress.options),
     );
     const url = this.#endpointUrl();
@@ -290,7 +292,7 @@ export class OpenAiChatProvider implements LlmProvider {
           throw LlmClientError.configuration("missing Azure api_version");
         }
         const encodedDeployment = encodePathSegment(deployment);
-        const encodedVersion = encodeURIComponent(apiVersion);
+        const encodedVersion = encodeQueryValue(apiVersion);
         return `${base}/openai/deployments/${encodedDeployment}/chat/completions?api-version=${encodedVersion}`;
       }
       case "generic_compat": {
@@ -320,7 +322,7 @@ export class OpenAiChatProvider implements LlmProvider {
         if (apiVersion === undefined) {
           throw LlmClientError.configuration("missing Azure api_version");
         }
-        const encodedVersion = encodeURIComponent(apiVersion);
+        const encodedVersion = encodeQueryValue(apiVersion);
         return `${base}/openai/models?api-version=${encodedVersion}`;
       }
       case "generic_compat": {
