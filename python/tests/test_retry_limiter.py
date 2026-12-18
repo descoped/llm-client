@@ -303,3 +303,20 @@ async def test_a_raising_permit_release_is_contained() -> None:
     guard = PermitGuard(_Raises())
     guard.release(None)
     guard.release(None)
+
+
+@pytest.mark.parametrize("r", [float("nan"), 1.0, -0.5, float("inf")])
+def test_random_outside_the_unit_interval_is_taken_as_zero(r: float) -> None:
+    from descoped_llm_client import RateLimitRetry, RetryDecisionRetry
+
+    context = RetryContext(
+        operation=Operation.DISPATCH,
+        provider="p",
+        provider_kind=ProviderKind.OPENAI,
+        model="m",
+        attempt=1,
+        elapsed_ms=0,
+        error=LlmProviderError.rate_limited(RateLimitReason.RATE),
+    )
+    decision = RateLimitRetry(random=lambda: r).decide(context)
+    assert decision == RetryDecisionRetry(delay_ms=250, source=RetrySource.BACKOFF)

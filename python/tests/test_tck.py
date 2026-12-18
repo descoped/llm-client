@@ -670,6 +670,9 @@ def _retry_context_from(v: dict[str, Any]) -> RetryContext:
 def _decision_from(v: Any) -> RetryDecision:
     if v == "stop":
         return RetryDecisionStop()
+    if v == "invalid":
+        # A delay that is not a whole number of milliseconds (spec §8.2).
+        return RetryDecisionRetry(delay_ms=cast("Any", 1.5), source=RetrySource.BACKOFF)
     retry = v["retry"]
     return RetryDecisionRetry(delay_ms=retry["delay_ms"], source=RetrySource(retry["source"]))
 
@@ -1362,8 +1365,9 @@ async def _execute_wire_scenario(
     elif exp["outcome"] == "ok":
         assert call_err is None, f"expected ok, got error: {call_err!r}"
         assert call_resp is not None
-        exp_resp = LlmResponse.from_dict(exp["response"])
-        assert call_resp == exp_resp, f"\ngot: {call_resp.to_dict()}\nexp: {exp_resp.to_dict()}"
+        if "response" in exp:
+            exp_resp = LlmResponse.from_dict(exp["response"])
+            assert call_resp == exp_resp, f"\ngot: {call_resp.to_dict()}\nexp: {exp_resp.to_dict()}"
         if "min_chunks" in exp:
             assert chunk_count >= exp["min_chunks"], (
                 f"expected at least {exp['min_chunks']} chunks, got {chunk_count}"
