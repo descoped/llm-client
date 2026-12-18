@@ -191,6 +191,74 @@
         },
         {
           "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": { "model": "gpt-6-luna", "max_output_tokens": 16, "stream": false },
+            "body_absent_keys": ["tools", "reasoning"]
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_edge_1",
+              "model": "gpt-6-luna",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [{ "type": "output_text", "text": "OK" }]
+                }
+              ],
+              "usage": {
+                "input_tokens": 1793,
+                "output_tokens": 2,
+                "input_tokens_details": { "cached_tokens": 0 }
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": { "model": "gpt-6-luna", "max_output_tokens": 16, "stream": false },
+            "body_absent_keys": ["tools", "reasoning"]
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_edge_2",
+              "model": "gpt-6-luna",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [{ "type": "output_text", "text": "OK" }]
+                }
+              ],
+              "usage": {
+                "input_tokens": 1793,
+                "output_tokens": 2,
+                "input_tokens_details": { "cached_tokens": 1790 }
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
             "method": "GET",
             "path": "/v1/models",
             "required_headers": {
@@ -209,6 +277,715 @@
                   "object": "model"
                 }
               ]
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": {
+              "model": "gpt-6-luna",
+              "max_output_tokens": 64,
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Repeat this line exactly and write nothing else: Ærø Ωμέγα 日本語 مرحبا 🙂 \"quoted\" back\\slash"
+                    }
+                  ]
+                }
+              ]
+            },
+            "body_absent_keys": ["reasoning", "tools"]
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_edge_3",
+              "model": "gpt-6-luna",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "Ærø Ωμέγα 日本語 مرحبا 🙂 \"quoted\" back\\slash"
+                    }
+                  ]
+                }
+              ],
+              "usage": { "input_tokens": 43, "output_tokens": 35 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": {
+              "model": "gpt-6-luna",
+              "max_output_tokens": 256,
+              "reasoning": { "effort": "none" }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_edge_4",
+              "model": "gpt-6-luna",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [{ "type": "output_text", "text": "PONG" }]
+                }
+              ],
+              "usage": { "input_tokens": 20, "output_tokens": 5 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": {
+              "model": "gpt-6-luna",
+              "max_output_tokens": 256,
+              "reasoning": { "effort": "minimal" }
+            }
+          },
+          "response": {
+            "status": 400,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "message": "Unsupported value: 'reasoning.effort' does not support 'minimal' with this model.",
+                "type": "invalid_request_error",
+                "param": "reasoning.effort",
+                "code": "unsupported_value"
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": {
+              "model": "gpt-6-luna",
+              "max_output_tokens": 256,
+              "reasoning": { "effort": "low" }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_edge_5",
+              "model": "gpt-6-luna",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "reasoning",
+                  "id": "rs_edge",
+                  "summary": [],
+                  "encrypted_content": "enc_edge_low"
+                },
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [{ "type": "output_text", "text": "PONG" }]
+                }
+              ],
+              "usage": { "input_tokens": 20, "output_tokens": 12 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": {
+              "model": "gpt-6-luna",
+              "max_output_tokens": 256,
+              "reasoning": { "effort": "medium" }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_edge_6",
+              "model": "gpt-6-luna",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "reasoning",
+                  "id": "rs_edge",
+                  "summary": [],
+                  "encrypted_content": "enc_edge_medium"
+                },
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [{ "type": "output_text", "text": "PONG" }]
+                }
+              ],
+              "usage": { "input_tokens": 20, "output_tokens": 12 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": {
+              "model": "gpt-6-luna",
+              "max_output_tokens": 256,
+              "reasoning": { "effort": "high" }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_edge_7",
+              "model": "gpt-6-luna",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "reasoning",
+                  "id": "rs_edge",
+                  "summary": [],
+                  "encrypted_content": "enc_edge_high"
+                },
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [{ "type": "output_text", "text": "PONG" }]
+                }
+              ],
+              "usage": { "input_tokens": 20, "output_tokens": 12 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": { "model": "gpt-6-luna", "max_output_tokens": 16 }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_edge_8",
+              "model": "gpt-6-luna",
+              "status": "incomplete",
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [{ "type": "output_text", "text": "1 2 3 4 5" }]
+                }
+              ],
+              "usage": { "input_tokens": 29, "output_tokens": 16 },
+              "incomplete_details": { "reason": "max_output_tokens" }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": { "model": "gpt-6-luna", "max_output_tokens": 64, "temperature": 0.5 },
+            "body_absent_keys": ["top_p", "top_k"]
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_edge_9",
+              "model": "gpt-6-luna",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [{ "type": "output_text", "text": "PONG" }]
+                }
+              ],
+              "usage": { "input_tokens": 20, "output_tokens": 5 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": { "model": "gpt-6-luna", "max_output_tokens": 64, "top_p": 0.9 },
+            "body_absent_keys": ["temperature", "top_k"]
+          },
+          "response": {
+            "status": 400,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "message": "Unsupported parameter: 'top_p' is not supported with this model.",
+                "type": "invalid_request_error",
+                "param": "top_p",
+                "code": "unsupported_parameter"
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": {
+              "model": "gpt-6-luna",
+              "max_output_tokens": 2048,
+              "reasoning": { "effort": "low" },
+              "text": {
+                "format": { "type": "json_schema", "name": "smoke_answer", "strict": true }
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_edge_10",
+              "model": "gpt-6-luna",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "reasoning",
+                  "id": "rs_edge",
+                  "summary": [],
+                  "encrypted_content": "enc_edge_structured"
+                },
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [{ "type": "output_text", "text": "{\"ok\":true,\"answer\":42}" }]
+                }
+              ],
+              "usage": { "input_tokens": 60, "output_tokens": 18 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": {
+              "model": "gpt-6-luna",
+              "max_output_tokens": 256,
+              "tool_choice": "required"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_edge_11",
+              "model": "gpt-6-luna",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "function_call",
+                  "call_id": "call_edge_r1",
+                  "name": "get_weather",
+                  "arguments": "{\"city\":\"Oslo\"}",
+                  "status": "completed"
+                }
+              ],
+              "usage": { "input_tokens": 68, "output_tokens": 19 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": {
+              "model": "gpt-6-luna",
+              "max_output_tokens": 512,
+              "tool_choice": "auto"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_edge_12",
+              "model": "gpt-6-luna",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "function_call",
+                  "call_id": "call_edge_p1",
+                  "name": "get_weather",
+                  "arguments": "{\"city\":\"Oslo\"}",
+                  "status": "completed"
+                },
+                {
+                  "type": "function_call",
+                  "call_id": "call_edge_p2",
+                  "name": "get_weather",
+                  "arguments": "{\"city\":\"Bergen\"}",
+                  "status": "completed"
+                }
+              ],
+              "usage": { "input_tokens": 90, "output_tokens": 40 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": {
+              "model": "gpt-6-luna",
+              "max_output_tokens": 256,
+              "tool_choice": "none",
+              "input": [
+                { "type": "message", "role": "user" },
+                { "type": "function_call", "call_id": "call_edge_p1", "name": "get_weather" },
+                { "type": "function_call", "call_id": "call_edge_p2", "name": "get_weather" },
+                {
+                  "type": "function_call_output",
+                  "call_id": "call_edge_p1",
+                  "output": "{\"city\":\"Oslo\",\"temp_c\":2,\"condition\":\"clear\"}"
+                },
+                {
+                  "type": "function_call_output",
+                  "call_id": "call_edge_p2",
+                  "output": "{\"error\":\"weather service unavailable\"}"
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_edge_13",
+              "model": "gpt-6-luna",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "Oslo is clear at 2C; Bergen is unavailable."
+                    }
+                  ]
+                }
+              ],
+              "usage": { "input_tokens": 170, "output_tokens": 73 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json",
+              "accept": "text/event-stream"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": {
+              "model": "gpt-6-luna",
+              "max_output_tokens": 256,
+              "tool_choice": "auto",
+              "stream": true
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_edge_14\",\"model\":\"gpt-6-luna\"}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"call_id\":\"call_edge_s1\",\"name\":\"get_weather\"}}\n\n"
+              },
+              {
+                "data": "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"output_index\":0,\"delta\":\"{\\\"city\\\":\"}\n\n"
+              },
+              {
+                "data": "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"output_index\":0,\"delta\":\"\\\"Oslo\\\"}\"}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"call_id\":\"call_edge_s1\",\"name\":\"get_weather\",\"arguments\":\"{\\\"city\\\":\\\"Oslo\\\"}\",\"status\":\"completed\"}}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_edge_14\",\"model\":\"gpt-6-luna\",\"status\":\"completed\",\"usage\":{\"input_tokens\":72,\"output_tokens\":19}}}\n\n"
+              }
+            ]
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json",
+              "accept": "text/event-stream"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": {
+              "model": "gpt-6-luna",
+              "max_output_tokens": 4096,
+              "tool_choice": "auto",
+              "reasoning": { "effort": "high" },
+              "stream": true
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_edge_15\",\"model\":\"gpt-6-luna\"}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"id\":\"rs_edge_t1\",\"summary\":[]}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"id\":\"rs_edge_t1\",\"summary\":[],\"encrypted_content\":\"enc_edge_think\"}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"type\":\"function_call\",\"call_id\":\"call_edge_t1\",\"name\":\"get_weather\"}}\n\n"
+              },
+              {
+                "data": "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"output_index\":1,\"delta\":\"{\\\"city\\\":\\\"Oslo\\\"}\"}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{\"type\":\"function_call\",\"call_id\":\"call_edge_t1\",\"name\":\"get_weather\",\"arguments\":\"{\\\"city\\\":\\\"Oslo\\\"}\",\"status\":\"completed\"}}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_edge_15\",\"model\":\"gpt-6-luna\",\"status\":\"completed\",\"usage\":{\"input_tokens\":80,\"output_tokens\":60}}}\n\n"
+              }
+            ]
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": {
+              "model": "gpt-6-luna",
+              "max_output_tokens": 4096,
+              "tool_choice": "auto",
+              "reasoning": { "effort": "high" },
+              "stream": false,
+              "input": [
+                { "type": "message", "role": "user" },
+                { "type": "reasoning", "summary": [], "encrypted_content": "enc_edge_think" },
+                {
+                  "type": "function_call",
+                  "call_id": "call_edge_t1",
+                  "name": "get_weather",
+                  "arguments": "{\"city\":\"Oslo\"}"
+                },
+                {
+                  "type": "function_call_output",
+                  "call_id": "call_edge_t1",
+                  "output": "{\"city\":\"Oslo\",\"temp_c\":2,\"condition\":\"clear\"}"
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_edge_16",
+              "model": "gpt-6-luna",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    { "type": "output_text", "text": "17 * 23 + 4 = 395. Oslo is clear at 2C." }
+                  ]
+                }
+              ],
+              "usage": { "input_tokens": 157, "output_tokens": 35 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json",
+              "accept": "text/event-stream"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": { "model": "gpt-6-luna", "max_output_tokens": 1024, "stream": true },
+            "body_absent_keys": ["tools"]
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_edge_17\",\"model\":\"gpt-6-luna\"}}\n\n"
+              },
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"1\\n\"}\n\n"
+              },
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"2\\n\"}\n\n"
+              },
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"3\\n\"}\n\n",
+                "delay_ms": 3000
+              },
+              {
+                "data": "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_edge_17\",\"model\":\"gpt-6-luna\",\"status\":\"completed\",\"usage\":{\"input_tokens\":40,\"output_tokens\":6}}}\n\n"
+              }
+            ]
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": { "model": "gpt-no-such-model", "max_output_tokens": 16 }
+          },
+          "response": {
+            "status": 404,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "message": "The model `gpt-no-such-model` does not exist or you do not have access to it.",
+                "type": "invalid_request_error",
+                "param": null,
+                "code": "model_not_found"
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-proj-not-a-real-key",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": { "model": "gpt-6-luna", "max_output_tokens": 16 }
+          },
+          "response": {
+            "status": 401,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "message": "Incorrect API key provided.",
+                "type": "invalid_request_error",
+                "param": null,
+                "code": "invalid_api_key"
+              }
             }
           }
         }
@@ -770,43 +1547,161 @@
               "anthropic-version": "2023-06-01",
               "content-type": "application/json"
             },
-            "forbidden_headers": [
-              "authorization",
-              "anthropic-beta",
-              "x-goog-api-key"
-            ],
+            "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
             "body_contains": {
               "model": "claude-sonnet-4-6",
-              "max_tokens": 64,
-              "thinking": {
-                "type": "disabled"
-              }
+              "max_tokens": 256,
+              "thinking": { "type": "disabled" }
             },
-            "body_absent_keys": [
-              "output_config"
-            ]
+            "body_absent_keys": ["output_config"]
           },
           "response": {
             "status": 200,
-            "headers": {
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "msg_level_1",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-6",
+              "content": [{ "type": "text", "text": "PONG" }],
+              "stop_reason": "end_turn",
+              "usage": { "input_tokens": 12, "output_tokens": 2 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
               "content-type": "application/json"
             },
+            "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 256,
+              "thinking": { "type": "adaptive" },
+              "output_config": { "effort": "low" }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
             "body_json": {
-              "id": "msg_edge_2",
+              "id": "msg_level_2",
               "type": "message",
               "role": "assistant",
               "model": "claude-sonnet-4-6",
               "content": [
-                {
-                  "type": "text",
-                  "text": "PONG"
-                }
+                { "type": "thinking", "thinking": "", "signature": "sig_level_minimal" },
+                { "type": "text", "text": "PONG" }
               ],
               "stop_reason": "end_turn",
-              "usage": {
-                "input_tokens": 12,
-                "output_tokens": 2
-              }
+              "usage": { "input_tokens": 12, "output_tokens": 2 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 256,
+              "thinking": { "type": "adaptive" },
+              "output_config": { "effort": "low" }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "msg_level_3",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-6",
+              "content": [
+                { "type": "thinking", "thinking": "", "signature": "sig_level_low" },
+                { "type": "text", "text": "PONG" }
+              ],
+              "stop_reason": "end_turn",
+              "usage": { "input_tokens": 12, "output_tokens": 2 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 256,
+              "thinking": { "type": "adaptive" },
+              "output_config": { "effort": "medium" }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "msg_level_4",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-6",
+              "content": [
+                { "type": "thinking", "thinking": "", "signature": "sig_level_medium" },
+                { "type": "text", "text": "PONG" }
+              ],
+              "stop_reason": "end_turn",
+              "usage": { "input_tokens": 12, "output_tokens": 2 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 256,
+              "thinking": { "type": "adaptive" },
+              "output_config": { "effort": "high" }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "msg_level_5",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-6",
+              "content": [
+                { "type": "thinking", "thinking": "", "signature": "sig_level_high" },
+                { "type": "text", "text": "PONG" }
+              ],
+              "stop_reason": "end_turn",
+              "usage": { "input_tokens": 12, "output_tokens": 2 }
             }
           }
         },

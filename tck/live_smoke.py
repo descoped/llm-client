@@ -9,6 +9,10 @@ language (`--keep-going` runs it everywhere). Every passing target leaves a cass
 unary replies in `target/live-smoke/`, and the run ends with a summary of checks and tokens.
 
     python3 tck/live_smoke.py [VENDOR ...] [--lang rust,ts,...] [--keep-going] [--dry-run]
+    python3 tck/live_smoke.py VENDOR --models m1,m2,... [--lang rust]
+
+`--models` runs one vendor once per model, each with its own cassettes in
+`target/live-smoke/<model>/` and its own summary; a model that fails does not stop the next.
 """
 
 from __future__ import annotations
@@ -126,16 +130,16 @@ OK = re.compile(
 REFUSED_PARAM = re.compile(r"\b(\w+):refused\b")
 FAIL = re.compile(r"\[smoke\] FAIL (\w+)")
 # The order every runner checks a target in: a failure is at the first check not reported ok.
-# anthropic adds prompt_cache (the one vendor whose wire the caching flag changes) and its edge
-# checks: every request feature its adapter maps. A check a model refuses with a 400 is reported
-# as refused_by_model, not failed.
+# anthropic and openai add prompt_cache (anthropic's wire changes with the flag, openai caches a
+# long prompt on its own) and the edge checks: every request feature their adapters map. A check
+# a model refuses with a 400 is reported as refused_by_model, not failed.
 CHECKS = ("unary_text", "stream_text", "tool_roundtrip", "structured_output", "list_models")
-ANTHROPIC_CHECKS = (
+EDGE_CHECKS = (
     *CHECKS[:-1],
     "prompt_cache",
     CHECKS[-1],
     "unicode",
-    "reasoning_none",
+    "reasoning",
     "max_tokens",
     "sampling",
     "structured_reasoning",
@@ -147,20 +151,22 @@ ANTHROPIC_CHECKS = (
     "error_unknown_model",
     "error_bad_key",
 )
+EDGE_VENDORS = ("anthropic", "openai")
 
 
 def checks_for(vendor: str) -> tuple[str, ...]:
-    return ANTHROPIC_CHECKS if vendor == "anthropic" else CHECKS
+    return EDGE_CHECKS if vendor in EDGE_VENDORS else CHECKS
 
 
 def paid_calls(vendor: str) -> int:
     """The most billed calls: list_models, refusals and the error checks are not billed.
 
-    Every vendor: unary_text, stream_text, two tool turns, structured_output. anthropic adds
-    prompt_cache (two), unicode, reasoning_none, max_tokens, sampling (three), structured_reasoning,
-    tool_choice_required, parallel_tools (two), stream_tool, thinking_replay (two), cancel_stream.
+    Every vendor: unary_text, stream_text, two tool turns, structured_output. anthropic and openai
+    add prompt_cache (two), unicode, reasoning (five levels), max_tokens, sampling (three; openai's
+    top_k is refused before the network), structured_reasoning, tool_choice_required,
+    parallel_tools (two), stream_tool, thinking_replay (two), cancel_stream.
     """
-    return 5 + (16 if vendor == "anthropic" else 0)
+    return 5 + (20 if vendor in EDGE_VENDORS else 0)
 
 
 class SecretFileError(Exception):
@@ -198,7 +204,7 @@ def resolve(vendor: Vendor, directory: Path) -> tuple[dict[str, str], list[str]]
     return values, missing
 
 
-def child_env(chosen: dict[str, dict[str, str]]) -> dict[str, str]:
+def child_env(chosen: dict[str, dict[str, str]], cassettes: Path) -> dict[str, str]:
     env = dict(os.environ)
     for vendor in VENDORS.values():
         for var in (*vendor.required, *vendor.optional):
@@ -209,7 +215,7 @@ def child_env(chosen: dict[str, dict[str, str]]) -> dict[str, str]:
         env.update(values)
     env["LLM_CLIENT_LIVE_SMOKE"] = "1"
     env["SMOKE_REQUIRE_ANY"] = "1"
-    env["SMOKE_CASSETTE_DIR"] = str(CASSETTES)
+    env["SMOKE_CASSETTE_DIR"] = str(cassettes)
     return env
 
 
@@ -228,13 +234,15 @@ class Outcome:
         return self.checks == len(self.expected)
 
 
-def run_language(lang: str, chosen: dict[str, dict[str, str]]) -> tuple[dict[str, Outcome], int]:
+def run_language(
+    lang: str, chosen: dict[str, dict[str, str]], cassettes: Path
+) -> tuple[dict[str, Outcome], int]:
     outcomes = {name: Outcome(checks_for(name)) for name in chosen}
     print(f"\n=== {lang}: {', '.join(chosen)}", flush=True)
     proc = subprocess.Popen(
         LANGUAGES[lang],
         cwd=REPO,
-        env=child_env(chosen),
+        env=child_env(chosen, cassettes),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
@@ -260,10 +268,10 @@ def run_language(lang: str, chosen: dict[str, dict[str, str]]) -> tuple[dict[str
     return outcomes, proc.wait()
 
 
-def compare_cassettes(vendor: str, langs: list[str]) -> str | None:
+def compare_cassettes(vendor: str, langs: list[str], cassettes: Path) -> str | None:
     digests: dict[str, list[str]] = {}
     for lang in langs:
-        path = CASSETTES / f"{lang}-{vendor}.json"
+        path = cassettes / f"{lang}-{vendor}.json"
         if not path.is_file():
             continue
         entries = json.loads(path.read_text(encoding="utf-8"))["entries"]
@@ -293,6 +301,11 @@ def main() -> int:
         help="comma-separated languages, in order (default: all five)",
     )
     parser.add_argument(
+        "--models",
+        default="",
+        help="comma-separated models of one vendor, run one after the other (default: its own)",
+    )
+    parser.add_argument(
         "--keep-going",
         action="store_true",
         help="run a vendor in later languages even after it failed",
@@ -315,6 +328,10 @@ def main() -> int:
     if unknown:
         parser.error(f"unknown language: {', '.join(unknown)} (choose from {', '.join(LANGUAGES)})")
 
+    models = [m.strip() for m in args.models.split(",") if m.strip()]
+    if models and len(args.vendors) != 1:
+        parser.error("--models needs exactly one vendor")
+
     directory = Path(os.environ.get("LLM_CLIENT_SECRETS_DIR", "~/.config/llm-client/secrets"))
     directory = directory.expanduser()
     chosen: dict[str, dict[str, str]] = {}
@@ -332,27 +349,49 @@ def main() -> int:
         print(f"nothing to run: no vendor has its credentials (secrets directory: {directory})")
         return 1
 
-    calls = sum(paid_calls(name) for name in chosen) * len(langs)
+    calls = sum(paid_calls(name) for name in chosen) * len(langs) * max(len(models), 1)
+    on = f"; models: {', '.join(models)}" if models else ""
     print(
-        f"vendors: {', '.join(chosen)}; languages: {', '.join(langs)}; at most {calls} paid calls"
+        f"vendors: {', '.join(chosen)}; languages: {', '.join(langs)}{on}; "
+        f"at most {calls} paid calls"
     )
     if args.dry_run:
         return 0
 
-    CASSETTES.mkdir(parents=True, exist_ok=True)
-    for stale in CASSETTES.glob("*.json"):
+    if not args.models:
+        return 0 if run_round(chosen, langs, args.keep_going, CASSETTES) else 1
+    # One round per model, each with its own cassettes; every model runs whatever the others did.
+    (name,) = chosen
+    var = f"SMOKE_{name.upper()}_MODEL"
+    passed: dict[str, bool] = {}
+    for model in models:
+        print(f"\n##### {name} model {model}", flush=True)
+        round_chosen = {name: {**chosen[name], var: model}}
+        passed[model] = run_round(round_chosen, langs, args.keep_going, CASSETTES / model)
+    print(f"\n##### {name} models")
+    for model, ok in passed.items():
+        print(f"{model:<32} {'ok' if ok else 'FAIL'}")
+    return 0 if all(passed.values()) else 1
+
+
+def run_round(
+    chosen: dict[str, dict[str, str]], langs: list[str], keep_going: bool, cassettes: Path
+) -> bool:
+    """Runs the chosen vendors in each language, prints the summary, and says whether all passed."""
+    cassettes.mkdir(parents=True, exist_ok=True)
+    for stale in cassettes.glob("*.json"):
         stale.unlink()
 
     results: dict[str, dict[str, Outcome]] = {}
     exits: dict[str, int] = {}
     failed: dict[str, str] = {}
     for lang in langs:
-        run = {n: v for n, v in chosen.items() if args.keep_going or n not in failed}
+        run = {n: v for n, v in chosen.items() if keep_going or n not in failed}
         for name in chosen.keys() - run.keys():
             print(f"skip {name} in {lang}: it failed in {failed[name]}")
         if not run:
             continue
-        outcomes, code = run_language(lang, run)
+        outcomes, code = run_language(lang, run, cassettes)
         results[lang] = outcomes
         exits[lang] = code
         for name, outcome in outcomes.items():
@@ -389,11 +428,11 @@ def main() -> int:
         passed = [
             lang for lang in results if (o := results[lang].get(name)) and o.failed_at is None
         ]
-        if note := compare_cassettes(name, passed):
+        if note := compare_cassettes(name, passed, cassettes):
             print(note)
             ok = ok and "differ" not in note
-    print(f"cassettes: {CASSETTES.relative_to(REPO)}/")
-    return 0 if ok else 1
+    print(f"cassettes: {cassettes.relative_to(REPO)}/")
+    return ok
 
 
 if __name__ == "__main__":
