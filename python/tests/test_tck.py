@@ -9,6 +9,7 @@ import pickle
 import subprocess
 import sys
 import threading
+from collections import deque
 from typing import Any, assert_never, cast
 
 import httpx
@@ -17,11 +18,21 @@ import pytest
 from descoped_llm_client import (
     MAX_MODEL_LIST_PAGES,
     MAX_SSE_LINE_BYTES,
+    Admission,
+    AdmissionAdmitted,
+    AdmissionQueued,
+    AdmissionRefused,
     AggregatorError,
+    AimdCore,
+    AimdKey,
+    AimdLimiter,
+    AimdParams,
     AmbiguousProviderErrorDetail,
     ApiKeyCredential,
     AttemptEndEvent,
+    AttemptOutcome,
     CallEndEvent,
+    CallInfo,
     CancellationToken,
     CapabilityUnsupportedErrorDetail,
     ChunkStream,
@@ -37,6 +48,7 @@ from descoped_llm_client import (
     FinishReasonStopSequence,
     FinishReasonToolUse,
     GcpAdcCredential,
+    Limiter,
     LlmCassette,
     LlmObserver,
     LlmProviderError,
@@ -48,9 +60,12 @@ from descoped_llm_client import (
     ModelRouteError,
     ModelSpec,
     NoConfiguredProviderErrorDetail,
+    NoRetry,
     NotInCatalogErrorDetail,
     OauthBearerCredential,
     OpenAiChatProvider,
+    Operation,
+    Permit,
     ProfileError,
     ProviderAuthMode,
     ProviderCapability,
@@ -58,13 +73,22 @@ from descoped_llm_client import (
     ProviderProfile,
     ProviderProfileParams,
     RateLimitedErrorDetail,
+    RateLimitReason,
+    RateLimitRetry,
     ReasoningEffort,
     RecordingProvider,
     RedactedThinkingBlock,
     ReplayProvider,
+    ResilientRetry,
     ResponseFormat,
     ResponseFormatAuto,
     ResponseFormatJsonSchema,
+    RetryContext,
+    RetryDecision,
+    RetryDecisionRetry,
+    RetryDecisionStop,
+    RetryPolicy,
+    RetrySource,
     Role,
     SafetyCategory,
     SafetyCategoryBio,
@@ -88,6 +112,7 @@ from descoped_llm_client import (
     TextBlock,
     TextDeltaChunk,
     ThinkingBlock,
+    TokenUsage,
     ToolChoice,
     ToolChoiceAuto,
     ToolChoiceNone,
@@ -110,7 +135,6 @@ from descoped_llm_client import (
     content_block_to_dict,
     create_provider,
     credential_from_dict,
-    exponential_backoff,
     extract_coerced_response,
     gemini,
     gemini_vertex,
@@ -119,7 +143,8 @@ from descoped_llm_client import (
     openai,
     openai_compatible,
     openrouter,
-    parse_retry_after,
+    parse_delay_hint,
+    rate_limit_reason,
     reconcile_catalog,
     refuse_ambiguous_routes,
     request_digest,
@@ -138,7 +163,7 @@ from descoped_llm_client.adapters.openai_chat import (
     _parse_chat_body,
 )
 from descoped_llm_client.adapters.openai_responses import _ResponsesStreamTranslator
-from descoped_llm_client.egress import HttpEgress, cancel_or
+from descoped_llm_client.egress import HttpEgress, PermitGuard, StreamHead, cancel_or
 
 
 def _repo_root() -> pathlib.Path:
@@ -513,29 +538,256 @@ def _run_retry_vectors(root: pathlib.Path, passed: list[str], failed: list[str])
     for case in doc["cases"]:
         cid: str = case["id"]
         op = case["operation"]
-        if op == "backoff_schedule":
-            base_s = case["base_ms"] / 1000.0
-            ceiling_s = case["ceiling_ms"] / 1000.0
-            max_retries = int(case["max_retries"])
-            got = [
-                round(exponential_backoff(i, base_s, ceiling_s) * 1000) for i in range(max_retries)
-            ]
-            ok = got == case["expected_delays_ms"]
-        elif op == "parse_retry_after":
-            res = parse_retry_after(
-                case["header"],
-                float(case["now_epoch_s"]),
-                float(case["max_retry_after_s"]),
+        if op == "parse_delay_hint":
+            headers = httpx.Headers(list(case["headers"].items()), encoding="utf-8")
+            hint = parse_delay_hint(headers, float(case["now_epoch_s"]))
+            got = None if hint is None else min(hint, case["cap_ms"])
+            ok = got == case["expected_ms"]
+        elif op == "rate_limit_reason":
+            reason = rate_limit_reason(
+                ProviderKind(case["provider_kind"]), case["body"].encode("utf-8")
             )
-            got_ms = None if res is None else round(res * 1000)
-            ok = got_ms == case["expected_delay_ms"]
+            ok = reason is RateLimitReason(case["expected"])
+        elif op == "decide":
+            policy = _build_shipped_policy(case["policy"])
+            decision = policy.decide(_retry_context_from(case["context"]))
+            ok = _decision_projection(decision) == case["expected"]
+        elif op == "construct_policy":
+            try:
+                _build_shipped_policy(case["policy"])
+                got_construct = "ok"
+            except LlmProviderError as err:
+                got_construct = "configuration" if err.kind == "configuration" else "other"
+            ok = got_construct == case["expected"]
         else:
             raise AssertionError(f"unknown retry operation {op!r}")
 
         if ok:
             passed.append(cid)
         else:
+            print(f"FAIL {cid}", file=sys.stderr)
             failed.append(cid)
+
+
+def _seconds_from_ms(params: dict[str, Any], name: str) -> dict[str, float]:
+    """A TCK `<name>_ms` duration as the keyword argument `<name>` in seconds, when present."""
+    key = f"{name}_ms"
+    return {name: params[key] / 1000.0} if key in params else {}
+
+
+def _build_shipped_policy(params: dict[str, Any]) -> RetryPolicy:
+    """A shipped policy from its TCK form: `kind`, durations in `_ms`, and `random` fixing `r`."""
+    kwargs: dict[str, Any] = {}
+    if "max_retries" in params:
+        kwargs["max_retries"] = params["max_retries"]
+    for name in ("backoff_base", "backoff_ceiling", "max_retry_after"):
+        kwargs.update(_seconds_from_ms(params, name))
+    if "random" in params:
+        fixed = float(params["random"])
+        kwargs["random"] = lambda: fixed
+    kind = params["kind"]
+    if kind == "rate_limit":
+        return RateLimitRetry(**kwargs)
+    if kind == "resilient":
+        return ResilientRetry(**kwargs, **_seconds_from_ms(params, "max_elapsed"))
+    if kind == "none":
+        return NoRetry()
+    raise AssertionError(f"unknown policy kind {kind!r}")
+
+
+def _error_from(v: dict[str, Any]) -> LlmProviderError:
+    """An `LlmProviderError` from its TCK form `{kind, reason?, retry_after_seconds?, status?,
+    phase?}`."""
+    kind = v["kind"]
+    if kind == "rate_limited":
+        return LlmProviderError.rate_limited(
+            RateLimitReason(v["reason"]), v.get("retry_after_seconds")
+        )
+    if kind == "transient":
+        return LlmProviderError.transient(status=v.get("status", 0), detail="")
+    if kind == "status":
+        return LlmProviderError.status_error(status=v.get("status", 0), message="")
+    if kind == "upstream_timeout":
+        return LlmProviderError.upstream_timeout(UpstreamTimeoutPhase(v["phase"]))
+    if kind == "http":
+        return LlmProviderError.http("")
+    if kind == "cancelled":
+        return LlmProviderError.cancelled()
+    raise AssertionError(f"unsupported TCK error kind {kind!r}")
+
+
+def _error_projection(error: LlmProviderError) -> dict[str, Any]:
+    """The TCK projection of an error: its kind and the fields a case may state."""
+    out: dict[str, Any] = {"kind": error.kind}
+    match error.detail:
+        case RateLimitedErrorDetail(reason=reason, retry_after_seconds=seconds):
+            out["reason"] = reason.value
+            if seconds is not None:
+                out["retry_after_seconds"] = seconds
+        case TransientErrorDetail(status=status) | StatusErrorDetail(status=status):
+            out["status"] = status
+        case UpstreamTimeoutErrorDetail(phase=phase):
+            out["phase"] = phase.value
+        case _:
+            pass
+    return out
+
+
+def _call_info_from(v: dict[str, Any]) -> CallInfo:
+    return CallInfo(
+        operation=Operation(v["operation"]),
+        provider=v["provider"],
+        provider_kind=ProviderKind(v["provider_kind"]),
+        model=v.get("model"),
+    )
+
+
+def _call_info_projection(info: CallInfo) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "operation": info.operation.value,
+        "provider": info.provider,
+        "provider_kind": info.provider_kind.value,
+    }
+    if info.model is not None:
+        out["model"] = info.model
+    return out
+
+
+def _retry_context_from(v: dict[str, Any]) -> RetryContext:
+    info = _call_info_from(v)
+    return RetryContext(
+        operation=info.operation,
+        provider=info.provider,
+        provider_kind=info.provider_kind,
+        model=info.model,
+        attempt=v["attempt"],
+        elapsed_ms=v["elapsed_ms"],
+        error=_error_from(v["error"]),
+        retry_after_ms=v.get("retry_after_ms"),
+    )
+
+
+def _decision_from(v: Any) -> RetryDecision:
+    if v == "stop":
+        return RetryDecisionStop()
+    retry = v["retry"]
+    return RetryDecisionRetry(delay_ms=retry["delay_ms"], source=RetrySource(retry["source"]))
+
+
+def _decision_projection(decision: RetryDecision) -> Any:
+    match decision:
+        case RetryDecisionStop():
+            return "stop"
+        case RetryDecisionRetry(delay_ms=delay_ms, source=source):
+            return {"delay_ms": delay_ms, "source": source.value}
+        case _:
+            assert_never(decision)
+
+
+def _aimd_params_from(v: dict[str, Any]) -> AimdParams:
+    kwargs: dict[str, Any] = {}
+    if "key" in v:
+        kwargs["key"] = AimdKey(v["key"])
+    for name in (
+        "initial_limit",
+        "min_limit",
+        "max_limit",
+        "decrease_factor",
+        "hinted_decrease_factor",
+    ):
+        if name in v:
+            kwargs[name] = v[name]
+    for name in ("max_pause", "max_queue_wait"):
+        kwargs.update(_seconds_from_ms(v, name))
+    return AimdParams(**kwargs)
+
+
+def _outcome_from(v: dict[str, Any]) -> AttemptOutcome:
+    return AttemptOutcome(
+        http_status=v.get("http_status"),
+        error=_error_from(v["error"]) if "error" in v else None,
+        retry_after_ms=v.get("retry_after_ms"),
+        usage=TokenUsage() if v.get("usage") is True else None,
+    )
+
+
+def _run_limiter_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -> None:
+    doc = _load_json(root / "tck" / "vectors" / "limiter-aimd.json")
+    for case in doc["cases"]:
+        cid: str = case["id"]
+        op = case["operation"]
+        try:
+            if op == "construct_aimd":
+                try:
+                    AimdCore(_aimd_params_from(case["limiter"]))
+                    got = "ok"
+                except LlmProviderError as err:
+                    got = "configuration" if err.kind == "configuration" else "other"
+                assert got == case["expected"], f"construct: got {got}"
+            elif op == "aimd_sequence":
+                _run_aimd_sequence(case)
+            else:
+                raise AssertionError(f"unknown limiter operation {op!r}")
+            passed.append(cid)
+        except (AssertionError, LlmProviderError) as exc:
+            print(f"FAIL {cid}: {exc}", file=sys.stderr)
+            failed.append(cid)
+
+
+def _run_aimd_sequence(case: dict[str, Any]) -> None:
+    core = AimdCore(_aimd_params_from(case["limiter"]))
+    ids: dict[str, int] = {}
+    names: dict[int, str] = {}
+
+    def id_of(name: str) -> int:
+        if name not in ids:
+            ids[name] = len(ids) + 1
+            names[ids[name]] = name
+        return ids[name]
+
+    for i, step in enumerate(case["steps"]):
+        now: int = step["at_ms"]
+        got_step = None
+        if "acquire" in step:
+            admission = core.try_acquire(_call_info_from(step["call"]), id_of(step["acquire"]), now)
+            got: Any
+            match admission:
+                case AdmissionAdmitted():
+                    got = "admitted"
+                case AdmissionQueued():
+                    got = "queued"
+                case AdmissionRefused(retry_after_seconds=seconds):
+                    got = {"refused": {"retry_after_seconds": seconds}}
+                case _:
+                    assert_never(admission)
+            assert got == step["expect"], f"step {i}: got {got}, exp {step['expect']}"
+        if "release" in step:
+            got_step = core.release(id_of(step["release"]), _outcome_from(step["outcome"]), now)
+        if "withdraw" in step:
+            got_step = core.withdraw(id_of(step["withdraw"]), now)
+        if step.get("advance") is True:
+            got_step = core.advance(now)
+        if "expect_step" in step:
+            assert got_step is not None, f"step {i}: no step to compare"
+            projected = {
+                "admitted": [names[a] for a in got_step.admitted],
+                "refused": [
+                    {"id": names[r.id], "retry_after_seconds": r.retry_after_seconds}
+                    for r in got_step.refused
+                ],
+            }
+            assert projected == step["expect_step"], (
+                f"step {i}: got {projected}, exp {step['expect_step']}"
+            )
+        if "expect_snapshot" in step:
+            snap = core.snapshot(_call_info_from(step["snapshot"]))
+            exp = step["expect_snapshot"]
+            assert abs(snap.limit - exp["limit"]) < 1e-9, f"step {i}: snapshot {snap}, exp {exp}"
+            assert (snap.in_flight, snap.waiting, snap.paused_until_ms) == (
+                exp["in_flight"],
+                exp["waiting"],
+                exp["paused_until_ms"],
+            ), f"step {i}: snapshot {snap}, exp {exp}"
 
 
 def _run_cassette_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -> None:
@@ -725,9 +977,14 @@ def _verify_expected_error(call_err: LlmProviderError, exp_err: dict[str, Any]) 
         case UpstreamTimeoutErrorDetail(phase=ph):
             if "phase" in exp_err:
                 assert ph.value == exp_err["phase"]
-        case RateLimitedErrorDetail(retry_after_seconds=ras):
+        case RateLimitedErrorDetail(reason=reason, retry_after_seconds=ras):
+            if "reason" in exp_err:
+                assert reason.value == exp_err["reason"], (
+                    f"reason mismatch: got {reason.value!r}, exp {exp_err['reason']!r}"
+                )
             if "retry_after_seconds" in exp_err:
-                assert ras == exp_err["retry_after_seconds"]
+                exp_ras = exp_err["retry_after_seconds"]
+                assert ras == exp_ras, f"retry_after_seconds: got {ras!r}, exp {exp_ras!r}"
         case _:
             pass
 
@@ -741,11 +998,83 @@ class _Recorder:
         self.ttft_seen: list[bool] = []
 
     def on_attempt_end(self, event: AttemptEndEvent) -> None:
-        self.attempts.append(event.to_json())
+        self.attempts.append({**event.to_json(), "has_queued_ms": event.queued_ms is not None})
 
     def on_call_end(self, event: CallEndEvent) -> None:
         self.calls.append(event.to_json())
         self.ttft_seen.append(event.ttft_ms is not None)
+
+
+class _ScriptedPolicy:
+    """A caller's own policy (spec §8.2): returns the scripted decisions in order, then a stop,
+    and records every context it receives."""
+
+    def __init__(self, decisions: list[RetryDecision]) -> None:
+        self.decisions: deque[RetryDecision] = deque(decisions)
+        self.contexts: list[dict[str, Any]] = []
+
+    def decide(self, context: RetryContext) -> RetryDecision:
+        recorded: dict[str, Any] = {
+            "operation": context.operation.value,
+            "provider": context.provider,
+            "provider_kind": context.provider_kind.value,
+            "attempt": context.attempt,
+            "error": _error_projection(context.error),
+        }
+        if context.model is not None:
+            recorded["model"] = context.model
+        if context.retry_after_ms is not None:
+            recorded["retry_after_ms"] = context.retry_after_ms
+        self.contexts.append(recorded)
+        return self.decisions.popleft() if self.decisions else RetryDecisionStop()
+
+
+class _RecordingPermit:
+    def __init__(self, events: list[dict[str, Any]]) -> None:
+        self._events = events
+
+    def release(self, outcome: AttemptOutcome) -> None:
+        release: dict[str, Any] = {"usage": outcome.usage is not None}
+        if outcome.http_status is not None:
+            release["http_status"] = outcome.http_status
+        if outcome.error is not None:
+            projected = _error_projection(outcome.error)
+            projected.pop("retry_after_seconds", None)
+            projected.pop("phase", None)
+            release["error"] = projected
+        if outcome.retry_after_ms is not None:
+            release["retry_after_ms"] = outcome.retry_after_ms
+        self._events.append({"release": release})
+
+
+class _RecordingLimiter:
+    """A limiter that admits every attempt at once and records each acquire and release."""
+
+    def __init__(self) -> None:
+        self.events: list[dict[str, Any]] = []
+
+    async def acquire(self, info: CallInfo, cancel: CancellationToken | None) -> Permit:
+        del cancel
+        self.events.append({"acquire": _call_info_projection(info)})
+        return _RecordingPermit(self.events)
+
+
+def _check_retry_parts(
+    expected: dict[str, Any],
+    policy: _ScriptedPolicy | None,
+    limiter: _RecordingLimiter | None,
+) -> None:
+    """`expected.policy_contexts` and `expected.limiter_events` (spec §8.2), compared exactly."""
+    if "policy_contexts" in expected:
+        assert policy is not None, "policy_contexts without a scripted policy"
+        assert policy.contexts == expected["policy_contexts"], (
+            f"policy_contexts mismatch\ngot: {policy.contexts}\nexp: {expected['policy_contexts']}"
+        )
+    if "limiter_events" in expected:
+        assert limiter is not None, "limiter_events without a recording limiter"
+        assert limiter.events == expected["limiter_events"], (
+            f"limiter_events mismatch\ngot: {limiter.events}\nexp: {expected['limiter_events']}"
+        )
 
 
 class _FaultyObserver:
@@ -859,19 +1188,32 @@ async def _execute_wire_scenario(
         stream_idle=(
             co["stream_idle_ms"] / 1000.0 if "stream_idle_ms" in co else ClientOptions().stream_idle
         ),
-        retry_backoff_base=(
-            co["retry_backoff_base_ms"] / 1000.0
-            if "retry_backoff_base_ms" in co
-            else ClientOptions().retry_backoff_base
-        ),
-        max_rate_limit_retries=co.get(
-            "max_rate_limit_retries", ClientOptions().max_rate_limit_retries
-        ),
         capabilities_override=caps_override,
         openrouter_referer=co.get("openrouter_referer"),
         openrouter_title=co.get("openrouter_title"),
         openrouter_provider_preferences=co.get("openrouter_provider_preferences"),
     )
+
+    scripted_policy: _ScriptedPolicy | None = None
+    recording_limiter: _RecordingLimiter | None = None
+    if "retry_policy" in co:
+        policy_v = co["retry_policy"]
+        if policy_v["kind"] == "scripted":
+            scripted_policy = _ScriptedPolicy([_decision_from(d) for d in policy_v["decisions"]])
+            opts = dataclasses.replace(opts, retry_policy=scripted_policy)
+        else:
+            opts = dataclasses.replace(opts, retry_policy=_build_shipped_policy(policy_v))
+    if "limiter" in co:
+        limiter_v = co["limiter"]
+        limiter: Limiter
+        if limiter_v["kind"] == "recording":
+            recording_limiter = _RecordingLimiter()
+            limiter = recording_limiter
+        elif limiter_v["kind"] == "aimd":
+            limiter = AimdLimiter(_aimd_params_from(limiter_v))
+        else:
+            raise AssertionError(f"unknown limiter kind {limiter_v['kind']!r}")
+        opts = dataclasses.replace(opts, limiter=limiter)
 
     recorder = _Recorder()
     observer: LlmObserver | None = None
@@ -951,6 +1293,7 @@ async def _execute_wire_scenario(
         else:
             raise AssertionError(f"unknown expected outcome {exp['outcome']!r}")
         _check_observer(recorder, exp, secret)
+        _check_retry_parts(exp, scripted_policy, recording_limiter)
 
         verify_resp = await http.post(f"{server_url}/__tck/session/{sid}/verify")
         verify = verify_resp.json()
@@ -1032,6 +1375,7 @@ async def _execute_wire_scenario(
         raise AssertionError(f"unknown expected outcome {exp['outcome']!r}")
 
     _check_observer(recorder, exp, secret)
+    _check_retry_parts(exp, scripted_policy, recording_limiter)
 
     verify_resp = await http.post(f"{server_url}/__tck/session/{sid}/verify")
     verify = verify_resp.json()
@@ -1072,6 +1416,7 @@ async def test_tck_conformance_100_percent() -> None:
         _run_aggregator_vectors(root, passed, failed)
         _run_schema_vectors(root, passed, failed)
         _run_retry_vectors(root, passed, failed)
+        _run_limiter_vectors(root, passed, failed)
         _run_safe_header_vectors(root, passed, failed)
         _run_cassette_vectors(root, passed, failed)
         _run_request_decoding_vectors(root, passed, failed)
@@ -1183,6 +1528,46 @@ def test_closed_vocabulary_exhaustive_canaries() -> None:
                 pass
             case _:
                 assert_never(p)
+
+    for reason in RateLimitReason:
+        match reason:
+            case RateLimitReason.RATE | RateLimitReason.QUOTA | RateLimitReason.LIMITER:
+                pass
+            case _:
+                assert_never(reason)
+
+    for source in RetrySource:
+        match source:
+            case RetrySource.RETRY_AFTER | RetrySource.BACKOFF:
+                pass
+            case _:
+                assert_never(source)
+
+    for key in AimdKey:
+        match key:
+            case AimdKey.PROVIDER_MODEL | AimdKey.PROVIDER:
+                pass
+            case _:
+                assert_never(key)
+
+    decision_cases: list[RetryDecision] = [
+        RetryDecisionStop(),
+        RetryDecisionRetry(delay_ms=0, source=RetrySource.BACKOFF),
+    ]
+    for decision in decision_cases:
+        match decision:
+            case RetryDecisionStop() | RetryDecisionRetry():
+                pass
+            case _:
+                assert_never(decision)
+
+    admission_cases: list[Admission] = [AdmissionAdmitted(), AdmissionQueued(), AdmissionRefused()]
+    for admission in admission_cases:
+        match admission:
+            case AdmissionAdmitted() | AdmissionQueued() | AdmissionRefused():
+                pass
+            case _:
+                assert_never(admission)
 
     for a in ProviderAuthMode:
         match a:
@@ -1496,10 +1881,12 @@ def test_review_regressions_fail_closed() -> None:
     assert encode_path_segment("..") == "%2E%2E"
     assert encode_path_segment("gpt-6.2/sol") == "gpt-6.2%2Fsol"
 
-    # 8. A huge Retry-After (beyond u64, even thousands of digits) is capped instead of crashing.
-    assert parse_retry_after("9" * 5000, 1_700_000_000.0, 60.0) == 60.0
-    assert parse_retry_after("18446744073709551616", 1_700_000_000.0, 60.0) == 60.0
-    assert parse_retry_after("18446744073709551615", 1_700_000_000.0, 60.0) == 60.0
+    # 8. A huge Retry-After (beyond u64, even thousands of digits) saturates instead of crashing.
+    u64_max = 2**64 - 1
+    assert parse_delay_hint({"retry-after": "9" * 5000}, 1_700_000_000.0) == u64_max
+    assert parse_delay_hint({"retry-after-ms": "9" * 5000}, 1_700_000_000.0) == u64_max
+    assert parse_delay_hint({"retry-after": "18446744073709551616"}, 1_700_000_000.0) == u64_max
+    assert parse_delay_hint({"retry-after-ms": "18446744073709551615"}, 0.0) == u64_max
 
     # 9. Non-ASCII secret refusal across all credential variants & read-only GCP attrs.
     for bad_cred_fn in [
@@ -1676,9 +2063,11 @@ async def test_uniterated_chunk_stream_aclose_closes_response() -> None:
             closed = True
 
     resp = httpx.Response(status_code=200, stream=_TrackingStream())
-    egress = HttpEgress(ClientOptions())
+    profile = ProviderProfile.create(ProviderProfileParams(id="tck", kind=ProviderKind.OPENAI))
+    egress = HttpEgress(ClientOptions(), profile)
     try:
-        stream: ChunkStream = egress.iter_sse_stream(resp, [], None, lambda _ev: [])
+        head = StreamHead(resp, PermitGuard(None))
+        stream: ChunkStream = egress.iter_sse_stream(head, [], None, lambda _ev: [])
         assert not closed
         await stream.aclose()
         assert closed

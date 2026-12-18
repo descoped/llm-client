@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import email.utils
+import math
 import re
 import time
 from collections.abc import (
@@ -14,16 +15,27 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
+from dataclasses import dataclass
 from datetime import UTC
-from typing import Any, Self, TypeVar
+from typing import TYPE_CHECKING, Any, Self, TypeVar, assert_never
 
 import httpx
 
 from descoped_llm_client.error import LlmProviderError, UpstreamTimeoutPhase
-from descoped_llm_client.observer import RetrySource, RetryWait, active, attempt_end
+from descoped_llm_client.limiter import AttemptOutcome, CallInfo, Limiter, Permit
+from descoped_llm_client.observer import Operation, RetrySource, RetryWait, active, attempt_end
 from descoped_llm_client.provider import CancellationToken, ClientOptions
+from descoped_llm_client.retry import (
+    RetryContext,
+    RetryDecision,
+    RetryDecisionRetry,
+    RetryDecisionStop,
+)
 from descoped_llm_client.sse import SseEvent, SseParseError, SseParser
-from descoped_llm_client.types import StreamingChunk
+from descoped_llm_client.types import MessageDeltaChunk, ProviderKind, StreamingChunk, TokenUsage
+
+if TYPE_CHECKING:
+    from descoped_llm_client.profile import ProviderProfile
 
 MAX_ERROR_BODY_BYTES: int = 1_048_576
 
@@ -33,6 +45,7 @@ MAX_RESPONSE_BODY_BYTES: int = 33_554_432
 _SAFE_EXACT_HEADERS: frozenset[str] = frozenset(
     {
         "retry-after",
+        "retry-after-ms",
         "request-id",
         "anthropic-request-id",
         "x-request-id",
@@ -112,36 +125,51 @@ async def cancel_or(
         raise
 
 
-def exponential_backoff(attempt: int, base: float, ceiling: float) -> float:
-    """Deterministic exponential backoff: min(base * 2^attempt, ceiling) (spec/v0.1.md §6.2)."""
-    if base <= 0.0 or ceiling <= 0.0:
-        return 0.0
-    shift = min(max(attempt, 0), 62)
-    factor = 1 << shift
-    scaled = base * factor
-    return min(scaled, ceiling)
+_U64_MAX: int = 2**64 - 1
 
 
-def parse_retry_after(
-    header_value: str,
-    now_epoch_s: float,
-    max_retry_after: float,
-) -> float | None:
-    """Parse Retry-After as trimmed unsigned integer delta-seconds or RFC 9110 HTTP-date.
+def _parse_unsigned(value: str) -> int | None:
+    """An unsigned decimal integer, trimmed of ASCII space and tab only; past 64 bits saturates."""
+    trimmed = value.strip(" \t")
+    if not trimmed or not all("0" <= ch <= "9" for ch in trimmed):
+        return None
+    # int() refuses very long strings, and more than 20 significant digits exceeds 64 bits.
+    significant = trimmed.lstrip("0")
+    if len(significant) > 20:
+        return _U64_MAX
+    return min(int(significant or "0"), _U64_MAX)
 
-    Caps the result at `max_retry_after`. Past HTTP-dates return `0.0`.
+
+def _first_header(headers: httpx.Headers | Mapping[str, str], name: str) -> str | None:
+    if isinstance(headers, httpx.Headers):
+        values = headers.get_list(name)
+        return values[0] if values else None
+    for key, value in headers.items():
+        if key.lower() == name:
+            return value
+    return None
+
+
+def parse_delay_hint(headers: httpx.Headers | Mapping[str, str], now_epoch_s: float) -> int | None:
+    """The delay hint of a non-2xx response in whole milliseconds, uncapped (spec/v0.1.md §6.2.4).
+
+    A valid ``retry-after-ms`` wins over ``Retry-After`` (delta-seconds or an RFC 9110 HTTP-date,
+    where a past date is a ``0`` ms hint). Anything else is no hint.
     """
-    # Only ASCII space and tab are trimmed (RFC 9110 OWS), never Unicode whitespace.
-    trimmed = header_value.strip(" \t")
+    raw_ms = _first_header(headers, "retry-after-ms")
+    if raw_ms is not None:
+        ms = _parse_unsigned(raw_ms)
+        if ms is not None:
+            return ms
+    value = _first_header(headers, "retry-after")
+    if value is None:
+        return None
+    seconds = _parse_unsigned(value)
+    if seconds is not None:
+        return min(seconds * 1000, _U64_MAX)
+    trimmed = value.strip(" \t")
     if not trimmed or not trimmed.isascii():
         return None
-    if all("0" <= ch <= "9" for ch in trimmed):
-        # A huge delta-seconds is capped like any other. More than 20 significant digits exceeds
-        # u64, so it exceeds any cap, and int() refuses very long strings, so it is not converted.
-        significant = trimmed.lstrip("0")
-        if len(significant) > 20:
-            return max_retry_after
-        return float(min(int(significant or "0"), max_retry_after))
     try:
         dt = email.utils.parsedate_to_datetime(trimmed)
     except (TypeError, ValueError, IndexError, OverflowError):
@@ -155,14 +183,19 @@ def parse_retry_after(
     except (OverflowError, ValueError):
         return None
     if delta <= 0.0:
-        return 0.0
-    return min(delta, max_retry_after)
+        return 0
+    return min(math.floor(delta * 1000), _U64_MAX)
+
+
+def ceil_seconds(ms: int) -> int:
+    """A delay hint rounded up to whole seconds, as ``rate_limited.retry_after_seconds``."""
+    return -(-ms // 1000)
 
 
 def capture_safe_headers(
     headers: httpx.Headers | Mapping[str, str],
 ) -> dict[str, str]:
-    """Extract only the 6-item safe diagnostic header allowlist (spec/v0.1.md §6.3)."""
+    """Extract only the safe diagnostic header allowlist (spec/v0.1.md §6.3)."""
     items = headers.multi_items() if isinstance(headers, httpx.Headers) else headers.items()
     grouped: dict[str, list[str]] = {}
     for name, value in items:
@@ -176,40 +209,144 @@ def capture_safe_headers(
     return safe
 
 
-def classify_generic_status(
-    status: int,
-    headers: httpx.Headers,
-    message: str,
-    max_retry_after: float,
-) -> LlmProviderError:
-    """Generic non-2xx HTTP status classification after provider-specific checks."""
-    if status == 429:
-        retry_after_seconds: int | None = None
-        raw_ra = headers.get("retry-after")
-        if raw_ra is not None:
-            parsed = parse_retry_after(raw_ra, time.time(), max_retry_after)
-            if parsed is not None:
-                retry_after_seconds = int(parsed)
-        return LlmProviderError.rate_limited(retry_after_seconds=retry_after_seconds)
-    if 500 <= status <= 599:
-        return LlmProviderError.transient(status=status, detail=f"{status}: {message}")
-    return LlmProviderError.status_error(status=status, message=message)
+@dataclass(frozen=True, slots=True)
+class CallSpec:
+    """The call an egress request belongs to: what the retry policy and the limiter are told."""
+
+    operation: Operation
+    model: str | None
+    #: `time.monotonic()` when the call started; every `list_models` page shares it.
+    started: float
+
+    @classmethod
+    def dispatch(cls, model: str) -> CallSpec:
+        return cls(Operation.DISPATCH, model, time.monotonic())
+
+    @classmethod
+    def dispatch_stream(cls, model: str) -> CallSpec:
+        return cls(Operation.DISPATCH_STREAM, model, time.monotonic())
+
+    @classmethod
+    def list_models(cls) -> CallSpec:
+        return cls(Operation.LIST_MODELS, None, time.monotonic())
+
+
+@dataclass(frozen=True, slots=True)
+class ErrorResponse:
+    """A non-2xx response as an adapter's classifier sees it: the adapter owns the vendor's error
+    format and the `429` reason; the egress has already read the delay hint."""
+
+    status: int
+    body: bytes
+    retry_after_ms: int | None
+    kind: ProviderKind
+
+
+def _outcome_error(exc: BaseException) -> LlmProviderError:
+    """The error a permit is released with when an attempt ends by an exception."""
+    if isinstance(exc, LlmProviderError):
+        return exc
+    if isinstance(exc, Exception):
+        return LlmProviderError.internal(f"attempt failed: {type(exc).__name__}")
+    # asyncio.CancelledError, GeneratorExit: the caller went away.
+    return LlmProviderError.cancelled()
+
+
+def _release(permit: Permit, outcome: AttemptOutcome) -> None:
+    # A failing `release` is contained and ignored (spec §6.2.5).
+    with contextlib.suppress(Exception):
+        permit.release(outcome)
+
+
+async def _discard_permit(permit: Permit) -> None:
+    """A permit granted on the same tick as a cancellation is given back as cancelled."""
+    _release(permit, AttemptOutcome(error=LlmProviderError.cancelled()))
+
+
+class PermitGuard:
+    """An admitted attempt's permit (spec §6.2.5). It is released exactly once: explicitly with
+    the attempt's outcome, or, when garbage collected first, with `cancelled`."""
+
+    __slots__ = ("_headers", "_loop", "_permit", "_status")
+
+    def __init__(self, permit: Permit | None) -> None:
+        self._permit = permit
+        self._status: int | None = None
+        self._headers: dict[str, str] = {}
+        self._loop = asyncio.get_running_loop() if permit is not None else None
+
+    def head(self, status: int, headers: httpx.Headers) -> None:
+        """The attempt's response head arrived."""
+        if self._permit is not None:
+            self._status = status
+            self._headers = capture_safe_headers(headers)
+
+    def release(
+        self,
+        error: LlmProviderError | None,
+        retry_after_ms: int | None = None,
+        usage: TokenUsage | None = None,
+    ) -> None:
+        permit = self._permit
+        if permit is None:
+            return
+        self._permit = None
+        _release(
+            permit,
+            AttemptOutcome(
+                http_status=self._status,
+                error=error,
+                retry_after_ms=retry_after_ms,
+                safe_headers=self._headers,
+                usage=usage,
+            ),
+        )
+
+    def __del__(self) -> None:
+        permit = self._permit
+        if permit is None:
+            return
+        self._permit = None
+        outcome = AttemptOutcome(
+            http_status=self._status,
+            error=LlmProviderError.cancelled(),
+            safe_headers=self._headers,
+        )
+        # Released on the loop, not inside the garbage collector, which may run while the
+        # limiter's own lock is held.
+        loop = self._loop
+        if loop is not None and not loop.is_closed():
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(_release, permit, outcome)
+                return
+        _release(permit, outcome)
+
+
+@dataclass(frozen=True, slots=True)
+class StreamHead:
+    """A streaming response whose `2xx` head arrived, with the permit its stream releases."""
+
+    response: httpx.Response
+    permit: PermitGuard
 
 
 class ChunkStream(AsyncIterator[StreamingChunk]):
     """Async iterator over streaming chunks that owns the underlying HTTP response.
 
-    Calling ``aclose()`` or exiting ``async with`` always closes the underlying
-    HTTP response, even if iteration never started.
+    Calling ``aclose()`` or exiting ``async with`` always closes the underlying HTTP response,
+    even if iteration never started, and releases the attempt's limiter permit as cancelled when
+    the stream had not ended.
     """
 
     def __init__(
         self,
         resp: httpx.Response,
         gen: AsyncGenerator[StreamingChunk, None],
+        permit: PermitGuard,
     ) -> None:
         self._resp = resp
         self._gen = gen
+        self._permit = permit
         self._closed = False
 
     def __aiter__(self) -> Self:
@@ -234,7 +371,10 @@ class ChunkStream(AsyncIterator[StreamingChunk]):
         try:
             await self._gen.aclose()
         finally:
-            await self._resp.aclose()
+            try:
+                await self._resp.aclose()
+            finally:
+                self._permit.release(LlmProviderError.cancelled())
 
     async def __aenter__(self) -> Self:
         return self
@@ -255,10 +395,30 @@ def _transport_error_text(exc: httpx.HTTPError) -> str:
     return str(exc)
 
 
-class HttpEgress:
-    """Shared async HTTP transport with configured timeouts, 429 retry, and SSE streaming."""
+def _is_cancelled(error: LlmProviderError) -> bool:
+    return error.kind == "cancelled"
 
-    def __init__(self, options: ClientOptions) -> None:
+
+def _valid_decision(decision: object) -> bool:
+    """A `stop`, or a `retry` whose delay is an `int >= 0` and whose source is a `RetrySource`."""
+    if isinstance(decision, RetryDecisionStop):
+        return True
+    if not isinstance(decision, RetryDecisionRetry):
+        return False
+    delay = decision.delay_ms
+    return (
+        isinstance(delay, int)
+        and not isinstance(delay, bool)
+        and delay >= 0
+        and isinstance(decision.source, RetrySource)
+    )
+
+
+class HttpEgress:
+    """Shared async HTTP transport: timeouts, the attempt loop (retry policy and limiter), and SSE
+    streaming."""
+
+    def __init__(self, options: ClientOptions, profile: ProviderProfile) -> None:
         if options.observer is not None:
             # Only `create_provider` attaches an observer (spec §6.5); a concrete adapter built
             # directly would silently drop it.
@@ -266,6 +426,8 @@ class HttpEgress:
                 "ClientOptions.observer is honoured by create_provider only"
             )
         self._options = options
+        self._provider = profile.id
+        self._kind = profile.kind
         timeout = httpx.Timeout(
             connect=options.connect_timeout,
             read=None,
@@ -290,46 +452,45 @@ class HttpEgress:
     async def aclose(self) -> None:
         await self._client.aclose()
 
-    async def send_unary_with_retry(
+    async def unary(
         self,
         cancel: CancellationToken | None,
+        call: CallSpec,
         build_request: Callable[[httpx.AsyncClient], httpx.Request],
-    ) -> tuple[int, httpx.Headers, bytes]:
-        """Execute a unary request with 429-only RateLimitRetry, unary_deadline, and cancel."""
+        classify: Callable[[ErrorResponse], LlmProviderError],
+        parse: Callable[[bytes], T],
+        usage: Callable[[T], TokenUsage | None],
+    ) -> T:
+        """Runs a unary request through the attempt loop (spec §6.2.1) within one
+        `unary_deadline`, then reads and parses the 2xx body. ``classify`` turns a non-2xx
+        response into the call's error; ``parse`` turns the 2xx body into the result, whose
+        ``usage`` is reported to the limiter."""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self._options.unary_deadline
-        resp = await self._retry_429(
-            cancel=cancel,
-            overall_deadline=deadline,
-            timeout_phase=UpstreamTimeoutPhase.REQUEST_DEADLINE,
-            client=self._client,
-            build_request=build_request,
-        )
+        phase = UpstreamTimeoutPhase.REQUEST_DEADLINE
+        resp, permit = await self._attempts(cancel, call, deadline, phase, build_request, classify)
         try:
-            status = resp.status_code
-            headers = httpx.Headers(resp.headers)
-            remaining = deadline - loop.time()
-            if remaining <= 0.0:
-                raise LlmProviderError.upstream_timeout(UpstreamTimeoutPhase.REQUEST_DEADLINE)
-            body = await cancel_or(
-                cancel,
-                self._read_unary_body(resp, remaining),
-            )
-            return status, headers, body
-        finally:
-            await resp.aclose()
+            try:
+                if cancel is not None and cancel.is_cancelled:
+                    raise LlmProviderError.cancelled()
+                remaining = deadline - loop.time()
+                if remaining <= 0.0:
+                    raise LlmProviderError.upstream_timeout(phase)
+                body = await cancel_or(cancel, self._read_unary_body(resp, remaining))
+            finally:
+                await resp.aclose()
+            result = parse(body)
+        except BaseException as exc:
+            permit.release(_outcome_error(exc))
+            raise
+        permit.release(None, None, usage(result))
+        return result
 
     async def _read_unary_body(self, resp: httpx.Response, remaining: float) -> bytes:
         try:
             async with asyncio.timeout(remaining):
                 buf = bytearray()
                 async for chunk in resp.aiter_bytes():
-                    if not resp.is_success:
-                        # An upstream error body is only read up to 1 MiB, then truncated.
-                        buf.extend(chunk[: MAX_ERROR_BODY_BYTES - len(buf)])
-                        if len(buf) >= MAX_ERROR_BODY_BYTES:
-                            break
-                        continue
                     if len(buf) + len(chunk) > MAX_RESPONSE_BODY_BYTES:
                         raise LlmProviderError.parse(
                             f"response body exceeds {MAX_RESPONSE_BODY_BYTES} bytes"
@@ -341,12 +502,15 @@ class HttpEgress:
         except httpx.HTTPError as exc:
             raise LlmProviderError.http(_transport_error_text(exc)) from exc
 
-    async def send_stream_with_retry(
+    async def stream(
         self,
         cancel: CancellationToken | None,
+        call: CallSpec,
         build_request: Callable[[httpx.AsyncClient], httpx.Request],
-    ) -> httpx.Response:
-        """Execute a streaming request with 429 retry, awaiting_response timeout, and cancel."""
+        classify: Callable[[ErrorResponse], LlmProviderError],
+    ) -> StreamHead:
+        """Runs a streaming request through the attempt loop (spec §6.2.1), each attempt bounded
+        by `awaiting_response`, until a 2xx head arrives."""
 
         def identity_encoded(client: httpx.AsyncClient) -> httpx.Request:
             # Stream idle is measured on raw wire bytes, so the body must not be content-encoded.
@@ -354,173 +518,299 @@ class HttpEgress:
             req.headers["accept-encoding"] = "identity"  # replaces httpx's gzip/deflate default
             return req
 
-        resp = await self._retry_429(
-            cancel=cancel,
-            overall_deadline=None,
-            timeout_phase=UpstreamTimeoutPhase.AWAITING_RESPONSE,
-            client=self._client,
-            build_request=identity_encoded,
+        resp, permit = await self._attempts(
+            cancel,
+            call,
+            None,
+            UpstreamTimeoutPhase.AWAITING_RESPONSE,
+            identity_encoded,
+            classify,
         )
         # A server that ignores `identity` would feed compressed bytes to the SSE parser: refuse.
-        if resp.is_success and any(
+        if any(
             token.strip() and token.strip().lower() != "identity"
             for value in resp.headers.get_list("content-encoding")
             for token in value.split(",")
         ):
-            await resp.aclose()
-            raise LlmProviderError.parse(
+            error = LlmProviderError.parse(
                 "streaming response is content-encoded although identity was requested"
             )
-        return resp
+            permit.release(error)
+            await resp.aclose()
+            raise error
+        return StreamHead(resp, permit)
 
-    async def _retry_429(
+    def _build(
+        self,
+        build_request: Callable[[httpx.AsyncClient], httpx.Request],
+    ) -> httpx.Request:
+        url_error: str | None = None
+        try:
+            return build_request(self._client)
+        except (httpx.InvalidURL, UnicodeError) as exc:
+            # A URL httpx refuses (a bad IPv6 literal, an xn-- label that is not IDNA); nothing is
+            # sent. The body is encoded by the adapters (json_body). Raised outside the handler so
+            # the builtin error, which holds the URL, is not chained.
+            url_error = type(exc).__name__
+        raise LlmProviderError.configuration(f"request URL is not usable: {url_error}")
+
+    async def _attempts(
         self,
         cancel: CancellationToken | None,
-        overall_deadline: float | None,
-        timeout_phase: UpstreamTimeoutPhase,
-        client: httpx.AsyncClient,
+        call: CallSpec,
+        deadline: float | None,
+        phase: UpstreamTimeoutPhase,
         build_request: Callable[[httpx.AsyncClient], httpx.Request],
-    ) -> httpx.Response:
+        classify: Callable[[ErrorResponse], LlmProviderError],
+    ) -> tuple[httpx.Response, PermitGuard]:
+        """The attempt loop (spec §6.2.1): admit, send, classify, release, decide. Returns the
+        first response with a 2xx head and its still-held permit, or raises the call's error.
+
+        ``deadline`` (loop time) bounds a unary call as a whole, waits and admissions included;
+        a stream's attempts are bounded by `awaiting_response` each."""
         loop = asyncio.get_running_loop()
         attempt = 0
         while True:
+            attempt += 1
             if cancel is not None and cancel.is_cancelled:
                 raise LlmProviderError.cancelled()
-            if client.is_closed:
-                # Closed while waiting out a 429: fail like any call on a closed provider.
+            if self._client.is_closed:
+                # Closed while waiting out a retry: fail like any call on a closed provider.
                 raise LlmProviderError.configuration("provider has been closed")
+            req = self._build(build_request)
+            permit, queued = await self._admit(cancel, call, deadline, phase)
 
-            if overall_deadline is not None:
-                step_timeout = overall_deadline - loop.time()
+            if deadline is not None:
+                step_timeout = deadline - loop.time()
                 if step_timeout <= 0.0:
-                    raise LlmProviderError.upstream_timeout(timeout_phase)
+                    timed_out = LlmProviderError.upstream_timeout(phase)
+                    permit.release(timed_out)
+                    raise timed_out
             else:
                 step_timeout = self._options.awaiting_response
 
-            url_error: str | None = None
-            try:
-                req = build_request(client)
-            except (httpx.InvalidURL, UnicodeError) as exc:
-                # A URL httpx refuses (a bad IPv6 literal, an xn-- label that is not IDNA); nothing
-                # is sent. The body is encoded by the adapters (json_body). Raised outside the
-                # handler so the builtin error, which holds the URL, is not chained.
-                url_error = type(exc).__name__
-            if url_error is not None:
-                raise LlmProviderError.configuration(f"request URL is not usable: {url_error}")
             sent_at = time.monotonic()
+            status: int | None = None
+            safe: dict[str, str] = {}
+            retry_after_ms: int | None = None
             try:
-                resp = await cancel_or(
-                    cancel,
-                    self._send_once(client, req, step_timeout, timeout_phase),
-                    on_discard=lambda r: r.aclose(),
-                )
-            except BaseException:
-                attempt_end(None, {}, time.monotonic() - sent_at, None)
+                try:
+                    resp = await cancel_or(
+                        cancel,
+                        self._send_once(req, step_timeout, phase),
+                        on_discard=lambda r: r.aclose(),
+                    )
+                except LlmProviderError as exc:
+                    error = exc
+                    duration = time.monotonic() - sent_at
+                else:
+                    status = resp.status_code
+                    duration = time.monotonic() - sent_at
+                    permit.head(status, resp.headers)
+                    safe = capture_safe_headers(resp.headers) if active() else {}
+                    if 200 <= status < 300:
+                        attempt_end(status, safe, duration, None, queued)
+                        return resp, permit
+                    retry_after_ms = parse_delay_hint(resp.headers, time.time())
+                    body_timeout = (
+                        self._options.awaiting_response
+                        if deadline is None
+                        else deadline - loop.time()
+                    )
+                    try:
+                        body = await cancel_or(
+                            cancel, self._read_error_body(resp, body_timeout, phase)
+                        )
+                        error = classify(ErrorResponse(status, body, retry_after_ms, self._kind))
+                    except LlmProviderError as exc:
+                        error = exc
+                    finally:
+                        await resp.aclose()
+            except BaseException as exc:
+                # Native cancellation (or a fault) while the attempt was in flight.
+                attempt_end(None, {}, time.monotonic() - sent_at, None, queued)
+                permit.release(_outcome_error(exc))
                 raise
-            head_seconds = time.monotonic() - sent_at
-            safe = capture_safe_headers(resp.headers) if active() else {}
 
-            if resp.status_code != 429 or attempt >= self._options.max_rate_limit_retries:
-                attempt_end(resp.status_code, safe, head_seconds, None)
-                return resp
+            permit.release(error, retry_after_ms)
 
-            try:
-                raw_ra = resp.headers.get("retry-after")
-            finally:
-                await resp.aclose()
-
-            parsed_delay = (
-                parse_retry_after(raw_ra, time.time(), self._options.max_retry_after)
-                if raw_ra is not None
-                else None
+            # Retryable in kind: a non-2xx, non-3xx status, a transport error or a timeout, all
+            # before any 2xx head. Never a cancellation or a refused redirect.
+            redirect = status is not None and 300 <= status < 400
+            decision: RetryDecision | None = (
+                RetryDecisionStop()
+                if redirect or _is_cancelled(error)
+                else self._decide(call, attempt, error, retry_after_ms)
             )
-            delay = (
-                parsed_delay
-                if parsed_delay is not None
-                else exponential_backoff(
-                    attempt,
-                    self._options.retry_backoff_base,
-                    self._options.retry_backoff_ceiling,
+            if decision is None or not _valid_decision(decision):
+                attempt_end(status, safe, duration, None, queued)
+                raise LlmProviderError.internal(
+                    "retry policy returned a decision that is not a stop or a retry with a "
+                    "whole number of milliseconds >= 0"
                 )
-            )
-            attempt_end(
-                429,
-                safe,
-                head_seconds,
-                RetryWait(
-                    round(delay * 1000),
-                    RetrySource.RETRY_AFTER if parsed_delay is not None else RetrySource.BACKOFF,
-                ),
-            )
-            attempt += 1
+            match decision:
+                case RetryDecisionStop():
+                    attempt_end(status, safe, duration, None, queued)
+                    raise error
+                case RetryDecisionRetry(delay_ms=delay_ms, source=source):
+                    attempt_end(status, safe, duration, RetryWait(delay_ms, source), queued)
+                case _:
+                    assert_never(decision)
+            await self._wait(cancel, deadline, phase, delay_ms)
 
-            if delay > 0.0:
-                if overall_deadline is not None:
-                    rem = overall_deadline - loop.time()
-                    if rem <= 0.0:
-                        raise LlmProviderError.upstream_timeout(timeout_phase)
-                    if delay >= rem:
-                        await cancel_or(cancel, asyncio.sleep(rem))
-                        raise LlmProviderError.upstream_timeout(timeout_phase)
-                await cancel_or(cancel, asyncio.sleep(delay))
+    async def _admit(
+        self,
+        cancel: CancellationToken | None,
+        call: CallSpec,
+        deadline: float | None,
+        phase: UpstreamTimeoutPhase,
+    ) -> tuple[PermitGuard, float | None]:
+        """Asks the limiter, when one is set, to admit the attempt; returns its permit and the
+        time spent waiting. A unary call's deadline bounds the wait."""
+        limiter = self._options.limiter
+        if limiter is None:
+            return PermitGuard(None), None
+        info = CallInfo(
+            operation=call.operation,
+            provider=self._provider,
+            provider_kind=self._kind,
+            model=call.model,
+        )
+        started = time.monotonic()
+        permit = await cancel_or(
+            cancel,
+            self._acquire(limiter, info, cancel, deadline, phase),
+            on_discard=_discard_permit,
+        )
+        return PermitGuard(permit), time.monotonic() - started
+
+    @staticmethod
+    async def _acquire(
+        limiter: Limiter,
+        info: CallInfo,
+        cancel: CancellationToken | None,
+        deadline: float | None,
+        phase: UpstreamTimeoutPhase,
+    ) -> Permit:
+        """`Limiter.acquire`; an exception other than `LlmProviderError` (or native
+        cancellation) ends the call as `internal` (spec §6.2.5)."""
+        try:
+            if deadline is None:
+                return await limiter.acquire(info, cancel)
+            bound = asyncio.timeout_at(deadline)
+            try:
+                async with bound:
+                    return await limiter.acquire(info, cancel)
+            except TimeoutError:
+                if bound.expired():
+                    raise LlmProviderError.upstream_timeout(phase) from None
+                raise
+        except LlmProviderError:
+            raise
+        except Exception as exc:
+            raise LlmProviderError.internal(
+                f"limiter acquire failed: {type(exc).__name__}"
+            ) from None
+
+    def _decide(
+        self,
+        call: CallSpec,
+        attempt: int,
+        error: LlmProviderError,
+        retry_after_ms: int | None,
+    ) -> RetryDecision | None:
+        """Calls the retry policy; an exception inside it counts as a stop (spec §6.2.2). None
+        when it returned something that is not a `RetryDecision`."""
+        context = RetryContext(
+            operation=call.operation,
+            provider=self._provider,
+            provider_kind=self._kind,
+            model=call.model,
+            attempt=attempt,
+            elapsed_ms=math.floor((time.monotonic() - call.started) * 1000),
+            error=error,
+            retry_after_ms=retry_after_ms,
+        )
+        try:
+            decision: object = self._options.retry_policy.decide(context)
+        except Exception:
+            return RetryDecisionStop()
+        if isinstance(decision, (RetryDecisionStop, RetryDecisionRetry)):
+            return decision
+        return None
+
+    async def _wait(
+        self,
+        cancel: CancellationToken | None,
+        deadline: float | None,
+        phase: UpstreamTimeoutPhase,
+        delay_ms: int,
+    ) -> None:
+        """Sleeps a retry's delay, cancellably. A wait that would outlast a unary call's deadline
+        ends at the deadline as `upstream_timeout`."""
+        if delay_ms == 0:
+            return
+        delay = delay_ms / 1000
+        if deadline is not None:
+            if cancel is not None and cancel.is_cancelled:
+                raise LlmProviderError.cancelled()
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0.0:
+                raise LlmProviderError.upstream_timeout(phase)
+            if delay >= remaining:
+                await cancel_or(cancel, asyncio.sleep(remaining))
+                raise LlmProviderError.upstream_timeout(phase)
+        await cancel_or(cancel, asyncio.sleep(delay))
 
     async def _send_once(
         self,
-        client: httpx.AsyncClient,
         req: httpx.Request,
         step_timeout: float,
         timeout_phase: UpstreamTimeoutPhase,
     ) -> httpx.Response:
         try:
             async with asyncio.timeout(step_timeout):
-                return await client.send(req, stream=True)
+                return await self._client.send(req, stream=True)
         except (TimeoutError, httpx.TimeoutException) as exc:
             raise LlmProviderError.upstream_timeout(timeout_phase) from exc
         except httpx.HTTPError as exc:
             raise LlmProviderError.http(_transport_error_text(exc)) from exc
 
-    async def read_error_body(
+    async def _read_error_body(
         self,
         resp: httpx.Response,
-        cancel: CancellationToken | None,
+        timeout_s: float,
+        phase: UpstreamTimeoutPhase,
     ) -> bytes:
-        """Read a non-2xx streaming error body bounded by cancel, awaiting_response, and 1 MiB."""
-        try:
-            return await cancel_or(
-                cancel,
-                self._read_capped_error_body(resp, self._options.awaiting_response),
-            )
-        finally:
-            await resp.aclose()
-
-    async def _read_capped_error_body(self, resp: httpx.Response, timeout_s: float) -> bytes:
+        """A non-2xx body, truncated at `MAX_ERROR_BODY_BYTES`."""
         buf = bytearray()
         try:
-            async with asyncio.timeout(timeout_s):
+            async with asyncio.timeout(max(timeout_s, 0.0)):
                 async for chunk in resp.aiter_bytes():
-                    remaining = MAX_ERROR_BODY_BYTES - len(buf)
-                    if remaining <= 0:
-                        break
-                    buf.extend(chunk[:remaining])
+                    buf.extend(chunk[: MAX_ERROR_BODY_BYTES - len(buf)])
                     if len(buf) >= MAX_ERROR_BODY_BYTES:
                         break
             return bytes(buf)
         except (TimeoutError, httpx.TimeoutException) as exc:
-            raise LlmProviderError.upstream_timeout(UpstreamTimeoutPhase.AWAITING_RESPONSE) from exc
+            raise LlmProviderError.upstream_timeout(phase) from exc
         except httpx.HTTPError as exc:
             raise LlmProviderError.http(_transport_error_text(exc)) from exc
 
     def iter_sse_stream(
         self,
-        resp: httpx.Response,
+        head: StreamHead,
         initial_chunks: Sequence[StreamingChunk],
         cancel: CancellationToken | None,
         translate: Callable[[SseEvent], list[StreamingChunk]],
     ) -> ChunkStream:
-        """Drive an HTTP SSE stream with raw-byte stream_idle liveness and biased cancellation."""
+        """Drive an HTTP SSE stream with raw-byte stream_idle liveness and biased cancellation.
+        The permit is released when the stream ends, fails, or is closed."""
         return ChunkStream(
-            resp,
-            self._sse_chunk_generator(resp, initial_chunks, cancel, translate),
+            head.response,
+            self._sse_chunk_generator(
+                head.response, initial_chunks, cancel, translate, head.permit
+            ),
+            head.permit,
         )
 
     async def _sse_chunk_generator(
@@ -529,39 +819,42 @@ class HttpEgress:
         initial_chunks: Sequence[StreamingChunk],
         cancel: CancellationToken | None,
         translate: Callable[[SseEvent], list[StreamingChunk]],
+        permit: PermitGuard,
     ) -> AsyncGenerator[StreamingChunk, None]:
         idle = self._options.stream_idle
         parser = SseParser()
+        # The latest `message_delta` usage, reported to the limiter when the stream ends.
+        usage = TokenUsage()
         try:
             for chunk in initial_chunks:
                 if cancel is not None and cancel.is_cancelled:
                     raise LlmProviderError.cancelled()
+                if isinstance(chunk, MessageDeltaChunk) and chunk.usage is not None:
+                    usage = chunk.usage
                 yield chunk
 
             byte_iter = resp.aiter_raw().__aiter__()
             while True:
                 raw_bytes = await cancel_or(cancel, self._next_chunk_with_idle(byte_iter, idle))
-                if raw_bytes is None:
-                    try:
-                        events = parser.finish()
-                    except SseParseError as exc:
-                        raise exc.to_provider_error() from exc
-                    for ev in events:
-                        for c in translate(ev):
-                            if cancel is not None and cancel.is_cancelled:
-                                raise LlmProviderError.cancelled()
-                            yield c
-                    return
-
                 try:
-                    events = parser.push_bytes(raw_bytes)
+                    events = parser.finish() if raw_bytes is None else parser.push_bytes(raw_bytes)
                 except SseParseError as exc:
                     raise exc.to_provider_error() from exc
                 for ev in events:
                     for c in translate(ev):
                         if cancel is not None and cancel.is_cancelled:
                             raise LlmProviderError.cancelled()
+                        if isinstance(c, MessageDeltaChunk) and c.usage is not None:
+                            usage = c.usage
                         yield c
+                if raw_bytes is None:
+                    permit.release(None, None, usage)
+                    return
+        except BaseException as exc:
+            # Released before the error reaches the consumer; GeneratorExit (closed early) and
+            # native cancellation release as cancelled.
+            permit.release(_outcome_error(exc))
+            raise
         finally:
             await resp.aclose()
 

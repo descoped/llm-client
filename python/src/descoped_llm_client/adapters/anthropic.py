@@ -4,12 +4,11 @@ from collections.abc import Mapping
 from typing import Any, assert_never
 from urllib.parse import quote
 
-import httpx
-
 from descoped_llm_client.adapters._common import (
     as_nonneg_int,
     as_token_count,
     as_token_count_or_none,
+    classify_generic_status,
     extract_single_system_text,
     is_well_formed,
     json_body,
@@ -22,8 +21,8 @@ from descoped_llm_client.credential import (
     ProviderCredential,
     _clone_credential,
 )
-from descoped_llm_client.egress import ChunkStream, HttpEgress, classify_generic_status
-from descoped_llm_client.error import LlmProviderError
+from descoped_llm_client.egress import CallSpec, ChunkStream, ErrorResponse, HttpEgress
+from descoped_llm_client.error import LlmProviderError, RateLimitReason
 from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import (
     MAX_MODEL_LIST_PAGES,
@@ -138,7 +137,7 @@ class AnthropicProvider(LlmProvider):
             else _DEFAULT_CAPABILITIES
         )
         try:
-            self._egress = HttpEgress(opts)
+            self._egress = HttpEgress(opts, profile)
         except BaseException:
             # The egress refuses an observer (spec §6.5); wipe the copy of the secret made above.
             cloned.close()
@@ -204,25 +203,27 @@ class AnthropicProvider(LlmProvider):
         body = _build_anthropic_body(req, stream=False)
         url = self._endpoint_url()
 
-        status, headers, raw_body = await self._egress.send_unary_with_retry(
+        model = req.model
+
+        def parse(raw_body: bytes) -> LlmResponse:
+            try:
+                val = _loads_strict_json(raw_body)
+            except (ValueError, RecursionError) as exc:
+                raise LlmProviderError.parse(f"invalid Anthropic JSON: {exc}") from exc
+            if not isinstance(val, dict):
+                raise LlmProviderError.parse("invalid Anthropic JSON: root must be object")
+            return _parse_anthropic_body(val, model)
+
+        return await self._egress.unary(
             cancel,
+            CallSpec.dispatch(model),
             lambda client: client.build_request(
                 "POST", url, headers=self._headers(stream=False), content=json_body(body)
             ),
+            lambda resp: _classify_anthropic_error(resp, model),
+            parse,
+            lambda response: response.usage,
         )
-
-        if not (200 <= status < 300):
-            raise _classify_anthropic_error(
-                status, headers, raw_body, req.model, self._egress.options.max_retry_after
-            )
-
-        try:
-            val = _loads_strict_json(raw_body)
-        except (ValueError, RecursionError) as exc:
-            raise LlmProviderError.parse(f"invalid Anthropic JSON: {exc}") from exc
-        if not isinstance(val, dict):
-            raise LlmProviderError.parse("invalid Anthropic JSON: root must be object")
-        return _parse_anthropic_body(val, req.model)
 
     async def dispatch_stream(
         self,
@@ -238,24 +239,18 @@ class AnthropicProvider(LlmProvider):
         body = _build_anthropic_body(req, stream=True)
         url = self._endpoint_url()
 
-        resp = await self._egress.send_stream_with_retry(
+        head = await self._egress.stream(
             cancel,
+            CallSpec.dispatch_stream(req.model),
             lambda client: client.build_request(
                 "POST", url, headers=self._headers(stream=True), content=json_body(body)
             ),
+            lambda resp: _classify_anthropic_error(resp, req.model),
         )
-
-        status = resp.status_code
-        if not (200 <= status < 300):
-            headers = httpx.Headers(resp.headers)
-            raw_body = await self._egress.read_error_body(resp, cancel)
-            raise _classify_anthropic_error(
-                status, headers, raw_body, req.model, self._egress.options.max_retry_after
-            )
 
         initial = [ModelIdChunk(model=req.model)]
         translator = _AnthropicStreamTranslator(model=req.model)
-        return self._egress.iter_sse_stream(resp, initial, cancel, translator.translate)
+        return self._egress.iter_sse_stream(head, initial, cancel, translator.translate)
 
     async def list_models(
         self,
@@ -269,24 +264,20 @@ class AnthropicProvider(LlmProvider):
         models: list[ModelInfo] = []
         seen_cursors: set[str] = set()
         after_id: str | None = None
+        call = CallSpec.list_models()
 
         for page in range(1, MAX_MODEL_LIST_PAGES + 1):
             url = self._models_url(after_id)
-            status, headers, raw_body = await self._egress.send_unary_with_retry(
+            val = await self._egress.unary(
                 cancel,
+                call,
                 lambda client, _url=url: client.build_request(
                     "GET", _url, headers=self._auth_and_version_headers()
                 ),
+                lambda resp: _classify_anthropic_error(resp, ""),
+                _parse_models_page,
+                lambda _page: None,
             )
-            if not (200 <= status < 300):
-                raise _classify_anthropic_error(
-                    status, headers, raw_body, "", self._egress.options.max_retry_after
-                )
-
-            try:
-                val = _loads_strict_json(raw_body)
-            except (ValueError, RecursionError) as exc:
-                raise LlmProviderError.parse(f"invalid Anthropic models JSON: {exc}") from exc
             if not isinstance(val, dict):
                 raise LlmProviderError.parse("Anthropic models response missing 'data' array")
             items = val.get("data")
@@ -674,7 +665,7 @@ class _AnthropicStreamTranslator:
             if err_ty == "api_error":
                 raise LlmProviderError.transient(status=500, detail=f"api_error: {msg}")
             if err_ty == "rate_limit_error":
-                raise LlmProviderError.rate_limited()
+                raise LlmProviderError.rate_limited(RateLimitReason.RATE)
             if err_ty == "invalid_request_error" and _is_anthropic_context_overflow(msg.lower()):
                 raise LlmProviderError.context_exceeded(model=self._model)
             formatted = f"{err_ty}: {msg}" if err_ty else msg
@@ -682,14 +673,15 @@ class _AnthropicStreamTranslator:
         return chunks
 
 
-def _classify_anthropic_error(
-    status: int,
-    headers: httpx.Headers,
-    raw_body: bytes,
-    model: str,
-    max_retry_after: float,
-) -> LlmProviderError:
-    raw = raw_body.decode("utf-8", errors="replace")
+def _parse_models_page(raw_body: bytes) -> object:
+    try:
+        return _loads_strict_json(raw_body)
+    except (ValueError, RecursionError) as exc:
+        raise LlmProviderError.parse(f"invalid Anthropic models JSON: {exc}") from exc
+
+
+def _classify_anthropic_error(resp: ErrorResponse, model: str) -> LlmProviderError:
+    raw = resp.body.decode("utf-8", errors="replace")
     try:
         val = _loads_strict_json(raw)
     except (ValueError, RecursionError):
@@ -702,11 +694,11 @@ def _classify_anthropic_error(
         msg = raw_msg if isinstance(raw_msg, str) else raw
         lower = msg.lower()
         if (
-            status == 400
+            resp.status == 400
             and ty == "invalid_request_error"
             and _is_anthropic_context_overflow(lower)
         ):
             return LlmProviderError.context_exceeded(model=model)
         formatted = f"{ty}: {msg}" if ty else msg
-        return classify_generic_status(status, headers, formatted, max_retry_after)
-    return classify_generic_status(status, headers, raw, max_retry_after)
+        return classify_generic_status(resp, formatted)
+    return classify_generic_status(resp, raw)

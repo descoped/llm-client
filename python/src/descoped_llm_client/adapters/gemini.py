@@ -5,10 +5,9 @@ from collections.abc import Mapping
 from typing import Any, assert_never
 from urllib.parse import quote
 
-import httpx
-
 from descoped_llm_client.adapters._common import (
     as_token_count,
+    classify_generic_status,
     encode_path_segment,
     extract_single_system_text,
     is_well_formed,
@@ -23,7 +22,7 @@ from descoped_llm_client.credential import (
     ProviderCredential,
     _clone_credential,
 )
-from descoped_llm_client.egress import ChunkStream, HttpEgress, classify_generic_status
+from descoped_llm_client.egress import CallSpec, ChunkStream, ErrorResponse, HttpEgress
 from descoped_llm_client.error import LlmProviderError
 from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import (
@@ -134,7 +133,7 @@ class GeminiProvider(LlmProvider):
             else _DEFAULT_CAPABILITIES
         )
         try:
-            self._egress = HttpEgress(opts)
+            self._egress = HttpEgress(opts, profile)
         except BaseException:
             # The egress refuses an observer (spec §6.5); wipe the copy of the secret made above.
             cloned.close()
@@ -224,25 +223,27 @@ class GeminiProvider(LlmProvider):
         body = _build_gemini_body(req)
         url = self._endpoint_url(req.model, stream=False)
 
-        status, headers, raw_body = await self._egress.send_unary_with_retry(
+        model = req.model
+
+        def parse(raw_body: bytes) -> LlmResponse:
+            try:
+                val = _loads_strict_json(raw_body)
+            except (ValueError, RecursionError) as exc:
+                raise LlmProviderError.parse(f"invalid Gemini JSON: {exc}") from exc
+            if not isinstance(val, dict):
+                raise LlmProviderError.parse("invalid Gemini JSON: root must be object")
+            return _parse_gemini_body(val, model)
+
+        return await self._egress.unary(
             cancel,
+            CallSpec.dispatch(model),
             lambda client: client.build_request(
                 "POST", url, headers=self._headers(stream=False), content=json_body(body)
             ),
+            lambda resp: _classify_gemini_error(resp, model),
+            parse,
+            lambda response: response.usage,
         )
-
-        if not (200 <= status < 300):
-            raise _classify_gemini_error(
-                status, headers, raw_body, req.model, self._egress.options.max_retry_after
-            )
-
-        try:
-            val = _loads_strict_json(raw_body)
-        except (ValueError, RecursionError) as exc:
-            raise LlmProviderError.parse(f"invalid Gemini JSON: {exc}") from exc
-        if not isinstance(val, dict):
-            raise LlmProviderError.parse("invalid Gemini JSON: root must be object")
-        return _parse_gemini_body(val, req.model)
 
     async def dispatch_stream(
         self,
@@ -258,23 +259,17 @@ class GeminiProvider(LlmProvider):
         body = _build_gemini_body(req)
         url = self._endpoint_url(req.model, stream=True)
 
-        resp = await self._egress.send_stream_with_retry(
+        head = await self._egress.stream(
             cancel,
+            CallSpec.dispatch_stream(req.model),
             lambda client: client.build_request(
                 "POST", url, headers=self._headers(stream=True), content=json_body(body)
             ),
+            lambda resp: _classify_gemini_error(resp, req.model),
         )
 
-        status = resp.status_code
-        if not (200 <= status < 300):
-            headers = httpx.Headers(resp.headers)
-            raw_body = await self._egress.read_error_body(resp, cancel)
-            raise _classify_gemini_error(
-                status, headers, raw_body, req.model, self._egress.options.max_retry_after
-            )
-
         initial = [ModelIdChunk(model=req.model)]
-        return self._egress.iter_sse_stream(resp, initial, cancel, _translate_gemini_sse)
+        return self._egress.iter_sse_stream(head, initial, cancel, _translate_gemini_sse)
 
     async def list_models(
         self,
@@ -292,24 +287,20 @@ class GeminiProvider(LlmProvider):
         models: list[ModelInfo] = []
         seen_tokens: set[str] = set()
         page_token: str | None = None
+        call = CallSpec.list_models()
 
         for page in range(1, MAX_MODEL_LIST_PAGES + 1):
             url = self._models_url(page_token)
-            status, headers, raw_body = await self._egress.send_unary_with_retry(
+            val = await self._egress.unary(
                 cancel,
+                call,
                 lambda client, _url=url: client.build_request(
                     "GET", _url, headers=self._auth_headers()
                 ),
+                lambda resp: _classify_gemini_error(resp, ""),
+                _parse_models_page,
+                lambda _page: None,
             )
-            if not (200 <= status < 300):
-                raise _classify_gemini_error(
-                    status, headers, raw_body, "", self._egress.options.max_retry_after
-                )
-
-            try:
-                val = _loads_strict_json(raw_body)
-            except (ValueError, RecursionError) as exc:
-                raise LlmProviderError.parse(f"invalid Gemini models JSON: {exc}") from exc
             if not isinstance(val, dict):
                 raise LlmProviderError.parse("Gemini models response missing 'models' array")
             items = val.get("models")
@@ -732,14 +723,15 @@ def _translate_gemini_sse(ev: SseEvent) -> list[StreamingChunk]:
     return chunks
 
 
-def _classify_gemini_error(
-    status: int,
-    headers: httpx.Headers,
-    raw_body: bytes,
-    model: str,
-    max_retry_after: float,
-) -> LlmProviderError:
-    raw = raw_body.decode("utf-8", errors="replace")
+def _parse_models_page(raw_body: bytes) -> object:
+    try:
+        return _loads_strict_json(raw_body)
+    except (ValueError, RecursionError) as exc:
+        raise LlmProviderError.parse(f"invalid Gemini models JSON: {exc}") from exc
+
+
+def _classify_gemini_error(resp: ErrorResponse, model: str) -> LlmProviderError:
+    raw = resp.body.decode("utf-8", errors="replace")
     try:
         val = _loads_strict_json(raw)
     except (ValueError, RecursionError):
@@ -752,7 +744,7 @@ def _classify_gemini_error(
         msg = raw_msg if isinstance(raw_msg, str) else raw
         lower = msg.lower()
         if (
-            status == 400
+            resp.status == 400
             and err_status == "INVALID_ARGUMENT"
             and "input token count" in lower
             and "exceeds the maximum number of tokens" in lower
@@ -763,5 +755,5 @@ def _classify_gemini_error(
             formatted = f"{code}: {msg}"
         else:
             formatted = msg
-        return classify_generic_status(status, headers, formatted, max_retry_after)
-    return classify_generic_status(status, headers, raw, max_retry_after)
+        return classify_generic_status(resp, formatted)
+    return classify_generic_status(resp, raw)
