@@ -911,6 +911,9 @@ fn run_aimd_sequence(case: &Value) -> Result<(), String> {
                 now,
             ));
         }
+        if let Some(name) = step.get("withdraw").and_then(Value::as_str) {
+            got_step = Some(core.withdraw(id_of(name, &mut names), now));
+        }
         if step.get("advance").and_then(Value::as_bool) == Some(true) {
             got_step = Some(core.advance(now));
         }

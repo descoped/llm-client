@@ -321,7 +321,8 @@ impl AimdCore {
     }
 
     /// Ends pauses that have ended, admits waiting attempts of each key in arrival order while
-    /// there is room, then refuses each attempt that has waited `max_queue_wait` or longer.
+    /// there is room, then refuses each attempt that has waited `max_queue_wait` or longer. Each
+    /// phase takes the keys in ascending (profile id, model) order by code point.
     pub fn advance(&mut self, now_ms: u64) -> Step {
         let mut step = Step::default();
         for state in self.keys.values_mut() {
