@@ -1114,11 +1114,12 @@ mod tests {
             .join("..")
             .join("smoke-selftest");
         let scenarios = load_scenarios(&smoke_dir).expect("load smoke-selftest scenarios");
-        // Five checks, tool_roundtrip with two exchanges; anthropic adds prompt_cache's two.
+        // Five checks, tool_roundtrip with two exchanges; anthropic adds prompt_cache's two and
+        // sixteen for its edge checks.
         for (id, exchanges) in [
             ("smoke/openai", 6),
             ("smoke/gemini", 6),
-            ("smoke/anthropic", 8),
+            ("smoke/anthropic", 24),
             ("smoke/openrouter", 6),
             ("smoke/azure", 6),
             ("smoke/compat", 6),

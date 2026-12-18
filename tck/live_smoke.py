@@ -119,25 +119,46 @@ TOOL_TURN_2 = 2
 
 OK = re.compile(
     r"\[smoke\] target=(\w+) model=\S+ check=(\w+) ok"
-    r"(?: input_tokens=(\d+) output_tokens=(\d+)(?: cached_tokens=(\d+))?| models=\d+)"
+    r"(?: input_tokens=(\d+) output_tokens=(\d+)(?: cached_tokens=(\d+))?"
+    r"| models=\d+|( refused_by_model))"
 )
 FAIL = re.compile(r"\[smoke\] FAIL (\w+)")
 # The order every runner checks a target in: a failure is at the first check not reported ok.
-# prompt_cache runs for anthropic only, the one vendor whose wire the caching flag changes.
+# anthropic adds prompt_cache (the one vendor whose wire the caching flag changes) and its edge
+# checks: every request feature its adapter maps. A check a model refuses with a 400 is reported
+# as refused_by_model, not failed.
 CHECKS = ("unary_text", "stream_text", "tool_roundtrip", "structured_output", "list_models")
-CACHE_CHECKS = (*CHECKS[:-1], "prompt_cache", CHECKS[-1])
+ANTHROPIC_CHECKS = (
+    *CHECKS[:-1],
+    "prompt_cache",
+    CHECKS[-1],
+    "unicode",
+    "reasoning_none",
+    "max_tokens",
+    "sampling",
+    "structured_reasoning",
+    "tool_choice_required",
+    "parallel_tools",
+    "stream_tool",
+    "thinking_replay",
+    "cancel_stream",
+    "error_unknown_model",
+    "error_bad_key",
+)
 
 
 def checks_for(vendor: str) -> tuple[str, ...]:
-    return CACHE_CHECKS if vendor == "anthropic" else CHECKS
+    return ANTHROPIC_CHECKS if vendor == "anthropic" else CHECKS
 
 
 def paid_calls(vendor: str) -> int:
-    """unary_text, stream_text, two tool turns, structured_output; prompt_cache adds two.
+    """The most billed calls: list_models, refusals and the error checks are not billed.
 
-    list_models is not billed.
+    Every vendor: unary_text, stream_text, two tool turns, structured_output. anthropic adds
+    prompt_cache (two), unicode, reasoning_none, max_tokens, sampling (three), structured_reasoning,
+    tool_choice_required, parallel_tools (two), stream_tool, thinking_replay (two), cancel_stream.
     """
-    return 5 + (2 if vendor == "anthropic" else 0)
+    return 5 + (16 if vendor == "anthropic" else 0)
 
 
 class SecretFileError(Exception):
@@ -197,6 +218,7 @@ class Outcome:
     input_tokens: int = 0
     output_tokens: int = 0
     cached_tokens: int = 0
+    refused: list[str] = field(default_factory=list)
     failed_at: str | None = None
 
     @property
@@ -226,6 +248,8 @@ def run_language(lang: str, chosen: dict[str, dict[str, str]]) -> tuple[dict[str
                 outcome.input_tokens += int(m.group(3) or 0)
                 outcome.output_tokens += int(m.group(4) or 0)
                 outcome.cached_tokens += int(m.group(5) or 0)
+                if m.group(6):
+                    outcome.refused.append(m.group(2))
         elif m := FAIL.search(line):
             outcome = outcomes.get(m.group(1))
             if outcome is not None and outcome.failed_at is None:
@@ -352,6 +376,8 @@ def main() -> int:
             if o.cached_tokens:
                 tokens += f"  cached {o.cached_tokens:>6}"
             print(f"{lang:<7} {name:<11} {state:<24} {tokens}")
+            if o.refused:
+                print(f"{'':<7} {'':<11} refused by the model: {', '.join(o.refused)}")
         if exits[lang] != 0 and all(o.failed_at is None for o in outcomes.values()):
             print(f"{lang:<7} exited {exits[lang]} without a smoke failure: see its output above")
             ok = False

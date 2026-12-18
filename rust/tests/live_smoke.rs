@@ -1,8 +1,8 @@
 use descoped_llm_client::{
-    CancellationToken, ClientOptions, ContentBlock, FinishReason, LlmProvider, LlmRequest, Message,
-    ProviderCredential, ProviderKind, ProviderProfile, ProviderProfileParams, RecordingProvider,
-    ResponseFormat, Role, StreamAggregator, StreamingChunk, ToolChoice, ToolDefinition,
-    create_provider,
+    CancellationToken, ClientOptions, ContentBlock, FinishReason, LlmProvider, LlmProviderError,
+    LlmRequest, LlmResponse, Message, ProviderCredential, ProviderKind, ProviderProfile,
+    ProviderProfileParams, ReasoningEffort, RecordingProvider, ResponseFormat, Role, Sampling,
+    StreamAggregator, StreamingChunk, TokenUsage, ToolChoice, ToolDefinition, create_provider,
 };
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
@@ -14,6 +14,23 @@ use tokio_stream::StreamExt;
 const SYSTEM_PROMPT: &str = "You are a concise test assistant.";
 const WEATHER_TOOL_NAME: &str = "get_weather";
 const WEATHER_TOOL_OUTPUT: &str = r#"{"city":"Oslo","temp_c":2,"condition":"clear"}"#;
+/// Non-ASCII text in several scripts, an emoji, and characters JSON escapes.
+const UNICODE_PROMPT: &str = "Repeat this line exactly and write nothing else: Ærø Ωμέγα 日本語 مرحبا 🙂 \"quoted\" back\\slash";
+const UNICODE_NEEDLES: [&str; 3] = ["Ærø", "日本語", "🙂"];
+/// A credential Anthropic refuses, for the `error_bad_key` check.
+const BAD_ANTHROPIC_KEY: &str = "sk-ant-api03-not-a-real-key";
+
+fn smoke_answer_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "ok": { "type": "boolean" },
+            "answer": { "type": "integer" }
+        },
+        "required": ["ok", "answer"],
+        "additionalProperties": false
+    })
+}
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -355,15 +372,7 @@ async fn run_smoke_target(
     )
     .with_response_format(ResponseFormat::JsonSchema {
         name: "smoke_answer".into(),
-        schema: json!({
-            "type": "object",
-            "properties": {
-                "ok": { "type": "boolean" },
-                "answer": { "type": "integer" }
-            },
-            "required": ["ok", "answer"],
-            "additionalProperties": false
-        }),
+        schema: smoke_answer_schema(),
     });
     let structured_resp = provider
         .dispatch(structured_req, &cancel)
@@ -445,6 +454,525 @@ async fn run_smoke_target(
         "[smoke] target={target_name} model={model} check=list_models ok models={}",
         models.len()
     );
+
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Anthropic edge checks: every request feature the Anthropic adapter maps, run live once per
+// language after the shared checks. `recorded` keeps the replies of requests built from fixed
+// inputs; `direct` serves the calls whose request carries an earlier reply (or a stream), and
+// `bad_key` holds a credential Anthropic refuses.
+
+/// A `400` saying the model does not accept a request feature: the vendor's choice per model,
+/// reported as `refused_by_model` rather than failed.
+fn anthropic_bad_key_provider(base_url: Option<&str>) -> Arc<dyn LlmProvider> {
+    let mut params = ProviderProfileParams::new("smoke-anthropic-bad-key", ProviderKind::Anthropic);
+    if let Some(url) = base_url {
+        params = params.with_base_url(url);
+    }
+    let profile = ProviderProfile::new(params).expect("bad-key profile");
+    let credential = ProviderCredential::api_key(BAD_ANTHROPIC_KEY).expect("bad-key credential");
+    create_provider(profile, Some(credential), ClientOptions::default()).expect("bad-key provider")
+}
+
+fn refused_by_model(err: &LlmProviderError) -> bool {
+    match err {
+        LlmProviderError::Status {
+            status: 400,
+            message,
+        } => {
+            let m = message.to_ascii_lowercase();
+            m.contains("not supported")
+                || m.contains("does not support")
+                || m.contains("deprecated")
+        }
+        _ => false,
+    }
+}
+
+fn report(target_name: &str, model: &str, check: &str, usages: &[&TokenUsage]) {
+    let input: u64 = usages.iter().map(|u| u.input_tokens).sum();
+    let output: u64 = usages.iter().map(|u| u.output_tokens).sum();
+    println!(
+        "[smoke] target={target_name} model={model} check={check} ok input_tokens={input} output_tokens={output}"
+    );
+}
+
+fn report_refused(target_name: &str, model: &str, check: &str, err: &LlmProviderError) {
+    println!(
+        "[smoke] target={target_name} model={model} check={check} ok refused_by_model ({err})"
+    );
+}
+
+fn tool_uses(resp: &LlmResponse) -> Vec<(String, String, serde_json::Map<String, Value>)> {
+    resp.content
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::ToolUse {
+                id, name, input, ..
+            } => Some((id.clone(), name.clone(), input.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn weather_request(model: &str, prompt: &str, max_tokens: u32) -> LlmRequest {
+    LlmRequest::new(
+        model,
+        vec![Message::system(SYSTEM_PROMPT), Message::user(prompt)],
+        max_tokens,
+    )
+    .with_tools(vec![weather_tool_definition()])
+}
+
+async fn stream_collect(
+    provider: &dyn LlmProvider,
+    req: LlmRequest,
+    cancel: &CancellationToken,
+) -> Result<(LlmResponse, Vec<&'static str>), LlmProviderError> {
+    let mut stream = provider.dispatch_stream(req, cancel).await?;
+    let mut agg = StreamAggregator::new();
+    let mut seen = Vec::new();
+    while let Some(item) = stream.next().await {
+        let chunk = item?;
+        let kind = match &chunk {
+            StreamingChunk::ThinkingDelta { .. } => "thinking_delta",
+            StreamingChunk::ThinkingSignature { .. } => "thinking_signature",
+            StreamingChunk::ToolUseStart { .. } => "tool_use_start",
+            StreamingChunk::ToolUseDelta { .. } => "tool_use_delta",
+            StreamingChunk::TextDelta { .. }
+            | StreamingChunk::ThinkingEncrypted { .. }
+            | StreamingChunk::RedactedThinking { .. }
+            | StreamingChunk::ToolUseSignature { .. }
+            | StreamingChunk::ToolUseStop
+            | StreamingChunk::MessageDelta { .. }
+            | StreamingChunk::ModelId { .. }
+            | StreamingChunk::UpstreamRoute { .. } => "",
+        };
+        if !kind.is_empty() {
+            seen.push(kind);
+        }
+        agg.push(chunk)
+            .map_err(|e| LlmProviderError::parse(format!("aggregator: {e}")))?;
+    }
+    let resp = agg
+        .finalize()
+        .map_err(|e| LlmProviderError::parse(format!("aggregator: {e}")))?;
+    Ok((resp, seen))
+}
+
+async fn run_anthropic_edges(
+    recorded: &dyn LlmProvider,
+    direct: &dyn LlmProvider,
+    bad_key: &dyn LlmProvider,
+    target_name: &str,
+    model: &str,
+) -> Result<(), String> {
+    let cancel = CancellationToken::new();
+    let fail = |check: &str, msg: String| format!("{target_name}/{check} {msg}");
+
+    // unicode: non-ASCII and escaped characters out and back.
+    let unicode_req = LlmRequest::new(
+        model,
+        vec![
+            Message::system(SYSTEM_PROMPT),
+            Message::user(UNICODE_PROMPT),
+        ],
+        64,
+    );
+    let resp = recorded
+        .dispatch(unicode_req, &cancel)
+        .await
+        .map_err(|e| fail("unicode", format!("dispatch failed: {e}")))?;
+    let text = collect_text(&resp.content);
+    for needle in UNICODE_NEEDLES {
+        if !text.contains(needle) {
+            return Err(fail("unicode", format!("reply lacks {needle:?}: {text:?}")));
+        }
+    }
+    report(target_name, model, "unicode", &[&resp.usage]);
+
+    // reasoning_none: thinking disabled, so the reply holds no thinking; a model may refuse it.
+    let req = LlmRequest::new(
+        model,
+        vec![
+            Message::system(SYSTEM_PROMPT),
+            Message::user("Reply with exactly the single word PONG."),
+        ],
+        64,
+    )
+    .with_reasoning(ReasoningEffort::None);
+    match recorded.dispatch(req, &cancel).await {
+        Ok(resp) => {
+            if resp
+                .content
+                .iter()
+                .any(|b| matches!(b, ContentBlock::Thinking { .. }))
+            {
+                return Err(fail(
+                    "reasoning_none",
+                    "returned thinking with reasoning none".into(),
+                ));
+            }
+            report(target_name, model, "reasoning_none", &[&resp.usage]);
+        }
+        Err(e) if refused_by_model(&e) => report_refused(target_name, model, "reasoning_none", &e),
+        Err(e) => return Err(fail("reasoning_none", format!("dispatch failed: {e}"))),
+    }
+
+    // max_tokens: a reply cut at the caller's limit finishes as max_tokens.
+    let req = LlmRequest::new(
+        model,
+        vec![
+            Message::system(SYSTEM_PROMPT),
+            Message::user("Count from 1 to 50, separated by spaces."),
+        ],
+        1,
+    );
+    let resp = recorded
+        .dispatch(req, &cancel)
+        .await
+        .map_err(|e| fail("max_tokens", format!("dispatch failed: {e}")))?;
+    if resp.finish_reason != FinishReason::MaxTokens {
+        return Err(fail(
+            "max_tokens",
+            format!(
+                "expected finish_reason max_tokens, got {:?}",
+                resp.finish_reason
+            ),
+        ));
+    }
+    report(target_name, model, "max_tokens", &[&resp.usage]);
+
+    // sampling: temperature, top_p and top_k, one call each; a model may refuse any of them.
+    let mut sampling_usage = Vec::new();
+    let mut sampling_seen = Vec::new();
+    for (name, sampling) in [
+        (
+            "temperature",
+            Sampling {
+                temperature: Some(0.5),
+                top_p: None,
+                top_k: None,
+            },
+        ),
+        (
+            "top_p",
+            Sampling {
+                temperature: None,
+                top_p: Some(0.9),
+                top_k: None,
+            },
+        ),
+        (
+            "top_k",
+            Sampling {
+                temperature: None,
+                top_p: None,
+                top_k: Some(1),
+            },
+        ),
+    ] {
+        let req = LlmRequest::new(
+            model,
+            vec![
+                Message::system(SYSTEM_PROMPT),
+                Message::user("Reply with exactly the single word PONG."),
+            ],
+            64,
+        )
+        .with_sampling(sampling);
+        match recorded.dispatch(req, &cancel).await {
+            Ok(resp) if !collect_text(&resp.content).trim().is_empty() => {
+                sampling_seen.push(format!("{name}:ok"));
+                sampling_usage.push(resp.usage);
+            }
+            Ok(_) => return Err(fail("sampling", format!("{name} returned empty text"))),
+            Err(e) if refused_by_model(&e) => sampling_seen.push(format!("{name}:refused")),
+            Err(e) => return Err(fail("sampling", format!("{name} dispatch failed: {e}"))),
+        }
+    }
+    let input: u64 = sampling_usage.iter().map(|u| u.input_tokens).sum();
+    let output: u64 = sampling_usage.iter().map(|u| u.output_tokens).sum();
+    println!(
+        "[smoke] target={target_name} model={model} check=sampling ok input_tokens={input} output_tokens={output} {}",
+        sampling_seen.join(",")
+    );
+
+    // structured_reasoning: a JSON schema together with adaptive thinking, one output_config.
+    let req = LlmRequest::new(
+        model,
+        vec![
+            Message::system(SYSTEM_PROMPT),
+            Message::user("Return JSON with ok set to true and answer set to 42."),
+        ],
+        2048,
+    )
+    .with_reasoning(ReasoningEffort::Low)
+    .with_response_format(ResponseFormat::JsonSchema {
+        name: "smoke_answer".into(),
+        schema: smoke_answer_schema(),
+    });
+    let resp = recorded
+        .dispatch(req, &cancel)
+        .await
+        .map_err(|e| fail("structured_reasoning", format!("dispatch failed: {e}")))?;
+    let parsed: Value = serde_json::from_str(collect_text(&resp.content).trim())
+        .map_err(|e| fail("structured_reasoning", format!("reply is not JSON: {e}")))?;
+    if parsed.get("ok") != Some(&Value::Bool(true))
+        || parsed.get("answer").and_then(Value::as_i64) != Some(42)
+    {
+        return Err(fail(
+            "structured_reasoning",
+            format!("unexpected JSON {parsed}"),
+        ));
+    }
+    report(target_name, model, "structured_reasoning", &[&resp.usage]);
+
+    // tool_choice_required: the model must call a tool.
+    let req = weather_request(model, "What is the weather in Oslo right now?", 256)
+        .with_tool_choice(ToolChoice::Required);
+    match recorded.dispatch(req, &cancel).await {
+        Ok(resp) => {
+            if tool_uses(&resp).is_empty() || resp.finish_reason != FinishReason::ToolUse {
+                return Err(fail("tool_choice_required", "returned no tool call".into()));
+            }
+            report(target_name, model, "tool_choice_required", &[&resp.usage]);
+        }
+        Err(e) if refused_by_model(&e) => {
+            report_refused(target_name, model, "tool_choice_required", &e);
+        }
+        Err(e) => {
+            return Err(fail(
+                "tool_choice_required",
+                format!("dispatch failed: {e}"),
+            ));
+        }
+    }
+
+    // parallel_tools: two tool calls in one reply, answered in one message with one result and
+    // one error result.
+    let turn1 = weather_request(
+        model,
+        "Get the current weather for Oslo and for Bergen. Call get_weather once for each city, \
+         both calls in this one reply.",
+        512,
+    )
+    .with_tool_choice(ToolChoice::Auto);
+    let turn1_resp = recorded
+        .dispatch(turn1.clone(), &cancel)
+        .await
+        .map_err(|e| fail("parallel_tools", format!("turn 1 failed: {e}")))?;
+    let calls = tool_uses(&turn1_resp);
+    if calls.len() < 2 || calls[0].0 == calls[1].0 {
+        return Err(fail(
+            "parallel_tools",
+            format!(
+                "expected two tool calls with distinct ids, got {}",
+                calls.len()
+            ),
+        ));
+    }
+    let mut results = vec![ContentBlock::tool_result(
+        calls[0].0.clone(),
+        WEATHER_TOOL_OUTPUT,
+    )];
+    for call in &calls[1..] {
+        results.push(ContentBlock::tool_error(
+            call.0.clone(),
+            "weather service unavailable",
+        ));
+    }
+    let mut messages = turn1.messages.clone();
+    messages.push(turn1_resp.to_assistant_message());
+    messages
+        .push(Message::tool_results(results).map_err(|e| fail("parallel_tools", e.to_string()))?);
+    let turn2 = LlmRequest::new(model, messages, 256)
+        .with_tools(vec![weather_tool_definition()])
+        .with_tool_choice(ToolChoice::None);
+    let turn2_resp = direct
+        .dispatch(turn2, &cancel)
+        .await
+        .map_err(|e| fail("parallel_tools", format!("turn 2 failed: {e}")))?;
+    if collect_text(&turn2_resp.content).trim().is_empty()
+        || !is_text_finish_reason(&turn2_resp.finish_reason)
+    {
+        return Err(fail(
+            "parallel_tools",
+            "turn 2 returned no final text".into(),
+        ));
+    }
+    report(
+        target_name,
+        model,
+        "parallel_tools",
+        &[&turn1_resp.usage, &turn2_resp.usage],
+    );
+
+    // stream_tool: a tool call whose arguments arrive as deltas.
+    let req = weather_request(
+        model,
+        "What is the weather in Oslo right now? Use the tool.",
+        256,
+    )
+    .with_tool_choice(ToolChoice::Auto);
+    let (resp, seen) = stream_collect(direct, req, &cancel)
+        .await
+        .map_err(|e| fail("stream_tool", format!("stream failed: {e}")))?;
+    let calls = tool_uses(&resp);
+    let city = calls
+        .first()
+        .and_then(|c| c.2.get("city"))
+        .and_then(Value::as_str);
+    if !seen.contains(&"tool_use_start")
+        || !seen.contains(&"tool_use_delta")
+        || city.is_none_or(str::is_empty)
+    {
+        return Err(fail(
+            "stream_tool",
+            format!("expected a streamed get_weather call with a city, saw {seen:?}"),
+        ));
+    }
+    if resp.finish_reason != FinishReason::ToolUse {
+        return Err(fail(
+            "stream_tool",
+            format!("unexpected finish_reason {:?}", resp.finish_reason),
+        ));
+    }
+    report(target_name, model, "stream_tool", &[&resp.usage]);
+
+    // thinking_replay: streamed adaptive thinking with its signature, then the reply replayed
+    // verbatim with the tool result; Anthropic checks the signature.
+    let turn1 = weather_request(
+        model,
+        "First work out 17 * 23 + 4 step by step, then call get_weather for Oslo.",
+        4096,
+    )
+    .with_tool_choice(ToolChoice::Auto)
+    .with_reasoning(ReasoningEffort::High);
+    let (turn1_resp, seen) = stream_collect(direct, turn1.clone(), &cancel)
+        .await
+        .map_err(|e| fail("thinking_replay", format!("turn 1 stream failed: {e}")))?;
+    let signed = turn1_resp
+        .content
+        .iter()
+        .any(|b| matches!(b, ContentBlock::Thinking { signature: Some(s), .. } if !s.is_empty()));
+    let calls = tool_uses(&turn1_resp);
+    if !signed || !seen.contains(&"thinking_signature") || calls.is_empty() {
+        return Err(fail(
+            "thinking_replay",
+            format!(
+                "expected signed thinking and a tool call, saw {seen:?} and {} calls",
+                calls.len()
+            ),
+        ));
+    }
+    let mut messages = turn1.messages.clone();
+    messages.push(turn1_resp.to_assistant_message());
+    messages.push(
+        Message::tool_results(
+            calls
+                .iter()
+                .map(|c| ContentBlock::tool_result(c.0.clone(), WEATHER_TOOL_OUTPUT))
+                .collect(),
+        )
+        .map_err(|e| fail("thinking_replay", e.to_string()))?,
+    );
+    let turn2 = LlmRequest::new(model, messages, 4096)
+        .with_tools(vec![weather_tool_definition()])
+        .with_tool_choice(ToolChoice::Auto)
+        .with_reasoning(ReasoningEffort::High);
+    let turn2_resp = direct
+        .dispatch(turn2, &cancel)
+        .await
+        .map_err(|e| fail("thinking_replay", format!("turn 2 failed: {e}")))?;
+    if collect_text(&turn2_resp.content).trim().is_empty() {
+        return Err(fail("thinking_replay", "turn 2 returned no text".into()));
+    }
+    report(
+        target_name,
+        model,
+        "thinking_replay",
+        &[&turn1_resp.usage, &turn2_resp.usage],
+    );
+
+    // cancel_stream: cancelling after the first text delta ends the stream as cancelled.
+    let req = LlmRequest::new(
+        model,
+        vec![
+            Message::system(SYSTEM_PROMPT),
+            Message::user("Write the numbers from 1 to 300, one per line."),
+        ],
+        1024,
+    );
+    let call_cancel = CancellationToken::new();
+    let mut stream = direct
+        .dispatch_stream(req, &call_cancel)
+        .await
+        .map_err(|e| fail("cancel_stream", format!("dispatch_stream failed: {e}")))?;
+    let mut cancelled = false;
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        while let Some(item) = stream.next().await {
+            match item {
+                Ok(StreamingChunk::TextDelta { .. }) if !call_cancel.is_cancelled() => {
+                    call_cancel.cancel()
+                }
+                Ok(_) => {}
+                Err(LlmProviderError::Cancelled) => {
+                    cancelled = true;
+                    break;
+                }
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        Ok(())
+    })
+    .await;
+    match outcome {
+        Ok(Ok(())) if cancelled => {}
+        Ok(Ok(())) => {
+            return Err(fail(
+                "cancel_stream",
+                "stream ended without cancelled".into(),
+            ));
+        }
+        Ok(Err(e)) => return Err(fail("cancel_stream", format!("unexpected error {e}"))),
+        Err(_) => return Err(fail("cancel_stream", "no cancelled within 30 s".into())),
+    }
+    report(target_name, model, "cancel_stream", &[]);
+
+    // error_unknown_model and error_bad_key: vendor refusals surface as status errors.
+    let req = LlmRequest::new(
+        "claude-no-such-model",
+        vec![Message::user("Reply with exactly the single word PONG.")],
+        16,
+    );
+    match direct.dispatch(req.clone(), &cancel).await {
+        Err(LlmProviderError::Status { status: 404, .. }) => {}
+        other => {
+            return Err(fail(
+                "error_unknown_model",
+                format!("expected status 404, got {other:?}"),
+            ));
+        }
+    }
+    report(target_name, model, "error_unknown_model", &[]);
+    let req = LlmRequest::new(
+        model,
+        vec![Message::user("Reply with exactly the single word PONG.")],
+        16,
+    );
+    match bad_key.dispatch(req, &cancel).await {
+        Err(LlmProviderError::Status { status: 401, .. }) => {}
+        other => {
+            return Err(fail(
+                "error_bad_key",
+                format!("expected status 401, got {other:?}"),
+            ));
+        }
+    }
+    report(target_name, model, "error_bad_key", &[]);
 
     Ok(())
 }
@@ -557,6 +1085,20 @@ async fn smoke_harness_loopback_selftest() {
             run_smoke_target(provider.as_ref(), sc.scenario_id, sc.model, prompt_cache).await
         {
             panic!("{err}");
+        }
+        if sc.kind == ProviderKind::Anthropic {
+            let bad_key = anthropic_bad_key_provider(Some(base_url));
+            if let Err(err) = run_anthropic_edges(
+                provider.as_ref(),
+                provider.as_ref(),
+                bad_key.as_ref(),
+                sc.scenario_id,
+                sc.model,
+            )
+            .await
+            {
+                panic!("{err}");
+            }
         }
 
         let verify: Value = http
@@ -755,9 +1297,24 @@ async fn live_vendor_smoke() {
             Ok(provider) => {
                 // The recorder passes every call through and keeps the unary replies, so a passing
                 // target leaves a cassette at no extra cost.
+                let direct = Arc::clone(&provider);
                 let recorder = RecordingProvider::new(provider);
-                let prompt_cache = target.name == "anthropic";
-                match run_smoke_target(&recorder, target.name, &target.model, prompt_cache).await {
+                let anthropic = target.name == "anthropic";
+                let mut outcome =
+                    run_smoke_target(&recorder, target.name, &target.model, anthropic).await;
+                if anthropic && outcome.is_ok() {
+                    let base_url = non_empty_env("SMOKE_ANTHROPIC_BASE_URL");
+                    let bad_key = anthropic_bad_key_provider(base_url.as_deref());
+                    outcome = run_anthropic_edges(
+                        &recorder,
+                        direct.as_ref(),
+                        bad_key.as_ref(),
+                        target.name,
+                        &target.model,
+                    )
+                    .await;
+                }
+                match outcome {
                     Ok(()) => write_cassette(&recorder, target.name),
                     Err(err) => {
                         eprintln!("[smoke] FAIL {err}");
