@@ -822,8 +822,7 @@ public final class GeminiProvider implements LlmProvider {
                         && lower.contains("exceeds the maximum number of tokens")) {
                     return LlmProviderError.ContextExceeded.of(model);
                 }
-                String formatted =
-                        err.getLong("code").map(c -> c + ": " + msg).orElse(msg);
+                String formatted = errStatus.isEmpty() ? msg : errStatus + ": " + msg;
                 return HttpEgress.classifyGenericStatus(resp, formatted);
             }
         } catch (IllegalArgumentException ignored) {

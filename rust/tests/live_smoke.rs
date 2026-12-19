@@ -825,7 +825,8 @@ async fn run_edges(
                 Message::system(SYSTEM_PROMPT),
                 Message::user("Reply with exactly the single word PONG."),
             ],
-            64,
+            // A thinking model spends output tokens on thoughts before it answers.
+            1024,
         )
         .with_sampling(sampling);
         match recorded.dispatch(req, &cancel).await {

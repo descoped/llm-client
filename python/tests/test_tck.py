@@ -971,9 +971,12 @@ def _verify_expected_error(call_err: LlmProviderError, exp_err: dict[str, Any]) 
         case ContextExceededErrorDetail(model=m):
             if "model" in exp_err:
                 assert m == exp_err["model"]
-        case TransientErrorDetail(status=st):
+        case TransientErrorDetail(status=st, detail=detail):
             if "status" in exp_err:
                 assert st == exp_err["status"]
+            if "detail" in exp_err:
+                want = exp_err["detail"]
+                assert detail == want, f"detail mismatch: got {detail!r}, exp {want!r}"
         case StatusErrorDetail(status=st):
             if "status" in exp_err:
                 assert st == exp_err["status"]

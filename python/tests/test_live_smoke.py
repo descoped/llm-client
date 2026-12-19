@@ -747,7 +747,7 @@ async def run_edges(
         req = LlmRequest(
             model=model,
             messages=(Message.system(_SYSTEM_PROMPT), Message.user(_PING_PROMPT)),
-            max_tokens=64,
+            max_tokens=1024,  # a thinking model spends output tokens on thoughts first
             sampling=sampling,
         )
         outcome = await _dispatch_outcome(recorded, req, cancel)

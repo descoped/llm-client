@@ -755,7 +755,7 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 				req := LlmRequest{
 					Model:     model,
 					Messages:  []Message{SystemMessage(smokeSystemPrompt), UserMessage(pong)},
-					MaxTokens: 64,
+					MaxTokens: 1024, // a thinking model spends output tokens on thoughts first
 					Sampling:  v.sampling,
 				}
 				resp, err := recorded.Dispatch(ctx, req)

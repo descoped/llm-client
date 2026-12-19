@@ -806,8 +806,8 @@ func classifyGeminiError(r errorResponse, model string) *LlmProviderError {
 				strings.Contains(lower, "exceeds the maximum number of tokens") {
 				return NewContextExceededError(model, nil, nil)
 			}
-			if code, ok := jsonUint64(errObj, "code"); ok {
-				return classifyGenericStatus(r, fmt.Sprintf("%d: %s", code, msg))
+			if errStatus != "" {
+				return classifyGenericStatus(r, errStatus+": "+msg)
 			}
 			return classifyGenericStatus(r, msg)
 		}

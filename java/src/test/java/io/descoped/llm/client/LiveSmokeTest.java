@@ -644,9 +644,10 @@ final class LiveSmokeTest {
                 .tools(List.of(GET_WEATHER_TOOL));
     }
 
+    /** The sampling checks' request; a thinking model spends output tokens on thoughts before it answers. */
     private static LlmRequest.Builder pongRequest(String model) {
         return LlmRequest.builder(
-                model, List.of(Message.system(SYSTEM_PROMPT), Message.user(PONG_PROMPT)), 64);
+                model, List.of(Message.system(SYSTEM_PROMPT), Message.user(PONG_PROMPT)), 1024);
     }
 
     /** A streamed reply, assembled, and the kinds of the notable chunks it carried in order. */

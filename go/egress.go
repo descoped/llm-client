@@ -278,7 +278,7 @@ func classifyGenericStatus(r errorResponse, message string) *LlmProviderError {
 		return NewRateLimitedErrorWithReason(RateLimitReasonFor(r.kind, r.body), secs)
 	}
 	if r.status >= 500 && r.status <= 599 {
-		return NewTransientError(uint16(r.status), fmt.Sprintf("%d: %s", r.status, message))
+		return NewTransientError(uint16(r.status), message)
 	}
 	return NewStatusError(uint16(r.status), message)
 }

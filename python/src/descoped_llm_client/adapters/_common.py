@@ -202,7 +202,7 @@ def classify_generic_status(resp: ErrorResponse, message: str) -> LlmProviderErr
             None if resp.retry_after_ms is None else ceil_seconds(resp.retry_after_ms),
         )
     if 500 <= status <= 599:
-        return LlmProviderError.transient(status=status, detail=f"{status}: {message}")
+        return LlmProviderError.transient(status=status, detail=message)
     return LlmProviderError.status_error(status=status, message=message)
 
 

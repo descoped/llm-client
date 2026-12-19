@@ -3383,7 +3383,8 @@
         "outcome": "error",
         "error": {
           "kind": "transient",
-          "status": 503
+          "status": 503,
+          "detail": "server_is_overloaded: The server is overloaded"
         },
         "observer": {
           "attempts": [

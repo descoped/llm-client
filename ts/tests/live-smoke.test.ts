@@ -626,7 +626,8 @@ export async function runEdges(
     ];
     for (const [name, sampling] of variants) {
       const preflight = name === "top_k" && vendor.topKPreflight;
-      const req = createRequest({ model, messages: pongMessages, max_tokens: 64, sampling });
+      // A thinking model spends output tokens on thoughts before it answers.
+      const req = createRequest({ model, messages: pongMessages, max_tokens: 1024, sampling });
       if (preflight) {
         let outcome: string;
         try {

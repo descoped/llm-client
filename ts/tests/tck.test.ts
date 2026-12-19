@@ -1766,6 +1766,9 @@ async function executeWireScenario(
         if (typeof expErr["status"] === "number" && e.status !== expErr["status"]) {
           throw new Error(`status mismatch: got ${e.status}, exp ${expErr["status"]}`);
         }
+        if (typeof expErr["detail"] === "string" && e.detail !== expErr["detail"]) {
+          throw new Error(`detail mismatch: got ${JSON.stringify(e.detail)}, exp ${JSON.stringify(expErr["detail"])}`);
+        }
         break;
       case "upstream_timeout":
         if (typeof expErr["phase"] === "string" && e.phase !== expErr["phase"]) {

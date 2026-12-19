@@ -750,10 +750,6 @@ def _classify_gemini_error(resp: ErrorResponse, model: str) -> LlmProviderError:
             and "exceeds the maximum number of tokens" in lower
         ):
             return LlmProviderError.context_exceeded(model=model)
-        code = err.get("code")
-        if isinstance(code, int) and not isinstance(code, bool):
-            formatted = f"{code}: {msg}"
-        else:
-            formatted = msg
+        formatted = f"{err_status}: {msg}" if err_status else msg
         return classify_generic_status(resp, formatted)
     return classify_generic_status(resp, raw)

@@ -35,6 +35,14 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **All five languages:** a `transient` error's `detail` no longer repeats the HTTP status, which is a field of
+  its own: a Gemini `503` read `transient upstream error (503): 503: 503: The model is overloaded…` and now reads
+  `transient upstream error (503): UNAVAILABLE: The model is overloaded…`. A Gemini error names its status
+  (`UNAVAILABLE`) instead of its numeric code, as Anthropic names its error type and OpenAI its error code (spec §2.6).
+  TCK cases `wire/gemini/err-503-unavailable-detail` and `wire/openai-responses/default-policy-does-not-retry-503` pin
+  the text.
+- **Live smoke tests, all five languages:** the `sampling` check gives each call `1024` output tokens instead of `64`;
+  a thinking model spent the smaller budget on thoughts and returned empty text.
 - **All five languages:** a `429` for spent credit or a spend limit (OpenAI `insufficient_quota` and the spend-limit
   codes, Anthropic `enforced_spend_limit_reached`) is no longer retried six times: it cannot succeed until the account
   changes. It returns `rate_limited` with `reason: "quota"` after one attempt. TCK cases
