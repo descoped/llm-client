@@ -7,35 +7,30 @@ section: Core
 
 # Reasoning
 
-`LlmRequest.reasoning` accepts a closed `ReasoningEffort` enum (`none`, `minimal`, `low`, `medium`, or `high`). Leaving
-`reasoning` unset omits all reasoning fields from the wire payload so the vendor applies its own default. For exact type
-and accessor names in each language, see [Names across languages](names.md).
+`LlmRequest.reasoning` accepts a closed `ReasoningEffort` enum: `none`, `minimal`, `low`, `medium`, `high`, `xhigh` and
+`max`. Leaving `reasoning` unset omits all reasoning fields from the wire payload so the vendor applies its own default.
+For exact type and accessor names in each language, see [Names across languages](names.md).
 
 ## Wire mapping by dialect
 
 Each adapter translates `ReasoningEffort` into the fields its wire protocol expects. See [Providers](providers.md) for
 how each provider kind maps to an endpoint.
 
-| Provider kind | `none` | `minimal` | `low` | `medium` | `high` |
-| --- | --- | --- | --- | --- | --- |
-| `openai` (Responses) | `reasoning: {"effort": "none"}` | `reasoning: {"effort": "minimal"}` | `reasoning: {"effort": "low"}` | `reasoning: {"effort": "medium"}` | `reasoning: {"effort": "high"}` |
-| `openai_compatible` (Chat Completions, Azure) | `reasoning_effort: "none"` | `reasoning_effort: "minimal"` | `reasoning_effort: "low"` | `reasoning_effort: "medium"` | `reasoning_effort: "high"` |
-| `openrouter` | `reasoning: {"effort": "none"}` | `reasoning: {"effort": "minimal"}` | `reasoning: {"effort": "low"}` | `reasoning: {"effort": "medium"}` | `reasoning: {"effort": "high"}` |
-| `gemini` (`generationConfig.thinkingConfig`) | refused before the network (`configuration`) | `includeThoughts: true`, `thinkingLevel: "MINIMAL"` | `includeThoughts: true`, `thinkingLevel: "LOW"` | `includeThoughts: true`, `thinkingLevel: "MEDIUM"` | `includeThoughts: true`, `thinkingLevel: "HIGH"` |
-| `anthropic` | `thinking: {"type": "disabled"}` | `thinking: {"type": "adaptive"}`, `output_config.effort: "low"` | `thinking: {"type": "adaptive"}`, `output_config.effort: "low"` | `thinking: {"type": "adaptive"}`, `output_config.effort: "medium"` | `thinking: {"type": "adaptive"}`, `output_config.effort: "high"` |
+| Provider kind | Field | `none` | `minimal` to `max` |
+| --- | --- | --- | --- |
+| `openai` (Responses) | `reasoning.effort` | `"none"` | the level as it is |
+| `openai_compatible` (Chat Completions, Azure) | `reasoning_effort` | `"none"` | the level as it is |
+| `openrouter` | `reasoning.effort` | `"none"` | the level as it is |
+| `gemini` | `generationConfig.thinkingConfig` | refused before the network (`configuration`) | `includeThoughts: true` and `thinkingLevel` in capitals (`"MINIMAL"` to `"MAX"`) |
+| `anthropic` | `thinking` and `output_config.effort` | `thinking: {"type": "disabled"}` | `thinking: {"type": "adaptive"}` and the level as `effort`; `minimal` is sent as `"low"` |
 
 Gemini has no thinking level that turns thinking off, so `none` fails as `configuration` before any call; leave
 `reasoning` unset for the model's default, or use `minimal`. Anthropic has no effort level below `low`, so `minimal`
 maps to `low`. When `response_format` is `json_schema`, Anthropic merges `effort` and `format` into one `output_config`
 object and never sends `budget_tokens`.
 
-The Chat Completions adapter (`openai_compatible` and `openrouter`) sends the effort parameter on requests, and it does
-not read vendor-specific `reasoning` or `reasoning_content` fields from responses. Whether a given model accepts
-reasoning parameters is decided by the vendor. An unsupported model returns HTTP `400`, which surfaces as a `status`
-error without retries.
-
-Hosted vendor reasoning mappings are verified by the repository's loopback wire scenarios and vendor documentation
-rather than live hosted runs.
+Which levels a model accepts is decided by the vendor: many models have no `xhigh` or `max`, and some cannot turn
+reasoning off. A level the model does not accept returns HTTP `400`, which surfaces as a `status` error without retries.
 
 ## Thinking blocks in responses
 
@@ -43,8 +38,9 @@ Responses represent reasoning output with two `ContentBlock` variants alongside 
 [Responses](responses.md) for the full `LlmResponse` layout.
 
 - `thinking` carries `text` plus optional opaque `signature` and `encrypted` strings. Anthropic populates `signature`,
-  Gemini populates `signature` from `thoughtSignature`, and OpenAI Responses populates `encrypted` from
-  `encrypted_content`. `text` can be empty when a vendor returns only a signature or encrypted payload.
+  Gemini populates `signature` from `thoughtSignature`, OpenAI Responses populates `encrypted` from `encrypted_content`,
+  and OpenRouter populates `encrypted` from `reasoning_details`. OpenAI-compatible servers return `text` only, from
+  `reasoning_content` or `reasoning`. `text` can be empty when a block holds only a signature or encrypted payload.
 - `redacted_thinking` carries an opaque `data` string emitted by Anthropic when safety filters redact a thinking block.
 
 `response.thinking` concatenates all `thinking` block `text` fields in wire order and excludes `redacted_thinking`.
@@ -63,8 +59,13 @@ Always pass `response.to_assistant_message()` back in `messages` when continuing
   parts. It omits `redacted_thinking`.
 - **OpenAI Responses** replays `thinking` blocks that have non-empty `text` or an `encrypted` payload as
   `type: "reasoning"` input items with `summary` and optional `encrypted_content`. It omits `redacted_thinking`.
-- **OpenAI-compatible and OpenRouter** omit `thinking` and `redacted_thinking` blocks on replay because Chat Completions
-  has no standard structured thinking replay field.
+- **OpenRouter** replays the `encrypted` payload as `reasoning_details`, unmodified and in order, or plain thinking text as
+  `reasoning` when there is no payload. It comes last in the response, often as a `thinking` block with empty `text`.
+- **OpenAI-compatible** servers get plain thinking text back as `reasoning_content`, which DeepSeek requires in a
+  conversation with tools. Azure is sent none.
+
+OpenRouter and OpenAI-compatible requests omit `redacted_thinking` and any `thinking` block that carries another
+vendor's `signature` or `encrypted` payload.
 
 ## Example
 

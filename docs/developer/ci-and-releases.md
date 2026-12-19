@@ -130,21 +130,22 @@ Each configured target runs these checks in order.
    minimum), so on `openai` and `gemini` such a reply is reported as `not_cached` instead of failing.
 6. `list_models`: live model listing verifying at least one entry with non-empty `id` and `capabilities`.
 
-`anthropic`, `openai` and `gemini` then run the edge checks, one for each request feature their adapters map:
+`anthropic`, `openai`, `gemini` and `openrouter` then run the edge checks, one for each request feature their adapters
+map (`openrouter` has no `prompt_cache`):
 
 | Check | What it verifies |
 | --- | --- |
 | `unicode` | Several scripts, an emoji, a quote and a backslash go out and come back intact. |
 | `reasoning` | Each level from `none` to `high`, one call each; `none` returns no thinking (`gemini` refuses it before the network). |
-| `max_tokens` | A reply cut at the smallest `max_tokens` (1, or 16 on `openai`) finishes as `max_tokens`. |
-| `sampling` | `temperature`, `top_p` and `top_k`, one call each; `openai` refuses `top_k` before the network. |
+| `max_tokens` | A reply cut at the smallest `max_tokens` (1, or 16 on `openai` and `openrouter`) finishes as `max_tokens`. |
+| `sampling` | `temperature`, `top_p` and `top_k`, one call each; `openai` and `openrouter` refuse `top_k` before the network. |
 | `structured_reasoning` | A JSON schema together with reasoning at `low`. |
 | `tool_choice_required` | Tool choice `required` returns a tool call. |
 | `parallel_tools` | Two tool calls in one reply, answered in one message with a result and an error result. |
 | `stream_tool` | A tool call whose arguments arrive as streamed deltas. |
-| `thinking_replay` | Streamed reasoning (signed, encrypted on `openai`, a signed tool call on `gemini`) replayed verbatim with a tool result. |
+| `thinking_replay` | Streamed reasoning (signed, encrypted on `openai` and `openrouter`, a signed tool call on `gemini`) replayed verbatim with a tool result. |
 | `cancel_stream` | Cancelling after the first text delta ends the stream as `cancelled`. |
-| `error_unknown_model`, `error_bad_key` | The vendor's refusals surface as `status` `404` and `401` (`400` for a key on `gemini`). |
+| `error_unknown_model`, `error_bad_key` | The vendor's refusals surface as `status` `404` (`400` on `openrouter`) and `401` (`400` for a key on `gemini`). |
 
 A model may refuse a request feature with a `400` (Opus 5.5 and Fable 5.2 refuse `reasoning: none` and a forced tool
 choice; current Claude models refuse the sampling parameters; OpenAI's reasoning models refuse the sampling parameters
@@ -156,8 +157,8 @@ the client sent what the spec says, and the vendor decided. An OpenAI model also
 reply that reads nothing from the cache is reported as `not_cached`. The summary lists the refused checks and values and
 what a model left out.
 
-Each target makes at most five paid calls per language (25 for `anthropic`, `openai` and `gemini`; refusals and the
-error checks are not billed), and a target stops at its first failed check. A target that fails in one language is
+Each target makes at most five paid calls per language (25 for `anthropic`, `openai` and `gemini`, 23 for
+`openrouter`; refusals and the error checks are not billed), and a target stops at its first failed check. A target that fails in one language is
 skipped in the languages after it, so a wrong key or a retired model costs one call (`--keep-going` runs it in every
 language). The run ends with a summary of each language and target, the tokens they used, and whether the cassettes
 agree.

@@ -723,7 +723,7 @@
             "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
             "body_contains": {
               "model": "gpt-6-luna",
-              "max_output_tokens": 256,
+              "max_output_tokens": 1024,
               "tool_choice": "none",
               "input": [
                 { "type": "message", "role": "user" },
@@ -1904,7 +1904,7 @@
                                                                   ]
                                                          }
                                                        ],
-                                             "generationConfig": { "maxOutputTokens": 256 },
+                                             "generationConfig": { "maxOutputTokens": 1024 },
                                              "toolConfig": { "functionCallingConfig": { "mode": "NONE" } }
                                            }
                           },
@@ -3053,7 +3053,7 @@
             ],
             "body_contains": {
               "model": "claude-sonnet-4-6",
-              "max_tokens": 256,
+              "max_tokens": 1024,
               "tool_choice": {
                 "type": "none"
               },

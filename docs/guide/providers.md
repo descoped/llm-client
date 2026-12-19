@@ -80,7 +80,8 @@ tested live here, while Azure OpenAI's v1 route follows vendor documentation.
 Use `openai_compatible` (Chat Completions) for keyless loopback servers, Chat Completions endpoints, and Azure OpenAI
 deployments configured with `deployment` and `api_version`. Setting both Azure fields switches the adapter to the
 deployment URL, sends `api-key` and `max_completion_tokens`, and requires a credential even on loopback. The Chat
-Completions adapter ignores `reasoning` and `reasoning_content` fields in responses and streams.
+Completions adapter returns a server's `reasoning_content` or `reasoning` text as `thinking` blocks; see
+[Reasoning](reasoning.md).
 
 ## Gemini under load
 
