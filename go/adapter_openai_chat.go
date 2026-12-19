@@ -346,7 +346,7 @@ func (p *OpenAIChatProvider) Dispatch(ctx context.Context, req LlmRequest) (*Llm
 	if err := PreflightCheck(ctx, p, req, false); err != nil {
 		return nil, err
 	}
-	bodyMap, err := buildChatBody(req, false, p.dialect, p.egress.Options())
+	bodyMap, err := buildChatBody(req, false, p.dialect, p.profile.ReasoningField(), p.egress.Options())
 	if err != nil {
 		return nil, err
 	}
@@ -398,7 +398,7 @@ func (p *OpenAIChatProvider) DispatchStream(ctx context.Context, req LlmRequest)
 	if err := PreflightCheck(ctx, p, req, true); err != nil {
 		return nil, err
 	}
-	bodyMap, err := buildChatBody(req, true, p.dialect, p.egress.Options())
+	bodyMap, err := buildChatBody(req, true, p.dialect, p.profile.ReasoningField(), p.egress.Options())
 	if err != nil {
 		return nil, err
 	}
@@ -500,7 +500,15 @@ func classifyOpenRouterError(status int, rawBody []byte) *LlmProviderError {
 	}
 }
 
-func buildChatBody(req LlmRequest, stream bool, dialect chatDialect, opts ClientOptions) (map[string]any, error) {
+// buildChatBody builds the wire request. reasoningField is the profile's: the message field that takes
+// reasoning text back, or nil to send none. OpenRouter's is its own.
+func buildChatBody(
+	req LlmRequest,
+	stream bool,
+	dialect chatDialect,
+	reasoningField *ReasoningField,
+	opts ClientOptions,
+) (map[string]any, error) {
 	wireMessages := make([]any, 0, len(req.Messages))
 	for _, msg := range req.Messages {
 		switch msg.Role {
@@ -613,12 +621,10 @@ func buildChatBody(req LlmRequest, stream bool, dialect chatDialect, opts Client
 				} else if reasoning.Len() > 0 {
 					obj["reasoning"] = reasoning.String()
 				}
-			case chatDialectGenericCompat:
-				if reasoning.Len() > 0 {
-					obj["reasoning_content"] = reasoning.String()
+			case chatDialectGenericCompat, chatDialectAzure:
+				if reasoningField != nil && reasoning.Len() > 0 {
+					obj[string(*reasoningField)] = reasoning.String()
 				}
-			case chatDialectAzure:
-				// Azure never returns reasoning text and is never sent any.
 			}
 			wireMessages = append(wireMessages, obj)
 		}

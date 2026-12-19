@@ -72,6 +72,43 @@ func (k *ProviderKind) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// ReasoningField names the assistant message field in which an openai_compatible server takes its
+// reasoning text back (closed vocabulary). Servers differ, and some refuse a field they do not know.
+type ReasoningField string
+
+const (
+	ReasoningFieldReasoningContent ReasoningField = "reasoning_content"
+	ReasoningFieldReasoning        ReasoningField = "reasoning"
+)
+
+func AllReasoningFields() []ReasoningField {
+	return []ReasoningField{
+		ReasoningFieldReasoningContent,
+		ReasoningFieldReasoning,
+	}
+}
+
+func (f ReasoningField) IsValid() bool {
+	switch f {
+	case ReasoningFieldReasoningContent, ReasoningFieldReasoning:
+		return true
+	}
+	return false
+}
+
+func (f *ReasoningField) UnmarshalJSON(data []byte) error {
+	s, err := decodeExactString(data)
+	if err != nil {
+		return err
+	}
+	v := ReasoningField(s)
+	if !v.IsValid() {
+		return fmt.Errorf("unknown reasoning field %q", s)
+	}
+	*f = v
+	return nil
+}
+
 // ProviderProfileParams holds caller-supplied parameters for constructing a ProviderProfile.
 type ProviderProfileParams struct {
 	ID               string
@@ -79,6 +116,7 @@ type ProviderProfileParams struct {
 	BaseURL          *string
 	APIVersion       *string
 	Deployment       *string
+	ReasoningField   *ReasoningField
 	Serves           []string
 	DefaultModel     *string
 	DefaultReasoning *ReasoningEffort
@@ -91,6 +129,7 @@ type ProviderProfile struct {
 	baseURL          *string
 	apiVersion       *string
 	deployment       *string
+	reasoningField   *ReasoningField
 	serves           []string
 	defaultModel     *string
 	defaultReasoning *ReasoningEffort
@@ -112,7 +151,19 @@ func NewProviderProfile(params ProviderProfileParams) (*ProviderProfile, error) 
 		}
 	}
 
-	// Azure fields are allowed ONLY on openai_compatible.
+	var reasoningField *ReasoningField
+	if params.ReasoningField != nil {
+		if !params.ReasoningField.IsValid() {
+			return nil, &ProfileError{
+				Kind:   ProfileErrInvalidID,
+				Detail: "invalid reasoning_field",
+			}
+		}
+		f := *params.ReasoningField
+		reasoningField = &f
+	}
+
+	// Fields allowed ONLY on openai_compatible.
 	if params.Kind != ProviderKindOpenAICompatible {
 		if params.APIVersion != nil {
 			return nil, &ProfileError{
@@ -125,6 +176,13 @@ func NewProviderProfile(params ProviderProfileParams) (*ProviderProfile, error) 
 			return nil, &ProfileError{
 				Kind:         ProfileErrFieldNotHonoured,
 				Field:        "deployment",
+				ProviderKind: params.Kind,
+			}
+		}
+		if reasoningField != nil {
+			return nil, &ProfileError{
+				Kind:         ProfileErrFieldNotHonoured,
+				Field:        "reasoning_field",
 				ProviderKind: params.Kind,
 			}
 		}
@@ -143,6 +201,12 @@ func NewProviderProfile(params ProviderProfileParams) (*ProviderProfile, error) 
 			return nil, &ProfileError{
 				Kind:   ProfileErrInvalidAzureConfig,
 				Detail: "deployment must not be '.' or '..'",
+			}
+		}
+		if reasoningField != nil {
+			return nil, &ProfileError{
+				Kind:   ProfileErrInvalidAzureConfig,
+				Detail: "reasoning_field cannot be set with the Azure fields",
 			}
 		}
 		v := *params.APIVersion
@@ -207,6 +271,7 @@ func NewProviderProfile(params ProviderProfileParams) (*ProviderProfile, error) 
 		baseURL:          baseURL,
 		apiVersion:       apiVersion,
 		deployment:       deployment,
+		reasoningField:   reasoningField,
 		serves:           serves,
 		defaultModel:     defModel,
 		defaultReasoning: defReasoning,
@@ -223,6 +288,7 @@ func ParseProviderProfileJSON(data []byte) (*ProviderProfile, error) {
 		"base_url",
 		"api_version",
 		"deployment",
+		"reasoning_field",
 		"serves",
 		"default_model",
 		"default_reasoning",
@@ -272,6 +338,14 @@ func ParseProviderProfileJSON(data []byte) (*ProviderProfile, error) {
 	if err != nil {
 		return nil, err
 	}
+	var reasoningField *ReasoningField
+	if fRaw, ok := raw["reasoning_field"]; ok && !isJSONNull(fRaw) {
+		var f ReasoningField
+		if err := json.Unmarshal(fRaw, &f); err != nil {
+			return nil, &ProfileError{Kind: ProfileErrInvalidID, Detail: "invalid reasoning_field"}
+		}
+		reasoningField = &f
+	}
 	defaultModel, err := parseOptProfileString(raw, "default_model")
 	if err != nil {
 		return nil, err
@@ -308,6 +382,7 @@ func ParseProviderProfileJSON(data []byte) (*ProviderProfile, error) {
 		BaseURL:          baseURL,
 		APIVersion:       apiVersion,
 		Deployment:       deployment,
+		ReasoningField:   reasoningField,
 		Serves:           serves,
 		DefaultModel:     defaultModel,
 		DefaultReasoning: defReasoning,
@@ -336,6 +411,10 @@ func (p *ProviderProfile) APIVersion() *string { return p.apiVersion }
 func (p *ProviderProfile) Deployment() *string { return p.deployment }
 func (p *ProviderProfile) IsAzure() bool       { return p.apiVersion != nil && p.deployment != nil }
 
+// ReasoningField returns the assistant message field in which the server takes its reasoning text
+// back, or nil when it is sent none.
+func (p *ProviderProfile) ReasoningField() *ReasoningField { return p.reasoningField }
+
 // AllowsAuthless reports whether a provider may be built without a credential: loopback
 // openai_compatible without Azure fields only.
 func (p *ProviderProfile) AllowsAuthless() bool { return p.allowsAuthless }
@@ -360,6 +439,7 @@ func (p ProviderProfile) MarshalJSON() ([]byte, error) {
 		BaseURL          *string          `json:"base_url"`
 		APIVersion       *string          `json:"api_version"`
 		Deployment       *string          `json:"deployment"`
+		ReasoningField   *ReasoningField  `json:"reasoning_field"`
 		Serves           []string         `json:"serves"`
 		DefaultModel     *string          `json:"default_model"`
 		DefaultReasoning *ReasoningEffort `json:"default_reasoning"`
@@ -369,6 +449,7 @@ func (p ProviderProfile) MarshalJSON() ([]byte, error) {
 		BaseURL:          p.baseURL,
 		APIVersion:       p.apiVersion,
 		Deployment:       p.deployment,
+		ReasoningField:   p.reasoningField,
 		Serves:           serves,
 		DefaultModel:     p.defaultModel,
 		DefaultReasoning: p.defaultReasoning,
