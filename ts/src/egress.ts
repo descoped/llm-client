@@ -153,7 +153,7 @@ function trimOws(value: string): string {
 const MAX_HINT_MS = BigInt(Number.MAX_SAFE_INTEGER);
 
 /** An unsigned decimal integer trimmed of OWS, times `scale`, saturating at `MAX_HINT_MS`. */
-function parseUnsignedMs(value: string, scale: bigint): number | undefined {
+export function parseUnsignedMs(value: string, scale: bigint): number | undefined {
   const trimmed = trimOws(value);
   if (!/^[0-9]+$/.test(trimmed)) {
     return undefined;
@@ -1045,7 +1045,7 @@ export class HttpEgress {
           );
           // A header hint wins; a 429's body may give one (spec §6.2.4).
           if (status === 429) {
-            retryAfterMs ??= bodyDelayHint(this.#kind, body);
+            retryAfterMs ??= bodyDelayHint(this.#kind, body, Date.now());
           }
           error = classify({ status, body, retryAfterMs, kind: this.#kind });
         } catch (err) {

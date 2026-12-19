@@ -4,6 +4,7 @@ pub mod openai_chat;
 pub mod openai_responses;
 
 use crate::credential::ProviderCredential;
+use crate::egress::parse_unsigned;
 use crate::error::{LlmProviderError, RateLimitReason};
 use crate::profile::{ProviderKind, ProviderProfile, ProviderProfileParams};
 use crate::provider::{ClientOptions, LlmProvider};
@@ -11,7 +12,7 @@ use crate::types::{ContentBlock, Message, ModelInfo, ReasoningEffort, Role};
 use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use url::form_urlencoded;
 
 /// The largest token count a vendor body can carry exactly in every language: 2^53 − 1, the
@@ -419,6 +420,9 @@ pub fn rate_limit_reason(kind: ProviderKind, body: &[u8]) -> RateLimitReason {
 
 const GEMINI_QUOTA_FAILURE: &str = "type.googleapis.com/google.rpc.QuotaFailure";
 const GEMINI_RETRY_INFO: &str = "type.googleapis.com/google.rpc.RetryInfo";
+/// The `limit_source`s of an OpenRouter `429` whose limit resets at the next full minute.
+const OPENROUTER_MINUTE_LIMITS: [&str; 2] =
+    ["openrouter_free_tier_per_minute", "openrouter_new_account"];
 /// The largest protobuf `Duration`, in seconds.
 const MAX_PROTO_DURATION_SECONDS: u64 = 315_576_000_000;
 
@@ -446,9 +450,9 @@ fn gemini_quota(body: &Value) -> bool {
 }
 
 /// The delay hint a `429`'s body gives when its headers give none (spec §6.2.4): a Gemini
-/// `RetryInfo.retryDelay` on a rate limit, rounded up to whole milliseconds. Every other vendor,
-/// and a Gemini quota, gives none.
-pub fn body_delay_hint(kind: ProviderKind, body: &[u8]) -> Option<Duration> {
+/// `RetryInfo.retryDelay` on a rate limit, rounded up to whole milliseconds, or the time from `now`
+/// until a per-minute limit of OpenRouter resets. Everything else gives none.
+pub fn body_delay_hint(kind: ProviderKind, body: &[u8], now: SystemTime) -> Option<Duration> {
     match kind {
         ProviderKind::Gemini => {
             let body = serde_json::from_slice::<Value>(body).ok()?;
@@ -461,10 +465,18 @@ pub fn body_delay_hint(kind: ProviderKind, body: &[u8]) -> Option<Duration> {
                 .as_str()?;
             parse_proto_duration(delay)
         }
-        ProviderKind::Openai
-        | ProviderKind::OpenaiCompatible
-        | ProviderKind::Anthropic
-        | ProviderKind::Openrouter => None,
+        ProviderKind::Openrouter => {
+            let body = serde_json::from_slice::<Value>(body).ok()?;
+            let metadata = body.pointer("/error/metadata")?;
+            if !OPENROUTER_MINUTE_LIMITS.contains(&metadata.get("limit_source")?.as_str()?) {
+                return None;
+            }
+            let reset = metadata.pointer("/headers/X-RateLimit-Reset")?.as_str()?;
+            let now = now.duration_since(UNIX_EPOCH).ok()?.as_millis();
+            let wait = u128::from(parse_unsigned(reset)?).checked_sub(now)?;
+            (wait > 0).then(|| Duration::from_millis(u64::try_from(wait).unwrap_or(u64::MAX)))
+        }
+        ProviderKind::Openai | ProviderKind::OpenaiCompatible | ProviderKind::Anthropic => None,
     }
 }
 

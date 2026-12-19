@@ -259,8 +259,9 @@ func runRetryVectors(t *testing.T, root string, passed, failed *[]string) {
 		case "body_delay_hint":
 			kind, _ := jsonString(c, "provider_kind")
 			body, _ := jsonString(c, "body")
+			nowEpoch, _ := jsonUint64(c, "now_epoch_s")
 			var got any
-			if ms, ok := BodyDelayHint(ProviderKind(kind), []byte(body)); ok {
+			if ms, ok := BodyDelayHint(ProviderKind(kind), []byte(body), time.Unix(int64(nowEpoch), 0)); ok {
 				got = ms
 			}
 			if !jsonEqual(got, c["expected_ms"]) {

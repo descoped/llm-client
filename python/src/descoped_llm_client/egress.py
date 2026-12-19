@@ -195,6 +195,8 @@ def parse_delay_hint(headers: httpx.Headers | Mapping[str, str], now_epoch_s: fl
 
 _GEMINI_QUOTA_FAILURE = "type.googleapis.com/google.rpc.QuotaFailure"
 _GEMINI_RETRY_INFO = "type.googleapis.com/google.rpc.RetryInfo"
+# The `limit_source`s of an OpenRouter 429 whose limit resets at the next full minute.
+_OPENROUTER_MINUTE_LIMITS = ("openrouter_free_tier_per_minute", "openrouter_new_account")
 # The largest protobuf `Duration`, in seconds.
 _MAX_PROTO_DURATION_SECONDS = 315_576_000_000
 _ASCII_DIGITS = frozenset("0123456789")
@@ -251,10 +253,10 @@ def _parse_proto_duration_ms(text: str) -> int | None:
     return seconds * 1000 + -(-nanos // 1_000_000)
 
 
-def body_delay_hint(kind: ProviderKind, body: bytes) -> int | None:
+def body_delay_hint(kind: ProviderKind, body: bytes, now_epoch_s: float) -> int | None:
     """The delay hint a ``429``'s body gives when its headers give none, in whole milliseconds
-    (spec/v0.1.md §6.2.4): a Gemini ``RetryInfo.retryDelay`` on a rate limit, rounded up. Every
-    other vendor, and a Gemini quota, gives None."""
+    (spec/v0.1.md §6.2.4): a Gemini ``RetryInfo.retryDelay`` on a rate limit, rounded up, or the
+    time until a per-minute limit of OpenRouter resets. Everything else gives None."""
     match kind:
         case ProviderKind.GEMINI:
             try:
@@ -268,12 +270,25 @@ def body_delay_hint(kind: ProviderKind, body: bytes) -> int | None:
                 return None
             delay = retry_info[0].get("retryDelay")
             return _parse_proto_duration_ms(delay) if isinstance(delay, str) else None
-        case (
-            ProviderKind.OPENAI
-            | ProviderKind.OPENAI_COMPATIBLE
-            | ProviderKind.ANTHROPIC
-            | ProviderKind.OPENROUTER
-        ):
+        case ProviderKind.OPENROUTER:
+            try:
+                value: object = _loads_strict_json(body)
+            except (ValueError, RecursionError):
+                return None
+            for key in ("error", "metadata"):
+                value = value.get(key) if isinstance(value, dict) else None
+            if not isinstance(value, dict):
+                return None
+            headers = value.get("headers")
+            reset = headers.get("X-RateLimit-Reset") if isinstance(headers, dict) else None
+            if value.get("limit_source") not in _OPENROUTER_MINUTE_LIMITS or not isinstance(
+                reset, str
+            ):
+                return None
+            reset_ms = _parse_unsigned(reset)
+            wait = 0 if reset_ms is None else reset_ms - int(now_epoch_s * 1000)
+            return wait if wait > 0 else None
+        case ProviderKind.OPENAI | ProviderKind.OPENAI_COMPATIBLE | ProviderKind.ANTHROPIC:
             return None
         case _:
             assert_never(kind)
@@ -723,7 +738,7 @@ class HttpEgress:
                             )
                             # A header hint wins; a 429's body may give one (spec §6.2.4).
                             if retry_after_ms is None and status == 429:
-                                retry_after_ms = body_delay_hint(self._kind, body)
+                                retry_after_ms = body_delay_hint(self._kind, body, time.time())
                             error = classify(
                                 ErrorResponse(status, body, retry_after_ms, self._kind)
                             )

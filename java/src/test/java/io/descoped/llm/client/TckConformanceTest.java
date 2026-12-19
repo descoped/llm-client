@@ -707,7 +707,12 @@ final class TckConformanceTest {
                                             .orElseThrow()
                                             .getBytes(StandardCharsets.UTF_8);
                             Optional<Long> got =
-                                    RetryPolicy.bodyDelayHint(kind, body).map(Duration::toMillis);
+                                    RetryPolicy.bodyDelayHint(
+                                                    kind,
+                                                    body,
+                                                    Instant.ofEpochSecond(
+                                                            c.getLong("now_epoch_s").orElse(0L)))
+                                            .map(Duration::toMillis);
                             yield got.equals(c.getLong("expected_ms"));
                         }
                         case "rate_limit_reason" -> {
