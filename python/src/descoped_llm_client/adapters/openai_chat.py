@@ -56,6 +56,7 @@ from descoped_llm_client.types import (
     ProviderAuthMode,
     ProviderCapability,
     ProviderKind,
+    ReasoningField,
     RedactedThinkingBlock,
     ResponseFormatAuto,
     ResponseFormatJsonSchema,
@@ -298,7 +299,11 @@ class OpenAiChatProvider(LlmProvider):
         req = coerce_request(request)
         preflight_check(self, req, False, cancel)
         body = _build_chat_body(
-            req, stream=False, dialect=self._dialect, options=self._egress.options
+            req,
+            stream=False,
+            dialect=self._dialect,
+            reasoning_field=self._profile.reasoning_field,
+            options=self._egress.options,
         )
         url = self._endpoint_url()
 
@@ -345,7 +350,11 @@ class OpenAiChatProvider(LlmProvider):
         req = coerce_request(request)
         preflight_check(self, req, True, cancel)
         body = _build_chat_body(
-            req, stream=True, dialect=self._dialect, options=self._egress.options
+            req,
+            stream=True,
+            dialect=self._dialect,
+            reasoning_field=self._profile.reasoning_field,
+            options=self._egress.options,
         )
         url = self._endpoint_url()
 
@@ -429,6 +438,7 @@ def _build_chat_body(
     *,
     stream: bool,
     dialect: _ChatDialect,
+    reasoning_field: ReasoningField | None,
     options: ClientOptions,
 ) -> dict[str, Any]:
     wire_messages: list[dict[str, Any]] = []
@@ -523,11 +533,11 @@ def _build_chat_body(
                             obj["reasoning_details"] = reasoning_details
                         elif reasoning_text:
                             obj["reasoning"] = reasoning_text
-                    case _ChatDialect.GENERIC_COMPAT:
-                        if reasoning_text:
-                            obj["reasoning_content"] = reasoning_text
-                    case _ChatDialect.AZURE:
-                        pass
+                    case _ChatDialect.GENERIC_COMPAT | _ChatDialect.AZURE:
+                        # Only in the field the profile names, which an Azure profile cannot: some
+                        # servers refuse a field they do not know.
+                        if reasoning_field is not None and reasoning_text:
+                            obj[reasoning_field.value] = reasoning_text
                     case _:
                         assert_never(dialect)
                 wire_messages.append(obj)
