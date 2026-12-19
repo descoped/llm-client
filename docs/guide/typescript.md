@@ -413,5 +413,5 @@ replay match: true
 
 ## Next
 
-- [Names across languages](names.md) maps every TypeScript symbol to Rust, Python, Java, and Go.
-- [Getting started](getting-started.md) covers cloning the repository and running a first call.
+- [Names across languages](names.md) maps the main TypeScript names to Rust, Python, Java, and Go.
+- [Getting started](getting-started.md) covers installing the package in every language and running a first call.

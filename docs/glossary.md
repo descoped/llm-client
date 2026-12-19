@@ -29,7 +29,7 @@ or `unspecified`). It is safe for health checks, logs, and status output because
 ## Capability
 
 A closed `ProviderCapability` value (`basic_completion`, `streaming`, `tool_use`, `structured_outputs`,
-`multi_turn_reasoning`, `prompt_caching`, `web_search`, or `web_fetch`) advertised by a provider or model. Preflight
+`multi_turn_reasoning`, `prompt_caching`, `web_search`, or `web_fetch`) advertised by a provider. Preflight
 rejects requests that need an unadvertised capability with `capability_unsupported` before any network call. See
 [Providers](guide/providers.md).
 
@@ -103,21 +103,21 @@ without affecting the call. See [Observer](guide/observer.md).
 ## Parity
 
 The requirement that all five implementations (Rust, TypeScript, Python, Java, and Go) pass every scenario in
-`tck/manifest.json` with zero failures and zero skips. `tck/verify_parity.py` checks each language's report file against
-the manifest in CI. See [TCK](developer/tck.md).
+`tck/manifest.json` without a failure, apart from the cases the manifest lists as not applicable to a language.
+`tck/verify_parity.py` checks each language's report file against the manifest in CI. See [TCK](developer/tck.md).
 
 ## Preflight
 
 The local validation pass (`preflight_check`) that runs before any HTTP request leaves the client. It checks
 cancellation, `model`, `max_tokens`, unique non-empty tool names, advertised capabilities, JSON Schema dialect rules,
-finite `temperature` and `top_p`, `sampling.top_k`, `reasoning: none` on Gemini, images and PDFs, and the options of
-provider tools. See [Requests](guide/requests.md).
+finite `temperature` and `top_p`, `sampling.top_k`, `reasoning: none` on Gemini, images and PDFs, the options of
+provider tools, and `strict` tools on Gemini. See [Requests](guide/requests.md).
 
 ## Profile
 
 A validated, immutable, secret-free `ProviderProfile` describing one configured endpoint (`id`, `kind`, optional
-`base_url`, Azure fields, `serves`, and defaults). Construction refuses unknown fields and invalid or non-loopback
-`http://` URLs with `ProfileError`. See [Providers](guide/providers.md).
+`base_url`, Azure fields, `reasoning_field`, `serves`, and defaults). Construction refuses unknown fields and invalid or
+non-loopback `http://` URLs with `ProfileError`. See [Providers](guide/providers.md).
 
 ## Provider kind
 

@@ -1,7 +1,7 @@
 ---
 title: Names across languages
 description: >-
-  Every llm-client type, factory, method, option and error name across Rust, TypeScript, Python, Java, Kotlin and Go.
+  The main llm-client type, factory, method, option and error names across Rust, TypeScript, Python, Java, Kotlin and Go.
 order: 19
 section: Languages
 ---
@@ -151,7 +151,8 @@ Java streaming types live in `io.descoped.llm.client.streaming`. Java renames `S
 
 ## Routing and catalogs
 
-Java routing types and static functions live in `io.descoped.llm.client.routing`.
+Java's `ModelRouter`, `ResolvedModelRoute` and `CatalogReconciliation` live in `io.descoped.llm.client.routing`;
+`ModelSpec` and `ModelInfo` are in `io.descoped.llm.client`.
 
 | Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |

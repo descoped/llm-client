@@ -118,8 +118,8 @@ Build requests as `LlmRequest` struct literals with `MaxTokens` (`uint32`) and m
 interfaces (`ContentBlock`, `MediaSource`, `ToolChoice`, and `ResponseFormat`) as struct values rather than pointers,
 because pointer variants fail pre-flight with `ErrKindConfiguration`. A `Message.Role` other than `RoleSystem`,
 `RoleUser` or `RoleAssistant` (the zero value `""` included) and a `Reasoning` outside the `ReasoningEffort` constants
-fail pre-flight the same way. Schemas (`ToolDefinition.InputSchema`, `ResponseFormatJSONSchema.Schema`) are judged by the JSON they
-marshal to, so typed maps, structs and `json.RawMessage` all work.
+fail pre-flight the same way. Schemas (`ToolDefinition.InputSchema`, `ResponseFormatJSONSchema.Schema`) are judged by
+the JSON they marshal to, so typed maps, structs and `json.RawMessage` all work.
 
 Read responses with `reply.Text()`, `reply.Thinking()`, `reply.ToolUses()`, `reply.DecodeJSON(&dst)`, and
 `reply.ToAssistantMessage()`. `DecodeJSON` passes `reply.Text()` directly to `encoding/json.Unmarshal` without stripping
@@ -381,6 +381,6 @@ live="Hello!" replayed="Hello!" entries=1
 
 ## Next
 
-- [Names across languages](names.md) maps every Go type, factory, method, and error name to Rust, TypeScript, Python,
-  and Java.
-- [Getting started](getting-started.md) walks through cloning the repository and running a first call.
+- [Names across languages](names.md) maps the main Go type, factory, method, and error names to Rust, TypeScript,
+  Python, and Java.
+- [Getting started](getting-started.md) covers installing the package in every language and running a first call.

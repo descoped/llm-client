@@ -19,7 +19,7 @@ into tool coercion explicitly.
 - `json_schema` takes `name` and `schema` (a JSON Schema object) and requests JSON conforming to that schema.
 
 During preflight, `dispatch` and `dispatch_stream` check two gates before sending an HTTP request. First, the provider
-must advertise `structured_outputs` for the requested model, or preflight fails with `capability_unsupported`. Second,
+must advertise `structured_outputs`, or preflight fails with `capability_unsupported`. Second,
 preflight runs `validate_dialect` on `schema` and maps any violation to `configuration` (see [Errors](errors.md)).
 
 ## Strict JSON Schema dialect
@@ -115,9 +115,9 @@ pointing at the session URL:
 
 ## Opt-in tool coercion
 
-When a provider or model does not advertise `structured_outputs`, or when a schema requires keywords outside the strict
-dialect, callers with no user tools can opt into [tool coercion](../glossary.md#tool-coercion). llm-client never falls
-back to tool coercion automatically.
+When a provider does not advertise `structured_outputs`, a model does not support it, or a schema requires keywords
+outside the strict dialect, callers with no user tools can opt into [tool coercion](../glossary.md#tool-coercion).
+llm-client never falls back to tool coercion automatically.
 
 `coerce_via_tool_use(name, description, schema)` returns a `(ToolDefinition, ToolChoice)` pair with `ToolChoice` forced
 to `name` (see [Tool use](tool-use.md)). It deliberately bypasses `validate_dialect`.

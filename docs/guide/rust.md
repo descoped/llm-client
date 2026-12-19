@@ -34,8 +34,9 @@ See [Providers and endpoints](providers.md), [Credentials](credentials.md), and 
 rules, credential compatibility, and secret handling.
 
 Direct factories (`openai`, `gemini`, `gemini_vertex`, `anthropic`, `openrouter`, `openai_compatible`, `azure_openai`)
-return `Result<Arc<dyn LlmProvider>, LlmProviderError>`. Each factory pairs with a `*_with` variant that accepts an
-optional base URL and `ClientOptions`.
+return `Result<Arc<dyn LlmProvider>, LlmProviderError>`. Each factory pairs with a `*_with` variant that also
+takes `ClientOptions` and an optional base URL; `openai_compatible` and `azure_openai` always take their URL, so their
+variants add only `ClientOptions`.
 
 For profile-driven setup, validate `ProviderProfileParams` with `ProviderProfile::new`, build a `ProviderCredential`,
 and pass both to `create_provider`. `Arc<dyn LlmProvider>` is `Send + Sync` and clones across Tokio tasks without locks.
@@ -373,6 +374,6 @@ replay matched: Hello!
 
 ## Next
 
-- [Names across languages](names.md) maps every Rust type, factory, method, option, and error to TypeScript, Python,
-  Java, and Go.
-- [Getting started](getting-started.md) covers cloning the repository and running a first call.
+- [Names across languages](names.md) maps the main Rust types, factories, methods, options, and errors to TypeScript,
+  Python, Java, and Go.
+- [Getting started](getting-started.md) covers installing the package in every language and running a first call.

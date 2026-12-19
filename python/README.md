@@ -334,11 +334,11 @@ except LlmProviderError as err:
 
 ### Environment proxies and certificates
 
-The transport is `httpx` with its default `trust_env`, so the standard environment applies to every call: `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` route requests through a proxy, and `SSL_CERT_FILE` / `SSL_CERT_DIR` select the CA bundle. This is what corporate networks usually need. A plain `http://` request, which only a loopback `base_url` allows, never goes through a proxy: it is sent direct, so the key and prompt never leave the machine in clear text. The other languages follow the same rule and their own platform defaults for `https://` (Go and Rust read the proxy variables, Java uses its default `ProxySelector`, Node uses them only under `NODE_USE_ENV_PROXY`).
+The transport is `httpx` with its default `trust_env`, so the standard environment applies to every `https://` call: `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY` decide whether it goes through a proxy, and `SSL_CERT_FILE` / `SSL_CERT_DIR` select the CA bundle. This is what corporate networks usually need. A plain `http://` request, which only a loopback `base_url` allows, never goes through a proxy: it is sent direct, so the key and prompt never leave the machine in clear text. The other languages follow the same rule and their own platform defaults for `https://` (Go and Rust read the proxy variables, Java uses its default `ProxySelector`, Node uses them only under `NODE_USE_ENV_PROXY`).
 
 ## Live Smoke Test
 
-The test suite includes a smoke harness (`unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`, `prompt_cache` for Anthropic, OpenAI and Gemini, `list_models`, then the Anthropic, OpenAI and Gemini edge checks) in `tests/test_live_smoke.py`:
+The test suite includes a smoke harness (`unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`, `prompt_cache` for Anthropic, OpenAI and Gemini, `list_models`, then the Anthropic, OpenAI and Gemini edge checks, and OpenRouter's in the live test) in `tests/test_live_smoke.py`:
 
 - **Loopback self-test (skipped in CI):** `uv run pytest` (needs a Rust toolchain: it builds `tck/server`) runs `test_smoke_harness_loopback_selftest` against the shared loopback TCK mock server across all 6 provider dialects (`openai`, `gemini`, `anthropic`, `openrouter`, `azure`, and keyless `openai_compatible`).
 - **Live vendor smoke test (opt-in):** Set `LLM_CLIENT_LIVE_SMOKE=1` along with credentials for one or more targets:

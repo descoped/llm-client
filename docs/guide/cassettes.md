@@ -100,8 +100,9 @@ normalizes to `0`, whole numbers drop `.0`, and non-finite numbers fail with `in
 Every field of `LlmRequest` participates in the digest.
 
 - **Always included.** `model`, `messages`, `max_tokens`, `tools`, `response_format`, and `sampling`.
-- **Included only when set.** `tool_choice`, `reasoning`, `sampling` fields (`temperature`, `top_p`, `top_k`), and
-  optional content block fields (`signature` on `tool_use` and `thinking`, `encrypted` on `thinking`, `filename` on
+- **Included only when set.** `tool_choice`, `reasoning`, `prompt_caching` (when true), `provider_tools` (when not
+  empty), a tool's `strict`, `sampling` fields (`temperature`, `top_p`, `top_k`), and optional content block fields
+  (`citations` on `text`, `signature` on `tool_use` and `thinking`, `encrypted` on `thinking`, `filename` on
   `document`).
 
 Profile IDs, base URLs, credentials, `ClientOptions`, and `ProviderKind` are outside `LlmRequest` and do not affect the

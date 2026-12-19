@@ -53,8 +53,8 @@ answers can still refuse one of them.
 
 Anthropic (`GET /v1/models?limit=1000`) follows `has_more` and `last_id` via `after_id`. Gemini Developer API
 (`GET /v1beta/models?pageSize=1000`) follows `nextPageToken` via `pageToken`. Both cap pagination at
-`MAX_MODEL_LIST_PAGES` (20 pages) and fail with `LlmProviderError.parse` on a missing cursor, repeated cursor, or
-exceeded limit.
+`MAX_MODEL_LIST_PAGES` (20 pages) and fail with `LlmProviderError.parse` on a repeated cursor or an
+exceeded limit, and Anthropic also when `has_more` comes without a `last_id`.
 
 OpenAI, `openai_compatible` (including Azure), and OpenRouter read a single `data` list. Gemini Vertex (`gcp_adc`
 credentials) and `ReplayProvider` refuse `list_models` with `LlmProviderError.configuration` after checking
@@ -67,8 +67,9 @@ Each `ModelSpec` holds `provider`, `id`, `aliases`, `display_name`, `context_win
 and `supported_reasoning`.
 
 `ModelSpec.capabilities`, `ModelSpec.supported_reasoning`, `ProviderProfile.default_model`, and
-`ProviderProfile.default_reasoning` are validated and stored on construction without being read by routing or wire
-adapters today. Application code inspects those fields directly when needed.
+`ProviderProfile.default_reasoning` are stored without being read by routing or wire adapters today. Reading a
+`ModelSpec` from a map or JSON refuses values outside the closed sets. Application code inspects those fields directly
+when needed.
 
 ## Fail-closed routing
 

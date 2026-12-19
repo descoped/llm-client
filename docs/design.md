@@ -46,7 +46,7 @@ and serialized without exposing keys.
 | Type | Responsibility | Contains secrets |
 |---|---|---|
 | `ProviderKind` | Selects the native wire adapter (`openai`, `openai_compatible`, `gemini`, `anthropic`, `openrouter`) | No |
-| `ProviderProfile` | Immutable endpoint settings (`id`, `kind`, `base_url`, optional Azure fields, `serves`, defaults) | No |
+| `ProviderProfile` | Immutable endpoint settings (`id`, `kind`, `base_url`, optional Azure fields, `reasoning_field`, `serves`, defaults) | No |
 | `ProviderCredential` | Authentication material (`api_key`, `oauth_bearer`, `gcp_adc`), passed explicitly at provider construction | Yes |
 | `ProviderAuthMode` | Secret-free projection (`unspecified`, `api_key`, `oauth_bearer`, `gcp_adc`) for status and health output | No |
 
@@ -63,8 +63,9 @@ Invalid inputs fail closed before any HTTP request is sent. Profile construction
 non-loopback `http://` base URLs, incomplete Azure settings, and Azure fields on non-`openai_compatible` kinds.
 
 Provider construction refuses incompatible credentials. Pre-flight guards refuse empty or duplicate tool names,
-unadvertised capabilities, invalid structured-output schemas, `sampling.top_k` on OpenAI-family kinds, and ambiguous
-model routes. See [Errors](guide/errors.md) for the error types and [`spec/v0.1.md`](../spec/v0.1.md) for the rules.
+unadvertised capabilities, invalid structured-output schemas, and `sampling.top_k` on OpenAI-family kinds. Model routing
+refuses ambiguous routes. See [Errors](guide/errors.md) for the error types and [`spec/v0.1.md`](../spec/v0.1.md) for
+the rules.
 
 ## Secret isolation and wiping
 
@@ -115,5 +116,6 @@ stack.
 [`tck/`](../tck/README.md) runs pure rule vectors, loopback HTTP and SSE wire scenarios, and RFC 8785 (JCS) cassette
 digests against all five implementations.
 
-A parity gate verifies that every language passes the complete manifest with zero skipped cases. See
+A parity gate verifies that every language passes the complete manifest, apart from the cases it lists
+as not applicable to a language. See
 [Conformance suite](developer/tck.md) for how the suite runs and enforces parity.

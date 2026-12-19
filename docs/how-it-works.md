@@ -14,7 +14,7 @@ returns typed chunks. Four parts handle the call, in this order.
 - **Provider.** A direct factory (`openai`, `anthropic`, `gemini`, `openrouter` and the others) or `create_provider`
   builds it from a profile, which holds endpoint settings and no secret, and a credential, which holds the key. The
   provider keeps its own copy of the key and wipes it on close. Before any network call it refuses a request that
-  names an unknown parameter, repeats a tool name, or needs a capability the model does not advertise.
+  names an unknown parameter, repeats a tool name, or needs a capability the provider does not advertise.
 - **Adapter.** One per provider kind. It turns the request into the vendor's own wire format and reads the answer.
   `openai` speaks Responses, `openai_compatible` speaks Chat Completions, and `anthropic`, `gemini` and `openrouter`
   speak their vendor's API.
@@ -24,8 +24,8 @@ returns typed chunks. Four parts handle the call, in this order.
 - **Typed response.** Text, thinking, tool uses, token usage and the finish reason. A stream's chunks fold into the
   same `LlmResponse` that `dispatch` returns.
 
-Two things sit around the call. A cassette provider (`RecordingProvider`, `ReplayProvider`) wraps any provider to
-record exchanges and replay them offline. An observer you pass in the client options receives an event for every HTTP
+Two things sit around the call. `RecordingProvider` wraps any provider to record its exchanges in a cassette, and
+`ReplayProvider` replays a cassette offline. An observer you pass in the client options receives an event for every HTTP
 attempt and for every finished call.
 
 ## How the repository keeps five implementations alike
