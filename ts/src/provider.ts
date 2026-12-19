@@ -14,6 +14,8 @@ import type {
   ModelInfo,
   ProviderCapability,
   StreamingChunk,
+  ContentBlock,
+  Role,
 } from "./types.js";
 
 export type ChunkStream = AsyncIterable<StreamingChunk>;
@@ -304,6 +306,58 @@ export function preflightCheck(
       break;
     default:
       assertNever(kind, "unhandled ProviderKind");
+  }
+  for (const message of request.messages) {
+    for (const block of message.content) {
+      checkMedia(provider, message.role, block);
+    }
+  }
+}
+
+/** Refuses an image or a document that no provider of this kind can be sent (§2.5, step 9). */
+function checkMedia(provider: LlmProvider, role: Role, block: ContentBlock): void {
+  switch (block.kind) {
+    case "image":
+    case "document":
+      break;
+    case "text":
+    case "tool_use":
+    case "tool_result":
+    case "thinking":
+    case "redacted_thinking":
+      return;
+    default:
+      assertNever(block, "unhandled ContentBlock");
+  }
+  if (role !== "user") {
+    throw LlmClientError.configuration("image and document blocks belong in user messages");
+  }
+  const { source } = block;
+  switch (source.kind) {
+    case "base64":
+      if (block.kind === "document" && source.media_type !== "application/pdf") {
+        throw LlmClientError.configuration("a document must have the media type application/pdf");
+      }
+      if (block.kind === "image" && !/^image\/[A-Za-z0-9!#$&^_.+-]+$/.test(source.media_type)) {
+        throw LlmClientError.configuration(
+          "an image must have an image media type, such as image/png",
+        );
+      }
+      break;
+    case "url":
+      if (block.kind === "document" && provider.kind() === "openai_compatible") {
+        throw LlmClientError.configuration(
+          "Chat Completions takes a PDF only as base64 data, not by URL",
+        );
+      }
+      if (block.kind === "image" && provider.authMode() === "gcp_adc") {
+        throw LlmClientError.configuration(
+          "Agent Platform needs the media type of an image by URL; send the image as base64 data",
+        );
+      }
+      break;
+    default:
+      assertNever(source, "unhandled MediaSource");
   }
 }
 

@@ -8,7 +8,7 @@ use crate::egress::parse_unsigned;
 use crate::error::{LlmProviderError, RateLimitReason};
 use crate::profile::{ProviderKind, ProviderProfile, ProviderProfileParams};
 use crate::provider::{ClientOptions, LlmProvider};
-use crate::types::{ContentBlock, Message, ModelInfo, ReasoningEffort, Role};
+use crate::types::{ContentBlock, MediaSource, Message, ModelInfo, ReasoningEffort, Role};
 use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
@@ -324,6 +324,17 @@ fn openrouter_modalities(value: Option<&Value>) -> Option<Vec<String>> {
     )
 }
 
+/// The filename OpenAI is sent for a document that has none: it refuses file data without one.
+pub(crate) const DEFAULT_DOCUMENT_NAME: &str = "document.pdf";
+
+/// A source as the one string the OpenAI wires take: a data URL, or the URL itself.
+pub(crate) fn media_url(source: &MediaSource) -> String {
+    match source {
+        MediaSource::Base64 { media_type, data } => format!("data:{media_type};base64,{data}"),
+        MediaSource::Url { url } => url.clone(),
+    }
+}
+
 /// Extracts at most one text-only `Role::System` message (`spec/v0.1.md` §7).
 pub(crate) fn extract_single_system_text(
     messages: &[Message],
@@ -342,7 +353,9 @@ pub(crate) fn extract_single_system_text(
         for block in &msg.content {
             match block {
                 ContentBlock::Text { text } => buf.push_str(text),
-                ContentBlock::ToolUse { .. }
+                ContentBlock::Image { .. }
+                | ContentBlock::Document { .. }
+                | ContentBlock::ToolUse { .. }
                 | ContentBlock::ToolResult { .. }
                 | ContentBlock::Thinking { .. }
                 | ContentBlock::RedactedThinking { .. } => {

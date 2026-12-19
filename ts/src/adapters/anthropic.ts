@@ -30,6 +30,7 @@ import {
   type StreamingChunk,
   type TokenUsage,
   parseWireJson,
+  type MediaSource,
 } from "../types.js";
 import {
   asNonEmptyString,
@@ -342,6 +343,17 @@ export class AnthropicProvider implements LlmProvider {
   }
 }
 
+function mediaSource(source: MediaSource): Record<string, unknown> {
+  switch (source.kind) {
+    case "base64":
+      return { type: "base64", media_type: source.media_type, data: source.data };
+    case "url":
+      return { type: "url", url: source.url };
+    default:
+      return assertNever(source, "unhandled MediaSource");
+  }
+}
+
 function buildAnthropicBody(request: LlmRequest, stream: boolean): Record<string, unknown> {
   const systemText = extractSingleSystemText(request.messages);
   const nonSystem = request.messages.filter((m) => m.role !== "system");
@@ -371,6 +383,16 @@ function buildAnthropicBody(request: LlmRequest, stream: boolean): Record<string
       switch (block.kind) {
         case "text":
           blocks.push({ type: "text", text: block.text });
+          break;
+        case "image":
+          blocks.push({ type: "image", source: mediaSource(block.source) });
+          break;
+        case "document":
+          blocks.push({
+            type: "document",
+            source: mediaSource(block.source),
+            ...(block.filename !== undefined ? { title: block.filename } : {}),
+          });
           break;
         case "tool_use":
           blocks.push({

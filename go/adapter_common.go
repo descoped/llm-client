@@ -340,6 +340,21 @@ func publishedLimit(obj map[string]any, key string) *uint64 {
 	return nil
 }
 
+// defaultDocumentName is the filename OpenAI is sent for a document that has none: it refuses file
+// data without one.
+const defaultDocumentName = "document.pdf"
+
+// mediaURL is a source as the one string the OpenAI wires take: a data URL, or the URL itself.
+func mediaURL(source MediaSource) (string, error) {
+	switch s := source.(type) {
+	case Base64Source:
+		return "data:" + s.MediaType + ";base64," + s.Data, nil
+	case URLSource:
+		return s.URL, nil
+	}
+	return "", NewInternalError(fmt.Sprintf("unreachable media source %T", source))
+}
+
 // extractSingleSystemText extracts at most one text-only RoleSystem message (spec §7).
 func extractSingleSystemText(messages []Message) (*string, error) {
 	var found *string
@@ -356,7 +371,7 @@ func extractSingleSystemText(messages []Message) (*string, error) {
 			case TextBlock:
 				buf.WriteString(b.Text)
 				continue
-			case ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock:
+			case ImageBlock, DocumentBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock:
 				return nil, NewInternalError("system message may contain only text content blocks")
 			}
 			return nil, NewInternalError(fmt.Sprintf("unreachable content block %T", block))

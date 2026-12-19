@@ -183,7 +183,9 @@
         "vectors/request/err-unknown-key-on-tool-choice-none",
         "vectors/request/err-unknown-key-on-tool-choice-required",
         "vectors/request/err-unknown-key-on-response-format-auto",
-        "vectors/request/err-unknown-key-on-tool-choice-tool"
+        "vectors/request/err-unknown-key-on-tool-choice-tool",
+        "vectors/request/ok-document-source-base64",
+        "vectors/request/err-unknown-key-on-source-url"
       ]
     },
     {
@@ -462,7 +464,8 @@
         "wire/anthropic/context-window-exceeded-stream",
         "wire/anthropic/refusal-other-category",
         "wire/anthropic/refusal-null-category",
-        "wire/anthropic/err-stream-cut-off-after-its-last-event"
+        "wire/anthropic/err-stream-cut-off-after-its-last-event",
+        "wire/anthropic/image-and-document-input"
       ]
     },
     {
@@ -522,7 +525,8 @@
         "wire/gemini/finish-reason-prohibited-content",
         "wire/gemini/finish-reason-spii",
         "wire/gemini/finish-reason-other",
-        "wire/gemini/err-stream-cut-off-after-its-last-event"
+        "wire/gemini/err-stream-cut-off-after-its-last-event",
+        "wire/gemini/image-and-document-input"
       ]
     },
     {
@@ -590,7 +594,9 @@
         "wire/openai-chat/request-required-tool",
         "wire/openai-chat/request-named-tool-after-tool-results",
         "wire/openai-chat/request-no-tool-json-schema",
-        "wire/openai-chat/azure-request-named-tool-after-tool-results"
+        "wire/openai-chat/azure-request-named-tool-after-tool-results",
+        "wire/openai-chat/image-and-document-input",
+        "wire/openai-chat/azure-image-and-document-after-tool-result"
       ]
     },
     {
@@ -677,7 +683,8 @@
         "wire/openai-responses/resilient-retries-connection-closed-before-head",
         "wire/openai-responses/err-body-cut-off",
         "wire/openai-responses/aimd-admits-when-the-pause-ends",
-        "wire/openai-responses/err-stream-cut-off-after-its-last-event"
+        "wire/openai-responses/err-stream-cut-off-after-its-last-event",
+        "wire/openai-responses/image-and-document-input"
       ]
     },
     {
@@ -718,7 +725,8 @@
         "wire/openrouter/err-400-provider-message-not-json",
         "wire/openrouter/null-tool-arguments-unary",
         "wire/openrouter/null-tool-arguments-stream",
-        "wire/openrouter/err-stream-cut-off-after-its-last-event"
+        "wire/openrouter/err-stream-cut-off-after-its-last-event",
+        "wire/openrouter/image-and-document-input"
       ]
     },
     {
@@ -749,7 +757,13 @@
         "wire/preflight/err-closed-provider",
         "wire/preflight/order-cancelled-before-model",
         "wire/preflight/order-tool-names-before-capability",
-        "wire/preflight/order-capability-before-schema"
+        "wire/preflight/order-capability-before-schema",
+        "wire/preflight/err-image-in-system-message",
+        "wire/preflight/err-document-in-assistant-message",
+        "wire/preflight/err-document-not-a-pdf",
+        "wire/preflight/err-image-media-type-not-an-image",
+        "wire/preflight/err-compat-document-by-url",
+        "wire/preflight/err-gcp-adc-image-by-url"
       ]
     }
   ],

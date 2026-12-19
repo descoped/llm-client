@@ -36,6 +36,8 @@ values.
 | Block kind | Fields | Typical use |
 |---|---|---|
 | `text` | `text` | Plain text in `system`, `user`, or `assistant` turns |
+| `image` | `source` | An image for the model to read, in `user` turns; see [Images and PDFs](#images-and-pdfs) |
+| `document` | `source`, optional `filename` | A PDF for the model to read, in `user` turns; see [Images and PDFs](#images-and-pdfs) |
 | `tool_use` | `id`, `name`, `input`, optional `signature` | Model tool call in `assistant` turns; see [Tool use](tool-use.md) |
 | `tool_result` | `tool_use_id`, `output`, `is_error` | Tool execution reply in `user` turns; see [Tool use](tool-use.md) |
 | `thinking` | `text`, optional `signature`, optional `encrypted` | Model reasoning in `assistant` turns; see [Reasoning](reasoning.md) |
@@ -51,6 +53,79 @@ before HTTP send if a request has multiple `system` messages or non-`text` block
 `openrouter` forward `system` messages inline and refuse non-`text` blocks, so use at most one text-only `system`
 message for portability.
 
+## Images and PDFs
+
+An `image` or `document` block sits in a `user` message beside the text that asks about it. Its `source` is one of two
+kinds:
+
+| `MediaSource` kind | Fields | Use |
+|---|---|---|
+| `base64` | `media_type`, `data` | The bytes themselves, in standard base64 with padding. `media_type` is an image type such as `image/png`, or `application/pdf` for a document |
+| `url` | `url` | A public address. The provider fetches it; llm-client never does |
+
+This Python example asks about a PDF on disk:
+
+```python
+import asyncio
+import base64
+import os
+from pathlib import Path
+
+from descoped_llm_client import (
+    Base64Source,
+    DocumentBlock,
+    LlmRequest,
+    Message,
+    Role,
+    TextBlock,
+    anthropic,
+)
+
+
+async def main() -> None:
+    data = base64.b64encode(Path("report.pdf").read_bytes()).decode("ascii")
+    request = LlmRequest(
+        model="claude-haiku-5-5",
+        messages=[
+            Message(
+                role=Role.USER,
+                content=[
+                    DocumentBlock(
+                        source=Base64Source(media_type="application/pdf", data=data),
+                        filename="report.pdf",
+                    ),
+                    TextBlock(text="What does this document say? Answer in one sentence."),
+                ],
+            )
+        ],
+        max_tokens=256,
+    )
+    async with anthropic(os.environ["ANTHROPIC_API_KEY"]) as provider:
+        reply = await provider.dispatch(request)
+        print(reply.text)
+
+
+asyncio.run(main())
+```
+
+Every provider kind takes both blocks from both sources, with two exceptions that preflight refuses with
+`configuration`:
+
+- `openai_compatible` takes a PDF only as `base64`, because Chat Completions has no field for its address.
+- `gemini` with `gcp_adc` credentials takes an image only as `base64`, because Google requires the type of a file sent
+  by URL there.
+
+Preflight also refuses a media block outside a `user` message and a `media_type` that does not fit the block. Which
+image types, file sizes and page counts are accepted is the provider's decision, and its refusal arrives as an ordinary
+[error](errors.md). Where the platform publishes it, `input_modalities` in the
+[model list](models-and-routing.md#live-model-discovery) tells which models read images. On `openrouter`, a PDF also
+works with a text-only model: OpenRouter extracts the text first, and bills for that.
+
+`anthropic` shows the `filename` to the model as the document's title. OpenAI requires a name for a PDF sent as
+`base64`, so `openai` and `openai_compatible` send `document.pdf` when you give none. `gemini` is sent no name.
+
+The tokens of an image or a PDF are part of `input_tokens`.
+
 ## Sampling parameters
 
 `Sampling` carries three optional fields: `temperature`, `top_p`, and `top_k`. `temperature` and `top_p` map natively on
@@ -62,7 +137,8 @@ it is built). `top_k` is supported on `gemini` and `anthropic`, and preflight re
 
 Before any HTTP request leaves the client, every provider runs local guards in a fixed order. Cancellation is checked
 first, followed by the closed-provider check in TypeScript, Python, Java, and Go (Rust enforces ownership via `Drop`).
-`preflight_check` then validates the request fields, capabilities, schema dialect, `sampling` and `reasoning`.
+`preflight_check` then validates the request fields, capabilities, schema dialect, `sampling`, `reasoning`,
+and `image` and `document` blocks.
 
 ```mermaid
 flowchart LR
@@ -74,7 +150,8 @@ flowchart LR
     CAP --> SD["Schema dialect (json_schema)"]
     SD --> TK["Finite temperature/top_p; no top_k on OpenAI family"]
     TK --> RN["No reasoning none on Gemini"]
-    RN --> HTTP["Encode body & send HTTP"]
+    RN --> MD["Images and PDFs the provider can be sent"]
+    MD --> HTTP["Encode body & send HTTP"]
 ```
 
 A cancelled token returns `cancelled`, a missing advertised capability returns `capability_unsupported`, and every

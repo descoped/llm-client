@@ -9,6 +9,7 @@ import {
   type ModelInfo,
   parseWireJson,
   writtenAsInteger,
+  type MediaSource,
 } from "../types.js";
 
 const lossyDecoder = new TextDecoder("utf-8", { fatal: false });
@@ -196,6 +197,21 @@ export function publishedFacts(facts: {
   return Object.fromEntries(Object.entries(facts).filter(([, value]) => value !== undefined));
 }
 
+/** The filename OpenAI is sent for a document that has none: it refuses file data without one. */
+export const DEFAULT_DOCUMENT_NAME = "document.pdf";
+
+/** A source as the one string the OpenAI wires take: a data URL, or the URL itself. */
+export function mediaUrl(source: MediaSource): string {
+  switch (source.kind) {
+    case "base64":
+      return `data:${source.media_type};base64,${source.data}`;
+    case "url":
+      return source.url;
+    default:
+      return assertNever(source, "unhandled MediaSource");
+  }
+}
+
 /** Extracts at most one text-only `system` message (`spec/v0.1.md` §7). */
 export function extractSingleSystemText(messages: readonly Message[]): string | undefined {
   let found: string | undefined;
@@ -212,6 +228,8 @@ export function extractSingleSystemText(messages: readonly Message[]): string | 
         case "text":
           buf += block.text;
           break;
+        case "image":
+        case "document":
         case "tool_use":
         case "tool_result":
         case "thinking":

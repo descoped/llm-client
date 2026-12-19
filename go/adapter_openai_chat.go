@@ -533,6 +533,26 @@ func classifyOpenRouterError(status int, rawBody []byte, model string) *LlmProvi
 	}
 }
 
+// chatFilePart is a document as a Chat content part. OpenAI refuses file data without a filename;
+// OpenRouter does not need one.
+func chatFilePart(b DocumentBlock, dialect chatDialect) (map[string]any, error) {
+	url, err := mediaURL(b.Source)
+	if err != nil {
+		return nil, err
+	}
+	file := map[string]any{"file_data": url}
+	if b.Filename != nil {
+		file["filename"] = *b.Filename
+	} else {
+		switch dialect {
+		case chatDialectGenericCompat, chatDialectAzure:
+			file["filename"] = defaultDocumentName
+		case chatDialectOpenRouter:
+		}
+	}
+	return map[string]any{"type": "file", "file": file}, nil
+}
+
 // buildChatBody builds the wire request. reasoningField is the profile's: the message field that takes
 // reasoning text back, or nil to send none. OpenRouter's is its own.
 func buildChatBody(
@@ -552,7 +572,7 @@ func buildChatBody(
 				case TextBlock:
 					text.WriteString(b.Text)
 					continue
-				case ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock:
+				case ImageBlock, DocumentBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock:
 					return nil, NewInternalError("system message may contain only text content blocks")
 				}
 				return nil, NewInternalError(fmt.Sprintf("unreachable content block %T", block))
@@ -563,6 +583,8 @@ func buildChatBody(
 			})
 		case RoleUser:
 			var textParts strings.Builder
+			var parts []any
+			hasMedia := false
 			for _, block := range msg.Content {
 				switch b := block.(type) {
 				case ToolResultBlock:
@@ -581,15 +603,40 @@ func buildChatBody(
 					})
 				case TextBlock:
 					textParts.WriteString(b.Text)
+					parts = append(parts, map[string]any{"type": "text", "text": b.Text})
+					continue
+				case ImageBlock:
+					url, err := mediaURL(b.Source)
+					if err != nil {
+						return nil, err
+					}
+					hasMedia = true
+					parts = append(parts, map[string]any{
+						"type":      "image_url",
+						"image_url": map[string]any{"url": url},
+					})
+					continue
+				case DocumentBlock:
+					part, err := chatFilePart(b, dialect)
+					if err != nil {
+						return nil, err
+					}
+					hasMedia = true
+					parts = append(parts, part)
 					continue
 				case ToolUseBlock, ThinkingBlock, RedactedThinkingBlock:
-					return nil, NewInternalError("user message may contain only text or tool_result blocks")
+					return nil, NewInternalError("user message may contain only text, image, document or tool_result blocks")
 				}
 				if _, ok := block.(ToolResultBlock); !ok {
 					return nil, NewInternalError(fmt.Sprintf("unreachable content block %T", block))
 				}
 			}
-			if textParts.Len() > 0 {
+			if hasMedia {
+				wireMessages = append(wireMessages, map[string]any{
+					"role":    "user",
+					"content": parts,
+				})
+			} else if textParts.Len() > 0 {
 				wireMessages = append(wireMessages, map[string]any{
 					"role":    "user",
 					"content": textParts.String(),
@@ -635,8 +682,8 @@ func buildChatBody(
 					continue
 				case RedactedThinkingBlock:
 					continue
-				case ToolResultBlock:
-					return nil, NewInternalError("assistant message cannot contain tool_result blocks")
+				case ImageBlock, DocumentBlock, ToolResultBlock:
+					return nil, NewInternalError("assistant message cannot contain image, document or tool_result blocks")
 				}
 				return nil, NewInternalError(fmt.Sprintf("unreachable content block %T", block))
 			}

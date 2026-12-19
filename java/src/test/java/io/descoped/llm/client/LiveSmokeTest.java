@@ -620,10 +620,12 @@ final class LiveSmokeTest {
             case LlmProviderError.Status(var status, var message) -> {
                 String m = message.toLowerCase(Locale.ROOT);
                 yield status == 400
-                        && (m.contains("not supported")
-                                || m.contains("does not support")
-                                || m.contains("deprecated")
-                                || m.contains("cannot be disabled"));
+                                && (m.contains("not supported")
+                                        || m.contains("does not support")
+                                        || m.contains("deprecated")
+                                        || m.contains("cannot be disabled"))
+                        // OpenRouter, for a model none of whose hosts takes the input.
+                        || status == 404 && m.contains("no endpoints found that support");
             }
             case LlmProviderError.Cancelled _,
                     LlmProviderError.Configuration _,
@@ -734,15 +736,67 @@ final class LiveSmokeTest {
      * results.
      */
     private static JsonValue.JsonObject smokeTools() {
+        return smokeDoc("tck/smoke-tools.json");
+    }
+
+    /**
+     * {@code tck/smoke-media.json}: a question about an image and a PDF, and what the answer
+     * names.
+     */
+    private static JsonValue.JsonObject smokeMedia() {
+        return smokeDoc("tck/smoke-media.json");
+    }
+
+    private static JsonValue.JsonObject smokeDoc(String file) {
         try {
             return JsonCodec.parse(
-                            Files.readString(
-                                    TckServerGuard.repoRoot().resolve("tck/smoke-tools.json")))
+                            Files.readString(TckServerGuard.repoRoot().resolve(file)))
                     .asObject()
                     .orElseThrow();
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    private static MediaSource base64Source(JsonValue.JsonObject part) {
+        return MediaSource.base64(
+                part.getString("media_type").orElseThrow(), part.getString("data").orElseThrow());
+    }
+
+    private static void mediaInput(
+            LlmProvider direct, String targetName, String model, CancellationToken cancel) {
+        JsonValue.JsonObject media = smokeMedia();
+        JsonValue.JsonObject document = media.getObject("document").orElseThrow();
+        Message question =
+                new Message(
+                        Role.USER,
+                        List.of(
+                                ContentBlock.image(
+                                        base64Source(media.getObject("image").orElseThrow())),
+                                ContentBlock.document(
+                                        base64Source(document),
+                                        document.getString("filename").orElseThrow()),
+                                ContentBlock.text(media.getString("question").orElseThrow())));
+        LlmResponse resp;
+        try {
+            resp =
+                    direct.dispatch(
+                            LlmRequest.builder(model, List.of(question), 1024).build(), cancel);
+        } catch (LlmProviderException e) {
+            if (!refusedByModel(e.error())) {
+                throw edgeFailure(
+                        targetName, "media_input", "dispatch failed: " + e.getMessage(), e);
+            }
+            reportRefused(targetName, model, "media_input", e);
+            return;
+        }
+        String text = resp.text().toLowerCase(Locale.ROOT);
+        for (JsonValue word : media.getArray("answer_contains").orElseThrow().elements()) {
+            if (!text.contains(word.asString().orElseThrow())) {
+                throw edgeFailure(targetName, "media_input", "unexpected answer " + text);
+            }
+        }
+        reportOk(targetName, model, "media_input", resp.usage());
     }
 
     private static List<JsonValue.JsonObject> objects(JsonValue.JsonObject doc, String key) {
@@ -1361,6 +1415,10 @@ final class LiveSmokeTest {
         }
         reportOk(targetName, model, "tool_loop", loopUsages.toArray(TokenUsage[]::new));
 
+        // media_input: an image and a PDF as data, in one message with a question about both. A
+        // model that takes no images refuses it.
+        mediaInput(direct, targetName, model, cancel);
+
         // thinking_replay: streamed reasoning with its signature (Anthropic) or encrypted content
         // (OpenAI, OpenRouter), then the reply replayed verbatim with the tool result; the vendor
         // checks it. A model without reasoning refuses the level.
@@ -1888,7 +1946,9 @@ final class LiveSmokeTest {
         for (ContentBlock block : blocks) {
             switch (block) {
                 case ContentBlock.Text(var text) -> sb.append(text);
-                case ContentBlock.ToolUse _,
+                case ContentBlock.Image _,
+                        ContentBlock.Document _,
+                        ContentBlock.ToolUse _,
                         ContentBlock.ToolResult _,
                         ContentBlock.Thinking _,
                         ContentBlock.RedactedThinking _ -> {}
@@ -1903,6 +1963,8 @@ final class LiveSmokeTest {
             switch (block) {
                 case ContentBlock.ToolUse tu -> out.add(tu);
                 case ContentBlock.Text _,
+                        ContentBlock.Image _,
+                        ContentBlock.Document _,
                         ContentBlock.ToolResult _,
                         ContentBlock.Thinking _,
                         ContentBlock.RedactedThinking _ -> {}

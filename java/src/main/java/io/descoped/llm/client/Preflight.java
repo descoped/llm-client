@@ -19,12 +19,17 @@ public final class Preflight {
      */
     private static final Pattern BLANK = Pattern.compile("\\p{IsWhite_Space}*");
 
+    /** An image media type: {@code image/} and a subtype in RFC 6838's characters. */
+    private static final Pattern IMAGE_MEDIA_TYPE =
+            Pattern.compile("image/[A-Za-z0-9!#$&^_.+-]+");
+
     private Preflight() {}
 
     /**
      * Runs all normative pre-flight guards in exact §2.5 order:
      * cancel -> model -> min_output_tokens -> duplicate tools -> tool_use capability ->
-     * structured_outputs capability -> streaming capability -> dialect validation -> top_k check.
+     * structured_outputs capability -> streaming capability -> dialect validation -> top_k check ->
+     * image and document blocks.
      *
      * @param provider target provider
      * @param request completion request
@@ -121,6 +126,68 @@ public final class Preflight {
                 }
             }
             case ANTHROPIC -> {}
+        }
+        for (Message message : request.messages()) {
+            for (ContentBlock block : message.content()) {
+                checkMedia(provider, message.role(), block);
+            }
+        }
+    }
+
+    /** Refuses an image or a document no provider of this kind can be sent (spec §2.5, step 9). */
+    private static void checkMedia(LlmProvider provider, Role role, ContentBlock block) {
+        switch (block) {
+            case ContentBlock.Image(var source) -> {
+                requireUser(role);
+                switch (source) {
+                    case MediaSource.Base64(var mediaType, _) -> {
+                        if (!IMAGE_MEDIA_TYPE.matcher(mediaType).matches()) {
+                            throw new LlmProviderError.Configuration(
+                                            "an image must have an image media type, such as image/png")
+                                    .toException();
+                        }
+                    }
+                    case MediaSource.Url _ -> {
+                        if (provider.authMode() == ProviderAuthMode.GCP_ADC) {
+                            throw new LlmProviderError.Configuration(
+                                            "Agent Platform needs the media type of an image by URL; send the image as base64 data")
+                                    .toException();
+                        }
+                    }
+                }
+            }
+            case ContentBlock.Document(var source, _) -> {
+                requireUser(role);
+                switch (source) {
+                    case MediaSource.Base64(var mediaType, _) -> {
+                        if (!mediaType.equals("application/pdf")) {
+                            throw new LlmProviderError.Configuration(
+                                            "a document must have the media type application/pdf")
+                                    .toException();
+                        }
+                    }
+                    case MediaSource.Url _ -> {
+                        if (provider.kind() == ProviderKind.OPENAI_COMPATIBLE) {
+                            throw new LlmProviderError.Configuration(
+                                            "Chat Completions takes a PDF only as base64 data, not by URL")
+                                    .toException();
+                        }
+                    }
+                }
+            }
+            case ContentBlock.Text _,
+                    ContentBlock.ToolUse _,
+                    ContentBlock.ToolResult _,
+                    ContentBlock.Thinking _,
+                    ContentBlock.RedactedThinking _ -> {}
+        }
+    }
+
+    private static void requireUser(Role role) {
+        if (role != Role.USER) {
+            throw new LlmProviderError.Configuration(
+                            "image and document blocks belong in user messages")
+                    .toException();
         }
     }
 }

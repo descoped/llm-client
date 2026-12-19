@@ -31,6 +31,7 @@ from descoped_llm_client import (
     ApiKeyCredential,
     AttemptEndEvent,
     AttemptOutcome,
+    Base64Source,
     CallEndEvent,
     CallInfo,
     CancellationToken,
@@ -41,6 +42,7 @@ from descoped_llm_client import (
     ContentBlock,
     ContextExceededErrorDetail,
     DialectViolationError,
+    DocumentBlock,
     FieldNotHonouredErrorDetail,
     FinishReason,
     FinishReasonEndTurn,
@@ -49,6 +51,7 @@ from descoped_llm_client import (
     FinishReasonStopSequence,
     FinishReasonToolUse,
     GcpAdcCredential,
+    ImageBlock,
     Limiter,
     LlmCassette,
     LlmObserver,
@@ -127,6 +130,7 @@ from descoped_llm_client import (
     UnknownFieldErrorDetail,
     UpstreamTimeoutErrorDetail,
     UpstreamTimeoutPhase,
+    UrlSource,
     anthropic,
     azure_openai,
     body_delay_hint,
@@ -1718,6 +1722,8 @@ def test_closed_vocabulary_exhaustive_canaries() -> None:
 
     cb_cases: list[ContentBlock] = [
         TextBlock(text="a"),
+        ImageBlock(source=UrlSource(url="https://example.com/a.png")),
+        DocumentBlock(source=Base64Source(media_type="application/pdf", data="JVBERg==")),
         ToolUseBlock(id="1", name="n", input={}),
         ToolResultBlock(tool_use_id="1", output="ok", is_error=False),
         ThinkingBlock(text="t"),
@@ -1727,6 +1733,8 @@ def test_closed_vocabulary_exhaustive_canaries() -> None:
         match cb:
             case (
                 TextBlock()
+                | ImageBlock()
+                | DocumentBlock()
                 | ToolUseBlock()
                 | ToolResultBlock()
                 | ThinkingBlock()

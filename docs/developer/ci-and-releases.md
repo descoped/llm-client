@@ -146,6 +146,7 @@ map (`openrouter` has no `prompt_cache`):
 | `parallel_tools` | Two tool calls in one reply, answered in one message with a result and an error result. |
 | `stream_tool` | A tool call whose arguments arrive as streamed deltas. |
 | `tool_loop` | Streamed rounds over the tools in `tck/smoke-tools.json` until the model answers: schemas with `$ref`, a nullable object, an enum and an array, a hyphenated name, a tool without arguments, a failed result. |
+| `media_input` | One message with a PNG and a PDF as data (`tck/smoke-media.json`): the answer names the color of the one and the code word in the other. |
 | `thinking_replay` | Streamed reasoning (signed, encrypted on `openai` and `openrouter`, a signed tool call on `gemini`) replayed verbatim with a tool result. |
 | `cancel_stream` | Cancelling after the first text delta ends the stream as `cancelled`. |
 | `error_unknown_model`, `error_bad_key` | The vendor's refusals surface as `status` `404` (`400` on `openrouter`) and `401` (`400` for a key on `gemini`). |
@@ -153,13 +154,14 @@ map (`openrouter` has no `prompt_cache`):
 A model may refuse a request feature with a `400` (Opus 5.5 and Fable 5.2 refuse `reasoning: none`; those two and Sonnet
 5.5 refuse a forced tool choice; current Claude models refuse the sampling parameters; OpenAI's reasoning models refuse
 the sampling parameters and some reasoning levels, and its models without reasoning refuse every level and
-`structured_reasoning`; Gemini's pro models refuse `reasoning: minimal`). The check then reports `refused_by_model`, or
-names the refused value in the `reasoning` and `sampling` lines, instead of failing: the client sent what the spec says,
-and the vendor decided. An OpenAI model also decides for itself whether to reason: a `thinking_replay` turn 1 that comes
-back without reasoning is reported as `not_reasoned` and replayed without it, as a reply that reads nothing from the
-cache is reported as `not_cached`. The summary lists the refused checks and values and what a model left out.
+`structured_reasoning`; Gemini's pro models refuse `reasoning: minimal`), and OpenRouter answers `404` for an image when
+the model takes none. The check then reports `refused_by_model`, or names the refused value in the `reasoning` and
+`sampling` lines, instead of failing: the client sent what the spec says, and the vendor decided. An OpenAI model also
+decides for itself whether to reason: a `thinking_replay` turn 1 that comes back without reasoning is reported as
+`not_reasoned` and replayed without it, as a reply that reads nothing from the cache is reported as `not_cached`. The
+summary lists the refused checks and values and what a model left out.
 
-Each target makes at most five paid calls per language (32 for `anthropic`, `openai` and `gemini`, 30 for `openrouter`;
+Each target makes at most five paid calls per language (33 for `anthropic`, `openai` and `gemini`, 31 for `openrouter`;
 refusals and the error checks are not billed), and a target stops at its first failed check. A target that fails in one
 language is skipped in the languages after it, so a wrong key or a retired model costs one call (`--keep-going` runs it
 in every language). The run ends with a summary of each language and target, the tokens they used, and whether the

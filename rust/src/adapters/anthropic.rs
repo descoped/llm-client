@@ -12,8 +12,9 @@ use crate::provider::{
 };
 use crate::sse::SseEvent;
 use crate::types::{
-    ContentBlock, FinishReason, LlmRequest, LlmResponse, ModelInfo, ProviderCapability,
-    ReasoningEffort, ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice,
+    ContentBlock, FinishReason, LlmRequest, LlmResponse, MediaSource, ModelInfo,
+    ProviderCapability, ReasoningEffort, ResponseFormat, Role, SafetyCategory, StreamingChunk,
+    TokenUsage, ToolChoice,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -324,6 +325,15 @@ impl LlmProvider for AnthropicProvider {
     }
 }
 
+fn media_source(source: &MediaSource) -> Value {
+    match source {
+        MediaSource::Base64 { media_type, data } => {
+            json!({ "type": "base64", "media_type": media_type, "data": data })
+        }
+        MediaSource::Url { url } => json!({ "type": "url", "url": url }),
+    }
+}
+
 fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, LlmProviderError> {
     let system_text = extract_single_system_text(&request.messages)?;
     let non_system: Vec<_> = request
@@ -349,6 +359,17 @@ fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
             match block {
                 ContentBlock::Text { text } => {
                     blocks.push(json!({ "type": "text", "text": text }));
+                }
+                ContentBlock::Image { source } => {
+                    blocks.push(json!({ "type": "image", "source": media_source(source) }));
+                }
+                ContentBlock::Document { source, filename } => {
+                    let mut document =
+                        json!({ "type": "document", "source": media_source(source) });
+                    if let Some(name) = filename {
+                        document["title"] = json!(name);
+                    }
+                    blocks.push(document);
                 }
                 ContentBlock::ToolUse {
                     id, name, input, ..

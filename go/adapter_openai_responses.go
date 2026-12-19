@@ -323,6 +323,37 @@ func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
 					"type": textPartType,
 					"text": b.Text,
 				})
+			case ImageBlock:
+				url, err := mediaURL(b.Source)
+				if err != nil {
+					return nil, err
+				}
+				pendingParts = append(pendingParts, map[string]any{
+					"type":      "input_image",
+					"image_url": url,
+				})
+			case DocumentBlock:
+				url, err := mediaURL(b.Source)
+				if err != nil {
+					return nil, err
+				}
+				// The API refuses a filename next to file_url, and file data without one.
+				if _, byURL := b.Source.(URLSource); byURL {
+					pendingParts = append(pendingParts, map[string]any{
+						"type":     "input_file",
+						"file_url": url,
+					})
+					continue
+				}
+				filename := defaultDocumentName
+				if b.Filename != nil {
+					filename = *b.Filename
+				}
+				pendingParts = append(pendingParts, map[string]any{
+					"type":      "input_file",
+					"filename":  filename,
+					"file_data": url,
+				})
 			case ToolUseBlock:
 				flushParts()
 				inp := b.Input

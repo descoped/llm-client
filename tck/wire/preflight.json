@@ -927,6 +927,179 @@
         "outcome": "error",
         "error": { "kind": "capability_unsupported", "capability": "structured_outputs" }
       }
+    },
+    {
+      "id": "wire/preflight/err-image-in-system-message",
+      "description": "An image in a system message fails closed as configuration before egress",
+      "mode": "unary",
+      "profile": { "id": "anthropic-media", "kind": "anthropic" },
+      "credential": { "kind": "api_key", "key": "sk-tck" },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "image",
+                "source": {
+                  "kind": "base64",
+                  "media_type": "image/png",
+                  "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+                }
+              }
+            ]
+          },
+          { "role": "user", "content": [{ "kind": "text", "text": "Compare these." }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": { "outcome": "error", "error": { "kind": "configuration" } }
+    },
+    {
+      "id": "wire/preflight/err-document-in-assistant-message",
+      "description": "A document in an assistant message fails closed as configuration before egress",
+      "mode": "unary",
+      "profile": { "id": "gemini-media", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "sk-tck" },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Compare these." }] },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "document",
+                "source": { "kind": "base64", "media_type": "application/pdf", "data": "JVBERi0xLjQK" }
+              }
+            ]
+          },
+          { "role": "user", "content": [{ "kind": "text", "text": "Answer in one word." }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": { "outcome": "error", "error": { "kind": "configuration" } }
+    },
+    {
+      "id": "wire/preflight/err-document-not-a-pdf",
+      "description": "A document whose media type is not application/pdf fails closed as configuration before egress",
+      "mode": "unary",
+      "profile": { "id": "openai-media", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck" },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              { "kind": "document", "source": { "kind": "base64", "media_type": "text/csv", "data": "YSxiCg==" } },
+              { "kind": "text", "text": "Compare these." }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": { "outcome": "error", "error": { "kind": "configuration" } }
+    },
+    {
+      "id": "wire/preflight/err-image-media-type-not-an-image",
+      "description": "An image whose media type is not an image type fails closed as configuration before egress",
+      "mode": "unary",
+      "profile": { "id": "openrouter-media", "kind": "openrouter" },
+      "credential": { "kind": "api_key", "key": "sk-tck" },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "image",
+                "source": { "kind": "base64", "media_type": "application/pdf", "data": "JVBERi0xLjQK" }
+              },
+              { "kind": "text", "text": "Compare these." }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": { "outcome": "error", "error": { "kind": "configuration" } }
+    },
+    {
+      "id": "wire/preflight/err-compat-document-by-url",
+      "description": "Chat Completions takes a PDF only as data, so a document by URL fails closed as configuration before egress",
+      "mode": "unary",
+      "profile": { "id": "openai-compatible-media", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck" },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "document",
+                "source": { "kind": "url", "url": "https://example.com/report.pdf" },
+                "filename": "report.pdf"
+              },
+              { "kind": "text", "text": "Compare these." }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": { "outcome": "error", "error": { "kind": "configuration" } }
+    },
+    {
+      "id": "wire/preflight/err-gcp-adc-image-by-url",
+      "description": "Gemini through Agent Platform (gcp_adc) requires the media type of a file sent by URL, so an image by URL fails closed as configuration before egress",
+      "mode": "unary",
+      "profile": { "id": "gemini-gcp-adc-media", "kind": "gemini" },
+      "credential": {
+        "kind": "gcp_adc",
+        "project": "demo-proj",
+        "location": "europe-west4",
+        "access_token": "ya29.vertex-tok"
+      },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              { "kind": "image", "source": { "kind": "url", "url": "https://example.com/photo.jpg" } },
+              { "kind": "text", "text": "What is this?" }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": { "outcome": "error", "error": { "kind": "configuration" } }
     }
   ]
 }

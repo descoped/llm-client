@@ -1,7 +1,7 @@
 use descoped_llm_client::{
     AttemptEndEvent, CallEndEvent, CallOutcome, CancellationToken, ClientOptions, ContentBlock,
-    FinishReason, LlmObserver, LlmProvider, LlmProviderError, LlmRequest, LlmResponse, Message,
-    Operation, ProviderCredential, ProviderKind, ProviderProfile, ProviderProfileParams,
+    FinishReason, LlmObserver, LlmProvider, LlmProviderError, LlmRequest, LlmResponse, MediaSource,
+    Message, Operation, ProviderCredential, ProviderKind, ProviderProfile, ProviderProfileParams,
     ReasoningEffort, RecordingProvider, ResilientRetry, ResponseFormat, RetrySource, Role,
     Sampling, StreamAggregator, StreamingChunk, TokenUsage, ToolChoice, ToolDefinition,
     create_provider,
@@ -251,6 +251,8 @@ fn collect_text(blocks: &[ContentBlock]) -> String {
             ContentBlock::ToolUse { .. }
             | ContentBlock::ToolResult { .. }
             | ContentBlock::Thinking { .. }
+            | ContentBlock::Image { .. }
+            | ContentBlock::Document { .. }
             | ContentBlock::RedactedThinking { .. } => {}
         }
     }
@@ -445,6 +447,8 @@ async fn run_smoke_target(
             ContentBlock::Text { .. }
             | ContentBlock::ToolResult { .. }
             | ContentBlock::Thinking { .. }
+            | ContentBlock::Image { .. }
+            | ContentBlock::Document { .. }
             | ContentBlock::RedactedThinking { .. } => {}
         }
     }
@@ -626,6 +630,11 @@ fn refused_by_model(err: &LlmProviderError) -> bool {
                 || m.contains("deprecated")
                 || m.contains("cannot be disabled")
         }
+        // OpenRouter, for a model no host of which takes the input.
+        LlmProviderError::Status {
+            status: 404,
+            message,
+        } => message.contains("No endpoints found that support"),
         _ => false,
     }
 }
@@ -733,6 +742,13 @@ fn smoke_tools() -> Value {
     let path = repo_root().join("tck/smoke-tools.json");
     serde_json::from_str(&std::fs::read_to_string(path).expect("read tck/smoke-tools.json"))
         .expect("parse tck/smoke-tools.json")
+}
+
+/// `tck/smoke-media.json`: a question about an image and a PDF, and what the answer names.
+fn smoke_media() -> Value {
+    let path = repo_root().join("tck/smoke-media.json");
+    serde_json::from_str(&std::fs::read_to_string(path).expect("read tck/smoke-media.json"))
+        .expect("parse tck/smoke-media.json")
 }
 
 fn smoke_tool_definitions(doc: &Value) -> Vec<ToolDefinition> {
@@ -1240,6 +1256,47 @@ async fn run_edges(
         "tool_loop",
         &usages.iter().collect::<Vec<_>>(),
     );
+
+    // media_input: an image and a PDF as data, in one message with a question about both. A
+    // model that takes no images refuses it.
+    let media = smoke_media();
+    let field = |part: &str, key: &str| media[part][key].as_str().expect("a string").to_string();
+    let question = media["question"].as_str().expect("question");
+    let req = LlmRequest::new(
+        model,
+        vec![Message {
+            role: Role::User,
+            content: vec![
+                ContentBlock::image(MediaSource::base64(
+                    field("image", "media_type"),
+                    field("image", "data"),
+                )),
+                ContentBlock::document_with_filename(
+                    MediaSource::base64(field("document", "media_type"), field("document", "data")),
+                    field("document", "filename"),
+                ),
+                ContentBlock::text(question),
+            ],
+        }],
+        1024,
+    );
+    match direct.dispatch(req, &cancel).await {
+        Err(e) if refused_by_model(&e) => report_refused(target_name, model, "media_input", &e),
+        Err(e) => return Err(fail("media_input", format!("dispatch failed: {e}"))),
+        Ok(resp) => {
+            let text = collect_text(&resp.content).to_lowercase();
+            let expected = media["answer_contains"]
+                .as_array()
+                .expect("answer_contains");
+            if !expected
+                .iter()
+                .all(|word| text.contains(word.as_str().expect("a word")))
+            {
+                return Err(fail("media_input", format!("unexpected answer {text:?}")));
+            }
+            report(target_name, model, "media_input", &[&resp.usage]);
+        }
+    }
 
     // thinking_replay: streamed reasoning with its signature (Anthropic), encrypted content
     // (OpenAI) or tool call signature (Gemini), then the reply replayed verbatim with the tool

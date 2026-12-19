@@ -353,8 +353,9 @@ Kotlin callers targeting JVM 25 (Kotlin 2.3+ with `jvmToolchain(25)` or `-jvm-ta
   return types, and record components (`org.jspecify:jspecify` is optional at compile time and not required at runtime).
   Kotlin reads those annotations directly from bytecode, so `reply.text()` is `String` while `reply.upstreamRoute()` and
   `err.retryAfterSeconds()` are nullable (`UpstreamRoute?`, `Long?`).
-- **Exhaustive `when`:** Java sealed interfaces (`LlmProviderError`, `StreamingChunk`, `ContentBlock`, `FinishReason`,
-  `ToolChoice`, `ResponseFormat`, `JsonValue`) work in exhaustive Kotlin `when` expressions with no `else` branch.
+- **Exhaustive `when`:** Java sealed interfaces (`LlmProviderError`, `StreamingChunk`, `ContentBlock`, `MediaSource`,
+  `FinishReason`, `ToolChoice`, `ResponseFormat`, `JsonValue`) work in exhaustive Kotlin `when` expressions with no
+  `else` branch.
 - **Idiomatic cleanup and keyless loopback:** `LlmProvider`, `ProviderCredential`, and `ChunkStream` implement
   `AutoCloseable` and work with `.use { ... }`. Record collection components are non-null, so pass `emptyList()` or use
   the builders instead of `null`; use the 1-arg `LlmProviders.openaiCompatible(baseUrl)` overload for keyless loopback

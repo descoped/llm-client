@@ -73,6 +73,8 @@ impl Message {
             match block {
                 ContentBlock::ToolResult { .. } => {}
                 ContentBlock::Text { .. }
+                | ContentBlock::Image { .. }
+                | ContentBlock::Document { .. }
                 | ContentBlock::ToolUse { .. }
                 | ContentBlock::Thinking { .. }
                 | ContentBlock::RedactedThinking { .. } => {
@@ -89,11 +91,44 @@ impl Message {
     }
 }
 
+/// Where the bytes of an image or a document come from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum MediaSource {
+    /// The bytes in standard base64 with padding (RFC 4648 §4), and their IANA media type.
+    Base64 { media_type: String, data: String },
+    /// A public address the provider fetches; the library never fetches it.
+    Url { url: String },
+}
+
+impl MediaSource {
+    pub fn base64(media_type: impl Into<String>, data: impl Into<String>) -> Self {
+        Self::Base64 {
+            media_type: media_type.into(),
+            data: data.into(),
+        }
+    }
+
+    pub fn url(url: impl Into<String>) -> Self {
+        Self::Url { url: url.into() }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ContentBlock {
     Text {
         text: String,
+    },
+    /// An image for the model to read, in a `user` message.
+    Image {
+        source: MediaSource,
+    },
+    /// A PDF for the model to read, in a `user` message.
+    Document {
+        source: MediaSource,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        filename: Option<String>,
     },
     ToolUse {
         id: String,
@@ -122,6 +157,24 @@ pub enum ContentBlock {
 impl ContentBlock {
     pub fn text(text: impl Into<String>) -> Self {
         Self::Text { text: text.into() }
+    }
+
+    pub fn image(source: MediaSource) -> Self {
+        Self::Image { source }
+    }
+
+    pub fn document(source: MediaSource) -> Self {
+        Self::Document {
+            source,
+            filename: None,
+        }
+    }
+
+    pub fn document_with_filename(source: MediaSource, filename: impl Into<String>) -> Self {
+        Self::Document {
+            source,
+            filename: Some(filename.into()),
+        }
     }
 
     pub fn tool_result(tool_use_id: impl Into<String>, output: impl Into<String>) -> Self {
@@ -379,7 +432,9 @@ impl LlmResponse {
         for block in &self.content {
             match block {
                 ContentBlock::Text { text } => out.push_str(text),
-                ContentBlock::ToolUse { .. }
+                ContentBlock::Image { .. }
+                | ContentBlock::Document { .. }
+                | ContentBlock::ToolUse { .. }
                 | ContentBlock::ToolResult { .. }
                 | ContentBlock::Thinking { .. }
                 | ContentBlock::RedactedThinking { .. } => {}
@@ -396,6 +451,8 @@ impl LlmResponse {
             match block {
                 ContentBlock::Thinking { text, .. } => out.push_str(text),
                 ContentBlock::Text { .. }
+                | ContentBlock::Image { .. }
+                | ContentBlock::Document { .. }
                 | ContentBlock::ToolUse { .. }
                 | ContentBlock::ToolResult { .. }
                 | ContentBlock::RedactedThinking { .. } => {}
@@ -421,6 +478,8 @@ impl LlmResponse {
                     signature: signature.as_deref(),
                 }),
                 ContentBlock::Text { .. }
+                | ContentBlock::Image { .. }
+                | ContentBlock::Document { .. }
                 | ContentBlock::ToolResult { .. }
                 | ContentBlock::Thinking { .. }
                 | ContentBlock::RedactedThinking { .. } => {}

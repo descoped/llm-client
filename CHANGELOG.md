@@ -37,6 +37,15 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Added
 
+- **All five languages:** images and PDFs as input. A user message takes the new content blocks `image` and `document`
+  beside its text, each with the bytes as base64 or a public address (`MediaSource`). They work on every provider kind.
+  - Two forms a provider does not take are refused before the network: a PDF by address on `openai_compatible`, and an
+    image by address on Gemini with `gcp_adc` credentials. So are images and PDFs outside a user message, and a document
+    that is not a PDF.
+  - A document can carry a filename. Anthropic shows it to the model as the title; OpenAI requires one, so
+    `document.pdf` is sent when there is none.
+  - **Breaking for exhaustive matches:** `ContentBlock` has two more variants.
+- **Live tests:** `anthropic`, `openai`, `gemini` and `openrouter` ask about an image and a PDF sent in one message.
 - **All five languages:** reasoning through OpenRouter and the Chat Completions dialect. Both dropped it: a caller never
   saw the model's thinking and could not send it back, although the adapters advertise `multi_turn_reasoning`.
   - `openrouter`: the reasoning text is a `thinking` block (`thinking_delta` on a stream), and OpenRouter's

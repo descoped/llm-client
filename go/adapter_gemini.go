@@ -412,6 +412,22 @@ func outboundCallID(id string) (string, bool) {
 	return id, true
 }
 
+// geminiMediaPart is a source as one part. urlType is the media type sent with a URL, "" when the
+// block does not tell it.
+func geminiMediaPart(source MediaSource, urlType string) (map[string]any, error) {
+	switch s := source.(type) {
+	case Base64Source:
+		return map[string]any{"inlineData": map[string]any{"mimeType": s.MediaType, "data": s.Data}}, nil
+	case URLSource:
+		file := map[string]any{"fileUri": s.URL}
+		if urlType != "" {
+			file["mimeType"] = urlType
+		}
+		return map[string]any{"fileData": file}, nil
+	}
+	return nil, NewInternalError(fmt.Sprintf("unreachable media source %T", source))
+}
+
 func buildGeminiBody(req LlmRequest) (map[string]any, error) {
 	systemText, err := extractSingleSystemText(req.Messages)
 	if err != nil {
@@ -441,6 +457,18 @@ func buildGeminiBody(req LlmRequest) (map[string]any, error) {
 			switch b := block.(type) {
 			case TextBlock:
 				parts = append(parts, map[string]any{"text": b.Text})
+			case ImageBlock:
+				part, err := geminiMediaPart(b.Source, "")
+				if err != nil {
+					return nil, err
+				}
+				parts = append(parts, part)
+			case DocumentBlock:
+				part, err := geminiMediaPart(b.Source, "application/pdf")
+				if err != nil {
+					return nil, err
+				}
+				parts = append(parts, part)
 			case ThinkingBlock:
 				p := map[string]any{
 					"thought": true,

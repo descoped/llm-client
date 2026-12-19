@@ -44,8 +44,8 @@ about a model but its id, so nothing is known about its tools. llm-client never 
 `document`). A platform's value outside these keeps its own name. `reasoning_efforts` lists the levels
 `LlmRequest.reasoning` can set on the model; `none` means its reasoning can be turned off.
 
-These facts describe the model and not your request. llm-client refuses no call because of them, and it sends only what
-its [request types](requests.md) hold: a model that takes `image` does not make an image sendable.
+These facts describe the model and not your request, and llm-client refuses no call because of them. It sends text,
+[images and PDFs](requests.md#images-and-pdfs); audio and video input have no request type.
 
 OpenRouter lists only models that give text. Its values are those of all hosts behind a model together, so the host that
 answers can still refuse one of them.

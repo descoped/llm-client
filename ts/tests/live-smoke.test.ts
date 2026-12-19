@@ -12,7 +12,10 @@ import {
   ResilientRetry,
   responseToolUses,
   StreamAggregator,
+  documentBlock,
+  imageBlock,
   systemMessage,
+  textBlock,
   toAssistantMessage,
   toolResultBlock,
   toolResultsMessage,
@@ -85,6 +88,20 @@ const SMOKE_TOOL_DEFINITIONS: readonly ToolDefinition[] = SMOKE_TOOLS.tools.map(
   description: tool.description,
   input_schema: tool.inputSchema,
 }));
+
+/** `tck/smoke-media.json`: a question about an image and a PDF, and what the answer names. */
+const SMOKE_MEDIA = JSON.parse(
+  readFileSync(join(REPO_ROOT, "tck/smoke-media.json"), "utf8"),
+) as {
+  readonly question: string;
+  readonly image: { readonly media_type: string; readonly data: string };
+  readonly document: {
+    readonly media_type: string;
+    readonly data: string;
+    readonly filename: string;
+  };
+  readonly answer_contains: readonly string[];
+};
 
 /** The first scripted result for the tool, with the id the call asks for if it names one. */
 function scriptedResult(call: ToolUseBlock) {
@@ -517,7 +534,14 @@ function badKeyProvider(
  * reported as `refused_by_model` rather than failed.
  */
 function refusedByModel(err: unknown): err is LlmClientError {
-  if (!(err instanceof LlmClientError) || err.error.kind !== "status" || err.error.status !== 400) {
+  if (!(err instanceof LlmClientError) || err.error.kind !== "status") {
+    return false;
+  }
+  // OpenRouter, for a model none of whose hosts takes the input.
+  if (err.error.status === 404) {
+    return err.error.message.includes("No endpoints found that support");
+  }
+  if (err.error.status !== 400) {
     return false;
   }
   const m = err.error.message.toLowerCase();
@@ -969,6 +993,45 @@ export async function runEdges(
       throw fail("tool_loop", `unexpected answer ${answerText} (${answer.finish_reason.kind})`);
     }
     report(targetName, model, "tool_loop", usages);
+  }
+
+  // media_input: an image and a PDF as data, in one message with a question about both. A model
+  // that takes no images refuses it.
+  {
+    const { image, document, question, answer_contains } = SMOKE_MEDIA;
+    const req = createRequest({
+      model,
+      messages: [
+        {
+          role: "user",
+          content: [
+            imageBlock({ kind: "base64", media_type: image.media_type, data: image.data }),
+            documentBlock(
+              { kind: "base64", media_type: document.media_type, data: document.data },
+              document.filename,
+            ),
+            textBlock(question),
+          ],
+        },
+      ],
+      max_tokens: 1024,
+    });
+    let resp: LlmResponse | undefined;
+    try {
+      resp = await direct.dispatch(req);
+    } catch (e) {
+      if (!refusedByModel(e)) {
+        throw fail("media_input", `dispatch failed: ${errorText(e)}`);
+      }
+      reportRefused(targetName, model, "media_input", e);
+    }
+    if (resp !== undefined) {
+      const text = concatText(resp.content).toLowerCase();
+      if (!answer_contains.every((word) => text.includes(word))) {
+        throw fail("media_input", `unexpected answer ${text}`);
+      }
+      report(targetName, model, "media_input", [resp.usage]);
+    }
   }
 
   // thinking_replay: streamed reasoning with its signature (Anthropic), encrypted content

@@ -5,6 +5,7 @@ import contextlib
 import dataclasses
 import inspect
 import math
+import re
 import threading
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Callable, Mapping
@@ -19,6 +20,10 @@ from descoped_llm_client.profile import WHITE_SPACE
 from descoped_llm_client.retry import RateLimitRetry, RetryPolicy
 from descoped_llm_client.schema import DialectViolationError, validate_dialect
 from descoped_llm_client.types import (
+    Base64Source,
+    ContentBlock,
+    DocumentBlock,
+    ImageBlock,
     LlmRequest,
     LlmResponse,
     ModelInfo,
@@ -26,8 +31,15 @@ from descoped_llm_client.types import (
     ProviderCapability,
     ProviderKind,
     ReasoningEffort,
+    RedactedThinkingBlock,
     ResponseFormatJsonSchema,
+    Role,
     StreamingChunk,
+    TextBlock,
+    ThinkingBlock,
+    ToolResultBlock,
+    ToolUseBlock,
+    UrlSource,
 )
 
 DEFAULT_CONNECT_TIMEOUT: float = 30.0
@@ -279,6 +291,54 @@ def preflight_check(
             pass
         case _:
             assert_never(kind)
+    for message in request.messages:
+        for block in message.content:
+            _check_media(provider, message.role, block)
+
+
+_IMAGE_MEDIA_TYPE = re.compile(r"image/[A-Za-z0-9!#$&^_.+-]+")
+
+
+def _check_media(provider: LlmProvider, role: Role, block: ContentBlock) -> None:
+    """Refuse an image or a document no provider of this kind can be sent (§2.5, step 9)."""
+    match block:
+        case ImageBlock() | DocumentBlock():
+            pass
+        case (
+            TextBlock()
+            | ToolUseBlock()
+            | ToolResultBlock()
+            | ThinkingBlock()
+            | RedactedThinkingBlock()
+        ):
+            return
+        case _:
+            assert_never(block)
+    if role is not Role.USER:
+        raise LlmProviderError.configuration("image and document blocks belong in user messages")
+    document = isinstance(block, DocumentBlock)
+    match block.source:
+        case Base64Source(media_type=media_type):
+            if document and media_type != "application/pdf":
+                raise LlmProviderError.configuration(
+                    "a document must have the media type application/pdf"
+                )
+            if not document and _IMAGE_MEDIA_TYPE.fullmatch(media_type) is None:
+                raise LlmProviderError.configuration(
+                    "an image must have an image media type, such as image/png"
+                )
+        case UrlSource():
+            if document and provider.kind() is ProviderKind.OPENAI_COMPATIBLE:
+                raise LlmProviderError.configuration(
+                    "Chat Completions takes a PDF only as base64 data, not by URL"
+                )
+            if not document and provider.auth_mode() is ProviderAuthMode.GCP_ADC:
+                raise LlmProviderError.configuration(
+                    "Agent Platform needs the media type of an image by URL; "
+                    "send the image as base64 data"
+                )
+        case _:
+            assert_never(block.source)
 
 
 async def collect_stream(

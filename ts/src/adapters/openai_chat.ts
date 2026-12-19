@@ -49,6 +49,8 @@ import {
   nonNegIntField,
   parseOpenAiError,
   parseOpenAiModelsList,
+  DEFAULT_DOCUMENT_NAME,
+  mediaUrl,
 } from "./shared.js";
 
 export const OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
@@ -486,6 +488,8 @@ function buildChatBody(
             case "text":
               text += block.text;
               break;
+            case "image":
+            case "document":
             case "tool_use":
             case "tool_result":
             case "thinking":
@@ -500,6 +504,8 @@ function buildChatBody(
       }
       case "user": {
         let textParts = "";
+        const parts: unknown[] = [];
+        let hasMedia = false;
         for (const block of msg.content) {
           switch (block.kind) {
             case "tool_result": {
@@ -515,18 +521,38 @@ function buildChatBody(
             }
             case "text":
               textParts += block.text;
+              parts.push({ type: "text", text: block.text });
               break;
+            case "image":
+              hasMedia = true;
+              parts.push({ type: "image_url", image_url: { url: mediaUrl(block.source) } });
+              break;
+            case "document": {
+              hasMedia = true;
+              const filename =
+                block.filename ?? (dialect === "openrouter" ? undefined : DEFAULT_DOCUMENT_NAME);
+              parts.push({
+                type: "file",
+                file: {
+                  ...(filename !== undefined ? { filename } : {}),
+                  file_data: mediaUrl(block.source),
+                },
+              });
+              break;
+            }
             case "tool_use":
             case "thinking":
             case "redacted_thinking":
               throw LlmClientError.internal(
-                "user message may contain only text or tool_result blocks",
+                "user message may contain only text, image, document or tool_result blocks",
               );
             default:
               assertNever(block, "unhandled ContentBlock");
           }
         }
-        if (textParts.length > 0) {
+        if (hasMedia) {
+          wireMessages.push({ role: "user", content: parts });
+        } else if (textParts.length > 0) {
           wireMessages.push({ role: "user", content: textParts });
         }
         break;
@@ -559,8 +585,12 @@ function buildChatBody(
               break;
             case "redacted_thinking":
               break;
+            case "image":
+            case "document":
             case "tool_result":
-              throw LlmClientError.internal("assistant message cannot contain tool_result blocks");
+              throw LlmClientError.internal(
+                "assistant message cannot contain image, document or tool_result blocks",
+              );
             default:
               assertNever(block, "unhandled ContentBlock");
           }

@@ -376,13 +376,80 @@ def finish_reason_from_dict(value: Any) -> FinishReason:
             raise _config_error(f"unknown FinishReason kind '{kind}'")
 
 
-# --- ContentBlock (closed 5-variant union) ---
+# --- MediaSource (closed 2-variant union) ---
+
+
+@dataclass(frozen=True, slots=True)
+class Base64Source:
+    """The bytes in standard base64 with padding (RFC 4648 §4), and their IANA media type."""
+
+    media_type: str
+    data: str
+    kind: Literal["base64"] = "base64"
+
+
+@dataclass(frozen=True, slots=True)
+class UrlSource:
+    """A public address the provider fetches; the library never fetches it."""
+
+    url: str
+    kind: Literal["url"] = "url"
+
+
+MediaSource: TypeAlias = Base64Source | UrlSource
+
+
+def _media_source_to_dict(source: MediaSource) -> dict[str, Any]:
+    match source:
+        case Base64Source(media_type=media_type, data=data):
+            return {"kind": "base64", "media_type": media_type, "data": data}
+        case UrlSource(url=url):
+            return {"kind": "url", "url": url}
+        case _:
+            assert_never(source)
+
+
+def _media_source_from_dict(value: Any) -> MediaSource:
+    data = _require_mapping(value, "MediaSource")
+    kind = _require_str(data, "kind", "MediaSource")
+    match kind:
+        case "base64":
+            _check_unknown_keys(data, frozenset({"kind", "media_type", "data"}), "MediaSource")
+            return Base64Source(
+                media_type=_require_str(data, "media_type", "MediaSource"),
+                data=_require_str(data, "data", "MediaSource"),
+            )
+        case "url":
+            _check_unknown_keys(data, frozenset({"kind", "url"}), "MediaSource")
+            return UrlSource(url=_require_str(data, "url", "MediaSource"))
+        case _:
+            raise _config_error(f"unknown MediaSource kind '{kind}'")
+
+
+# --- ContentBlock (closed 7-variant union) ---
 
 
 @dataclass(frozen=True, slots=True)
 class TextBlock:
     text: str
     kind: Literal["text"] = "text"
+
+
+@dataclass(frozen=True, slots=True)
+class ImageBlock:
+    """An image for the model to read, in a ``user`` message."""
+
+    source: MediaSource
+    kind: Literal["image"] = "image"
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentBlock:
+    """A PDF for the model to read, in a ``user`` message."""
+
+    source: MediaSource
+    filename: str | None = None
+    kind: Literal["document"] = "document"
 
 
 @dataclass(frozen=True, slots=True)
@@ -417,7 +484,13 @@ class RedactedThinkingBlock:
 
 
 ContentBlock: TypeAlias = (
-    TextBlock | ToolUseBlock | ToolResultBlock | ThinkingBlock | RedactedThinkingBlock
+    TextBlock
+    | ImageBlock
+    | DocumentBlock
+    | ToolUseBlock
+    | ToolResultBlock
+    | ThinkingBlock
+    | RedactedThinkingBlock
 )
 
 
@@ -425,6 +498,16 @@ def content_block_to_dict(block: ContentBlock) -> dict[str, Any]:
     match block:
         case TextBlock(text=text):
             return {"kind": "text", "text": text}
+        case ImageBlock(source=source):
+            return {"kind": "image", "source": _media_source_to_dict(source)}
+        case DocumentBlock(source=source, filename=filename):
+            document: dict[str, Any] = {
+                "kind": "document",
+                "source": _media_source_to_dict(source),
+            }
+            if filename is not None:
+                document["filename"] = filename
+            return document
         case ToolUseBlock(id=id_, name=name, input=inp, signature=sig):
             out: dict[str, Any] = {
                 "kind": "tool_use",
@@ -462,6 +545,15 @@ def content_block_from_dict(value: Any) -> ContentBlock:
         case "text":
             _check_unknown_keys(data, frozenset({"kind", "text"}), "ContentBlock")
             return TextBlock(text=_require_str(data, "text", "ContentBlock"))
+        case "image":
+            _check_unknown_keys(data, frozenset({"kind", "source"}), "ContentBlock")
+            return ImageBlock(source=_media_source_from_dict(data.get("source")))
+        case "document":
+            _check_unknown_keys(data, frozenset({"kind", "source", "filename"}), "ContentBlock")
+            return DocumentBlock(
+                source=_media_source_from_dict(data.get("source")),
+                filename=_optional_str(data, "filename", "ContentBlock"),
+            )
         case "tool_use":
             _check_unknown_keys(
                 data, frozenset({"kind", "id", "name", "input", "signature"}), "ContentBlock"
@@ -926,7 +1018,14 @@ class LlmResponse:
             match block:
                 case TextBlock(text=text):
                     parts.append(text)
-                case ToolUseBlock() | ToolResultBlock() | ThinkingBlock() | RedactedThinkingBlock():
+                case (
+                    ImageBlock()
+                    | DocumentBlock()
+                    | ToolUseBlock()
+                    | ToolResultBlock()
+                    | ThinkingBlock()
+                    | RedactedThinkingBlock()
+                ):
                     pass
                 case _:
                     assert_never(block)
@@ -940,7 +1039,14 @@ class LlmResponse:
             match block:
                 case ThinkingBlock(text=text):
                     parts.append(text)
-                case TextBlock() | ToolUseBlock() | ToolResultBlock() | RedactedThinkingBlock():
+                case (
+                    TextBlock()
+                    | ImageBlock()
+                    | DocumentBlock()
+                    | ToolUseBlock()
+                    | ToolResultBlock()
+                    | RedactedThinkingBlock()
+                ):
                     pass
                 case _:
                     assert_never(block)
@@ -954,7 +1060,14 @@ class LlmResponse:
             match block:
                 case ToolUseBlock():
                     found.append(block)
-                case TextBlock() | ToolResultBlock() | ThinkingBlock() | RedactedThinkingBlock():
+                case (
+                    TextBlock()
+                    | ImageBlock()
+                    | DocumentBlock()
+                    | ToolResultBlock()
+                    | ThinkingBlock()
+                    | RedactedThinkingBlock()
+                ):
                     pass
                 case _:
                     assert_never(block)

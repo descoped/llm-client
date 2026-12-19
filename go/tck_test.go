@@ -1884,12 +1884,26 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 		ToolResultBlock{ToolUseID: "1", Output: "ok", IsError: false},
 		ThinkingBlock{Text: "t"},
 		RedactedThinkingBlock{Data: "d"},
+		ImageBlock{Source: URLSource{URL: "https://example.com/a.png"}},
+		DocumentBlock{Source: Base64Source{MediaType: "application/pdf", Data: "JVBERg=="}},
 	}
 	for _, b := range blocks {
 		switch b.(type) {
-		case TextBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock:
+		case TextBlock, ImageBlock, DocumentBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock:
 		default:
 			t.Fatalf("unhandled ContentBlock: %T", b)
+		}
+	}
+
+	sources := []MediaSource{
+		Base64Source{MediaType: "image/png", Data: "iVBORw=="},
+		URLSource{URL: "https://example.com/a.png"},
+	}
+	for _, s := range sources {
+		switch s.(type) {
+		case Base64Source, URLSource:
+		default:
+			t.Fatalf("unhandled MediaSource: %T", s)
 		}
 	}
 

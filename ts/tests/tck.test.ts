@@ -2491,6 +2491,8 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
     for (const c of blocks) {
       switch (c.kind) {
         case "text":
+        case "image":
+        case "document":
         case "tool_use":
         case "tool_result":
         case "thinking":

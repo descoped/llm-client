@@ -7,6 +7,7 @@ import io.descoped.llm.client.FinishReason;
 import io.descoped.llm.client.LlmProvider;
 import io.descoped.llm.client.LlmRequest;
 import io.descoped.llm.client.LlmResponse;
+import io.descoped.llm.client.MediaSource;
 import io.descoped.llm.client.Message;
 import io.descoped.llm.client.ModelInfo;
 import io.descoped.llm.client.Preflight;
@@ -45,6 +46,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.jspecify.annotations.Nullable;
 
 /**
  * OpenAI Chat Completions dialect adapter covering {@code openai_compatible} (generic / loopback /
@@ -452,6 +454,22 @@ public final class OpenAiChatProvider implements LlmProvider {
         return meta.flatMap(m -> m.optional(key)).filter(v -> !v.isNull()).isPresent();
     }
 
+    private static JsonValue.JsonObject filePart(
+            MediaSource source, @Nullable String filename, ChatDialect dialect) {
+        JsonValue.JsonObject.Builder file =
+                JsonValue.objectBuilder().put("file_data", AdapterSupport.mediaUrl(source));
+        String name =
+                switch (dialect) {
+                    case OPENROUTER -> filename;
+                    case GENERIC_COMPAT, AZURE ->
+                            filename != null ? filename : AdapterSupport.DEFAULT_DOCUMENT_NAME;
+                };
+        if (name != null) {
+            file.put("filename", name);
+        }
+        return JsonValue.objectBuilder().put("type", "file").put("file", file.build()).build();
+    }
+
     private static JsonValue.JsonObject buildBody(
             LlmRequest request,
             boolean stream,
@@ -466,7 +484,9 @@ public final class OpenAiChatProvider implements LlmProvider {
                     for (ContentBlock block : msg.content()) {
                         switch (block) {
                             case ContentBlock.Text(var t) -> text.append(t);
-                            case ContentBlock.ToolUse _,
+                            case ContentBlock.Image _,
+                                    ContentBlock.Document _,
+                                    ContentBlock.ToolUse _,
                                     ContentBlock.ToolResult _,
                                     ContentBlock.Thinking _,
                                     ContentBlock.RedactedThinking _ ->
@@ -483,6 +503,8 @@ public final class OpenAiChatProvider implements LlmProvider {
                 }
                 case USER -> {
                     StringBuilder textParts = new StringBuilder();
+                    List<JsonValue> parts = new ArrayList<>();
+                    boolean hasMedia = false;
                     for (ContentBlock block : msg.content()) {
                         switch (block) {
                             case ContentBlock.ToolResult(
@@ -501,16 +523,48 @@ public final class OpenAiChatProvider implements LlmProvider {
                                                 .put("content", content)
                                                 .build());
                             }
-                            case ContentBlock.Text(var text) -> textParts.append(text);
+                            case ContentBlock.Text(var text) -> {
+                                textParts.append(text);
+                                parts.add(
+                                        JsonValue.objectBuilder()
+                                                .put("type", "text")
+                                                .put("text", text)
+                                                .build());
+                            }
+                            case ContentBlock.Image(var source) -> {
+                                hasMedia = true;
+                                parts.add(
+                                        JsonValue.objectBuilder()
+                                                .put("type", "image_url")
+                                                .put(
+                                                        "image_url",
+                                                        JsonValue.objectBuilder()
+                                                                .put(
+                                                                        "url",
+                                                                        AdapterSupport.mediaUrl(
+                                                                                source))
+                                                                .build())
+                                                .build());
+                            }
+                            case ContentBlock.Document(var source, var filename) -> {
+                                hasMedia = true;
+                                parts.add(filePart(source, filename, dialect));
+                            }
                             case ContentBlock.ToolUse _,
                                     ContentBlock.Thinking _,
                                     ContentBlock.RedactedThinking _ ->
                                     throw new LlmProviderError.Internal(
-                                                    "user message may contain only text or tool_result blocks")
+                                                    "user message may contain only text, image, document or tool_result blocks")
                                             .toException();
                         }
                     }
-                    if (!textParts.isEmpty()) {
+                    if (hasMedia) {
+                        wireMessages.add(
+                                JsonValue.objectBuilder()
+                                        .put("role", "user")
+                                        .put("content", JsonValue.array(parts))
+                                        .build());
+                    } else if (!textParts.isEmpty()) {
                         wireMessages.add(
                                 JsonValue.objectBuilder()
                                         .put("role", "user")
@@ -551,9 +605,11 @@ public final class OpenAiChatProvider implements LlmProvider {
                                 }
                             }
                             case ContentBlock.RedactedThinking _ -> {}
-                            case ContentBlock.ToolResult _ ->
+                            case ContentBlock.Image _,
+                                    ContentBlock.Document _,
+                                    ContentBlock.ToolResult _ ->
                                     throw new LlmProviderError.Internal(
-                                                    "assistant message cannot contain tool_result blocks")
+                                                    "assistant message cannot contain image, document or tool_result blocks")
                                             .toException();
                         }
                     }

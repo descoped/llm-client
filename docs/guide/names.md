@@ -92,6 +92,11 @@ closing methods and scoped resource syntax.
 | Tool error message | `Message::tool_error` | `toolErrorMessage` | `Message.tool_error` | `Message.toolError` | `ToolErrorMessage` |
 | Parallel tool results | `Message::tool_results` | `toolResultsMessage` | `Message.tool_results` | `Message.toolResults` | `ToolResultsMessage` |
 | Content block union | `ContentBlock` | `ContentBlock` | `ContentBlock` | `ContentBlock` | `ContentBlock` |
+| Image block | `ContentBlock::image` | `imageBlock` | `ImageBlock` | `ContentBlock.image` | `ImageBlock` |
+| Document block | `ContentBlock::document`, `ContentBlock::document_with_filename` | `documentBlock` | `DocumentBlock` | `ContentBlock.document` | `DocumentBlock` |
+| Media source union | `MediaSource` | `MediaSource` | `MediaSource` | `MediaSource` | `MediaSource` |
+| Media as data | `MediaSource::base64` | `{ kind: "base64", ... }` | `Base64Source` | `MediaSource.base64` | `Base64Source` |
+| Media by address | `MediaSource::url` | `{ kind: "url", ... }` | `UrlSource` | `MediaSource.url` | `URLSource` |
 | Tool definition | `ToolDefinition` | `ToolDefinition` | `ToolDefinition` | `ToolDefinition` | `ToolDefinition` |
 | Tool choice union | `ToolChoice` | `ToolChoice` | `ToolChoice` | `ToolChoice` | `ToolChoice` |
 | Response format union | `ResponseFormat` | `ResponseFormat` | `ResponseFormat` | `ResponseFormat` | `ResponseFormat` |

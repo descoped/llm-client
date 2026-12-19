@@ -2389,6 +2389,118 @@
           }
         ]
       }
+    },
+    {
+      "id": "wire/anthropic/image-and-document-input",
+      "description": "Images and PDFs, as data and by URL, keep their place among the text parts of the user message; a document's filename is its title",
+      "mode": "unary",
+      "profile": { "id": "anthropic-tck", "kind": "anthropic" },
+      "credential": { "kind": "api_key", "key": "sk-ant-tck" },
+      "request": {
+        "model": "claude-haiku-4-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              { "kind": "text", "text": "Compare these." },
+              {
+                "kind": "image",
+                "source": {
+                  "kind": "base64",
+                  "media_type": "image/png",
+                  "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+                }
+              },
+              { "kind": "image", "source": { "kind": "url", "url": "https://example.com/photo.jpg" } },
+              {
+                "kind": "document",
+                "source": { "kind": "base64", "media_type": "application/pdf", "data": "JVBERi0xLjQK" },
+                "filename": "invoice.pdf"
+              },
+              {
+                "kind": "document",
+                "source": { "kind": "base64", "media_type": "application/pdf", "data": "JVBERi0xLjQK" }
+              },
+              {
+                "kind": "document",
+                "source": { "kind": "url", "url": "https://example.com/report.pdf" },
+                "filename": "report.pdf"
+              },
+              { "kind": "text", "text": "Answer in one word." }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-haiku-4-5",
+              "max_tokens": 64,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    { "type": "text", "text": "Compare these." },
+                    {
+                      "type": "image",
+                      "source": {
+                        "type": "base64",
+                        "media_type": "image/png",
+                        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+                      }
+                    },
+                    { "type": "image", "source": { "type": "url", "url": "https://example.com/photo.jpg" } },
+                    {
+                      "type": "document",
+                      "title": "invoice.pdf",
+                      "source": { "type": "base64", "media_type": "application/pdf", "data": "JVBERi0xLjQK" }
+                    },
+                    {
+                      "type": "document",
+                      "source": { "type": "base64", "media_type": "application/pdf", "data": "JVBERi0xLjQK" }
+                    },
+                    {
+                      "type": "document",
+                      "title": "report.pdf",
+                      "source": { "type": "url", "url": "https://example.com/report.pdf" }
+                    },
+                    { "type": "text", "text": "Answer in one word." }
+                  ]
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "msg_req",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-haiku-4-5",
+              "content": [{ "type": "text", "text": "No" }],
+              "stop_reason": "end_turn",
+              "usage": { "input_tokens": 50, "output_tokens": 9 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "No" }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "model_id": "claude-haiku-4-5"
+        }
+      }
     }
   ]
 }

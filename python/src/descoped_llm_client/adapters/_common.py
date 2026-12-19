@@ -8,6 +8,10 @@ from urllib.parse import quote
 from descoped_llm_client.egress import ErrorResponse, ceil_seconds, gemini_quota
 from descoped_llm_client.error import LlmProviderError, RateLimitReason
 from descoped_llm_client.types import (
+    Base64Source,
+    DocumentBlock,
+    ImageBlock,
+    MediaSource,
     Message,
     ModelInfo,
     ProviderKind,
@@ -18,6 +22,7 @@ from descoped_llm_client.types import (
     ThinkingBlock,
     ToolResultBlock,
     ToolUseBlock,
+    UrlSource,
     _loads_strict_json,
 )
 
@@ -66,7 +71,14 @@ def extract_single_system_text(messages: Sequence[Message]) -> str | None:
             match block:
                 case TextBlock(text=text):
                     parts.append(text)
-                case ToolUseBlock() | ToolResultBlock() | ThinkingBlock() | RedactedThinkingBlock():
+                case (
+                    ImageBlock()
+                    | DocumentBlock()
+                    | ToolUseBlock()
+                    | ToolResultBlock()
+                    | ThinkingBlock()
+                    | RedactedThinkingBlock()
+                ):
                     raise LlmProviderError.internal(
                         "system message may contain only text content blocks"
                     )
@@ -74,6 +86,21 @@ def extract_single_system_text(messages: Sequence[Message]) -> str | None:
                     assert_never(block)
         found = "".join(parts)
     return found
+
+
+# The filename OpenAI is sent for a document that has none: it refuses file data without one.
+DEFAULT_DOCUMENT_NAME = "document.pdf"
+
+
+def media_url(source: MediaSource) -> str:
+    """A source as the one string the OpenAI wires take: a data URL, or the URL itself."""
+    match source:
+        case Base64Source(media_type=media_type, data=data):
+            return f"data:{media_type};base64,{data}"
+        case UrlSource(url=url):
+            return url
+        case _:
+            assert_never(source)
 
 
 def is_well_formed(text: str) -> bool:

@@ -377,6 +377,16 @@ func (p *AnthropicProvider) ListModels(ctx context.Context) ([]ModelInfo, error)
 	return nil, NewParseError(fmt.Sprintf("Anthropic models list exceeded maximum of %d pages", MaxModelListPages))
 }
 
+func anthropicMediaSource(source MediaSource) (map[string]any, error) {
+	switch s := source.(type) {
+	case Base64Source:
+		return map[string]any{"type": "base64", "media_type": s.MediaType, "data": s.Data}, nil
+	case URLSource:
+		return map[string]any{"type": "url", "url": s.URL}, nil
+	}
+	return nil, NewInternalError(fmt.Sprintf("unreachable media source %T", source))
+}
+
 func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
 	systemText, err := extractSingleSystemText(req.Messages)
 	if err != nil {
@@ -403,6 +413,22 @@ func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
 			switch b := block.(type) {
 			case TextBlock:
 				blocks = append(blocks, map[string]any{"type": "text", "text": b.Text})
+			case ImageBlock:
+				source, err := anthropicMediaSource(b.Source)
+				if err != nil {
+					return nil, err
+				}
+				blocks = append(blocks, map[string]any{"type": "image", "source": source})
+			case DocumentBlock:
+				source, err := anthropicMediaSource(b.Source)
+				if err != nil {
+					return nil, err
+				}
+				document := map[string]any{"type": "document", "source": source}
+				if b.Filename != nil {
+					document["title"] = *b.Filename
+				}
+				blocks = append(blocks, document)
 			case ToolUseBlock:
 				inp := b.Input
 				if inp == nil {

@@ -2,6 +2,7 @@ package io.descoped.llm.client.internal.adapters;
 
 import io.descoped.llm.client.ContentBlock;
 import io.descoped.llm.client.LlmProvider;
+import io.descoped.llm.client.MediaSource;
 import io.descoped.llm.client.Message;
 import io.descoped.llm.client.ModelInfo;
 import io.descoped.llm.client.ReasoningEffort;
@@ -178,6 +179,18 @@ public final class AdapterSupport {
         return Integer.compare(a.length() - i, b.length() - j);
     }
 
+    /** The filename OpenAI is sent for a document that has none: it refuses file data without one. */
+    static final String DEFAULT_DOCUMENT_NAME = "document.pdf";
+
+    /** A source as the one string the OpenAI wires take: a data URL, or the URL itself. */
+    static String mediaUrl(MediaSource source) {
+        return switch (source) {
+            case MediaSource.Base64(var mediaType, var data) ->
+                    "data:" + mediaType + ";base64," + data;
+            case MediaSource.Url(var url) -> url;
+        };
+    }
+
     /**
      * Extracts at most one text-only {@link Role#SYSTEM} message ({@code spec/v0.1.md} §7).
      *
@@ -198,7 +211,9 @@ public final class AdapterSupport {
             for (ContentBlock block : msg.content()) {
                 switch (block) {
                     case ContentBlock.Text(var text) -> buf.append(text);
-                    case ContentBlock.ToolUse _,
+                    case ContentBlock.Image _,
+                            ContentBlock.Document _,
+                            ContentBlock.ToolUse _,
                             ContentBlock.ToolResult _,
                             ContentBlock.Thinking _,
                             ContentBlock.RedactedThinking _ ->

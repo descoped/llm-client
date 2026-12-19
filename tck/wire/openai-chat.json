@@ -3661,6 +3661,215 @@
           "model_id": "gpt-6.2-sol"
         }
       }
+    },
+    {
+      "id": "wire/openai-chat/image-and-document-input",
+      "description": "Images and PDFs, as data images by URL too, keep their place among the text parts of the user message; a file always has a filename",
+      "mode": "unary",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "local-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              { "kind": "text", "text": "Compare these." },
+              {
+                "kind": "image",
+                "source": {
+                  "kind": "base64",
+                  "media_type": "image/png",
+                  "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+                }
+              },
+              { "kind": "image", "source": { "kind": "url", "url": "https://example.com/photo.jpg" } },
+              {
+                "kind": "document",
+                "source": { "kind": "base64", "media_type": "application/pdf", "data": "JVBERi0xLjQK" },
+                "filename": "invoice.pdf"
+              },
+              {
+                "kind": "document",
+                "source": { "kind": "base64", "media_type": "application/pdf", "data": "JVBERi0xLjQK" }
+              },
+              { "kind": "text", "text": "Answer in one word." }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "body": {
+              "model": "local-model",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    { "type": "text", "text": "Compare these." },
+                    {
+                      "type": "image_url",
+                      "image_url": {
+                        "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+                      }
+                    },
+                    { "type": "image_url", "image_url": { "url": "https://example.com/photo.jpg" } },
+                    {
+                      "type": "file",
+                      "file": { "filename": "invoice.pdf", "file_data": "data:application/pdf;base64,JVBERi0xLjQK" }
+                    },
+                    {
+                      "type": "file",
+                      "file": { "filename": "document.pdf", "file_data": "data:application/pdf;base64,JVBERi0xLjQK" }
+                    },
+                    { "type": "text", "text": "Answer in one word." }
+                  ]
+                }
+              ],
+              "max_tokens": 64,
+              "stream": false
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "chatcmpl-req",
+              "model": "local-model",
+              "choices": [
+                { "index": 0, "message": { "role": "assistant", "content": "No" }, "finish_reason": "stop" }
+              ],
+              "usage": { "prompt_tokens": 50, "completion_tokens": 9 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "No" }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "model_id": "local-model"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/azure-image-and-document-after-tool-result",
+      "description": "On Azure a tool result becomes its own message before the parts of the same user message, and a PDF without a filename is named document.pdf",
+      "mode": "unary",
+      "profile": {
+        "id": "azure-eu",
+        "kind": "openai_compatible",
+        "api_version": "2025-04-01-preview",
+        "deployment": "gpt-prod"
+      },
+      "credential": { "kind": "api_key", "key": "az-tck-secret" },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Find the invoice." }] },
+          {
+            "role": "assistant",
+            "content": [{ "kind": "tool_use", "id": "call_a", "name": "find_invoice", "input": { "number": 7 } }]
+          },
+          {
+            "role": "user",
+            "content": [
+              { "kind": "tool_result", "tool_use_id": "call_a", "output": "Found", "is_error": false },
+              {
+                "kind": "image",
+                "source": {
+                  "kind": "base64",
+                  "media_type": "image/png",
+                  "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+                }
+              },
+              {
+                "kind": "document",
+                "source": { "kind": "base64", "media_type": "application/pdf", "data": "JVBERi0xLjQK" }
+              },
+              { "kind": "text", "text": "Do these match?" }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/openai/deployments/gpt-prod/chat/completions",
+            "query": { "api-version": "2025-04-01-preview" },
+            "body": {
+              "model": "gpt-6.2-sol",
+              "messages": [
+                { "role": "user", "content": "Find the invoice." },
+                {
+                  "role": "assistant",
+                  "tool_calls": [
+                    {
+                      "id": "call_a",
+                      "type": "function",
+                      "function": { "name": "find_invoice", "arguments": "{\"number\":7}" }
+                    }
+                  ]
+                },
+                { "role": "tool", "tool_call_id": "call_a", "content": "Found" },
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "image_url",
+                      "image_url": {
+                        "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+                      }
+                    },
+                    {
+                      "type": "file",
+                      "file": { "filename": "document.pdf", "file_data": "data:application/pdf;base64,JVBERi0xLjQK" }
+                    },
+                    { "type": "text", "text": "Do these match?" }
+                  ]
+                }
+              ],
+              "max_completion_tokens": 64,
+              "stream": false
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "chatcmpl-az",
+              "model": "gpt-6.2-sol",
+              "choices": [
+                { "index": 0, "message": { "role": "assistant", "content": "Yes" }, "finish_reason": "stop" }
+              ],
+              "usage": { "prompt_tokens": 50, "completion_tokens": 9 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "Yes" }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "model_id": "gpt-6.2-sol"
+        }
+      }
     }
   ]
 }

@@ -12,8 +12,20 @@ export type Role = "system" | "user" | "assistant";
 
 export const ALL_ROLES: readonly Role[] = ["system", "user", "assistant"] as const;
 
+/**
+ * Where the bytes of an image or a document come from: the bytes in standard base64 with padding
+ * (RFC 4648 §4) and their IANA media type, or a public address that the provider fetches.
+ */
+export type MediaSource =
+  | { readonly kind: "base64"; readonly media_type: string; readonly data: string }
+  | { readonly kind: "url"; readonly url: string };
+
 export type ContentBlock =
   | { readonly kind: "text"; readonly text: string }
+  /** An image for the model to read, in a `user` message. */
+  | { readonly kind: "image"; readonly source: MediaSource }
+  /** A PDF for the model to read, in a `user` message. */
+  | { readonly kind: "document"; readonly source: MediaSource; readonly filename?: string }
   | {
       readonly kind: "tool_use";
       readonly id: string;
@@ -42,6 +54,14 @@ export interface Message {
 
 export function textBlock(text: string): ContentBlock {
   return { kind: "text", text };
+}
+
+export function imageBlock(source: MediaSource): ContentBlock {
+  return { kind: "image", source };
+}
+
+export function documentBlock(source: MediaSource, filename?: string): ContentBlock {
+  return { kind: "document", source, ...(filename !== undefined ? { filename } : {}) };
 }
 
 export function systemMessage(text: string): Message {
@@ -228,6 +248,8 @@ export function responseText(resp: LlmResponse): string {
       case "text":
         out += block.text;
         break;
+      case "image":
+      case "document":
       case "tool_use":
       case "tool_result":
       case "thinking":
@@ -249,6 +271,8 @@ export function responseThinking(resp: LlmResponse): string {
         out += block.text;
         break;
       case "text":
+      case "image":
+      case "document":
       case "tool_use":
       case "tool_result":
       case "redacted_thinking":
@@ -271,6 +295,8 @@ export function responseToolUses(
         out.push(block);
         break;
       case "text":
+      case "image":
+      case "document":
       case "tool_result":
       case "thinking":
       case "redacted_thinking":
@@ -619,10 +645,33 @@ export function parseProviderCapability(value: unknown): ProviderCapability {
 }
 
 const CONTENT_TEXT_KEYS = new Set(["kind", "text"]);
+const CONTENT_IMAGE_KEYS = new Set(["kind", "source"]);
+const CONTENT_DOCUMENT_KEYS = new Set(["kind", "source", "filename"]);
+const SOURCE_BASE64_KEYS = new Set(["kind", "media_type", "data"]);
+const SOURCE_URL_KEYS = new Set(["kind", "url"]);
 const CONTENT_TOOL_USE_KEYS = new Set(["kind", "id", "name", "input", "signature"]);
 const CONTENT_TOOL_RESULT_KEYS = new Set(["kind", "tool_use_id", "output", "is_error"]);
 const CONTENT_THINKING_KEYS = new Set(["kind", "text", "signature", "encrypted"]);
 const CONTENT_REDACTED_KEYS = new Set(["kind", "data"]);
+
+function parseMediaSource(value: unknown): MediaSource {
+  const obj = assertObject(value, "MediaSource");
+  const kind = requireString(obj, "kind", "MediaSource");
+  switch (kind) {
+    case "base64":
+      rejectUnknownKeys(obj, SOURCE_BASE64_KEYS, "MediaSource.base64");
+      return {
+        kind: "base64",
+        media_type: requireString(obj, "media_type", "MediaSource.base64"),
+        data: requireString(obj, "data", "MediaSource.base64"),
+      };
+    case "url":
+      rejectUnknownKeys(obj, SOURCE_URL_KEYS, "MediaSource.url");
+      return { kind: "url", url: requireString(obj, "url", "MediaSource.url") };
+    default:
+      throw LlmClientError.configuration(`unknown MediaSource kind '${kind}'`);
+  }
+}
 
 export function parseContentBlock(value: unknown): ContentBlock {
   const obj = assertObject(value, "ContentBlock");
@@ -631,6 +680,15 @@ export function parseContentBlock(value: unknown): ContentBlock {
     case "text":
       rejectUnknownKeys(obj, CONTENT_TEXT_KEYS, "ContentBlock.text");
       return { kind: "text", text: requireString(obj, "text", "ContentBlock.text") };
+    case "image":
+      rejectUnknownKeys(obj, CONTENT_IMAGE_KEYS, "ContentBlock.image");
+      return { kind: "image", source: parseMediaSource(obj["source"]) };
+    case "document":
+      rejectUnknownKeys(obj, CONTENT_DOCUMENT_KEYS, "ContentBlock.document");
+      return documentBlock(
+        parseMediaSource(obj["source"]),
+        optionalString(obj, "filename", "ContentBlock.document"),
+      );
     case "tool_use": {
       rejectUnknownKeys(obj, CONTENT_TOOL_USE_KEYS, "ContentBlock.tool_use");
       const sig = optionalString(obj, "signature", "ContentBlock.tool_use");
