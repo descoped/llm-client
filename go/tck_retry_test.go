@@ -256,6 +256,16 @@ func runRetryVectors(t *testing.T, root string, passed, failed *[]string) {
 			if !jsonEqual(got, c["expected_ms"]) {
 				failure = fmt.Sprintf("got %v, exp %v", got, c["expected_ms"])
 			}
+		case "body_delay_hint":
+			kind, _ := jsonString(c, "provider_kind")
+			body, _ := jsonString(c, "body")
+			var got any
+			if ms, ok := BodyDelayHint(ProviderKind(kind), []byte(body)); ok {
+				got = ms
+			}
+			if !jsonEqual(got, c["expected_ms"]) {
+				failure = fmt.Sprintf("got %v, exp %v", got, c["expected_ms"])
+			}
 		case "rate_limit_reason":
 			kind, _ := jsonString(c, "provider_kind")
 			body, _ := jsonString(c, "body")

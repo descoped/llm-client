@@ -15,8 +15,8 @@ pub mod sse;
 pub mod types;
 
 pub use adapters::{
-    anthropic, anthropic_with, azure_openai, azure_openai_with, create_provider, gemini,
-    gemini_vertex, gemini_vertex_with, gemini_with, openai, openai_compatible,
+    anthropic, anthropic_with, azure_openai, azure_openai_with, body_delay_hint, create_provider,
+    gemini, gemini_vertex, gemini_vertex_with, gemini_with, openai, openai_compatible,
     openai_compatible_with, openai_with, openrouter, openrouter_with, rate_limit_reason,
 };
 pub use aggregator::StreamAggregator;

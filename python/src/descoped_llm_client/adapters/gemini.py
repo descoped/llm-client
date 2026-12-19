@@ -269,7 +269,10 @@ class GeminiProvider(LlmProvider):
         )
 
         initial = [ModelIdChunk(model=req.model)]
-        return self._egress.iter_sse_stream(head, initial, cancel, _translate_gemini_sse)
+        model = req.model
+        return self._egress.iter_sse_stream(
+            head, initial, cancel, lambda ev: _translate_gemini_sse(ev, model)
+        )
 
     async def list_models(
         self,
@@ -647,7 +650,7 @@ def _parse_gemini_body(val: dict[str, Any], fallback_model: str) -> LlmResponse:
     )
 
 
-def _translate_gemini_sse(ev: SseEvent) -> list[StreamingChunk]:
+def _translate_gemini_sse(ev: SseEvent, model: str) -> list[StreamingChunk]:
     data = ev.data.strip()
     if not data:
         return []
@@ -657,6 +660,20 @@ def _translate_gemini_sse(ev: SseEvent) -> list[StreamingChunk]:
         raise LlmProviderError.parse(f"invalid Gemini SSE JSON: {exc}") from exc
     if not isinstance(val, dict):
         return []
+
+    # An error after the 2xx head ends the stream as that body would end a non-2xx response whose
+    # status is its code (spec §7), without a delay hint; nothing is retried.
+    err = val.get("error")
+    if isinstance(err, dict):
+        code = err.get("code")
+        status = (
+            code
+            if isinstance(code, int) and not isinstance(code, bool) and 400 <= code <= 599
+            else 500
+        )
+        raise _classify_gemini_error(
+            ErrorResponse(status, data.encode("utf-8"), None, ProviderKind.GEMINI), model
+        )
 
     chunks: list[StreamingChunk] = []
     mv = val.get("modelVersion")

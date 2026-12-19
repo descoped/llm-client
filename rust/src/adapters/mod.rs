@@ -10,6 +10,7 @@ use crate::provider::{ClientOptions, LlmProvider};
 use crate::types::{ContentBlock, Message, ModelInfo, Role};
 use serde_json::Value;
 use std::sync::Arc;
+use std::time::Duration;
 use url::form_urlencoded;
 
 /// The largest token count a vendor body can carry exactly in every language: 2^53 − 1, the
@@ -375,13 +376,92 @@ pub fn rate_limit_reason(kind: ProviderKind, body: &[u8]) -> RateLimitReason {
                 .and_then(Value::as_str)
                 == Some("enforced_spend_limit_reached")
         }),
-        ProviderKind::Gemini | ProviderKind::Openrouter => false,
+        ProviderKind::Gemini => parsed().is_some_and(|v| gemini_quota(&v)),
+        ProviderKind::Openrouter => false,
     };
     if quota {
         RateLimitReason::Quota
     } else {
         RateLimitReason::Rate
     }
+}
+
+const GEMINI_QUOTA_FAILURE: &str = "type.googleapis.com/google.rpc.QuotaFailure";
+const GEMINI_RETRY_INFO: &str = "type.googleapis.com/google.rpc.RetryInfo";
+/// The largest protobuf `Duration`, in seconds.
+const MAX_PROTO_DURATION_SECONDS: u64 = 315_576_000_000;
+
+/// The entries of a Google error body's `error.details[]` with this `@type`.
+fn google_details<'a>(body: &'a Value, type_url: &'a str) -> impl Iterator<Item = &'a Value> {
+    body.pointer("/error/details")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(move |d| d.get("@type").and_then(Value::as_str) == Some(type_url))
+}
+
+/// A Gemini `429` is a quota when a `QuotaFailure` violation names the daily quota (`quotaId`
+/// containing `PerDay`) or a quota of `"0"` for the model on the caller's tier (spec §6.2.4).
+fn gemini_quota(body: &Value) -> bool {
+    google_details(body, GEMINI_QUOTA_FAILURE)
+        .filter_map(|d| d.get("violations").and_then(Value::as_array))
+        .flatten()
+        .any(|v| {
+            v.get("quotaId")
+                .and_then(Value::as_str)
+                .is_some_and(|id| id.contains("PerDay"))
+                || v.get("quotaValue").and_then(Value::as_str) == Some("0")
+        })
+}
+
+/// The delay hint a `429`'s body gives when its headers give none (spec §6.2.4): a Gemini
+/// `RetryInfo.retryDelay` on a rate limit, rounded up to whole milliseconds. Every other vendor,
+/// and a Gemini quota, gives none.
+pub fn body_delay_hint(kind: ProviderKind, body: &[u8]) -> Option<Duration> {
+    match kind {
+        ProviderKind::Gemini => {
+            let body = serde_json::from_slice::<Value>(body).ok()?;
+            if gemini_quota(&body) {
+                return None;
+            }
+            let delay = google_details(&body, GEMINI_RETRY_INFO)
+                .next()?
+                .get("retryDelay")?
+                .as_str()?;
+            parse_proto_duration(delay)
+        }
+        ProviderKind::Openai
+        | ProviderKind::OpenaiCompatible
+        | ProviderKind::Anthropic
+        | ProviderKind::Openrouter => None,
+    }
+}
+
+/// A protobuf JSON duration (`"39s"`, `"39.844676573s"`): whole seconds in ASCII digits, an
+/// optional `.` and one to nine digits, then `s`; at most the protobuf range. Rounded up to whole
+/// milliseconds.
+fn parse_proto_duration(text: &str) -> Option<Duration> {
+    let number = text.strip_suffix('s')?;
+    let (whole, fraction) = match number.split_once('.') {
+        Some((whole, fraction)) => (whole, Some(fraction)),
+        None => (number, None),
+    };
+    if whole.is_empty() || !whole.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let seconds = whole
+        .parse::<u64>()
+        .ok()
+        .filter(|s| *s <= MAX_PROTO_DURATION_SECONDS)?;
+    let nanos = match fraction {
+        None => 0,
+        Some(f) if (1..=9).contains(&f.len()) && f.bytes().all(|b| b.is_ascii_digit()) => {
+            format!("{f:0<9}").parse::<u64>().ok()?
+        }
+        Some(_) => return None,
+    };
+    let millis = seconds * 1000 + nanos.div_ceil(1_000_000);
+    Some(Duration::from_millis(millis))
 }
 
 /// Classifies OpenAI-family `{ error: { code, type, message } }` error bodies.

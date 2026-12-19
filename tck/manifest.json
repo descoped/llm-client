@@ -257,7 +257,7 @@
         "vectors/retry/reason-anthropic-ramp",
         "vectors/retry/reason-anthropic-plain",
         "vectors/retry/reason-anthropic-openai-shape-ignored",
-        "vectors/retry/reason-gemini-always-rate",
+        "vectors/retry/reason-gemini-no-details-rate",
         "vectors/retry/reason-openrouter-always-rate",
         "vectors/retry/rate-limit-first-backoff-r0",
         "vectors/retry/rate-limit-first-backoff-r-half",
@@ -300,7 +300,20 @@
         "vectors/retry/resilient-budget-defaults",
         "vectors/retry/rate-limit-on-success-ignored",
         "vectors/retry/construct-resilient-budget-negative",
-        "vectors/retry/construct-resilient-budget-zero"
+        "vectors/retry/construct-resilient-budget-zero",
+        "vectors/retry/reason-gemini-per-day-quota",
+        "vectors/retry/reason-gemini-limit-zero-quota",
+        "vectors/retry/reason-gemini-per-minute-rate",
+        "vectors/retry/reason-gemini-any-violation-quota",
+        "vectors/retry/hint-gemini-retry-info-seconds",
+        "vectors/retry/hint-gemini-retry-info-fraction-rounds-up",
+        "vectors/retry/hint-gemini-retry-info-exact-ms",
+        "vectors/retry/hint-gemini-retry-info-zero",
+        "vectors/retry/hint-gemini-retry-info-without-quota-failure",
+        "vectors/retry/hint-gemini-retry-info-first-wins",
+        "vectors/retry/hint-gemini-retry-info-max",
+        "vectors/retry/hint-gemini-daily-quota-no-body-hint",
+        "vectors/retry/hint-openai-body-none"
       ]
     },
     {
@@ -444,7 +457,16 @@
         "wire/gemini/tools-send-parameters-json-schema",
         "wire/gemini/resilient-retries-503-backoff",
         "wire/gemini/err-503-unavailable-detail",
-        "wire/gemini/resilient-retry-budget-stops"
+        "wire/gemini/resilient-retry-budget-stops",
+        "wire/gemini/err-429-retry-info-delay-hint",
+        "wire/gemini/err-429-header-hint-wins-over-retry-info",
+        "wire/gemini/retry-429-retry-info-then-ok",
+        "wire/gemini/err-429-daily-quota-not-retried",
+        "wire/gemini/err-429-limit-zero-quota",
+        "wire/gemini/recording-limiter-gets-body-hint",
+        "wire/gemini/streaming-error-event-503",
+        "wire/gemini/streaming-error-event-429",
+        "wire/gemini/streaming-error-event-400"
       ]
     },
     {

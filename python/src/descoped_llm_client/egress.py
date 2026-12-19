@@ -32,7 +32,13 @@ from descoped_llm_client.retry import (
     RetryDecisionStop,
 )
 from descoped_llm_client.sse import SseEvent, SseParseError, SseParser
-from descoped_llm_client.types import MessageDeltaChunk, ProviderKind, StreamingChunk, TokenUsage
+from descoped_llm_client.types import (
+    MessageDeltaChunk,
+    ProviderKind,
+    StreamingChunk,
+    TokenUsage,
+    _loads_strict_json,
+)
 
 if TYPE_CHECKING:
     from descoped_llm_client.profile import ProviderProfile
@@ -187,6 +193,92 @@ def parse_delay_hint(headers: httpx.Headers | Mapping[str, str], now_epoch_s: fl
     return min(math.floor(delta * 1000), _U64_MAX)
 
 
+_GEMINI_QUOTA_FAILURE = "type.googleapis.com/google.rpc.QuotaFailure"
+_GEMINI_RETRY_INFO = "type.googleapis.com/google.rpc.RetryInfo"
+# The largest protobuf `Duration`, in seconds.
+_MAX_PROTO_DURATION_SECONDS = 315_576_000_000
+_ASCII_DIGITS = frozenset("0123456789")
+
+
+def _google_details(body: object, type_url: str) -> list[dict[str, Any]]:
+    """The entries of a Google error body's ``error.details[]`` with this ``@type``."""
+    err = body.get("error") if isinstance(body, dict) else None
+    details = err.get("details") if isinstance(err, dict) else None
+    if not isinstance(details, list):
+        return []
+    return [d for d in details if isinstance(d, dict) and d.get("@type") == type_url]
+
+
+def gemini_quota(body: object) -> bool:
+    """A Gemini ``429`` is a quota when a ``QuotaFailure`` violation names the daily quota
+    (``quotaId`` containing ``PerDay``) or a quota of ``"0"`` for the model on the caller's tier
+    (spec/v0.1.md §6.2.4). The message text is never matched."""
+    for detail in _google_details(body, _GEMINI_QUOTA_FAILURE):
+        violations = detail.get("violations")
+        if not isinstance(violations, list):
+            continue
+        for v in violations:
+            if not isinstance(v, dict):
+                continue
+            quota_id = v.get("quotaId")
+            if (isinstance(quota_id, str) and "PerDay" in quota_id) or v.get("quotaValue") == "0":
+                return True
+    return False
+
+
+def _parse_proto_duration_ms(text: str) -> int | None:
+    """A protobuf JSON duration (``"39s"``, ``"39.844676573s"``) in whole milliseconds, rounded
+    up: whole seconds in ASCII digits, an optional ``.`` and one to nine digits, then ``s``; at
+    most the protobuf range. Anything else is None."""
+    if not text.endswith("s"):
+        return None
+    whole, dot, fraction = text[:-1].partition(".")
+    if not whole or not set(whole) <= _ASCII_DIGITS:
+        return None
+    # More than 12 significant digits exceeds the protobuf range (and int() refuses very long
+    # strings).
+    significant = whole.lstrip("0")
+    if len(significant) > 12:
+        return None
+    seconds = int(significant or "0")
+    if seconds > _MAX_PROTO_DURATION_SECONDS:
+        return None
+    nanos = 0
+    if dot:
+        if not 1 <= len(fraction) <= 9 or not set(fraction) <= _ASCII_DIGITS:
+            return None
+        nanos = int(fraction.ljust(9, "0"))
+    return seconds * 1000 + -(-nanos // 1_000_000)
+
+
+def body_delay_hint(kind: ProviderKind, body: bytes) -> int | None:
+    """The delay hint a ``429``'s body gives when its headers give none, in whole milliseconds
+    (spec/v0.1.md §6.2.4): a Gemini ``RetryInfo.retryDelay`` on a rate limit, rounded up. Every
+    other vendor, and a Gemini quota, gives None."""
+    match kind:
+        case ProviderKind.GEMINI:
+            try:
+                parsed: object = _loads_strict_json(body)
+            except (ValueError, RecursionError):
+                return None
+            if gemini_quota(parsed):
+                return None
+            retry_info = _google_details(parsed, _GEMINI_RETRY_INFO)
+            if not retry_info:
+                return None
+            delay = retry_info[0].get("retryDelay")
+            return _parse_proto_duration_ms(delay) if isinstance(delay, str) else None
+        case (
+            ProviderKind.OPENAI
+            | ProviderKind.OPENAI_COMPATIBLE
+            | ProviderKind.ANTHROPIC
+            | ProviderKind.OPENROUTER
+        ):
+            return None
+        case _:
+            assert_never(kind)
+
+
 def ceil_seconds(ms: int) -> int:
     """A delay hint rounded up to whole seconds, as ``rate_limited.retry_after_seconds``."""
     return -(-ms // 1000)
@@ -234,7 +326,8 @@ class CallSpec:
 @dataclass(frozen=True, slots=True)
 class ErrorResponse:
     """A non-2xx response as an adapter's classifier sees it: the adapter owns the vendor's error
-    format and the `429` reason; the egress has already read the delay hint."""
+    format and the `429` reason; the egress has already read the delay hint (the headers', else a
+    `429`'s body's, spec §6.2.4)."""
 
     status: int
     body: bytes
@@ -622,6 +715,9 @@ class HttpEgress:
                         body = await cancel_or(
                             cancel, self._read_error_body(resp, body_timeout, phase)
                         )
+                        # A header hint wins; a 429's body may give one (spec §6.2.4).
+                        if retry_after_ms is None and status == 429:
+                            retry_after_ms = body_delay_hint(self._kind, body)
                         error = classify(ErrorResponse(status, body, retry_after_ms, self._kind))
                     except LlmProviderError as exc:
                         error = exc

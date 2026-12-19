@@ -4,7 +4,7 @@ import { performance } from "node:perf_hooks";
 import { Readable, type Transform } from "node:stream";
 import { urlToHttpOptions } from "node:url";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
-import { rateLimitReason } from "./adapters/shared.js";
+import { bodyDelayHint, rateLimitReason } from "./adapters/shared.js";
 import {
   LlmClientError,
   type LlmProviderError,
@@ -634,7 +634,8 @@ export class CallSpec {
 
 /**
  * A non-`2xx` response as an adapter's classifier sees it: the adapter owns the vendor's error format
- * and the `429` reason; the egress has already read the delay hint.
+ * and the `429` reason; the egress has already read the delay hint (the headers', else a `429`'s
+ * body's).
  */
 export interface ErrorResponse {
   readonly status: number;
@@ -1025,7 +1026,7 @@ export class HttpEgress {
           this.#onSuccess(call);
           return { response, controller, permit };
         }
-        const retryAfterMs = parseDelayHint(response.headers, Date.now());
+        let retryAfterMs = parseDelayHint(response.headers, Date.now());
         const bodyTimeoutMs =
           bounds.deadlineMs !== undefined
             ? Math.max(0, bounds.deadlineMs - performance.now())
@@ -1040,6 +1041,10 @@ export class HttpEgress {
             bounds.phase,
             MAX_ERROR_BODY_BYTES,
           );
+          // A header hint wins; a 429's body may give one (spec §6.2.4).
+          if (status === 429) {
+            retryAfterMs ??= bodyDelayHint(this.#kind, body);
+          }
           error = classify({ status, body, retryAfterMs, kind: this.#kind });
         } catch (err) {
           error = asClientError(err, "error response handling failed");

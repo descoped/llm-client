@@ -270,7 +270,16 @@ export function rateLimitReason(kind: ProviderKind, body: Uint8Array): RateLimit
     case "anthropic":
       quota = asRecord(error()?.["details"])?.["error_code"] === "enforced_spend_limit_reached";
       break;
-    case "gemini":
+    case "gemini": {
+      let root: unknown;
+      try {
+        root = parseWireJson(decodeUtf8Lossy(body));
+      } catch {
+        root = undefined;
+      }
+      quota = geminiQuota(root);
+      break;
+    }
     case "openrouter":
       quota = false;
       break;
@@ -278,6 +287,91 @@ export function rateLimitReason(kind: ProviderKind, body: Uint8Array): RateLimit
       return assertNever(kind, "unhandled ProviderKind");
   }
   return quota ? "quota" : "rate";
+}
+
+const GEMINI_QUOTA_FAILURE = "type.googleapis.com/google.rpc.QuotaFailure";
+const GEMINI_RETRY_INFO = "type.googleapis.com/google.rpc.RetryInfo";
+/** The largest protobuf `Duration`, in seconds. */
+const MAX_PROTO_DURATION_SECONDS = 315_576_000_000n;
+/** A protobuf JSON duration: ASCII digits of whole seconds, optionally `.` and 1–9 digits, `s`. */
+const PROTO_DURATION = /^([0-9]+)(?:\.([0-9]{1,9}))?s$/;
+
+/** The entries of a Google error body's `error.details[]` with this `@type`. */
+function googleDetails(body: unknown, typeUrl: string): Record<string, unknown>[] {
+  const details = asRecord(asRecord(body)?.["error"])?.["details"];
+  if (!Array.isArray(details)) {
+    return [];
+  }
+  return details
+    .map(asRecord)
+    .filter((d): d is Record<string, unknown> => d !== undefined && d["@type"] === typeUrl);
+}
+
+/**
+ * A Gemini `429` is a quota when a `QuotaFailure` violation names the daily quota (`quotaId`
+ * containing `PerDay`) or a quota of `"0"` for the model on the caller's tier (spec §6.2.4).
+ */
+function geminiQuota(body: unknown): boolean {
+  return googleDetails(body, GEMINI_QUOTA_FAILURE).some((d) => {
+    const violations = d["violations"];
+    return (
+      Array.isArray(violations) &&
+      violations.some((raw) => {
+        const v = asRecord(raw);
+        const quotaId = v?.["quotaId"];
+        return (
+          (typeof quotaId === "string" && quotaId.includes("PerDay")) || v?.["quotaValue"] === "0"
+        );
+      })
+    );
+  });
+}
+
+/**
+ * The delay hint, in milliseconds, a `429`'s body gives when its headers give none (spec §6.2.4): a
+ * Gemini `RetryInfo.retryDelay` on a rate limit, rounded up to whole milliseconds. Every other
+ * vendor, and a Gemini quota, gives none.
+ */
+export function bodyDelayHint(kind: ProviderKind, body: Uint8Array): number | undefined {
+  switch (kind) {
+    case "gemini": {
+      let root: unknown;
+      try {
+        root = parseWireJson(decodeUtf8Lossy(body));
+      } catch {
+        return undefined;
+      }
+      if (geminiQuota(root)) {
+        return undefined;
+      }
+      const delay = googleDetails(root, GEMINI_RETRY_INFO)[0]?.["retryDelay"];
+      return typeof delay === "string" ? parseProtoDuration(delay) : undefined;
+    }
+    case "openai":
+    case "openai_compatible":
+    case "anthropic":
+    case "openrouter":
+      return undefined;
+    default:
+      return assertNever(kind, "unhandled ProviderKind");
+  }
+}
+
+/**
+ * A protobuf JSON duration (`"39s"`, `"39.844676573s"`) in whole milliseconds, rounded up; at most
+ * the protobuf range. Integer arithmetic keeps the largest duration exact.
+ */
+function parseProtoDuration(text: string): number | undefined {
+  const m = PROTO_DURATION.exec(text);
+  if (m === null) {
+    return undefined;
+  }
+  const seconds = BigInt(m[1] as string);
+  if (seconds > MAX_PROTO_DURATION_SECONDS) {
+    return undefined;
+  }
+  const nanos = BigInt((m[2] ?? "").padEnd(9, "0"));
+  return Number(seconds * 1000n + (nanos + 999_999n) / 1_000_000n);
 }
 
 export type OpenAiErrorParseResult =

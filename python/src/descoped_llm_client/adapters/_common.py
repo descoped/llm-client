@@ -5,7 +5,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, assert_never
 from urllib.parse import quote
 
-from descoped_llm_client.egress import ErrorResponse, ceil_seconds
+from descoped_llm_client.egress import ErrorResponse, ceil_seconds, gemini_quota
 from descoped_llm_client.error import LlmProviderError, RateLimitReason
 from descoped_llm_client.provider import LlmProvider
 from descoped_llm_client.types import (
@@ -177,7 +177,7 @@ def _json_path(body: bytes, *path: str) -> object:
 def rate_limit_reason(kind: ProviderKind, body: bytes) -> RateLimitReason:
     """The ``reason`` of a ``429`` (spec/v0.1.md §6.2.4): ``quota`` when the error body says the
     account's credit, spend or billing limit is reached, else ``rate``. A body that is not JSON, or
-    lacks the vendor's field, gives ``rate``."""
+    lacks the vendor's field, gives ``rate``; the message text is never matched."""
     match kind:
         case ProviderKind.OPENAI | ProviderKind.OPENAI_COMPATIBLE:
             code = _json_path(body, "error", "code")
@@ -186,7 +186,12 @@ def rate_limit_reason(kind: ProviderKind, body: bytes) -> RateLimitReason:
             quota = _json_path(body, "error", "details", "error_code") == (
                 "enforced_spend_limit_reached"
             )
-        case ProviderKind.GEMINI | ProviderKind.OPENROUTER:
+        case ProviderKind.GEMINI:
+            try:
+                quota = gemini_quota(_loads_strict_json(body))
+            except (ValueError, RecursionError):
+                quota = False
+        case ProviderKind.OPENROUTER:
             quota = False
         case _:
             assert_never(kind)

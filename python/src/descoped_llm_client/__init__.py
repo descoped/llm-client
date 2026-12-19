@@ -34,6 +34,7 @@ from descoped_llm_client.credential import (
 from descoped_llm_client.egress import (
     MAX_ERROR_BODY_BYTES,
     ChunkStream,
+    body_delay_hint,
     capture_safe_headers,
     parse_delay_hint,
 )
@@ -446,6 +447,7 @@ __all__ = [
     "UpstreamTimeoutPhase",
     "anthropic",
     "azure_openai",
+    "body_delay_hint",
     "capture_safe_headers",
     "coerce_via_tool_use",
     "collect_stream",

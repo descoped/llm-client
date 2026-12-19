@@ -663,6 +663,18 @@ final class TckConformanceTest {
                                             .map(d -> Math.min(d.toMillis(), cap));
                             yield got.equals(c.getLong("expected_ms"));
                         }
+                        case "body_delay_hint" -> {
+                            ProviderKind kind =
+                                    ProviderKind.fromWireValue(
+                                            c.getString("provider_kind").orElseThrow());
+                            byte[] body =
+                                    c.getString("body")
+                                            .orElseThrow()
+                                            .getBytes(StandardCharsets.UTF_8);
+                            Optional<Long> got =
+                                    RetryPolicy.bodyDelayHint(kind, body).map(Duration::toMillis);
+                            yield got.equals(c.getLong("expected_ms"));
+                        }
                         case "rate_limit_reason" -> {
                             ProviderKind kind =
                                     ProviderKind.fromWireValue(

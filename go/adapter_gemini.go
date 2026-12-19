@@ -303,7 +303,8 @@ func (p *GeminiProvider) DispatchStream(ctx context.Context, req LlmRequest) (*C
 	}
 
 	initial := []StreamingChunk{ModelIDChunk{Model: req.Model}}
-	return p.egress.spawnSSEStream(ctx, head, initial, translateGeminiSSE), nil
+	translate := func(ev SSEEvent) ([]StreamingChunk, error) { return translateGeminiSSE(ev, req.Model) }
+	return p.egress.spawnSSEStream(ctx, head, initial, translate), nil
 }
 
 func (p *GeminiProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
@@ -702,7 +703,7 @@ func parseGeminiBody(val map[string]any, fallbackModel string) (*LlmResponse, er
 	}, nil
 }
 
-func translateGeminiSSE(ev SSEEvent) ([]StreamingChunk, error) {
+func translateGeminiSSE(ev SSEEvent, model string) ([]StreamingChunk, error) {
 	data := strings.TrimSpace(ev.Data)
 	if data == "" {
 		return nil, nil
@@ -710,6 +711,16 @@ func translateGeminiSSE(ev SSEEvent) ([]StreamingChunk, error) {
 	val, err := decodeJSONMap([]byte(data))
 	if err != nil {
 		return nil, NewParseError(fmt.Sprintf("invalid Gemini SSE JSON: %v", err))
+	}
+
+	// An error after the 2xx head ends the stream as that body would end a non-2xx response whose status
+	// is its code (spec §7), without a delay hint; nothing is retried.
+	if errObj, ok := jsonMap(val, "error"); ok {
+		status := http.StatusInternalServerError
+		if code, ok := jsonUint64(errObj, "code"); ok && code >= 400 && code <= 599 {
+			status = int(code)
+		}
+		return nil, classifyGeminiError(errorResponse{status: status, body: []byte(data), kind: ProviderKindGemini}, model)
 	}
 
 	var chunks []StreamingChunk

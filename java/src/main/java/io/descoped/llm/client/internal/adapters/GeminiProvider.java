@@ -28,6 +28,7 @@ import io.descoped.llm.client.streaming.ChunkStream;
 import io.descoped.llm.client.streaming.SseEvent;
 import io.descoped.llm.client.streaming.StreamingChunk;
 import java.net.URI;
+import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -50,6 +51,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class GeminiProvider implements LlmProvider {
     /** Default Gemini Developer API base URL. */
     public static final String DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com";
+
+    /** The headers of a stream's error event, which has none of its own. */
+    private static final HttpHeaders NO_HEADERS = HttpHeaders.of(Map.of(), (name, value) -> true);
 
     private static final Set<ProviderCapability> DEFAULT_CAPABILITIES =
             Collections.unmodifiableSet(
@@ -230,7 +234,8 @@ public final class GeminiProvider implements LlmProvider {
                         resp -> classifyError(resp, request.model()));
 
         List<StreamingChunk> initial = List.of(new StreamingChunk.ModelId(request.model()));
-        return egress.openSseStream(head, initial, cancel, GeminiProvider::translateSse);
+        String model = request.model();
+        return egress.openSseStream(head, initial, cancel, ev -> translateSse(ev, model));
     }
 
     @Override
@@ -705,7 +710,7 @@ public final class GeminiProvider implements LlmProvider {
         return new LlmResponse(content, finishReason, usage, modelId, null);
     }
 
-    private static List<StreamingChunk> translateSse(SseEvent ev) {
+    private static List<StreamingChunk> translateSse(SseEvent ev, String model) {
         String data = ev.data().trim();
         if (data.isEmpty()) {
             return List.of();
@@ -722,6 +727,28 @@ public final class GeminiProvider implements LlmProvider {
                                                     .toException());
         } catch (IllegalArgumentException ex) {
             throw new LlmProviderError.Parse("invalid Gemini SSE JSON: " + ex.getMessage())
+                    .toException();
+        }
+
+        // An error after the 2xx head ends the stream as that body would end a non-2xx response
+        // whose status is its code (spec §7), without a delay hint; nothing is retried.
+        Optional<JsonValue.JsonObject> streamError = val.getObject("error");
+        if (streamError.isPresent()) {
+            int status =
+                    streamError
+                            .get()
+                            .getLong("code")
+                            .filter(code -> code >= 400 && code <= 599)
+                            .map(Long::intValue)
+                            .orElse(500);
+            throw classifyError(
+                            new HttpEgress.ErrorResponse(
+                                    status,
+                                    NO_HEADERS,
+                                    data.getBytes(StandardCharsets.UTF_8),
+                                    null,
+                                    ProviderKind.GEMINI),
+                            model)
                     .toException();
         }
 

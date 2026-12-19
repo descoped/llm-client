@@ -1,4 +1,4 @@
-use crate::adapters::rate_limit_reason;
+use crate::adapters::{body_delay_hint, rate_limit_reason};
 use crate::error::{LlmProviderError, UpstreamTimeoutPhase};
 use crate::limiter::{AttemptOutcome, CallInfo, Permit};
 use crate::observer::{self, Operation, RetryWait};
@@ -648,22 +648,31 @@ impl HttpEgress {
                         return Ok((resp, permit));
                     }
                     let headers = resp.headers().clone();
-                    let retry_after = parse_delay_hint(&headers, SystemTime::now());
+                    let header_hint = parse_delay_hint(&headers, SystemTime::now());
                     let body_timeout = match bounds.deadline {
                         Some(deadline) => {
                             deadline.saturating_duration_since(tokio::time::Instant::now())
                         }
                         None => self.options.awaiting_response,
                     };
-                    let error =
+                    let (error, retry_after) =
                         match read_body(resp, cancel, false, body_timeout, bounds.phase).await {
-                            Ok(body) => classify(&ErrorResponse {
-                                status,
-                                body: &body,
-                                retry_after,
-                                kind: self.kind,
-                            }),
-                            Err(e) => e,
+                            Ok(body) => {
+                                // A header hint wins; a 429's body may give one (spec §6.2.4).
+                                let retry_after = header_hint.or_else(|| {
+                                    (status == 429)
+                                        .then(|| body_delay_hint(self.kind, &body))
+                                        .flatten()
+                                });
+                                let error = classify(&ErrorResponse {
+                                    status,
+                                    body: &body,
+                                    retry_after,
+                                    kind: self.kind,
+                                });
+                                (error, retry_after)
+                            }
+                            Err(e) => (e, header_hint),
                         };
                     Failure {
                         error,

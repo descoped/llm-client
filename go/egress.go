@@ -28,13 +28,8 @@ const MaxResponseBodyBytes = 33_554_432
 // never Unicode whitespace); one beyond 64 bits saturates.
 func parseUnsignedOWS(value string) (uint64, bool) {
 	trimmed := strings.Trim(value, " \t")
-	if trimmed == "" {
+	if trimmed == "" || !isASCIIDigits(trimmed) {
 		return 0, false
-	}
-	for i := 0; i < len(trimmed); i++ {
-		if trimmed[i] < '0' || trimmed[i] > '9' {
-			return 0, false
-		}
 	}
 	n, err := strconv.ParseUint(trimmed, 10, 64)
 	if err != nil {
@@ -107,12 +102,128 @@ func RateLimitReasonFor(kind ProviderKind, body []byte) RateLimitReason {
 			code, _ := jsonString(details, "error_code")
 			quota = code == "enforced_spend_limit_reached"
 		}
-	case ProviderKindGemini, ProviderKindOpenRouter:
+	case ProviderKindGemini:
+		if val, err := decodeJSONMap(body); err == nil {
+			quota = geminiQuota(val)
+		}
+	case ProviderKindOpenRouter:
 	}
 	if quota {
 		return RateLimitReasonQuota
 	}
 	return RateLimitReasonRate
+}
+
+const (
+	geminiQuotaFailureType = "type.googleapis.com/google.rpc.QuotaFailure"
+	geminiRetryInfoType    = "type.googleapis.com/google.rpc.RetryInfo"
+	// maxProtoDurationSeconds is the largest protobuf Duration, in seconds.
+	maxProtoDurationSeconds = 315_576_000_000
+)
+
+// googleDetails returns the entries of a Google error body's error.details[] whose @type is typeURL,
+// in order.
+func googleDetails(body map[string]any, typeURL string) []map[string]any {
+	errObj, _ := jsonMap(body, "error")
+	details, _ := jsonSlice(errObj, "details")
+	var out []map[string]any
+	for _, raw := range details {
+		d, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if t, ok := jsonString(d, "@type"); ok && t == typeURL {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// geminiQuota reports whether a Gemini 429 is a quota (spec §6.2.4): a QuotaFailure violation names
+// the daily quota (a quotaId containing PerDay) or a quota of "0" for the model on the caller's tier.
+// The message text is never matched.
+func geminiQuota(body map[string]any) bool {
+	for _, d := range googleDetails(body, geminiQuotaFailureType) {
+		violations, _ := jsonSlice(d, "violations")
+		for _, raw := range violations {
+			v, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			if id, ok := jsonString(v, "quotaId"); ok && strings.Contains(id, "PerDay") {
+				return true
+			}
+			if value, ok := jsonString(v, "quotaValue"); ok && value == "0" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// BodyDelayHint reads the delay hint a 429's body gives when its headers give none (spec §6.2.4), in
+// whole milliseconds: a Gemini RetryInfo.retryDelay on a rate limit, rounded up. Every other vendor, a
+// Gemini quota, and a body without a valid first RetryInfo give no hint (ok false). The hint is in
+// milliseconds because the protobuf range (about 10,000 years) exceeds a time.Duration.
+func BodyDelayHint(kind ProviderKind, body []byte) (millis int64, ok bool) {
+	switch kind {
+	case ProviderKindGemini:
+		val, err := decodeJSONMap(body)
+		if err != nil || geminiQuota(val) {
+			return 0, false
+		}
+		infos := googleDetails(val, geminiRetryInfoType)
+		if len(infos) == 0 {
+			return 0, false
+		}
+		delay, ok := jsonString(infos[0], "retryDelay")
+		if !ok {
+			return 0, false
+		}
+		return parseProtoDuration(delay)
+	case ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindAnthropic, ProviderKindOpenRouter:
+		return 0, false
+	}
+	return 0, false
+}
+
+// parseProtoDuration reads a protobuf JSON duration ("39s", "39.844676573s"): whole seconds in ASCII
+// digits, an optional "." and one to nine digits, then "s"; at most the protobuf range. It is rounded up
+// to whole milliseconds.
+func parseProtoDuration(text string) (int64, bool) {
+	number, found := strings.CutSuffix(text, "s")
+	if !found {
+		return 0, false
+	}
+	whole, fraction, hasFraction := strings.Cut(number, ".")
+	if whole == "" || !isASCIIDigits(whole) {
+		return 0, false
+	}
+	seconds, err := strconv.ParseInt(whole, 10, 64)
+	if err != nil || seconds > maxProtoDurationSeconds {
+		return 0, false
+	}
+	var nanos int64
+	if hasFraction {
+		if len(fraction) < 1 || len(fraction) > 9 || !isASCIIDigits(fraction) {
+			return 0, false
+		}
+		nanos, err = strconv.ParseInt(fraction+strings.Repeat("0", 9-len(fraction)), 10, 64)
+		if err != nil {
+			return 0, false
+		}
+	}
+	const nanosPerMilli = 1_000_000
+	return seconds*1000 + (nanos+nanosPerMilli-1)/nanosPerMilli, true
+}
+
+func isASCIIDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // transportErrorText is the text of a transport failure without the request URL that net/http wraps
@@ -254,7 +365,8 @@ func listModelsCall() *callSpec {
 }
 
 // errorResponse is a non-2xx response as an adapter's classifier sees it: the adapter owns the vendor's
-// error format and the 429 reason; the egress has already read the delay hint.
+// error format and the 429 reason; the egress has already read the delay hint (the headers', else a
+// 429's body hint).
 type errorResponse struct {
 	status     int
 	body       []byte
@@ -598,6 +710,13 @@ func (e *httpEgress) attempts(
 			if readErr != nil {
 				f.err = readErr
 			} else {
+				// A header hint wins; a 429's body may give one (spec §6.2.4).
+				if f.retryAfter == nil && status == http.StatusTooManyRequests {
+					if ms, ok := BodyDelayHint(e.kind, body); ok {
+						hint := saturatingDuration(uint64(ms), time.Millisecond)
+						f.retryAfter = &hint
+					}
+				}
 				f.err = classify(errorResponse{status: status, body: body, retryAfter: f.retryAfter, kind: e.kind})
 			}
 			if f.err == nil {

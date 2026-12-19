@@ -31,7 +31,9 @@ use descoped_llm_client::{
     RateLimitRetry, ResilientRetry, RetryBudgetParams, RetryContext, RetryDecision, RetryParams,
     RetryPolicy, RetrySource, TokenUsage,
 };
-use descoped_llm_client::{capture_safe_headers, parse_delay_hint, rate_limit_reason};
+use descoped_llm_client::{
+    body_delay_hint, capture_safe_headers, parse_delay_hint, rate_limit_reason,
+};
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::io::{BufRead, BufReader};
@@ -611,6 +613,13 @@ fn run_retry_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<Str
                 let cap = case["cap_ms"].as_u64().unwrap();
                 let got = parse_delay_hint(&headers, now)
                     .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX).min(cap));
+                got == case["expected_ms"].as_u64()
+            }
+            "body_delay_hint" => {
+                let kind: ProviderKind =
+                    serde_json::from_value(case["provider_kind"].clone()).unwrap();
+                let got = body_delay_hint(kind, case["body"].as_str().unwrap().as_bytes())
+                    .map(|d| u64::try_from(d.as_millis()).unwrap());
                 got == case["expected_ms"].as_u64()
             }
             "rate_limit_reason" => {
