@@ -42,15 +42,13 @@
               "content-type": "application/json"
             },
             "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
-            "body_contains": {
+            "body": {
               "model": "openai/gpt-6.2-sol",
+              "messages": [{ "role": "user", "content": "Route test" }],
               "max_tokens": 64,
+              "stream": false,
               "reasoning": { "effort": "low" },
-              "provider": {
-                "require_parameters": true,
-                "allow_fallbacks": false,
-                "sort": "latency"
-              }
+              "provider": { "require_parameters": true, "allow_fallbacks": false, "sort": "latency" }
             }
           },
           "response": {
@@ -373,7 +371,17 @@
       },
       "exchanges": [
         {
-          "expect_request": { "method": "POST", "path": "/api/v1/chat/completions", "body_contains": { "stream": true } },
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions",
+            "body": {
+              "model": "openai/gpt-6.2-sol",
+              "messages": [{ "role": "user", "content": "Short" }],
+              "max_tokens": 8,
+              "stream": true,
+              "stream_options": { "include_usage": true }
+            }
+          },
           "response": {
             "status": 200,
             "headers": { "content-type": "text/event-stream" },
@@ -563,11 +571,31 @@
           "expect_request": {
             "method": "POST",
             "path": "/api/v1/chat/completions",
-            "body_contains": {
+            "body": {
+              "model": "google/gemini-3.5-flash-lite",
+              "messages": [
+                { "role": "user", "content": "Count the primes below 50, then call get_weather for Oslo." }
+              ],
+              "max_tokens": 4096,
               "stream": true,
-              "reasoning": {
-                "effort": "high"
-              }
+              "stream_options": { "include_usage": true },
+              "tools": [
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "get_weather",
+                    "description": "Get weather",
+                    "parameters": {
+                      "type": "object",
+                      "properties": { "city": { "type": "string" } },
+                      "required": ["city"],
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
+                }
+              ],
+              "reasoning": { "effort": "high" }
             }
           },
           "response": {
@@ -716,10 +744,30 @@
           "expect_request": {
             "method": "POST",
             "path": "/api/v1/chat/completions",
-            "body_contains": {
-              "reasoning": {
-                "effort": "high"
-              }
+            "body": {
+              "model": "google/gemini-3.5-flash-lite",
+              "messages": [
+                { "role": "user", "content": "Count the primes below 50, then call get_weather for Oslo." }
+              ],
+              "max_tokens": 4096,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "get_weather",
+                    "description": "Get weather",
+                    "parameters": {
+                      "type": "object",
+                      "properties": { "city": { "type": "string" } },
+                      "required": ["city"],
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
+                }
+              ],
+              "reasoning": { "effort": "high" }
             }
           },
           "response": {
@@ -909,12 +957,10 @@
           "expect_request": {
             "method": "POST",
             "path": "/api/v1/chat/completions",
-            "body_contains": {
+            "body": {
+              "model": "google/gemini-3.5-flash-lite",
               "messages": [
-                {
-                  "role": "user",
-                  "content": "Count the primes below 50, then call get_weather for Oslo."
-                },
+                { "role": "user", "content": "Count the primes below 50, then call get_weather for Oslo." },
                 {
                   "role": "assistant",
                   "content": "There are 15.",
@@ -922,39 +968,46 @@
                     {
                       "id": "call_1",
                       "type": "function",
-                      "function": {
-                        "name": "get_weather",
-                        "arguments": "{\"city\":\"Oslo\"}"
-                      }
+                      "function": { "name": "get_weather", "arguments": "{\"city\":\"Oslo\"}" }
                     }
                   ],
                   "reasoning_details": [
                     {
-                      "type": "reasoning.text",
-                      "text": "Count, then call.",
                       "format": "google-gemini-v1",
-                      "index": 0
+                      "index": 0,
+                      "text": "Count, then call.",
+                      "type": "reasoning.text"
                     },
                     {
-                      "type": "reasoning.encrypted",
                       "data": "CiQBopaque==",
                       "format": "google-gemini-v1",
                       "id": "call_1",
-                      "index": 0
+                      "index": 0,
+                      "type": "reasoning.encrypted"
                     }
                   ]
                 },
+                { "role": "tool", "tool_call_id": "call_1", "content": "2 C" }
+              ],
+              "max_tokens": 4096,
+              "stream": false,
+              "tools": [
                 {
-                  "role": "tool",
-                  "tool_call_id": "call_1",
-                  "content": "2 C"
+                  "type": "function",
+                  "function": {
+                    "name": "get_weather",
+                    "description": "Get weather",
+                    "parameters": {
+                      "type": "object",
+                      "properties": { "city": { "type": "string" } },
+                      "required": ["city"],
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
                 }
               ]
-            },
-            "body_absent_keys": [
-              "messages.1.reasoning",
-              "messages.1.reasoning_content"
-            ]
+            }
           },
           "response": {
             "status": 200,
@@ -1045,8 +1098,13 @@
           "expect_request": {
             "method": "POST",
             "path": "/api/v1/chat/completions",
-            "body_contains": {
-              "stream": true
+            "body": {
+              "model": "anthropic/claude-haiku-4.5",
+              "messages": [{ "role": "user", "content": "Where is Oslo?" }],
+              "max_tokens": 4096,
+              "stream": true,
+              "stream_options": { "include_usage": true },
+              "reasoning": { "effort": "low" }
             }
           },
           "response": {
@@ -1194,26 +1252,16 @@
           "expect_request": {
             "method": "POST",
             "path": "/api/v1/chat/completions",
-            "body_contains": {
+            "body": {
+              "model": "deepseek/deepseek-v4.1-flash",
               "messages": [
-                {
-                  "role": "user",
-                  "content": "Hi"
-                },
-                {
-                  "role": "assistant",
-                  "content": "Hello.",
-                  "reasoning": "Greet."
-                },
-                {
-                  "role": "user",
-                  "content": "Weather?"
-                }
-              ]
-            },
-            "body_absent_keys": [
-              "messages.1.reasoning_details"
-            ]
+                { "role": "user", "content": "Hi" },
+                { "role": "assistant", "content": "Hello.", "reasoning": "Greet." },
+                { "role": "user", "content": "Weather?" }
+              ],
+              "max_tokens": 4096,
+              "stream": false
+            }
           },
           "response": {
             "status": 200,
@@ -1304,10 +1352,12 @@
           "expect_request": {
             "method": "POST",
             "path": "/api/v1/chat/completions",
-            "body_contains": {
-              "reasoning": {
-                "effort": "max"
-              }
+            "body": {
+              "model": "deepseek/deepseek-v4.1-flash",
+              "messages": [{ "role": "user", "content": "Hi" }],
+              "max_tokens": 4096,
+              "stream": false,
+              "reasoning": { "effort": "max" }
             }
           },
           "response": {
@@ -1415,8 +1465,30 @@
           "expect_request": {
             "method": "POST",
             "path": "/api/v1/chat/completions",
-            "body_contains": {
-              "stream": true
+            "body": {
+              "model": "google/gemini-3.5-flash-lite",
+              "messages": [
+                { "role": "user", "content": "Count the primes below 50, then call get_weather for Oslo." }
+              ],
+              "max_tokens": 4096,
+              "stream": true,
+              "stream_options": { "include_usage": true },
+              "tools": [
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "get_weather",
+                    "description": "Get weather",
+                    "parameters": {
+                      "type": "object",
+                      "properties": { "city": { "type": "string" } },
+                      "required": ["city"],
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
+                }
+              ]
             }
           },
           "response": {
@@ -1545,8 +1617,29 @@
           "expect_request": {
             "method": "POST",
             "path": "/api/v1/chat/completions",
-            "body_contains": {
-              "model": "google/gemini-3.5-flash-lite"
+            "body": {
+              "model": "google/gemini-3.5-flash-lite",
+              "messages": [
+                { "role": "user", "content": "Count the primes below 50, then call get_weather for Oslo." }
+              ],
+              "max_tokens": 4096,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "get_weather",
+                    "description": "Get weather",
+                    "parameters": {
+                      "type": "object",
+                      "properties": { "city": { "type": "string" } },
+                      "required": ["city"],
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
+                }
+              ]
             }
           },
           "response": {

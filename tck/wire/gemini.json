@@ -28,22 +28,17 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1beta/models/gemini-3.8-flash:generateContent",
-            "required_headers": {
-              "x-goog-api-key": "AIza-tck-secret",
-              "content-type": "application/json"
-            },
+            "required_headers": { "x-goog-api-key": "AIza-tck-secret", "content-type": "application/json" },
             "forbidden_headers": ["authorization", "x-api-key", "api-key"],
-            "body_contains": {
-              "systemInstruction": { "parts": [{ "text": "Answer in one word." }] },
+            "body": {
+              "contents": [{ "role": "user", "parts": [{ "text": "Capital of Norway?" }] }],
               "generationConfig": {
                 "maxOutputTokens": 128,
                 "temperature": 0.1,
                 "topK": 40,
-                "thinkingConfig": {
-                  "includeThoughts": true,
-                  "thinkingLevel": "LOW"
-                }
-              }
+                "thinkingConfig": { "includeThoughts": true, "thinkingLevel": "LOW" }
+              },
+              "systemInstruction": { "parts": [{ "text": "Answer in one word." }] }
             }
           },
           "response": {
@@ -109,14 +104,11 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1beta/models/gemini-3.8-flash:generateContent",
-            "required_headers": {
-              "x-goog-api-key": "AIza-tck-secret",
-              "content-type": "application/json"
-            },
-            "body_contains": {
+            "required_headers": { "x-goog-api-key": "AIza-tck-secret", "content-type": "application/json" },
+            "body": {
+              "contents": [{ "role": "user", "parts": [{ "text": "Capital of Norway?" }] }],
               "generationConfig": { "maxOutputTokens": 128 }
-            },
-            "body_absent_keys": ["cache_control", "cachedContent", "prompt_caching"]
+            }
           },
           "response": {
             "status": 200,
@@ -203,7 +195,7 @@
             "method": "POST",
             "path": "/v1beta/models/gemini-3.8-flash:generateContent",
             "required_headers": { "x-goog-api-key": "AIza-tck-secret" },
-            "body_contains": {
+            "body": {
               "contents": [
                 { "role": "user", "parts": [{ "text": "Check weather" }] },
                 {
@@ -227,7 +219,25 @@
                     }
                   ]
                 }
-              ]
+              ],
+              "generationConfig": { "maxOutputTokens": 128 },
+              "tools": [
+                {
+                  "functionDeclarations": [
+                    {
+                      "name": "get_weather",
+                      "description": "Get weather",
+                      "parametersJsonSchema": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["city"],
+                        "properties": { "city": { "type": "string" } }
+                      }
+                    }
+                  ]
+                }
+              ],
+              "toolConfig": { "functionCallingConfig": { "mode": "AUTO" } }
             }
           },
           "response": {
@@ -696,7 +706,7 @@
             "method": "POST",
             "path": "/v1beta/models/gemini-3.8-flash:generateContent",
             "required_headers": { "x-goog-api-key": "AIza-tck-secret" },
-            "body_contains": {
+            "body": {
               "contents": [
                 { "role": "user", "parts": [{ "text": "Weather and news for Oslo" }] },
                 {
@@ -709,7 +719,12 @@
                 {
                   "role": "user",
                   "parts": [
-                    { "functionResponse": { "name": "lookup", "response": { "name": "lookup", "content": "No news" } } },
+                    {
+                      "functionResponse": {
+                        "name": "lookup",
+                        "response": { "name": "lookup", "content": "No news" }
+                      }
+                    },
                     {
                       "functionResponse": {
                         "name": "ns:get_weather",
@@ -718,14 +733,36 @@
                     }
                   ]
                 }
-              ]
-            },
-            "body_absent_keys": [
-              "contents.1.parts.0.functionCall.id",
-              "contents.1.parts.1.functionCall.id",
-              "contents.2.parts.0.functionResponse.id",
-              "contents.2.parts.1.functionResponse.id"
-            ]
+              ],
+              "generationConfig": { "maxOutputTokens": 128 },
+              "tools": [
+                {
+                  "functionDeclarations": [
+                    {
+                      "name": "lookup",
+                      "description": "Look up news",
+                      "parametersJsonSchema": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["q"],
+                        "properties": { "q": { "type": "string" } }
+                      }
+                    },
+                    {
+                      "name": "ns:get_weather",
+                      "description": "Get weather",
+                      "parametersJsonSchema": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["city"],
+                        "properties": { "city": { "type": "string" } }
+                      }
+                    }
+                  ]
+                }
+              ],
+              "toolConfig": { "functionCallingConfig": { "mode": "AUTO" } }
+            }
           },
           "response": {
             "status": 200,
@@ -1370,10 +1407,10 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1beta/models/gemini-3.8-flash:generateContent",
-            "required_headers": {
-              "x-goog-api-key": "AIza-tck-secret"
-            },
-            "body_contains": {
+            "required_headers": { "x-goog-api-key": "AIza-tck-secret" },
+            "body": {
+              "contents": [{ "role": "user", "parts": [{ "text": "Weather in Oslo?" }] }],
+              "generationConfig": { "maxOutputTokens": 128 },
               "tools": [
                 {
                   "functionDeclarations": [
@@ -1383,28 +1420,18 @@
                       "parametersJsonSchema": {
                         "type": "object",
                         "properties": {
-                          "city": {
-                            "type": "string",
-                            "description": "City name"
-                          },
-                          "days": {
-                            "type": "integer",
-                            "minimum": 1
-                          }
+                          "city": { "type": "string", "description": "City name" },
+                          "days": { "type": "integer", "minimum": 1 }
                         },
-                        "required": [
-                          "city"
-                        ],
+                        "required": ["city"],
                         "additionalProperties": false
                       }
                     }
                   ]
                 }
-              ]
-            },
-            "body_absent_keys": [
-              "tools.0.functionDeclarations.0.parameters"
-            ]
+              ],
+              "toolConfig": { "functionCallingConfig": { "mode": "AUTO" } }
+            }
           },
           "response": {
             "status": 200,
@@ -3630,22 +3657,17 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1beta/models/gemini-3.8-flash:generateContent",
-            "required_headers": {
-              "x-goog-api-key": "AIza-tck-secret",
-              "content-type": "application/json"
-            },
-            "forbidden_headers": [
-              "authorization",
-              "x-api-key",
-              "api-key"
-            ],
-            "body_contains": {
+            "required_headers": { "x-goog-api-key": "AIza-tck-secret", "content-type": "application/json" },
+            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+            "body": {
+              "contents": [{ "role": "user", "parts": [{ "text": "Capital of Norway?" }] }],
               "generationConfig": {
-                "thinkingConfig": {
-                  "includeThoughts": true,
-                  "thinkingLevel": "XHIGH"
-                }
-              }
+                "maxOutputTokens": 128,
+                "temperature": 0.1,
+                "topK": 40,
+                "thinkingConfig": { "includeThoughts": true, "thinkingLevel": "XHIGH" }
+              },
+              "systemInstruction": { "parts": [{ "text": "Answer in one word." }] }
             }
           },
           "response": {
@@ -3759,22 +3781,17 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1beta/models/gemini-3.8-flash:generateContent",
-            "required_headers": {
-              "x-goog-api-key": "AIza-tck-secret",
-              "content-type": "application/json"
-            },
-            "forbidden_headers": [
-              "authorization",
-              "x-api-key",
-              "api-key"
-            ],
-            "body_contains": {
+            "required_headers": { "x-goog-api-key": "AIza-tck-secret", "content-type": "application/json" },
+            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+            "body": {
+              "contents": [{ "role": "user", "parts": [{ "text": "Capital of Norway?" }] }],
               "generationConfig": {
-                "thinkingConfig": {
-                  "includeThoughts": true,
-                  "thinkingLevel": "MAX"
-                }
-              }
+                "maxOutputTokens": 128,
+                "temperature": 0.1,
+                "topK": 40,
+                "thinkingConfig": { "includeThoughts": true, "thinkingLevel": "MAX" }
+              },
+              "systemInstruction": { "parts": [{ "text": "Answer in one word." }] }
             }
           },
           "response": {

@@ -33,12 +33,12 @@
               "content-type": "application/json"
             },
             "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
-            "body_contains": {
+            "body": {
               "model": "claude-sonnet-4-5",
-              "system": "Be precise.",
-              "max_tokens": 256
-            },
-            "body_absent_keys": ["tools", "stream", "cache_control"]
+              "max_tokens": 256,
+              "messages": [{ "role": "user", "content": [{ "type": "text", "text": "Hi Claude" }] }],
+              "system": "Be precise."
+            }
           },
           "response": {
             "status": 200,
@@ -102,13 +102,13 @@
               "content-type": "application/json"
             },
             "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
-            "body_contains": {
+            "body": {
               "model": "claude-sonnet-4-5",
-              "system": "Be precise.",
               "max_tokens": 256,
+              "messages": [{ "role": "user", "content": [{ "type": "text", "text": "Hi Claude" }] }],
+              "system": "Be precise.",
               "cache_control": { "type": "ephemeral" }
-            },
-            "body_absent_keys": ["tools", "stream"]
+            }
           },
           "response": {
             "status": 200,
@@ -230,7 +230,25 @@
               "accept": "text/event-stream",
               "accept-encoding": "identity"
             },
-            "body_contains": { "stream": true }
+            "body": {
+              "model": "claude-sonnet-4-5",
+              "max_tokens": 64,
+              "messages": [{ "role": "user", "content": [{ "type": "text", "text": "Think and call tool" }] }],
+              "stream": true,
+              "tools": [
+                {
+                  "name": "write_note",
+                  "description": "Write note",
+                  "input_schema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["body"],
+                    "properties": { "body": { "type": "string" } }
+                  }
+                }
+              ],
+              "tool_choice": { "type": "auto" }
+            }
           },
           "response": {
             "status": 200,
@@ -313,7 +331,10 @@
               "accept": "text/event-stream",
               "accept-encoding": "identity"
             },
-            "body_contains": {
+            "body": {
+              "model": "claude-sonnet-4-5",
+              "max_tokens": 64,
+              "messages": [{ "role": "user", "content": [{ "type": "text", "text": "Hi" }] }],
               "stream": true
             }
           },
@@ -458,26 +479,14 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/messages",
-            "required_headers": {
-              "x-api-key": "sk-ant-tck",
-              "anthropic-version": "2023-06-01"
-            },
-            "body_contains": {
-              "thinking": {
-                "type": "adaptive"
-              },
-              "output_config": {
-                "effort": "high"
-              }
-            },
-            "body_absent_keys": [
-              "reasoning",
-              "reasoning_effort",
-              "tools",
-              "stream",
-              "thinking.budget_tokens",
-              "thinking.display"
-            ]
+            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2023-06-01" },
+            "body": {
+              "model": "claude-opus-4-8",
+              "max_tokens": 4096,
+              "messages": [{ "role": "user", "content": [{ "type": "text", "text": "Think about it" }] }],
+              "thinking": { "type": "adaptive" },
+              "output_config": { "effort": "high" }
+            }
           },
           "response": {
             "status": 200,
@@ -563,26 +572,14 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/messages",
-            "required_headers": {
-              "x-api-key": "sk-ant-tck",
-              "anthropic-version": "2023-06-01"
-            },
-            "body_contains": {
-              "thinking": {
-                "type": "adaptive"
-              },
-              "output_config": {
-                "effort": "low"
-              }
-            },
-            "body_absent_keys": [
-              "reasoning",
-              "reasoning_effort",
-              "tools",
-              "stream",
-              "thinking.budget_tokens",
-              "thinking.display"
-            ]
+            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2023-06-01" },
+            "body": {
+              "model": "claude-opus-4-8",
+              "max_tokens": 4096,
+              "messages": [{ "role": "user", "content": [{ "type": "text", "text": "Think about it" }] }],
+              "thinking": { "type": "adaptive" },
+              "output_config": { "effort": "low" }
+            }
           },
           "response": {
             "status": 200,
@@ -668,24 +665,13 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/messages",
-            "required_headers": {
-              "x-api-key": "sk-ant-tck",
-              "anthropic-version": "2023-06-01"
-            },
-            "body_contains": {
-              "thinking": {
-                "type": "disabled"
-              }
-            },
-            "body_absent_keys": [
-              "reasoning",
-              "reasoning_effort",
-              "tools",
-              "stream",
-              "output_config",
-              "thinking.budget_tokens",
-              "thinking.display"
-            ]
+            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2023-06-01" },
+            "body": {
+              "model": "claude-opus-4-8",
+              "max_tokens": 4096,
+              "messages": [{ "role": "user", "content": [{ "type": "text", "text": "Think about it" }] }],
+              "thinking": { "type": "disabled" }
+            }
           },
           "response": {
             "status": 200,
@@ -784,29 +770,25 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/messages",
-            "required_headers": {
-              "x-api-key": "sk-ant-tck",
-              "anthropic-version": "2023-06-01"
-            },
-            "body_contains": {
-              "thinking": {
-                "type": "adaptive"
-              },
+            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2023-06-01" },
+            "body": {
+              "model": "claude-opus-4-8",
+              "max_tokens": 4096,
+              "messages": [{ "role": "user", "content": [{ "type": "text", "text": "Think about it" }] }],
+              "thinking": { "type": "adaptive" },
               "output_config": {
-                "effort": "medium",
                 "format": {
-                  "type": "json_schema"
-                }
+                  "type": "json_schema",
+                  "schema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["ok"],
+                    "properties": { "ok": { "type": "boolean" } }
+                  }
+                },
+                "effort": "medium"
               }
-            },
-            "body_absent_keys": [
-              "reasoning",
-              "reasoning_effort",
-              "tools",
-              "stream",
-              "thinking.budget_tokens",
-              "thinking.display"
-            ]
+            }
           },
           "response": {
             "status": 200,
@@ -892,14 +874,13 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/messages",
-            "required_headers": {
-              "x-api-key": "sk-ant-tck",
-              "anthropic-version": "2023-06-01"
-            },
-            "body_contains": {
-              "thinking": {
-                "type": "adaptive"
-              }
+            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2023-06-01" },
+            "body": {
+              "model": "claude-sonnet-4-5",
+              "max_tokens": 4096,
+              "messages": [{ "role": "user", "content": [{ "type": "text", "text": "Think about it" }] }],
+              "thinking": { "type": "adaptive" },
+              "output_config": { "effort": "high" }
             }
           },
           "response": {
@@ -1577,17 +1558,13 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/messages",
-            "required_headers": {
-              "x-api-key": "sk-ant-tck",
-              "anthropic-version": "2023-06-01"
-            },
-            "body_contains": {
-              "thinking": {
-                "type": "adaptive"
-              },
-              "output_config": {
-                "effort": "xhigh"
-              }
+            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2023-06-01" },
+            "body": {
+              "model": "claude-opus-4-8",
+              "max_tokens": 4096,
+              "messages": [{ "role": "user", "content": [{ "type": "text", "text": "Think about it" }] }],
+              "thinking": { "type": "adaptive" },
+              "output_config": { "effort": "xhigh" }
             }
           },
           "response": {

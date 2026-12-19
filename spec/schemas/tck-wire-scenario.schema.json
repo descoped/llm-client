@@ -317,11 +317,9 @@
               "type": "array",
               "items": { "type": "string" }
             },
-            "body_contains": { "type": "object" },
-            "body_absent_keys": {
-              "type": "array",
-              "description": "Keys that must be absent from the outbound request body: a top-level key (`tools`) or a dotted path through nested objects (`thinking.budget_tokens`), where a numeric segment indexes an array (`contents.1.parts.0.functionCall.id`).",
-              "items": { "type": "string" }
+            "body": {
+              "type": "object",
+              "description": "Spec §8.2: the exact request body. Key order does not matter; numbers compare as written."
             }
           }
         },

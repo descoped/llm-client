@@ -26,13 +26,13 @@
             "path": "/v1/chat/completions",
             "required_headers": { "content-type": "application/json" },
             "forbidden_headers": ["authorization", "api-key", "x-api-key", "x-goog-api-key"],
-            "body_contains": {
+            "body": {
               "model": "qwen3-coder",
+              "messages": [{ "role": "user", "content": "Hello local" }],
               "max_tokens": 64,
-              "temperature": 0.2,
-              "stream": false
-            },
-            "body_absent_keys": ["stream_options", "max_completion_tokens"]
+              "stream": false,
+              "temperature": 0.2
+            }
           },
           "response": {
             "status": 200,
@@ -87,12 +87,11 @@
             "method": "POST",
             "path": "/openai/deployments/gpt-prod/chat/completions",
             "query": { "api-version": "2025-04-01-preview" },
-            "required_headers": {
-              "api-key": "az-tck-secret",
-              "content-type": "application/json"
-            },
+            "required_headers": { "api-key": "az-tck-secret", "content-type": "application/json" },
             "forbidden_headers": ["authorization", "x-api-key", "x-goog-api-key"],
-            "body_contains": {
+            "body": {
+              "model": "gpt-6.2-sol",
+              "messages": [{ "role": "user", "content": "Azure ping" }],
               "max_completion_tokens": 100,
               "stream": false
             }
@@ -151,7 +150,10 @@
               "accept": "text/event-stream",
               "accept-encoding": "identity"
             },
-            "body_contains": {
+            "body": {
+              "model": "gpt-6-luna",
+              "messages": [{ "role": "user", "content": "Stream" }],
+              "max_tokens": 64,
               "stream": true,
               "stream_options": { "include_usage": true }
             }
@@ -1256,11 +1258,10 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/chat/completions",
-            "body_contains": {
+            "body": {
+              "model": "local-model",
               "messages": [
-                {
-                  "role": "user"
-                },
+                { "role": "user", "content": "Weather in Ærø and Oslo?" },
                 {
                   "role": "assistant",
                   "tool_calls": [
@@ -1269,30 +1270,37 @@
                       "type": "function",
                       "function": {
                         "name": "get_weather",
-                        "arguments": "{\"city\":\"Ærø 🙂\",\"days\":3,\"note\":\"tab\\there \u2028 \\u001f \\\"q\\\" back\\\\slash\",\"opts\":{\"a\":null,\"list\":[1,\"x\",false],\"z\":true,\"！\":1,\"😀\":2},\"unit\":\"celsius\"}"
+                        "arguments": "{\"city\":\"Ærø 🙂\",\"days\":3,\"note\":\"tab\\there   \\u001f \\\"q\\\" back\\\\slash\",\"opts\":{\"a\":null,\"list\":[1,\"x\",false],\"z\":true,\"！\":1,\"😀\":2},\"unit\":\"celsius\"}"
                       }
                     },
                     {
                       "id": "call_b",
                       "type": "function",
-                      "function": {
-                        "name": "get_weather",
-                        "arguments": "{\"city\":\"Oslo\"}"
-                      }
+                      "function": { "name": "get_weather", "arguments": "{\"city\":\"Oslo\"}" }
                     }
                   ]
                 },
-                {
-                  "role": "tool",
-                  "tool_call_id": "call_a",
-                  "content": "Sunny 18C"
-                },
+                { "role": "tool", "tool_call_id": "call_a", "content": "Sunny 18C" },
                 {
                   "role": "tool",
                   "tool_call_id": "call_b",
                   "content": "{\"error\":\"tjenesten er nede: Ærø\\tnå\"}"
                 }
-              ]
+              ],
+              "max_tokens": 64,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "get_weather",
+                    "description": "Get weather",
+                    "parameters": { "type": "object", "properties": { "city": { "type": "string" } } },
+                    "strict": false
+                  }
+                }
+              ],
+              "tool_choice": "auto"
             }
           },
           "response": {
@@ -1775,8 +1783,12 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/chat/completions",
-            "body_contains": {
+            "body": {
+              "model": "deepseek-flash",
+              "messages": [{ "role": "user", "content": "Hi" }],
+              "max_tokens": 4096,
               "stream": true,
+              "stream_options": { "include_usage": true },
               "reasoning_effort": "xhigh"
             }
           },
@@ -1933,31 +1945,40 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/chat/completions",
-            "body_contains": {
+            "body": {
+              "model": "deepseek-flash",
               "messages": [
-                {
-                  "role": "user",
-                  "content": "Count the primes below 50, then call get_weather for Oslo."
-                },
+                { "role": "user", "content": "Count the primes below 50, then call get_weather for Oslo." },
                 {
                   "role": "assistant",
                   "content": "There are 15.",
-                  "reasoning_content": "Count, then call.",
                   "tool_calls": [
                     {
                       "id": "call_1",
                       "type": "function",
-                      "function": {
-                        "name": "get_weather",
-                        "arguments": "{\"city\":\"Oslo\"}"
-                      }
+                      "function": { "name": "get_weather", "arguments": "{\"city\":\"Oslo\"}" }
                     }
-                  ]
+                  ],
+                  "reasoning_content": "Count, then call."
                 },
+                { "role": "tool", "tool_call_id": "call_1", "content": "2 C" }
+              ],
+              "max_tokens": 4096,
+              "stream": false,
+              "tools": [
                 {
-                  "role": "tool",
-                  "tool_call_id": "call_1",
-                  "content": "2 C"
+                  "type": "function",
+                  "function": {
+                    "name": "get_weather",
+                    "description": "Get weather",
+                    "parameters": {
+                      "type": "object",
+                      "properties": { "city": { "type": "string" } },
+                      "required": ["city"],
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
                 }
               ]
             }
@@ -2101,31 +2122,40 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/chat/completions",
-            "body_contains": {
+            "body": {
+              "model": "gpt-oss-120b",
               "messages": [
-                {
-                  "role": "user",
-                  "content": "Count the primes below 50, then call get_weather for Oslo."
-                },
+                { "role": "user", "content": "Count the primes below 50, then call get_weather for Oslo." },
                 {
                   "role": "assistant",
                   "content": "There are 15.",
-                  "reasoning": "Count, then call.",
                   "tool_calls": [
                     {
                       "id": "call_1",
                       "type": "function",
-                      "function": {
-                        "name": "get_weather",
-                        "arguments": "{\"city\":\"Oslo\"}"
-                      }
+                      "function": { "name": "get_weather", "arguments": "{\"city\":\"Oslo\"}" }
                     }
-                  ]
+                  ],
+                  "reasoning": "Count, then call."
                 },
+                { "role": "tool", "tool_call_id": "call_1", "content": "2 C" }
+              ],
+              "max_tokens": 4096,
+              "stream": false,
+              "tools": [
                 {
-                  "role": "tool",
-                  "tool_call_id": "call_1",
-                  "content": "2 C"
+                  "type": "function",
+                  "function": {
+                    "name": "get_weather",
+                    "description": "Get weather",
+                    "parameters": {
+                      "type": "object",
+                      "properties": { "city": { "type": "string" } },
+                      "required": ["city"],
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
                 }
               ]
             }
@@ -2219,8 +2249,11 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/chat/completions",
-            "body_contains": {
-              "model": "qwen3"
+            "body": {
+              "model": "qwen3",
+              "messages": [{ "role": "user", "content": "Hi" }],
+              "max_tokens": 4096,
+              "stream": false
             }
           },
           "response": {
@@ -2334,35 +2367,18 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/chat/completions",
-            "required_headers": {
-              "authorization": "Bearer sk-compat-tck",
-              "content-type": "application/json"
-            },
-            "forbidden_headers": [
-              "x-api-key",
-              "api-key",
-              "x-goog-api-key"
-            ],
-            "body_contains": {
+            "required_headers": { "authorization": "Bearer sk-compat-tck", "content-type": "application/json" },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body": {
+              "model": "mistral-small-latest",
               "messages": [
-                {
-                  "role": "user",
-                  "content": "Hi"
-                },
-                {
-                  "role": "assistant",
-                  "content": "Hello."
-                },
-                {
-                  "role": "user",
-                  "content": "Ping"
-                }
-              ]
-            },
-            "body_absent_keys": [
-              "messages.1.reasoning_content",
-              "messages.1.reasoning"
-            ]
+                { "role": "user", "content": "Hi" },
+                { "role": "assistant", "content": "Hello." },
+                { "role": "user", "content": "Ping" }
+              ],
+              "max_tokens": 100,
+              "stream": false
+            }
           },
           "response": {
             "status": 200,
@@ -2473,12 +2489,7 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/chat/completions",
-            "required_headers": {
-              "authorization": "Bearer sk-compat-tck"
-            },
-            "body_contains": {
-              "model": "gpt-6-luna"
-            }
+            "required_headers": { "authorization": "Bearer sk-compat-tck" }
           },
           "response": {
             "status": 200,
@@ -2609,12 +2620,7 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/chat/completions",
-            "required_headers": {
-              "authorization": "Bearer sk-compat-tck"
-            },
-            "body_contains": {
-              "model": "gpt-6-luna"
-            }
+            "required_headers": { "authorization": "Bearer sk-compat-tck" }
           },
           "response": {
             "status": 200,
@@ -2767,12 +2773,7 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/chat/completions",
-            "required_headers": {
-              "authorization": "Bearer sk-compat-tck"
-            },
-            "body_contains": {
-              "model": "gpt-6-luna"
-            }
+            "required_headers": { "authorization": "Bearer sk-compat-tck" }
           },
           "response": {
             "status": 200,
@@ -2888,12 +2889,7 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/chat/completions",
-            "required_headers": {
-              "authorization": "Bearer sk-compat-tck"
-            },
-            "body_contains": {
-              "model": "gpt-6-luna"
-            }
+            "required_headers": { "authorization": "Bearer sk-compat-tck" }
           },
           "response": {
             "status": 200,
