@@ -198,10 +198,11 @@ just load gemini --model gemini-3.5-flash-lite --callers 10,20,50 --calls 3
 just load anthropic --callers 10 --limiter aimd
 ```
 
-Each round prints one line: the calls that succeeded, the errors by kind (with the timeout phase), the statuses of
-the attempts, the retries and their waits, the 50th and 90th percentile and the slowest of the call times, attempt
-times and limiter queue times, and the limit the limiter ended on. The probe prints how many billed calls it makes at
-most before it starts.
+Each round prints one line: the calls that ended out of the calls it started (fewer means a caller stopped early), the
+calls that succeeded, the errors by kind (with the timeout phase), the statuses of the attempts, the retries and their
+waits, the 50th and 90th percentile and the slowest of the call times, attempt times and limiter queue times, and the
+limit the limiter ended on. Before it starts, the probe prints how many calls it makes and how many HTTP attempts they
+can take with retries.
 
 ## Documentation site
 

@@ -82,7 +82,13 @@ def main() -> int:
     pools = [int(n) for n in args.callers.split(",")]
     rounds = len(pools) * (2 if args.limiter == "both" else 1)
     calls = sum(pools) * args.calls * (2 if args.limiter == "both" else 1)
-    print(f"{args.vendor}: {rounds} rounds, at most {calls} billed calls", flush=True)
+    # ResilientRetry may send each call up to 7 times (6 retries); a retried attempt is billed only
+    # when the vendor answered it.
+    print(
+        f"{args.vendor}: {rounds} rounds, {calls} calls,"
+        f" at most {calls * 7} HTTP attempts with retries",
+        flush=True,
+    )
     return subprocess.call(COMMAND, cwd=REPO, env=env)
 
 

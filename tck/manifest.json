@@ -479,7 +479,10 @@
         "wire/openai-chat/usage-counts-beyond-2-53-unreported",
         "wire/openai-chat/err-400-body-number-overflows-double-classified-from-raw-text",
         "wire/openai-chat/replay-tool-arguments-canonical-json",
-        "wire/openai-chat/azure-retry-after-ms-honoured"
+        "wire/openai-chat/azure-retry-after-ms-honoured",
+        "wire/openai-chat/err-200-error-body-api-error-transient",
+        "wire/openai-chat/err-200-error-body-overloaded-transient",
+        "wire/openai-chat/err-200-error-body-status-field-ignored"
       ]
     },
     {
@@ -543,7 +546,10 @@
         "wire/openai-responses/scripted-invalid-decision-is-internal",
         "wire/openai-responses/recording-limiter-stream-drained",
         "wire/openai-responses/recording-limiter-stream-abandoned",
-        "wire/openai-responses/err-stream-error-event-server-error"
+        "wire/openai-responses/err-stream-error-event-server-error",
+        "wire/openai-responses/err-stream-error-event-overloaded",
+        "wire/openai-responses/err-stream-error-event-api-error-type",
+        "wire/openai-responses/err-stream-error-event-status-field-ignored"
       ]
     },
     {

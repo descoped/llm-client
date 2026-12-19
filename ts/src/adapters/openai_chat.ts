@@ -820,7 +820,8 @@ function classifyChatErrorObject(
   const code = asNonEmptyString(errObj["code"]);
   const ty = asNonEmptyString(errObj["type"]);
   const msg = asString(errObj["message"]) ?? "upstream stream error";
-  const statusNum = nonNegIntField(errObj, "code") ?? nonNegIntField(errObj, "status");
+  // A numeric code is the status; a `status` field is not read.
+  const statusNum = nonNegIntField(errObj, "code");
   if (isOpenRouter && statusNum !== undefined) {
     const orErr = classifyOpenRouterError(statusNum, rawBody);
     if (orErr !== undefined) {

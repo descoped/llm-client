@@ -44,8 +44,13 @@ All notable changes to `descoped/llm-client` are documented here.
   its own: a Gemini `503` read `transient upstream error (503): 503: 503: The model is overloaded…` and now reads
   `transient upstream error (503): UNAVAILABLE: The model is overloaded…`. A Gemini error names its status
   (`UNAVAILABLE`) instead of its numeric code, as Anthropic names its error type and OpenAI its error code (spec §2.6).
-  TCK cases `wire/gemini/err-503-unavailable-detail` and `wire/openai-responses/default-policy-does-not-retry-503` pin
-  the text.
+  The same holds on every other path that builds a transient error: OpenRouter `408` and `502` (the message), OpenAI
+  Chat error bodies, OpenAI Responses stream errors (the code, else the type) and Anthropic stream errors (the type).
+  The TCK pins the text on each of them.
+- **TypeScript, Python, Java, Go:** OpenAI Chat error bodies and OpenAI Responses stream errors are classified as Rust
+  classifies them: type `api_error` is transient `500` and `overloaded_error` (or code `overloaded`) transient `529`
+  in every language, a numeric `code` is the only status read (a `status` field is not), and Go no longer treats a
+  string code `server_error` as transient in OpenAI Chat errors. New TCK cases pin each rule.
 - **Live smoke tests, all five languages:** the `sampling` check gives each call `1024` output tokens instead of `64`;
   a thinking model spent the smaller budget on thoughts and returned empty text.
 - **All five languages:** a `429` for spent credit or a spend limit (OpenAI `insufficient_quota` and the spend-limit

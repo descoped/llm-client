@@ -198,13 +198,14 @@ async fn run_round(target: &Target, callers: usize, calls: usize, max_tokens: u3
         },
     );
     println!(
-        "[load] vendor={} model={} callers={callers} limiter={} calls={} ok={} errors={} \
+        "[load] vendor={} model={} callers={callers} limiter={} calls={}/{} ok={} errors={} \
          statuses={} retries={} retry_wait_ms={} call_ms[{}] attempt_ms[{}] queued_ms[{}] \
          limit_end={limit} wall_ms={}",
         target.vendor,
         target.model,
         if limiter { "aimd" } else { "none" },
         round.calls.len(),
+        callers * calls,
         round.ok,
         counts(&round.errors),
         counts(&round.statuses),
