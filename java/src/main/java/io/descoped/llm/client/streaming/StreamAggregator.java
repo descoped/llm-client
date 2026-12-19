@@ -119,6 +119,9 @@ public final class StreamAggregator {
                     } catch (IllegalArgumentException ex) {
                         throw new AggregatorError.InvalidToolArgs(ex.getMessage()).toException();
                     }
+                    if (parsed.isNull()) { // a tool without arguments (spec §4.2)
+                        parsed = JsonValue.emptyObject();
+                    }
                     if (!(parsed instanceof JsonValue.JsonObject obj)) {
                         throw new AggregatorError.InvalidToolArgs(
                                         "tool input must be a JSON object, got " + parsed)

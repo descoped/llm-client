@@ -106,6 +106,8 @@ export class StreamAggregator {
               detail: err instanceof Error ? err.message : String(err),
             });
           }
+          // A tool without arguments (spec §4.2).
+          parsed ??= {};
           if (!isPlainObject(parsed)) {
             throw new StreamAggregatorError({
               kind: "invalid_tool_args",

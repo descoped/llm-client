@@ -121,6 +121,9 @@ func (a *StreamAggregator) Push(chunk StreamingChunk) error {
 			if err := checkFiniteNumbers(parsed); err != nil {
 				return &AggregatorError{Kind: AggErrInvalidToolArgs, Detail: err.Error()}
 			}
+			if parsed == nil { // a tool without arguments (spec §4.2)
+				parsed = map[string]any{}
+			}
 			obj, ok := parsed.(map[string]any)
 			if !ok || obj == nil {
 				return &AggregatorError{

@@ -2710,6 +2710,148 @@
           "message": "Provider returned error: data: {\"error\":{\"code\":\"invalid_parameter_error\",\"param\":null,\"message\":\"An error occurred in model serving, error message is: [Invalid request parameters.]\",\"type\":\"invalid_request_error\"},\"id\":\"chatcmpl-1\"}\n\n"
         }
       }
+    },
+    {
+      "id": "wire/openrouter/null-tool-arguments-unary",
+      "description": "A host that writes null for the arguments of a tool that takes none (captured from Groq)",
+      "mode": "unary",
+      "profile": { "id": "openrouter-tck", "kind": "openrouter", "base_url_suffix": "/api/v1" },
+      "credential": { "kind": "api_key", "key": "sk-or-tck" },
+      "request": {
+        "model": "meta-llama/llama-3.3-70b-instruct",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "What time is it on the server? Use the tool." }] }
+        ],
+        "max_tokens": 128,
+        "tools": [
+          {
+            "name": "server_time",
+            "description": "The current time. Takes no arguments.",
+            "input_schema": { "type": "object", "properties": {} }
+          }
+        ],
+        "tool_choice": { "kind": "auto" },
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/api/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "gen-or-null",
+              "model": "meta-llama/llama-3.3-70b-instruct",
+              "provider": "Groq",
+              "choices": [
+                {
+                  "index": 0,
+                  "finish_reason": "tool_calls",
+                  "message": {
+                    "role": "assistant",
+                    "content": null,
+                    "tool_calls": [
+                      {
+                        "type": "function",
+                        "index": 0,
+                        "id": "call_null",
+                        "function": { "name": "server_time", "arguments": "null" }
+                      }
+                    ]
+                  }
+                }
+              ],
+              "usage": { "prompt_tokens": 222, "completion_tokens": 9 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "tool_use", "id": "call_null", "name": "server_time", "input": {} }],
+          "finish_reason": { "kind": "tool_use" },
+          "usage": { "input_tokens": 222, "output_tokens": 9, "cached_tokens": 0 },
+          "model_id": "meta-llama/llama-3.3-70b-instruct",
+          "upstream_route": { "provider_receipt": "gen-or-null" }
+        }
+      }
+    },
+    {
+      "id": "wire/openrouter/null-tool-arguments-stream",
+      "description": "The same host in a stream: empty arguments, then null",
+      "mode": "stream",
+      "profile": { "id": "openrouter-tck", "kind": "openrouter", "base_url_suffix": "/api/v1" },
+      "credential": { "kind": "api_key", "key": "sk-or-tck" },
+      "request": {
+        "model": "meta-llama/llama-3.3-70b-instruct",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "What time is it on the server? Use the tool." }] }
+        ],
+        "max_tokens": 128,
+        "tools": [
+          {
+            "name": "server_time",
+            "description": "The current time. Takes no arguments.",
+            "input_schema": { "type": "object", "properties": {} }
+          }
+        ],
+        "tool_choice": { "kind": "auto" },
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/api/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\":\"gen-or-null\",\"model\":\"meta-llama/llama-3.3-70b-instruct\",\"provider\":\"Groq\",\"choices\":[{\"index\":0,\"delta\":{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"index\":0,\"id\":\"call_null\",\"type\":\"function\",\"function\":{\"name\":\"server_time\",\"arguments\":\"\"}}]},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"gen-or-null\",\"model\":\"meta-llama/llama-3.3-70b-instruct\",\"provider\":\"Groq\",\"choices\":[{\"index\":0,\"delta\":{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"null\"}}]},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"gen-or-null\",\"model\":\"meta-llama/llama-3.3-70b-instruct\",\"provider\":\"Groq\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\",\"role\":\"assistant\"},\"finish_reason\":\"tool_calls\"}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"gen-or-null\",\"model\":\"meta-llama/llama-3.3-70b-instruct\",\"provider\":\"Groq\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\",\"role\":\"assistant\"},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":222,\"completion_tokens\":9}}\n\n"
+              },
+              { "data": "data: [DONE]\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "tool_use", "id": "call_null", "name": "server_time", "input": {} }],
+          "finish_reason": { "kind": "tool_use" },
+          "usage": { "input_tokens": 222, "output_tokens": 9, "cached_tokens": 0 },
+          "model_id": "meta-llama/llama-3.3-70b-instruct",
+          "upstream_route": { "provider_receipt": "gen-or-null" }
+        },
+        "chunks": [
+          { "kind": "model_id", "model": "meta-llama/llama-3.3-70b-instruct" },
+          { "kind": "model_id", "model": "meta-llama/llama-3.3-70b-instruct" },
+          { "kind": "upstream_route", "route": { "provider_receipt": "gen-or-null" } },
+          { "kind": "tool_use_start", "id": "call_null", "name": "server_time" },
+          { "kind": "model_id", "model": "meta-llama/llama-3.3-70b-instruct" },
+          { "kind": "upstream_route", "route": { "provider_receipt": "gen-or-null" } },
+          { "kind": "tool_use_delta", "partial_args": "null" },
+          { "kind": "model_id", "model": "meta-llama/llama-3.3-70b-instruct" },
+          { "kind": "upstream_route", "route": { "provider_receipt": "gen-or-null" } },
+          { "kind": "tool_use_stop" },
+          { "kind": "message_delta", "finish_reason": { "kind": "tool_use" } },
+          { "kind": "model_id", "model": "meta-llama/llama-3.3-70b-instruct" },
+          { "kind": "upstream_route", "route": { "provider_receipt": "gen-or-null" } },
+          { "kind": "message_delta", "finish_reason": { "kind": "tool_use" } },
+          { "kind": "message_delta", "usage": { "input_tokens": 222, "output_tokens": 9, "cached_tokens": 0 } }
+        ]
+      }
     }
   ]
 }

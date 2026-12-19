@@ -979,6 +979,8 @@ func parseChatBody(val map[string]any, fallbackModel string, isOpenRouter bool) 
 								continue
 							}
 							input = map[string]any{}
+						} else if strings.TrimSpace(argsStr) == "null" && !cutOff { // no arguments (spec §7)
+							input = map[string]any{}
 						} else {
 							m, err := decodeJSONMap([]byte(argsStr))
 							if err != nil {
