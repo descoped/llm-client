@@ -741,7 +741,7 @@
           {"kind": "model_id", "model": "gpt-6.2-sol"},
           {"kind": "text_delta", "text": "Hel"}
         ],
-        "error": { "kind": "status", "status": 400 }
+        "error": { "kind": "status", "status": 400, "message": "upstream stream error" }
       }
     },
 
@@ -774,7 +774,7 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "transient", "status": 503 }
+        "error": { "kind": "transient", "status": 503, "detail": "Overloaded" }
       }
     },
     {
@@ -2904,7 +2904,7 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "status" }
+        "error": { "kind": "status", "status": 302, "message": "Found" }
       }
     },
     {
@@ -3076,7 +3076,7 @@
         }
       ],
       "expected": {
-        "outcome": "ok",
+        "outcome": "abandoned",
         "chunks": [
           {"kind": "model_id", "model": "gpt-6.2-sol"},
           {"kind": "text_delta", "text": "Hi"}
@@ -3144,7 +3144,7 @@
         }
       ],
       "expected": {
-        "outcome": "ok",
+        "outcome": "abandoned",
         "chunks": [
           {"kind": "model_id", "model": "gpt-6.2-sol"},
           {"kind": "tool_use_start", "id": "call_live_1", "name": "get_weather"},
@@ -4113,7 +4113,9 @@
       "expected": {
         "outcome": "error",
         "error": {
-          "kind": "status"
+          "kind": "status",
+          "status": 302,
+          "message": "Found"
         },
         "policy_contexts": []
       }
@@ -4651,7 +4653,7 @@
         }
       ],
       "expected": {
-        "outcome": "ok",
+        "outcome": "abandoned",
         "chunks": [
           {"kind": "model_id", "model": "gpt-6.2-sol"}
         ],
@@ -4936,7 +4938,8 @@
         ],
         "error": {
           "kind": "status",
-          "status": 400
+          "status": 400,
+          "message": "Service unavailable"
         }
       }
     },
@@ -5152,7 +5155,8 @@
         ],
         "error": {
           "kind": "transient",
-          "status": 500
+          "status": 500,
+          "detail": "server_error: boom"
         },
         "policy_contexts": [],
         "policy_successes": [
@@ -5389,7 +5393,8 @@
         "outcome": "error",
         "error": {
           "kind": "status",
-          "status": 307
+          "status": 307,
+          "message": "Temporary Redirect"
         }
       }
     },

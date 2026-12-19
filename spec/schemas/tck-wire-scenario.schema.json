@@ -112,7 +112,6 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "connect_timeout_ms": { "type": "integer", "minimum": 1 },
             "unary_deadline_ms": { "type": "integer", "minimum": 1 },
             "awaiting_response_ms": { "type": "integer", "minimum": 1 },
             "stream_idle_ms": { "type": "integer", "minimum": 1 },
@@ -136,8 +135,10 @@
           "type": "object",
           "additionalProperties": false,
           "required": ["outcome"],
+          "if": { "properties": { "outcome": { "const": "abandoned" } } },
+          "then": { "not": { "anyOf": [{ "required": ["response"] }, { "required": ["error"] }] } },
           "properties": {
-            "outcome": { "enum": ["ok", "error"] },
+            "outcome": { "enum": ["ok", "error", "abandoned"] },
             "response": { "type": "object" },
             "models": {
               "type": "array",
@@ -159,7 +160,7 @@
             },
             "error": {
               "type": "object",
-              "description": "Spec §8.2: the error's kind and the fields a runner compares; any other key, or one the kind does not have, is refused so it cannot pass unchecked.",
+              "description": "Spec §8.2: the error's kind and the fields a runner compares, each one required for its kind except `retry_after_seconds`; any other key, or one the kind does not have, is refused so it cannot pass unchecked.",
               "additionalProperties": false,
               "required": ["kind"],
               "properties": {
@@ -182,7 +183,33 @@
                 "phase": { "properties": { "kind": { "const": "upstream_timeout" } } },
                 "model": { "properties": { "kind": { "const": "context_exceeded" } } },
                 "capability": { "properties": { "kind": { "const": "capability_unsupported" } } }
-              }
+              },
+              "allOf": [
+                {
+                  "if": { "properties": { "kind": { "const": "status" } } },
+                  "then": { "required": ["status", "message"] }
+                },
+                {
+                  "if": { "properties": { "kind": { "const": "transient" } } },
+                  "then": { "required": ["status", "detail"] }
+                },
+                {
+                  "if": { "properties": { "kind": { "const": "rate_limited" } } },
+                  "then": { "required": ["reason"] }
+                },
+                {
+                  "if": { "properties": { "kind": { "const": "upstream_timeout" } } },
+                  "then": { "required": ["phase"] }
+                },
+                {
+                  "if": { "properties": { "kind": { "const": "context_exceeded" } } },
+                  "then": { "required": ["model"] }
+                },
+                {
+                  "if": { "properties": { "kind": { "const": "capability_unsupported" } } },
+                  "then": { "required": ["capability"] }
+                }
+              ]
             },
             "chunks": {
               "type": "array",

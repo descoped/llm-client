@@ -921,7 +921,8 @@
         "outcome": "error",
         "error": {
           "kind": "status",
-          "status": 400
+          "status": 400,
+          "message": "invalid_request_error: \"thinking.type.adaptive\" is not supported for this model."
         }
       }
     },
@@ -1030,7 +1031,8 @@
         "outcome": "error",
         "error": {
           "kind": "status",
-          "status": 400
+          "status": 400,
+          "message": "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"prompt is too long: 250000 tokens > 200000 maximum\",\"limit\":1e400}}"
         }
       }
     },
@@ -1532,7 +1534,8 @@
         "outcome": "error",
         "error": {
           "kind": "status",
-          "status": 308
+          "status": 308,
+          "message": "Permanent Redirect"
         }
       }
     },

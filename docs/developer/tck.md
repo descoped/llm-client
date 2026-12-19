@@ -74,7 +74,11 @@ finishes, it writes `tck-report-<lang>.json` at the repository root in the `TckR
 `tck/verify_parity.py` validates `spec/schemas/*.schema.json`, checks that every file under `tck/vectors/` and
 `tck/wire/` is registered with matching IDs, and recomputes all JCS cassette digests. Passing `--require-jsonschema`
 also validates `tck/manifest.json` and every `tck/wire/*.json` file against the Draft 2020-12 schemas. When invoked
-with `--reports`, any failed, skipped, missing, or unknown case ID exits non-zero.
+with `--reports`, any failed, missing, or unknown case ID exits non-zero.
+
+A few cases cannot be written in every language: Rust has no `close`, for example, and its header type refuses a line
+break. `not_applicable` in the manifest lists each such case with its languages and the reason. The runner reports it
+under `not_applicable`, never under `passed`, and the gate fails when the two lists differ.
 
 ## Running the suite
 

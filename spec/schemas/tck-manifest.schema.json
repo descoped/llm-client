@@ -5,7 +5,7 @@
   "description": "Authoritative manifest of all required conformance scenario IDs for descoped/llm-client v0.1.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["spec_version", "suites"],
+  "required": ["spec_version", "suites", "not_applicable"],
   "properties": {
     "spec_version": {
       "type": "string",
@@ -33,19 +33,39 @@
           }
         }
       }
+    },
+    "not_applicable": {
+      "type": "array",
+      "description": "Spec §8.3: the cases a language cannot express, because its types or its HTTP library refuse the input. Its report lists exactly these under not_applicable, and passes every other case.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["case", "languages", "reason"],
+        "properties": {
+          "case": { "type": "string", "minLength": 1 },
+          "languages": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "$ref": "#/$defs/Language" }
+          },
+          "reason": { "type": "string", "minLength": 1 }
+        }
+      }
     }
   },
   "$defs": {
+    "Language": {
+      "type": "string",
+      "enum": ["rust", "ts", "python", "java", "go"]
+    },
     "TckReport": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["spec_version", "language", "passed", "failed", "skipped"],
+      "required": ["spec_version", "language", "passed", "failed", "not_applicable"],
       "properties": {
         "spec_version": { "type": "string", "const": "0.1" },
-        "language": {
-          "type": "string",
-          "enum": ["rust", "ts", "python", "java", "go"]
-        },
+        "language": { "$ref": "#/$defs/Language" },
         "passed": {
           "type": "array",
           "uniqueItems": true,
@@ -56,7 +76,7 @@
           "uniqueItems": true,
           "items": { "type": "string" }
         },
-        "skipped": {
+        "not_applicable": {
           "type": "array",
           "uniqueItems": true,
           "items": { "type": "string" }

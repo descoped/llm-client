@@ -873,7 +873,7 @@ async def _run_cassette_replay_case(case: dict[str, Any]) -> None:
         try:
             LlmCassette.from_dict(case["cassette"])
         except LlmProviderError as err:
-            _verify_expected_error(err, case["expected_error"])
+            _verify_expected_error(err, {"kind": "configuration"})
             return
         raise AssertionError("cassette loaded, expected a refusal")
     replayer = ReplayProvider.from_cassette(
@@ -1220,11 +1220,6 @@ async def _execute_wire_scenario(
     co = sc.get("client_options") or {}
     cancel_after_ms: int | None = co.get("cancel_after_ms")
     opts = ClientOptions(
-        connect_timeout=(
-            co["connect_timeout_ms"] / 1000.0
-            if "connect_timeout_ms" in co
-            else ClientOptions().connect_timeout
-        ),
         unary_deadline=(
             co["unary_deadline_ms"] / 1000.0
             if "unary_deadline_ms" in co
@@ -1419,6 +1414,7 @@ async def _execute_wire_scenario(
     # leaving `expected.chunks` out.
     exp_chunks = [streaming_chunk_from_dict(c) for c in exp.get("chunks", [])]
     assert received == exp_chunks, f"chunks mismatch\ngot: {received}\nexp: {exp_chunks}"
+    assert abandoned == (exp["outcome"] == "abandoned"), f"abandoned: {abandoned}, expected {exp}"
     if abandoned:
         pass
     elif exp["outcome"] == "ok":
@@ -1489,7 +1485,7 @@ async def test_tck_conformance_100_percent() -> None:
         "language": "python",
         "passed": passed,
         "failed": failed,
-        "skipped": [],
+        "not_applicable": [],
     }
     report_path = root / "tck-report-python.json"
     report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

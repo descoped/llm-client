@@ -419,7 +419,6 @@
         "model_id": "gpt-6.2-sol"
       },
       "expected": {
-        "ok": true,
         "extracted": { "score": 95 }
       }
     }

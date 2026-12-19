@@ -677,7 +677,8 @@
         "outcome": "error",
         "error": {
           "kind": "transient",
-          "status": 503
+          "status": 503,
+          "detail": "overloaded"
         }
       }
     },
@@ -1145,7 +1146,8 @@
         "outcome": "error",
         "error": {
           "kind": "status",
-          "status": 400
+          "status": 400,
+          "message": "{\"error\":{\"code\":\"context_length_exceeded\",\"type\":\"invalid_request_error\",\"message\":\"Input too long.\",\"limit\":1e400}}"
         }
       }
     },
@@ -1646,7 +1648,8 @@
         "outcome": "error",
         "error": {
           "kind": "status",
-          "status": 400
+          "status": 400,
+          "message": "Service unavailable"
         }
       }
     },

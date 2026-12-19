@@ -93,7 +93,7 @@
     },
     {
       "id": "vectors/safe-headers/crlf-injection-rendered",
-      "description": "CR, LF and NUL cannot reach a log line: the value renders as <non-ascii> (Rust and TypeScript headers refuse such a value before this function runs)",
+      "description": "CR, LF and NUL cannot reach a log line: the value renders as <non-ascii>",
       "operation": "capture_safe_headers",
       "headers": [
         ["X-Request-Id", "ok\r\nx-injected: 1"],

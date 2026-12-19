@@ -25,7 +25,7 @@ VALID_PROVIDER_KINDS = {
 }
 VALID_LANGUAGES = {"rust", "ts", "python", "java", "go"}
 VALID_MODES = {"unary", "stream", "list_models"}
-VALID_OUTCOMES = {"ok", "error"}
+VALID_OUTCOMES = {"ok", "error", "abandoned"}
 
 
 def load_json(path: pathlib.Path) -> Any:
@@ -287,6 +287,8 @@ def validate_tck(
                 errors.append(f"{manifest_path}: duplicate global case ID '{cid}'")
             all_ids.add(cid)
 
+    errors.extend(validate_not_applicable(manifest, all_ids))
+
     for folder in ("vectors", "wire"):
         for candidate in sorted((tck_root / folder).glob("*.json")):
             if candidate.resolve() not in listed_files:
@@ -300,7 +302,36 @@ def validate_tck(
     return all_ids, used_jsonschema, errors
 
 
-def validate_reports(manifest_ids: set[str], report_paths: list[pathlib.Path]) -> list[str]:
+def validate_not_applicable(manifest: dict[str, Any], manifest_ids: set[str]) -> list[str]:
+    """Every entry names a required case once, and at least one language still runs it."""
+    errors: list[str] = []
+    seen: set[str] = set()
+    entries = manifest.get("not_applicable")
+    if not isinstance(entries, list):
+        return ["not_applicable must be a list"]
+    for entry in entries:
+        if not isinstance(entry, dict) or set(entry) != {"case", "languages", "reason"}:
+            errors.append(f"not_applicable: an entry has a case, languages and a reason: {entry}")
+            continue
+        cid = entry["case"]
+        if cid not in manifest_ids:
+            errors.append(f"not_applicable: '{cid}' is not a required case")
+        if cid in seen:
+            errors.append(f"not_applicable: '{cid}' is listed twice")
+        seen.add(cid)
+        unknown = sorted(set(entry["languages"]) - VALID_LANGUAGES)
+        if unknown:
+            errors.append(f"not_applicable: '{cid}' names unknown language(s) {unknown}")
+        if set(entry["languages"]) >= VALID_LANGUAGES:
+            errors.append(f"not_applicable: no language runs '{cid}'")
+        if not entry["reason"].strip():
+            errors.append(f"not_applicable: '{cid}' needs a reason")
+    return errors
+
+
+def validate_reports(
+    manifest: dict[str, Any], manifest_ids: set[str], report_paths: list[pathlib.Path]
+) -> list[str]:
     errors: list[str] = []
     for rp in report_paths:
         try:
@@ -316,12 +347,22 @@ def validate_reports(manifest_ids: set[str], report_paths: list[pathlib.Path]) -
             errors.append(f"{rp}: spec_version must be '0.1'")
         passed = set(rep.get("passed", []))
         failed = rep.get("failed", [])
-        skipped = rep.get("skipped", [])
+        not_applicable = set(rep.get("not_applicable", []))
+        allowed = {
+            entry["case"]
+            for entry in manifest.get("not_applicable", [])
+            if lang in entry["languages"]
+        }
         if failed:
             errors.append(f"{rp} ({lang}): {len(failed)} failed case(s): {failed[:5]}")
-        if skipped:
-            errors.append(f"{rp} ({lang}): {len(skipped)} skipped case(s): {skipped[:5]}")
-        missing = sorted(manifest_ids - passed)
+        if not_applicable != allowed:
+            errors.append(
+                f"{rp} ({lang}): not_applicable differs from the manifest:"
+                f" {sorted(not_applicable ^ allowed)[:5]}"
+            )
+        if both := sorted(passed & not_applicable):
+            errors.append(f"{rp} ({lang}): both passed and not applicable: {both[:5]}")
+        missing = sorted(manifest_ids - passed - allowed)
         extra = sorted(passed - manifest_ids)
         if missing:
             errors.append(f"{rp} ({lang}): {len(missing)} missing case(s): {missing[:5]}")
@@ -341,8 +382,12 @@ def main() -> int:
     manifest_ids, used_jsonschema, errors = validate_tck(
         args.repo_root.resolve(), args.manifest.resolve(), args.require_jsonschema
     )
-    if args.reports:
-        errors.extend(validate_reports(manifest_ids, [p.resolve() for p in args.reports]))
+    if args.reports and not errors:
+        errors.extend(
+            validate_reports(
+                load_json(args.manifest.resolve()), manifest_ids, [p.resolve() for p in args.reports]
+            )
+        )
 
     if errors:
         for err in errors:
