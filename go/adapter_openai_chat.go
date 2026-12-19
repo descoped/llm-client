@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -555,6 +557,8 @@ func buildChatBody(req LlmRequest, stream bool, dialect chatDialect, opts Client
 		case RoleAssistant:
 			var textParts strings.Builder
 			var toolCalls []any
+			var reasoning strings.Builder
+			var details []any
 			for _, block := range msg.Content {
 				switch b := block.(type) {
 				case TextBlock:
@@ -578,10 +582,17 @@ func buildChatBody(req LlmRequest, stream bool, dialect chatDialect, opts Client
 						},
 					})
 					continue
-				case ThinkingBlock, RedactedThinkingBlock:
-					// Chat Completions has no standard structured thinking replay field;
-					// deliberately omit private reasoning blocks rather than leaking them
-					// into visible assistant content.
+				case ThinkingBlock:
+					// Never into the visible content. A block with another vendor's signature or
+					// encrypted value means nothing to this one, so it is left out.
+					switch {
+					case b.Encrypted != nil:
+						details = append(details, parseReasoningDetails(*b.Encrypted)...)
+					case b.Signature == nil:
+						reasoning.WriteString(b.Text)
+					}
+					continue
+				case RedactedThinkingBlock:
 					continue
 				case ToolResultBlock:
 					return nil, NewInternalError("assistant message cannot contain tool_result blocks")
@@ -594,6 +605,20 @@ func buildChatBody(req LlmRequest, stream bool, dialect chatDialect, opts Client
 			}
 			if len(toolCalls) > 0 {
 				obj["tool_calls"] = toolCalls
+			}
+			switch dialect {
+			case chatDialectOpenRouter:
+				if len(details) > 0 {
+					obj["reasoning_details"] = details
+				} else if reasoning.Len() > 0 {
+					obj["reasoning"] = reasoning.String()
+				}
+			case chatDialectGenericCompat:
+				if reasoning.Len() > 0 {
+					obj["reasoning_content"] = reasoning.String()
+				}
+			case chatDialectAzure:
+				// Azure never returns reasoning text and is never sent any.
 			}
 			wireMessages = append(wireMessages, obj)
 		}
@@ -673,6 +698,134 @@ func buildChatBody(req LlmRequest, stream bool, dialect chatDialect, opts Client
 		body["provider"] = opts.OpenRouterProviderPreferences
 	}
 	return body, nil
+}
+
+// parseReasoningDetails returns OpenRouter's reasoning_details items as this adapter put them in a
+// thinking block's encrypted value, or nil for another vendor's value. Numbers stay json.Number, so
+// they go back as they are written.
+func parseReasoningDetails(encrypted string) []any {
+	if !rawJSONWellFormed([]byte(encrypted)) {
+		return nil
+	}
+	dec := json.NewDecoder(strings.NewReader(encrypted))
+	dec.UseNumber()
+	var items []any
+	if err := dec.Decode(&items); err != nil {
+		return nil
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil
+	}
+	for _, item := range items {
+		if _, ok := item.(map[string]any); !ok {
+			return nil
+		}
+	}
+	if checkFiniteNumbers(items) != nil {
+		return nil
+	}
+	return items
+}
+
+// chatReasoningText is the reasoning text of a message or a delta: reasoning_content (DeepSeek), or
+// else reasoning (OpenRouter, vLLM). It is empty when there is none.
+func chatReasoningText(obj map[string]any) string {
+	if text, _ := jsonString(obj, "reasoning_content"); text != "" {
+		return text
+	}
+	text, _ := jsonString(obj, "reasoning")
+	return text
+}
+
+// reasoningDetailItems returns the reasoning_details objects of a message or a delta as they came.
+func reasoningDetailItems(obj map[string]any) []map[string]any {
+	details, _ := jsonSlice(obj, "reasoning_details")
+	items := make([]map[string]any, 0, len(details))
+	for _, raw := range details {
+		if item, ok := raw.(map[string]any); ok {
+			items = append(items, item)
+		}
+	}
+	return items
+}
+
+// reasoningDetails collects OpenRouter's reasoning_details (spec §7). It takes over the decoded
+// items it is given.
+type reasoningDetails struct {
+	items []map[string]any
+}
+
+// addDelta collects the items of one delta: the pieces of one item are joined, and every other item
+// and field is kept as it came.
+func (d *reasoningDetails) addDelta(delta map[string]any) {
+	for _, item := range reasoningDetailItems(delta) {
+		textKey := ""
+		switch ty, _ := jsonString(item, "type"); ty {
+		case "reasoning.text":
+			textKey = "text"
+		case "reasoning.summary":
+			textKey = "summary"
+		}
+		if textKey != "" && len(d.items) > 0 {
+			last := d.items[len(d.items)-1]
+			if sameField(last, item, "type") && sameField(last, item, "index") {
+				joinReasoningDetail(last, item, textKey)
+				continue
+			}
+		}
+		d.items = append(d.items, item)
+	}
+}
+
+// joinReasoningDetail continues an item with the next piece of it. A joined text is held as a
+// *strings.Builder until take, so a long one is not copied again for every delta.
+func joinReasoningDetail(item, piece map[string]any, textKey string) {
+	for key, value := range piece {
+		if value == nil {
+			continue
+		}
+		if more, ok := value.(string); ok && key == textKey {
+			switch text := item[key].(type) {
+			case *strings.Builder:
+				text.WriteString(more)
+				continue
+			case string:
+				joined := new(strings.Builder)
+				joined.WriteString(text)
+				joined.WriteString(more)
+				item[key] = joined
+				continue
+			}
+		}
+		item[key] = value
+	}
+}
+
+// take returns the opaque value that replays the collected items and empties the collector; ok is
+// false when there are none.
+func (d *reasoningDetails) take() (encrypted string, ok bool, err error) {
+	if len(d.items) == 0 {
+		return "", false, nil
+	}
+	items := make([]any, 0, len(d.items))
+	for _, item := range d.items {
+		for key, value := range item {
+			if text, ok := value.(*strings.Builder); ok {
+				item[key] = text.String()
+			}
+		}
+		items = append(items, item)
+	}
+	encrypted, err = JcsCanonicalize(items)
+	*d = reasoningDetails{}
+	return encrypted, err == nil, err
+}
+
+// sameField reports whether both objects have the same value for key, or neither has the key.
+func sameField(a, b map[string]any, key string) bool {
+	va, inA := a[key]
+	vb, inB := b[key]
+	return inA == inB && reflect.DeepEqual(va, vb)
 }
 
 func parseChatUsage(usageVal map[string]any) TokenUsage {
@@ -758,6 +911,9 @@ func parseChatBody(val map[string]any, fallbackModel string, isOpenRouter bool) 
 
 	if firstChoice != nil {
 		if msg, ok := jsonMap(firstChoice, "message"); ok {
+			if text := chatReasoningText(msg); text != "" {
+				content = append(content, ThinkingBlock{Text: text})
+			}
 			if refusal, ok := jsonString(msg, "refusal"); ok && refusal != "" {
 				sawRefusal = true
 				content = append(content, TextBlock{Text: refusal})
@@ -800,6 +956,17 @@ func parseChatBody(val map[string]any, fallbackModel string, isOpenRouter bool) 
 					}
 				}
 			}
+			if isOpenRouter {
+				details := reasoningDetails{items: reasoningDetailItems(msg)}
+				encrypted, ok, err := details.take()
+				if err != nil {
+					return nil, err
+				}
+				if ok {
+					toolCalls, _ := jsonSlice(msg, "tool_calls")
+					content = appendEncryptedReasoning(content, encrypted, len(toolCalls) > 0)
+				}
+			}
 		}
 	}
 
@@ -835,6 +1002,21 @@ func parseChatBody(val map[string]any, fallbackModel string, isOpenRouter bool) 
 		ModelID:       modelID,
 		UpstreamRoute: route,
 	}, nil
+}
+
+// appendEncryptedReasoning puts an encrypted value last in content as the stream aggregator does: on
+// the thinking block it directly follows, otherwise in a block of its own. A tool call ends the
+// thinking block even when it was left out of content as truncated, so called says whether the
+// message had any.
+func appendEncryptedReasoning(content []ContentBlock, encrypted string, called bool) []ContentBlock {
+	if last := len(content) - 1; !called && last >= 0 {
+		if thinking, ok := content[last].(ThinkingBlock); ok {
+			thinking.Encrypted = &encrypted
+			content[last] = thinking
+			return content
+		}
+	}
+	return append(content, ThinkingBlock{Encrypted: &encrypted})
 }
 
 func classifyChatStreamError(val, errObj map[string]any, model string, isOpenRouter bool) *LlmProviderError {
@@ -875,14 +1057,28 @@ func classifyChatStreamError(val, errObj map[string]any, model string, isOpenRou
 }
 
 type chatStreamTranslator struct {
-	isOpenRouter  bool
-	model         string
-	hasOpenTool   bool
-	openToolIndex uint64
-	openToolID    string
-	openToolArgs  strings.Builder
-	sawRefusal    bool
-	finishEmitted bool
+	isOpenRouter     bool
+	model            string
+	hasOpenTool      bool
+	openToolIndex    uint64
+	openToolID       string
+	openToolArgs     strings.Builder
+	sawRefusal       bool
+	finishEmitted    bool
+	reasoningDetails reasoningDetails
+}
+
+// appendReasoningDetails appends the collected reasoning_details, once the answer's last block has
+// ended.
+func (t *chatStreamTranslator) appendReasoningDetails(chunks []StreamingChunk) ([]StreamingChunk, error) {
+	encrypted, ok, err := t.reasoningDetails.take()
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		chunks = append(chunks, ThinkingEncryptedChunk{Encrypted: encrypted})
+	}
+	return chunks, nil
 }
 
 func (t *chatStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) {
@@ -897,6 +1093,10 @@ func (t *chatStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) 
 			t.openToolID = ""
 			t.openToolArgs.Reset()
 			chunks = append(chunks, ToolUseStopChunk{})
+		}
+		chunks, err := t.appendReasoningDetails(chunks)
+		if err != nil {
+			return nil, err
 		}
 		if !t.finishEmitted {
 			t.finishEmitted = true
@@ -934,6 +1134,12 @@ func (t *chatStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) 
 	if choices, ok := jsonSlice(val, "choices"); ok && len(choices) > 0 {
 		if choice, ok := choices[0].(map[string]any); ok {
 			if delta, ok := jsonMap(choice, "delta"); ok {
+				if text := chatReasoningText(delta); text != "" {
+					chunks = append(chunks, ThinkingDeltaChunk{Text: text})
+				}
+				if t.isOpenRouter && !t.finishEmitted {
+					t.reasoningDetails.addDelta(delta)
+				}
 				if refusal, ok := jsonString(delta, "refusal"); ok && refusal != "" {
 					t.sawRefusal = true
 					chunks = append(chunks, TextDeltaChunk{Text: refusal})
@@ -992,6 +1198,9 @@ func (t *chatStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) 
 					} else {
 						chunks = append(chunks, ToolUseStopChunk{})
 					}
+				}
+				if chunks, err = t.appendReasoningDetails(chunks); err != nil {
+					return nil, err
 				}
 				t.finishEmitted = true
 				fr := mapChatFinishReason(frStr, true)

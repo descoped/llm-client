@@ -1689,7 +1689,7 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 	}
 	for _, e := range AllReasoningEfforts() {
 		switch e {
-		case ReasoningNone, ReasoningMinimal, ReasoningLow, ReasoningMedium, ReasoningHigh:
+		case ReasoningNone, ReasoningMinimal, ReasoningLow, ReasoningMedium, ReasoningHigh, ReasoningXhigh, ReasoningMax:
 		default:
 			t.Fatalf("unhandled ReasoningEffort: %v", e)
 		}
@@ -2053,7 +2053,7 @@ func TestReviewRegressionsFailClosed(t *testing.T) {
 		t.Fatalf("unexpected safe headers: %v", safe)
 	}
 
-	// 7. OpenAI Chat omits ThinkingBlock on replay and fails closed on invalid block placements.
+	// 7. OpenAI Chat never replays a ThinkingBlock in the visible content and fails closed on invalid block placements.
 	chatBody, err := buildChatBody(LlmRequest{
 		Model: "qwen3-coder",
 		Messages: []Message{
@@ -2069,9 +2069,9 @@ func TestReviewRegressionsFailClosed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildChatBody: %v", err)
 	}
-	bodyJSON, _ := marshalJSONNoEscape(chatBody)
-	if strings.Contains(string(bodyJSON), "private chain of thought") {
-		t.Fatalf("OpenAI Chat leaked private thinking into wire payload: %s", string(bodyJSON))
+	replayed := chatBody["messages"].([]any)[1].(map[string]any)
+	if replayed["content"] != "visible answer" || replayed["reasoning_content"] != "private chain of thought" {
+		t.Fatalf("OpenAI Chat must replay thinking apart from the content: %v", replayed)
 	}
 	if _, err := buildChatBody(LlmRequest{
 		Model: "qwen3-coder",
