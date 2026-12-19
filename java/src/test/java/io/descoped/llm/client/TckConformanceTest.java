@@ -1748,6 +1748,7 @@ final class TckConformanceTest {
                             expM);
                     checkPublished(i, "tool_use", actual.toolUse(), expM);
                     checkPublished(i, "structured_outputs", actual.structuredOutputs(), expM);
+                    checkPublished(i, "web_search", actual.webSearch(), expM);
                 }
             } else if ("error".equals(outcome)) {
                 if (actualErr == null) {

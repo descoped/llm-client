@@ -1,5 +1,6 @@
 import { LlmClientError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
+import { isProviderKind, type ProviderKind } from "./profile.js";
 
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonObject | JsonArray;
@@ -20,8 +21,30 @@ export type MediaSource =
   | { readonly kind: "base64"; readonly media_type: string; readonly data: string }
   | { readonly kind: "url"; readonly url: string };
 
+/** One source of a `text` block in a response (`spec/v0.1.md` §2.4). */
+export interface Citation {
+  readonly url: string;
+  readonly title?: string;
+  /** Text of the source. */
+  readonly cited_text?: string;
+  /**
+   * Where the cited part of the block's text begins, counted in Unicode code points: in
+   * `[...text]`, not in `text`, whose indices are UTF-16 code units.
+   */
+  readonly start?: number;
+  /** Where it ends, exclusive. Absent, as `start`, when the provider names no part. */
+  readonly end?: number;
+  /** Anthropic's opaque reference to the source, sent back with the block. */
+  readonly encrypted?: string;
+}
+
 export type ContentBlock =
-  | { readonly kind: "text"; readonly text: string }
+  | {
+      readonly kind: "text";
+      readonly text: string;
+      /** The sources a provider gives for this text. */
+      readonly citations?: readonly Citation[];
+    }
   /** An image for the model to read, in a `user` message. */
   | { readonly kind: "image"; readonly source: MediaSource }
   /** A PDF for the model to read, in a `user` message. */
@@ -45,7 +68,16 @@ export type ContentBlock =
       readonly signature?: string;
       readonly encrypted?: string;
     }
-  | { readonly kind: "redacted_thinking"; readonly data: string };
+  | { readonly kind: "redacted_thinking"; readonly data: string }
+  /**
+   * What a provider did with a tool it runs itself, as its own JSON object. Send it back
+   * unchanged; only the same provider reads it.
+   */
+  | {
+      readonly kind: "provider_tool";
+      readonly provider: ProviderKind;
+      readonly data: JsonObject;
+    };
 
 export interface Message {
   readonly role: Role;
@@ -54,6 +86,14 @@ export interface Message {
 
 export function textBlock(text: string): ContentBlock {
   return { kind: "text", text };
+}
+
+/** A text block with its sources; without any, the field is left out. */
+export function citedText(
+  text: string,
+  citations: readonly Citation[],
+): Extract<ContentBlock, { kind: "text" }> {
+  return { kind: "text", text, ...(citations.length > 0 ? { citations } : {}) };
 }
 
 export function imageBlock(source: MediaSource): ContentBlock {
@@ -134,6 +174,38 @@ export interface ToolDefinition {
   readonly input_schema: JsonValue;
 }
 
+/** An approximate place to search from. */
+export interface UserLocation {
+  readonly city?: string;
+  readonly region?: string;
+  /** ISO 3166-1 alpha-2 code. */
+  readonly country?: string;
+  /** IANA time zone name. */
+  readonly timezone?: string;
+}
+
+/**
+ * A tool the provider runs itself (`spec/v0.1.md` §2.4): a search of the web, or reading pages by
+ * their address. A provider refuses an option it has no field for. A tool takes `allowed_domains`
+ * or `blocked_domains`, not both.
+ */
+export type ProviderTool =
+  | {
+      readonly kind: "web_search";
+      readonly max_uses?: number;
+      readonly allowed_domains?: readonly string[];
+      readonly blocked_domains?: readonly string[];
+      readonly user_location?: UserLocation;
+    }
+  | {
+      readonly kind: "web_fetch";
+      readonly max_uses?: number;
+      readonly allowed_domains?: readonly string[];
+      readonly blocked_domains?: readonly string[];
+      /** Most tokens of a page the model gets to read. */
+      readonly max_content_tokens?: number;
+    };
+
 export type ToolChoice =
   | { readonly kind: "auto" }
   | { readonly kind: "none" }
@@ -167,6 +239,8 @@ export interface LlmRequest {
   readonly messages: readonly Message[];
   readonly max_tokens: number;
   readonly tools: readonly ToolDefinition[];
+  /** Tools the provider runs itself; omitted from the JSON form when empty. */
+  readonly provider_tools?: readonly ProviderTool[];
   readonly tool_choice?: ToolChoice;
   readonly response_format: ResponseFormat;
   readonly sampling: Sampling;
@@ -180,6 +254,7 @@ export interface LlmRequestInput {
   readonly messages: readonly Message[];
   readonly max_tokens: number;
   readonly tools?: readonly ToolDefinition[];
+  readonly provider_tools?: readonly ProviderTool[];
   readonly tool_choice?: ToolChoice;
   readonly response_format?: ResponseFormat;
   readonly sampling?: Sampling;
@@ -193,6 +268,9 @@ export function createRequest(input: LlmRequestInput): LlmRequest {
     messages: input.messages,
     max_tokens: input.max_tokens,
     tools: input.tools ?? [],
+    ...(input.provider_tools !== undefined && input.provider_tools.length > 0
+      ? { provider_tools: input.provider_tools }
+      : {}),
     ...(input.tool_choice !== undefined ? { tool_choice: input.tool_choice } : {}),
     response_format: input.response_format ?? { kind: "auto" },
     sampling: input.sampling ?? {},
@@ -219,12 +297,19 @@ export type FinishReason =
   | { readonly kind: "max_tokens" }
   | { readonly kind: "stop_sequence" }
   | { readonly kind: "tool_use" }
+  /**
+   * The provider stopped in the middle of its own tool calls. Send the answer back as the last
+   * message to continue it.
+   */
+  | { readonly kind: "paused" }
   | { readonly kind: "filtered"; readonly reason: SafetyCategory };
 
 export interface TokenUsage {
   readonly input_tokens: number;
   readonly output_tokens: number;
   readonly cached_tokens: number;
+  /** Searches the provider reports; absent when it reports no count. */
+  readonly web_search_requests?: number;
 }
 
 export interface UpstreamRoute {
@@ -254,6 +339,7 @@ export function responseText(resp: LlmResponse): string {
       case "tool_result":
       case "thinking":
       case "redacted_thinking":
+      case "provider_tool":
         break;
       default:
         assertNever(block, "unhandled ContentBlock");
@@ -276,6 +362,7 @@ export function responseThinking(resp: LlmResponse): string {
       case "tool_use":
       case "tool_result":
       case "redacted_thinking":
+      case "provider_tool":
         break;
       default:
         assertNever(block, "unhandled ContentBlock");
@@ -300,6 +387,7 @@ export function responseToolUses(
       case "tool_result":
       case "thinking":
       case "redacted_thinking":
+      case "provider_tool":
         break;
       default:
         assertNever(block, "unhandled ContentBlock");
@@ -419,7 +507,9 @@ export type ProviderCapability =
   | "tool_use"
   | "structured_outputs"
   | "multi_turn_reasoning"
-  | "prompt_caching";
+  | "prompt_caching"
+  | "web_search"
+  | "web_fetch";
 
 export const ALL_PROVIDER_CAPABILITIES: readonly ProviderCapability[] = [
   "basic_completion",
@@ -428,6 +518,8 @@ export const ALL_PROVIDER_CAPABILITIES: readonly ProviderCapability[] = [
   "structured_outputs",
   "multi_turn_reasoning",
   "prompt_caching",
+  "web_search",
+  "web_fetch",
 ] as const;
 
 export interface ModelSpec {
@@ -461,14 +553,26 @@ export interface ModelInfo {
   readonly reasoning_efforts?: readonly ReasoningEffort[];
   readonly tool_use?: boolean;
   readonly structured_outputs?: boolean;
+  /** Whether the model takes the `web_search` provider tool. */
+  readonly web_search?: boolean;
 }
 
 export type StreamingChunk =
   | { readonly kind: "text_delta"; readonly text: string }
+  /** Closes the current text block; sent only when another one follows directly. */
+  | { readonly kind: "text_stop" }
+  /** A source of the current text block, or of the last one when none is open. */
+  | { readonly kind: "citation"; readonly citation: Citation }
   | { readonly kind: "thinking_delta"; readonly text: string }
   | { readonly kind: "thinking_signature"; readonly signature: string }
   | { readonly kind: "thinking_encrypted"; readonly encrypted: string }
   | { readonly kind: "redacted_thinking"; readonly data: string }
+  /** A whole `provider_tool` block. */
+  | {
+      readonly kind: "provider_tool";
+      readonly provider: ProviderKind;
+      readonly data: JsonObject;
+    }
   | { readonly kind: "tool_use_start"; readonly id: string; readonly name: string }
   | { readonly kind: "tool_use_delta"; readonly partial_args: string }
   | { readonly kind: "tool_use_signature"; readonly signature: string }
@@ -577,6 +681,21 @@ function optionalNonNegInt(
   return v;
 }
 
+function optionalArray(
+  obj: Record<string, unknown>,
+  field: string,
+  label: string,
+): readonly unknown[] | undefined {
+  const v = obj[field];
+  if (v === undefined || v === null) {
+    return undefined;
+  }
+  if (!Array.isArray(v)) {
+    throw LlmClientError.configuration(`${label}.${field} must be an array`);
+  }
+  return v;
+}
+
 function isJsonValue(value: unknown): value is JsonValue {
   if (
     value === null ||
@@ -644,7 +763,9 @@ export function parseProviderCapability(value: unknown): ProviderCapability {
   throw LlmClientError.configuration(`invalid capability '${String(value)}'`);
 }
 
-const CONTENT_TEXT_KEYS = new Set(["kind", "text"]);
+const CONTENT_TEXT_KEYS = new Set(["kind", "text", "citations"]);
+const CONTENT_PROVIDER_TOOL_KEYS = new Set(["kind", "provider", "data"]);
+const CITATION_KEYS = new Set(["url", "title", "cited_text", "start", "end", "encrypted"]);
 const CONTENT_IMAGE_KEYS = new Set(["kind", "source"]);
 const CONTENT_DOCUMENT_KEYS = new Set(["kind", "source", "filename"]);
 const SOURCE_BASE64_KEYS = new Set(["kind", "media_type", "data"]);
@@ -673,13 +794,41 @@ function parseMediaSource(value: unknown): MediaSource {
   }
 }
 
+function parseProviderKind(value: unknown): ProviderKind {
+  if (isProviderKind(value)) {
+    return value;
+  }
+  throw LlmClientError.configuration(`invalid provider kind '${String(value)}'`);
+}
+
+export function parseCitation(value: unknown): Citation {
+  const obj = assertObject(value, "Citation");
+  rejectUnknownKeys(obj, CITATION_KEYS, "Citation");
+  const title = optionalString(obj, "title", "Citation");
+  const cited_text = optionalString(obj, "cited_text", "Citation");
+  const start = optionalNonNegInt(obj, "start", "Citation");
+  const end = optionalNonNegInt(obj, "end", "Citation");
+  const encrypted = optionalString(obj, "encrypted", "Citation");
+  return {
+    url: requireString(obj, "url", "Citation"),
+    ...(title !== undefined ? { title } : {}),
+    ...(cited_text !== undefined ? { cited_text } : {}),
+    ...(start !== undefined ? { start } : {}),
+    ...(end !== undefined ? { end } : {}),
+    ...(encrypted !== undefined ? { encrypted } : {}),
+  };
+}
+
 export function parseContentBlock(value: unknown): ContentBlock {
   const obj = assertObject(value, "ContentBlock");
   const kind = requireString(obj, "kind", "ContentBlock");
   switch (kind) {
     case "text":
       rejectUnknownKeys(obj, CONTENT_TEXT_KEYS, "ContentBlock.text");
-      return { kind: "text", text: requireString(obj, "text", "ContentBlock.text") };
+      return citedText(
+        requireString(obj, "text", "ContentBlock.text"),
+        (optionalArray(obj, "citations", "ContentBlock.text") ?? []).map(parseCitation),
+      );
     case "image":
       rejectUnknownKeys(obj, CONTENT_IMAGE_KEYS, "ContentBlock.image");
       return { kind: "image", source: parseMediaSource(obj["source"]) };
@@ -725,6 +874,13 @@ export function parseContentBlock(value: unknown): ContentBlock {
         kind: "redacted_thinking",
         data: requireString(obj, "data", "ContentBlock.redacted_thinking"),
       };
+    case "provider_tool":
+      rejectUnknownKeys(obj, CONTENT_PROVIDER_TOOL_KEYS, "ContentBlock.provider_tool");
+      return {
+        kind: "provider_tool",
+        provider: parseProviderKind(obj["provider"]),
+        data: requireJsonObject(obj, "data", "ContentBlock.provider_tool"),
+      };
     default:
       throw LlmClientError.configuration(`unknown ContentBlock kind '${kind}'`);
   }
@@ -753,6 +909,90 @@ export function parseToolDefinition(value: unknown): ToolDefinition {
     description: requireString(obj, "description", "ToolDefinition"),
     input_schema: requireJsonValue(obj, "input_schema", "ToolDefinition"),
   };
+}
+
+const WEB_SEARCH_KEYS = new Set([
+  "kind",
+  "max_uses",
+  "allowed_domains",
+  "blocked_domains",
+  "user_location",
+]);
+const WEB_FETCH_KEYS = new Set([
+  "kind",
+  "max_uses",
+  "allowed_domains",
+  "blocked_domains",
+  "max_content_tokens",
+]);
+const USER_LOCATION_KEYS = new Set(["city", "region", "country", "timezone"]);
+
+function parseUserLocation(value: unknown): UserLocation {
+  const obj = assertObject(value, "UserLocation");
+  rejectUnknownKeys(obj, USER_LOCATION_KEYS, "UserLocation");
+  const city = optionalString(obj, "city", "UserLocation");
+  const region = optionalString(obj, "region", "UserLocation");
+  const country = optionalString(obj, "country", "UserLocation");
+  const timezone = optionalString(obj, "timezone", "UserLocation");
+  return {
+    ...(city !== undefined ? { city } : {}),
+    ...(region !== undefined ? { region } : {}),
+    ...(country !== undefined ? { country } : {}),
+    ...(timezone !== undefined ? { timezone } : {}),
+  };
+}
+
+function parseDomains(
+  obj: Record<string, unknown>,
+  field: string,
+  label: string,
+): readonly string[] | undefined {
+  return optionalArray(obj, field, label)?.map((domain) => {
+    if (typeof domain !== "string") {
+      throw LlmClientError.configuration(`${label}.${field} must be an array of strings`);
+    }
+    return domain;
+  });
+}
+
+export function parseProviderTool(value: unknown): ProviderTool {
+  const obj = assertObject(value, "ProviderTool");
+  const kind = requireString(obj, "kind", "ProviderTool");
+  const label = `ProviderTool.${kind}`;
+  const common = (): Omit<Extract<ProviderTool, { kind: "web_search" }>, "kind"> => {
+    const max_uses = optionalNonNegInt(obj, "max_uses", label);
+    const allowed_domains = parseDomains(obj, "allowed_domains", label);
+    const blocked_domains = parseDomains(obj, "blocked_domains", label);
+    return {
+      ...(max_uses !== undefined ? { max_uses } : {}),
+      ...(allowed_domains !== undefined ? { allowed_domains } : {}),
+      ...(blocked_domains !== undefined ? { blocked_domains } : {}),
+    };
+  };
+  switch (kind) {
+    case "web_search": {
+      rejectUnknownKeys(obj, WEB_SEARCH_KEYS, label);
+      const location = obj["user_location"];
+      return {
+        kind,
+        ...common(),
+        ...(location !== undefined && location !== null
+          ? { user_location: parseUserLocation(location) }
+          : {}),
+      };
+    }
+    case "web_fetch": {
+      rejectUnknownKeys(obj, WEB_FETCH_KEYS, label);
+      const max_content_tokens = optionalNonNegInt(obj, "max_content_tokens", label);
+      return {
+        kind,
+        ...common(),
+        ...(max_content_tokens !== undefined ? { max_content_tokens } : {}),
+      };
+    }
+    default:
+      throw LlmClientError.configuration(`unknown ProviderTool kind '${kind}'`);
+  }
 }
 
 const TOOL_CHOICE_SIMPLE_KEYS = new Set(["kind"]);
@@ -817,6 +1057,7 @@ const REQUEST_KEYS = new Set([
   "messages",
   "max_tokens",
   "tools",
+  "provider_tools",
   "tool_choice",
   "response_format",
   "sampling",
@@ -842,6 +1083,10 @@ export function parseLlmRequest(value: unknown): LlmRequest {
     }
     tools = obj["tools"].map(parseToolDefinition);
   }
+
+  const provider_tools = (optionalArray(obj, "provider_tools", "LlmRequest") ?? []).map(
+    parseProviderTool,
+  );
 
   let tool_choice: ToolChoice | undefined;
   if (obj["tool_choice"] !== undefined && obj["tool_choice"] !== null) {
@@ -873,6 +1118,7 @@ export function parseLlmRequest(value: unknown): LlmRequest {
     messages,
     max_tokens,
     tools,
+    ...(provider_tools.length > 0 ? { provider_tools } : {}),
     ...(tool_choice !== undefined ? { tool_choice } : {}),
     response_format,
     sampling,
@@ -919,6 +1165,7 @@ export function parseFinishReason(value: unknown): FinishReason {
     case "max_tokens":
     case "stop_sequence":
     case "tool_use":
+    case "paused":
       rejectUnknownKeys(obj, FINISH_SIMPLE_KEYS, `FinishReason.${kind}`);
       return { kind };
     case "filtered":
@@ -929,15 +1176,22 @@ export function parseFinishReason(value: unknown): FinishReason {
   }
 }
 
-const TOKEN_USAGE_KEYS = new Set(["input_tokens", "output_tokens", "cached_tokens"]);
+const TOKEN_USAGE_KEYS = new Set([
+  "input_tokens",
+  "output_tokens",
+  "cached_tokens",
+  "web_search_requests",
+]);
 
 export function parseTokenUsage(value: unknown): TokenUsage {
   const obj = assertObject(value, "TokenUsage");
   rejectUnknownKeys(obj, TOKEN_USAGE_KEYS, "TokenUsage");
+  const web_search_requests = optionalNonNegInt(obj, "web_search_requests", "TokenUsage");
   return {
     input_tokens: requireNonNegInt(obj, "input_tokens", "TokenUsage"),
     output_tokens: requireNonNegInt(obj, "output_tokens", "TokenUsage"),
     cached_tokens: requireNonNegInt(obj, "cached_tokens", "TokenUsage"),
+    ...(web_search_requests !== undefined ? { web_search_requests } : {}),
   };
 }
 
@@ -1038,7 +1292,8 @@ const CHUNK_ENC_KEYS = new Set(["kind", "encrypted"]);
 const CHUNK_DATA_KEYS = new Set(["kind", "data"]);
 const CHUNK_TU_START_KEYS = new Set(["kind", "id", "name"]);
 const CHUNK_TU_DELTA_KEYS = new Set(["kind", "partial_args"]);
-const CHUNK_TU_STOP_KEYS = new Set(["kind"]);
+const CHUNK_STOP_KEYS = new Set(["kind"]);
+const CHUNK_CITATION_KEYS = new Set(["kind", "citation"]);
 const CHUNK_MSG_DELTA_KEYS = new Set(["kind", "finish_reason", "usage"]);
 const CHUNK_MODEL_KEYS = new Set(["kind", "model"]);
 const CHUNK_ROUTE_KEYS = new Set(["kind", "route"]);
@@ -1050,6 +1305,12 @@ export function parseStreamingChunk(value: unknown): StreamingChunk {
     case "text_delta":
       rejectUnknownKeys(obj, CHUNK_TEXT_KEYS, "StreamingChunk.text_delta");
       return { kind: "text_delta", text: requireString(obj, "text", "StreamingChunk.text_delta") };
+    case "text_stop":
+      rejectUnknownKeys(obj, CHUNK_STOP_KEYS, "StreamingChunk.text_stop");
+      return { kind: "text_stop" };
+    case "citation":
+      rejectUnknownKeys(obj, CHUNK_CITATION_KEYS, "StreamingChunk.citation");
+      return { kind: "citation", citation: parseCitation(obj["citation"]) };
     case "thinking_delta":
       rejectUnknownKeys(obj, CHUNK_TEXT_KEYS, "StreamingChunk.thinking_delta");
       return {
@@ -1074,6 +1335,13 @@ export function parseStreamingChunk(value: unknown): StreamingChunk {
         kind: "redacted_thinking",
         data: requireString(obj, "data", "StreamingChunk.redacted_thinking"),
       };
+    case "provider_tool":
+      rejectUnknownKeys(obj, CONTENT_PROVIDER_TOOL_KEYS, "StreamingChunk.provider_tool");
+      return {
+        kind: "provider_tool",
+        provider: parseProviderKind(obj["provider"]),
+        data: requireJsonObject(obj, "data", "StreamingChunk.provider_tool"),
+      };
     case "tool_use_start":
       rejectUnknownKeys(obj, CHUNK_TU_START_KEYS, "StreamingChunk.tool_use_start");
       return {
@@ -1094,7 +1362,7 @@ export function parseStreamingChunk(value: unknown): StreamingChunk {
         signature: requireString(obj, "signature", "StreamingChunk.tool_use_signature"),
       };
     case "tool_use_stop":
-      rejectUnknownKeys(obj, CHUNK_TU_STOP_KEYS, "StreamingChunk.tool_use_stop");
+      rejectUnknownKeys(obj, CHUNK_STOP_KEYS, "StreamingChunk.tool_use_stop");
       return { kind: "tool_use_stop" };
     case "message_delta": {
       rejectUnknownKeys(obj, CHUNK_MSG_DELTA_KEYS, "StreamingChunk.message_delta");

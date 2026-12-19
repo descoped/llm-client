@@ -1,6 +1,6 @@
 use crate::adapters::{
-    DEFAULT_DOCUMENT_NAME, extract_single_system_text, is_openai_quota_code, media_url,
-    parse_openai_error, parse_openai_models_list,
+    DEFAULT_DOCUMENT_NAME, TextBlocks, extract_single_system_text, is_openai_quota_code, media_url,
+    parse_openai_error, parse_openai_models_list, put, url_citation, wire_location,
 };
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::egress::{
@@ -12,9 +12,9 @@ use crate::provider::{ChunkStream, ClientOptions, LlmProvider, preflight_check};
 use crate::schema::is_strict_conformant;
 use crate::sse::SseEvent;
 use crate::types::{
-    ContentBlock, FinishReason, LlmRequest, LlmResponse, MediaSource, ModelInfo,
-    ProviderCapability, ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage,
-    ToolChoice,
+    Citation, ContentBlock, FinishReason, LlmRequest, LlmResponse, MediaSource, ModelInfo,
+    ProviderCapability, ProviderTool, ResponseFormat, Role, SafetyCategory, StreamingChunk,
+    TokenUsage, ToolChoice,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -54,6 +54,7 @@ impl OpenAiResponsesProvider {
                 ProviderCapability::StructuredOutputs,
                 ProviderCapability::MultiTurnReasoning,
                 ProviderCapability::PromptCaching,
+                ProviderCapability::WebSearch,
             ])
         });
         let egress = HttpEgress::new(options, &profile)?;
@@ -221,6 +222,41 @@ fn classify_openai_error(resp: &ErrorResponse<'_>, model: &str) -> LlmProviderEr
     }
 }
 
+fn provider_tool(
+    tool: &ProviderTool,
+    body: &mut Map<String, Value>,
+) -> Result<Value, LlmProviderError> {
+    match tool {
+        ProviderTool::WebSearch(search) => {
+            let mut wire = Map::new();
+            wire.insert("type".into(), json!("web_search"));
+            let mut filters = Map::new();
+            put(
+                &mut filters,
+                "allowed_domains",
+                search.allowed_domains.as_ref(),
+            );
+            put(
+                &mut filters,
+                "blocked_domains",
+                search.blocked_domains.as_ref(),
+            );
+            if !filters.is_empty() {
+                wire.insert("filters".into(), Value::Object(filters));
+            }
+            let location = search.user_location.as_ref().map(wire_location);
+            put(&mut wire, "user_location", location.as_ref());
+            // OpenAI limits the calls of all its tools together, and search is the only one sent.
+            put(body, "max_tool_calls", search.max_uses.as_ref());
+            Ok(Value::Object(wire))
+        }
+        // Refused pre-flight (spec §2.5 step 5): OpenAI has no such tool.
+        ProviderTool::WebFetch(_) => Err(LlmProviderError::CapabilityUnsupported {
+            capability: ProviderCapability::WebFetch,
+        }),
+    }
+}
+
 fn build_responses_body(request: &LlmRequest, stream: bool) -> Result<Value, LlmProviderError> {
     let instructions = extract_single_system_text(&request.messages)?;
     let mut input_items: Vec<Value> = Vec::new();
@@ -251,7 +287,7 @@ fn build_responses_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
         };
         for block in &msg.content {
             match block {
-                ContentBlock::Text { text } => {
+                ContentBlock::Text { text, .. } => {
                     pending_parts.push(json!({ "type": text_part_type, "text": text }));
                 }
                 ContentBlock::Image { source } => {
@@ -325,6 +361,12 @@ fn build_responses_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
                     input_items.push(Value::Object(item));
                 }
                 ContentBlock::RedactedThinking { .. } => {}
+                ContentBlock::ProviderTool { provider, data } => {
+                    if *provider == ProviderKind::Openai {
+                        flush_parts(&mut pending_parts, &mut input_items);
+                        input_items.push(Value::Object(data.clone()));
+                    }
+                }
             }
         }
         flush_parts(&mut pending_parts, &mut input_items);
@@ -340,8 +382,8 @@ fn build_responses_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
     if let Some(inst) = instructions {
         body.insert("instructions".into(), json!(inst));
     }
-    if !request.tools.is_empty() {
-        let tools: Vec<Value> = request
+    if !request.tools.is_empty() || !request.provider_tools.is_empty() {
+        let mut tools: Vec<Value> = request
             .tools
             .iter()
             .map(|t| {
@@ -354,6 +396,9 @@ fn build_responses_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
                 })
             })
             .collect();
+        for tool in &request.provider_tools {
+            tools.push(provider_tool(tool, &mut body)?);
+        }
         body.insert("tools".into(), Value::Array(tools));
     }
     if let Some(ref tc) = request.tool_choice {
@@ -416,7 +461,13 @@ fn parse_responses_usage(usage_val: Option<&Value>) -> TokenUsage {
         input_tokens,
         output_tokens,
         cached_tokens,
+        web_search_requests: None,
     }
+}
+
+fn parse_annotation(annotation: &Value) -> Option<Citation> {
+    (annotation.get("type").and_then(Value::as_str) == Some("url_citation"))
+        .then(|| url_citation(annotation))?
 }
 
 fn parse_responses_body(
@@ -446,7 +497,17 @@ fn parse_responses_body(
                                     if let Some(t) = p.get("text").and_then(Value::as_str)
                                         && !t.is_empty()
                                     {
-                                        content.push(ContentBlock::text(t));
+                                        let citations = p
+                                            .get("annotations")
+                                            .and_then(Value::as_array)
+                                            .map(|a| {
+                                                a.iter().filter_map(parse_annotation).collect()
+                                            })
+                                            .unwrap_or_default();
+                                        content.push(ContentBlock::Text {
+                                            text: t.to_string(),
+                                            citations,
+                                        });
                                     }
                                 }
                                 Some("refusal") => {
@@ -524,6 +585,14 @@ fn parse_responses_body(
                         signature: None,
                     });
                 }
+                "web_search_call" => {
+                    if let Some(data) = item.as_object() {
+                        content.push(ContentBlock::ProviderTool {
+                            provider: ProviderKind::Openai,
+                            data: data.clone(),
+                        });
+                    }
+                }
                 "refusal" => {
                     saw_refusal = true;
                     if let Some(t) = item.get("refusal").and_then(Value::as_str)
@@ -557,7 +626,10 @@ fn parse_responses_body(
     if saw_cut_call {
         match finish_reason {
             FinishReason::MaxTokens | FinishReason::Filtered { .. } => {}
-            FinishReason::EndTurn | FinishReason::ToolUse | FinishReason::StopSequence => {
+            FinishReason::EndTurn
+            | FinishReason::ToolUse
+            | FinishReason::StopSequence
+            | FinishReason::Paused => {
                 return Err(LlmProviderError::parse(
                     "OpenAI function_call cut off in a completed response",
                 ));
@@ -681,6 +753,14 @@ struct ResponsesStreamTranslator {
     call_args: BTreeMap<u64, String>,
     saw_refusal: bool,
     saw_tool_call: bool,
+    /// The open text part, by output and content index.
+    text: TextBlocks<(u64, u64)>,
+}
+
+/// The output and content index of the part an event is about.
+fn part_key(event: &Value) -> (u64, u64) {
+    let index = |name| event.get(name).and_then(Value::as_u64).unwrap_or(0);
+    (index("output_index"), index("content_index"))
 }
 
 /// Tool arguments parsed as the aggregator parses them: empty or `null` is an empty object, and
@@ -774,6 +854,13 @@ impl ResponsesStreamTranslator {
                         chunks.push(StreamingChunk::ThinkingEncrypted {
                             encrypted: enc.to_string(),
                         });
+                    } else if ty == "web_search_call"
+                        && let Some(data) = val.get("item").and_then(Value::as_object)
+                    {
+                        chunks.push(StreamingChunk::ProviderTool {
+                            provider: ProviderKind::Openai,
+                            data: data.clone(),
+                        });
                     }
                 }
             }
@@ -781,9 +868,14 @@ impl ResponsesStreamTranslator {
                 if let Some(delta) = val.get("delta").and_then(Value::as_str)
                     && !delta.is_empty()
                 {
-                    chunks.push(StreamingChunk::TextDelta {
-                        text: delta.to_string(),
-                    });
+                    self.text.push(&mut chunks, part_key(&val), delta);
+                }
+            }
+            "response.output_text.annotation.added" => {
+                if self.text.is_open(&part_key(&val))
+                    && let Some(citation) = val.get("annotation").and_then(parse_annotation)
+                {
+                    chunks.push(StreamingChunk::Citation { citation });
                 }
             }
             "response.refusal.delta" => {
@@ -791,9 +883,7 @@ impl ResponsesStreamTranslator {
                 if let Some(delta) = val.get("delta").and_then(Value::as_str)
                     && !delta.is_empty()
                 {
-                    chunks.push(StreamingChunk::TextDelta {
-                        text: delta.to_string(),
-                    });
+                    self.text.push(&mut chunks, part_key(&val), delta);
                 }
             }
             "response.function_call_arguments.delta" => {
@@ -859,6 +949,7 @@ impl ResponsesStreamTranslator {
             }
             _ => {}
         }
+        self.text.after(&chunks);
         Ok(chunks)
     }
 }

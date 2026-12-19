@@ -20,6 +20,8 @@ import { isStrictConformant } from "../schema.js";
 import type { SseEvent } from "../sse.js";
 import {
   isPlainObject,
+  citedText,
+  type Citation,
   type ContentBlock,
   type FinishReason,
   type JsonObject,
@@ -27,6 +29,7 @@ import {
   type LlmResponse,
   type ModelInfo,
   type ProviderCapability,
+  type ProviderTool,
   type StreamingChunk,
   type TokenUsage,
   parseJson,
@@ -46,6 +49,12 @@ import {
   parseOpenAiModelsList,
   DEFAULT_DOCUMENT_NAME,
   mediaUrl,
+  citationsIn,
+  providerToolBlock,
+  setOptions,
+  TextBlocks,
+  urlCitation,
+  wireLocation,
 } from "./shared.js";
 
 export const OPENAI_DEFAULT_BASE_URL = "https://api.openai.com";
@@ -57,6 +66,7 @@ const DEFAULT_OPENAI_CAPABILITIES: readonly ProviderCapability[] = [
   "structured_outputs",
   "multi_turn_reasoning",
   "prompt_caching",
+  "web_search",
 ];
 
 export class OpenAiResponsesProvider implements LlmProvider {
@@ -245,6 +255,31 @@ export class OpenAiResponsesProvider implements LlmProvider {
   }
 }
 
+function wireProviderTool(tool: ProviderTool): Record<string, unknown> {
+  switch (tool.kind) {
+    case "web_search": {
+      const filters = setOptions({
+        allowed_domains: tool.allowed_domains,
+        blocked_domains: tool.blocked_domains,
+      });
+      return setOptions({
+        type: "web_search",
+        filters: Object.keys(filters).length > 0 ? filters : undefined,
+        user_location: wireLocation(tool.user_location),
+      });
+    }
+    case "web_fetch":
+      // Refused pre-flight (spec §2.5 step 5): OpenAI has no such tool.
+      throw LlmClientError.capabilityUnsupported("web_fetch");
+    default:
+      return assertNever(tool, "unhandled ProviderTool");
+  }
+}
+
+function parseAnnotation(annotation: Record<string, unknown>): Citation | undefined {
+  return annotation["type"] === "url_citation" ? urlCitation(annotation) : undefined;
+}
+
 function buildResponsesBody(request: LlmRequest, stream: boolean): Record<string, unknown> {
   const instructions = extractSingleSystemText(request.messages);
   const inputItems: unknown[] = [];
@@ -327,6 +362,12 @@ function buildResponsesBody(request: LlmRequest, stream: boolean): Record<string
         }
         case "redacted_thinking":
           break;
+        case "provider_tool":
+          if (block.provider === "openai") {
+            flushParts();
+            inputItems.push(block.data);
+          }
+          break;
         default:
           assertNever(block, "unhandled ContentBlock");
       }
@@ -346,14 +387,24 @@ function buildResponsesBody(request: LlmRequest, stream: boolean): Record<string
     body["instructions"] = instructions;
   }
 
-  if (request.tools.length > 0) {
-    body["tools"] = request.tools.map((t) => ({
-      type: "function",
-      name: t.name,
-      description: t.description,
-      parameters: t.input_schema,
-      strict: isStrictConformant(t.input_schema),
-    }));
+  const providerTools = request.provider_tools ?? [];
+  if (request.tools.length > 0 || providerTools.length > 0) {
+    body["tools"] = [
+      ...request.tools.map((t) => ({
+        type: "function",
+        name: t.name,
+        description: t.description,
+        parameters: t.input_schema,
+        strict: isStrictConformant(t.input_schema),
+      })),
+      ...providerTools.map(wireProviderTool),
+    ];
+  }
+  for (const tool of providerTools) {
+    // OpenAI limits the calls of all its tools together, and search is the only one sent.
+    if (tool.max_uses !== undefined) {
+      body["max_tool_calls"] = tool.max_uses;
+    }
   }
 
   if (request.tool_choice !== undefined) {
@@ -518,7 +569,7 @@ function parseResponsesBody(val: unknown, fallbackModel: string): LlmResponse {
             if (pType === "output_text") {
               const t = asNonEmptyString(p["text"]);
               if (t !== undefined) {
-                content.push({ kind: "text", text: t });
+                content.push(citedText(t, citationsIn(p["annotations"], parseAnnotation)));
               }
             } else if (pType === "refusal") {
               sawRefusal = true;
@@ -566,6 +617,8 @@ function parseResponsesBody(val: unknown, fallbackModel: string): LlmResponse {
         }
         sawToolCall = true;
         content.push({ kind: "tool_use", id, name, input });
+      } else if (ty === "web_search_call") {
+        content.push(providerToolBlock("openai", item));
       } else if (ty === "refusal") {
         sawRefusal = true;
         const t = asNonEmptyString(item["refusal"]);
@@ -597,6 +650,7 @@ function parseResponsesBody(val: unknown, fallbackModel: string): LlmResponse {
       case "end_turn":
       case "tool_use":
       case "stop_sequence":
+      case "paused":
         throw LlmClientError.parse("OpenAI function_call cut off in a completed response");
       default:
         assertNever(finishReason, "unhandled FinishReason");
@@ -626,11 +680,18 @@ function toolArgsObject(raw: string): JsonObject | undefined {
   }
 }
 
+/** The output and content index of the part an event is about. */
+function partKey(event: Record<string, unknown>): string {
+  const index = (name: string): number => nonNegIntField(event, name) ?? 0;
+  return `${index("output_index")}/${index("content_index")}`;
+}
+
 class ResponsesStreamTranslator {
   readonly #model: string;
   #openItems = new Map<number, { kind: string; args: string }>();
   #sawRefusal = false;
   #sawToolCall = false;
+  readonly #text = new TextBlocks();
 
   constructor(model: string) {
     this.#model = model;
@@ -703,13 +764,23 @@ class ResponsesStreamTranslator {
           if (enc !== undefined) {
             chunks.push({ kind: "thinking_encrypted", encrypted: enc });
           }
+        } else if (item !== undefined && item["type"] === "web_search_call") {
+          chunks.push(providerToolBlock("openai", item));
         }
         break;
       }
       case "response.output_text.delta": {
         const delta = asNonEmptyString(root["delta"]);
         if (delta !== undefined) {
-          chunks.push({ kind: "text_delta", text: delta });
+          this.#text.push(chunks, partKey(root), delta);
+        }
+        break;
+      }
+      case "response.output_text.annotation.added": {
+        if (this.#text.isOpen(partKey(root))) {
+          for (const found of citationsIn([root["annotation"]], parseAnnotation)) {
+            chunks.push({ kind: "citation", citation: found });
+          }
         }
         break;
       }
@@ -717,7 +788,7 @@ class ResponsesStreamTranslator {
         this.#sawRefusal = true;
         const delta = asNonEmptyString(root["delta"]);
         if (delta !== undefined) {
-          chunks.push({ kind: "text_delta", text: delta });
+          this.#text.push(chunks, partKey(root), delta);
         }
         break;
       }
@@ -783,6 +854,7 @@ class ResponsesStreamTranslator {
         break;
     }
 
+    this.#text.after(chunks);
     return chunks;
   }
 }

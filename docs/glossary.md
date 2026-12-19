@@ -29,8 +29,9 @@ or `unspecified`). It is safe for health checks, logs, and status output because
 ## Capability
 
 A closed `ProviderCapability` value (`basic_completion`, `streaming`, `tool_use`, `structured_outputs`,
-`multi_turn_reasoning`, or `prompt_caching`) advertised by a provider or model. Preflight rejects requests that need an
-unadvertised capability with `capability_unsupported` before any network call. See [Providers](guide/providers.md).
+`multi_turn_reasoning`, `prompt_caching`, `web_search`, or `web_fetch`) advertised by a provider or model. Preflight
+rejects requests that need an unadvertised capability with `capability_unsupported` before any network call. See
+[Providers](guide/providers.md).
 
 ## Cassette
 
@@ -43,6 +44,11 @@ any of the six languages. See [Cassettes](guide/cassettes.md).
 A caller-supplied list of `ModelSpec` entries defining canonical model IDs, aliases, provider keys, limits, and
 capabilities. `resolve_model_route` matches requests against the catalog, and `reconcile_catalog` compares it with live
 `list_models` results. See [Models and routing](guide/models-and-routing.md).
+
+## Citation
+
+A source the provider gives for a `text` block of its answer: a `url`, and where reported a title, cited text and the
+part of the text it belongs to. See [Web search and fetch](guide/web-search.md#sources).
 
 ## Credential
 
@@ -65,8 +71,8 @@ bodies, SSE lines and SSE events, and honours cooperative cancellation. See [Arc
 ## Finish reason
 
 The closed `FinishReason` value on `LlmResponse` stating why generation stopped (`end_turn`, `max_tokens`,
-`stop_sequence`, `tool_use`, or `filtered` with a `SafetyCategory`). Both unary and streaming paths normalize `end_turn`
-to `tool_use` when the response contains tool calls. See [Responses](guide/responses.md).
+`stop_sequence`, `tool_use`, `paused`, or `filtered` with a `SafetyCategory`). Both unary and streaming paths normalize
+`end_turn` to `tool_use` when the response contains tool calls. See [Responses](guide/responses.md).
 
 ## Limiter
 
@@ -104,7 +110,8 @@ the manifest in CI. See [TCK](developer/tck.md).
 
 The local validation pass (`preflight_check`) that runs before any HTTP request leaves the client. It checks
 cancellation, `model`, `max_tokens`, unique non-empty tool names, advertised capabilities, JSON Schema dialect rules,
-finite `temperature` and `top_p`, `sampling.top_k`, `reasoning: none` on Gemini, and images and PDFs. See [Requests](guide/requests.md).
+finite `temperature` and `top_p`, `sampling.top_k`, `reasoning: none` on Gemini, images and PDFs, and the options of
+provider tools. See [Requests](guide/requests.md).
 
 ## Profile
 
@@ -117,6 +124,11 @@ A validated, immutable, secret-free `ProviderProfile` describing one configured 
 The closed `ProviderKind` enum (`openai`, `openai_compatible`, `gemini`, `anthropic`, or `openrouter`) selecting a
 profile's wire protocol adapter. Multiple profiles may share the same provider kind with distinct endpoints or
 credentials. See [Providers](guide/providers.md).
+
+## Provider tool
+
+A tool the provider runs on its own servers during a call (`ProviderTool`: `web_search` or `web_fetch`), as opposed to a
+`ToolDefinition`, which your code runs. See [Web search and fetch](guide/web-search.md).
 
 ## Reasoning signature
 

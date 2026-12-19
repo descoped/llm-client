@@ -274,6 +274,18 @@ func PreflightCheck(ctx context.Context, provider LlmProvider, req LlmRequest, s
 		}
 		seenTools[tool.Name] = struct{}{}
 	}
+	seenKinds := make(map[ProviderCapability]struct{}, len(req.ProviderTools))
+	for _, tool := range req.ProviderTools {
+		// Go-only, and here because every later step reads the tool.
+		if tool == nil || isPointerVariant(tool) {
+			return NewConfigurationError("request.provider_tools must be ProviderTool values, not nil or pointers")
+		}
+		kind := providerToolCapability(tool)
+		if _, dup := seenKinds[kind]; dup {
+			return NewConfigurationError("each kind of provider tool may be given once")
+		}
+		seenKinds[kind] = struct{}{}
+	}
 	caps := provider.Capabilities()
 	if len(req.Tools) > 0 && !caps.Has(CapabilityToolUse) {
 		return NewCapabilityUnsupportedError(CapabilityToolUse)
@@ -286,6 +298,11 @@ func PreflightCheck(ctx context.Context, provider LlmProvider, req LlmRequest, s
 	}
 	if req.PromptCaching && !caps.Has(CapabilityPromptCaching) {
 		return NewCapabilityUnsupportedError(CapabilityPromptCaching)
+	}
+	for _, tool := range req.ProviderTools {
+		if kind := providerToolCapability(tool); !caps.Has(kind) || !hasWireForm(provider.Kind(), tool) {
+			return NewCapabilityUnsupportedError(kind)
+		}
 	}
 	if js, isSchema := req.ResponseFormat.(ResponseFormatJSONSchema); isSchema {
 		if v := ValidateDialect(js.Schema); v != nil {
@@ -319,11 +336,83 @@ func PreflightCheck(ctx context.Context, provider LlmProvider, req LlmRequest, s
 			}
 		}
 	}
+	for _, tool := range req.ProviderTools {
+		if err := checkProviderTool(provider.Kind(), req.ToolChoice, tool); err != nil {
+			return err
+		}
+	}
 	if err := refuseNonValueVariants(req); err != nil {
 		return err
 	}
 	if !wellFormedText(reflect.ValueOf(req), map[visit]bool{}) {
 		return NewConfigurationError(errNotWellFormed)
+	}
+	return nil
+}
+
+// providerToolCapability is the capability a provider must have for tool.
+func providerToolCapability(tool ProviderTool) ProviderCapability {
+	switch tool.(type) {
+	case WebSearchTool:
+		return CapabilityWebSearch
+	case WebFetchTool:
+		return CapabilityWebFetch
+	}
+	return ""
+}
+
+// hasWireForm reports whether the provider's wire has a form for the tool (spec §7), whatever the
+// caller's capabilities say.
+func hasWireForm(kind ProviderKind, tool ProviderTool) bool {
+	switch kind {
+	case ProviderKindGemini, ProviderKindAnthropic, ProviderKindOpenRouter:
+		return true
+	case ProviderKindOpenAI:
+		switch tool.(type) {
+		case WebSearchTool:
+			return true
+		case WebFetchTool:
+			return false
+		}
+	case ProviderKindOpenAICompatible:
+		return false
+	}
+	return false
+}
+
+// checkProviderTool refuses a provider tool whose options this provider cannot be sent (spec §2.5,
+// step 10).
+func checkProviderTool(kind ProviderKind, toolChoice ToolChoice, tool ProviderTool) error {
+	var allowed, blocked []string
+	var location *UserLocation
+	hasOptions := false
+	switch t := tool.(type) {
+	case WebSearchTool:
+		allowed, blocked, location = t.AllowedDomains, t.BlockedDomains, t.UserLocation
+		hasOptions = t.MaxUses != nil || location != nil
+	case WebFetchTool:
+		allowed, blocked = t.AllowedDomains, t.BlockedDomains
+		hasOptions = t.MaxUses != nil || t.MaxContentTokens != nil
+	}
+	hasOptions = hasOptions || allowed != nil || blocked != nil
+	if allowed != nil && blocked != nil {
+		return NewConfigurationError("a provider tool takes allowed_domains or blocked_domains, not both")
+	}
+	if (allowed != nil && len(allowed) == 0) || (blocked != nil && len(blocked) == 0) {
+		return NewConfigurationError("a provider tool's domain list must not be empty")
+	}
+	if location != nil && *location == (UserLocation{}) {
+		return NewConfigurationError("user_location needs at least one field")
+	}
+	switch kind {
+	case ProviderKindGemini:
+		if hasOptions {
+			return NewConfigurationError("Gemini's web search and fetch take no options")
+		}
+		if _, none := toolChoice.(ToolChoiceNone); none {
+			return NewConfigurationError("Gemini uses a provider tool even when tool_choice is none; leave the tool out")
+		}
+	case ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindOpenRouter, ProviderKindAnthropic:
 	}
 	return nil
 }
@@ -363,7 +452,7 @@ func checkMedia(provider LlmProvider, role Role, block ContentBlock) error {
 				return NewConfigurationError("Chat Completions takes a PDF only as base64 data, not by URL")
 			}
 		}
-	case TextBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock:
+	case TextBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock, ProviderToolBlock:
 	}
 	return nil
 }
@@ -477,7 +566,7 @@ func mediaSourceOf(block ContentBlock) (MediaSource, bool) {
 		return b.Source, true
 	case DocumentBlock:
 		return b.Source, true
-	case TextBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock:
+	case TextBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock, ProviderToolBlock:
 	}
 	return nil, false
 }

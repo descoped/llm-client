@@ -2,7 +2,7 @@
 title: Streaming
 description: >-
   Stream a response chunk by chunk with dispatch_stream and fold it into the same LlmResponse dispatch returns.
-order: 9
+order: 10
 section: Core
 ---
 
@@ -60,7 +60,7 @@ and token usage, produces this output.
 Hello
 Hello
 FinishReasonEndTurn(kind='end_turn')
-TokenUsage(input_tokens=10, output_tokens=2, cached_tokens=0)
+TokenUsage(input_tokens=10, output_tokens=2, cached_tokens=0, web_search_requests=None)
 ```
 
 The first line is printed live by `on_chunk` as text deltas arrive. The next three lines come from the returned
@@ -77,12 +77,15 @@ flowchart LR
     fin --> resp["LlmResponse"]
 ```
 
-Each vendor adapter maps wire SSE frames into a closed set of twelve `StreamingChunk` kinds. See
+Each vendor adapter maps wire SSE frames into a closed set of fifteen `StreamingChunk` kinds. See
 [Names across languages](names.md) for the exact type and method names in Rust, TypeScript, Java, and Go.
 
 | Chunk kind | Python class | Fields and meaning |
 | --- | --- | --- |
 | `text_delta` | `TextDeltaChunk` | `text`; answer text fragment |
+| `text_stop` | `TextStopChunk` | Closes the open text block; sent only when another one follows directly |
+| `citation` | `CitationChunk` | `citation`; a [source](web-search.md#sources) of the open text block, or of the last one when none is open |
+| `provider_tool` | `ProviderToolChunk` | `provider`, `data`; a whole [`provider_tool` block](web-search.md#what-the-provider-did) |
 | `thinking_delta` | `ThinkingDeltaChunk` | `text`; reasoning text fragment |
 | `thinking_signature` | `ThinkingSignatureChunk` | `signature`; opaque signature fragment for the open thinking block |
 | `thinking_encrypted` | `ThinkingEncryptedChunk` | `encrypted`; encrypted reasoning fragment for the open thinking block |

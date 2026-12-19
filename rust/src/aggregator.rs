@@ -1,6 +1,6 @@
 use crate::error::AggregatorError;
 use crate::types::{
-    ContentBlock, FinishReason, LlmResponse, StreamingChunk, TokenUsage, UpstreamRoute,
+    Citation, ContentBlock, FinishReason, LlmResponse, StreamingChunk, TokenUsage, UpstreamRoute,
 };
 use serde_json::Value;
 
@@ -17,6 +17,7 @@ struct ToolUseInFlight {
 pub struct StreamAggregator {
     content: Vec<ContentBlock>,
     text_buf: Option<String>,
+    citations_buf: Vec<Citation>,
     thinking_buf: Option<String>,
     thinking_signature_buf: Option<String>,
     thinking_encrypted_buf: Option<String>,
@@ -41,6 +42,8 @@ impl StreamAggregator {
                     .get_or_insert_with(String::new)
                     .push_str(&text);
             }
+            StreamingChunk::TextStop => self.flush_text(),
+            StreamingChunk::Citation { citation } => self.push_citation(citation),
             StreamingChunk::ThinkingDelta { text } => {
                 self.flush_text();
                 if self.thinking_signature_buf.is_some() || self.thinking_encrypted_buf.is_some() {
@@ -66,6 +69,12 @@ impl StreamAggregator {
                 self.flush_text();
                 self.flush_thinking();
                 self.content.push(ContentBlock::RedactedThinking { data });
+            }
+            StreamingChunk::ProviderTool { provider, data } => {
+                self.flush_text();
+                self.flush_thinking();
+                self.content
+                    .push(ContentBlock::ProviderTool { provider, data });
             }
             StreamingChunk::ToolUseStart { id, name } => {
                 self.flush_text();
@@ -159,7 +168,7 @@ impl StreamAggregator {
                 | FinishReason::Filtered { .. } => {
                     self.tool_use_buf = None;
                 }
-                FinishReason::EndTurn | FinishReason::ToolUse => {
+                FinishReason::EndTurn | FinishReason::ToolUse | FinishReason::Paused => {
                     return Err(AggregatorError::UnterminatedToolUse);
                 }
             }
@@ -182,7 +191,17 @@ impl StreamAggregator {
         if let Some(text) = self.text_buf.take()
             && !text.is_empty()
         {
-            self.content.push(ContentBlock::Text { text });
+            let citations = std::mem::take(&mut self.citations_buf);
+            self.content.push(ContentBlock::Text { text, citations });
+        }
+    }
+
+    /// A citation belongs to the open text block, or else to the last one in `content`.
+    fn push_citation(&mut self, citation: Citation) {
+        if self.text_buf.as_ref().is_some_and(|text| !text.is_empty()) {
+            self.citations_buf.push(citation);
+        } else {
+            push_to_last_text(&mut self.content, citation);
         }
     }
 
@@ -196,6 +215,25 @@ impl StreamAggregator {
                 signature,
                 encrypted,
             });
+        }
+    }
+}
+
+/// Adds `citation` to the last text block; without one it is dropped (spec §4.2).
+pub(crate) fn push_to_last_text(content: &mut [ContentBlock], citation: Citation) {
+    for block in content.iter_mut().rev() {
+        match block {
+            ContentBlock::Text { citations, .. } => {
+                citations.push(citation);
+                return;
+            }
+            ContentBlock::Image { .. }
+            | ContentBlock::Document { .. }
+            | ContentBlock::ToolUse { .. }
+            | ContentBlock::ToolResult { .. }
+            | ContentBlock::Thinking { .. }
+            | ContentBlock::RedactedThinking { .. }
+            | ContentBlock::ProviderTool { .. } => {}
         }
     }
 }

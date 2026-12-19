@@ -19,6 +19,8 @@ import {
 import type { SseEvent } from "../sse.js";
 import {
   isPlainObject,
+  citedText,
+  type Citation,
   type ContentBlock,
   type FinishReason,
   type JsonObject,
@@ -26,6 +28,8 @@ import {
   type LlmResponse,
   type ModelInfo,
   type ProviderCapability,
+  type Message,
+  type ProviderTool,
   type SafetyCategory,
   type StreamingChunk,
   type TokenUsage,
@@ -36,15 +40,21 @@ import {
   asNonEmptyString,
   asRecord,
   asString,
+  citation,
+  citationsIn,
   decodeUtf8Lossy,
   decodeUtf8Strict,
   encodeQueryValue,
   extractSingleSystemText,
   jsonBody,
   nonNegIntField,
+  providerToolBlock,
   publishedFacts,
   rateLimitReason,
+  setOptions,
   sumTokenCounts,
+  TextBlocks,
+  wireLocation,
 } from "./shared.js";
 
 const utf8Encoder = new TextEncoder();
@@ -60,6 +70,8 @@ const DEFAULT_ANTHROPIC_CAPABILITIES: readonly ProviderCapability[] = [
   "structured_outputs",
   "multi_turn_reasoning",
   "prompt_caching",
+  "web_search",
+  "web_fetch",
 ];
 
 export class AnthropicProvider implements LlmProvider {
@@ -354,12 +366,62 @@ function mediaSource(source: MediaSource): Record<string, unknown> {
   }
 }
 
+/** An answer with a provider tool can be the last message: Anthropic goes on with it (spec §7). */
+function continuesPausedAnswer(message: Message): boolean {
+  return (
+    message.role === "assistant" &&
+    message.content.some(
+      (block) => block.kind === "provider_tool" && block.provider === "anthropic",
+    )
+  );
+}
+
+/** The citations Anthropic gave, which it wants back with their text. */
+function wireCitations(citations: readonly Citation[]): unknown[] {
+  return citations
+    .filter((c) => c.encrypted !== undefined)
+    .map((c) => ({
+      type: "web_search_result_location",
+      cited_text: c.cited_text ?? "",
+      url: c.url,
+      title: c.title ?? null,
+      encrypted_index: c.encrypted,
+    }));
+}
+
+function wireProviderTool(tool: ProviderTool): Record<string, unknown> {
+  switch (tool.kind) {
+    case "web_search":
+      return setOptions({
+        type: "web_search_20250305",
+        name: "web_search",
+        max_uses: tool.max_uses,
+        allowed_domains: tool.allowed_domains,
+        blocked_domains: tool.blocked_domains,
+        user_location: wireLocation(tool.user_location),
+      });
+    case "web_fetch":
+      return setOptions({
+        type: "web_fetch_20250910",
+        name: "web_fetch",
+        max_uses: tool.max_uses,
+        allowed_domains: tool.allowed_domains,
+        blocked_domains: tool.blocked_domains,
+        max_content_tokens: tool.max_content_tokens,
+      });
+    default:
+      return assertNever(tool, "unhandled ProviderTool");
+  }
+}
+
 function buildAnthropicBody(request: LlmRequest, stream: boolean): Record<string, unknown> {
   const systemText = extractSingleSystemText(request.messages);
   const nonSystem = request.messages.filter((m) => m.role !== "system");
   const lastMsg = nonSystem[nonSystem.length - 1];
-  if (lastMsg === undefined || lastMsg.role !== "user") {
-    throw LlmClientError.internal("Anthropic conversation must end on a user turn");
+  if (lastMsg === undefined || (lastMsg.role !== "user" && !continuesPausedAnswer(lastMsg))) {
+    throw LlmClientError.internal(
+      "Anthropic conversation must end on a user turn or a paused answer",
+    );
   }
 
   const messages: unknown[] = [];
@@ -381,8 +443,19 @@ function buildAnthropicBody(request: LlmRequest, stream: boolean): Record<string
     const blocks: unknown[] = [];
     for (const block of msg.content) {
       switch (block.kind) {
-        case "text":
-          blocks.push({ type: "text", text: block.text });
+        case "text": {
+          const citations = wireCitations(block.citations ?? []);
+          blocks.push({
+            type: "text",
+            text: block.text,
+            ...(citations.length > 0 ? { citations } : {}),
+          });
+          break;
+        }
+        case "provider_tool":
+          if (block.provider === "anthropic") {
+            blocks.push(block.data);
+          }
           break;
         case "image":
           blocks.push({ type: "image", source: mediaSource(block.source) });
@@ -450,12 +523,16 @@ function buildAnthropicBody(request: LlmRequest, stream: boolean): Record<string
   if (request.prompt_caching === true) {
     body["cache_control"] = { type: "ephemeral" };
   }
-  if (request.tools.length > 0) {
-    body["tools"] = request.tools.map((t) => ({
+  const tools = [
+    ...request.tools.map((t) => ({
       name: t.name,
       description: t.description,
       input_schema: t.input_schema,
-    }));
+    })),
+    ...(request.provider_tools ?? []).map(wireProviderTool),
+  ];
+  if (tools.length > 0) {
+    body["tools"] = tools;
   }
   if (request.tool_choice !== undefined) {
     const tc = request.tool_choice;
@@ -533,21 +610,67 @@ function buildAnthropicBody(request: LlmRequest, stream: boolean): Record<string
   return body;
 }
 
-function parseAnthropicUsage(usageVal: unknown): TokenUsage {
+/** The counts of a `usage` object, each `undefined` when it is not reported. */
+interface AnthropicCounts {
+  readonly input?: number | undefined;
+  readonly cacheCreation?: number | undefined;
+  readonly cacheRead?: number | undefined;
+  readonly output?: number | undefined;
+  readonly searches?: number | undefined;
+}
+
+function readCounts(usageVal: unknown): AnthropicCounts {
   const u = asRecord(usageVal);
-  if (u === undefined) {
-    return { input_tokens: 0, output_tokens: 0, cached_tokens: 0 };
-  }
-  const baseIn = nonNegIntField(u, "input_tokens") ?? 0;
-  const cacheCreate = nonNegIntField(u, "cache_creation_input_tokens") ?? 0;
-  const cacheRead = nonNegIntField(u, "cache_read_input_tokens") ?? 0;
-  const outputTokens = nonNegIntField(u, "output_tokens") ?? 0;
   return {
-    input_tokens: sumTokenCounts(baseIn, cacheCreate, cacheRead),
-    output_tokens: outputTokens,
-    cached_tokens: cacheRead,
+    input: nonNegIntField(u, "input_tokens"),
+    cacheCreation: nonNegIntField(u, "cache_creation_input_tokens"),
+    cacheRead: nonNegIntField(u, "cache_read_input_tokens"),
+    output: nonNegIntField(u, "output_tokens"),
+    searches: nonNegIntField(asRecord(u?.["server_tool_use"]), "web_search_requests"),
   };
 }
+
+/** The counts of `message_delta` in place of those of `message_start`, where it reports them. */
+function updateCounts(held: AnthropicCounts, later: AnthropicCounts): AnthropicCounts {
+  return {
+    input: later.input ?? held.input,
+    cacheCreation: later.cacheCreation ?? held.cacheCreation,
+    cacheRead: later.cacheRead ?? held.cacheRead,
+    output: later.output ?? held.output,
+    searches: later.searches ?? held.searches,
+  };
+}
+
+function tokenUsage(counts: AnthropicCounts): TokenUsage {
+  const cacheRead = counts.cacheRead ?? 0;
+  return {
+    input_tokens: sumTokenCounts(counts.input ?? 0, counts.cacheCreation ?? 0, cacheRead),
+    output_tokens: counts.output ?? 0,
+    cached_tokens: cacheRead,
+    ...(counts.searches !== undefined ? { web_search_requests: counts.searches } : {}),
+  };
+}
+
+/** A search result that backs a text; other kinds of location have no URL. */
+function parseCitation(location: Record<string, unknown>): Citation | undefined {
+  return location["type"] === "web_search_result_location"
+    ? citation({
+        url: asNonEmptyString(location["url"]),
+        title: asNonEmptyString(location["title"]),
+        cited_text: asNonEmptyString(location["cited_text"]),
+        start: undefined,
+        end: undefined,
+        encrypted: asNonEmptyString(location["encrypted_index"]),
+      })
+    : undefined;
+}
+
+/** Blocks of the tools Anthropic runs itself, kept whole. */
+const PROVIDER_TOOL_BLOCKS: ReadonlySet<string | undefined> = new Set([
+  "server_tool_use",
+  "web_search_tool_result",
+  "web_fetch_tool_result",
+]);
 
 function mapAnthropicStopReason(
   stopReason: string | undefined,
@@ -564,6 +687,8 @@ function mapAnthropicStopReason(
       return { kind: "stop_sequence" };
     case "tool_use":
       return { kind: "tool_use" };
+    case "pause_turn":
+      return { kind: "paused" };
     case "refusal": {
       const rawCat = asString(asRecord(stopDetails)?.["category"]);
       let category: SafetyCategory;
@@ -612,7 +737,7 @@ function parseAnthropicBody(val: unknown, fallbackModel: string): LlmResponse {
       if (bType === "text") {
         const t = asNonEmptyString(b["text"]);
         if (t !== undefined) {
-          content.push({ kind: "text", text: t });
+          content.push(citedText(t, citationsIn(b["citations"], parseCitation)));
         }
       } else if (bType === "thinking") {
         const text = asString(b["thinking"]) ?? "";
@@ -640,6 +765,8 @@ function parseAnthropicBody(val: unknown, fallbackModel: string): LlmResponse {
           throw LlmClientError.parse("Anthropic tool_use.input must be a JSON object");
         }
         content.push({ kind: "tool_use", id, name, input });
+      } else if (PROVIDER_TOOL_BLOCKS.has(bType)) {
+        content.push(providerToolBlock("anthropic", b));
       }
     }
   }
@@ -648,19 +775,46 @@ function parseAnthropicBody(val: unknown, fallbackModel: string): LlmResponse {
     asString(root["stop_reason"]),
     root["stop_details"],
   );
+  // A call cut off by the token limit: a stream never closes its block (spec §7).
+  const last = content.at(-1);
+  if (
+    finishReason.kind === "max_tokens" &&
+    last?.kind === "provider_tool" &&
+    last.data["type"] === "server_tool_use"
+  ) {
+    content.pop();
+  }
   const modelId = asNonEmptyString(root["model"]) ?? fallbackModel;
 
   return {
     content,
     finish_reason: finishReason,
-    usage: parseAnthropicUsage(root["usage"]),
+    usage: tokenUsage(readCounts(root["usage"])),
     model_id: modelId,
   };
 }
 
+function serverToolInput(json: string): JsonObject {
+  let input: unknown;
+  try {
+    input = parseWireJson(json);
+  } catch {
+    input = undefined;
+  }
+  if (!isPlainObject(input)) {
+    throw LlmClientError.parse("Anthropic server_tool_use.input must be a JSON object");
+  }
+  return input as JsonObject;
+}
+
 class AnthropicStreamTranslator {
   readonly #model: string;
-  #baseUsage: TokenUsage = { input_tokens: 0, output_tokens: 0, cached_tokens: 0 };
+  #counts: AnthropicCounts = {};
+  readonly #text = new TextBlocks();
+  /** The citations of the open text block, which arrive before its text. */
+  #citations: Citation[] = [];
+  /** The open provider tool block and the joined fragments of its input. */
+  #providerTool: { readonly data: Record<string, unknown>; input: string } | undefined;
   #blockKinds = new Map<number, string>();
 
   constructor(model: string) {
@@ -696,7 +850,7 @@ class AnthropicStreamTranslator {
           if (m !== undefined) {
             chunks.push({ kind: "model_id", model: m });
           }
-          this.#baseUsage = parseAnthropicUsage(msg["usage"]);
+          this.#counts = readCounts(msg["usage"]);
         }
         break;
       }
@@ -715,6 +869,8 @@ class AnthropicStreamTranslator {
             if (d !== undefined) {
               chunks.push({ kind: "redacted_thinking", data: d });
             }
+          } else if (PROVIDER_TOOL_BLOCKS.has(kind)) {
+            this.#providerTool = { data: cb, input: "" };
           }
         }
         break;
@@ -726,8 +882,10 @@ class AnthropicStreamTranslator {
           if (dType === "text_delta") {
             const t = asNonEmptyString(delta["text"]);
             if (t !== undefined) {
-              chunks.push({ kind: "text_delta", text: t });
+              this.#text.push(chunks, String(nonNegIntField(root, "index") ?? 0), t);
             }
+          } else if (dType === "citations_delta") {
+            this.#citations.push(...citationsIn([delta["citation"]], parseCitation));
           } else if (dType === "thinking_delta") {
             const t = asNonEmptyString(delta["thinking"]);
             if (t !== undefined) {
@@ -740,7 +898,9 @@ class AnthropicStreamTranslator {
             }
           } else if (dType === "input_json_delta") {
             const p = asNonEmptyString(delta["partial_json"]);
-            if (p !== undefined) {
+            if (p !== undefined && this.#providerTool !== undefined) {
+              this.#providerTool.input += p;
+            } else if (p !== undefined) {
               chunks.push({ kind: "tool_use_delta", partial_args: p });
             }
           }
@@ -754,6 +914,22 @@ class AnthropicStreamTranslator {
         if (kind === "tool_use") {
           chunks.push({ kind: "tool_use_stop" });
         }
+        if (this.#text.isOpen(String(idx))) {
+          for (const held of this.#citations) {
+            chunks.push({ kind: "citation", citation: held });
+          }
+        }
+        this.#citations = [];
+        if (this.#providerTool !== undefined) {
+          const { data: block, input } = this.#providerTool;
+          this.#providerTool = undefined;
+          chunks.push(
+            providerToolBlock(
+              "anthropic",
+              input.length > 0 ? { ...block, input: serverToolInput(input) } : block,
+            ),
+          );
+        }
         break;
       }
       case "message_delta": {
@@ -765,12 +941,8 @@ class AnthropicStreamTranslator {
         let usage: TokenUsage | undefined;
         const rawUsage = asRecord(root["usage"]);
         if (rawUsage !== undefined) {
-          const out = nonNegIntField(rawUsage, "output_tokens");
-          usage = {
-            input_tokens: this.#baseUsage.input_tokens,
-            output_tokens: out !== undefined ? out : this.#baseUsage.output_tokens,
-            cached_tokens: this.#baseUsage.cached_tokens,
-          };
+          this.#counts = updateCounts(this.#counts, readCounts(rawUsage));
+          usage = tokenUsage(this.#counts);
         }
         chunks.push({
           kind: "message_delta",
@@ -808,6 +980,7 @@ class AnthropicStreamTranslator {
         break;
     }
 
+    this.#text.after(chunks);
     return chunks;
   }
 }
@@ -853,7 +1026,7 @@ function capabilityFacts(
   capabilities: Record<string, unknown> | undefined,
 ): Pick<
   { [K in keyof ModelInfo]: ModelInfo[K] | undefined },
-  "input_modalities" | "reasoning_efforts" | "structured_outputs"
+  "input_modalities" | "reasoning_efforts" | "structured_outputs" | "web_search"
 > {
   const image = isSupported(capabilities?.["image_input"]);
   const document = isSupported(capabilities?.["pdf_input"]);
@@ -874,5 +1047,6 @@ function capabilityFacts(
             ...levels.filter((level) => adaptive && isSupported(effort[level]) === true),
           ],
     structured_outputs: isSupported(capabilities?.["structured_outputs"]),
+    web_search: isSupported(asRecord(capabilities?.["server_tools"])?.["web_search"]),
   };
 }

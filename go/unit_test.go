@@ -1701,6 +1701,8 @@ func TestPointerVariantsOfClosedTypesFailClosed(t *testing.T) {
 	}
 	cases := map[string]func(*LlmRequest){
 		"pointer tool choice":     func(r *LlmRequest) { r.ToolChoice = &ToolChoiceNone{} },
+		"nil provider tool":       func(r *LlmRequest) { r.ProviderTools = []ProviderTool{nil} },
+		"pointer provider tool":   func(r *LlmRequest) { r.ProviderTools = []ProviderTool{&WebSearchTool{}} },
 		"pointer response format": func(r *LlmRequest) { r.ResponseFormat = &ResponseFormatAuto{} },
 		"pointer content block": func(r *LlmRequest) {
 			r.Messages = []Message{{Role: RoleUser, Content: []ContentBlock{&TextBlock{Text: "hi"}}}}

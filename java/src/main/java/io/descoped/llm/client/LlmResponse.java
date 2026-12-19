@@ -47,13 +47,14 @@ public record LlmResponse(
         StringBuilder out = new StringBuilder();
         for (ContentBlock block : content) {
             switch (block) {
-                case ContentBlock.Text(var text) -> out.append(text);
+                case ContentBlock.Text(var text, _) -> out.append(text);
                 case ContentBlock.Image _,
                         ContentBlock.Document _,
                         ContentBlock.ToolUse _,
                         ContentBlock.ToolResult _,
                         ContentBlock.Thinking _,
-                        ContentBlock.RedactedThinking _ -> {}
+                        ContentBlock.RedactedThinking _,
+                        ContentBlock.ProviderTool _ -> {}
             }
         }
         return out.toString();
@@ -75,7 +76,8 @@ public record LlmResponse(
                         ContentBlock.Document _,
                         ContentBlock.ToolUse _,
                         ContentBlock.ToolResult _,
-                        ContentBlock.RedactedThinking _ -> {}
+                        ContentBlock.RedactedThinking _,
+                        ContentBlock.ProviderTool _ -> {}
             }
         }
         return out.toString();
@@ -97,7 +99,8 @@ public record LlmResponse(
                         ContentBlock.Document _,
                         ContentBlock.ToolResult _,
                         ContentBlock.Thinking _,
-                        ContentBlock.RedactedThinking _ -> {}
+                        ContentBlock.RedactedThinking _,
+                        ContentBlock.ProviderTool _ -> {}
             }
         }
         return List.copyOf(out);

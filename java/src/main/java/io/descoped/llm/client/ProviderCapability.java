@@ -17,7 +17,11 @@ public enum ProviderCapability {
     /** Multi-turn reasoning / thinking blocks. */
     MULTI_TURN_REASONING("multi_turn_reasoning"),
     /** Prompt caching support. */
-    PROMPT_CACHING("prompt_caching");
+    PROMPT_CACHING("prompt_caching"),
+    /** Web search the provider runs itself. */
+    WEB_SEARCH("web_search"),
+    /** Web fetch the provider runs itself. */
+    WEB_FETCH("web_fetch");
 
     private final String wireValue;
 
@@ -50,6 +54,8 @@ public enum ProviderCapability {
             case "structured_outputs" -> STRUCTURED_OUTPUTS;
             case "multi_turn_reasoning" -> MULTI_TURN_REASONING;
             case "prompt_caching" -> PROMPT_CACHING;
+            case "web_search" -> WEB_SEARCH;
+            case "web_fetch" -> WEB_FETCH;
             default ->
                     throw new IllegalArgumentException(
                             "Unknown ProviderCapability: '" + raw + "'");

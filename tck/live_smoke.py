@@ -129,7 +129,7 @@ OK = re.compile(
 # A check sending one request per parameter (sampling) names each refused one `<name>:refused`.
 REFUSED_PARAM = re.compile(r"\b(\w+):refused\b")
 # What the vendor chose not to do, reported on an ok line: not a failure of the client.
-VENDOR_NOTE = re.compile(r"\b(not_cached|not_reasoned)\b")
+VENDOR_NOTE = re.compile(r"\b(not_cached|not_cited|not_reasoned)\b")
 FAIL = re.compile(r"\[smoke\] FAIL (\w+)")
 # A runner calls with ResilientRetry and reports every HTTP attempt (its status, "none" when no
 # response head arrived, and the time to the head or the failure; a retried one adds the wait the
@@ -145,7 +145,7 @@ CALL = re.compile(
 # gemini cache a long prompt on their own); they and openrouter add the edge checks: every request
 # feature their adapters map. A check a model refuses with a 400 is reported as refused_by_model, not failed.
 # openai and gemini cache as best effort: a prompt_cache reply that reads nothing back is reported
-# ok with not_cached. An openai model decides whether to reason: a thinking_replay turn without
+# ok with not_cached, and a web_search answer that names no source with not_cited. An openai model decides whether to reason: a thinking_replay turn without
 # reasoning is ok with not_reasoned.
 CHECKS = ("unary_text", "stream_text", "tool_roundtrip", "structured_output", "list_models")
 EDGE_CHECKS = (
@@ -163,6 +163,8 @@ EDGE_CHECKS = (
     "stream_tool",
     "tool_loop",
     "media_input",
+    "web_search",
+    "web_fetch",
     "thinking_replay",
     "cancel_stream",
     "error_unknown_model",
@@ -171,14 +173,18 @@ EDGE_CHECKS = (
 EDGE_VENDORS = ("anthropic", "openai", "gemini", "openrouter")
 # The openrouter adapter does not offer prompt caching.
 NO_PROMPT_CACHE = ("openrouter",)
+# OpenAI has no web fetch.
+NO_WEB_FETCH = ("openai",)
 
 
 def checks_for(vendor: str) -> tuple[str, ...]:
     if vendor not in EDGE_VENDORS:
         return CHECKS
-    if vendor in NO_PROMPT_CACHE:
-        return tuple(c for c in EDGE_CHECKS if c != "prompt_cache")
-    return EDGE_CHECKS
+    left_out = {
+        "prompt_cache": vendor in NO_PROMPT_CACHE,
+        "web_fetch": vendor in NO_WEB_FETCH,
+    }
+    return tuple(c for c in EDGE_CHECKS if not left_out.get(c))
 
 
 def paid_calls(vendor: str) -> int:
@@ -188,11 +194,12 @@ def paid_calls(vendor: str) -> int:
     gemini add prompt_cache (two), unicode, reasoning (five levels; gemini's none is refused before
     the network), max_tokens, sampling (three; openai's top_k is refused before the network),
     structured_reasoning, tool_choice_required, tool_choice_named, parallel_tools (two),
-    stream_tool, tool_loop (up to six), media_input, thinking_replay (two), cancel_stream.
+    stream_tool, tool_loop (up to six), media_input, web_search (two), web_fetch (not openai),
+    thinking_replay (two), cancel_stream. A vendor bills each web search on top.
     """
     if vendor not in EDGE_VENDORS:
         return 5
-    return 31 if vendor in NO_PROMPT_CACHE else 33
+    return 36 - 2 * (vendor in NO_PROMPT_CACHE) - (vendor in NO_WEB_FETCH)
 
 
 class SecretFileError(Exception):

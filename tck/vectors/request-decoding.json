@@ -138,6 +138,72 @@
         "max_tokens": 64
       },
       "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/request/ok-provider-tools-and-replayed-search",
+      "description": "Provider tools, a provider_tool block and a cited text decode",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "What is the newest stable Rust?" }] },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "provider_tool",
+                "provider": "anthropic",
+                "data": {
+                  "type": "server_tool_use",
+                  "id": "srvtoolu_01",
+                  "name": "web_search",
+                  "input": { "query": "latest stable Rust release" },
+                  "caller": { "type": "direct" }
+                }
+              },
+              {
+                "kind": "text",
+                "text": "1.100.1",
+                "citations": [
+                  {
+                    "url": "https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/",
+                    "title": "Announcing Rust 1.100.1",
+                    "cited_text": "The Rust team has published a new point release",
+                    "encrypted": "Eo8BCioIFxgC=="
+                  }
+                ]
+              }
+            ]
+          },
+          { "role": "user", "content": [{ "kind": "text", "text": "Thanks" }] }
+        ],
+        "max_tokens": 64,
+        "provider_tools": [
+          {
+            "kind": "web_search",
+            "max_uses": 2,
+            "blocked_domains": ["example.com"],
+            "user_location": { "city": "Oslo", "region": "Oslo", "country": "NO", "timezone": "Europe/Oslo" }
+          },
+          { "kind": "web_fetch", "max_content_tokens": 3000 }
+        ]
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/request/err-unknown-key-on-provider-tool",
+      "description": "An option of another kind of provider tool is refused",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "What is the newest stable Rust?" }] }],
+        "max_tokens": 64,
+        "provider_tools": [
+          {
+            "kind": "web_fetch",
+            "user_location": { "city": "Oslo", "region": "Oslo", "country": "NO", "timezone": "Europe/Oslo" }
+          }
+        ]
+      },
+      "expected": { "ok": false }
     }
   ]
 }

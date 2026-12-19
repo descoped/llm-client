@@ -1,12 +1,15 @@
 package io.descoped.llm.client.internal.adapters;
 
+import io.descoped.llm.client.Citation;
 import io.descoped.llm.client.ContentBlock;
 import io.descoped.llm.client.LlmProvider;
 import io.descoped.llm.client.MediaSource;
 import io.descoped.llm.client.Message;
 import io.descoped.llm.client.ModelInfo;
+import io.descoped.llm.client.ProviderTool;
 import io.descoped.llm.client.ReasoningEffort;
 import io.descoped.llm.client.Role;
+import io.descoped.llm.client.UserLocation;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
@@ -18,6 +21,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
@@ -192,6 +196,95 @@ public final class AdapterSupport {
     }
 
     /**
+     * Adds {@code citation} to the last text block; without one it is dropped (spec §4.2).
+     *
+     * @param content blocks so far
+     * @param citation the source to add
+     */
+    public static void citeLastText(List<ContentBlock> content, Citation citation) {
+        for (int i = content.size() - 1; i >= 0; i--) {
+            if (content.get(i) instanceof ContentBlock.Text(var text, var citations)) {
+                List<Citation> all = new ArrayList<>(citations);
+                all.add(citation);
+                content.set(i, new ContentBlock.Text(text, all));
+                return;
+            }
+        }
+    }
+
+    /** A string field that is there and not empty. */
+    static Optional<String> nonEmpty(JsonValue.JsonObject object, String key) {
+        return object.getString(key).filter(s -> !s.isEmpty());
+    }
+
+    /** A {@code url_citation} object of the OpenAI wires, empty without a URL (spec §7). */
+    static Optional<Citation> urlCitation(JsonValue.JsonObject object) {
+        Long start = tokenCount(object, "start_index").orElse(null);
+        Long end = tokenCount(object, "end_index").orElse(null);
+        boolean placed = start != null && end != null && start < end;
+        return nonEmpty(object, "url")
+                .map(
+                        url ->
+                                new Citation(
+                                        url,
+                                        nonEmpty(object, "title").orElse(null),
+                                        nonEmpty(object, "content").orElse(null),
+                                        placed ? start : null,
+                                        placed ? end : null,
+                                        null));
+    }
+
+    /** Every item of the array {@code key} that {@code read} finds a citation in. */
+    static List<Citation> citations(
+            JsonValue.JsonObject object,
+            String key,
+            Function<JsonValue.JsonObject, Optional<Citation>> read) {
+        return object.getArray(key).map(JsonValue.JsonArray::elements).orElse(List.of()).stream()
+                .flatMap(item -> item.asObject().flatMap(read).stream())
+                .toList();
+    }
+
+    /**
+     * Adds the options of {@code tool} that are set, as Anthropic and OpenRouter name them, with the
+     * blocked domains under {@code blockedName}.
+     */
+    static JsonValue.JsonObject.Builder putOptions(
+            JsonValue.JsonObject.Builder out, ProviderTool tool, String blockedName) {
+        Integer maxUses = tool.maxUses();
+        if (maxUses != null) {
+            out.put("max_uses", maxUses.longValue());
+        }
+        putDomains(out, "allowed_domains", tool.allowedDomains());
+        putDomains(out, blockedName, tool.blockedDomains());
+        switch (tool) {
+            case ProviderTool.WebSearch(_, _, _, var location) -> putLocation(out, location);
+            case ProviderTool.WebFetch(_, _, _, var maxContentTokens) -> {
+                if (maxContentTokens != null) {
+                    out.put("max_content_tokens", maxContentTokens.longValue());
+                }
+            }
+        }
+        return out;
+    }
+
+    static void putDomains(
+            JsonValue.JsonObject.Builder out, String name, @Nullable List<String> domains) {
+        if (domains != null) {
+            out.put(name, JsonValue.fromJava(domains));
+        }
+    }
+
+    /** A location as Anthropic, OpenAI and OpenRouter take it. */
+    static void putLocation(JsonValue.JsonObject.Builder out, @Nullable UserLocation location) {
+        if (location != null) {
+            JsonValue.JsonObject.Builder wire =
+                    JsonValue.objectBuilder().put("type", "approximate");
+            location.toJson().fields().forEach(wire::put);
+            out.put("user_location", wire.build());
+        }
+    }
+
+    /**
      * Extracts at most one text-only {@link Role#SYSTEM} message ({@code spec/v0.1.md} §7).
      *
      * @param messages conversation messages
@@ -210,13 +303,14 @@ public final class AdapterSupport {
             StringBuilder buf = new StringBuilder();
             for (ContentBlock block : msg.content()) {
                 switch (block) {
-                    case ContentBlock.Text(var text) -> buf.append(text);
+                    case ContentBlock.Text(var text, _) -> buf.append(text);
                     case ContentBlock.Image _,
                             ContentBlock.Document _,
                             ContentBlock.ToolUse _,
                             ContentBlock.ToolResult _,
                             ContentBlock.Thinking _,
-                            ContentBlock.RedactedThinking _ ->
+                            ContentBlock.RedactedThinking _,
+                            ContentBlock.ProviderTool _ ->
                             throw new LlmProviderError.Internal(
                                             "system message may contain only text content blocks")
                                     .toException();
@@ -450,7 +544,8 @@ public final class AdapterSupport {
                                                 .toList())
                         .orElse(null),
                 parameters.map(p -> p.contains("tools")).orElse(null),
-                parameters.map(p -> p.contains("structured_outputs")).orElse(null));
+                parameters.map(p -> p.contains("structured_outputs")).orElse(null),
+                null);
     }
 
     /** OpenRouter's kinds of data under their standard names, in its order. */

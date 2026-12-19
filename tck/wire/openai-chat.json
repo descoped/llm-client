@@ -259,6 +259,78 @@
       }
     },
     {
+      "id": "wire/openai-chat/unary-url-citation",
+      "description": "A Chat Completions answer with a url_citation annotation, as OpenAI's search models send it, gives a text block with that source",
+      "mode": "unary",
+      "profile": { "id": "compat-search", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-compat" },
+      "request": {
+        "model": "gpt-5-search-api",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Latest stable Rust?" }] }],
+        "max_tokens": 256,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "model": "gpt-5-search-api-2025-10-14",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "The latest stable release of the Rust compiler is **Rust 1.100.1**. ([blog.rust-lang.org](https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/?utm_source=openai))",
+                    "refusal": null,
+                    "annotations": [
+                      {
+                        "type": "url_citation",
+                        "url_citation": {
+                          "end_index": 161,
+                          "start_index": 68,
+                          "title": "Announcing Rust 1.100.1 | Rust Blog",
+                          "url": "https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/?utm_source=openai"
+                        }
+                      }
+                    ]
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": { "prompt_tokens": 16608, "completion_tokens": 46, "total_tokens": 16654 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "The latest stable release of the Rust compiler is **Rust 1.100.1**. ([blog.rust-lang.org](https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/?utm_source=openai))",
+              "citations": [
+                {
+                  "url": "https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/?utm_source=openai",
+                  "title": "Announcing Rust 1.100.1 | Rust Blog",
+                  "start": 68,
+                  "end": 161
+                }
+              ]
+            }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 16608, "output_tokens": 46, "cached_tokens": 0 },
+          "model_id": "gpt-5-search-api-2025-10-14"
+        }
+      }
+    },
+    {
       "id": "wire/openai-chat/unary-content-filter-with-tool-call",
       "description": "Chat Completions unary reply with a complete tool call and finish_reason content_filter keeps the tool_use and reports filtered safety, as the stream does",
       "mode": "unary",

@@ -2,7 +2,7 @@
 title: Names across languages
 description: >-
   Every llm-client type, factory, method, option and error name across Rust, TypeScript, Python, Java, Kotlin and Go.
-order: 18
+order: 19
 section: Languages
 ---
 
@@ -98,6 +98,12 @@ closing methods and scoped resource syntax.
 | Media as data | `MediaSource::base64` | `{ kind: "base64", ... }` | `Base64Source` | `MediaSource.base64` | `Base64Source` |
 | Media by address | `MediaSource::url` | `{ kind: "url", ... }` | `UrlSource` | `MediaSource.url` | `URLSource` |
 | Tool definition | `ToolDefinition` | `ToolDefinition` | `ToolDefinition` | `ToolDefinition` | `ToolDefinition` |
+| Provider tool union | `ProviderTool` | `ProviderTool` | `ProviderTool` | `ProviderTool` | `ProviderTool` |
+| Provider web search | `ProviderTool::web_search`, `WebSearch` | `{ kind: "web_search", ... }` | `WebSearch` | `ProviderTool.webSearch`, `ProviderTool.WebSearch` | `WebSearchTool` |
+| Provider web fetch | `ProviderTool::web_fetch`, `WebFetch` | `{ kind: "web_fetch", ... }` | `WebFetch` | `ProviderTool.webFetch`, `ProviderTool.WebFetch` | `WebFetchTool` |
+| Place to search from | `UserLocation` | `UserLocation` | `UserLocation` | `UserLocation` | `UserLocation` |
+| Provider tool block | `ContentBlock::ProviderTool` | `{ kind: "provider_tool", ... }` | `ProviderToolBlock` | `ContentBlock.ProviderTool` | `ProviderToolBlock` |
+| Source of a text | `Citation` | `Citation` | `Citation` | `Citation` | `Citation` |
 | Tool choice union | `ToolChoice` | `ToolChoice` | `ToolChoice` | `ToolChoice` | `ToolChoice` |
 | Response format union | `ResponseFormat` | `ResponseFormat` | `ResponseFormat` | `ResponseFormat` | `ResponseFormat` |
 | Sampling parameters | `Sampling` | `Sampling` | `Sampling` | `Sampling` | `Sampling` |

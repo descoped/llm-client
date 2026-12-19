@@ -28,6 +28,7 @@ program behaves the same in every language.
 - **One call, five vendors.** `dispatch` returns an `LlmResponse`; `dispatch_stream` returns chunks that fold into the
   same `LlmResponse`. The caller always sets `model` and `max_tokens`.
 - **Images and PDFs.** A user message carries them beside its text, as data or by URL.
+- **Web search and fetch.** The provider's own web tools run inside the call, and the answer comes with its sources.
 - **Typed results.** Text, thinking, tool uses, token usage and the finish reason, with vendor reasoning signatures
   kept verbatim so a conversation can be replayed.
 - **Fails closed.** Unknown parameters, incompatible credentials, duplicate tool names, capabilities a provider does not

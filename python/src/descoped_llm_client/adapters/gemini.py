@@ -14,8 +14,10 @@ from descoped_llm_client.adapters._common import (
     is_well_formed,
     json_body,
     json_in_string,
+    non_empty_str,
     sum_token_counts,
 )
+from descoped_llm_client.aggregator import cite_last_text
 from descoped_llm_client.credential import (
     ApiKeyCredential,
     GcpAdcCredential,
@@ -37,6 +39,8 @@ from descoped_llm_client.provider import (
 from descoped_llm_client.sse import SseEvent
 from descoped_llm_client.types import (
     Base64Source,
+    Citation,
+    CitationChunk,
     ContentBlock,
     DocumentBlock,
     FinishReason,
@@ -54,6 +58,8 @@ from descoped_llm_client.types import (
     ProviderAuthMode,
     ProviderCapability,
     ProviderKind,
+    ProviderToolBlock,
+    ProviderToolChunk,
     ReasoningEffort,
     RedactedThinkingBlock,
     ResponseFormatAuto,
@@ -84,6 +90,8 @@ from descoped_llm_client.types import (
     ToolUseStartChunk,
     ToolUseStopChunk,
     UrlSource,
+    WebFetch,
+    WebSearch,
     _loads_strict_json,
 )
 
@@ -97,6 +105,8 @@ _DEFAULT_CAPABILITIES: frozenset[ProviderCapability] = frozenset(
         ProviderCapability.STRUCTURED_OUTPUTS,
         ProviderCapability.MULTI_TURN_REASONING,
         ProviderCapability.PROMPT_CACHING,
+        ProviderCapability.WEB_SEARCH,
+        ProviderCapability.WEB_FETCH,
     }
 )
 
@@ -275,10 +285,8 @@ class GeminiProvider(LlmProvider):
         )
 
         initial = [ModelIdChunk(model=req.model)]
-        model = req.model
-        return self._egress.iter_sse_stream(
-            head, initial, cancel, lambda ev: _translate_gemini_sse(ev, model)
-        )
+        translator = _GeminiStreamTranslator(model=req.model)
+        return self._egress.iter_sse_stream(head, initial, cancel, translator.translate)
 
     async def list_models(
         self,
@@ -470,6 +478,10 @@ def _build_gemini_body(request: LlmRequest) -> dict[str, Any]:
                     parts.append({"functionResponse": fr})
                 case RedactedThinkingBlock():
                     pass
+                case ProviderToolBlock(provider=provider, data=tool_data):
+                    # The metadata of an answer is not a part, so it is not sent (spec §7).
+                    if provider is ProviderKind.GEMINI and _is_provider_tool_part(tool_data):
+                        parts.append(tool_data)
                 case _:
                     assert_never(block)
         contents.append({"role": role, "parts": parts})
@@ -520,19 +532,31 @@ def _build_gemini_body(request: LlmRequest) -> dict[str, Any]:
     }
     if system_text is not None:
         body["systemInstruction"] = {"parts": [{"text": system_text}]}
+    tools: list[dict[str, Any]] = []
+    tool_config: dict[str, Any] = {}
     if request.tools:
-        body["tools"] = [
+        declarations = [
             {
-                "functionDeclarations": [
-                    {
-                        "name": t.name,
-                        "description": t.description,
-                        "parametersJsonSchema": t.input_schema,
-                    }
-                    for t in request.tools
-                ]
+                "name": t.name,
+                "description": t.description,
+                "parametersJsonSchema": t.input_schema,
             }
+            for t in request.tools
         ]
+        tools.append({"functionDeclarations": declarations})
+    for provider_tool in request.provider_tools:
+        match provider_tool:
+            case WebSearch():
+                tools.append({"googleSearch": {}})
+            case WebFetch():
+                tools.append({"urlContext": {}})
+            case _:
+                assert_never(provider_tool)
+    if tools:
+        body["tools"] = tools
+    if request.tools and request.provider_tools:
+        # Without it Gemini answers 400 to its own tools beside the caller's.
+        tool_config["includeServerSideToolInvocations"] = True
     if request.tool_choice is not None:
         tc = request.tool_choice
         match tc:
@@ -546,7 +570,9 @@ def _build_gemini_body(request: LlmRequest) -> dict[str, Any]:
                 cfg = {"mode": "ANY", "allowedFunctionNames": [name]}
             case _:
                 assert_never(tc)
-        body["toolConfig"] = {"functionCallingConfig": cfg}
+        tool_config["functionCallingConfig"] = cfg
+    if tool_config:
+        body["toolConfig"] = tool_config
     return body
 
 
@@ -575,15 +601,99 @@ def _map_gemini_finish_reason(raw: Any) -> FinishReason:
 def _parse_gemini_usage(usage_val: Any) -> TokenUsage:
     if not isinstance(usage_val, dict):
         return TokenUsage()
-    input_tokens = as_token_count(usage_val.get("promptTokenCount"))
+    prompt = as_token_count(usage_val.get("promptTokenCount"))
+    tool_use_prompt = as_token_count(usage_val.get("toolUsePromptTokenCount"))
     cand = as_token_count(usage_val.get("candidatesTokenCount"))
     thoughts = as_token_count(usage_val.get("thoughtsTokenCount"))
     cached_tokens = as_token_count(usage_val.get("cachedContentTokenCount"))
     return TokenUsage(
-        input_tokens=input_tokens,
+        input_tokens=sum_token_counts(prompt, tool_use_prompt),
         output_tokens=sum_token_counts(cand, thoughts),
         cached_tokens=cached_tokens,
     )
+
+
+def _is_provider_tool_part(part: Mapping[str, Any]) -> bool:
+    """A part in which Gemini reports a call of its own tools, or the answer to one."""
+    return "toolCall" in part or "toolResponse" in part
+
+
+class _Grounding:
+    """What a candidate says about its sources (spec §7), collected over the events of a stream,
+    and the answer's text, which the places in it refer to."""
+
+    def __init__(self) -> None:
+        self._metadata: dict[str, dict[str, Any]] = {}
+        # The answer's text in UTF-8, and where its last text block begins.
+        self._text = bytearray()
+        self._block_start = 0
+        self._block_open = False
+
+    def add_text(self, text: str) -> None:
+        if not self._block_open:
+            self._block_start = len(self._text)
+            self._block_open = True
+        self._text += text.encode("utf-8", errors="surrogatepass")
+
+    def close_text(self) -> None:
+        self._block_open = False
+
+    def add(self, candidate: Mapping[str, Any]) -> None:
+        """Join the lists and let any other later value replace the earlier one."""
+        for name in ("groundingMetadata", "urlContextMetadata"):
+            later = candidate.get(name)
+            if not isinstance(later, dict):
+                continue
+            held = self._metadata.setdefault(name, {})
+            for key, value in later.items():
+                earlier = held.get(key)
+                joined = isinstance(earlier, list) and isinstance(value, list)
+                held[key] = [*earlier, *value] if joined else value
+
+    def take_metadata(self) -> dict[str, Any] | None:
+        """The metadata collected so far, which is then forgotten."""
+        metadata, self._metadata = self._metadata, {}
+        return metadata or None
+
+    def citations(self) -> list[Citation]:
+        metadata = self._metadata.get("groundingMetadata", {})
+        supports, sources = metadata.get("groundingSupports"), metadata.get("groundingChunks")
+        if not isinstance(supports, list) or not isinstance(sources, list):
+            return []
+        found: list[Citation] = []
+        for support in supports:
+            indices = support.get("groundingChunkIndices") if isinstance(support, dict) else None
+            if not isinstance(indices, list):
+                continue
+            start, end = self._span(support.get("segment"))
+            for index in indices:
+                at = as_token_count_or_none(index)
+                source = sources[at] if at is not None and at < len(sources) else None
+                web = source.get("web") if isinstance(source, dict) else None
+                url = non_empty_str(web.get("uri")) if isinstance(web, dict) else None
+                if web is not None and url is not None:
+                    title = non_empty_str(web.get("title"))
+                    found.append(Citation(url=url, title=title, start=start, end=end))
+        return found
+
+    def _span(self, segment: Any) -> tuple[int, int] | tuple[None, None]:
+        """A segment's bytes of the answer as characters of the last text block."""
+        if not isinstance(segment, dict):
+            return None, None
+        raw_start = segment.get("startIndex")
+        start = 0 if raw_start is None else as_token_count_or_none(raw_start)
+        end = as_token_count_or_none(segment.get("endIndex"))
+        if start is None or end is None or not self._block_start <= start < end <= len(self._text):
+            return None, None
+        try:
+            before = self._text[self._block_start : start].decode("utf-8")
+            cited = self._text[start:end].decode("utf-8")
+        except UnicodeDecodeError:
+            return None, None
+        stated = segment.get("text")
+        if isinstance(stated, str) and stated != cited:
+            return None, None
+        return len(before), len(before) + len(cited)
 
 
 def _parse_gemini_body(val: dict[str, Any], fallback_model: str) -> LlmResponse:
@@ -614,6 +724,7 @@ def _parse_gemini_body(val: dict[str, Any], fallback_model: str) -> LlmResponse:
         )
 
     content: list[ContentBlock] = []
+    grounding = _Grounding()
     saw_tool_call = False
     cand_content = cand.get("content")
     parts = cand_content.get("parts") if isinstance(cand_content, dict) else None
@@ -650,7 +761,17 @@ def _parse_gemini_body(val: dict[str, Any], fallback_model: str) -> LlmResponse:
             else:
                 raw_t = p.get("text")
                 if isinstance(raw_t, str) and raw_t:
+                    grounding.close_text()
+                    grounding.add_text(raw_t)
                     content.append(TextBlock(text=raw_t))
+                elif _is_provider_tool_part(p):
+                    content.append(ProviderToolBlock(provider=ProviderKind.GEMINI, data=p))
+    grounding.add(cand)
+    for citation in grounding.citations():
+        cite_last_text(content, citation)
+    metadata = grounding.take_metadata()
+    if metadata is not None:
+        content.append(ProviderToolBlock(provider=ProviderKind.GEMINI, data=metadata))
 
     finish_reason = _map_gemini_finish_reason(cand.get("finishReason"))
     if saw_tool_call and isinstance(finish_reason, FinishReasonEndTurn):
@@ -665,94 +786,111 @@ def _parse_gemini_body(val: dict[str, Any], fallback_model: str) -> LlmResponse:
     )
 
 
-def _translate_gemini_sse(ev: SseEvent, model: str) -> list[StreamingChunk]:
-    data = ev.data.strip()
-    if not data:
-        return []
-    try:
-        val = _loads_strict_json(data)
-    except (ValueError, RecursionError) as exc:
-        raise LlmProviderError.parse(f"invalid Gemini SSE JSON: {exc}") from exc
-    if not isinstance(val, dict):
-        return []
+class _GeminiStreamTranslator:
+    def __init__(self, *, model: str) -> None:
+        self._model = model
+        self._grounding = _Grounding()
 
-    # An error after the 2xx head ends the stream as that body would end a non-2xx response whose
-    # status is its code (spec §7), without a delay hint; nothing is retried.
-    err = val.get("error")
-    if isinstance(err, dict):
-        code = err.get("code")
-        status = (
-            code
-            if isinstance(code, int) and not isinstance(code, bool) and 400 <= code <= 599
-            else 500
+    def translate(self, ev: SseEvent) -> list[StreamingChunk]:
+        data = ev.data.strip()
+        if not data:
+            return []
+        try:
+            val = _loads_strict_json(data)
+        except (ValueError, RecursionError) as exc:
+            raise LlmProviderError.parse(f"invalid Gemini SSE JSON: {exc}") from exc
+        if not isinstance(val, dict):
+            return []
+
+        # An error after the 2xx head ends the stream as that body would end a non-2xx response
+        # whose status is its code (spec §7), without a delay hint; nothing is retried.
+        err = val.get("error")
+        if isinstance(err, dict):
+            code = err.get("code")
+            status = (
+                code
+                if isinstance(code, int) and not isinstance(code, bool) and 400 <= code <= 599
+                else 500
+            )
+            raise _classify_gemini_error(
+                ErrorResponse(status, data.encode("utf-8"), None, ProviderKind.GEMINI), self._model
+            )
+
+        chunks: list[StreamingChunk] = []
+        mv = val.get("modelVersion")
+        if isinstance(mv, str) and mv:
+            chunks.append(ModelIdChunk(model=mv))
+
+        finish_reason: FinishReason | None = None
+        candidates = val.get("candidates")
+        cand = (
+            candidates[0]
+            if isinstance(candidates, list) and candidates and isinstance(candidates[0], dict)
+            else None
         )
-        raise _classify_gemini_error(
-            ErrorResponse(status, data.encode("utf-8"), None, ProviderKind.GEMINI), model
-        )
+        if cand is not None:
+            cand_content = cand.get("content")
+            parts = cand_content.get("parts") if isinstance(cand_content, dict) else None
+            if isinstance(parts, list):
+                for p in parts:
+                    if not isinstance(p, dict):
+                        continue
+                    raw_sig = p.get("thoughtSignature")
+                    sig = raw_sig if isinstance(raw_sig, str) and raw_sig else None
+                    if p.get("thought") is True:
+                        t = p.get("text")
+                        if isinstance(t, str) and t:
+                            self._grounding.close_text()
+                            chunks.append(ThinkingDeltaChunk(text=t))
+                        if sig is not None:
+                            self._grounding.close_text()
+                            chunks.append(ThinkingSignatureChunk(signature=sig))
+                    elif isinstance(p.get("functionCall"), dict):
+                        fc = p["functionCall"]
+                        raw_name = fc.get("name")
+                        name = raw_name if isinstance(raw_name, str) else ""
+                        raw_id = fc.get("id")
+                        call_id = (
+                            raw_id
+                            if isinstance(raw_id, str) and raw_id
+                            else f"gemini:{name}:{uuid.uuid4()}"
+                        )
+                        raw_args = fc.get("args")
+                        args_str = "{}" if raw_args is None else json_in_string(raw_args)
+                        self._grounding.close_text()
+                        chunks.append(ToolUseStartChunk(id=call_id, name=name))
+                        chunks.append(ToolUseDeltaChunk(partial_args=args_str))
+                        if sig is not None:
+                            chunks.append(ToolUseSignatureChunk(signature=sig))
+                        chunks.append(ToolUseStopChunk())
+                    else:
+                        t = p.get("text")
+                        if isinstance(t, str) and t:
+                            self._grounding.add_text(t)
+                            chunks.append(TextDeltaChunk(text=t))
+                        elif _is_provider_tool_part(p):
+                            self._grounding.close_text()
+                            chunks.append(ProviderToolChunk(provider=ProviderKind.GEMINI, data=p))
 
-    chunks: list[StreamingChunk] = []
-    mv = val.get("modelVersion")
-    if isinstance(mv, str) and mv:
-        chunks.append(ModelIdChunk(model=mv))
+            self._grounding.add(cand)
+            raw_fr = cand.get("finishReason")
+            if isinstance(raw_fr, str):
+                chunks.extend(CitationChunk(citation=c) for c in self._grounding.citations())
+                metadata = self._grounding.take_metadata()
+                if metadata is not None:
+                    chunks.append(ProviderToolChunk(provider=ProviderKind.GEMINI, data=metadata))
+                finish_reason = _map_gemini_finish_reason(raw_fr)
+        else:
+            pf = val.get("promptFeedback")
+            block_reason = pf.get("blockReason") if isinstance(pf, dict) else None
+            if isinstance(block_reason, str) and block_reason:
+                finish_reason = _map_gemini_finish_reason(block_reason)
 
-    finish_reason: FinishReason | None = None
-    candidates = val.get("candidates")
-    cand = (
-        candidates[0]
-        if isinstance(candidates, list) and candidates and isinstance(candidates[0], dict)
-        else None
-    )
-    if cand is not None:
-        cand_content = cand.get("content")
-        parts = cand_content.get("parts") if isinstance(cand_content, dict) else None
-        if isinstance(parts, list):
-            for p in parts:
-                if not isinstance(p, dict):
-                    continue
-                raw_sig = p.get("thoughtSignature")
-                sig = raw_sig if isinstance(raw_sig, str) and raw_sig else None
-                if p.get("thought") is True:
-                    t = p.get("text")
-                    if isinstance(t, str) and t:
-                        chunks.append(ThinkingDeltaChunk(text=t))
-                    if sig is not None:
-                        chunks.append(ThinkingSignatureChunk(signature=sig))
-                elif isinstance(p.get("functionCall"), dict):
-                    fc = p["functionCall"]
-                    raw_name = fc.get("name")
-                    name = raw_name if isinstance(raw_name, str) else ""
-                    raw_id = fc.get("id")
-                    call_id = (
-                        raw_id
-                        if isinstance(raw_id, str) and raw_id
-                        else f"gemini:{name}:{uuid.uuid4()}"
-                    )
-                    raw_args = fc.get("args")
-                    args_str = "{}" if raw_args is None else json_in_string(raw_args)
-                    chunks.append(ToolUseStartChunk(id=call_id, name=name))
-                    chunks.append(ToolUseDeltaChunk(partial_args=args_str))
-                    if sig is not None:
-                        chunks.append(ToolUseSignatureChunk(signature=sig))
-                    chunks.append(ToolUseStopChunk())
-                else:
-                    t = p.get("text")
-                    if isinstance(t, str) and t:
-                        chunks.append(TextDeltaChunk(text=t))
-
-        raw_fr = cand.get("finishReason")
-        if isinstance(raw_fr, str):
-            finish_reason = _map_gemini_finish_reason(raw_fr)
-    else:
-        pf = val.get("promptFeedback")
-        block_reason = pf.get("blockReason") if isinstance(pf, dict) else None
-        if isinstance(block_reason, str) and block_reason:
-            finish_reason = _map_gemini_finish_reason(block_reason)
-
-    usage_val = val.get("usageMetadata")
-    usage = _parse_gemini_usage(usage_val) if usage_val is not None else None
-    if finish_reason is not None or usage is not None:
-        chunks.append(MessageDeltaChunk(finish_reason=finish_reason, usage=usage))
-    return chunks
+        usage_val = val.get("usageMetadata")
+        usage = _parse_gemini_usage(usage_val) if usage_val is not None else None
+        if finish_reason is not None or usage is not None:
+            chunks.append(MessageDeltaChunk(finish_reason=finish_reason, usage=usage))
+        return chunks
 
 
 def _parse_models_page(raw_body: bytes) -> object:

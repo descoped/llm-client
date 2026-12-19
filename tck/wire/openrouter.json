@@ -3011,6 +3011,270 @@
           "upstream_route": { "provider_receipt": "gen-or-req" }
         }
       }
+    },
+    {
+      "id": "wire/openrouter/web-search-and-fetch-unary",
+      "description": "Both tools with every option under the names OpenRouter reads, citations from annotations, and the reported count",
+      "mode": "unary",
+      "profile": { "id": "openrouter-tck", "kind": "openrouter", "base_url_suffix": "/api/v1" },
+      "credential": { "kind": "api_key", "key": "sk-or-tck" },
+      "request": {
+        "model": "openai/gpt-6-luna",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "What is the newest stable Rust?" }] }],
+        "max_tokens": 1024,
+        "tools": [],
+        "provider_tools": [
+          {
+            "kind": "web_search",
+            "max_uses": 2,
+            "blocked_domains": ["example.com"],
+            "user_location": { "city": "Oslo", "region": "Oslo", "country": "NO", "timezone": "Europe/Oslo" }
+          },
+          { "kind": "web_fetch", "max_uses": 1, "allowed_domains": ["rust-lang.org"], "max_content_tokens": 3000 }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions",
+            "body": {
+              "model": "openai/gpt-6-luna",
+              "messages": [{ "role": "user", "content": "What is the newest stable Rust?" }],
+              "max_tokens": 1024,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "openrouter:web_search",
+                  "parameters": {
+                    "max_uses": 2,
+                    "excluded_domains": ["example.com"],
+                    "user_location": {
+                      "type": "approximate",
+                      "city": "Oslo",
+                      "region": "Oslo",
+                      "country": "NO",
+                      "timezone": "Europe/Oslo"
+                    }
+                  }
+                },
+                {
+                  "type": "openrouter:web_fetch",
+                  "parameters": { "max_uses": 1, "allowed_domains": ["rust-lang.org"], "max_content_tokens": 3000 }
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "gen-ws",
+              "object": "chat.completion",
+              "model": "openai/gpt-6-luna",
+              "choices": [
+                {
+                  "index": 0,
+                  "finish_reason": "stop",
+                  "message": {
+                    "role": "assistant",
+                    "content": "🦀 Rust 1.100.1 ([blog](https://blog.rust-lang.org/))",
+                    "refusal": null,
+                    "reasoning": null,
+                    "annotations": [
+                      {
+                        "type": "url_citation",
+                        "url_citation": {
+                          "url": "https://blog.rust-lang.org/",
+                          "title": "Rust Blog",
+                          "start_index": 15,
+                          "end_index": 52
+                        }
+                      },
+                      {
+                        "type": "url_citation",
+                        "url_citation": {
+                          "url": "https://github.com/rust-lang/rust/releases",
+                          "title": "Releases",
+                          "start_index": 0,
+                          "end_index": 0,
+                          "content": "Rust 1.100.1 release notes",
+                          "uncited": true
+                        }
+                      }
+                    ]
+                  }
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 8573,
+                "completion_tokens": 82,
+                "total_tokens": 8655,
+                "cost": 0.01049708,
+                "server_tool_use_details": { "web_search_requests": 1 }
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "🦀 Rust 1.100.1 ([blog](https://blog.rust-lang.org/))",
+              "citations": [
+                { "url": "https://blog.rust-lang.org/", "title": "Rust Blog", "start": 15, "end": 52 },
+                {
+                  "url": "https://github.com/rust-lang/rust/releases",
+                  "title": "Releases",
+                  "cited_text": "Rust 1.100.1 release notes"
+                }
+              ]
+            }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 8573, "output_tokens": 82, "cached_tokens": 0, "web_search_requests": 1 },
+          "model_id": "openai/gpt-6-luna",
+          "upstream_route": { "settled_cost_usd": "0.01049708", "provider_receipt": "gen-ws" }
+        }
+      }
+    },
+    {
+      "id": "wire/openrouter/web-search-stream",
+      "description": "Annotations in a stream delta become citations of the text before them; blocks of another provider are not replayed",
+      "mode": "stream",
+      "profile": { "id": "openrouter-tck", "kind": "openrouter", "base_url_suffix": "/api/v1" },
+      "credential": { "kind": "api_key", "key": "sk-or-tck" },
+      "request": {
+        "model": "openai/gpt-6-luna",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "What is the newest stable Rust?" }] },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "provider_tool",
+                "provider": "anthropic",
+                "data": {
+                  "type": "server_tool_use",
+                  "id": "srvtoolu_01",
+                  "name": "web_search",
+                  "input": { "query": "latest stable Rust release" },
+                  "caller": { "type": "direct" }
+                }
+              },
+              {
+                "kind": "text",
+                "text": "1.100.0",
+                "citations": [
+                  {
+                    "url": "https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/",
+                    "title": "Announcing Rust 1.100.1",
+                    "cited_text": "The Rust team has published a new point release",
+                    "encrypted": "Eo8BCioIFxgC=="
+                  }
+                ]
+              }
+            ]
+          },
+          { "role": "user", "content": [{ "kind": "text", "text": "Check again" }] }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "provider_tools": [{ "kind": "web_search" }],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions",
+            "body": {
+              "model": "openai/gpt-6-luna",
+              "messages": [
+                { "role": "user", "content": "What is the newest stable Rust?" },
+                { "role": "assistant", "content": "1.100.0" },
+                { "role": "user", "content": "Check again" }
+              ],
+              "max_tokens": 1024,
+              "stream": true,
+              "stream_options": { "include_usage": true },
+              "tools": [{ "type": "openrouter:web_search" }]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\":\"gen-ws\",\"object\":\"chat.completion.chunk\",\"model\":\"openai/gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"🦀 Rust 1.100.1 ([blog](https://blog.rust-lang.org/))\"},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"gen-ws\",\"object\":\"chat.completion.chunk\",\"model\":\"openai/gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"annotations\":[{\"type\":\"url_citation\",\"url_citation\":{\"url\":\"https://blog.rust-lang.org/\",\"title\":\"Rust Blog\",\"start_index\":15,\"end_index\":52}},{\"type\":\"url_citation\",\"url_citation\":{\"url\":\"https://github.com/rust-lang/rust/releases\",\"title\":\"Releases\",\"start_index\":0,\"end_index\":0,\"content\":\"Rust 1.100.1 release notes\",\"uncited\":true}}]},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"gen-ws\",\"object\":\"chat.completion.chunk\",\"model\":\"openai/gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":8573,\"completion_tokens\":82,\"total_tokens\":8655,\"cost\":0.01049708,\"server_tool_use_details\":{\"web_search_requests\":1}}}\n\n"
+              },
+              { "data": "data: [DONE]\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          { "kind": "model_id", "model": "openai/gpt-6-luna" },
+          { "kind": "model_id", "model": "openai/gpt-6-luna" },
+          { "kind": "upstream_route", "route": { "provider_receipt": "gen-ws" } },
+          { "kind": "text_delta", "text": "🦀 Rust 1.100.1 ([blog](https://blog.rust-lang.org/))" },
+          { "kind": "model_id", "model": "openai/gpt-6-luna" },
+          { "kind": "upstream_route", "route": { "provider_receipt": "gen-ws" } },
+          {
+            "kind": "citation",
+            "citation": { "url": "https://blog.rust-lang.org/", "title": "Rust Blog", "start": 15, "end": 52 }
+          },
+          {
+            "kind": "citation",
+            "citation": {
+              "url": "https://github.com/rust-lang/rust/releases",
+              "title": "Releases",
+              "cited_text": "Rust 1.100.1 release notes"
+            }
+          },
+          { "kind": "model_id", "model": "openai/gpt-6-luna" },
+          { "kind": "upstream_route", "route": { "settled_cost_usd": "0.01049708", "provider_receipt": "gen-ws" } },
+          { "kind": "message_delta", "finish_reason": { "kind": "end_turn" } },
+          {
+            "kind": "message_delta",
+            "usage": { "input_tokens": 8573, "output_tokens": 82, "cached_tokens": 0, "web_search_requests": 1 }
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "🦀 Rust 1.100.1 ([blog](https://blog.rust-lang.org/))",
+              "citations": [
+                { "url": "https://blog.rust-lang.org/", "title": "Rust Blog", "start": 15, "end": 52 },
+                {
+                  "url": "https://github.com/rust-lang/rust/releases",
+                  "title": "Releases",
+                  "cited_text": "Rust 1.100.1 release notes"
+                }
+              ]
+            }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 8573, "output_tokens": 82, "cached_tokens": 0, "web_search_requests": 1 },
+          "model_id": "openai/gpt-6-luna",
+          "upstream_route": { "settled_cost_usd": "0.01049708", "provider_receipt": "gen-ws" }
+        }
+      }
     }
   ]
 }

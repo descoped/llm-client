@@ -6620,6 +6620,421 @@
           "model_id": "gpt-6.2-sol"
         }
       }
+    },
+    {
+      "id": "wire/openai-responses/web-search-unary",
+      "description": "A search with every option: max_uses is max_tool_calls, the search item is kept whole, and a citation's place counts code points",
+      "mode": "unary",
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck" },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "What is the newest stable Rust?" }] }],
+        "max_tokens": 1024,
+        "tools": [],
+        "provider_tools": [
+          {
+            "kind": "web_search",
+            "max_uses": 3,
+            "blocked_domains": ["example.com"],
+            "user_location": { "country": "NO" }
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "body": {
+              "model": "gpt-6-luna",
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [{ "type": "input_text", "text": "What is the newest stable Rust?" }]
+                }
+              ],
+              "max_output_tokens": 1024,
+              "store": false,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "web_search",
+                  "filters": { "blocked_domains": ["example.com"] },
+                  "user_location": { "type": "approximate", "country": "NO" }
+                }
+              ],
+              "max_tool_calls": 3
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_ws",
+              "object": "response",
+              "status": "completed",
+              "model": "gpt-6-luna",
+              "output": [
+                {
+                  "id": "ws_1",
+                  "type": "web_search_call",
+                  "status": "completed",
+                  "action": { "type": "search", "queries": ["latest stable Rust"], "query": "latest stable Rust" }
+                },
+                {
+                  "id": "msg_com",
+                  "type": "message",
+                  "status": "completed",
+                  "role": "assistant",
+                  "phase": "commentary",
+                  "content": [
+                    { "type": "output_text", "annotations": [], "logprobs": [], "text": "🦀 Searching done." }
+                  ]
+                },
+                {
+                  "id": "msg_fin",
+                  "type": "message",
+                  "status": "completed",
+                  "role": "assistant",
+                  "phase": "final_answer",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "annotations": [
+                        {
+                          "type": "url_citation",
+                          "start_index": 15,
+                          "end_index": 52,
+                          "title": "Rust Blog",
+                          "url": "https://blog.rust-lang.org/"
+                        }
+                      ],
+                      "logprobs": [],
+                      "text": "🦀 Rust 1.100.1 ([blog](https://blog.rust-lang.org/))"
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 8144,
+                "input_tokens_details": { "cached_tokens": 0 },
+                "output_tokens": 96,
+                "output_tokens_details": { "reasoning_tokens": 58 },
+                "total_tokens": 8240
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "provider_tool",
+              "provider": "openai",
+              "data": {
+                "id": "ws_1",
+                "type": "web_search_call",
+                "status": "completed",
+                "action": { "type": "search", "queries": ["latest stable Rust"], "query": "latest stable Rust" }
+              }
+            },
+            { "kind": "text", "text": "🦀 Searching done." },
+            {
+              "kind": "text",
+              "text": "🦀 Rust 1.100.1 ([blog](https://blog.rust-lang.org/))",
+              "citations": [{ "url": "https://blog.rust-lang.org/", "title": "Rust Blog", "start": 15, "end": 52 }]
+            }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 8144, "output_tokens": 96, "cached_tokens": 0 },
+          "model_id": "gpt-6-luna"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/web-search-stream",
+      "description": "The same answer as a stream: the search item at its end, two adjacent messages kept apart, and the citation as its own chunk",
+      "mode": "stream",
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck" },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "What is the newest stable Rust?" }] }],
+        "max_tokens": 1024,
+        "tools": [],
+        "provider_tools": [{ "kind": "web_search" }],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "body": {
+              "model": "gpt-6-luna",
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [{ "type": "input_text", "text": "What is the newest stable Rust?" }]
+                }
+              ],
+              "max_output_tokens": 1024,
+              "store": false,
+              "stream": true,
+              "tools": [{ "type": "web_search" }]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_ws\",\"model\":\"gpt-6-luna\",\"output\":[]}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"ws_1\",\"type\":\"web_search_call\",\"status\":\"in_progress\"}}\n\n"
+              },
+              {
+                "data": "event: response.web_search_call.in_progress\ndata: {\"type\":\"response.web_search_call.in_progress\",\"item_id\":\"ws_1\",\"output_index\":0}\n\n"
+              },
+              {
+                "data": "event: response.web_search_call.searching\ndata: {\"type\":\"response.web_search_call.searching\",\"item_id\":\"ws_1\",\"output_index\":0}\n\n"
+              },
+              {
+                "data": "event: response.web_search_call.completed\ndata: {\"type\":\"response.web_search_call.completed\",\"item_id\":\"ws_1\",\"output_index\":0}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"ws_1\",\"type\":\"web_search_call\",\"status\":\"completed\",\"action\":{\"type\":\"search\",\"queries\":[\"latest stable Rust\"],\"query\":\"latest stable Rust\"}}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"id\":\"msg_com\",\"type\":\"message\",\"status\":\"in_progress\",\"role\":\"assistant\",\"phase\":\"commentary\",\"content\":[]}}\n\n"
+              },
+              {
+                "data": "event: response.content_part.added\ndata: {\"type\":\"response.content_part.added\",\"item_id\":\"msg_com\",\"output_index\":1,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"annotations\":[],\"text\":\"\"}}\n\n"
+              },
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_com\",\"output_index\":1,\"content_index\":0,\"delta\":\"🦀 Searching done.\"}\n\n"
+              },
+              {
+                "data": "event: response.output_text.done\ndata: {\"type\":\"response.output_text.done\",\"item_id\":\"msg_com\",\"output_index\":1,\"content_index\":0,\"text\":\"🦀 Searching done.\"}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{\"id\":\"msg_com\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"phase\":\"commentary\",\"content\":[{\"type\":\"output_text\",\"annotations\":[],\"logprobs\":[],\"text\":\"🦀 Searching done.\"}]}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":2,\"item\":{\"id\":\"msg_fin\",\"type\":\"message\",\"status\":\"in_progress\",\"role\":\"assistant\",\"phase\":\"final_answer\",\"content\":[]}}\n\n"
+              },
+              {
+                "data": "event: response.content_part.added\ndata: {\"type\":\"response.content_part.added\",\"item_id\":\"msg_fin\",\"output_index\":2,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"annotations\":[],\"text\":\"\"}}\n\n"
+              },
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_fin\",\"output_index\":2,\"content_index\":0,\"delta\":\"🦀 Rust 1.100.1 ([blog](https://blog.rust-lang.org/))\"}\n\n"
+              },
+              {
+                "data": "event: response.output_text.annotation.added\ndata: {\"type\":\"response.output_text.annotation.added\",\"item_id\":\"msg_fin\",\"output_index\":2,\"content_index\":0,\"annotation_index\":0,\"annotation\":{\"type\":\"url_citation\",\"start_index\":15,\"end_index\":52,\"title\":\"Rust Blog\",\"url\":\"https://blog.rust-lang.org/\"}}\n\n"
+              },
+              {
+                "data": "event: response.output_text.done\ndata: {\"type\":\"response.output_text.done\",\"item_id\":\"msg_fin\",\"output_index\":2,\"content_index\":0,\"text\":\"🦀 Rust 1.100.1 ([blog](https://blog.rust-lang.org/))\"}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":2,\"item\":{\"id\":\"msg_fin\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"phase\":\"final_answer\",\"content\":[{\"type\":\"output_text\",\"annotations\":[{\"type\":\"url_citation\",\"start_index\":15,\"end_index\":52,\"title\":\"Rust Blog\",\"url\":\"https://blog.rust-lang.org/\"}],\"logprobs\":[],\"text\":\"🦀 Rust 1.100.1 ([blog](https://blog.rust-lang.org/))\"}]}}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_ws\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"gpt-6-luna\",\"output\":[{\"id\":\"ws_1\",\"type\":\"web_search_call\",\"status\":\"completed\",\"action\":{\"type\":\"search\",\"queries\":[\"latest stable Rust\"],\"query\":\"latest stable Rust\"}},{\"id\":\"msg_com\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"phase\":\"commentary\",\"content\":[{\"type\":\"output_text\",\"annotations\":[],\"logprobs\":[],\"text\":\"🦀 Searching done.\"}]},{\"id\":\"msg_fin\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"phase\":\"final_answer\",\"content\":[{\"type\":\"output_text\",\"annotations\":[{\"type\":\"url_citation\",\"start_index\":15,\"end_index\":52,\"title\":\"Rust Blog\",\"url\":\"https://blog.rust-lang.org/\"}],\"logprobs\":[],\"text\":\"🦀 Rust 1.100.1 ([blog](https://blog.rust-lang.org/))\"}]}],\"usage\":{\"input_tokens\":8144,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens\":96,\"output_tokens_details\":{\"reasoning_tokens\":58},\"total_tokens\":8240}}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          { "kind": "model_id", "model": "gpt-6-luna" },
+          { "kind": "model_id", "model": "gpt-6-luna" },
+          {
+            "kind": "provider_tool",
+            "provider": "openai",
+            "data": {
+              "id": "ws_1",
+              "type": "web_search_call",
+              "status": "completed",
+              "action": { "type": "search", "queries": ["latest stable Rust"], "query": "latest stable Rust" }
+            }
+          },
+          { "kind": "text_delta", "text": "🦀 Searching done." },
+          { "kind": "text_stop" },
+          { "kind": "text_delta", "text": "🦀 Rust 1.100.1 ([blog](https://blog.rust-lang.org/))" },
+          {
+            "kind": "citation",
+            "citation": { "url": "https://blog.rust-lang.org/", "title": "Rust Blog", "start": 15, "end": 52 }
+          },
+          { "kind": "model_id", "model": "gpt-6-luna" },
+          {
+            "kind": "message_delta",
+            "finish_reason": { "kind": "end_turn" },
+            "usage": { "input_tokens": 8144, "output_tokens": 96, "cached_tokens": 0 }
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "provider_tool",
+              "provider": "openai",
+              "data": {
+                "id": "ws_1",
+                "type": "web_search_call",
+                "status": "completed",
+                "action": { "type": "search", "queries": ["latest stable Rust"], "query": "latest stable Rust" }
+              }
+            },
+            { "kind": "text", "text": "🦀 Searching done." },
+            {
+              "kind": "text",
+              "text": "🦀 Rust 1.100.1 ([blog](https://blog.rust-lang.org/))",
+              "citations": [{ "url": "https://blog.rust-lang.org/", "title": "Rust Blog", "start": 15, "end": 52 }]
+            }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 8144, "output_tokens": 96, "cached_tokens": 0 },
+          "model_id": "gpt-6-luna"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/web-search-replayed",
+      "description": "The search item goes back as it came, and the text without its citations; the caller's own tool comes first in tools",
+      "mode": "unary",
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck" },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "What is the newest stable Rust?" }] },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "provider_tool",
+                "provider": "openai",
+                "data": {
+                  "id": "ws_1",
+                  "type": "web_search_call",
+                  "status": "completed",
+                  "action": { "type": "search", "queries": ["latest stable Rust"], "query": "latest stable Rust" }
+                }
+              },
+              { "kind": "text", "text": "🦀 Searching done." },
+              {
+                "kind": "text",
+                "text": "🦀 Rust 1.100.1 ([blog](https://blog.rust-lang.org/))",
+                "citations": [{ "url": "https://blog.rust-lang.org/", "title": "Rust Blog", "start": 15, "end": 52 }]
+              }
+            ]
+          },
+          { "role": "user", "content": [{ "kind": "text", "text": "Thanks" }] }
+        ],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "ping",
+            "description": "Ping",
+            "input_schema": { "type": "object", "additionalProperties": false, "properties": {}, "required": [] }
+          }
+        ],
+        "provider_tools": [{ "kind": "web_search" }],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "body": {
+              "model": "gpt-6-luna",
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [{ "type": "input_text", "text": "What is the newest stable Rust?" }]
+                },
+                {
+                  "id": "ws_1",
+                  "type": "web_search_call",
+                  "status": "completed",
+                  "action": { "type": "search", "queries": ["latest stable Rust"], "query": "latest stable Rust" }
+                },
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    { "type": "output_text", "text": "🦀 Searching done." },
+                    { "type": "output_text", "text": "🦀 Rust 1.100.1 ([blog](https://blog.rust-lang.org/))" }
+                  ]
+                },
+                { "type": "message", "role": "user", "content": [{ "type": "input_text", "text": "Thanks" }] }
+              ],
+              "max_output_tokens": 1024,
+              "store": false,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "function",
+                  "name": "ping",
+                  "description": "Ping",
+                  "parameters": { "type": "object", "additionalProperties": false, "properties": {}, "required": [] },
+                  "strict": true
+                },
+                { "type": "web_search" }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_ws",
+              "object": "response",
+              "status": "completed",
+              "model": "gpt-6-luna",
+              "output": [
+                {
+                  "id": "msg_fin",
+                  "type": "message",
+                  "status": "completed",
+                  "role": "assistant",
+                  "phase": "final_answer",
+                  "content": [{ "type": "output_text", "annotations": [], "logprobs": [], "text": "Any time." }]
+                }
+              ],
+              "usage": {
+                "input_tokens": 8144,
+                "input_tokens_details": { "cached_tokens": 0 },
+                "output_tokens": 96,
+                "output_tokens_details": { "reasoning_tokens": 58 },
+                "total_tokens": 8240
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "Any time." }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 8144, "output_tokens": 96, "cached_tokens": 0 },
+          "model_id": "gpt-6-luna"
+        }
+      }
     }
   ]
 }

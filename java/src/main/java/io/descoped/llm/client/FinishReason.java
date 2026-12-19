@@ -6,13 +6,14 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Closed 5-variant completion termination reason ({@code spec/v0.1.md} §2.4).
+ * Closed 6-variant completion termination reason ({@code spec/v0.1.md} §2.4).
  */
 public sealed interface FinishReason
         permits FinishReason.EndTurn,
                 FinishReason.MaxTokens,
                 FinishReason.StopSequence,
                 FinishReason.ToolUse,
+                FinishReason.Paused,
                 FinishReason.Filtered {
 
     /** Natural end of turn. */
@@ -23,6 +24,11 @@ public sealed interface FinishReason
     StopSequence STOP_SEQUENCE = new StopSequence();
     /** Model emitted one or more tool calls. */
     ToolUse TOOL_USE = new ToolUse();
+    /**
+     * The provider stopped in the middle of its own tool calls. Send the answer back as the last
+     * message to continue it.
+     */
+    Paused PAUSED = new Paused();
 
     /**
      * Creates a {@link Filtered} finish reason.
@@ -45,6 +51,7 @@ public sealed interface FinishReason
             case MaxTokens _ -> JsonValue.objectBuilder().put("kind", "max_tokens").build();
             case StopSequence _ -> JsonValue.objectBuilder().put("kind", "stop_sequence").build();
             case ToolUse _ -> JsonValue.objectBuilder().put("kind", "tool_use").build();
+            case Paused _ -> JsonValue.objectBuilder().put("kind", "paused").build();
             case Filtered(var reason) ->
                     JsonValue.objectBuilder()
                             .put("kind", "filtered")
@@ -91,6 +98,10 @@ public sealed interface FinishReason
                 rejectUnknown(obj, Set.of("kind"));
                 yield TOOL_USE;
             }
+            case "paused" -> {
+                rejectUnknown(obj, Set.of("kind"));
+                yield PAUSED;
+            }
             case "filtered" -> {
                 rejectUnknown(obj, Set.of("kind", "reason"));
                 JsonValue r = obj.get("reason");
@@ -128,6 +139,9 @@ public sealed interface FinishReason
 
     /** Model emitted one or more tool calls. */
     record ToolUse() implements FinishReason {}
+
+    /** The provider stopped in the middle of its own tool calls. */
+    record Paused() implements FinishReason {}
 
     /**
      * Output filtered or refused on safety/policy grounds.

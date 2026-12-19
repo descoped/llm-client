@@ -128,7 +128,10 @@ function isOutput(chunk: StreamingChunk): boolean {
     case "thinking_delta":
     case "tool_use_start":
     case "redacted_thinking":
+    case "provider_tool":
       return true;
+    case "text_stop":
+    case "citation":
     case "thinking_signature":
     case "thinking_encrypted":
     case "tool_use_delta":

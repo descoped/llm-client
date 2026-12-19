@@ -530,6 +530,7 @@ func (p *ReplayProvider) Close() error {
 // given never reaches a recorded entry, a cassette or a later replay (docs/guide/cassettes.md).
 func cloneResponse(r LlmResponse) LlmResponse {
 	out := r
+	out.Usage.WebSearchRequests = clonePointer(r.Usage.WebSearchRequests)
 	if r.Content != nil {
 		out.Content = make([]ContentBlock, len(r.Content))
 		for i, block := range r.Content {
@@ -558,17 +559,40 @@ func cloneBlock(block ContentBlock) ContentBlock {
 	case DocumentBlock:
 		b.Filename = cloneString(b.Filename)
 		return b
-	case TextBlock, ImageBlock, ToolResultBlock, RedactedThinkingBlock:
+	case TextBlock:
+		b.Citations = cloneCitations(b.Citations)
+		return b
+	case ProviderToolBlock:
+		b.Data = cloneJSONObject(b.Data)
+		return b
+	case ImageBlock, ToolResultBlock, RedactedThinkingBlock:
 		return b
 	}
 	return block // a pointer to a variant (no adapter or decoded cassette makes one): passed through unchanged
 }
 
-func cloneString(s *string) *string {
-	if s == nil {
+func cloneCitations(citations []Citation) []Citation {
+	out := slices.Clone(citations)
+	for i, c := range out {
+		out[i] = Citation{
+			URL:       c.URL,
+			Title:     cloneString(c.Title),
+			CitedText: cloneString(c.CitedText),
+			Start:     clonePointer(c.Start),
+			End:       clonePointer(c.End),
+			Encrypted: cloneString(c.Encrypted),
+		}
+	}
+	return out
+}
+
+func cloneString(s *string) *string { return clonePointer(s) }
+
+func clonePointer[T any](p *T) *T {
+	if p == nil {
 		return nil
 	}
-	v := *s
+	v := *p
 	return &v
 }
 

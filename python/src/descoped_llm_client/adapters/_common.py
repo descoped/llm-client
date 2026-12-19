@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, assert_never
 from urllib.parse import quote
 
@@ -9,20 +9,39 @@ from descoped_llm_client.egress import ErrorResponse, ceil_seconds, gemini_quota
 from descoped_llm_client.error import LlmProviderError, RateLimitReason
 from descoped_llm_client.types import (
     Base64Source,
+    Citation,
+    CitationChunk,
     DocumentBlock,
     ImageBlock,
     MediaSource,
     Message,
+    MessageDeltaChunk,
+    ModelIdChunk,
     ModelInfo,
     ProviderKind,
+    ProviderToolBlock,
+    ProviderToolChunk,
     ReasoningEffort,
     RedactedThinkingBlock,
+    RedactedThinkingChunk,
     Role,
+    StreamingChunk,
     TextBlock,
+    TextDeltaChunk,
+    TextStopChunk,
     ThinkingBlock,
+    ThinkingDeltaChunk,
+    ThinkingEncryptedChunk,
+    ThinkingSignatureChunk,
     ToolResultBlock,
     ToolUseBlock,
+    ToolUseDeltaChunk,
+    ToolUseSignatureChunk,
+    ToolUseStartChunk,
+    ToolUseStopChunk,
+    UpstreamRouteChunk,
     UrlSource,
+    UserLocation,
     _loads_strict_json,
 )
 
@@ -78,6 +97,7 @@ def extract_single_system_text(messages: Sequence[Message]) -> str | None:
                     | ToolResultBlock()
                     | ThinkingBlock()
                     | RedactedThinkingBlock()
+                    | ProviderToolBlock()
                 ):
                     raise LlmProviderError.internal(
                         "system message may contain only text content blocks"
@@ -341,3 +361,97 @@ def _openrouter_modalities(names: Any) -> tuple[str, ...] | None:
     if not isinstance(names, list):
         return None
     return tuple("document" if n == "file" else n for n in names if isinstance(n, str))
+
+
+def set_options(**options: Any) -> dict[str, Any]:
+    """The options that are set, under the provider's names for them."""
+    return {name: value for name, value in options.items() if value is not None}
+
+
+def wire_domains(domains: Sequence[str] | None) -> list[str] | None:
+    return None if domains is None else list(domains)
+
+
+def wire_location(location: UserLocation | None) -> dict[str, Any] | None:
+    """A location as Anthropic, OpenAI and OpenRouter take it."""
+    return None if location is None else {"type": "approximate", **location.to_dict()}
+
+
+def non_empty_str(val: Any) -> str | None:
+    return val if isinstance(val, str) and val else None
+
+
+def url_citation(obj: Mapping[str, Any]) -> Citation | None:
+    """A ``url_citation`` object of the OpenAI wires, None without a URL (spec §7)."""
+    url = non_empty_str(obj.get("url"))
+    if url is None:
+        return None
+    start = as_token_count_or_none(obj.get("start_index"))
+    end = as_token_count_or_none(obj.get("end_index"))
+    if start is None or end is None or start >= end:
+        start = end = None
+    return Citation(
+        url=url,
+        title=non_empty_str(obj.get("title")),
+        cited_text=non_empty_str(obj.get("content")),
+        start=start,
+        end=end,
+    )
+
+
+def citations_in(
+    items: Any, read: Callable[[dict[str, Any]], Citation | None]
+) -> tuple[Citation, ...]:
+    """Every item of ``items`` that ``read`` finds a citation in; ``items`` may be anything."""
+    if not isinstance(items, list):
+        return ()
+    found = (read(item) for item in items if isinstance(item, dict))
+    return tuple(citation for citation in found if citation is not None)
+
+
+class TextBlocks:
+    """Keeps apart the text blocks of a stream that follow each other directly.
+
+    It knows which block the last text came from, until a block of another kind ends it (spec §7).
+    """
+
+    def __init__(self) -> None:
+        self._open: object = None
+
+    def push(self, chunks: list[StreamingChunk], key: object, text: str) -> None:
+        """Add text of the block ``key``, after a ``text_stop`` when another one is still open."""
+        if self._open is not None and self._open != key:
+            chunks.append(TextStopChunk())
+        self._open = key
+        chunks.append(TextDeltaChunk(text=text))
+
+    def is_open(self, key: object) -> bool:
+        return self._open == key
+
+    def after(self, chunks: Sequence[StreamingChunk]) -> None:
+        """Look at the chunks of one event: one that closes the text leaves no block open."""
+        for chunk in chunks:
+            match chunk:
+                case (
+                    ThinkingDeltaChunk()
+                    | ThinkingSignatureChunk()
+                    | ThinkingEncryptedChunk()
+                    | RedactedThinkingChunk()
+                    | ProviderToolChunk()
+                    | ToolUseStartChunk()
+                ):
+                    self._open = None
+                case (
+                    TextDeltaChunk()
+                    | TextStopChunk()
+                    | CitationChunk()
+                    | ToolUseDeltaChunk()
+                    | ToolUseSignatureChunk()
+                    | ToolUseStopChunk()
+                    | MessageDeltaChunk()
+                    | ModelIdChunk()
+                    | UpstreamRouteChunk()
+                ):
+                    pass
+                case _:
+                    assert_never(chunk)

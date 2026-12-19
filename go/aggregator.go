@@ -21,6 +21,7 @@ type StreamAggregator struct {
 	content        []ContentBlock
 	textBuf        strings.Builder
 	hasText        bool
+	citationsBuf   []Citation
 	thinkingBuf    strings.Builder
 	thinkingSigBuf strings.Builder
 	hasThinkingSig bool
@@ -51,6 +52,17 @@ func (a *StreamAggregator) Push(chunk StreamingChunk) error {
 		a.hasText = true
 		a.textBuf.WriteString(c.Text)
 		return nil
+	case TextStopChunk:
+		a.flushText()
+		return nil
+	case CitationChunk:
+		// Of the open text block, or else of the last one in the content.
+		if a.textBuf.Len() > 0 {
+			a.citationsBuf = append(a.citationsBuf, c.Citation)
+		} else {
+			citeLastText(a.content, c.Citation)
+		}
+		return nil
 	case ThinkingDeltaChunk:
 		a.flushText()
 		if a.hasThinkingSig || a.hasThinkingEnc {
@@ -72,6 +84,11 @@ func (a *StreamAggregator) Push(chunk StreamingChunk) error {
 		a.flushText()
 		a.flushThinking()
 		a.content = append(a.content, RedactedThinkingBlock{Data: c.Data})
+		return nil
+	case ProviderToolChunk:
+		a.flushText()
+		a.flushThinking()
+		a.content = append(a.content, ProviderToolBlock{Provider: c.Provider, Data: c.Data})
 		return nil
 	case ToolUseStartChunk:
 		a.flushText()
@@ -184,7 +201,7 @@ func (a *StreamAggregator) Finalize() (*LlmResponse, error) {
 		switch finishReason.(type) {
 		case FinishReasonMaxTokens, FinishReasonStopSequence, FinishReasonFiltered:
 			a.toolUseBuf = nil
-		case FinishReasonEndTurn, FinishReasonToolUse:
+		case FinishReasonEndTurn, FinishReasonToolUse, FinishReasonPaused:
 			return nil, &AggregatorError{Kind: AggErrUnterminatedToolUse}
 		}
 	}
@@ -215,10 +232,11 @@ func (a *StreamAggregator) Finalize() (*LlmResponse, error) {
 
 func (a *StreamAggregator) flushText() {
 	if a.hasText && a.textBuf.Len() > 0 {
-		a.content = append(a.content, TextBlock{Text: a.textBuf.String()})
+		a.content = append(a.content, TextBlock{Text: a.textBuf.String(), Citations: a.citationsBuf})
 	}
 	a.textBuf.Reset()
 	a.hasText = false
+	a.citationsBuf = nil
 }
 
 func (a *StreamAggregator) flushThinking() {

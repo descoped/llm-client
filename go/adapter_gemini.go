@@ -86,6 +86,8 @@ func NewGeminiProvider(
 			CapabilityStructuredOutputs,
 			CapabilityMultiTurnReasoning,
 			CapabilityPromptCaching,
+			CapabilityWebSearch,
+			CapabilityWebFetch,
 		)
 	}
 
@@ -302,8 +304,8 @@ func (p *GeminiProvider) DispatchStream(ctx context.Context, req LlmRequest) (*C
 	}
 
 	initial := []StreamingChunk{ModelIDChunk{Model: req.Model}}
-	translate := func(ev SSEEvent) ([]StreamingChunk, error) { return translateGeminiSSE(ev, req.Model) }
-	return p.egress.spawnSSEStream(ctx, head, initial, translate), nil
+	translator := &geminiStreamTranslator{model: req.Model}
+	return p.egress.spawnSSEStream(ctx, head, initial, translator.translate), nil
 }
 
 func (p *GeminiProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
@@ -509,6 +511,11 @@ func buildGeminiBody(req LlmRequest) (map[string]any, error) {
 					fr["response"] = map[string]any{"name": name, "content": b.Output}
 				}
 				parts = append(parts, map[string]any{"functionResponse": fr})
+			case ProviderToolBlock:
+				// The metadata of an answer is not a part, so it is not sent (spec §7).
+				if b.Provider == ProviderKindGemini && isGeminiProviderToolPart(b.Data) {
+					parts = append(parts, b.Data)
+				}
 			case RedactedThinkingBlock:
 			}
 		}
@@ -562,6 +569,8 @@ func buildGeminiBody(req LlmRequest) (map[string]any, error) {
 			"parts": []any{map[string]any{"text": *systemText}},
 		}
 	}
+	var tools []any
+	toolConfig := map[string]any{}
 	if len(req.Tools) > 0 {
 		decls := make([]any, 0, len(req.Tools))
 		for _, t := range req.Tools {
@@ -571,7 +580,22 @@ func buildGeminiBody(req LlmRequest) (map[string]any, error) {
 				"parametersJsonSchema": t.InputSchema,
 			})
 		}
-		body["tools"] = []any{map[string]any{"functionDeclarations": decls}}
+		tools = append(tools, map[string]any{"functionDeclarations": decls})
+		if len(req.ProviderTools) > 0 {
+			// Without it Gemini answers 400 to its own tools beside the caller's.
+			toolConfig["includeServerSideToolInvocations"] = true
+		}
+	}
+	for _, t := range req.ProviderTools {
+		switch t.(type) {
+		case WebSearchTool:
+			tools = append(tools, map[string]any{"googleSearch": map[string]any{}})
+		case WebFetchTool:
+			tools = append(tools, map[string]any{"urlContext": map[string]any{}})
+		}
+	}
+	if len(tools) > 0 {
+		body["tools"] = tools
 	}
 	if req.ToolChoice != nil {
 		var cfg map[string]any
@@ -585,7 +609,10 @@ func buildGeminiBody(req LlmRequest) (map[string]any, error) {
 		case ToolChoiceTool:
 			cfg = map[string]any{"mode": "ANY", "allowedFunctionNames": []string{tc.Name}}
 		}
-		body["toolConfig"] = map[string]any{"functionCallingConfig": cfg}
+		toolConfig["functionCallingConfig"] = cfg
+	}
+	if len(toolConfig) > 0 {
+		body["toolConfig"] = toolConfig
 	}
 	return body, nil
 }
@@ -618,15 +645,24 @@ func parseGeminiUsage(usageVal map[string]any) TokenUsage {
 	if usageVal == nil {
 		return TokenUsage{}
 	}
-	inputTokens, _ := jsonTokenCount(usageVal, "promptTokenCount")
+	prompt, _ := jsonTokenCount(usageVal, "promptTokenCount")
+	toolUsePrompt, _ := jsonTokenCount(usageVal, "toolUsePromptTokenCount")
 	cand, _ := jsonTokenCount(usageVal, "candidatesTokenCount")
 	thoughts, _ := jsonTokenCount(usageVal, "thoughtsTokenCount")
 	cachedTokens, _ := jsonTokenCount(usageVal, "cachedContentTokenCount")
 	return TokenUsage{
-		InputTokens:  inputTokens,
+		InputTokens:  sumTokenCounts(prompt, toolUsePrompt),
 		OutputTokens: sumTokenCounts(cand, thoughts),
 		CachedTokens: cachedTokens,
 	}
+}
+
+// isGeminiProviderToolPart reports whether Gemini tells in part of a call of its own tools, or of
+// the answer to one.
+func isGeminiProviderToolPart(part map[string]any) bool {
+	_, isCall := part["toolCall"]
+	_, isResponse := part["toolResponse"]
+	return isCall || isResponse
 }
 
 func parseGeminiBody(val map[string]any, fallbackModel string) (*LlmResponse, error) {
@@ -657,6 +693,7 @@ func parseGeminiBody(val map[string]any, fallbackModel string) (*LlmResponse, er
 	}
 
 	content := []ContentBlock{}
+	var grounding geminiGrounding
 	sawToolCall := false
 
 	if contentObj, ok := jsonMap(cand, "content"); ok {
@@ -701,10 +738,21 @@ func parseGeminiBody(val map[string]any, fallbackModel string) (*LlmResponse, er
 						Signature: sig,
 					})
 				} else if text, ok := jsonString(p, "text"); ok && text != "" {
+					grounding.closeText()
+					grounding.addText(text)
 					content = append(content, TextBlock{Text: text})
+				} else if isGeminiProviderToolPart(p) {
+					content = append(content, ProviderToolBlock{Provider: ProviderKindGemini, Data: p})
 				}
 			}
 		}
+	}
+	grounding.add(cand)
+	for _, citation := range grounding.citations() {
+		citeLastText(content, citation)
+	}
+	if data := grounding.takeMetadata(); data != nil {
+		content = append(content, ProviderToolBlock{Provider: ProviderKindGemini, Data: data})
 	}
 
 	frRaw, hasFR := jsonString(cand, "finishReason")
@@ -723,7 +771,12 @@ func parseGeminiBody(val map[string]any, fallbackModel string) (*LlmResponse, er
 	}, nil
 }
 
-func translateGeminiSSE(ev SSEEvent, model string) ([]StreamingChunk, error) {
+type geminiStreamTranslator struct {
+	model     string
+	grounding geminiGrounding
+}
+
+func (t *geminiStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) {
 	data := strings.TrimSpace(ev.Data)
 	if data == "" {
 		return nil, nil
@@ -740,7 +793,7 @@ func translateGeminiSSE(ev SSEEvent, model string) ([]StreamingChunk, error) {
 		if code, ok := jsonUint64(errObj, "code"); ok && code >= 400 && code <= 599 {
 			status = int(code)
 		}
-		return nil, classifyGeminiError(errorResponse{status: status, body: []byte(data), kind: ProviderKindGemini}, model)
+		return nil, classifyGeminiError(errorResponse{status: status, body: []byte(data), kind: ProviderKindGemini}, t.model)
 	}
 
 	var chunks []StreamingChunk
@@ -763,8 +816,12 @@ func translateGeminiSSE(ev SSEEvent, model string) ([]StreamingChunk, error) {
 							hasSig = false
 						}
 						if isThought, ok := jsonBool(p, "thought"); ok && isThought {
-							if t, ok := jsonString(p, "text"); ok && t != "" {
-								chunks = append(chunks, ThinkingDeltaChunk{Text: t})
+							text, _ := jsonString(p, "text")
+							if text != "" {
+								chunks = append(chunks, ThinkingDeltaChunk{Text: text})
+							}
+							if text != "" || hasSig {
+								t.grounding.closeText()
 							}
 							if hasSig {
 								chunks = append(chunks, ThinkingSignatureChunk{Signature: sig})
@@ -783,6 +840,7 @@ func translateGeminiSSE(ev SSEEvent, model string) ([]StreamingChunk, error) {
 								}
 								argsStr = string(b)
 							}
+							t.grounding.closeText()
 							chunks = append(chunks, ToolUseStartChunk{ID: id, Name: name})
 							chunks = append(chunks, ToolUseDeltaChunk{PartialArgs: argsStr})
 							if hasSig {
@@ -790,12 +848,23 @@ func translateGeminiSSE(ev SSEEvent, model string) ([]StreamingChunk, error) {
 							}
 							chunks = append(chunks, ToolUseStopChunk{})
 						} else if text, ok := jsonString(p, "text"); ok && text != "" {
+							t.grounding.addText(text)
 							chunks = append(chunks, TextDeltaChunk{Text: text})
+						} else if isGeminiProviderToolPart(p) {
+							t.grounding.closeText()
+							chunks = append(chunks, ProviderToolChunk{Provider: ProviderKindGemini, Data: p})
 						}
 					}
 				}
 			}
+			t.grounding.add(cand)
 			if frStr, ok := jsonString(cand, "finishReason"); ok && frStr != "" {
+				for _, citation := range t.grounding.citations() {
+					chunks = append(chunks, CitationChunk{Citation: citation})
+				}
+				if data := t.grounding.takeMetadata(); data != nil {
+					chunks = append(chunks, ProviderToolChunk{Provider: ProviderKindGemini, Data: data})
+				}
 				finishReason = mapGeminiFinishReason(frStr, true)
 			}
 		}

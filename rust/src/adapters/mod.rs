@@ -8,9 +8,12 @@ use crate::egress::parse_unsigned;
 use crate::error::{LlmProviderError, RateLimitReason};
 use crate::profile::{ProviderKind, ProviderProfile, ProviderProfileParams};
 use crate::provider::{ClientOptions, LlmProvider};
-use crate::types::{ContentBlock, MediaSource, Message, ModelInfo, ReasoningEffort, Role};
+use crate::types::{
+    Citation, ContentBlock, MediaSource, Message, ModelInfo, ReasoningEffort, Role, StreamingChunk,
+    UserLocation,
+};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use url::form_urlencoded;
@@ -335,6 +338,109 @@ pub(crate) fn media_url(source: &MediaSource) -> String {
     }
 }
 
+/// A location as Anthropic, OpenAI and OpenRouter take it.
+pub(crate) fn wire_location(location: &UserLocation) -> Value {
+    let mut wire = Map::new();
+    wire.insert("type".into(), "approximate".into());
+    for (name, value) in [
+        ("city", &location.city),
+        ("region", &location.region),
+        ("country", &location.country),
+        ("timezone", &location.timezone),
+    ] {
+        if let Some(value) = value {
+            wire.insert(name.into(), value.as_str().into());
+        }
+    }
+    Value::Object(wire)
+}
+
+/// Adds `name` to a wire tool when the option is set.
+pub(crate) fn put<T: Into<Value> + Clone>(
+    tool: &mut Map<String, Value>,
+    name: &str,
+    value: Option<&T>,
+) {
+    if let Some(value) = value {
+        tool.insert(name.into(), value.clone().into());
+    }
+}
+
+/// A string field that is present and not empty.
+pub(crate) fn non_empty(obj: &Value, name: &str) -> Option<String> {
+    obj.get(name)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+}
+
+/// A `url_citation` object of the OpenAI wires, `None` without a URL (spec §7).
+pub(crate) fn url_citation(obj: &Value) -> Option<Citation> {
+    let place = |name| obj.get(name).and_then(token_count);
+    let span = place("start_index")
+        .zip(place("end_index"))
+        .filter(|(start, end)| start < end);
+    Some(Citation {
+        url: non_empty(obj, "url")?,
+        title: non_empty(obj, "title"),
+        cited_text: non_empty(obj, "content"),
+        start: span.map(|(start, _)| start),
+        end: span.map(|(_, end)| end),
+        encrypted: None,
+    })
+}
+
+/// Keeps apart the text blocks of a stream that follow each other directly: it knows which block
+/// the last text came from, until a block of another kind ends it (spec §7).
+#[derive(Debug)]
+pub(crate) struct TextBlocks<K>(Option<K>);
+
+impl<K> Default for TextBlocks<K> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<K: PartialEq> TextBlocks<K> {
+    /// Adds text of the block `key`, after a `text_stop` when another text block is still open.
+    pub(crate) fn push(&mut self, chunks: &mut Vec<StreamingChunk>, key: K, text: &str) {
+        if self.0.as_ref().is_some_and(|open| *open != key) {
+            chunks.push(StreamingChunk::TextStop);
+        }
+        self.0 = Some(key);
+        chunks.push(StreamingChunk::TextDelta {
+            text: text.to_string(),
+        });
+    }
+
+    pub(crate) fn is_open(&self, key: &K) -> bool {
+        self.0.as_ref() == Some(key)
+    }
+
+    /// Looks at the chunks of one event: one that closes the text leaves no block open.
+    pub(crate) fn after(&mut self, chunks: &[StreamingChunk]) {
+        for chunk in chunks {
+            match chunk {
+                StreamingChunk::ThinkingDelta { .. }
+                | StreamingChunk::ThinkingSignature { .. }
+                | StreamingChunk::ThinkingEncrypted { .. }
+                | StreamingChunk::RedactedThinking { .. }
+                | StreamingChunk::ProviderTool { .. }
+                | StreamingChunk::ToolUseStart { .. } => self.0 = None,
+                StreamingChunk::TextDelta { .. }
+                | StreamingChunk::TextStop
+                | StreamingChunk::Citation { .. }
+                | StreamingChunk::ToolUseDelta { .. }
+                | StreamingChunk::ToolUseSignature { .. }
+                | StreamingChunk::ToolUseStop
+                | StreamingChunk::MessageDelta { .. }
+                | StreamingChunk::ModelId { .. }
+                | StreamingChunk::UpstreamRoute { .. } => {}
+            }
+        }
+    }
+}
+
 /// Extracts at most one text-only `Role::System` message (`spec/v0.1.md` §7).
 pub(crate) fn extract_single_system_text(
     messages: &[Message],
@@ -352,13 +458,14 @@ pub(crate) fn extract_single_system_text(
         let mut buf = String::new();
         for block in &msg.content {
             match block {
-                ContentBlock::Text { text } => buf.push_str(text),
+                ContentBlock::Text { text, .. } => buf.push_str(text),
                 ContentBlock::Image { .. }
                 | ContentBlock::Document { .. }
                 | ContentBlock::ToolUse { .. }
                 | ContentBlock::ToolResult { .. }
                 | ContentBlock::Thinking { .. }
-                | ContentBlock::RedactedThinking { .. } => {
+                | ContentBlock::RedactedThinking { .. }
+                | ContentBlock::ProviderTool { .. } => {
                     return Err(LlmProviderError::internal(
                         "system message may contain only text content blocks",
                     ));

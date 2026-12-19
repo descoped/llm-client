@@ -5,6 +5,7 @@ import { assertNever } from "./exhaustive.js";
 import type { ProviderKind } from "./profile.js";
 import type { ChunkStream, LlmProvider } from "./provider.js";
 import {
+  type Citation,
   type ContentBlock,
   isPlainObject,
   type JsonObject,
@@ -15,6 +16,7 @@ import {
   parseLlmResponse,
   parseProviderCapability,
   type ProviderCapability,
+  type ProviderTool,
   type ResponseFormat,
   rejectUnknownKeys,
   type Sampling,
@@ -74,10 +76,27 @@ function serializeMediaSource(source: MediaSource): JsonObject {
   }
 }
 
+function serializeCitation(citation: Citation): JsonObject {
+  return {
+    url: citation.url,
+    ...(citation.title !== undefined ? { title: citation.title } : {}),
+    ...(citation.cited_text !== undefined ? { cited_text: citation.cited_text } : {}),
+    ...(citation.start !== undefined ? { start: citation.start } : {}),
+    ...(citation.end !== undefined ? { end: citation.end } : {}),
+    ...(citation.encrypted !== undefined ? { encrypted: citation.encrypted } : {}),
+  };
+}
+
 function serializeContentBlock(block: ContentBlock): JsonObject {
   switch (block.kind) {
     case "text":
-      return { kind: "text", text: block.text };
+      return {
+        kind: "text",
+        text: block.text,
+        ...(block.citations !== undefined && block.citations.length > 0
+          ? { citations: block.citations.map(serializeCitation) }
+          : {}),
+      };
     case "image":
       return { kind: "image", source: serializeMediaSource(block.source) };
     case "document":
@@ -110,8 +129,46 @@ function serializeContentBlock(block: ContentBlock): JsonObject {
       };
     case "redacted_thinking":
       return { kind: "redacted_thinking", data: block.data };
+    case "provider_tool":
+      return { kind: "provider_tool", provider: block.provider, data: block.data };
     default:
       return assertNever(block, "unhandled ContentBlock");
+  }
+}
+
+function serializeProviderTool(tool: ProviderTool): JsonObject {
+  const common = {
+    kind: tool.kind,
+    ...(tool.max_uses !== undefined ? { max_uses: tool.max_uses } : {}),
+    ...(tool.allowed_domains !== undefined ? { allowed_domains: tool.allowed_domains } : {}),
+    ...(tool.blocked_domains !== undefined ? { blocked_domains: tool.blocked_domains } : {}),
+  };
+  switch (tool.kind) {
+    case "web_search": {
+      const place = tool.user_location;
+      return {
+        ...common,
+        ...(place !== undefined
+          ? {
+              user_location: {
+                ...(place.city !== undefined ? { city: place.city } : {}),
+                ...(place.region !== undefined ? { region: place.region } : {}),
+                ...(place.country !== undefined ? { country: place.country } : {}),
+                ...(place.timezone !== undefined ? { timezone: place.timezone } : {}),
+              },
+            }
+          : {}),
+      };
+    }
+    case "web_fetch":
+      return {
+        ...common,
+        ...(tool.max_content_tokens !== undefined
+          ? { max_content_tokens: tool.max_content_tokens }
+          : {}),
+      };
+    default:
+      return assertNever(tool, "unhandled ProviderTool");
   }
 }
 
@@ -161,6 +218,9 @@ export function requestToJson(request: LlmRequest): JsonObject {
       description: t.description,
       input_schema: t.input_schema,
     })),
+    ...(request.provider_tools !== undefined && request.provider_tools.length > 0
+      ? { provider_tools: request.provider_tools.map(serializeProviderTool) }
+      : {}),
     ...(request.tool_choice !== undefined
       ? { tool_choice: serializeToolChoice(request.tool_choice) }
       : {}),

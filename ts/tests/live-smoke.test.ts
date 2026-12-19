@@ -30,6 +30,7 @@ import {
   type LlmProvider,
   type LlmRequest,
   type LlmResponse,
+  type Message,
   type ProviderKind,
   type ReasoningEffort,
   type Sampling,
@@ -140,6 +141,10 @@ interface EdgeVendor {
   readonly unknownModelStatus: number;
   /** The adapter offers prompt caching (OpenRouter: no). */
   readonly promptCache: boolean;
+  /** The provider has a web fetch of its own (OpenAI: no). */
+  readonly webFetch: boolean;
+  /** The provider says what its tools did in blocks of their own (OpenRouter: no). */
+  readonly providerToolBlocks: boolean;
   /**
    * The prompt is cached on request (Anthropic), so a second call that reads nothing from the
    * cache fails; OpenAI and Gemini cache on their own as best effort, so it is reported as
@@ -175,6 +180,8 @@ const ANTHROPIC_EDGES: EdgeVendor = {
   badKeyStatus: 401,
   unknownModelStatus: 404,
   promptCache: true,
+  webFetch: true,
+  providerToolBlocks: true,
   cacheGuaranteed: true,
   reasoningOptional: false,
 };
@@ -192,6 +199,8 @@ const OPENAI_EDGES: EdgeVendor = {
   badKeyStatus: 401,
   unknownModelStatus: 404,
   promptCache: true,
+  webFetch: false,
+  providerToolBlocks: true,
   cacheGuaranteed: false,
   reasoningOptional: true,
 };
@@ -210,6 +219,8 @@ const GEMINI_EDGES: EdgeVendor = {
   badKeyStatus: 400,
   unknownModelStatus: 404,
   promptCache: true,
+  webFetch: true,
+  providerToolBlocks: true,
   cacheGuaranteed: false,
   reasoningOptional: false,
 };
@@ -228,6 +239,8 @@ const OPENROUTER_EDGES: EdgeVendor = {
   // OpenRouter answers a model id it does not know with 400, not 404.
   unknownModelStatus: 400,
   promptCache: false,
+  webFetch: true,
+  providerToolBlocks: false,
   cacheGuaranteed: false,
   reasoningOptional: true,
 };
@@ -625,6 +638,28 @@ function replayProof(
         chunk: "tool_use_signature",
       };
   }
+}
+
+function hasProviderTool(resp: LlmResponse): boolean {
+  return resp.content.some((block) => block.kind === "provider_tool");
+}
+
+/** Whether the answer names a source, and one without a web address or outside its text. */
+function checkCitations(resp: LlmResponse): { cited: boolean; misfit: string | undefined } {
+  let cited = false;
+  for (const block of resp.content) {
+    if (block.kind !== "text") {
+      continue;
+    }
+    const length = Array.from(block.text).length;
+    for (const citation of block.citations ?? []) {
+      cited = true;
+      if (!citation.url.startsWith("http") || (citation.end ?? 0) > length) {
+        return { cited, misfit: `${JSON.stringify(citation)} does not fit a text of ${length}` };
+      }
+    }
+  }
+  return { cited, misfit: undefined };
 }
 
 /** Streams `request` through the aggregator; returns the reply and the chunk kinds the checks look for. */
@@ -1031,6 +1066,89 @@ export async function runEdges(
         throw fail("media_input", `unexpected answer ${text}`);
       }
       report(targetName, model, "media_input", [resp.usage]);
+    }
+  }
+
+  // web_search: the provider searches by itself, with a tool of the caller in the same request;
+  // the streamed answer then goes back whole, so the vendor checks its own blocks.
+  {
+    const searchRequest = (messages: readonly Message[]): LlmRequest =>
+      createRequest({
+        model,
+        messages,
+        max_tokens: 4096,
+        tools: [WEATHER_TOOL],
+        provider_tools: [{ kind: "web_search" }],
+      });
+    const question = userMessage(
+      "Search the web for the newest stable version of the Rust programming language. Answer in one sentence.",
+    );
+    let turn1: LlmResponse | undefined;
+    try {
+      turn1 = (await streamCollect(direct, searchRequest([question]))).resp;
+    } catch (e) {
+      if (!refusedByModel(e)) {
+        throw fail("web_search", `turn 1 stream failed: ${errorText(e)}`);
+      }
+      reportRefused(targetName, model, "web_search", e);
+    }
+    if (turn1 !== undefined) {
+      const { cited, misfit } = checkCitations(turn1);
+      if (misfit !== undefined) {
+        throw fail("web_search", misfit);
+      }
+      if (cited && vendor.providerToolBlocks && !hasProviderTool(turn1)) {
+        throw fail("web_search", "sources without a provider_tool block");
+      }
+      if (concatText(turn1.content).trim().length === 0) {
+        throw fail("web_search", "turn 1 returned empty text");
+      }
+      const messages = [
+        question,
+        toAssistantMessage(turn1),
+        userMessage("Say that again in Norwegian."),
+      ];
+      const turn2 = await direct.dispatch(searchRequest(messages)).catch((e: unknown) => {
+        throw fail("web_search", `turn 2 dispatch failed: ${errorText(e)}`);
+      });
+      if (concatText(turn2.content).trim().length === 0) {
+        throw fail("web_search", "turn 2 returned empty text");
+      }
+      const usages = [turn1.usage, turn2.usage];
+      if (cited) {
+        report(targetName, model, "web_search", usages);
+      } else {
+        reportParams(targetName, model, "web_search", usages, ["not_cited"]);
+      }
+    }
+  }
+
+  // web_fetch: the provider reads a page by its address.
+  if (vendor.webFetch) {
+    const req = createRequest({
+      model,
+      messages: [userMessage("Fetch https://example.com and quote the heading of the page.")],
+      max_tokens: 4096,
+      provider_tools: [{ kind: "web_fetch" }],
+    });
+    let resp: LlmResponse | undefined;
+    try {
+      resp = await direct.dispatch(req);
+    } catch (e) {
+      if (!refusedByModel(e)) {
+        throw fail("web_fetch", `dispatch failed: ${errorText(e)}`);
+      }
+      reportRefused(targetName, model, "web_fetch", e);
+    }
+    if (resp !== undefined) {
+      const text = concatText(resp.content);
+      if (!text.toLowerCase().includes("example domain")) {
+        throw fail("web_fetch", `unexpected answer ${text}`);
+      }
+      if (vendor.providerToolBlocks && !hasProviderTool(resp)) {
+        throw fail("web_fetch", "no provider_tool block");
+      }
+      report(targetName, model, "web_fetch", [resp.usage]);
     }
   }
 

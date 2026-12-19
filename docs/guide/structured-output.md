@@ -1,7 +1,7 @@
 ---
 title: Structured output
 description: Request JSON conforming to a strict schema dialect, parse responses strictly and use opt-in tool coercion.
-order: 8
+order: 9
 section: Core
 ---
 

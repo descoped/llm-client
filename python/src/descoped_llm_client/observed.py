@@ -10,6 +10,7 @@ from typing import Any, Self, assert_never
 from descoped_llm_client.observer import Call, CallOutcome, LlmObserver, Operation
 from descoped_llm_client.provider import CancellationToken, LlmProvider
 from descoped_llm_client.types import (
+    CitationChunk,
     LlmRequest,
     LlmResponse,
     MessageDeltaChunk,
@@ -18,9 +19,11 @@ from descoped_llm_client.types import (
     ProviderAuthMode,
     ProviderCapability,
     ProviderKind,
+    ProviderToolChunk,
     RedactedThinkingChunk,
     StreamingChunk,
     TextDeltaChunk,
+    TextStopChunk,
     ThinkingDeltaChunk,
     ThinkingEncryptedChunk,
     ThinkingSignatureChunk,
@@ -37,11 +40,17 @@ def _is_output(chunk: StreamingChunk) -> bool:
     """True for the chunks that count as first output (spec §6.5 `ttft_ms`)."""
     match chunk:
         case (
-            TextDeltaChunk() | ThinkingDeltaChunk() | ToolUseStartChunk() | RedactedThinkingChunk()
+            TextDeltaChunk()
+            | ThinkingDeltaChunk()
+            | ToolUseStartChunk()
+            | RedactedThinkingChunk()
+            | ProviderToolChunk()
         ):
             return True
         case (
-            ThinkingSignatureChunk()
+            TextStopChunk()
+            | CitationChunk()
+            | ThinkingSignatureChunk()
             | ThinkingEncryptedChunk()
             | ToolUseDeltaChunk()
             | ToolUseSignatureChunk()

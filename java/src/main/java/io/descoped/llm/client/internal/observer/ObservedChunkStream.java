@@ -62,8 +62,11 @@ final class ObservedChunkStream implements ChunkStream {
             case StreamingChunk.TextDelta _,
                     StreamingChunk.ThinkingDelta _,
                     StreamingChunk.ToolUseStart _,
-                    StreamingChunk.RedactedThinking _ -> true;
-            case StreamingChunk.ThinkingSignature _,
+                    StreamingChunk.RedactedThinking _,
+                    StreamingChunk.ProviderTool _ -> true;
+            case StreamingChunk.TextStop _,
+                    StreamingChunk.CitationChunk _,
+                    StreamingChunk.ThinkingSignature _,
                     StreamingChunk.ThinkingEncrypted _,
                     StreamingChunk.ToolUseDelta _,
                     StreamingChunk.ToolUseSignature _,

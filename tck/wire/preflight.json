@@ -1100,6 +1100,171 @@
       },
       "exchanges": [],
       "expected": { "outcome": "error", "error": { "kind": "configuration" } }
+    },
+    {
+      "id": "wire/preflight/err-duplicate-provider-tools",
+      "description": "Two provider tools of one kind are refused like two tools of one name",
+      "mode": "unary",
+      "profile": { "id": "anthropic-tck", "kind": "anthropic" },
+      "credential": { "kind": "api_key", "key": "sk-ant-tck" },
+      "request": {
+        "model": "any-model",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "provider_tools": [{ "kind": "web_search" }, { "kind": "web_search", "max_uses": 1 }],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": { "outcome": "error", "error": { "kind": "configuration" } }
+    },
+    {
+      "id": "wire/preflight/err-capability-unsupported-web-search",
+      "description": "Chat Completions has no provider search, so openai_compatible refuses it before egress",
+      "mode": "unary",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-compat" },
+      "request": {
+        "model": "any-model",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "provider_tools": [{ "kind": "web_search" }],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": { "outcome": "error", "error": { "kind": "capability_unsupported", "capability": "web_search" } }
+    },
+    {
+      "id": "wire/preflight/err-capability-unsupported-web-fetch",
+      "description": "OpenAI has no fetch tool of its own, so openai refuses it before egress",
+      "mode": "unary",
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck" },
+      "request": {
+        "model": "any-model",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "provider_tools": [{ "kind": "web_search" }, { "kind": "web_fetch" }],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": { "outcome": "error", "error": { "kind": "capability_unsupported", "capability": "web_fetch" } }
+    },
+    {
+      "id": "wire/preflight/err-provider-tool-both-domain-lists",
+      "description": "Allowed and blocked domains together are refused: a provider takes one of them",
+      "mode": "unary",
+      "profile": { "id": "openrouter-tck", "kind": "openrouter", "base_url_suffix": "/api/v1" },
+      "credential": { "kind": "api_key", "key": "sk-or-tck" },
+      "request": {
+        "model": "any-model",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "provider_tools": [
+          { "kind": "web_search", "allowed_domains": ["a.example"], "blocked_domains": ["b.example"] }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": { "outcome": "error", "error": { "kind": "configuration" } }
+    },
+    {
+      "id": "wire/preflight/err-provider-tool-empty-domain-list",
+      "description": "An empty list of allowed domains is refused, never sent as no limit",
+      "mode": "unary",
+      "profile": { "id": "anthropic-tck", "kind": "anthropic" },
+      "credential": { "kind": "api_key", "key": "sk-ant-tck" },
+      "request": {
+        "model": "any-model",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "provider_tools": [{ "kind": "web_fetch", "allowed_domains": [] }],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": { "outcome": "error", "error": { "kind": "configuration" } }
+    },
+    {
+      "id": "wire/preflight/err-provider-tool-empty-location",
+      "description": "A location without any field is refused",
+      "mode": "unary",
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck" },
+      "request": {
+        "model": "any-model",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "provider_tools": [{ "kind": "web_search", "user_location": {} }],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": { "outcome": "error", "error": { "kind": "configuration" } }
+    },
+    {
+      "id": "wire/preflight/err-gemini-provider-tool-option",
+      "description": "Gemini's search has no domain list, so the option is refused instead of dropped",
+      "mode": "unary",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "any-model",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "provider_tools": [{ "kind": "web_search", "allowed_domains": ["a.example"] }],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": { "outcome": "error", "error": { "kind": "configuration" } }
+    },
+    {
+      "id": "wire/preflight/err-gemini-provider-tool-with-tool-choice-none",
+      "description": "Gemini searches even when tool_choice is none, so the combination is refused",
+      "mode": "unary",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "any-model",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "provider_tools": [{ "kind": "web_search" }],
+        "tool_choice": { "kind": "none" },
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": { "outcome": "error", "error": { "kind": "configuration" } }
+    },
+    {
+      "id": "wire/preflight/err-web-fetch-without-wire-form-despite-override",
+      "description": "Naming web_fetch in capabilities_override does not give OpenAI's wire a form for it, so it is still refused",
+      "mode": "unary",
+      "profile": { "id": "openai-tck", "kind": "openai", "capabilities_override": ["basic_completion", "web_fetch"] },
+      "credential": { "kind": "api_key", "key": "sk-tck" },
+      "request": {
+        "model": "any-model",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "provider_tools": [{ "kind": "web_fetch" }],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": { "outcome": "error", "error": { "kind": "capability_unsupported", "capability": "web_fetch" } }
     }
   ]
 }

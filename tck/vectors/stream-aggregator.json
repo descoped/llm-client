@@ -320,6 +320,58 @@
         "ok": false,
         "error_kind": "invalid_tool_args"
       }
+    },
+    {
+      "id": "vectors/aggregator/text-stop-citation-and-provider-tool",
+      "description": "text_stop keeps two text blocks apart, a citation joins the open block or else the last one, and provider_tool closes the text",
+      "chunks": [
+        { "kind": "text_delta", "text": "A" },
+        { "kind": "citation", "citation": { "url": "https://a.example/", "title": "A" } },
+        { "kind": "text_stop" },
+        { "kind": "text_delta", "text": "B" },
+        { "kind": "provider_tool", "provider": "anthropic", "data": { "type": "server_tool_use", "id": "s1" } },
+        { "kind": "citation", "citation": { "url": "https://b.example/", "start": 0, "end": 1 } },
+        {
+          "kind": "message_delta",
+          "finish_reason": { "kind": "paused" },
+          "usage": { "input_tokens": 5, "output_tokens": 2, "cached_tokens": 0, "web_search_requests": 1 }
+        }
+      ],
+      "expected": {
+        "ok": true,
+        "response": {
+          "content": [
+            { "kind": "text", "text": "A", "citations": [{ "url": "https://a.example/", "title": "A" }] },
+            { "kind": "text", "text": "B", "citations": [{ "url": "https://b.example/", "start": 0, "end": 1 }] },
+            { "kind": "provider_tool", "provider": "anthropic", "data": { "type": "server_tool_use", "id": "s1" } }
+          ],
+          "finish_reason": { "kind": "paused" },
+          "usage": { "input_tokens": 5, "output_tokens": 2, "cached_tokens": 0, "web_search_requests": 1 },
+          "model_id": ""
+        }
+      }
+    },
+    {
+      "id": "vectors/aggregator/citation-without-text-dropped",
+      "description": "A citation with no text block to belong to is dropped, and an empty text_stop adds nothing",
+      "chunks": [
+        { "kind": "citation", "citation": { "url": "https://a.example/", "title": "A" } },
+        { "kind": "text_stop" },
+        {
+          "kind": "message_delta",
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 5, "output_tokens": 0, "cached_tokens": 0 }
+        }
+      ],
+      "expected": {
+        "ok": true,
+        "response": {
+          "content": [],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 5, "output_tokens": 0, "cached_tokens": 0 },
+          "model_id": ""
+        }
+      }
     }
   ]
 }

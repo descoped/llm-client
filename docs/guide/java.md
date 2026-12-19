@@ -3,7 +3,7 @@ title: Java and Kotlin
 description: >-
   Java 25 JPMS and Kotlin JVM 25 idioms with runnable examples for providers, requests, streaming, errors, cancellation
   and observers.
-order: 22
+order: 23
 section: Languages
 ---
 

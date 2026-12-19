@@ -1,11 +1,13 @@
 package io.descoped.llm.client.streaming;
 
+import io.descoped.llm.client.Citation;
 import io.descoped.llm.client.ContentBlock;
 import io.descoped.llm.client.FinishReason;
 import io.descoped.llm.client.LlmResponse;
 import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.UpstreamRoute;
 import io.descoped.llm.client.error.AggregatorError;
+import io.descoped.llm.client.internal.adapters.AdapterSupport;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
 import java.util.ArrayList;
@@ -21,6 +23,7 @@ import java.util.Objects;
 public final class StreamAggregator {
     private final List<ContentBlock> content = new ArrayList<>();
     private StringBuilder textBuf;
+    private final List<Citation> citationsBuf = new ArrayList<>();
     private StringBuilder thinkingBuf;
     private StringBuilder thinkingSignatureBuf;
     private StringBuilder thinkingEncryptedBuf;
@@ -50,6 +53,15 @@ public final class StreamAggregator {
                 }
                 textBuf.append(text);
             }
+            case StreamingChunk.TextStop _ -> flushText();
+            case StreamingChunk.CitationChunk(var citation) -> {
+                // Of the open text block, or else of the last one in the content.
+                if (textBuf != null && !textBuf.isEmpty()) {
+                    citationsBuf.add(citation);
+                } else {
+                    AdapterSupport.citeLastText(content, citation);
+                }
+            }
             case StreamingChunk.ThinkingDelta(var text) -> {
                 flushText();
                 if (thinkingSignatureBuf != null || thinkingEncryptedBuf != null) {
@@ -78,6 +90,11 @@ public final class StreamAggregator {
                 flushText();
                 flushThinking();
                 content.add(new ContentBlock.RedactedThinking(data));
+            }
+            case StreamingChunk.ProviderTool(var provider, var data) -> {
+                flushText();
+                flushThinking();
+                content.add(new ContentBlock.ProviderTool(provider, data));
             }
             case StreamingChunk.ToolUseStart(var id, var name) -> {
                 flushText();
@@ -172,7 +189,7 @@ public final class StreamAggregator {
                         FinishReason.StopSequence _,
                         FinishReason.Filtered _ ->
                         toolUseBuf = null;
-                case FinishReason.EndTurn _, FinishReason.ToolUse _ ->
+                case FinishReason.EndTurn _, FinishReason.ToolUse _, FinishReason.Paused _ ->
                         throw new AggregatorError.UnterminatedToolUse().toException();
             }
         }
@@ -194,8 +211,9 @@ public final class StreamAggregator {
             String text = textBuf.toString();
             textBuf = null;
             if (!text.isEmpty()) {
-                content.add(new ContentBlock.Text(text));
+                content.add(new ContentBlock.Text(text, citationsBuf));
             }
+            citationsBuf.clear();
         }
     }
 

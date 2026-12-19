@@ -2018,7 +2018,7 @@
     },
     {
       "id": "wire/list-models/anthropic-published-facts",
-      "description": "Anthropic's limits, input kinds, reasoning levels and structured output are read; a level needs adaptive thinking, and null facts stay absent",
+      "description": "Anthropic's limits, input kinds, reasoning levels, structured output and web search are read; a level needs adaptive thinking, and null facts stay absent",
       "mode": "list_models",
       "profile": { "id": "anthropic-facts", "kind": "anthropic" },
       "credential": { "kind": "api_key", "key": "sk-ant-tck" },
@@ -2053,6 +2053,7 @@
                     "image_input": { "supported": true },
                     "pdf_input": { "supported": true },
                     "structured_outputs": { "supported": true },
+                    "server_tools": { "supported": true, "code_execution": { "supported": true }, "web_search": { "supported": true } },
                     "thinking": {
                       "supported": true,
                       "types": {
@@ -2147,7 +2148,8 @@
             "max_output": 128000,
             "input_modalities": ["text", "image", "document"],
             "reasoning_efforts": ["none", "low", "medium", "high", "xhigh", "max"],
-            "structured_outputs": true
+            "structured_outputs": true,
+            "web_search": true
           },
           {
             "id": "claude-fable-5-2",

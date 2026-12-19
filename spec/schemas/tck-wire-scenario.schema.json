@@ -158,7 +158,8 @@
                     "items": { "enum": ["none", "minimal", "low", "medium", "high", "xhigh", "max"] }
                   },
                   "tool_use": { "type": "boolean" },
-                  "structured_outputs": { "type": "boolean" }
+                  "structured_outputs": { "type": "boolean" },
+                  "web_search": { "type": "boolean" }
                 }
               }
             },

@@ -1,6 +1,7 @@
 package io.descoped.llm.client.internal.adapters;
 
 import io.descoped.llm.client.CancellationToken;
+import io.descoped.llm.client.Citation;
 import io.descoped.llm.client.ClientOptions;
 import io.descoped.llm.client.ContentBlock;
 import io.descoped.llm.client.FinishReason;
@@ -15,6 +16,7 @@ import io.descoped.llm.client.ProviderAuthMode;
 import io.descoped.llm.client.ProviderCapability;
 import io.descoped.llm.client.ProviderKind;
 import io.descoped.llm.client.ProviderProfile;
+import io.descoped.llm.client.ProviderTool;
 import io.descoped.llm.client.ResponseFormat;
 import io.descoped.llm.client.SafetyCategory;
 import io.descoped.llm.client.TokenUsage;
@@ -46,6 +48,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -64,6 +68,12 @@ public final class OpenAiChatProvider implements LlmProvider {
                             ProviderCapability.TOOL_USE,
                             ProviderCapability.STRUCTURED_OUTPUTS,
                             ProviderCapability.MULTI_TURN_REASONING));
+
+    private static final Set<ProviderCapability> OPENROUTER_CAPABILITIES =
+            Stream.concat(
+                            DEFAULT_CAPABILITIES.stream(),
+                            Stream.of(ProviderCapability.WEB_SEARCH, ProviderCapability.WEB_FETCH))
+                    .collect(Collectors.toUnmodifiableSet());
 
     /** Chat Completions dialect specialization. */
     public enum ChatDialect {
@@ -106,7 +116,9 @@ public final class OpenAiChatProvider implements LlmProvider {
         this.capabilities =
                 options.capabilitiesOverride() != null
                         ? options.capabilitiesOverride()
-                        : DEFAULT_CAPABILITIES;
+                        : dialect == ChatDialect.OPENROUTER
+                                ? OPENROUTER_CAPABILITIES
+                                : DEFAULT_CAPABILITIES;
     }
 
     private URI endpointUri() {
@@ -470,6 +482,39 @@ public final class OpenAiChatProvider implements LlmProvider {
         return JsonValue.objectBuilder().put("type", "file").put("file", file.build()).build();
     }
 
+    /** A tool OpenRouter runs; no other Chat Completions provider advertises one (spec §7). */
+    private static JsonValue.JsonObject openRouterTool(ProviderTool tool) {
+        // OpenRouter ignores a parameter it does not know, and names the blocked domains of its
+        // search differently.
+        String blockedName =
+                switch (tool) {
+                    case ProviderTool.WebSearch _ -> "excluded_domains";
+                    case ProviderTool.WebFetch _ -> "blocked_domains";
+                };
+        JsonValue.JsonObject parameters =
+                AdapterSupport.putOptions(JsonValue.objectBuilder(), tool, blockedName).build();
+        JsonValue.JsonObject.Builder wire =
+                JsonValue.objectBuilder()
+                        .put("type", "openrouter:" + tool.capability().wireValue());
+        if (!parameters.isEmpty()) {
+            wire.put("parameters", parameters);
+        }
+        return wire.build();
+    }
+
+    /** The URL citations in the {@code annotations} of a message or a delta. */
+    private static List<Citation> annotationCitations(JsonValue.JsonObject obj) {
+        return AdapterSupport.citations(
+                obj,
+                "annotations",
+                annotation ->
+                        "url_citation".equals(annotation.getString("type").orElse(""))
+                                ? annotation
+                                        .getObject("url_citation")
+                                        .flatMap(AdapterSupport::urlCitation)
+                                : Optional.empty());
+    }
+
     private static JsonValue.JsonObject buildBody(
             LlmRequest request,
             boolean stream,
@@ -483,13 +528,14 @@ public final class OpenAiChatProvider implements LlmProvider {
                     StringBuilder text = new StringBuilder();
                     for (ContentBlock block : msg.content()) {
                         switch (block) {
-                            case ContentBlock.Text(var t) -> text.append(t);
+                            case ContentBlock.Text(var t, _) -> text.append(t);
                             case ContentBlock.Image _,
                                     ContentBlock.Document _,
                                     ContentBlock.ToolUse _,
                                     ContentBlock.ToolResult _,
                                     ContentBlock.Thinking _,
-                                    ContentBlock.RedactedThinking _ ->
+                                    ContentBlock.RedactedThinking _,
+                                    ContentBlock.ProviderTool _ ->
                                     throw new LlmProviderError.Internal(
                                                     "system message may contain only text content blocks")
                                             .toException();
@@ -523,7 +569,7 @@ public final class OpenAiChatProvider implements LlmProvider {
                                                 .put("content", content)
                                                 .build());
                             }
-                            case ContentBlock.Text(var text) -> {
+                            case ContentBlock.Text(var text, _) -> {
                                 textParts.append(text);
                                 parts.add(
                                         JsonValue.objectBuilder()
@@ -552,7 +598,8 @@ public final class OpenAiChatProvider implements LlmProvider {
                             }
                             case ContentBlock.ToolUse _,
                                     ContentBlock.Thinking _,
-                                    ContentBlock.RedactedThinking _ ->
+                                    ContentBlock.RedactedThinking _,
+                                    ContentBlock.ProviderTool _ ->
                                     throw new LlmProviderError.Internal(
                                                     "user message may contain only text, image, document or tool_result blocks")
                                             .toException();
@@ -579,7 +626,7 @@ public final class OpenAiChatProvider implements LlmProvider {
                     List<JsonValue> reasoningDetails = new ArrayList<>();
                     for (ContentBlock block : msg.content()) {
                         switch (block) {
-                            case ContentBlock.Text(var text) -> textParts.append(text);
+                            case ContentBlock.Text(var text, _) -> textParts.append(text);
                             case ContentBlock.ToolUse(var id, var name, var input, _) -> {
                                 String args = AdapterSupport.jsonInString(input);
                                 toolCalls.add(
@@ -604,7 +651,8 @@ public final class OpenAiChatProvider implements LlmProvider {
                                     reasoning.append(text);
                                 }
                             }
-                            case ContentBlock.RedactedThinking _ -> {}
+                            // Chat Completions has no block of its own for a provider's tools.
+                            case ContentBlock.RedactedThinking _, ContentBlock.ProviderTool _ -> {}
                             case ContentBlock.Image _,
                                     ContentBlock.Document _,
                                     ContentBlock.ToolResult _ ->
@@ -657,8 +705,8 @@ public final class OpenAiChatProvider implements LlmProvider {
             body.put("stream_options", JsonValue.objectBuilder().put("include_usage", true).build());
         }
 
-        if (!request.tools().isEmpty()) {
-            List<JsonValue> tools = new ArrayList<>(request.tools().size());
+        if (!request.tools().isEmpty() || !request.providerTools().isEmpty()) {
+            List<JsonValue> tools = new ArrayList<>();
             for (ToolDefinition t : request.tools()) {
                 tools.add(
                         JsonValue.objectBuilder()
@@ -675,6 +723,9 @@ public final class OpenAiChatProvider implements LlmProvider {
                                                                 t.inputSchema()))
                                                 .build())
                                 .build());
+            }
+            for (ProviderTool tool : request.providerTools()) {
+                tools.add(openRouterTool(tool));
             }
             body.put("tools", JsonValue.array(tools));
         }
@@ -780,7 +831,11 @@ public final class OpenAiChatProvider implements LlmProvider {
                 u.getObject("prompt_tokens_details")
                         .flatMap(d -> AdapterSupport.tokenCount(d, "cached_tokens"))
                         .orElse(0L);
-        return new TokenUsage(inputTokens, outputTokens, cachedTokens);
+        Long webSearches =
+                u.getObject("server_tool_use_details")
+                        .flatMap(d -> AdapterSupport.tokenCount(d, "web_search_requests"))
+                        .orElse(null);
+        return new TokenUsage(inputTokens, outputTokens, cachedTokens, webSearches);
     }
 
     private static UpstreamRoute parseOpenRouterRoute(JsonValue.JsonObject val) {
@@ -847,7 +902,7 @@ public final class OpenAiChatProvider implements LlmProvider {
                 } else {
                     String text = msg.getString("content").orElse("");
                     if (!text.isEmpty()) {
-                        content.add(ContentBlock.text(text));
+                        content.add(new ContentBlock.Text(text, annotationCitations(msg)));
                     }
                     Optional<JsonValue.JsonArray> tcsOpt = msg.getArray("tool_calls");
                     if (tcsOpt.isPresent()) {
@@ -1202,6 +1257,9 @@ public final class OpenAiChatProvider implements LlmProvider {
                     delta.getString("content")
                             .filter(t -> !t.isEmpty())
                             .ifPresent(t -> chunks.add(new StreamingChunk.TextDelta(t)));
+                    for (Citation citation : annotationCitations(delta)) {
+                        chunks.add(new StreamingChunk.CitationChunk(citation));
+                    }
                     Optional<JsonValue.JsonArray> tcsOpt = delta.getArray("tool_calls");
                     if (tcsOpt.isPresent()) {
                         for (JsonValue tcVal : tcsOpt.get().elements()) {

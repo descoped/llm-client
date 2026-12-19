@@ -15,9 +15,9 @@ model ID, and optional routing metadata.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `content` | `ContentBlock[]` | Ordered output blocks (`text`, `thinking`, `redacted_thinking`, `tool_use`); see [Requests](requests.md) |
+| `content` | `ContentBlock[]` | Ordered output blocks (`text`, `thinking`, `redacted_thinking`, `tool_use`, `provider_tool`); see [Requests](requests.md) |
 | `finish_reason` | `FinishReason` | Closed stop reason explaining why generation ended |
-| `usage` | `TokenUsage` | Normalized `input_tokens`, `output_tokens`, and `cached_tokens` |
+| `usage` | `TokenUsage` | Normalized `input_tokens`, `output_tokens` and `cached_tokens`, and `web_search_requests` when the provider reports it |
 | `model_id` | `string` | Wire-reported model identifier, falling back to the requested `model` when absent |
 | `upstream_route` | `UpstreamRoute?` | Routing receipt and settled cost when reported by an aggregator (`openrouter`) |
 
@@ -50,6 +50,7 @@ adapters and the streaming aggregator normalize `end_turn` to `tool_use` wheneve
 | `max_tokens` | Output was cut off at `max_tokens` (`length`, `MAX_TOKENS`, or OpenAI `incomplete` with `max_output_tokens`) or at the end of the context window (Anthropic `model_context_window_exceeded`) |
 | `stop_sequence` | Output matched a stop sequence (Anthropic `stop_sequence`) |
 | `tool_use` | Model emitted one or more tool calls |
+| `paused` | Provider stopped in the middle of its own tool calls (Anthropic `pause_turn`); see [Web search and fetch](web-search.md#a-paused-answer) |
 | `filtered` | Output was blocked or refused; carries `reason: SafetyCategory` |
 
 When an OpenAI Responses reply is `incomplete`, a tool call it cut short is dropped and the text is kept, in `dispatch`
@@ -88,7 +89,7 @@ subset already counted inside `input_tokens`, never added on top.
 | --- | --- | --- | --- |
 | OpenAI Responses (`openai`) | `usage.input_tokens` | `usage.output_tokens` (already includes `reasoning_tokens`; never added again) | `usage.input_tokens_details.cached_tokens` |
 | OpenAI Chat (`openai_compatible`, Azure, `openrouter`) | `usage.prompt_tokens` | `usage.completion_tokens` (already includes reasoning tokens; never added again) | `usage.prompt_tokens_details.cached_tokens` |
-| Gemini (`gemini`, Vertex AI) | `usageMetadata.promptTokenCount` | `candidatesTokenCount + thoughtsTokenCount` | `usageMetadata.cachedContentTokenCount` |
+| Gemini (`gemini`, Vertex AI) | `promptTokenCount + toolUsePromptTokenCount` | `candidatesTokenCount + thoughtsTokenCount` | `usageMetadata.cachedContentTokenCount` |
 | Anthropic (`anthropic`) | `input_tokens + cache_creation_input_tokens + cache_read_input_tokens` | `usage.output_tokens` | `usage.cache_read_input_tokens` |
 
 ## Routing metadata
@@ -152,7 +153,7 @@ model=claude-sonnet-4-6 finish=tool_use
 text='Checking the Oslo forecast.'
 thinking='Need current conditions for Oslo.'
 tool_uses=[('call_1', 'get_weather', {'city': 'Oslo'})]
-usage=TokenUsage(input_tokens=120, output_tokens=45, cached_tokens=80)
+usage=TokenUsage(input_tokens=120, output_tokens=45, cached_tokens=80, web_search_requests=None)
 route=UpstreamRoute(settled_cost_usd='0.00042', provider_receipt='gen-2026-01')
 replay_blocks=['thinking', 'redacted_thinking', 'text', 'tool_use']
 ```
