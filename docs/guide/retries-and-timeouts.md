@@ -168,7 +168,8 @@ reports the vendor's shared capacity, which your concurrency does not change, an
   so credentials never forward across origins or downgrade to plain `http://`.
 - **No proxy for loopback.** A plain `http://` request, which only a loopback `base_url` allows, is sent direct and
   never through a proxy (`HTTP_PROXY`, `ALL_PROXY`, or a Java default `ProxySelector`). `https://` requests keep the
-  HTTP stack's usual proxy handling.
+  HTTP stack's usual proxy handling; see
+  [Proxies and certificates](providers.md#proxies-and-certificates).
 - **Unary response cap.** Successful `dispatch` and `list_models` bodies buffer at most `32 MiB` (`33_554_432` bytes).
   Larger bodies fail closed as `parse` without buffering the remainder.
 - **Error body cap.** Non-`2xx` bodies for unary and streaming calls read at most `1 MiB` (`1_048_576` bytes) and

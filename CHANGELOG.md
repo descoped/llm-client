@@ -146,6 +146,10 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **Rust:** an `http` error names what went wrong, such as an unknown host, a refused connection or an untrusted
+  certificate. Until now it said only "error sending request".
+- **All five languages:** a Gemini answer that stopped at the token limit of one request before it was complete
+  (`finishReason: "CONTINUATION"`) has the finish reason `max_tokens` instead of `filtered`.
 - **All five languages:** an Anthropic answer that stopped in the middle of the provider's own tool calls (`stop_reason:
   "pause_turn"`) has the finish reason `paused` instead of `filtered`, and can be sent back as the last message, which
   continues it.

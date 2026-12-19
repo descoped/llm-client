@@ -85,6 +85,42 @@ deployment URL, sends `api-key` and `max_completion_tokens`, and requires a cred
 Completions adapter returns a server's `reasoning_content` or `reasoning` text as `thinking` blocks; see
 [Reasoning](reasoning.md).
 
+## Local servers
+
+Ollama, LM Studio and llama.cpp's `llama-server` speak Chat Completions on loopback, so `openai_compatible` with only
+a `base_url` reaches them. Leave `/v1` off the address: `http://localhost:11434` for Ollama. Text, streaming, JSON
+schemas, tool calls and cancellation work against all three. They differ from a hosted vendor, and from each other,
+in what they do with a request:
+
+- **`tool_choice`.** Only `llama-server` holds the model to it. Ollama ignores it, so the model may call a tool under
+  `none` or another tool than the one named. LM Studio refuses a tool name with a `400` and does not enforce
+  `required`. Read `tool_uses` on the response instead of relying on the choice, and leave `tools` empty when the model
+  must not call any.
+- **An unknown model.** Ollama answers `404`. LM Studio and `llama-server` answer with the model they have loaded, so
+  read `model_id` on the response to see which model replied.
+- **Images and PDFs.** An image works where the loaded model reads images. A PDF is refused by all three with a `400`.
+- **Reasoning.** Ollama returns the model's thinking as `reasoning`, which arrives as `thinking` blocks. Set
+  `reasoning_field` on the profile to send it back on the next turn.
+- **A refusal may be a `500`.** `llama-server` answers an image it cannot read with `500`, which is `transient`, and
+  `ResilientRetry` tries it again.
+
+## Proxies and certificates
+
+Each client uses its platform's own settings for `https://` requests, so a company proxy or a private certificate
+authority needs no option in llm-client:
+
+| Language | Proxy | Extra certificate authority |
+|---|---|---|
+| Rust | `HTTPS_PROXY`, `NO_PROXY` | Linux: `SSL_CERT_FILE` or `SSL_CERT_DIR`. macOS and Windows: the system's certificate store |
+| TypeScript | `NODE_USE_ENV_PROXY=1` with `HTTPS_PROXY`, `NO_PROXY` | `NODE_EXTRA_CA_CERTS` |
+| Python | `HTTPS_PROXY`, `NO_PROXY` | `SSL_CERT_FILE` or `SSL_CERT_DIR` |
+| Java | `-Dhttps.proxyHost`, `-Dhttps.proxyPort`, `-Dhttp.nonProxyHosts`, or a default `ProxySelector` | `-Djavax.net.ssl.trustStore` and `-Djavax.net.ssl.trustStorePassword` |
+| Go | `HTTPS_PROXY`, `NO_PROXY` | Linux: `SSL_CERT_FILE` or `SSL_CERT_DIR`. macOS and Windows: the system's certificate store |
+
+Java does not read `HTTPS_PROXY`, and Node reads it only with `NODE_USE_ENV_PROXY`. `SSL_CERT_FILE` in Rust and Python,
+and `trustStore` in Java, replace the default certificates: point them at a bundle that also holds the public ones if
+you call public vendors. Node adds yours to its own. An untrusted certificate or an unreachable proxy fails as `http`.
+
 ## Gemini under load
 
 Google's Gemini Developer API answers a share of requests with `503 UNAVAILABLE` when its shared capacity for a model

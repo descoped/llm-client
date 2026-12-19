@@ -565,7 +565,7 @@ fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
 fn map_gemini_finish_reason(raw: Option<&str>) -> FinishReason {
     match raw {
         None | Some("STOP") => FinishReason::EndTurn,
-        Some("MAX_TOKENS") => FinishReason::MaxTokens,
+        Some("MAX_TOKENS" | "CONTINUATION") => FinishReason::MaxTokens,
         Some("SAFETY") => FinishReason::Filtered {
             reason: SafetyCategory::Safety,
         },

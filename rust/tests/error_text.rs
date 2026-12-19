@@ -52,4 +52,8 @@ async fn transport_error_does_not_echo_the_request_url() {
         !text.contains("/v1/chat/completions"),
         "error leaked the path: {text}"
     );
+    assert!(
+        text.to_lowercase().contains("refused"),
+        "the error does not say what went wrong: {text}"
+    );
 }

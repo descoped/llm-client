@@ -310,6 +310,25 @@ pub(crate) struct StreamHead {
     permit: PermitGuard,
 }
 
+/// The `http` error of a transport failure, without the request URL. `reqwest`'s own message is only
+/// "error sending request"; what went wrong (an unknown host, a refused connection, an untrusted
+/// certificate) is in its sources, so each of them is added.
+/// A certificate error may name the host, which tells the caller which server failed; the spec bars the URL.
+fn transport_error(error: reqwest::Error) -> LlmProviderError {
+    let error = error.without_url();
+    let mut detail = error.to_string();
+    let mut source = std::error::Error::source(&error);
+    while let Some(cause) = source {
+        let text = cause.to_string();
+        if !detail.contains(&text) {
+            detail.push_str(": ");
+            detail.push_str(&text);
+        }
+        source = cause.source();
+    }
+    LlmProviderError::http(detail)
+}
+
 /// Reads a response body under `cancel` and `timeout`. A `2xx` body is capped at
 /// `MAX_RESPONSE_BODY_BYTES` (larger fails as `parse`); an error body is truncated at
 /// `MAX_ERROR_BODY_BYTES`.
@@ -345,7 +364,7 @@ async fn read_body(
                 "response body exceeds {MAX_RESPONSE_BODY_BYTES} bytes"
             ))),
             Ok(Err(e)) if e.is_timeout() => Err(LlmProviderError::UpstreamTimeout { phase }),
-            Ok(Err(e)) => Err(LlmProviderError::http(e.without_url().to_string())),
+            Ok(Err(e)) => Err(transport_error(e)),
             Err(_) => Err(LlmProviderError::UpstreamTimeout { phase }),
         }
     })
@@ -634,7 +653,7 @@ impl HttpEgress {
                 match tokio::time::timeout(step_timeout, req.send()).await {
                     Ok(Ok(r)) => Ok(r),
                     Ok(Err(e)) if e.is_timeout() => Err(bounds.timeout()),
-                    Ok(Err(e)) => Err(LlmProviderError::http(e.without_url().to_string())),
+                    Ok(Err(e)) => Err(transport_error(e)),
                     Err(_) => Err(bounds.timeout()),
                 }
             })
@@ -863,7 +882,7 @@ impl HttpEgress {
                         phase: UpstreamTimeoutPhase::StreamIdle,
                     }
                 } else {
-                    LlmProviderError::http(e.without_url().to_string())
+                    transport_error(e)
                 }
             })
         });
