@@ -819,7 +819,7 @@ export async function runEdges(
     }
   }
 
-  // tool_choice_named: the model must call the named tool, not the one the question asks for.
+  // tool_choice_named: the model must call the named tool, though the question asks for another.
   {
     const req = createRequest({
       model,
@@ -839,11 +839,7 @@ export async function runEdges(
     }
     if (resp !== undefined) {
       const names = responseToolUses(resp).map((call) => call.name);
-      if (
-        names.length === 0 ||
-        names.some((name) => name !== "get-ticket") ||
-        resp.finish_reason.kind !== "tool_use"
-      ) {
+      if (!names.includes("get-ticket") || resp.finish_reason.kind !== "tool_use") {
         throw fail("tool_choice_named", `expected a get-ticket call, got ${names.join(", ")}`);
       }
       report(targetName, model, "tool_choice_named", [resp.usage]);

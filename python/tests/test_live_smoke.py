@@ -918,7 +918,7 @@ async def run_edges(
             raise fail("tool_choice_required", "returned no tool call")
         _report_ok(target_name, model, "tool_choice_required", resp.usage)
 
-    # tool_choice_named: the model must call the named tool, not the one the question asks for.
+    # tool_choice_named: the model must call the named tool, though the question asks for another.
     tool_doc = _smoke_tools()
     req = LlmRequest(
         model=model,
@@ -935,7 +935,7 @@ async def run_edges(
         _report_refused(target_name, model, "tool_choice_named", exc)
     else:
         names = {call.name for call in resp.tool_uses}
-        if names != {"get-ticket"} or resp.finish_reason.kind != "tool_use":
+        if "get-ticket" not in names or resp.finish_reason.kind != "tool_use":
             raise fail("tool_choice_named", f"expected a get-ticket call, got {sorted(names)}")
         _report_ok(target_name, model, "tool_choice_named", resp.usage)
 

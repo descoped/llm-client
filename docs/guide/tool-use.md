@@ -21,7 +21,11 @@ Each entry in `LlmRequest.tools` is a `ToolDefinition` with `name`, `description
 | `auto` | Lets the model reply with text, tool calls, or both. |
 | `none` | Forbids tool calls for this turn. |
 | `required` | Requires at least one tool call from `tools`. |
-| `tool { name }` | Forces a call to the named tool. |
+| `tool { name }` | Requires a call to the named tool. A model that calls tools in parallel may call others in the same reply. |
+
+Some models refuse `required` and `tool` with a `400`, which surfaces as `status`. For those, keep `auto`, ask for the
+tool in the prompt, and check `tool_uses`. When the goal is JSON in a fixed shape, use
+[structured output](structured-output.md).
 
 Preflight checks `tools` locally before any HTTP call. Empty or whitespace-only tool names (whitespace is the Unicode
 `White_Space` property, so U+00A0 and U+3000 count and U+FEFF does not) and duplicate tool names fail with

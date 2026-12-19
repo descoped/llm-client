@@ -1181,7 +1181,7 @@ final class LiveSmokeTest {
             reportRefused(targetName, model, "tool_choice_required", e);
         }
 
-        // tool_choice_named: the model must call the named tool, not the one the question asks for.
+        // tool_choice_named: the model must call the named tool, though the question asks for another.
         JsonValue.JsonObject toolDoc = smokeTools();
         List<ToolDefinition> smokeTools = toolDefinitions(toolDoc);
         try {
@@ -1198,8 +1198,7 @@ final class LiveSmokeTest {
                                     .build(),
                             cancel);
             List<String> names = resp.toolUses().stream().map(ContentBlock.ToolUse::name).toList();
-            if (names.isEmpty()
-                    || !names.stream().allMatch("get-ticket"::equals)
+            if (!names.contains("get-ticket")
                     || !(resp.finishReason() instanceof FinishReason.ToolUse)) {
                 throw edgeFailure(
                         targetName,

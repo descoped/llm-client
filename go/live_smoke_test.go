@@ -946,7 +946,7 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 			}
 			logSmokeOK(t, targetName, model, "tool_choice_required", resp.Usage)
 		}},
-		// tool_choice_named: the model must call the named tool, not the one the question asks for.
+		// tool_choice_named: the model must call the named tool, though the question asks for another.
 		{"tool_choice_named", func(t *testing.T) {
 			resp, err := recorded.Dispatch(ctx, LlmRequest{
 				Model:      model,
@@ -963,8 +963,8 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 				t.Fatalf("%s/tool_choice_named: dispatch failed: %v", targetName, err)
 			}
 			calls := resp.ToolUses()
-			other := func(call ToolUseBlock) bool { return call.Name != "get-ticket" }
-			if len(calls) == 0 || slices.ContainsFunc(calls, other) || !smokeIsToolUseFinish(resp.FinishReason) {
+			named := func(call ToolUseBlock) bool { return call.Name == "get-ticket" }
+			if !slices.ContainsFunc(calls, named) || !smokeIsToolUseFinish(resp.FinishReason) {
 				t.Fatalf("%s/tool_choice_named: expected a get-ticket call, got %+v", targetName, calls)
 			}
 			logSmokeOK(t, targetName, model, "tool_choice_named", resp.Usage)

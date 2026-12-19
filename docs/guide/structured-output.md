@@ -120,7 +120,8 @@ dialect, callers with no user tools can opt into [tool coercion](../glossary.md#
 back to tool coercion automatically.
 
 `coerce_via_tool_use(name, description, schema)` returns a `(ToolDefinition, ToolChoice)` pair with `ToolChoice` forced
-to `name` (see [Tool use](tool-use.md)). It deliberately bypasses `validate_dialect`. After dispatch,
+to `name` (see [Tool use](tool-use.md)). It deliberately bypasses `validate_dialect`.
+A model that refuses a forced tool refuses this request with a `400`; use `json_schema` there. After dispatch,
 `extract_coerced_response(response, expected_name)` returns the JSON object `input` of the first `tool_use` block
 matching `expected_name`.
 

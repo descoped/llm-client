@@ -1045,7 +1045,7 @@ async fn run_edges(
         }
     }
 
-    // tool_choice_named: the model must call the named tool, not the one the question asks for.
+    // tool_choice_named: the model must call the named tool, though the question asks for another.
     let tool_doc = smoke_tools();
     let req = LlmRequest::new(
         model,
@@ -1062,8 +1062,7 @@ async fn run_edges(
     match recorded.dispatch(req, &cancel).await {
         Ok(resp) => {
             let names: Vec<String> = tool_uses(&resp).into_iter().map(|c| c.1).collect();
-            if names.is_empty()
-                || names.iter().any(|name| name != "get-ticket")
+            if !names.iter().any(|name| name == "get-ticket")
                 || resp.finish_reason != FinishReason::ToolUse
             {
                 return Err(fail(
