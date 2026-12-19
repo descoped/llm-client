@@ -1873,3 +1873,18 @@ func TestCassetteResponsesAreCopies(t *testing.T) {
 	cassette.Entries[0].Response.Content[0].(ToolUseBlock).Input["city"] = "Tromsø"
 	check("the recorder after a change to its cassette", rec.IntoCassette("copies").Entries[0].Response)
 }
+
+// An error object's message is kept as it is, an empty one too; only a missing one gets a text.
+func TestErrorObjectMessageIsReplacedOnlyWhenMissing(t *testing.T) {
+	for _, tc := range []struct {
+		errObj map[string]any
+		want   string
+	}{
+		{map[string]any{"code": "invalid_prompt", "message": ""}, "invalid_prompt: "},
+		{map[string]any{"code": "invalid_prompt"}, "invalid_prompt: upstream stream error"},
+	} {
+		if got := classifyErrorObject(tc.errObj, "m").Message; got != tc.want {
+			t.Errorf("classifyErrorObject(%v) message = %q, want %q", tc.errObj, got, tc.want)
+		}
+	}
+}

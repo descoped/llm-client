@@ -616,8 +616,8 @@ func classifyErrorObject(errObj map[string]any, model string) *LlmProviderError 
 		// The event's own type, not an error type.
 		ty = ""
 	}
-	msg, _ := jsonString(errObj, "message")
-	if msg == "" {
+	msg, ok := jsonString(errObj, "message")
+	if !ok {
 		msg = "upstream stream error"
 	}
 	if isOpenAIContextOverflow(code, ty, msg) {

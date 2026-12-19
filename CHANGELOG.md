@@ -88,6 +88,8 @@ All notable changes to `descoped/llm-client` are documented here.
 - **All five languages:** an OpenAI response that failed is an error. It was returned as a successful answer with the
   finish reason `filtered`, so a server fault looked like a content filter. It now fails with the error OpenAI names:
   `server_error` is `transient`, `rate_limit_exceeded` is `rate_limited`, any other code is `status` with the code and
+  message. In a stream, the chunks that had arrived stay delivered. Code that looked for `filtered` with the reason
+  `response.failed` now gets the error instead.
   message. In a stream, the chunks that had arrived stay delivered.
 - **All five languages:** an Anthropic answer cut off because the context window was full (`stop_reason:
   "model_context_window_exceeded"`) ends with `max_tokens`, as Anthropic describes it; it was `filtered`, which reads as
