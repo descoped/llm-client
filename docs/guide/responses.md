@@ -75,7 +75,7 @@ sets `finish_reason` to `filtered` with `safety`. When Gemini returns `promptFee
 | `bio` | Anthropic `stop_details.category = "bio"` |
 | `frontier_llm` | Anthropic `stop_details.category = "frontier_llm"` |
 | `general_harms` | Anthropic `stop_details.category = "general_harms"` |
-| `other` | Unrecognized vendor stop, filter or refusal category preserved verbatim in `reason` (including OpenAI `response.failed`) |
+| `other` | Unrecognized vendor stop, filter or refusal category preserved verbatim in `reason` |
 
 ## Token usage accounting
 

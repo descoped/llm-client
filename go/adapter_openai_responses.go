@@ -461,6 +461,9 @@ func parseResponsesBody(val map[string]any, fallbackModel string) (*LlmResponse,
 	// A function_call cut off (incomplete, or arguments not an object): the stream leaves it open.
 	sawCutCall := false
 	statusStr, _ := jsonString(val, "status")
+	if statusStr == "failed" {
+		return nil, failedResponseError(val, fallbackModel)
+	}
 
 	if outputs, ok := jsonSlice(val, "output"); ok {
 		for _, rawItem := range outputs {
@@ -556,8 +559,6 @@ func parseResponsesBody(val map[string]any, fallbackModel string) (*LlmResponse,
 			reason, _ = jsonString(details, "reason")
 		}
 		finishReason = mapIncompleteReason(reason)
-	case statusStr == "failed":
-		finishReason = FinishReasonFiltered{Reason: SafetyCategoryOther{Reason: "response.failed"}}
 	case sawToolCall:
 		finishReason = FinishReasonToolUse{}
 	default:
@@ -598,19 +599,25 @@ func mapIncompleteReason(reason string) FinishReason {
 	}
 }
 
-func classifyResponsesStreamError(val map[string]any, model string) *LlmProviderError {
-	errObj := val
-	if nested, ok := jsonMap(val, "error"); ok {
-		errObj = nested
+// failedResponseError is the error a failed response names: it is never an answer (spec §7).
+func failedResponseError(response map[string]any, model string) *LlmProviderError {
+	if errObj, ok := jsonMap(response, "error"); ok {
+		return classifyErrorObject(errObj, model)
 	}
+	return NewTransientError(500, "response.failed")
+}
+
+// classifyErrorObject is the error an OpenAI error object gives outside an error response: a
+// stream's error event, or the error of a failed response (spec §7).
+func classifyErrorObject(errObj map[string]any, model string) *LlmProviderError {
 	code, _ := jsonString(errObj, "code")
 	ty, _ := jsonString(errObj, "type")
 	if ty == "error" {
 		// The event's own type, not an error type.
 		ty = ""
 	}
-	msg, _ := jsonString(errObj, "message")
-	if msg == "" {
+	msg, ok := jsonString(errObj, "message")
+	if !ok {
 		msg = "upstream stream error"
 	}
 	if isOpenAIContextOverflow(code, ty, msg) {
@@ -681,7 +688,11 @@ func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 	var chunks []StreamingChunk
 	switch eventName {
 	case "error":
-		return nil, classifyResponsesStreamError(val, t.model)
+		errObj, ok := jsonMap(val, "error")
+		if !ok {
+			errObj = val
+		}
+		return nil, classifyErrorObject(errObj, t.model)
 	case "response.created":
 		if resp, ok := jsonMap(val, "response"); ok {
 			if m, ok := jsonString(resp, "model"); ok && m != "" {
@@ -760,10 +771,13 @@ func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 		if !ok {
 			resp = val
 		}
+		status, _ := jsonString(resp, "status")
+		if status == "failed" || eventName == "response.failed" {
+			return nil, failedResponseError(resp, t.model)
+		}
 		if m, ok := jsonString(resp, "model"); ok && m != "" {
 			chunks = append(chunks, ModelIDChunk{Model: m})
 		}
-		status, _ := jsonString(resp, "status")
 		incomplete := status == "incomplete" || eventName == "response.incomplete"
 		var finishReason FinishReason
 		switch {
@@ -775,8 +789,6 @@ func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 				reason, _ = jsonString(details, "reason")
 			}
 			finishReason = mapIncompleteReason(reason)
-		case status == "failed" || eventName == "response.failed":
-			finishReason = FinishReasonFiltered{Reason: SafetyCategoryOther{Reason: "response.failed"}}
 		case t.sawToolCall && status == "completed":
 			finishReason = FinishReasonToolUse{}
 		default:
