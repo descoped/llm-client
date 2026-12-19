@@ -167,6 +167,12 @@ fn parse_scenario(val: &JsonValue) -> Result<Scenario, String> {
             }
         };
         let status = if break_connection == Some(BreakConnection::BeforeHead) {
+            // Nothing is answered, so anything else stated about the answer would be ignored.
+            if resp_v.as_object().is_none_or(|fields| fields.len() != 1) {
+                return Err(format!(
+                    "scenario {id}: a response that breaks before_head has no other field"
+                ));
+            }
             0
         } else {
             let status_raw = resp_v
@@ -216,6 +222,14 @@ fn parse_scenario(val: &JsonValue) -> Result<Scenario, String> {
             } else {
                 None
             };
+        if break_connection == Some(BreakConnection::InBody)
+            && stream_chunks.is_none()
+            && body_bytes.as_ref().is_none_or(Vec::is_empty)
+        {
+            return Err(format!(
+                "scenario {id}: in_body needs a body or stream_chunks to cut off"
+            ));
+        }
 
         exchanges.push(ExchangeSpec {
             expect_request: ExpectRequest {
@@ -1160,13 +1174,23 @@ mod tests {
             Ok((0, Some(BreakConnection::BeforeHead)))
         );
         assert_eq!(
-            parse(r#"{"status":200,"break_connection":"in_body"}"#),
+            parse(r#"{"status":200,"body_text":"x","break_connection":"in_body"}"#),
             Ok((200, Some(BreakConnection::InBody)))
         );
         assert!(
             parse(r#"{"break_connection":"in_body"}"#)
                 .unwrap_err()
                 .contains("status")
+        );
+        assert!(
+            parse(r#"{"status":200,"break_connection":"before_head"}"#)
+                .unwrap_err()
+                .contains("no other field")
+        );
+        assert!(
+            parse(r#"{"status":200,"break_connection":"in_body"}"#)
+                .unwrap_err()
+                .contains("to cut off")
         );
         assert!(
             parse(r#"{"status":200,"break_connection":"later"}"#)
