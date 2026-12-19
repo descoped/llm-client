@@ -157,11 +157,11 @@ the client sent what the spec says, and the vendor decided. An OpenAI model also
 reply that reads nothing from the cache is reported as `not_cached`. The summary lists the refused checks and values and
 what a model left out.
 
-Each target makes at most five paid calls per language (25 for `anthropic`, `openai` and `gemini`, 23 for
-`openrouter`; refusals and the error checks are not billed), and a target stops at its first failed check. A target that fails in one language is
-skipped in the languages after it, so a wrong key or a retired model costs one call (`--keep-going` runs it in every
-language). The run ends with a summary of each language and target, the tokens they used, and whether the cassettes
-agree.
+Each target makes at most five paid calls per language (25 for `anthropic`, `openai` and `gemini`, 23 for `openrouter`;
+refusals and the error checks are not billed), and a target stops at its first failed check. A target that fails in one
+language is skipped in the languages after it, so a wrong key or a retired model costs one call (`--keep-going` runs it
+in every language). The run ends with a summary of each language and target, the tokens they used, and whether the
+cassettes agree.
 
 Every target calls with `ResilientRetry` (spec §6.2), as a caller that wants to ride out a busy vendor would, and an
 observer that prints one line per HTTP attempt and one per call:
