@@ -326,7 +326,8 @@ class CallSpec:
 @dataclass(frozen=True, slots=True)
 class ErrorResponse:
     """A non-2xx response as an adapter's classifier sees it: the adapter owns the vendor's error
-    format and the `429` reason; the egress has already read the delay hint."""
+    format and the `429` reason; the egress has already read the delay hint (the headers', else a
+    `429`'s body's, spec §6.2.4)."""
 
     status: int
     body: bytes
