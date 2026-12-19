@@ -18,6 +18,8 @@ import pytest
 from descoped_llm_client import (
     AggregatorError,
     ApiKeyCredential,
+    AttemptEndEvent,
+    CallEndEvent,
     CancellationToken,
     ChunkStream,
     ClientOptions,
@@ -33,7 +35,9 @@ from descoped_llm_client import (
     ProviderProfileParams,
     ReasoningEffort,
     RecordingProvider,
+    ResilientRetry,
     ResponseFormatJsonSchema,
+    RetrySource,
     Role,
     Sampling,
     StatusErrorDetail,
@@ -591,6 +595,40 @@ def _refused_by_model(err: LlmProviderError) -> bool:
             return "not supported" in m or "does not support" in m or "deprecated" in m
         case _:
             return False
+
+
+class _RetryReporter:
+    """Prints one line per attempt the retry policy retried, so a run shows how it rode out a
+    busy vendor."""
+
+    def __init__(self, target: str) -> None:
+        self._target = target
+
+    def on_attempt_end(self, event: AttemptEndEvent) -> None:
+        retry = event.retry
+        if retry is None:
+            return
+        status = "none" if event.http_status is None else str(event.http_status)
+        match retry.source:
+            case RetrySource.RETRY_AFTER:
+                source = "retry_after"
+            case RetrySource.BACKOFF:
+                source = "backoff"
+            case _:
+                assert_never(retry.source)
+        print(
+            f"[smoke] retry target={self._target} attempt={event.attempt} status={status} "
+            f"delay_ms={retry.delay_ms} source={source}"
+        )
+
+    def on_call_end(self, event: CallEndEvent) -> None:
+        pass
+
+
+def _smoke_options(target: str) -> ClientOptions:
+    """The options a smoke target runs with: `ResilientRetry`, as a caller that wants to ride
+    out a busy vendor would choose, and an observer that reports each retry."""
+    return ClientOptions(retry_policy=ResilientRetry(), observer=_RetryReporter(target))
 
 
 def _report_params(
@@ -1191,7 +1229,9 @@ async def test_smoke_harness_loopback_selftest() -> None:
                 credential = ApiKeyCredential(spec.api_key) if spec.api_key is not None else None
                 cred_ctx = credential if credential is not None else contextlib.nullcontext()
                 with cred_ctx:
-                    async with create_provider(profile, credential, ClientOptions()) as provider:
+                    async with create_provider(
+                        profile, credential, _smoke_options(spec.scenario_id)
+                    ) as provider:
                         edges = _edge_vendor(spec.kind)
                         await run_smoke_target(provider, spec.scenario_id, spec.model, edges)
                         if edges is not None:
@@ -1252,7 +1292,9 @@ async def test_live_vendor_smoke() -> None:
             with cred_ctx:
                 # The recorder passes every call through and keeps the unary replies, so a
                 # passing target leaves a cassette at no extra cost.
-                direct = create_provider(target.profile, target.credential, ClientOptions())
+                direct = create_provider(
+                    target.profile, target.credential, _smoke_options(target.name)
+                )
                 async with RecordingProvider(direct) as recorder:
                     # Only the direct vendors run the edge checks (azure and compat are also
                     # openai_compatible, openrouter fronts other vendors).
