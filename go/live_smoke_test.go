@@ -500,6 +500,43 @@ func logSmokeOK(t *testing.T, targetName, model, check string, usages ...TokenUs
 	t.Logf("[smoke] target=%s model=%s check=%s ok input_tokens=%d output_tokens=%d", targetName, model, check, in, out)
 }
 
+// smokeRetryReporter prints one line per attempt the retry policy retried, so a run shows how it
+// rode out a busy vendor. It holds no mutable state and t.Logf is safe for concurrent use, so
+// concurrent calls may share it.
+type smokeRetryReporter struct {
+	t      *testing.T
+	target string
+}
+
+func (r smokeRetryReporter) OnAttemptEnd(event AttemptEndEvent) {
+	if event.Retry == nil {
+		return
+	}
+	status := "none"
+	if event.HTTPStatus != nil {
+		status = fmt.Sprint(*event.HTTPStatus)
+	}
+	// RetrySource's values are the wire names retry_after and backoff.
+	r.t.Logf("[smoke] retry target=%s attempt=%d status=%s delay_ms=%d source=%s",
+		r.target, event.Attempt, status, event.Retry.DelayMs, event.Retry.Source)
+}
+
+func (smokeRetryReporter) OnCallEnd(CallEndEvent) {}
+
+// smokeClientOptions is what a smoke target runs with: ResilientRetry with its defaults, as a caller
+// that wants to ride out a busy vendor would choose, and an observer that reports each retry.
+func smokeClientOptions(t *testing.T, target string) ClientOptions {
+	t.Helper()
+	policy, err := NewResilientRetry(DefaultRetryParams(), DefaultMaxElapsed)
+	if err != nil {
+		t.Fatalf("NewResilientRetry: %v", err)
+	}
+	options := DefaultClientOptions()
+	options.RetryPolicy = policy
+	options.Observer = smokeRetryReporter{t: t, target: target}
+	return options
+}
+
 // ---------------------------------------------------------------------------------------------
 // Edge checks (Anthropic, OpenAI and Gemini): every request feature the adapter maps, run live
 // once per language after the shared checks. recorded keeps the replies of requests built from fixed
@@ -1263,7 +1300,7 @@ func TestSmokeHarnessLoopbackSelfTest(t *testing.T) {
 				t.Fatalf("NewProviderProfile(%s): %v", sc.scenarioID, err)
 			}
 
-			provider, err := CreateProvider(profile, cred, DefaultClientOptions())
+			provider, err := CreateProvider(profile, cred, smokeClientOptions(t, sc.scenarioID))
 			if err != nil {
 				t.Fatalf("CreateProvider(%s): %v", sc.scenarioID, err)
 			}
@@ -1460,7 +1497,7 @@ func TestLiveVendorSmoke(t *testing.T) {
 				t.Fatalf("NewProviderProfile(%s): %v", target.name, err)
 			}
 
-			provider, err := CreateProvider(profile, cred, DefaultClientOptions())
+			provider, err := CreateProvider(profile, cred, smokeClientOptions(t, target.name))
 			if err != nil {
 				t.Fatalf("CreateProvider(%s): %v", target.name, err)
 			}
