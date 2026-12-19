@@ -39,8 +39,8 @@ All notable changes to `descoped/llm-client` are documented here.
 - **Breaking for exhaustive matches, all five languages:** `ReasoningEffort` has the levels `xhigh` and `max`, which
   OpenAI, Anthropic and OpenRouter document (Gemini documents `xhigh`). The level goes to the vendor as it is, and a
   level the model does not have surfaces as the vendor's `400`.
-- **Live tests:** every vendor runs a forced named tool and a streamed tool loop of several rounds over MCP-style tools,
-  with a failed result and a tool without arguments.
+- **Live tests:** `anthropic`, `openai`, `gemini` and `openrouter` run a forced named tool and a streamed tool loop of
+  several rounds over MCP-style tools, with a failed result and a tool without arguments.
 - **Spec and tool guide:** a forced tool means at least that tool is called; a model may call others beside it, and some
   models refuse a forced tool with a `400`. New cases pin what `extract_coerced_response` returns then, and its two
   errors. The behaviour is unchanged.

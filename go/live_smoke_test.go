@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -1075,7 +1076,11 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 				}
 				messages = append(messages, resp.ToAssistantMessage(), resultMessage)
 			}
-			if len(called) != len(doc.Tools) || failed == 0 {
+			advertised := map[string]bool{}
+			for _, tool := range doc.Tools {
+				advertised[tool.Name] = true
+			}
+			if !maps.Equal(called, advertised) || failed == 0 {
 				t.Fatalf("%s/tool_loop: called only %v, with %d failed results", targetName, called, failed)
 			}
 			if _, ended := answer.FinishReason.(FinishReasonEndTurn); !ended || !strings.Contains(answer.Text(), "4101") {

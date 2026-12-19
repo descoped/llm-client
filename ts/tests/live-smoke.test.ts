@@ -920,6 +920,7 @@ export async function runEdges(
     const called = new Set<string>();
     const usages: TokenUsage[] = [];
     let failedResults = 0;
+    let answer: LlmResponse;
     for (;;) {
       if (usages.length === MAX_LOOP_ROUNDS) {
         throw fail("tool_loop", `no answer after ${MAX_LOOP_ROUNDS} rounds`);
@@ -937,10 +938,7 @@ export async function runEdges(
       usages.push(resp.usage);
       const calls = responseToolUses(resp);
       if (calls.length === 0) {
-        const answer = concatText(resp.content);
-        if (!answer.includes("4101") || resp.finish_reason.kind !== "end_turn") {
-          throw fail("tool_loop", `unexpected answer ${answer} (${resp.finish_reason.kind})`);
-        }
+        answer = resp;
         break;
       }
       const results = calls.map(scriptedResult);
@@ -950,11 +948,20 @@ export async function runEdges(
       failedResults += results.filter((result) => result.is_error).length;
       messages.push(toAssistantMessage(resp), toolResultsMessage(results));
     }
-    if (SMOKE_TOOLS.tools.some((tool) => !called.has(tool.name)) || failedResults === 0) {
+    const advertised = SMOKE_TOOLS.tools.map((tool) => tool.name);
+    if (
+      called.size !== advertised.length ||
+      advertised.some((name) => !called.has(name)) ||
+      failedResults === 0
+    ) {
       throw fail(
         "tool_loop",
         `called only ${[...called].join(", ")}, with ${failedResults} failed results`,
       );
+    }
+    const answerText = concatText(answer.content);
+    if (!answerText.includes("4101") || answer.finish_reason.kind !== "end_turn") {
+      throw fail("tool_loop", `unexpected answer ${answerText} (${answer.finish_reason.kind})`);
     }
     report(targetName, model, "tool_loop", usages);
   }

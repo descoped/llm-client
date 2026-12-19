@@ -1342,7 +1342,9 @@ final class LiveSmokeTest {
             loopMessages.add(answer.toAssistantMessage());
             loopMessages.add(Message.toolResults(results));
         }
-        if (called.size() != smokeTools.size() || failedResults == 0) {
+        Set<String> advertised = new TreeSet<>();
+        smokeTools.forEach(tool -> advertised.add(tool.name()));
+        if (!called.equals(advertised) || failedResults == 0) {
             throw edgeFailure(
                     targetName,
                     "tool_loop",

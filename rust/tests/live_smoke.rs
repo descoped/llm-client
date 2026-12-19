@@ -1215,7 +1215,11 @@ async fn run_edges(
         messages
             .push(Message::tool_results(results).map_err(|e| fail("tool_loop", e.to_string()))?);
     };
-    if called.len() != smoke_tool_definitions(&tool_doc).len() || failed_results == 0 {
+    let advertised: std::collections::BTreeSet<_> = smoke_tool_definitions(&tool_doc)
+        .into_iter()
+        .map(|tool| tool.name)
+        .collect();
+    if called != advertised || failed_results == 0 {
         return Err(fail(
             "tool_loop",
             format!("called only {called:?}, with {failed_results} failed results"),
