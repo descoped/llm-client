@@ -2366,30 +2366,14 @@
       }
     },
     {
-      "id": "wire/openai-responses/unary-failed-drops-truncated-args-tool",
-      "description": "A failed response drops a function_call whose arguments were cut short and keeps the text, finishing as filtered (spec §7)",
+      "id": "wire/openai-responses/err-failed-response-unary",
+      "description": "A response whose status is failed is the error it names, not an answer: server_error is transient",
       "mode": "unary",
-      "profile": {
-        "id": "openai-tck",
-        "kind": "openai"
-      },
-      "credential": {
-        "kind": "api_key",
-        "key": "sk-tck-openai"
-      },
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "request": {
         "model": "gpt-6.2-sol",
-        "messages": [
-          {
-            "role": "user",
-            "content": [
-              {
-                "kind": "text",
-                "text": "Call tool"
-              }
-            ]
-          }
-        ],
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Call tool" }] }],
         "max_tokens": 32,
         "tools": [
           {
@@ -2398,54 +2382,31 @@
             "input_schema": {
               "type": "object",
               "additionalProperties": false,
-              "required": [
-                "body"
-              ],
-              "properties": {
-                "body": {
-                  "type": "string"
-                }
-              }
+              "required": ["body"],
+              "properties": { "body": { "type": "string" } }
             }
           }
         ],
-        "tool_choice": {
-          "kind": "auto"
-        },
-        "response_format": {
-          "kind": "auto"
-        },
+        "tool_choice": { "kind": "auto" },
+        "response_format": { "kind": "auto" },
         "sampling": {}
       },
       "exchanges": [
         {
-          "expect_request": {
-            "method": "POST",
-            "path": "/v1/responses"
-          },
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
           "response": {
             "status": 200,
-            "headers": {
-              "content-type": "application/json"
-            },
+            "headers": { "content-type": "application/json" },
             "body_json": {
               "id": "resp_parity",
               "model": "gpt-6.2-sol",
               "status": "failed",
-              "usage": {
-                "input_tokens": 12,
-                "output_tokens": 32
-              },
+              "usage": { "input_tokens": 12, "output_tokens": 32 },
               "output": [
                 {
                   "type": "message",
                   "role": "assistant",
-                  "content": [
-                    {
-                      "type": "output_text",
-                      "text": "Working..."
-                    }
-                  ]
+                  "content": [{ "type": "output_text", "text": "Working..." }]
                 },
                 {
                   "type": "function_call",
@@ -2453,61 +2414,30 @@
                   "name": "write_doc",
                   "arguments": "{\"body\":\"trun"
                 }
-              ]
+              ],
+              "error": { "code": "server_error", "message": "The model failed to generate a response." }
             }
           }
         }
       ],
       "expected": {
-        "outcome": "ok",
-        "response": {
-          "content": [
-            {
-              "kind": "text",
-              "text": "Working..."
-            }
-          ],
-          "finish_reason": {
-            "kind": "filtered",
-            "reason": {
-              "kind": "other",
-              "reason": "response.failed"
-            }
-          },
-          "usage": {
-            "input_tokens": 12,
-            "output_tokens": 32,
-            "cached_tokens": 0
-          },
-          "model_id": "gpt-6.2-sol"
+        "outcome": "error",
+        "error": {
+          "kind": "transient",
+          "status": 500,
+          "detail": "server_error: The model failed to generate a response."
         }
       }
     },
     {
-      "id": "wire/openai-responses/streaming-failed-drops-truncated-args-tool",
-      "description": "A failed response drops a function_call whose arguments were cut short and keeps the text, finishing as filtered (spec §7), as in unary",
-      "mode": "stream",
-      "profile": {
-        "id": "openai-tck",
-        "kind": "openai"
-      },
-      "credential": {
-        "kind": "api_key",
-        "key": "sk-tck-openai"
-      },
+      "id": "wire/openai-responses/err-failed-response-invalid-prompt",
+      "description": "A failed response with a code that is neither a limit nor a server fault is status 400 with the code and message",
+      "mode": "unary",
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "request": {
         "model": "gpt-6.2-sol",
-        "messages": [
-          {
-            "role": "user",
-            "content": [
-              {
-                "kind": "text",
-                "text": "Call tool"
-              }
-            ]
-          }
-        ],
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Call tool" }] }],
         "max_tokens": 32,
         "tools": [
           {
@@ -2516,36 +2446,141 @@
             "input_schema": {
               "type": "object",
               "additionalProperties": false,
-              "required": [
-                "body"
-              ],
-              "properties": {
-                "body": {
-                  "type": "string"
-                }
-              }
+              "required": ["body"],
+              "properties": { "body": { "type": "string" } }
             }
           }
         ],
-        "tool_choice": {
-          "kind": "auto"
-        },
-        "response_format": {
-          "kind": "auto"
-        },
+        "tool_choice": { "kind": "auto" },
+        "response_format": { "kind": "auto" },
         "sampling": {}
       },
       "exchanges": [
         {
-          "expect_request": {
-            "method": "POST",
-            "path": "/v1/responses"
-          },
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
           "response": {
             "status": 200,
-            "headers": {
-              "content-type": "text/event-stream"
-            },
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_parity",
+              "model": "gpt-6.2-sol",
+              "status": "failed",
+              "usage": { "input_tokens": 12, "output_tokens": 32 },
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [{ "type": "output_text", "text": "Working..." }]
+                },
+                {
+                  "type": "function_call",
+                  "call_id": "call_cut_2",
+                  "name": "write_doc",
+                  "arguments": "{\"body\":\"trun"
+                }
+              ],
+              "error": { "code": "invalid_prompt", "message": "Invalid prompt." }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "status", "status": 400, "message": "invalid_prompt: Invalid prompt." }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-failed-response-without-error",
+      "description": "A failed response that names no error is transient",
+      "mode": "unary",
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Call tool" }] }],
+        "max_tokens": 32,
+        "tools": [
+          {
+            "name": "write_doc",
+            "description": "Write doc",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["body"],
+              "properties": { "body": { "type": "string" } }
+            }
+          }
+        ],
+        "tool_choice": { "kind": "auto" },
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_parity",
+              "model": "gpt-6.2-sol",
+              "status": "failed",
+              "usage": { "input_tokens": 12, "output_tokens": 32 },
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [{ "type": "output_text", "text": "Working..." }]
+                },
+                {
+                  "type": "function_call",
+                  "call_id": "call_cut_2",
+                  "name": "write_doc",
+                  "arguments": "{\"body\":\"trun"
+                }
+              ],
+              "error": null
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "transient", "status": 500, "detail": "response.failed" }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-failed-response-stream",
+      "description": "A response.failed event ends the stream with the error it names, after the chunks already delivered",
+      "mode": "stream",
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Call tool" }] }],
+        "max_tokens": 32,
+        "tools": [
+          {
+            "name": "write_doc",
+            "description": "Write doc",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["body"],
+              "properties": { "body": { "type": "string" } }
+            }
+          }
+        ],
+        "tool_choice": { "kind": "auto" },
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
             "stream_chunks": [
               {
                 "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Working...\"}\n\n"
@@ -2560,43 +2595,88 @@
                 "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{\"type\":\"function_call\",\"call_id\":\"call_cut_2\",\"name\":\"write_doc\"}}\n\n"
               },
               {
-                "data": "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"model\":\"gpt-6.2-sol\",\"status\":\"failed\",\"usage\":{\"input_tokens\":12,\"output_tokens\":32}}}\n\n"
+                "data": "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"model\":\"gpt-6.2-sol\",\"status\":\"failed\",\"error\":{\"code\":\"server_error\",\"message\":\"The model failed to generate a response.\"},\"usage\":null}}\n\n"
               }
             ]
           }
         }
       ],
       "expected": {
-        "outcome": "ok",
+        "outcome": "error",
+        "error": {
+          "kind": "transient",
+          "status": 500,
+          "detail": "server_error: The model failed to generate a response."
+        },
         "chunks": [
-          {"kind": "model_id", "model": "gpt-6.2-sol"},
-          {"kind": "text_delta", "text": "Working..."},
-          {"kind": "tool_use_start", "id": "call_cut_2", "name": "write_doc"},
-          {"kind": "tool_use_delta", "partial_args": "{\"body\":\"trun"},
-          {"kind": "model_id", "model": "gpt-6.2-sol"},
-          {"kind": "message_delta", "finish_reason": {"kind": "filtered", "reason": {"kind": "other", "reason": "response.failed"}}, "usage": {"input_tokens": 12, "output_tokens": 32, "cached_tokens": 0}}
+          { "kind": "model_id", "model": "gpt-6.2-sol" },
+          { "kind": "text_delta", "text": "Working..." },
+          { "kind": "tool_use_start", "id": "call_cut_2", "name": "write_doc" },
+          { "kind": "tool_use_delta", "partial_args": "{\"body\":\"trun" }
+        ]
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-failed-response-rate-limited-stream",
+      "description": "A response.failed event with the code rate_limit_exceeded is rate_limited",
+      "mode": "stream",
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Call tool" }] }],
+        "max_tokens": 32,
+        "tools": [
+          {
+            "name": "write_doc",
+            "description": "Write doc",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["body"],
+              "properties": { "body": { "type": "string" } }
+            }
+          }
         ],
-        "response": {
-          "content": [
-            {
-              "kind": "text",
-              "text": "Working..."
-            }
-          ],
-          "finish_reason": {
-            "kind": "filtered",
-            "reason": {
-              "kind": "other",
-              "reason": "response.failed"
-            }
-          },
-          "usage": {
-            "input_tokens": 12,
-            "output_tokens": 32,
-            "cached_tokens": 0
-          },
-          "model_id": "gpt-6.2-sol"
+        "tool_choice": { "kind": "auto" },
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Working...\"}\n\n"
+              },
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"type\":\"function_call\",\"call_id\":\"call_cut_2\",\"name\":\"write_doc\"}}\n\n"
+              },
+              {
+                "data": "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"output_index\":1,\"delta\":\"{\\\"body\\\":\\\"trun\"}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{\"type\":\"function_call\",\"call_id\":\"call_cut_2\",\"name\":\"write_doc\"}}\n\n"
+              },
+              {
+                "data": "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"model\":\"gpt-6.2-sol\",\"status\":\"failed\",\"error\":{\"code\":\"rate_limit_exceeded\",\"message\":\"Rate limit reached.\"},\"usage\":null}}\n\n"
+              }
+            ]
+          }
         }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "rate_limited", "reason": "rate" },
+        "chunks": [
+          { "kind": "model_id", "model": "gpt-6.2-sol" },
+          { "kind": "text_delta", "text": "Working..." },
+          { "kind": "tool_use_start", "id": "call_cut_2", "name": "write_doc" },
+          { "kind": "tool_use_delta", "partial_args": "{\"body\":\"trun" }
+        ]
       }
     },
     {

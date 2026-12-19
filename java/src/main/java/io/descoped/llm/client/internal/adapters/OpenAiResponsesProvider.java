@@ -433,6 +433,9 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         // open.
         boolean sawCutCall = false;
         String status = obj.getString("status").orElse("");
+        if ("failed".equals(status)) {
+            throw failedResponseError(obj, fallbackModel).toException();
+        }
         boolean isIncomplete = "incomplete".equals(status);
 
         Optional<JsonValue.JsonArray> outputsOpt = obj.getArray("output");
@@ -536,8 +539,6 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                             obj.getObject("incomplete_details")
                                     .flatMap(d -> d.getString("reason"))
                                     .orElse(null));
-        } else if ("failed".equals(status)) {
-            finishReason = FinishReason.filtered(SafetyCategory.other("response.failed"));
         } else if (sawToolCall) {
             finishReason = FinishReason.TOOL_USE;
         } else {
@@ -558,6 +559,57 @@ public final class OpenAiResponsesProvider implements LlmProvider {
 
         String modelId = obj.getString("model").filter(s -> !s.isEmpty()).orElse(fallbackModel);
         return new LlmResponse(content, finishReason, parseUsage(obj.optional("usage")), modelId, null);
+    }
+
+    /**
+     * The error an OpenAI error object gives outside an error response: a stream's {@code error}
+     * event, or the {@code error} of a failed response (spec §7).
+     */
+    private static LlmProviderError classifyErrorObject(JsonValue.JsonObject error, String model) {
+        String code = error.getString("code").orElse("");
+        // The event's own type "error" is not an error type.
+        String type =
+                error.getString("type").filter(t -> !"error".equals(t)).orElse("");
+        String message = error.getString("message").orElse("upstream stream error");
+        String lower = message.toLowerCase(Locale.ROOT);
+        if ("context_length_exceeded".equals(code)
+                || "exceed_context_size_error".equals(type)
+                || (code.isEmpty()
+                        && type.isEmpty()
+                        && (lower.contains("exceeds the available context size")
+                                || lower.contains("maximum context length")
+                                || lower.contains("context window")
+                                || lower.contains("n_ctx")))) {
+            return LlmProviderError.ContextExceeded.of(model);
+        }
+        boolean quota = AdapterSupport.isOpenAiQuotaCode(code);
+        if (quota
+                || "rate_limit_exceeded".equals(code)
+                || "rate_limit_error".equals(type)) {
+            return new LlmProviderError.RateLimited(
+                            quota ? RateLimitReason.QUOTA : RateLimitReason.RATE, null);
+        }
+        boolean overloaded =
+                "overloaded_error".equals(type) || "overloaded".equals(code);
+        if (overloaded
+                || "server_error".equals(type)
+                || "api_error".equals(type)
+                || "server_error".equals(code)) {
+            // The detail names the vendor's code (else type), never the HTTP status
+            // (spec §2.6).
+            String name = !code.isEmpty() ? code : type;
+            String detail = name.isEmpty() ? message : name + ": " + message;
+            return new LlmProviderError.Transient(overloaded ? 529 : 500, detail);
+        }
+        String formatted = !code.isEmpty() ? code + ": " + message : message;
+        return new LlmProviderError.Status(400, formatted);
+    }
+
+    /** A failed response is the error it names, never an answer (spec §7). */
+    private static LlmProviderError failedResponseError(JsonValue.JsonObject response, String model) {
+        return response.getObject("error")
+                .map(error -> classifyErrorObject(error, model))
+                .orElseGet(() -> new LlmProviderError.Transient(500, "response.failed"));
     }
 
     private static FinishReason mapIncompleteReason(String reason) {
@@ -716,10 +768,13 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                 .ifPresent(d -> chunks.add(new StreamingChunk.ThinkingDelta(d)));
                 case "response.completed", "response.incomplete", "response.failed" -> {
                     JsonValue.JsonObject resp = val.getObject("response").orElse(val);
+                    String status = resp.getString("status").orElse("");
+                    if ("failed".equals(status) || "response.failed".equals(eventName)) {
+                        throw failedResponseError(resp, requestedModel).toException();
+                    }
                     resp.getString("model")
                             .filter(m -> !m.isEmpty())
                             .ifPresent(m -> chunks.add(new StreamingChunk.ModelId(m)));
-                    String status = resp.getString("status").orElse("");
                     boolean incomplete =
                             "incomplete".equals(status) || "response.incomplete".equals(eventName);
                     FinishReason finishReason;
@@ -731,9 +786,6 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                         resp.getObject("incomplete_details")
                                                 .flatMap(d -> d.getString("reason"))
                                                 .orElse(null));
-                    } else if ("failed".equals(status) || "response.failed".equals(eventName)) {
-                        finishReason =
-                                FinishReason.filtered(SafetyCategory.other("response.failed"));
                     } else if (sawToolCall && "completed".equals(status)) {
                         finishReason = FinishReason.TOOL_USE;
                     } else {
@@ -746,46 +798,8 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                     chunks.add(new StreamingChunk.MessageDelta(finishReason, usage));
                 }
                 case "error" -> {
-                    JsonValue.JsonObject errObj = val.getObject("error").orElse(val);
-                    String code = errObj.getString("code").orElse("");
-                    // The event's own type "error" is not an error type.
-                    String type =
-                            errObj.getString("type").filter(t -> !"error".equals(t)).orElse("");
-                    String message = errObj.getString("message").orElse("upstream stream error");
-                    String lower = message.toLowerCase(Locale.ROOT);
-                    if ("context_length_exceeded".equals(code)
-                            || "exceed_context_size_error".equals(type)
-                            || (code.isEmpty()
-                                    && type.isEmpty()
-                                    && (lower.contains("exceeds the available context size")
-                                            || lower.contains("maximum context length")
-                                            || lower.contains("context window")
-                                            || lower.contains("n_ctx")))) {
-                        throw LlmProviderError.ContextExceeded.of(requestedModel).toException();
-                    }
-                    boolean quota = AdapterSupport.isOpenAiQuotaCode(code);
-                    if (quota
-                            || "rate_limit_exceeded".equals(code)
-                            || "rate_limit_error".equals(type)) {
-                        throw new LlmProviderError.RateLimited(
-                                        quota ? RateLimitReason.QUOTA : RateLimitReason.RATE, null)
-                                .toException();
-                    }
-                    boolean overloaded =
-                            "overloaded_error".equals(type) || "overloaded".equals(code);
-                    if (overloaded
-                            || "server_error".equals(type)
-                            || "api_error".equals(type)
-                            || "server_error".equals(code)) {
-                        // The detail names the vendor's code (else type), never the HTTP status
-                        // (spec §2.6).
-                        String name = !code.isEmpty() ? code : type;
-                        String detail = name.isEmpty() ? message : name + ": " + message;
-                        throw new LlmProviderError.Transient(overloaded ? 529 : 500, detail)
-                                .toException();
-                    }
-                    String formatted = !code.isEmpty() ? code + ": " + message : message;
-                    throw new LlmProviderError.Status(400, formatted).toException();
+                    throw classifyErrorObject(val.getObject("error").orElse(val), requestedModel)
+                            .toException();
                 }
                 default -> {}
             }

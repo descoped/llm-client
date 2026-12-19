@@ -396,6 +396,46 @@ def _parse_responses_usage(usage_val: Any) -> TokenUsage:
     )
 
 
+def _classify_error_object(error: dict[str, Any], model: str) -> LlmProviderError:
+    """The error an OpenAI error object gives outside an error response: a stream's `error` event,
+    or the `error` of a failed response (spec §7)."""
+    # An empty code or type counts as absent, and the event's own type is no error type.
+    raw_code = error.get("code")
+    code = raw_code if isinstance(raw_code, str) and raw_code else None
+    raw_ty = error.get("type")
+    err_ty = raw_ty if isinstance(raw_ty, str) and raw_ty and raw_ty != "error" else None
+    raw_msg = error.get("message")
+    message = raw_msg if isinstance(raw_msg, str) else "upstream stream error"
+    if is_openai_context_overflow(code, err_ty, message):
+        return LlmProviderError.context_exceeded(model=model)
+    quota = is_openai_quota_code(code)
+    if quota or code == "rate_limit_exceeded" or err_ty == "rate_limit_error":
+        return LlmProviderError.rate_limited(
+            RateLimitReason.QUOTA if quota else RateLimitReason.RATE
+        )
+    if err_ty in ("server_error", "api_error", "overloaded_error") or code in (
+        "server_error",
+        "overloaded",
+    ):
+        overloaded = err_ty == "overloaded_error" or code == "overloaded"
+        # The vendor's code (else type) names the error; the status is a field of its own.
+        name = code or err_ty
+        return LlmProviderError.transient(
+            status=529 if overloaded else 500,
+            detail=f"{name}: {message}" if name else message,
+        )
+    formatted = f"{code}: {message}" if code else message
+    return LlmProviderError.status_error(status=400, message=formatted)
+
+
+def _failed_response_error(response: dict[str, Any], model: str) -> LlmProviderError:
+    """A failed response is the error it names, never an answer (spec §7)."""
+    error = response.get("error")
+    if isinstance(error, dict):
+        return _classify_error_object(error, model)
+    return LlmProviderError.transient(status=500, detail="response.failed")
+
+
 def _map_incomplete_reason(reason: Any) -> FinishReason:
     if reason is None or reason == "max_output_tokens":
         return FinishReasonMaxTokens()
@@ -413,6 +453,8 @@ def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
     # A function_call cut off (incomplete, or arguments not an object): the stream leaves it open.
     saw_cut_call = False
     status = val.get("status")
+    if status == "failed":
+        raise _failed_response_error(val, fallback_model)
     is_incomplete = status == "incomplete"
 
     outputs = val.get("output")
@@ -490,8 +532,6 @@ def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
         inc = val.get("incomplete_details")
         reason = inc.get("reason") if isinstance(inc, dict) else None
         finish_reason = _map_incomplete_reason(reason)
-    elif status == "failed":
-        finish_reason = FinishReasonFiltered(reason=SafetyCategoryOther(reason="response.failed"))
     elif saw_tool_call:
         finish_reason = FinishReasonToolUse()
     else:
@@ -564,35 +604,8 @@ class _ResponsesStreamTranslator:
 
         chunks: list[StreamingChunk] = []
         if event_name == "error":
-            err_obj = val.get("error")
-            err_dict = err_obj if isinstance(err_obj, dict) else val
-            # An empty code or type counts as absent, and the event's own type is no error type.
-            raw_code = err_dict.get("code")
-            code = raw_code if isinstance(raw_code, str) and raw_code else None
-            raw_ty = err_dict.get("type")
-            err_ty = raw_ty if isinstance(raw_ty, str) and raw_ty and raw_ty != "error" else None
-            raw_msg = err_dict.get("message")
-            message = raw_msg if isinstance(raw_msg, str) else "upstream stream error"
-            if is_openai_context_overflow(code, err_ty, message):
-                raise LlmProviderError.context_exceeded(model=self._model)
-            quota = is_openai_quota_code(code)
-            if quota or code == "rate_limit_exceeded" or err_ty == "rate_limit_error":
-                raise LlmProviderError.rate_limited(
-                    RateLimitReason.QUOTA if quota else RateLimitReason.RATE
-                )
-            if err_ty in ("server_error", "api_error", "overloaded_error") or code in (
-                "server_error",
-                "overloaded",
-            ):
-                overloaded = err_ty == "overloaded_error" or code == "overloaded"
-                # The vendor's code (else type) names the error; the status is a field of its own.
-                name = code or err_ty
-                raise LlmProviderError.transient(
-                    status=529 if overloaded else 500,
-                    detail=f"{name}: {message}" if name else message,
-                )
-            formatted = f"{code}: {message}" if code else message
-            raise LlmProviderError.status_error(status=400, message=formatted)
+            error = val.get("error")
+            raise _classify_error_object(error if isinstance(error, dict) else val, self._model)
         if event_name == "response.created":
             resp = val.get("response")
             if isinstance(resp, dict):
@@ -656,10 +669,12 @@ class _ResponsesStreamTranslator:
         elif event_name in ("response.completed", "response.incomplete", "response.failed"):
             resp_obj = val.get("response")
             resp = resp_obj if isinstance(resp_obj, dict) else val
+            status = resp.get("status")
+            if status == "failed" or event_name == "response.failed":
+                raise _failed_response_error(resp, self._model)
             m = resp.get("model")
             if isinstance(m, str) and m:
                 chunks.append(ModelIdChunk(model=m))
-            status = resp.get("status")
             incomplete = status == "incomplete" or event_name == "response.incomplete"
             finish_reason: FinishReason
             if self._saw_refusal:
@@ -668,10 +683,6 @@ class _ResponsesStreamTranslator:
                 inc = resp.get("incomplete_details")
                 reason = inc.get("reason") if isinstance(inc, dict) else None
                 finish_reason = _map_incomplete_reason(reason)
-            elif status == "failed" or event_name == "response.failed":
-                finish_reason = FinishReasonFiltered(
-                    reason=SafetyCategoryOther(reason="response.failed")
-                )
             elif self._saw_tool_call and status == "completed":
                 finish_reason = FinishReasonToolUse()
             else:

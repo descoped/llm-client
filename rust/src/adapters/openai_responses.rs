@@ -410,6 +410,9 @@ fn parse_responses_body(
     // A function_call cut off (incomplete, or arguments not an object): the stream leaves it open.
     let mut saw_cut_call = false;
     let response_status = val.get("status").and_then(Value::as_str);
+    if response_status == Some("failed") {
+        return Err(failed_response_error(val, fallback_model));
+    }
     let is_incomplete = response_status == Some("incomplete");
 
     if let Some(outputs) = val.get("output").and_then(Value::as_array) {
@@ -525,12 +528,6 @@ fn parse_responses_body(
                 .and_then(|d| d.get("reason"))
                 .and_then(Value::as_str),
         )
-    } else if response_status == Some("failed") {
-        FinishReason::Filtered {
-            reason: SafetyCategory::Other {
-                reason: "response.failed".into(),
-            },
-        }
     } else if saw_tool_call {
         FinishReason::ToolUse
     } else {
@@ -563,6 +560,84 @@ fn parse_responses_body(
         model_id,
         upstream_route: None,
     })
+}
+
+/// The error an OpenAI error object gives outside an error response: a stream's `error` event, or the
+/// `error` of a failed response (spec §7).
+fn classify_error_object(error: &Value, model: &str) -> LlmProviderError {
+    // An empty code or type counts as absent, and the event's own type is no error type.
+    let code = error
+        .get("code")
+        .and_then(Value::as_str)
+        .filter(|c| !c.is_empty());
+    let ty = error
+        .get("type")
+        .and_then(Value::as_str)
+        .filter(|t| !t.is_empty() && *t != "error");
+    let msg = error
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or("upstream stream error");
+    let lower = msg.to_ascii_lowercase();
+    if code == Some("context_length_exceeded")
+        || ty == Some("exceed_context_size_error")
+        || (code.is_none()
+            && ty.is_none()
+            && (lower.contains("exceeds the available context size")
+                || lower.contains("maximum context length")
+                || lower.contains("context window")
+                || lower.contains("n_ctx")))
+    {
+        return LlmProviderError::ContextExceeded {
+            model: model.to_string(),
+            limit_tokens: None,
+            requested_tokens: None,
+        };
+    }
+    let quota = code.is_some_and(is_openai_quota_code);
+    if quota || code == Some("rate_limit_exceeded") || ty == Some("rate_limit_error") {
+        return LlmProviderError::RateLimited {
+            reason: if quota {
+                RateLimitReason::Quota
+            } else {
+                RateLimitReason::Rate
+            },
+            retry_after_seconds: None,
+        };
+    }
+    if matches!(ty, Some("server_error" | "api_error" | "overloaded_error"))
+        || matches!(code, Some("server_error" | "overloaded"))
+    {
+        let status = if ty == Some("overloaded_error") || code == Some("overloaded") {
+            529
+        } else {
+            500
+        };
+        let detail = match code.or(ty) {
+            Some(name) if !name.is_empty() => format!("{name}: {msg}"),
+            _ => msg.to_string(),
+        };
+        return LlmProviderError::Transient { status, detail };
+    }
+    let formatted = match code {
+        Some(c) if !c.is_empty() => format!("{c}: {msg}"),
+        _ => msg.to_string(),
+    };
+    LlmProviderError::Status {
+        status: 400,
+        message: formatted,
+    }
+}
+
+/// A failed response is the error it names, never an answer (spec §7).
+fn failed_response_error(response: &Value, model: &str) -> LlmProviderError {
+    match response.get("error") {
+        Some(error) if error.is_object() => classify_error_object(error, model),
+        _ => LlmProviderError::Transient {
+            status: 500,
+            detail: "response.failed".into(),
+        },
+    }
 }
 
 fn map_incomplete_reason(reason: Option<&str>) -> FinishReason {
@@ -726,6 +801,10 @@ impl ResponsesStreamTranslator {
             }
             "response.completed" | "response.incomplete" | "response.failed" => {
                 let resp = val.get("response").unwrap_or(&val);
+                let status = resp.get("status").and_then(Value::as_str).unwrap_or("");
+                if status == "failed" || event_name == "response.failed" {
+                    return Err(failed_response_error(resp, &self.model));
+                }
                 if let Some(m) = resp.get("model").and_then(Value::as_str)
                     && !m.is_empty()
                 {
@@ -733,7 +812,6 @@ impl ResponsesStreamTranslator {
                         model: m.to_string(),
                     });
                 }
-                let status = resp.get("status").and_then(Value::as_str).unwrap_or("");
                 let incomplete = status == "incomplete" || event_name == "response.incomplete";
                 let finish_reason = if self.saw_refusal {
                     FinishReason::Filtered {
@@ -745,12 +823,6 @@ impl ResponsesStreamTranslator {
                             .and_then(|d| d.get("reason"))
                             .and_then(Value::as_str),
                     )
-                } else if status == "failed" || event_name == "response.failed" {
-                    FinishReason::Filtered {
-                        reason: SafetyCategory::Other {
-                            reason: "response.failed".into(),
-                        },
-                    }
                 } else if self.saw_tool_call {
                     FinishReason::ToolUse
                 } else {
@@ -763,72 +835,8 @@ impl ResponsesStreamTranslator {
                 });
             }
             "error" => {
-                let err_obj = val
-                    .get("error")
-                    .and_then(Value::as_object)
-                    .or_else(|| val.as_object());
-                // An empty code or type counts as absent, and the event's own type is no error type.
-                let code = err_obj
-                    .and_then(|o| o.get("code"))
-                    .and_then(Value::as_str)
-                    .filter(|c| !c.is_empty());
-                let ty = err_obj
-                    .and_then(|o| o.get("type"))
-                    .and_then(Value::as_str)
-                    .filter(|t| !t.is_empty() && *t != "error");
-                let msg = err_obj
-                    .and_then(|o| o.get("message"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("upstream stream error");
-                let lower = msg.to_ascii_lowercase();
-                if code == Some("context_length_exceeded")
-                    || ty == Some("exceed_context_size_error")
-                    || (code.is_none()
-                        && ty.is_none()
-                        && (lower.contains("exceeds the available context size")
-                            || lower.contains("maximum context length")
-                            || lower.contains("context window")
-                            || lower.contains("n_ctx")))
-                {
-                    return Err(LlmProviderError::ContextExceeded {
-                        model: self.model.clone(),
-                        limit_tokens: None,
-                        requested_tokens: None,
-                    });
-                }
-                let quota = code.is_some_and(is_openai_quota_code);
-                if quota || code == Some("rate_limit_exceeded") || ty == Some("rate_limit_error") {
-                    return Err(LlmProviderError::RateLimited {
-                        reason: if quota {
-                            RateLimitReason::Quota
-                        } else {
-                            RateLimitReason::Rate
-                        },
-                        retry_after_seconds: None,
-                    });
-                }
-                if matches!(ty, Some("server_error" | "api_error" | "overloaded_error"))
-                    || matches!(code, Some("server_error" | "overloaded"))
-                {
-                    let status = if ty == Some("overloaded_error") || code == Some("overloaded") {
-                        529
-                    } else {
-                        500
-                    };
-                    let detail = match code.or(ty) {
-                        Some(name) if !name.is_empty() => format!("{name}: {msg}"),
-                        _ => msg.to_string(),
-                    };
-                    return Err(LlmProviderError::Transient { status, detail });
-                }
-                let formatted = match code {
-                    Some(c) if !c.is_empty() => format!("{c}: {msg}"),
-                    _ => msg.to_string(),
-                };
-                return Err(LlmProviderError::Status {
-                    status: 400,
-                    message: formatted,
-                });
+                let error = val.get("error").filter(|e| e.is_object());
+                return Err(classify_error_object(error.unwrap_or(&val), &self.model));
             }
             _ => {}
         }

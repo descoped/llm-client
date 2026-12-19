@@ -406,6 +406,56 @@ function parseResponsesUsage(usageVal: unknown): TokenUsage {
   return { input_tokens, output_tokens, cached_tokens };
 }
 
+/**
+ * The error an OpenAI error object gives outside an error response: a stream's `error` event, or the
+ * `error` of a failed response (spec §7).
+ */
+function classifyErrorObject(error: Record<string, unknown>, model: string): LlmClientError {
+  // An empty code or type counts as absent (spec §7).
+  const code = asNonEmptyString(error["code"]);
+  const ty = asNonEmptyString(error["type"]);
+  const msg = asString(error["message"]) ?? "upstream stream error";
+  const lower = msg.toLowerCase();
+  if (
+    code === "context_length_exceeded" ||
+    ty === "exceed_context_size_error" ||
+    (code === undefined &&
+      (ty === undefined || ty === "error") &&
+      (lower.includes("exceeds the available context size") ||
+        lower.includes("maximum context length") ||
+        lower.includes("context window") ||
+        lower.includes("n_ctx")))
+  ) {
+    return LlmClientError.contextExceeded(model);
+  }
+  const quota = isOpenAiQuotaCode(code);
+  if (quota || code === "rate_limit_exceeded" || ty === "rate_limit_error") {
+    return LlmClientError.rateLimited(quota ? "quota" : "rate");
+  }
+  if (
+    ty === "server_error" ||
+    ty === "api_error" ||
+    ty === "overloaded_error" ||
+    code === "server_error" ||
+    code === "overloaded"
+  ) {
+    const status = ty === "overloaded_error" || code === "overloaded" ? 529 : 500;
+    // The detail names the vendor's code (else type), never the HTTP status (spec §2.6).
+    const name = code ?? ty;
+    return LlmClientError.transient(status, name !== undefined ? `${name}: ${msg}` : msg);
+  }
+  const formatted = code !== undefined && code.length > 0 ? `${code}: ${msg}` : msg;
+  return LlmClientError.status(400, formatted);
+}
+
+/** A failed response is the error it names, never an answer (spec §7). */
+function failedResponseError(response: Record<string, unknown>, model: string): LlmClientError {
+  const error = asRecord(response["error"]);
+  return error !== undefined
+    ? classifyErrorObject(error, model)
+    : LlmClientError.transient(500, "response.failed");
+}
+
 function mapIncompleteReason(reason: string | undefined): FinishReason {
   if (reason === "max_output_tokens") {
     return { kind: "max_tokens" };
@@ -426,6 +476,9 @@ function parseResponsesBody(val: unknown, fallbackModel: string): LlmResponse {
   }
 
   const respStatus = asString(root["status"]);
+  if (respStatus === "failed") {
+    throw failedResponseError(root, fallbackModel);
+  }
   const content: ContentBlock[] = [];
   let sawRefusal = false;
   let sawToolCall = false;
@@ -516,8 +569,6 @@ function parseResponsesBody(val: unknown, fallbackModel: string): LlmResponse {
   } else if (respStatus === "incomplete") {
     const details = asRecord(root["incomplete_details"]);
     finishReason = mapIncompleteReason(asString(details?.["reason"]));
-  } else if (respStatus === "failed") {
-    finishReason = { kind: "filtered", reason: { kind: "other", reason: "response.failed" } };
   } else if (sawToolCall) {
     finishReason = { kind: "tool_use" };
   } else {
@@ -680,11 +731,14 @@ class ResponsesStreamTranslator {
       case "response.incomplete":
       case "response.failed": {
         const resp = asRecord(root["response"]) ?? root;
+        const status = asString(resp["status"]) ?? "";
+        if (status === "failed" || eventName === "response.failed") {
+          throw failedResponseError(resp, this.#model);
+        }
         const m = asNonEmptyString(resp["model"]);
         if (m !== undefined) {
           chunks.push({ kind: "model_id", model: m });
         }
-        const status = asString(resp["status"]) ?? "";
         const incomplete = status === "incomplete" || eventName === "response.incomplete";
         this.#openItems.clear();
         let finishReason: FinishReason;
@@ -693,11 +747,6 @@ class ResponsesStreamTranslator {
         } else if (incomplete) {
           const details = asRecord(resp["incomplete_details"]);
           finishReason = mapIncompleteReason(asString(details?.["reason"]));
-        } else if (status === "failed" || eventName === "response.failed") {
-          finishReason = {
-            kind: "filtered",
-            reason: { kind: "other", reason: "response.failed" },
-          };
         } else if (this.#sawToolCall && status === "completed") {
           finishReason = { kind: "tool_use" };
         } else {
@@ -715,42 +764,7 @@ class ResponsesStreamTranslator {
         break;
       }
       case "error": {
-        const errObj = asRecord(root["error"]) ?? root;
-        // An empty code or type counts as absent (spec §7).
-        const code = asNonEmptyString(errObj["code"]);
-        const ty = asNonEmptyString(errObj["type"]);
-        const msg = asString(errObj["message"]) ?? "upstream stream error";
-        const lower = msg.toLowerCase();
-        if (
-          code === "context_length_exceeded" ||
-          ty === "exceed_context_size_error" ||
-          (code === undefined &&
-            (ty === undefined || ty === "error") &&
-            (lower.includes("exceeds the available context size") ||
-              lower.includes("maximum context length") ||
-              lower.includes("context window") ||
-              lower.includes("n_ctx")))
-        ) {
-          throw LlmClientError.contextExceeded(this.#model);
-        }
-        const quota = isOpenAiQuotaCode(code);
-        if (quota || code === "rate_limit_exceeded" || ty === "rate_limit_error") {
-          throw LlmClientError.rateLimited(quota ? "quota" : "rate");
-        }
-        if (
-          ty === "server_error" ||
-          ty === "api_error" ||
-          ty === "overloaded_error" ||
-          code === "server_error" ||
-          code === "overloaded"
-        ) {
-          const status = ty === "overloaded_error" || code === "overloaded" ? 529 : 500;
-          // The detail names the vendor's code (else type), never the HTTP status (spec §2.6).
-          const name = code ?? ty;
-          throw LlmClientError.transient(status, name !== undefined ? `${name}: ${msg}` : msg);
-        }
-        const formatted = code !== undefined && code.length > 0 ? `${code}: ${msg}` : msg;
-        throw LlmClientError.status(400, formatted);
+        throw classifyErrorObject(asRecord(root["error"]) ?? root, this.#model);
       }
       default:
         break;
