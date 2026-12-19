@@ -698,20 +698,27 @@ function reasoningTextKey(item: Record<string, unknown>): "text" | "summary" | u
   }
 }
 
+/** The `reasoning_details` items of an OpenRouter message or delta. */
+function reasoningDetailItems(obj: Record<string, unknown>): Record<string, unknown>[] {
+  const details = obj["reasoning_details"];
+  return Array.isArray(details) ? details.filter(isPlainObject) : [];
+}
+
+/** The opaque value that replays the items, or `undefined` when there are none. */
+function encodeReasoningDetails(items: Record<string, unknown>[]): string | undefined {
+  // Parsed from JSON, so every value in the items is a JSON value.
+  return items.length > 0 ? jcsCanonicalize(items as JsonValue) : undefined;
+}
+
 /**
- * Collects OpenRouter's `reasoning_details` (spec §7): pieces of one streamed item are joined, every
- * other item and field is kept as it came.
+ * Collects the `reasoning_details` of a stream's deltas (spec §7): pieces of one item are joined,
+ * every other item and field is kept as it came.
  */
-class ReasoningDetails {
+class StreamedReasoningDetails {
   #items: Record<string, unknown>[] = [];
 
-  /** Adds the `reasoning_details` of a message or a delta. */
-  add(obj: Record<string, unknown>): void {
-    const details = obj["reasoning_details"];
-    if (!Array.isArray(details)) {
-      return;
-    }
-    for (const item of details.filter(isPlainObject)) {
+  add(delta: Record<string, unknown>): void {
+    for (const item of reasoningDetailItems(delta)) {
       const textKey = reasoningTextKey(item);
       const last = this.#items.at(-1);
       if (
@@ -736,15 +743,11 @@ class ReasoningDetails {
     }
   }
 
-  /** The opaque value that replays the items collected so far, or `undefined` when there are none. */
+  /** The encoded items collected so far, which are then forgotten. */
   take(): string | undefined {
-    if (this.#items.length === 0) {
-      return undefined;
-    }
     const items = this.#items;
     this.#items = [];
-    // Parsed from JSON, so every value in it is a JSON value.
-    return jcsCanonicalize(items as JsonValue);
+    return encodeReasoningDetails(items);
   }
 }
 
@@ -842,7 +845,6 @@ function parseChatBody(val: unknown, fallbackModel: string, isOpenRouter: boolea
   const content: ContentBlock[] = [];
   let sawRefusal = false;
   let sawToolCall = false;
-  let droppedToolCall = false;
 
   const choices = root["choices"];
   const choice = Array.isArray(choices) ? asRecord(choices[0]) : undefined;
@@ -883,14 +885,12 @@ function parseChatBody(val: unknown, fallbackModel: string, isOpenRouter: boolea
               parsed = parseJson(argsStr);
             } catch {
               if (rawFinishReason === "length") {
-                droppedToolCall = true;
                 continue;
               }
               throw LlmClientError.parse("Chat Completions tool arguments must be a JSON object");
             }
             if (!isPlainObject(parsed)) {
               if (rawFinishReason === "length") {
-                droppedToolCall = true;
                 continue;
               }
               throw LlmClientError.parse("Chat Completions tool arguments must be a JSON object");
@@ -903,14 +903,14 @@ function parseChatBody(val: unknown, fallbackModel: string, isOpenRouter: boolea
       }
     }
     if (isOpenRouter) {
-      const details = new ReasoningDetails();
-      details.add(msg);
-      const encrypted = details.take();
+      const encrypted = encodeReasoningDetails(reasoningDetailItems(msg));
       if (encrypted !== undefined) {
-        // As the stream aggregator does (spec §4.2): the value joins the thinking block it follows.
-        // A tool call cut off by the token limit followed it too, although it is not in `content`.
+        // As the stream aggregator does (spec §4.2): the value joins the thinking block it follows,
+        // and a tool call ends that block even when it is dropped as truncated.
+        const toolCalls = msg["tool_calls"];
+        const called = Array.isArray(toolCalls) && toolCalls.length > 0;
         const last = content.at(-1);
-        if (last?.kind === "thinking" && !droppedToolCall) {
+        if (last?.kind === "thinking" && !called) {
           content[content.length - 1] = { ...last, encrypted };
         } else {
           content.push({ kind: "thinking", text: "", encrypted });
@@ -1001,7 +1001,7 @@ class ChatStreamTranslator {
   #openTool: { index: number; id: string; args: string } | undefined;
   #sawRefusal = false;
   #finishEmitted = false;
-  readonly #reasoningDetails = new ReasoningDetails();
+  readonly #reasoningDetails = new StreamedReasoningDetails();
 
   constructor(isOpenRouter: boolean, model: string) {
     this.#isOpenRouter = isOpenRouter;
@@ -1075,7 +1075,7 @@ class ChatStreamTranslator {
         if (reasoning !== undefined) {
           chunks.push({ kind: "thinking_delta", text: reasoning });
         }
-        if (this.#isOpenRouter) {
+        if (this.#isOpenRouter && !this.#finishEmitted) {
           this.#reasoningDetails.add(delta);
         }
         const refusal = asNonEmptyString(delta["refusal"]);

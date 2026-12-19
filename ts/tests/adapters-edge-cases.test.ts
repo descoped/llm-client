@@ -511,55 +511,52 @@ describe("adapter, egress, schema, and credential edge cases", () => {
     );
   });
 
-  it("openrouter reasoning before a tool call cut off by the token limit is the same unary and streamed", async () => {
-    const tool_calls = [
-      { index: 0, id: "c1", type: "function", function: { name: "fn", arguments: '{"x":' } },
-    ];
-    const answer = {
-      role: "assistant",
-      reasoning: "Plan.",
-      reasoning_details: [{ type: "reasoning.text", text: "Plan.", index: 0 }],
-      tool_calls,
-    };
+  it("openrouter joins reasoning_details in a stream up to the finish reason and keeps unary items as they came", async () => {
+    const item = (text: string) => ({ type: "reasoning.text", text });
     const usage = { prompt_tokens: 5, completion_tokens: 2 };
     await withMockServer(
       (req, res) => {
         if ((JSON.parse(req.body) as { stream: boolean }).stream) {
-          const choices = [{ index: 0, delta: answer, finish_reason: "length" }];
+          const events = [
+            { delta: { reasoning_details: [item("a")] } },
+            { delta: { reasoning_details: [item("b")] }, finish_reason: "stop" },
+            { delta: { reasoning_details: [item("late")] } },
+          ].map((choice) => `data: ${JSON.stringify({ model: "m", choices: [choice], usage })}\n\n`);
           res.writeHead(200, { "content-type": "text/event-stream" });
-          res.end(`data: ${JSON.stringify({ model: "m", choices, usage })}\n\ndata: [DONE]\n\n`);
+          res.end(`${events.join("")}data: [DONE]\n\n`);
         } else {
-          const choices = [{ index: 0, message: answer, finish_reason: "length" }];
+          const message = { role: "assistant", reasoning_details: [item("a"), item("b")] };
+          const choices = [{ index: 0, message, finish_reason: "stop" }];
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify({ model: "m", choices, usage }));
         }
       },
       async (baseUrl) => {
         const profile = ProviderProfile.create({
-          id: "or-cut",
+          id: "or-details",
           kind: "openrouter",
           base_url: baseUrl,
         });
-        using cred = ProviderCredential.apiKey("sk-or-cut");
+        using cred = ProviderCredential.apiKey("sk-or-details");
         using provider = createProvider(profile, cred);
         const req = parseLlmRequest({
           model: "m",
           max_tokens: 32,
           messages: [{ role: "user", content: [{ kind: "text", text: "hi" }] }],
         });
-        const unary = await provider.dispatch(req);
+        expect((await provider.dispatch(req)).content).toEqual([
+          {
+            kind: "thinking",
+            text: "",
+            encrypted: '[{"text":"a","type":"reasoning.text"},{"text":"b","type":"reasoning.text"}]',
+          },
+        ]);
         const aggregator = new StreamAggregator();
         for await (const chunk of await provider.dispatchStream(req)) {
           aggregator.push(chunk);
         }
-        expect(unary).toEqual(aggregator.finalize());
-        expect(unary.content).toEqual([
-          { kind: "thinking", text: "Plan." },
-          {
-            kind: "thinking",
-            text: "",
-            encrypted: '[{"index":0,"text":"Plan.","type":"reasoning.text"}]',
-          },
+        expect(aggregator.finalize().content).toEqual([
+          { kind: "thinking", text: "", encrypted: '[{"text":"ab","type":"reasoning.text"}]' },
         ]);
       },
     );
