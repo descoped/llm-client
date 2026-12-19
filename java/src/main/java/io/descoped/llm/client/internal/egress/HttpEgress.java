@@ -488,6 +488,7 @@ public final class HttpEgress implements AutoCloseable {
                         permit.head(status, resp.headers());
                         if (status >= 200 && status < 300) {
                             inFlight.report(status, resp.headers(), duration, null);
+                            onSuccess(call);
                             handedOff = true;
                             return new Head(resp, permit);
                         }
@@ -597,6 +598,22 @@ public final class HttpEgress implements AutoCloseable {
         }
     }
 
+    /**
+     * Tells the retry policy an attempt got a {@code 2xx} head; a fault inside it is contained and
+     * ignored ({@code spec/v0.1.md} §6.2.2).
+     */
+    private void onSuccess(CallSpec call) {
+        try {
+            options.retryPolicy().onSuccess(callInfo(call));
+        } catch (Throwable t) {
+            rethrowIfFatal(t);
+        }
+    }
+
+    private CallInfo callInfo(CallSpec call) {
+        return new CallInfo(call.operation(), provider, kind, call.model());
+    }
+
     private static boolean isWholeMillis(Duration delay) {
         return !delay.isNegative()
                 && delay.compareTo(MAX_DELAY) <= 0
@@ -632,7 +649,7 @@ public final class HttpEgress implements AutoCloseable {
         if (limiter == null) {
             return new Admitted(PermitGuard.none(), null);
         }
-        CallInfo info = new CallInfo(call.operation(), provider, kind, call.model());
+        CallInfo info = callInfo(call);
         long started = System.nanoTime();
         Long deadline = bounds.deadlineNanos();
         Permit permit =

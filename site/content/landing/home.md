@@ -195,7 +195,7 @@ per vendor.
 
 ### Four bounded timeouts
 
-Every call runs under configurable positive timeouts: `30 s` to connect, `120 s` unary deadline, `600 s` awaiting
+Every call runs under configurable positive timeouts: `30 s` to connect, `600 s` unary deadline, `600 s` awaiting
 stream headers, and `600 s` raw-byte stream idle (reset by SSE keep-alive comments). Redirects are never followed, so
 credentials never leave their origin. Unary responses cap at 32 MiB and error bodies truncate at 1 MiB.
 

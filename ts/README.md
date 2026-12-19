@@ -181,7 +181,7 @@ console.log(parsed);
 
 Every `dispatch`, `dispatchStream` and `listModels` page runs through one attempt loop with two replaceable parts in `ClientOptions`:
 
-- `retryPolicy` decides whether a failed attempt is tried again. The default `RateLimitRetry` retries only a `429` whose `rate_limited.reason` is `"rate"`, waiting the vendor's `retry-after-ms` or `Retry-After` (capped at `maxRetryAfterMs`), else an equal-jitter backoff. `ResilientRetry` also retries `transient` (`5xx`, overload) and `http` failures within `maxElapsedMs`; `NoRetry` never retries. A `429` that says the account's quota or spend limit is reached has `reason: "quota"` and is never retried. Nothing is retried after a `2xx` head arrived.
+- `retryPolicy` decides whether a failed attempt is tried again. The default `RateLimitRetry` retries only a `429` whose `rate_limited.reason` is `"rate"`, waiting the vendor's `retry-after-ms` or `Retry-After` (capped at `maxRetryAfterMs`), else an equal-jitter backoff. `ResilientRetry` also retries `transient` (`5xx`, overload) and `http` failures within `maxElapsedMs`, paying each such retry from a retry budget shared by every call that uses the instance (`budgetCapacity` 500 tokens, `budgetRetryCost` 5 per retry, `budgetSuccessCredit` 1 back per `2xx` answer), so that a vendor's outage fails calls at once instead of multiplying the load; `NoRetry` never retries. A `429` that says the account's quota or spend limit is reached has `reason: "quota"` and is never retried. Nothing is retried after a `2xx` head arrived.
 - `limiter` admits each attempt (absent by default). `AimdLimiter` keeps an additive-increase, multiplicative-decrease concurrency limit per profile and model, pauses a key for a `429`'s delay hint, and refuses an attempt that would wait past `maxQueueWaitMs` as `rate_limited` with `reason: "limiter"`. Pass one instance to several providers to share its limits.
 
 ```ts
@@ -195,7 +195,7 @@ using provider = anthropic(process.env["ANTHROPIC_API_KEY"]!, {
 });
 ```
 
-A caller's own policy implements `decide(context)` (synchronous, returning `{ kind: "stop" }` or `{ kind: "retry", delay_ms, source }`), and its own limiter implements `acquire(info, signal)`, resolving to a permit whose `release(outcome)` is called exactly once per admitted attempt.
+A caller's own policy implements `decide(context)` (synchronous, returning `{ kind: "stop" }` or `{ kind: "retry", delay_ms, source }`) and, optionally, `onSuccess(info)`, called once for each attempt that gets a `2xx` head; and its own limiter implements `acquire(info, signal)`, resolving to a permit whose `release(outcome)` is called exactly once per admitted attempt.
 
 ## Observing Calls
 

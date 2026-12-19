@@ -520,7 +520,8 @@ func (e *httpEgress) stream(
 	return &streamHead{resp: resp, cancelReq: cancelReq, permit: permit}, nil
 }
 
-// attempts is the attempt loop (spec §6.2.1): admit, send, classify, release, decide. It returns the
+// attempts is the attempt loop (spec §6.2.1): admit, send, classify (a 2xx head calls the policy's
+// OnSuccess), release, decide. It returns the
 // first response with a 2xx head, its request's cancel function and its still-held permit, or the
 // call's error.
 func (e *httpEgress) attempts(
@@ -585,6 +586,7 @@ func (e *httpEgress) attempts(
 			permit.head(status, resp.Header)
 			if status >= 200 && status < 300 {
 				reportAttempt(ctx, status, resp.Header, duration, nil, queued)
+				e.onSuccess(call)
 				return resp, cancelReq, permit, nil
 			}
 			headers := resp.Header.Clone()
@@ -679,7 +681,7 @@ func (e *httpEgress) admit(ctx context.Context, call *callSpec, b bounds) (*perm
 	if limiter == nil {
 		return nil, nil, nil
 	}
-	info := CallInfo{Operation: call.operation, Provider: e.provider, ProviderKind: e.kind, Model: call.model}
+	info := e.callInfo(call)
 	acquireCtx := ctx
 	if !b.deadline.IsZero() {
 		var cancel context.CancelFunc
@@ -724,6 +726,21 @@ func acquireContained(limiter Limiter, ctx context.Context, info CallInfo) (perm
 	}()
 	permit, err = limiter.Acquire(ctx, info)
 	return permit, err, false
+}
+
+func (e *httpEgress) callInfo(call *callSpec) CallInfo {
+	return CallInfo{Operation: call.operation, Provider: e.provider, ProviderKind: e.kind, Model: call.model}
+}
+
+// onSuccess tells the retry policy, when it implements SuccessRecorder, that an attempt got a 2xx head
+// (spec §6.2.2); a panic inside it is recovered and ignored.
+func (e *httpEgress) onSuccess(call *callSpec) {
+	recorder, ok := e.options.RetryPolicy.(SuccessRecorder)
+	if !ok {
+		return
+	}
+	defer func() { _ = recover() }()
+	recorder.OnSuccess(e.callInfo(call))
 }
 
 // decide calls the retry policy; a panic inside it counts as RetryDecisionStop (spec §6.2.2).

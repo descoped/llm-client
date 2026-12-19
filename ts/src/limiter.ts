@@ -11,9 +11,10 @@ import type { ProviderKind } from "./profile.js";
 import { durationMsParam, requireParamsObject } from "./retry.js";
 import type { TokenUsage } from "./types.js";
 
-export const DEFAULT_INITIAL_LIMIT = 4;
 export const DEFAULT_MIN_LIMIT = 1;
 export const DEFAULT_MAX_LIMIT = 64;
+/** The default starts at `maxLimit`: the limit stays open until a vendor says it is busy. */
+export const DEFAULT_INITIAL_LIMIT = DEFAULT_MAX_LIMIT;
 export const DEFAULT_DECREASE_FACTOR = 0.7;
 export const DEFAULT_HINTED_DECREASE_FACTOR = 0.5;
 export const DEFAULT_MAX_PAUSE_MS = 60_000;
@@ -266,8 +267,9 @@ function busyReason(reason: RateLimitReason): boolean {
 }
 
 /**
- * A good answer is a `2xx` head and no error; a busy answer is `rate_limited` with reason `rate`, or
- * `transient`; anything else only frees the place.
+ * A good answer is a `2xx` head and no error; a busy answer is `rate_limited` with reason `rate`;
+ * anything else, `transient` included, only frees the place (spec §6.2.6): a `5xx` or overload answer
+ * reports the vendor's shared capacity, which this caller's concurrency does not move.
  */
 function classify(outcome: AttemptOutcome): Answer {
   const error = outcome.error;
@@ -279,7 +281,6 @@ function classify(outcome: AttemptOutcome): Answer {
     case "rate_limited":
       return busyReason(error.reason) ? "busy" : "neutral";
     case "transient":
-      return "busy";
     case "cancelled":
     case "configuration":
     case "capability_unsupported":

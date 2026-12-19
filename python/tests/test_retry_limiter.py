@@ -320,3 +320,135 @@ def test_random_outside_the_unit_interval_is_taken_as_zero(r: float) -> None:
     )
     decision = RateLimitRetry(random=lambda: r).decide(context)
     assert decision == RetryDecisionRetry(delay_ms=250, source=RetrySource.BACKOFF)
+
+
+_CHAT_COMPLETION = (
+    b'{"id":"c-1","object":"chat.completion","model":"m","choices":[{"index":0,'
+    b'"message":{"role":"assistant","content":"pong"},"finish_reason":"stop"}],'
+    b'"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}'
+)
+
+
+async def _dispatch_to_a_2xx_server(policy: Any) -> str:
+    """Dispatches once to a loopback server that answers `200` with a chat completion."""
+
+    async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        head = await reader.readuntil(b"\r\n\r\n")
+        length = next(
+            int(line.split(b":", 1)[1])
+            for line in head.split(b"\r\n")
+            if line.lower().startswith(b"content-length:")
+        )
+        await reader.readexactly(length)
+        writer.write(
+            b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\n"
+            b"content-length: " + str(len(_CHAT_COMPLETION)).encode() + b"\r\n\r\n"
+        )
+        writer.write(_CHAT_COMPLETION)
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(answer, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    profile = ProviderProfile.create(
+        ProviderProfileParams(
+            id="loopback",
+            kind=ProviderKind.OPENAI_COMPATIBLE,
+            base_url=f"http://127.0.0.1:{port}",
+        )
+    )
+    provider = create_provider(profile, None, ClientOptions(retry_policy=policy))
+    try:
+        return (await provider.dispatch(_request())).text
+    finally:
+        await provider.aclose()
+        server.close()
+        await server.wait_closed()
+
+
+class _RaisingOnSuccess:
+    def __init__(self) -> None:
+        self.successes: list[CallInfo] = []
+
+    def decide(self, context: RetryContext) -> RetryDecision:
+        raise AssertionError("no attempt fails")
+
+    def on_success(self, info: CallInfo) -> None:
+        self.successes.append(info)
+        raise RuntimeError("on_success fails")
+
+
+async def test_a_raising_on_success_is_contained() -> None:
+    policy = _RaisingOnSuccess()
+    assert await _dispatch_to_a_2xx_server(policy) == "pong"
+    assert policy.successes == [_loopback_call()]
+
+
+async def test_a_policy_without_on_success_is_still_a_retry_policy() -> None:
+    # `on_success` is optional (spec §6.2.2): `_Raising` defines `decide` only.
+    assert await _dispatch_to_a_2xx_server(_Raising()) == "pong"
+
+
+async def test_a_success_refills_the_resilient_budget() -> None:
+    policy = ResilientRetry(budget_capacity=10, budget_retry_cost=5)
+    context = RetryContext(
+        operation=Operation.DISPATCH,
+        provider="p",
+        provider_kind=ProviderKind.OPENAI,
+        model="m",
+        attempt=1,
+        elapsed_ms=0,
+        error=LlmProviderError.transient(status=503, detail=""),
+    )
+    assert isinstance(policy.decide(context), RetryDecisionRetry)
+    assert policy.budget_tokens == 5
+    assert await _dispatch_to_a_2xx_server(policy) == "pong"
+    assert policy.budget_tokens == 6
+
+
+def test_the_resilient_budget_is_never_overdrawn_across_threads() -> None:
+    import threading
+
+    policy = ResilientRetry(budget_capacity=500, budget_retry_cost=5, budget_success_credit=0)
+    context = RetryContext(
+        operation=Operation.DISPATCH,
+        provider="p",
+        provider_kind=ProviderKind.OPENAI,
+        model="m",
+        attempt=1,
+        elapsed_ms=0,
+        error=LlmProviderError.http(""),
+    )
+    retried: list[int] = []
+
+    def decide_many() -> None:
+        n = sum(isinstance(policy.decide(context), RetryDecisionRetry) for _ in range(100))
+        retried.append(n)
+
+    threads = [threading.Thread(target=decide_many) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sum(retried) == 100
+    assert policy.budget_tokens == 0
+
+
+@pytest.mark.parametrize(
+    "budget",
+    [
+        {"budget_capacity": -1},
+        {"budget_retry_cost": True},
+        {"budget_success_credit": 1.0},
+    ],
+)
+def test_a_resilient_budget_parameter_that_is_not_an_integer_ge_zero_is_refused(
+    budget: dict[str, Any],
+) -> None:
+    with pytest.raises(LlmProviderError) as info:
+        ResilientRetry(**budget)
+    assert info.value.kind == "configuration"
+
+
+def test_the_default_limiter_starts_at_max_limit() -> None:
+    assert AimdLimiter().snapshot(_call()).limit == 64.0

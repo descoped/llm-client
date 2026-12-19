@@ -2,6 +2,7 @@ package io.descoped.llm.client.egress;
 
 import io.descoped.llm.client.ProviderKind;
 import io.descoped.llm.client.error.RateLimitReason;
+import io.descoped.llm.client.limiter.CallInfo;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -13,9 +14,10 @@ import java.util.Optional;
  * §6.2.2). It sees only typed, vendor-neutral data: the adapter has already read the vendor's error
  * and delay hint.
  *
- * <p>{@link #decide} is synchronous, must not block, and is called concurrently from many calls. If
- * it throws, the egress contains the fault and treats the decision as {@link RetryDecision.Stop}: the
- * call returns the attempt's own error. A {@link RetryDecision.Retry} whose delay is negative or not
+ * <p>{@link #decide} and {@link #onSuccess} are synchronous, must not block, and are called
+ * concurrently from many calls. If {@code decide} throws, the egress contains the fault and treats
+ * the decision as {@link RetryDecision.Stop}: the call returns the attempt's own error. If {@code
+ * onSuccess} throws, the egress contains the fault and ignores it. A {@link RetryDecision.Retry} whose delay is negative or not
  * a whole number of milliseconds ends the call with {@code LlmProviderError.Internal}.
  *
  * <p>llm-client ships {@link RateLimitRetry} (the default), {@link ResilientRetry} and {@link
@@ -31,6 +33,15 @@ public interface RetryPolicy {
      * @return {@link RetryDecision.Stop} or {@link RetryDecision.Retry}
      */
     RetryDecision decide(RetryContext context);
+
+    /**
+     * Called once for each attempt that gets a {@code 2xx} response head, whatever follows it, so a
+     * policy can keep state across calls, such as {@link ResilientRetry}'s retry budget ({@code
+     * spec/v0.1.md} §6.2.2). The default does nothing.
+     *
+     * @param info the call the successful attempt belongs to
+     */
+    default void onSuccess(CallInfo info) {}
 
     /**
      * The delay hint of a non-{@code 2xx} response ({@code spec/v0.1.md} §6.2.4), uncapped and in

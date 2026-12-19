@@ -31,7 +31,7 @@ from descoped_llm_client.types import (
 )
 
 DEFAULT_CONNECT_TIMEOUT: float = 30.0
-DEFAULT_UNARY_DEADLINE: float = 120.0
+DEFAULT_UNARY_DEADLINE: float = 600.0
 DEFAULT_AWAITING_RESPONSE: float = 600.0
 DEFAULT_STREAM_IDLE: float = 600.0
 MAX_MODEL_LIST_PAGES: int = 20

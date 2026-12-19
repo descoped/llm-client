@@ -18,7 +18,7 @@ import org.jspecify.annotations.Nullable;
  * spec/v0.1.md} §6.1–6.2).
  *
  * @param connectTimeout TCP connect timeout (default 30 s)
- * @param unaryDeadline total unary request deadline (default 120 s)
+ * @param unaryDeadline total unary request deadline (default 600 s)
  * @param awaitingResponse streaming response header timeout (default 600 s)
  * @param streamIdle streaming raw-byte inter-chunk idle timeout (default 600 s)
  * @param retryPolicy decides whether a failed attempt is retried ({@code spec/v0.1.md} §6.2;
@@ -48,8 +48,8 @@ public record ClientOptions(
 
     /** Default connect timeout (30 s). */
     public static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.ofSeconds(30);
-    /** Default unary deadline (120 s). */
-    public static final Duration DEFAULT_UNARY_DEADLINE = Duration.ofSeconds(120);
+    /** Default unary deadline (600 s, as long as {@code awaitingResponse}). */
+    public static final Duration DEFAULT_UNARY_DEADLINE = Duration.ofSeconds(600);
     /** Default streaming awaiting-response header timeout (600 s). */
     public static final Duration DEFAULT_AWAITING_RESPONSE = Duration.ofSeconds(600);
     /** Default streaming raw-byte idle timeout (600 s). */

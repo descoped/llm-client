@@ -610,6 +610,7 @@ class HttpEgress:
                     safe = capture_safe_headers(resp.headers) if active() else {}
                     if 200 <= status < 300:
                         attempt_end(status, safe, duration, None, queued)
+                        self._on_success(call)
                         return resp, permit
                     retry_after_ms = parse_delay_hint(resp.headers, time.time())
                     body_timeout = (
@@ -670,12 +671,7 @@ class HttpEgress:
         limiter = self._options.limiter
         if limiter is None:
             return PermitGuard(None), None
-        info = CallInfo(
-            operation=call.operation,
-            provider=self._provider,
-            provider_kind=self._kind,
-            model=call.model,
-        )
+        info = self._call_info(call)
         started = time.monotonic()
         permit = await cancel_or(
             cancel,
@@ -711,6 +707,24 @@ class HttpEgress:
             raise LlmProviderError.internal(
                 f"limiter acquire failed: {type(exc).__name__}"
             ) from None
+
+    def _call_info(self, call: CallSpec) -> CallInfo:
+        return CallInfo(
+            operation=call.operation,
+            provider=self._provider,
+            provider_kind=self._kind,
+            model=call.model,
+        )
+
+    def _on_success(self, call: CallSpec) -> None:
+        """Tells the retry policy an attempt got a `2xx` head, when it defines `on_success` (an
+        optional method, spec §6.2.2); an exception inside it is contained and ignored."""
+        on_success = getattr(self._options.retry_policy, "on_success", None)
+        if not callable(on_success):
+            return
+        # `Exception` only: a native `asyncio.CancelledError` must still propagate (spec §1.7).
+        with contextlib.suppress(Exception):
+            on_success(self._call_info(call))
 
     def _decide(
         self,

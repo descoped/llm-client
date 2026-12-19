@@ -531,7 +531,7 @@ func (r smokeRetryReporter) OnCallEnd(event CallEndEvent) {
 // that wants to ride out a busy vendor would choose, and an observer that reports each retry.
 func smokeClientOptions(t *testing.T, target string) ClientOptions {
 	t.Helper()
-	policy, err := NewResilientRetry(DefaultRetryParams(), DefaultMaxElapsed)
+	policy, err := NewResilientRetry(DefaultRetryParams(), DefaultMaxElapsed, DefaultRetryBudgetParams())
 	if err != nil {
 		t.Fatalf("NewResilientRetry: %v", err)
 	}

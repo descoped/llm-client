@@ -19,7 +19,7 @@ import type {
 export type ChunkStream = AsyncIterable<StreamingChunk>;
 
 export const DEFAULT_CONNECT_TIMEOUT_MS = 30_000;
-export const DEFAULT_UNARY_DEADLINE_MS = 120_000;
+export const DEFAULT_UNARY_DEADLINE_MS = 600_000;
 export const DEFAULT_AWAITING_RESPONSE_MS = 600_000;
 export const DEFAULT_STREAM_IDLE_MS = 600_000;
 export const MAX_MODEL_LIST_PAGES = 20;
@@ -140,6 +140,9 @@ function validateRetryPolicy(value: unknown): RetryPolicy {
   const p = value as Partial<RetryPolicy> | null;
   if (typeof p !== "object" || p === null || typeof p.decide !== "function") {
     throw LlmClientError.configuration("ClientOptions.retryPolicy must have a decide function");
+  }
+  if (p.onSuccess !== undefined && typeof p.onSuccess !== "function") {
+    throw LlmClientError.configuration("ClientOptions.retryPolicy.onSuccess must be a function");
   }
   return p as RetryPolicy;
 }

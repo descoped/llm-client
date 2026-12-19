@@ -9,6 +9,7 @@ import io.descoped.llm.client.cassette.ReplayProvider;
 import io.descoped.llm.client.egress.NoRetry;
 import io.descoped.llm.client.egress.RateLimitRetry;
 import io.descoped.llm.client.egress.ResilientRetry;
+import io.descoped.llm.client.egress.RetryBudgetParams;
 import io.descoped.llm.client.egress.RetryContext;
 import io.descoped.llm.client.egress.RetryDecision;
 import io.descoped.llm.client.egress.RetryParams;
@@ -681,6 +682,11 @@ final class TckConformanceTest {
                                     retryContextFrom(c.getObject("context").orElseThrow());
                             yield decisionMatches(policy.decide(context), c.get("expected"));
                         }
+                        case "decide_sequence" -> {
+                            RetryPolicy policy =
+                                    buildShippedPolicy(c.getObject("policy").orElseThrow());
+                            yield decideSequence(id, policy, c);
+                        }
                         case "construct_policy" -> {
                             String got;
                             try {
@@ -701,6 +707,35 @@ final class TckConformanceTest {
             }
             (ok ? passed : failed).add(id);
         }
+    }
+
+    /**
+     * Runs a {@code decide_sequence} case's steps in order on one policy instance (spec section
+     * 8.1): a {@code decide} step compares its decision with {@code expected}, a {@code success}
+     * step calls {@code onSuccess}, and {@code repeat} runs a step that many times.
+     */
+    private static boolean decideSequence(String id, RetryPolicy policy, JsonValue.JsonObject c) {
+        boolean ok = true;
+        int n = 0;
+        for (JsonValue stepVal : c.getArray("steps").orElseThrow().elements()) {
+            JsonValue.JsonObject step = stepVal.asObject().orElseThrow();
+            long repeat = step.getLong("repeat").orElse(1L);
+            for (long i = 0; i < repeat; i++) {
+                Optional<JsonValue.JsonObject> success = step.getObject("success");
+                if (success.isPresent()) {
+                    policy.onSuccess(callInfoFrom(success.get()));
+                } else {
+                    RetryContext context =
+                            retryContextFrom(step.getObject("decide").orElseThrow());
+                    if (!decisionMatches(policy.decide(context), step.get("expected"))) {
+                        System.err.println(id + ": step " + n + " decided otherwise");
+                        ok = false;
+                    }
+                }
+            }
+            n++;
+        }
+        return ok;
     }
 
     private static Optional<Duration> durationMs(JsonValue.JsonObject params, String name) {
@@ -727,10 +762,31 @@ final class TckConformanceTest {
                     new ResilientRetry(
                             params.build(),
                             durationMs(p, "max_elapsed_ms")
-                                    .orElse(ResilientRetry.DEFAULT_MAX_ELAPSED));
+                                    .orElse(ResilientRetry.DEFAULT_MAX_ELAPSED),
+                            new RetryBudgetParams(
+                                    budgetParam(
+                                            p,
+                                            "budget_capacity",
+                                            RetryBudgetParams.DEFAULT_CAPACITY),
+                                    budgetParam(
+                                            p,
+                                            "budget_retry_cost",
+                                            RetryBudgetParams.DEFAULT_RETRY_COST),
+                                    budgetParam(
+                                            p,
+                                            "budget_success_credit",
+                                            RetryBudgetParams.DEFAULT_SUCCESS_CREDIT)));
             case "none" -> NoRetry.INSTANCE;
             default -> throw new IllegalStateException("unknown policy kind " + kind);
         };
+    }
+
+    /**
+     * A budget parameter from its TCK form, an integer; a negative one reaches {@link
+     * RetryBudgetParams}, which refuses it as construction must.
+     */
+    private static int budgetParam(JsonValue.JsonObject p, String name, int fallback) {
+        return p.getLong(name).map(Math::toIntExact).orElse(fallback);
     }
 
     /** An error from its TCK form {@code {kind, reason?, retry_after_seconds?, status?, phase?}}. */
@@ -1764,11 +1820,12 @@ final class TckConformanceTest {
 
     /**
      * A caller's own policy (spec section 8.2): returns the scripted decisions in order, then stop,
-     * and records every context it receives.
+     * and records every context it receives and the call of every {@code onSuccess}.
      */
     private static final class ScriptedPolicy implements RetryPolicy {
         private final java.util.Deque<RetryDecision> decisions;
         final List<JsonValue> contexts = new CopyOnWriteArrayList<>();
+        final List<JsonValue> successes = new CopyOnWriteArrayList<>();
 
         ScriptedPolicy(List<RetryDecision> decisions) {
             this.decisions = new java.util.concurrent.ConcurrentLinkedDeque<>(decisions);
@@ -1792,6 +1849,12 @@ final class TckConformanceTest {
             contexts.add(recorded.build());
             RetryDecision next = decisions.pollFirst();
             return next == null ? RetryDecision.stop() : next;
+        }
+
+        @Override
+        public void onSuccess(CallInfo info) {
+            successes.add(
+                    callInfoJson(info.operation(), info.provider(), info.providerKind(), info.model()));
         }
     }
 
@@ -1835,7 +1898,10 @@ final class TckConformanceTest {
         }
     }
 
-    /** {@code expected.policy_contexts} and {@code expected.limiter_events} (spec section 8.2), each compared exactly. */
+    /**
+     * {@code expected.policy_contexts}, {@code expected.policy_successes} and {@code
+     * expected.limiter_events} (spec section 8.2), each compared exactly.
+     */
     private static void verifyRetryParts(
             JsonValue.JsonObject exp, ScriptedPolicy scripted, RecordingLimiter recording) {
         if (exp.containsKey("policy_contexts")) {
@@ -1846,6 +1912,19 @@ final class TckConformanceTest {
             if (!got.equals(exp.get("policy_contexts"))) {
                 throw new AssertionError(
                         "policy_contexts mismatch\ngot: " + got + "\nexp: " + exp.get("policy_contexts"));
+            }
+        }
+        if (exp.containsKey("policy_successes")) {
+            if (scripted == null) {
+                throw new AssertionError("policy_successes without a scripted policy");
+            }
+            JsonValue got = JsonValue.array(List.copyOf(scripted.successes));
+            if (!got.equals(exp.get("policy_successes"))) {
+                throw new AssertionError(
+                        "policy_successes mismatch\ngot: "
+                                + got
+                                + "\nexp: "
+                                + exp.get("policy_successes"));
             }
         }
         if (exp.containsKey("limiter_events")) {

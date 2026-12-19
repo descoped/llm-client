@@ -19,7 +19,7 @@ network call.
 | Option | Default | Validation | Purpose |
 | --- | --- | --- | --- |
 | `connect_timeout` | `30 s` | Finite, `> 0` | TCP connect timeout (`request_deadline` on unary, `awaiting_response` on streaming) |
-| `unary_deadline` | `120 s` | Finite, `> 0` | Total unary deadline across admission, connect, retries, send, and body read (`request_deadline`) |
+| `unary_deadline` | `600 s` | Finite, `> 0` | Total unary deadline across admission, connect, retries, send, and body read (`request_deadline`) |
 | `awaiting_response` | `600 s` | Finite, `> 0` | Streaming header timeout per attempt and non-`2xx` stream error body timeout (`awaiting_response`) |
 | `stream_idle` | `600 s` | Finite, `> 0` | Streaming inter-byte silence timeout measured on non-empty raw wire bytes (`stream_idle`) |
 | `retry_policy` | `RateLimitRetry` | Implements `decide` | Decides whether a failed attempt is tried again and after how long |
@@ -79,15 +79,15 @@ flowchart TD
 
 ## Retry policies
 
-A policy has one method, `decide`, which receives a `RetryContext` and returns `stop` or `retry` with a delay and its
-source. The context holds the operation, the profile id, the provider kind, the model (absent for `list_models`), the
+A policy has one required method, `decide`, which receives a `RetryContext` and returns `stop` or `retry` with a delay
+and its source. The context holds the operation, the profile id, the provider kind, the model (absent for `list_models`), the
 1-based number of the attempt that failed, the milliseconds elapsed since the call started, the attempt's error, and
 its delay hint in milliseconds, uncapped. When the policy stops, the call returns that error.
 
 | Policy | Retries | Parameters (defaults) |
 | --- | --- | --- |
 | `RateLimitRetry` (the default) | `rate_limited` with reason `rate` | `max_retries` (`6`), `backoff_base` (`0.5 s`), `backoff_ceiling` (`8 s`), `max_retry_after` (`60 s`), `random` |
-| `ResilientRetry` | `rate_limited` with reason `rate`, `transient`, and `http` | the same, plus `max_elapsed` (`120 s`) |
+| `ResilientRetry` | `rate_limited` with reason `rate`, `transient`, and `http` | the same, plus `max_elapsed` (`120 s`), `budget_capacity` (`500`), `budget_retry_cost` (`5`), `budget_success_credit` (`1`) |
 | `NoRetry` | nothing | none |
 
 Both retrying policies decide the same way, in order:
@@ -101,17 +101,30 @@ Both retrying policies decide the same way, in order:
    and `delay = floor(cap / 2 + r * cap / 2)` ms, with `r` drawn from `random` in `[0, 1)`. With the defaults the caps
    are `0.5 s`, `1 s`, `2 s`, `4 s`, `8 s` and `8 s`, and each wait falls in the upper half of its cap.
 4. `ResilientRetry` also stops when the elapsed time plus the delay would pass `max_elapsed`.
+5. `ResilientRetry` pays each retry of `transient` or `http` from its retry budget, and stops when the budget holds
+   fewer than `budget_retry_cost` tokens.
 
 `ResilientRetry` is opt-in because it sends again a request that a `5xx`, an overload answer or a connection reset
 ended, and the vendor may already have run that one, and billed it. Choose it where a repeated generation is
 acceptable.
 
+**The retry budget.** `ResilientRetry` holds a count of tokens, shared by every call that uses the same policy
+instance, on every provider you pass it to. It starts at `budget_capacity`. A retry of `transient` or `http` takes
+`budget_retry_cost` tokens; every attempt that gets a `2xx` head adds `budget_success_credit`, up to the capacity. A
+retry of a `429` rate limit takes nothing, since the vendor paces it. With the defaults the budget holds steady while
+at most one attempt in six fails, so a vendor that answers a few percent of requests with `503` is retried
+indefinitely; in an outage the 500 tokens pay for 100 retries, after which `transient` and `http` failures return at
+once, until successes refill the budget. It never refills with time. `budget_retry_cost = 0` turns it off. The three
+are non-negative integers.
+
 `random` defaults to the language's ordinary random generator and is a parameter so that tests can fix it. A value
 outside `[0, 1)`, or not a number, is taken as `r = 0`. Durations must be non-negative, `backoff_ceiling` at least
 `backoff_base`, and `max_retries` a non-negative integer.
 
-**Writing your own policy.** Implement `decide`. It is synchronous, must not block, and is called concurrently from
-many calls. If it throws, the decision counts as `stop` and the call returns the attempt's own error. A decision that
+**Writing your own policy.** Implement `decide`, and `on_success` when the policy keeps state across calls: it
+receives the call's `CallInfo` (operation, profile id, provider kind, model) once for each attempt that gets a `2xx`
+head, and does nothing by default. Both are synchronous, must not block, and are called concurrently from many calls;
+an exception from `on_success` is ignored. If it throws, the decision counts as `stop` and the call returns the attempt's own error. A decision that
 is neither `stop` nor a valid `retry` ends the call with `internal`: no decision at all, a value of another type, or a
 `retry` whose source is not `retry_after` or `backoff`, or whose delay is negative, not whole milliseconds or not
 finite.
@@ -137,7 +150,8 @@ The adapter reads both from the attempt's response.
 
 A limiter admits each attempt before it is sent and is told how it ended, so it can hold attempts back while a vendor
 is busy. None is set by default. The policy decides whether an attempt is tried again; the limiter decides when an
-attempt may go. When your own limiter alone decides when to try again, pair it with `NoRetry`. The shipped
+attempt may go. The shipped `AimdLimiter` lowers its limit only on a `429` rate limit: a `5xx` or overload answer
+reports the vendor's shared capacity, which your concurrency does not change, and retrying those is the policy's job. When your own limiter alone decides when to try again, pair it with `NoRetry`. The shipped
 `AimdLimiter`, the `AimdCore` rules behind it, and how to write your own are in [Limiters](limiters.md).
 
 ## Redirects and body limits
