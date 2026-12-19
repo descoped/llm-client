@@ -97,6 +97,25 @@ func TestStrictNullAndServesValidation(t *testing.T) {
 	}
 }
 
+func TestUnknownReasoningFieldIsRefused(t *testing.T) {
+	baseURL := "https://api.example.com"
+	unknown := ReasoningField("thinking")
+	_, paramsErr := NewProviderProfile(ProviderProfileParams{
+		ID:             "p1",
+		Kind:           ProviderKindOpenAICompatible,
+		BaseURL:        &baseURL,
+		ReasoningField: &unknown,
+	})
+	_, jsonErr := ParseProviderProfileJSON([]byte(
+		`{"id":"p1","kind":"openai_compatible","base_url":"https://api.example.com","reasoning_field":"thinking"}`))
+	for name, err := range map[string]error{"params": paramsErr, "json": jsonErr} {
+		var pe *ProfileError
+		if !errors.As(err, &pe) || pe.Kind != ProfileErrInvalidID || pe.Detail != "invalid reasoning_field" {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+}
+
 func TestStreamingErrorBodyCapAndTimeout(t *testing.T) {
 	// 1. Oversized non-2xx streaming error body is capped at MaxErrorBodyBytes (1 MiB).
 	bigSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -297,7 +316,7 @@ func TestOpenRouterReasoningDetailsUnaryAndStream(t *testing.T) {
 			replay, err := buildChatBody(LlmRequest{
 				Model:    "m",
 				Messages: []Message{unary.ToAssistantMessage()},
-			}, false, chatDialectOpenRouter, DefaultClientOptions())
+			}, false, chatDialectOpenRouter, nil, DefaultClientOptions())
 			if err != nil {
 				t.Fatal(err)
 			}
