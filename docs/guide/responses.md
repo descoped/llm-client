@@ -65,7 +65,7 @@ sets `finish_reason` to `filtered` with `safety`. When Gemini returns `promptFee
 
 | Category | Wire source |
 | --- | --- |
-| `safety` | OpenAI `content_filter` or `refusal`, Gemini `SAFETY`, Anthropic `refusal` without a specific category, OpenRouter `403` moderation |
+| `safety` | OpenAI `content_filter` or `refusal`, Gemini `SAFETY`, Anthropic `refusal` whose `stop_details.category` is `null` or missing, OpenRouter `403` moderation |
 | `recitation` | Gemini `RECITATION` |
 | `blocklist` | Gemini `BLOCKLIST` |
 | `prohibited_content` | Gemini `PROHIBITED_CONTENT` |
