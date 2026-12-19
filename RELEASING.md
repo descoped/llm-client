@@ -54,7 +54,8 @@ before it builds anything, and refuses a package the line does not name. This ho
   The release workflows run packaging and verification checks, not the full TCK suite.
 - Opt-in live vendor smoke tests (`just smoke`) have passed with real vendor keys where required.
 - `CHANGELOG.md` has a section `## <version>` written for users (what the release brings, highlights, upgrade notes,
-  and key fixes), with its `Published:` line. This section becomes the GitHub release notes.
+  and key fixes), with its `Published:` line. This section becomes the GitHub release notes, so an
+  entry says what changed in words: no bare section numbers of the spec, which a reader of the notes cannot follow.
 - Every package on `main` carries `<version>`, also those the release does not publish: `rust/Cargo.toml` and
   `rust/Cargo.lock`, `ts/package.json`, `python/pyproject.toml` and `python/uv.lock`. Update them in one PR with
   `CHANGELOG.md` before tagging, so the published artifacts match the exact files committed on `v<version>`.

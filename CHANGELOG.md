@@ -6,27 +6,26 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Changed
 
-- **All five languages:** the default `unary_deadline` is `600 s`, as long as `awaiting_response`, instead of `120 s`.
-  A model that thinks before it writes can take minutes over one healthy answer; at `120 s` such calls ended as
+- **All five languages:** the default `unary_deadline` is `600 s`, as long as `awaiting_response`, instead of `120 s`. A
+  model that thinks before it writes can take minutes over one healthy answer; at `120 s` such calls ended as
   `upstream_timeout` while the vendor was still working. `ResilientRetry`'s `max_elapsed` stays `120 s`, so retries stop
   being started after two minutes while one long attempt may finish. Callers that set `unary_deadline` see no change.
 - **Breaking, all five languages:** `ClientOptions.retry_policy` replaces `max_rate_limit_retries`,
   `retry_backoff_base`, `retry_backoff_ceiling` and `max_retry_after`. The values are now parameters of the shipped
-  `RateLimitRetry`, which stays the default with today's semantics: only a `429` rate limit is retried, at most 6
-  times, waiting the vendor's delay hint (`retry-after-ms`, else `Retry-After`) capped at 60 s, else backoff from
-  0.5 s to 8 s (spec §6.2). Callers that set none of the four fields need no change.
+  `RateLimitRetry`, which stays the default with today's semantics: only a `429` rate limit is retried, at most 6 times,
+  waiting the vendor's delay hint (`retry-after-ms`, else `Retry-After`) capped at 60 s, else backoff from 0.5 s to 8 s.
+  Callers that set none of the four fields need no change.
 - **All five languages:** the backoff without a delay hint uses equal jitter: each wait falls in the upper half of its
   cap (`250`..`500` ms for the first retry with the defaults), so callers that hit a limit together stop retrying in
   step. The random draw is a parameter, so tests and the TCK fix it.
-- **Spec §1.1, READMEs, docs and site:** the lists of what llm-client leaves out no longer name agent loops; the
-  library serves any caller. Nothing changes in behaviour: §1.1 still forbids automatic tool executors, and
-  application control flow stays in the caller's code.
+- **Spec, READMEs, docs and site:** the lists of what llm-client leaves out are shorter; the library serves any caller.
+  Nothing changes in behaviour: the spec still forbids automatic tool executors, and application control flow stays in
+  the caller's code.
 
 ### Added
 
-- **All five languages:** reasoning through OpenRouter and the Chat Completions dialect (spec §7). Both dropped it: a
-  caller never saw the model's thinking and could not send it back, although the adapters advertise
-  `multi_turn_reasoning`.
+- **All five languages:** reasoning through OpenRouter and the Chat Completions dialect. Both dropped it: a caller never
+  saw the model's thinking and could not send it back, although the adapters advertise `multi_turn_reasoning`.
   - `openrouter`: the reasoning text is a `thinking` block (`thinking_delta` on a stream), and OpenRouter's
     `reasoning_details`, which it requires back unmodified during tool use, are one opaque `encrypted` value that
     `to_assistant_message` carries and the next request sends.
@@ -34,8 +33,8 @@ All notable changes to `descoped/llm-client` are documented here.
     field `reasoning_field` names the message field that takes it back (`reasoning_content`, which DeepSeek requires in
     a conversation with tools, or `reasoning`). Unset, none is sent, because some servers refuse a field they do not
     know.
-- **Breaking in Rust and Java:** `ProviderProfileParams` has the new field `reasoning_field` (Java `reasoningField`), so a
-  Rust struct literal names it and Java's canonical record constructor takes it after `deployment`. Rust's
+- **Breaking in Rust and Java:** `ProviderProfileParams` has the new field `reasoning_field` (Java `reasoningField`), so
+  a Rust struct literal names it and Java's canonical record constructor takes it after `deployment`. Rust's
   `ProviderProfileParams::new` and Java's builder are unaffected.
 - **Breaking for exhaustive matches, all five languages:** `ReasoningEffort` has the levels `xhigh` and `max`, which
   OpenAI, Anthropic and OpenRouter document (Gemini documents `xhigh`). The level goes to the vendor as it is, and a
@@ -43,38 +42,39 @@ All notable changes to `descoped/llm-client` are documented here.
 - **Live tests:** `openrouter` runs the extra checks the direct vendors run, prompt caching apart.
 - **TCK:** a scenario that checks the request states the whole JSON body (`expect_request.body`), so a field that is
   missing, different or not expected fails. It replaces `body_contains` and `body_absent_keys`, which missed a field
-  nobody had listed. New cases cover each form of `tool_choice`, strict and non-strict tools, replayed tool calls with
-  a failed result, replayed Anthropic thinking, `top_p`, `top_k` and `json_schema`. Spec §7 states how `tool_choice`
-  and `json_schema` are written for each vendor.
+  nobody had listed. New cases cover each form of `tool_choice`, strict and non-strict tools, replayed tool calls with a
+  failed result, replayed Anthropic thinking, `top_p`, `top_k` and `json_schema`. The spec states how `tool_choice` and
+  `json_schema` are written for each vendor.
 - **TCK:** a report lists the cases a language cannot express under `not_applicable`, and the gate compares that list
   with the one in `tck/manifest.json`, which states the reasons. Rust and TypeScript reported such cases as passed.
   `not_applicable` replaces `skipped`, which was always empty. An expected error states every field a caller reads, and
-  an abandoned stream expects the outcome `abandoned` (spec §8.2, §8.3).
+  an abandoned stream expects the outcome `abandoned`.
 - **TCK:** a streaming scenario lists exactly the chunks the caller receives, before an error too (`expected.chunks`).
-  It replaces `min_chunks` and `max_chunks`, which only bounded their number. Spec §4.1 states the sequence.
+  It replaces `min_chunks` and `max_chunks`, which only bounded their number. The spec states the sequence.
 - **TCK:** scenarios can close the provider during a call (`client_options.close_after_ms`); a `307` on a stream and a
   `308` are refused like a `302` (RFC 9110 §15.4).
-- **TCK:** every Gemini error status Google documents for `generateContent` is a wire scenario (`400`
-  `INVALID_ARGUMENT` and `FAILED_PRECONDITION`, a key Gemini does not accept, `403`, `404`, `500`, `504`, and a `500`
-  inside a stream), in the `google.rpc.Status` shape, with the text captured live for the unknown model and the bad key.
-  Every runner now compares the `message` of a `status` error when a scenario states it, as it already compared the
-  `detail` of a `transient` error, and the wire scenario schema refuses any other key in `expected.error` (spec §8.2).
-- **All five languages:** a pluggable retry policy and limiter (spec §6.2). A `RetryPolicy` decides whether a failed
-  attempt is tried again; an optional `ClientOptions.limiter` admits each attempt. Both are vendor- and model-neutral:
-  each adapter reads its vendor's delay hint and the reason of a `429` into the typed error first. Shipped:
-  `RateLimitRetry` (the default), `ResilientRetry` (opt-in: also `5xx`, overload and transport errors before a `2xx`
-  head, bounded by `max_elapsed` and by a retry budget shared by every call that uses the policy: 500 tokens, 5 per
-  retry of a `5xx` or transport error, 1 back for each success, so a vendor's background rate of overload answers is
-  retried indefinitely while an outage fails calls at once after 100 retries), `NoRetry`, and `AimdLimiter`, an
-  additive-increase, multiplicative-decrease concurrency limit per profile and model that starts open at 64, is cut
-  only by a `429` rate limit (a `5xx` reports the vendor's shared capacity, which the caller's concurrency does not
-  move) and pauses for a vendor's delay hint. Its rules are the public, clock-driven `AimdCore`. A policy may keep
-  state across calls through `on_success`, called once for each attempt that gets a `2xx` head. A caller may pass its own policy or limiter; nothing is retried after a `2xx` head, and `cancelled`,
-  `3xx` and pre-flight refusals are never retried. The TCK pins the plug-in points too: a scripted policy and a
-  recording limiter check the exact `RetryContext`, `acquire` and `release` sequence in every language.
+- **TCK:** every Gemini error status Google documents for `generateContent` is a wire scenario (`400` `INVALID_ARGUMENT`
+  and `FAILED_PRECONDITION`, a key Gemini does not accept, `403`, `404`, `500`, `504`, and a `500` inside a stream), in
+  the `google.rpc.Status` shape, with the text captured live for the unknown model and the bad key. Every runner now
+  compares the `message` of a `status` error when a scenario states it, as it already compared the `detail` of a
+  `transient` error, and the wire scenario schema refuses any other key in `expected.error`.
+- **All five languages:** a pluggable retry policy and limiter. A `RetryPolicy` decides whether a failed attempt is
+  tried again; an optional `ClientOptions.limiter` admits each attempt. Both are vendor- and model-neutral: each adapter
+  reads its vendor's delay hint and the reason of a `429` into the typed error first. Shipped: `RateLimitRetry` (the
+  default), `ResilientRetry` (opt-in: also `5xx`, overload and transport errors before a `2xx` head, bounded by
+  `max_elapsed` and by a retry budget shared by every call that uses the policy: 500 tokens, 5 per retry of a `5xx` or
+  transport error, 1 back for each success, so a vendor's background rate of overload answers is retried indefinitely
+  while an outage fails calls at once after 100 retries), `NoRetry`, and `AimdLimiter`, an additive-increase,
+  multiplicative-decrease concurrency limit per profile and model that starts open at 64, is cut only by a `429` rate
+  limit (a `5xx` reports the vendor's shared capacity, which the caller's concurrency does not move) and pauses for a
+  vendor's delay hint. Its rules are the public, clock-driven `AimdCore`. A policy may keep state across calls through
+  `on_success`, called once for each attempt that gets a `2xx` head. A caller may pass its own policy or limiter;
+  nothing is retried after a `2xx` head, and `cancelled`, `3xx` and pre-flight refusals are never retried. The TCK pins
+  the plug-in points too: a scripted policy and a recording limiter check the exact `RetryContext`, `acquire` and
+  `release` sequence in every language.
 - **All five languages:** `rate_limited` carries `reason`: `rate`, `quota` (the account's credit or spend limit) or
-  `limiter` (the caller's limiter refused). It is a field, not a new error kind, so code that switches on the kind
-  keeps working. `AttemptEndEvent` gains `queued_ms` when a limiter is set.
+  `limiter` (the caller's limiter refused). It is a field, not a new error kind, so code that switches on the kind keeps
+  working. `AttemptEndEvent` gains `queued_ms` when a limiter is set.
 - **Live smoke tests, all five languages:** every target calls with `ResilientRetry` and prints one line per HTTP
   attempt (status, time, and the wait of a retried one) and one per call; the summary gives each target's median and
   slowest call, its attempt statuses and its retries. A live load probe (`tck/live_load.py`, `just load`, Rust only)
@@ -85,17 +85,17 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
-- **All five languages:** an Anthropic answer cut off because the context window was full
-  (`stop_reason: "model_context_window_exceeded"`) ends with `max_tokens`, as Anthropic describes it; it was `filtered`,
-  which reads as a refusal. A refusal category without a `SafetyCategory` of its own, such as `reasoning_extraction`,
-  is `other` with its name; it was `safety`, and the name was lost (spec §7).
+- **All five languages:** an Anthropic answer cut off because the context window was full (`stop_reason:
+  "model_context_window_exceeded"`) ends with `max_tokens`, as Anthropic describes it; it was `filtered`, which reads as
+  a refusal. A refusal category without a `SafetyCategory` of its own, such as `reasoning_extraction`, is `other` with
+  its name; it was `safety`, and the name was lost.
 - **All five languages:** a tool call whose arguments are the JSON value `null` has the input `{}`, in `dispatch` and in
-  a stream (spec §4.2, §7). Some hosts send `null` for a tool that takes no arguments. Over Chat Completions the
-  whole response failed with `parse`; over Responses the call was dropped without an error.
+  a stream. Some hosts send `null` for a tool that takes no arguments. Over Chat Completions the whole response failed
+  with `parse`; over Responses the call was dropped without an error.
 - **All five languages:** an error from the provider behind OpenRouter says what the provider said. OpenRouter's own
-  message is only `Provider returned error`; the provider's text, in `error.metadata.raw`, now follows it (spec §7).
-  Before, a refused `tool_choice` and an invalid tool schema read the same.
-- **All five languages:** OpenRouter errors follow its documentation (spec §7). A `502` is `transient`, also without
+  message is only `Provider returned error`; the provider's text, in `error.metadata.raw`, now follows it. Before, a
+  refused `tool_choice` and an invalid tool schema read the same.
+- **All five languages:** OpenRouter errors follow its documentation. A `502` is `transient`, also without
   `metadata.provider_name`; it was `configuration`, so `ResilientRetry` did not retry a provider that was down. A
   `metadata.error_type` of `context_length_exceeded` is `context_exceeded`, and a `403` with `content_policy_violation`
   or `refusal` is `filtered`; all three were `status`. A `200` answer whose choice carries an `error`, sent when the
@@ -105,346 +105,413 @@ All notable changes to `descoped/llm-client` are documented here.
   error's `code` is another status.
 - **All five languages:** a Chat Completions or OpenRouter answer cut off by `max_tokens` keeps its last tool call when
   the call's arguments are a complete JSON object, and drops it otherwise, the same for `dispatch` and a stream. Rust,
-  Python and Java dropped a complete call from a stream; Rust, TypeScript and Java returned a call with empty
-  arguments when the cut came right after its name; Go and Python dropped an earlier call without arguments from a
-  unary answer. Malformed arguments of an earlier call now fail as `parse` in `dispatch` too, as in a stream (spec §7).
+  Python and Java dropped a complete call from a stream; Rust, TypeScript and Java returned a call with empty arguments
+  when the cut came right after its name; Go and Python dropped an earlier call without arguments from a unary answer.
+  Malformed arguments of an earlier call now fail as `parse` in `dispatch` too, as in a stream.
 - **Java:** a stream that ends with a vendor's error event delivers the chunks that came before it, then throws the
-  error. When the text and the error arrived in one network read, the text was lost (spec §4.1).
+  error. When the text and the error arrived in one network read, the text was lost.
 - **All five languages:** a Gemini `429` for a spent daily quota (a `google.rpc.QuotaFailure` violation whose `quotaId`
   contains `PerDay`) or for a model without quota on the caller's tier (`quotaValue` `"0"`) is `rate_limited` with
   `reason: "quota"` and returns after one attempt, instead of being retried six times as a rate limit. A Gemini
-  per-minute rate limit is retried after the delay Gemini gives in the body's `google.rpc.RetryInfo.retryDelay`
-  (rounded up to whole milliseconds) when no `Retry-After` header gives one; the daily quota's `"1s"` is ignored. The
-  hint reaches the retry policy, the limiter and `retry_after_seconds` as a header's does. Neither rule reads the
-  message text (spec §6.2.4).
+  per-minute rate limit is retried after the delay Gemini gives in the body's `google.rpc.RetryInfo.retryDelay` (rounded
+  up to whole milliseconds) when no `Retry-After` header gives one; the daily quota's `"1s"` is ignored. The hint
+  reaches the retry policy, the limiter and `retry_after_seconds` as a header's does. Neither rule reads the message
+  text.
 - **All five languages:** OpenAI's `429` codes `api_key_spend_limit_exceeded` and `organization_usage_limit_exceeded`
-  are `rate_limited` with `reason: "quota"` and are not retried: waiting a few seconds does not raise a limit (spec
-  §6.2.4).
+  are `rate_limited` with `reason: "quota"` and are not retried: waiting a few seconds does not raise a limit.
 - **All five languages:** an attempt that waits in `AimdLimiter` when another answer pauses the key is admitted when the
-  pause ends. It waited for the end of its own `max_queue_wait`, `60 s` by default, however short the pause (spec
-  §6.2.6).
+  pause ends. It waited for the end of its own `max_queue_wait`, `60 s` by default, however short the pause.
 - **TypeScript, Python, Java and Go:** a provider closed while its call waits in the limiter sends nothing more and the
   call ends as `configuration`. TypeScript and Go sent the request, Java ended as `http` and Python raised a
-  `RuntimeError`. Every language now builds a request, its key included, only once the attempt is admitted (spec
-  §6.2.1).
+  `RuntimeError`. Every language now builds a request, its key included, only once the attempt is admitted.
 - **Python and Java:** an integer in vendor JSON that no finite double can hold is refused like `1e400`, as `parse` or
-  invalid tool arguments (spec §7).
+  invalid tool arguments.
 - **Rust:** `Duration::MAX` as `unary_deadline` or `stream_idle` no longer panics.
 - **Go:** a tool schema or tool value that contains itself is an `internal` error again instead of a stack overflow that
   ends the process.
 - **All five languages:** a rate limit reported inside a stream carries the `reason` its event gives, as a `429`'s body
   does. An Anthropic `rate_limit_error` with `details.error_code` `enforced_spend_limit_reached` is `quota` instead of
   `rate`, and an OpenAI Responses `error` event or a Chat Completions error object with a quota code such as
-  `insufficient_quota` is `rate_limited` with `reason: "quota"` instead of `status` `400` (spec §6.2.4, §7).
+  `insufficient_quota` is `rate_limited` with `reason: "quota"` instead of `status` `400`.
 - **Spec, guide and Python README:** `AimdLimiter`'s default `initial_limit` is `64` and does not follow a `max_limit`
   the caller sets: a `max_limit` below `64` needs an `initial_limit` too. The text said it starts at `max_limit`; the
   `configuration` error now says so as well.
 - **TypeScript:** `null` for a count, `random` or a decrease factor of the shipped policies and limiter is refused with
   `configuration` instead of read as the default.
-- **TypeScript:** a Gemini `retryDelay` with more digits than a protobuf duration can have is refused before it is parsed
-  as a number, so a hostile body costs no large-integer work. The result is the same.
+- **TypeScript:** a Gemini `retryDelay` with more digits than a protobuf duration can have is refused before it is
+  parsed as a number, so a hostile body costs no large-integer work. The result is the same.
 - **Go:** refilling a `ResilientRetry` budget whose capacity is near the largest `int` no longer overflows to a negative
   count, and the methods of a zero `ResilientRetry` no longer panic: it never retries.
 - **Python:** a cancellation raised inside a policy's `on_success` closes the response and reports the attempt once.
-- **All five languages:** an error event Gemini sends inside a stream after its `2xx` head
-  (`{"error": {"code": 503, "status": "UNAVAILABLE", …}}`) ends the stream with the typed error that body gives, such
-  as `transient` `503` with detail `UNAVAILABLE: …`, instead of a `parse` error about a missing finish reason. It is
-  not retried (spec §7).
-- **All five languages:** a `transient` error's `detail` no longer repeats the HTTP status, which is a field of
-  its own: a Gemini `503` read `transient upstream error (503): 503: 503: The model is overloaded…` and now reads
-  `transient upstream error (503): UNAVAILABLE: The model is overloaded…`. A Gemini error names its status
-  (`UNAVAILABLE`) instead of its numeric code, as Anthropic names its error type and OpenAI its error code (spec §2.6).
-  The same holds on every other path that builds a transient error: OpenRouter `408` and `502` (the message), OpenAI
-  Chat error bodies, OpenAI Responses stream errors (the code, else the type) and Anthropic stream errors (the type).
-  The TCK pins the text on each of them.
+- **All five languages:** an error event Gemini sends inside a stream after its `2xx` head (`{"error": {"code": 503,
+  "status": "UNAVAILABLE", …}}`) ends the stream with the typed error that body gives, such as `transient` `503` with
+  detail `UNAVAILABLE: …`, instead of a `parse` error about a missing finish reason. It is not retried.
+- **All five languages:** a `transient` error's `detail` no longer repeats the HTTP status, which is a field of its own:
+  a Gemini `503` read `transient upstream error (503): 503: 503: The model is overloaded…` and now reads `transient
+  upstream error (503): UNAVAILABLE: The model is overloaded…`. A Gemini error names its status (`UNAVAILABLE`) instead
+  of its numeric code, as Anthropic names its error type and OpenAI its error code. The same holds on every other path
+  that builds a transient error: OpenRouter `408` and `502` (the message), OpenAI Chat error bodies, OpenAI Responses
+  stream errors (the code, else the type) and Anthropic stream errors (the type). The TCK pins the text on each of them.
 - **TypeScript, Python, Java, Go:** OpenAI Chat error bodies and OpenAI Responses stream errors are classified as Rust
-  classifies them: type `api_error` is transient `500` and `overloaded_error` (or code `overloaded`) transient `529`
-  in every language, a numeric `code` is the only status read (a `status` field is not), and Go no longer treats a
-  string code `server_error` as transient in OpenAI Chat errors. New TCK cases pin each rule.
-- **Live smoke tests, all five languages:** the `sampling` check gives each call `1024` output tokens instead of `64`;
-  a thinking model spent the smaller budget on thoughts and returned empty text.
+  classifies them: type `api_error` is transient `500` and `overloaded_error` (or code `overloaded`) transient `529` in
+  every language, a numeric `code` is the only status read (a `status` field is not), and Go no longer treats a string
+  code `server_error` as transient in OpenAI Chat errors. New TCK cases pin each rule.
+- **Live smoke tests, all five languages:** the `sampling` check gives each call `1024` output tokens instead of `64`; a
+  thinking model spent the smaller budget on thoughts and returned empty text.
 - **All five languages:** a `429` for spent credit or a spend limit (OpenAI `insufficient_quota` and the spend-limit
   codes, Anthropic `enforced_spend_limit_reached`) is no longer retried six times: it cannot succeed until the account
   changes. It returns `rate_limited` with `reason: "quota"` after one attempt. TCK cases
   `wire/openai-responses/err-429-insufficient-quota-not-retried` and `wire/anthropic/err-429-spend-limit-not-retried`.
 - **All five languages:** Azure's `retry-after-ms` delay hint is honoured (it wins over `Retry-After`) and reaches the
-  observer through the safe header allowlist (spec §6.2.4, §6.3). TCK case `wire/openai-chat/azure-retry-after-ms-honoured`.
-- **All five languages:** `reasoning: none` on kind `gemini` is refused with `configuration` before the network (spec
-  §2.5, step 8). It was sent as `thinkingConfig.thinkingLevel: "NONE"`, a value the Gemini API does not have, so every
-  model answered `400 INVALID_ARGUMENT`; no Gemini thinking level turns thinking off. Leave `reasoning` unset for the
-  model's default, or use `minimal`. TCK case `wire/preflight/err-gemini-reasoning-none`.
+  observer through the safe header allowlist. TCK case `wire/openai-chat/azure-retry-after-ms-honoured`.
+- **All five languages:** `reasoning: none` on kind `gemini` is refused with `configuration` before the network. It was
+  sent as `thinkingConfig.thinkingLevel: "NONE"`, a value the Gemini API does not have, so every model answered `400
+  INVALID_ARGUMENT`; no Gemini thinking level turns thinking off. Leave `reasoning` unset for the model's default, or
+  use `minimal`. TCK case `wire/preflight/err-gemini-reasoning-none`.
 - **All five languages:** Gemini tool declarations send the caller's `input_schema` verbatim as
-  `functionDeclarations[].parametersJsonSchema` (spec §7). It went out as `parameters`, which takes only Google's
-  OpenAPI subset: the live API refused any schema with `additionalProperties` (`400 Invalid JSON payload ... Unknown name
+  `functionDeclarations[].parametersJsonSchema`. It went out as `parameters`, which takes only Google's OpenAPI subset:
+  the live API refused any schema with `additionalProperties` (`400 Invalid JSON payload ... Unknown name
   "additionalProperties"`), so tool calls failed on Gemini with a strict schema. TCK case
   `wire/gemini/tools-send-parameters-json-schema`.
 - **TypeScript, Python, Java and Go:** a string that is not well-formed Unicode (a lone UTF-16 surrogate in TypeScript,
-  Python and Java, bytes that are not UTF-8 in Go) is refused with `configuration` before the network (spec §7,
-  "Well-formed text"), wherever it would go: the body, JSON inside a string, a URL path segment such as the Gemini model
-  or the Azure deployment, and the Azure `api-version`. TypeScript sent it as a `\ud800` escape, Java and Go replaced it
-  with `?` and U+FFFD, and Python raised a bare `UnicodeEncodeError` for the URL; Rust's `String` cannot hold it. A
-  list-models page whose body is not UTF-8, or whose cursor holds a lone surrogate, fails with `parse` instead of the
-  cursor being sent back changed (TypeScript and Go decoded the page leniently; Go's JSON decoder turns the escape into
-  U+FFFD, so Go reads the cursor from the raw body) or failing as an error outside the library (TypeScript's
-  `URIError`). Pinned by each language's own tests: a JSON fixture cannot carry such a string into every language. -
-  **TypeScript, Python, Java and Go:** JSON that goes into a string value of a vendor's wire (a replayed tool call's
+  Python and Java, bytes that are not UTF-8 in Go) is refused with `configuration` before the network ("Well-formed
+  text"), wherever it would go: the body, JSON inside a string, a URL path segment such as the Gemini model or the Azure
+  deployment, and the Azure `api-version`. TypeScript sent it as a `\ud800` escape, Java and Go replaced it with `?` and
+  U+FFFD, and Python raised a bare `UnicodeEncodeError` for the URL; Rust's `String` cannot hold it. A list-models page
+  whose body is not UTF-8, or whose cursor holds a lone surrogate, fails with `parse` instead of the cursor being sent
+  back changed (TypeScript and Go decoded the page leniently; Go's JSON decoder turns the escape into U+FFFD, so Go
+  reads the cursor from the raw body) or failing as an error outside the library (TypeScript's `URIError`). Pinned by
+  each language's own tests: a JSON fixture cannot carry such a string into every language.
+- **TypeScript, Python, Java and Go:** JSON that goes into a string value of a vendor's wire (a replayed tool call's
   `arguments` on OpenAI Responses and Chat Completions, the `{"error": output}` wrap of an error tool result, and the
   `tool_use_delta` the Gemini adapter makes from a whole `functionCall.args`) is written in one form in every language:
   no whitespace, keys sorted by code point at every level, non-ASCII text as itself and control characters as short or
-  lowercase escapes (spec §7). Python wrote `{"city": "Oslo"}` with spaces and in the order received, TypeScript and
-  Java kept the order received (Java with uppercase escape hex), and Go escaped U+2028 and U+2029, so the same
-  conversation went out as different bytes. TCK cases `wire/openai-responses/replay-tool-arguments-canonical-json` and
+  lowercase escapes. Python wrote `{"city": "Oslo"}` with spaces and in the order received, TypeScript and Java kept the
+  order received (Java with uppercase escape hex), and Go escaped U+2028 and U+2029, so the same conversation went out
+  as different bytes. TCK cases `wire/openai-responses/replay-tool-arguments-canonical-json` and
   `wire/openai-chat/replay-tool-arguments-canonical-json`, the first wire cases that replay tool calls and tool results
-  on OpenAI. - **TypeScript:** a vendor integer written with a fraction or an exponent (`"completion_tokens": 12.0`,
-  `1e2`) is no longer read as an integer. `JSON.parse` gives `12.0` the same value as `12`, so TypeScript reported 12
-  tokens where Rust, Python, Java and Go report the count as unreported (spec §7). Integer fields are now read with the
-  written form `JSON.parse` exposes; TCK wire case
-  `wire/openai-chat/usage-counts-written-with-fraction-or-exponent-unreported` pins it in every language. Only vendor
-  bodies and SSE data are read this way, and only whole numbers are recorded: tool arguments and the text
-  `responseParseJson` reads are parsed as before. A runtime without `JSON.parse` source text access fails with
-  `configuration` when a provider is built, before any request, instead of when the package is imported. - **TCK
-  server:** verification is strict. The method matches case-sensitively; a header or query key sent twice, a malformed
-  or non-UTF-8 query escape, or whitespace before a header's colon fails; a `delay_ms` or `delay_headers_ms` that is not
-  a non-negative integer fails the scenario instead of meaning no delay; the request body must be UTF-8 JSON in the RFC
-  8259 grammar (`064`, `64.`, `\u+041` and duplicate keys are refused); numbers compare exactly, so an integer never
-  matches `64.0`, and fixtures' numbers are served as written. An empty `stream_chunks[].data`, which framed as the HTTP
-  last-chunk, is refused by the schema and the server. - OpenRouter error metadata whose `reasons` or `provider_name` is
-  JSON `null` now counts as absent in every language (spec §7): a `403` with `reasons: null` is `status`, not
-  `filtered`, and a `502` with `provider_name: null` is `configuration`, not `transient`. Rust, Java and Go read a
-  `null` as present. - A vendor usage count above `2^53 - 1`, outside the I-JSON interoperable range (RFC 7493 §2.2), is
-  unreported in every language (spec §7), as TypeScript already treated it; Rust, Python, Java and Go reported it. A
-  total of several counts (Anthropic `input_tokens`, Gemini `output_tokens`) above `2^53 - 1` is `2^53 - 1` in every
-  language; TypeScript rounded it and the others returned it exactly. - A `base_url` with Unicode `White_Space` anywhere
-  in it, or a C0 control or DEL, is refused as `invalid_base_url` in every language (spec §2.3); it is never trimmed.
-  Rust refused only edge whitespace and percent-encoded the rest, Go refused only edge whitespace, and TypeScript,
-  Python and Java accepted inner non-ASCII whitespace such as U+3000. A blank Azure `api_version` or `deployment` is one
-  that is empty or `White_Space` only (spec §2.5): Java read U+3000 as not blank, TypeScript U+0085. Profile vectors now
-  also pin a plain fragment and a `.` deployment. - `resolve_model_route` and `refuse_ambiguous_routes` count competing
-  profiles as profiles, not as ids, in every language (spec §5.1): two distinct profiles that share an id and both serve
-  a model are `ambiguous_provider`, with that id listed once. Every language used to merge them into one route. The spec
-  now also states that one profile binding two canonical models (an alias of one is the id of another) is
-  `ambiguous_provider`, as every language already did, and two routing cases pin both. - **Python:** an adapter refused
-  for its observer wipes the copy of the secret it made, so none is left behind unwiped. - **CI:** a re-run on main of a
-  commit whose run already succeeded tests every language instead of diffing the commit against itself and testing
-  nothing (CI and CodeQL). - **All languages:** a `base_url` authority must be ASCII and must not hold `\` or `%`; an
-  internationalized host is written in its IDNA ASCII form (`https://xn--exmple-cua.com`, not `https://exämple.com`).
-  The host a profile judges is then always the host the request goes to. Before, the languages mapped a non-ASCII host
-  differently: Java (IDNA2003) sent `straße.de` to `strasse.de` where the others go to `xn--strae-oqa.de`; a
-  compatibility form of a URL delimiter (`https://user＠evil.com`, `https://evil.com：99999`) became userinfo or a port in
-  Java and reached the network in Go; Go and Python accepted hosts with no IDNA form (`https://a＜b.com`); and Rust,
-  TypeScript and Python accepted `https://evil.example\.api.example.com`, which their URL parsers send to
-  `evil.example`, and `%41` escapes they decode into the host. Spec §2.3 states the rule; TCK vectors
-  `err-non-ascii-host`, `err-non-ascii-host-deviation-character`, `err-non-ascii-host-c1-control`,
-  `err-backslash-in-authority`, `err-percent-escape-in-authority` and `err-fullwidth-*` pin it in every language, and
-  `valid-idna-ascii-host-as-written` the accepted `xn--` form. A caller that wrote a Unicode host now writes its `xn--`
-  form. - **TypeScript, Python and Java:** an empty or whitespace-only `request.model` or tool name means every
-  character has the Unicode `White_Space` property, as Rust and Go already tested it; the spec now says so (§1.5, §2.5).
-  Java's `trim()` let a name of U+3000, U+00A0 or U+0085 reach the vendor, TypeScript's `trim()` sent a model of U+0085
-  and refused a tool name of U+FEFF, and Python and Java refused a tool name of U+001F. TCK wire cases
+  on OpenAI.
+- **TypeScript:** a vendor integer written with a fraction or an exponent (`"completion_tokens": 12.0`, `1e2`) is no
+  longer read as an integer. `JSON.parse` gives `12.0` the same value as `12`, so TypeScript reported 12 tokens where
+  Rust, Python, Java and Go report the count as unreported. Integer fields are now read with the written form
+  `JSON.parse` exposes; TCK wire case `wire/openai-chat/usage-counts-written-with-fraction-or-exponent-unreported` pins
+  it in every language. Only vendor bodies and SSE data are read this way, and only whole numbers are recorded: tool
+  arguments and the text `responseParseJson` reads are parsed as before. A runtime without `JSON.parse` source text
+  access fails with `configuration` when a provider is built, before any request, instead of when the package is
+  imported.
+- **TCK server:** verification is strict. The method matches case-sensitively; a header or query key sent twice, a
+  malformed or non-UTF-8 query escape, or whitespace before a header's colon fails; a `delay_ms` or `delay_headers_ms`
+  that is not a non-negative integer fails the scenario instead of meaning no delay; the request body must be UTF-8 JSON
+  in the RFC 8259 grammar (`064`, `64.`, `\u+041` and duplicate keys are refused); numbers compare exactly, so an
+  integer never matches `64.0`, and fixtures' numbers are served as written. An empty `stream_chunks[].data`, which
+  framed as the HTTP last-chunk, is refused by the schema and the server.
+- OpenRouter error metadata whose `reasons` or `provider_name` is JSON `null` now counts as absent in every language: a
+  `403` with `reasons: null` is `status`, not `filtered`, and a `502` with `provider_name: null` is `configuration`, not
+  `transient`. Rust, Java and Go read a `null` as present.
+- A vendor usage count above `2^53 - 1`, outside the I-JSON interoperable range (RFC 7493 §2.2), is unreported in every
+  language, as TypeScript already treated it; Rust, Python, Java and Go reported it. A total of several counts
+  (Anthropic `input_tokens`, Gemini `output_tokens`) above `2^53 - 1` is `2^53 - 1` in every language; TypeScript
+  rounded it and the others returned it exactly.
+- A `base_url` with Unicode `White_Space` anywhere in it, or a C0 control or DEL, is refused as `invalid_base_url` in
+  every language; it is never trimmed. Rust refused only edge whitespace and percent-encoded the rest, Go refused only
+  edge whitespace, and TypeScript, Python and Java accepted inner non-ASCII whitespace such as U+3000. A blank Azure
+  `api_version` or `deployment` is one that is empty or `White_Space` only: Java read U+3000 as not blank, TypeScript
+  U+0085. Profile vectors now also pin a plain fragment and a `.` deployment.
+- `resolve_model_route` and `refuse_ambiguous_routes` count competing profiles as profiles, not as ids, in every
+  language: two distinct profiles that share an id and both serve a model are `ambiguous_provider`, with that id listed
+  once. Every language used to merge them into one route. The spec now also states that one profile binding two
+  canonical models (an alias of one is the id of another) is `ambiguous_provider`, as every language already did, and
+  two routing cases pin both.
+- **Python:** an adapter refused for its observer wipes the copy of the secret it made, so none is left behind unwiped.
+- **CI:** a re-run on main of a commit whose run already succeeded tests every language instead of diffing the commit
+  against itself and testing nothing (CI and CodeQL).
+- **All languages:** a `base_url` authority must be ASCII and must not hold `\` or `%`; an internationalized host is
+  written in its IDNA ASCII form (`https://xn--exmple-cua.com`, not `https://exämple.com`). The host a profile judges is
+  then always the host the request goes to. Before, the languages mapped a non-ASCII host differently: Java (IDNA2003)
+  sent `straße.de` to `strasse.de` where the others go to `xn--strae-oqa.de`; a compatibility form of a URL delimiter
+  (`https://user＠evil.com`, `https://evil.com：99999`) became userinfo or a port in Java and reached the network in Go;
+  Go and Python accepted hosts with no IDNA form (`https://a＜b.com`); and Rust, TypeScript and Python accepted
+  `https://evil.example\.api.example.com`, which their URL parsers send to `evil.example`, and `%41` escapes they decode
+  into the host. The spec states the rule; TCK vectors `err-non-ascii-host`, `err-non-ascii-host-deviation-character`,
+  `err-non-ascii-host-c1-control`, `err-backslash-in-authority`, `err-percent-escape-in-authority` and `err-fullwidth-*`
+  pin it in every language, and `valid-idna-ascii-host-as-written` the accepted `xn--` form. A caller that wrote a
+  Unicode host now writes its `xn--` form.
+- **TypeScript, Python and Java:** an empty or whitespace-only `request.model` or tool name means every character has
+  the Unicode `White_Space` property, as Rust and Go already tested it; the spec now says so. Java's `trim()` let a name
+  of U+3000, U+00A0 or U+0085 reach the vendor, TypeScript's `trim()` sent a model of U+0085 and refused a tool name of
+  U+FEFF, and Python and Java refused a tool name of U+001F. TCK wire cases
   `wire/preflight/err-blank-tool-name-ideographic-space`, `err-blank-tool-name-no-break-space`,
   `err-blank-model-next-line`, `tool-name-zero-width-no-break-space-not-blank` and `tool-name-unit-separator-not-blank`.
-  - **TypeScript, Python and Go:** a number in vendor JSON that no finite double can hold (`1e400`) fails with `parse`,
+- **TypeScript, Python and Go:** a number in vendor JSON that no finite double can hold (`1e400`) fails with `parse`,
   and in `StreamAggregator` tool arguments with `invalid_tool_args`, as Rust and Java already did. TypeScript and Python
   read it as `Infinity` and Go kept its text, so it reached a tool input. An error body holding such a number is
   classified from its raw text, as one that is not JSON is; Python read its fields and could call it `context_exceeded`.
-  The spec states the rule (§7, common response rules); TCK wire cases
-  `wire/anthropic/err-unary-tool-input-number-overflows-double`,
+  The spec states the rule; TCK wire cases `wire/anthropic/err-unary-tool-input-number-overflows-double`,
   `wire/openai-chat/err-unary-tool-args-number-overflows-double`,
   `wire/openai-responses/err-unary-tool-args-number-overflows-double`,
   `wire/gemini/err-unary-function-args-number-overflows-double`,
   `wire/gemini/err-stream-function-args-number-overflows-double`, the three
   `err-400-body-number-overflows-double-classified-from-raw-text` cases (Anthropic, OpenAI Chat, Gemini) and vector
-  `vectors/aggregator/err-invalid-tool-args-number-overflows-double`. - **TypeScript and Java:** a vendor token count
-  that is negative or fractional counts as unreported (`0`), as in Rust, Python and Go. Java passed a negative count
-  through to `TokenUsage`, and TypeScript truncated `2.5` to `2`. The spec states the rule (§7, common response rules);
-  TCK wire cases `wire/openai-chat/usage-counts-not-non-negative-integers-unreported` and
-  `wire/gemini/usage-counts-not-non-negative-integers-unreported`. - **All languages:** a `2xx` Chat Completions body
-  that holds a top-level `error` object instead of a completion is an error, not a successful empty `end_turn` response.
-  OpenRouter sends a `200 OK` with only an `error` when the upstream provider fails after the headers went out;
-  `dispatch` now classifies it exactly as the same error in a stream chunk, with OpenRouter's error mapping applied to
-  `error.code` first, so `502` with `provider_name` is `transient` and `402` is `configuration`. TypeScript's stream did
-  not apply OpenRouter's mapping to an error chunk and now does. Rust also took a stream chunk whose `error` was `null`
-  for a failure; only an `error` object is one now, as in the other languages. The spec states the rule (§7, Chat
-  Completions); TCK wire cases `wire/openrouter/err-200-error-body-upstream-transient`,
+  `vectors/aggregator/err-invalid-tool-args-number-overflows-double`.
+- **TypeScript and Java:** a vendor token count that is negative or fractional counts as unreported (`0`), as in Rust,
+  Python and Go. Java passed a negative count through to `TokenUsage`, and TypeScript truncated `2.5` to `2`. The spec
+  states the rule; TCK wire cases `wire/openai-chat/usage-counts-not-non-negative-integers-unreported` and
+  `wire/gemini/usage-counts-not-non-negative-integers-unreported`.
+- **All languages:** a `2xx` Chat Completions body that holds a top-level `error` object instead of a completion is an
+  error, not a successful empty `end_turn` response. OpenRouter sends a `200 OK` with only an `error` when the upstream
+  provider fails after the headers went out; `dispatch` now classifies it exactly as the same error in a stream chunk,
+  with OpenRouter's error mapping applied to `error.code` first, so `502` with `provider_name` is `transient` and `402`
+  is `configuration`. TypeScript's stream did not apply OpenRouter's mapping to an error chunk and now does. Rust also
+  took a stream chunk whose `error` was `null` for a failure; only an `error` object is one now, as in the other
+  languages. The spec states the rule; TCK wire cases `wire/openrouter/err-200-error-body-upstream-transient`,
   `err-200-error-body-402-configuration`, `wire/openai-chat/err-200-error-body-server-error-transient` and
-  `streaming-null-error-field-not-an-error`. - **All languages:** Gemini minted call ids are stripped on replay also
-  when the tool name contains a colon (`ns:get_weather`, which Gemini allows). The check split the id at its first
-  colons, took `get_weather:<uuid>` for the UUID, and sent the minted id to Gemini as `functionCall.id` and
-  `functionResponse.id`; it now takes the UUID after the last colon (spec §7, Gemini). TCK wire case
-  `wire/gemini/replay-strips-minted-ids-tool-name-with-colon`, which also pins stripping for a name without a colon; the
-  loopback server's `body_absent_keys` now indexes arrays with numeric path segments. - **TypeScript, Java and Go:**
-  OpenRouter's `settled_cost_usd` is the same string in every language. A number `usage.cost` is written as the shortest
-  decimal that reads back as the same double, in plain notation: TypeScript wrote `2e-7` for `0.0000002`, Java wrote
-  `0.00000020`, and Go kept the wire's own text (`1.10e-7`). A number cost that is not a finite double (`1e400`) now
-  fails with `parse` in every language: Rust and Java already refused it, Python returned `"Infinity"`, and TypeScript
-  and Go dropped it. The spec now defines the string (§7, OpenRouter) in place of "an exact decimal string"; TCK wire
-  cases `wire/openrouter/settled-cost-plain-decimal-unary`, `-stream` and `err-cost-not-finite-parse`. - **All
-  languages:** `validate_dialect` walks the `properties` of every schema node, also one without `type` (`{"properties":
-  {...}}` is valid JSON Schema). A disallowed keyword, an unsupported format or a `type: "object"` node without
-  `additionalProperties: false` under such a node is now refused pre-flight as `configuration` instead of reaching the
-  vendor, and its optional properties count toward `MAX_OPTIONAL_PARAMETERS` (spec §5.2). - **Rust:** the unit variants
-  of the tagged enums (`ToolChoice`, `ResponseFormat`, `SafetyCategory`, `FinishReason`, `StreamingChunk::ToolUseStop`,
-  `LlmProviderError::Cancelled`) refuse unknown keys, as their struct variants already did. A request with `tool_choice:
-  {"kind": "auto", "name": "..."}` or `response_format: {"kind": "auto", "schema": ...}` is refused instead of being
-  read as `auto` and sent without the tool or schema (spec §1.5). - **Go:** `ValidateDialect` and `IsStrictConformant`
-  judge the JSON a schema marshals to. A schema whose `properties` or `$defs` are typed Go maps no longer skips the
-  dialect gate or gets `strict: true` with optional properties, and a valid schema given as a struct, a typed map or
-  `json.RawMessage` is no longer refused (spec §5.2, §5.3). - **Go:** a `Message.Role` outside `system`, `user` and
-  `assistant` (the zero value included) and a `Reasoning` outside the `ReasoningEffort` vocabulary are refused
-  pre-flight as `configuration`. Chat Completions no longer drops such a message, the other adapters no longer send it
-  as `user`, and Anthropic and Gemini no longer drop an unknown effort (spec §1.4, §2.4). - **All languages:** a NaN or
-  infinite `sampling.temperature` or `sampling.top_p` is refused pre-flight as `configuration` (spec §2.5 step 7). JSON
-  cannot carry such a value: Rust and TypeScript sent it as `null`, Go failed when the request was sent, and Python
-  raised a `ValueError` from the HTTP encoder. - **TypeScript, Python, Java:** `validate_dialect` walks `properties` and
-  root `$defs` entries in code-point order of their names, as Rust and Go already did, so a schema with more than one
-  violation reports the same first one in every language. Python and Java walked insertion order; TypeScript sorted by
-  UTF-16 code unit (spec §5.2). - **Java:** `Sampling` refuses a non-finite `temperature` or `topP` and a negative
-  `topK` with `LlmProviderException` (`configuration`) when it is built. Before, `dispatch`, `dispatchStream` and the
-  cassette digest threw `IllegalArgumentException` for a NaN or infinite value (spec §2.6). - **Java:** following the
-  documented module-path setup for `SecretStorage.SAFE_BUFFERS` no longer fails closed. The library's `requires static
-  io.descoped.safe` never resolves the optional module, so the application must also `requires io.descoped.safe;` or
-  pass `--add-modules io.descoped.safe`; `java/README.md`, `docs/guide/secrets.md` and the Javadoc now say so, the error
-  names that remedy instead of saying the jar is missing, and a module-path test runs the documented setup. - **Java:**
-  `LlmProviderException.getMessage()` names the kind and the HTTP status for `Configuration` and `Status` errors too
-  (`configuration error: ...`, `unexpected HTTP status 302: ...`). Their `message` component accessors overrode the
-  rendering, so a refused redirect with an empty body had an empty exception message. - **Java:** `ClientOptions`
-  refuses a duration the egress cannot count in `long` nanoseconds (above about 292 years, such as
-  `ChronoUnit.FOREVER.getDuration()` or Kotlin's `Duration.INFINITE`) with `configuration`. Such a value used to build
-  and then throw `ArithmeticException` from `dispatch`, and from a stream only after the request was sent (spec §6.1). -
-  **Java:** a host `java.net.URI` cannot parse as a server name (`my_host.example.com`, `a..b`, `-a.com`) is refused
+  `streaming-null-error-field-not-an-error`.
+- **All languages:** Gemini minted call ids are stripped on replay also when the tool name contains a colon
+  (`ns:get_weather`, which Gemini allows). The check split the id at its first colons, took `get_weather:<uuid>` for the
+  UUID, and sent the minted id to Gemini as `functionCall.id` and `functionResponse.id`; it now takes the UUID after the
+  last colon. TCK wire case `wire/gemini/replay-strips-minted-ids-tool-name-with-colon`, which also pins stripping for a
+  name without a colon; the loopback server's `body_absent_keys` now indexes arrays with numeric path segments.
+- **TypeScript, Java and Go:** OpenRouter's `settled_cost_usd` is the same string in every language. A number
+  `usage.cost` is written as the shortest decimal that reads back as the same double, in plain notation: TypeScript
+  wrote `2e-7` for `0.0000002`, Java wrote `0.00000020`, and Go kept the wire's own text (`1.10e-7`). A number cost that
+  is not a finite double (`1e400`) now fails with `parse` in every language: Rust and Java already refused it, Python
+  returned `"Infinity"`, and TypeScript and Go dropped it. The spec now defines the string in place of "an exact decimal
+  string"; TCK wire cases `wire/openrouter/settled-cost-plain-decimal-unary`, `-stream` and `err-cost-not-finite-parse`.
+- **All languages:** `validate_dialect` walks the `properties` of every schema node, also one without `type`
+  (`{"properties": {...}}` is valid JSON Schema). A disallowed keyword, an unsupported format or a `type: "object"` node
+  without `additionalProperties: false` under such a node is now refused pre-flight as `configuration` instead of
+  reaching the vendor, and its optional properties count toward `MAX_OPTIONAL_PARAMETERS`.
+- **Rust:** the unit variants of the tagged enums (`ToolChoice`, `ResponseFormat`, `SafetyCategory`, `FinishReason`,
+  `StreamingChunk::ToolUseStop`, `LlmProviderError::Cancelled`) refuse unknown keys, as their struct variants already
+  did. A request with `tool_choice: {"kind": "auto", "name": "..."}` or `response_format: {"kind": "auto", "schema":
+  ...}` is refused instead of being read as `auto` and sent without the tool or schema.
+- **Go:** `ValidateDialect` and `IsStrictConformant` judge the JSON a schema marshals to. A schema whose `properties` or
+  `$defs` are typed Go maps no longer skips the dialect gate or gets `strict: true` with optional properties, and a
+  valid schema given as a struct, a typed map or `json.RawMessage` is no longer refused.
+- **Go:** a `Message.Role` outside `system`, `user` and `assistant` (the zero value included) and a `Reasoning` outside
+  the `ReasoningEffort` vocabulary are refused pre-flight as `configuration`. Chat Completions no longer drops such a
+  message, the other adapters no longer send it as `user`, and Anthropic and Gemini no longer drop an unknown effort.
+- **All languages:** a NaN or infinite `sampling.temperature` or `sampling.top_p` is refused pre-flight as
+  `configuration`. JSON cannot carry such a value: Rust and TypeScript sent it as `null`, Go failed when the request was
+  sent, and Python raised a `ValueError` from the HTTP encoder.
+- **TypeScript, Python, Java:** `validate_dialect` walks `properties` and root `$defs` entries in code-point order of
+  their names, as Rust and Go already did, so a schema with more than one violation reports the same first one in every
+  language. Python and Java walked insertion order; TypeScript sorted by UTF-16 code unit.
+- **Java:** `Sampling` refuses a non-finite `temperature` or `topP` and a negative `topK` with `LlmProviderException`
+  (`configuration`) when it is built. Before, `dispatch`, `dispatchStream` and the cassette digest threw
+  `IllegalArgumentException` for a NaN or infinite value.
+- **Java:** following the documented module-path setup for `SecretStorage.SAFE_BUFFERS` no longer fails closed. The
+  library's `requires static io.descoped.safe` never resolves the optional module, so the application must also
+  `requires io.descoped.safe;` or pass `--add-modules io.descoped.safe`; `java/README.md`, `docs/guide/secrets.md` and
+  the Javadoc now say so, the error names that remedy instead of saying the jar is missing, and a module-path test runs
+  the documented setup.
+- **Java:** `LlmProviderException.getMessage()` names the kind and the HTTP status for `Configuration` and `Status`
+  errors too (`configuration error: ...`, `unexpected HTTP status 302: ...`). Their `message` component accessors
+  overrode the rendering, so a refused redirect with an empty body had an empty exception message.
+- **Java:** `ClientOptions` refuses a duration the egress cannot count in `long` nanoseconds (above about 292 years,
+  such as `ChronoUnit.FOREVER.getDuration()` or Kotlin's `Duration.INFINITE`) with `configuration`. Such a value used to
+  build and then throw `ArithmeticException` from `dispatch`, and from a stream only after the request was sent.
+- **Java:** a host `java.net.URI` cannot parse as a server name (`my_host.example.com`, `a..b`, `-a.com`) is refused
   with `invalid_base_url`. Such a profile used to build, and every call then threw `IllegalArgumentException` from
-  `java.net.http`. - **TypeScript:** a timeout or retry wait above `2^31 - 1` ms no longer fires after 1 ms. Node.js
-  clamps such a `setTimeout` to 1 ms, so a very long `streamIdleMs`, `unaryDeadlineMs` or `awaitingResponseMs` failed
-  every call with `upstream_timeout`; timers are now armed at most `2^31 - 1` ms. TCK wire cases
-  `unary-deadline-above-32-bit-ms` and `stream-timeouts-above-32-bit-ms` pin it in every language. - **All languages:**
-  one SSE event's data is now bounded. `data:` lines that never reach a blank line used to grow one event without limit
-  (no chunk reached the caller and `stream_idle` never fired, since bytes kept arriving); the parser now fails with
-  `parse` as soon as an event's data passes `MAX_SSE_EVENT_BYTES` (33,554,432 bytes, the unary body cap, so a stream
-  accepts every response `dispatch` accepts). `SseParseError` gains the variant `event_too_large` (Go:
-  `ErrSSEEventTooLarge`) (spec §3). - **All languages:** an OpenAI Responses stream that the content filter cuts in the
-  middle of a tool call now ends like `dispatch` of the same reply: the text with `filtered { safety }`. It failed with
-  `parse` ("unterminated tool_use block"), because the stream had already sent the cut call's start and only
-  `max_tokens` let the aggregator drop it. `StreamAggregator` now discards a tool call still open at `finalize` under
-  `filtered` as it does under `max_tokens` and `stop_sequence`, since a filter cut is a truncation too (spec §4.2; TCK
-  vector `vectors/aggregator/truncated-tool-use-dropped-on-filtered`). The `openai` stream sends `tool_use_start` and
-  the argument deltas as they arrive, as Anthropic and Gemini do, and sends `tool_use_stop` at the item's
+  `java.net.http`.
+- **TypeScript:** a timeout or retry wait above `2^31 - 1` ms no longer fires after 1 ms. Node.js clamps such a
+  `setTimeout` to 1 ms, so a very long `streamIdleMs`, `unaryDeadlineMs` or `awaitingResponseMs` failed every call with
+  `upstream_timeout`; timers are now armed at most `2^31 - 1` ms. TCK wire cases `unary-deadline-above-32-bit-ms` and
+  `stream-timeouts-above-32-bit-ms` pin it in every language.
+- **All languages:** one SSE event's data is now bounded. `data:` lines that never reach a blank line used to grow one
+  event without limit (no chunk reached the caller and `stream_idle` never fired, since bytes kept arriving); the parser
+  now fails with `parse` as soon as an event's data passes `MAX_SSE_EVENT_BYTES` (33,554,432 bytes, the unary body cap,
+  so a stream accepts every response `dispatch` accepts). `SseParseError` gains the variant `event_too_large` (Go:
+  `ErrSSEEventTooLarge`).
+- **All languages:** an OpenAI Responses stream that the content filter cuts in the middle of a tool call now ends like
+  `dispatch` of the same reply: the text with `filtered { safety }`. It failed with `parse` ("unterminated tool_use
+  block"), because the stream had already sent the cut call's start and only `max_tokens` let the aggregator drop it.
+  `StreamAggregator` now discards a tool call still open at `finalize` under `filtered` as it does under `max_tokens`
+  and `stop_sequence`, since a filter cut is a truncation too (TCK vector
+  `vectors/aggregator/truncated-tool-use-dropped-on-filtered`). The `openai` stream sends `tool_use_start` and the
+  argument deltas as they arrive, as Anthropic and Gemini do, and sends `tool_use_stop` at the item's
   `response.output_item.done` only when its status is not `incomplete` and its arguments are empty or a JSON object by
   the strict loader; otherwise the call stays open for the aggregator to discard or refuse. `ttft_ms` of a reply that is
   only a tool call therefore measures the first tool chunk, not the whole call (TCK wire case
-  `wire/openai-responses/stream-tool-call-chunks-arrive-live`). Spec §7 now states the incomplete-reason mapping
-  (`content_filter` is `filtered { safety }`) that the code and docs already followed. - **All languages:** an OpenAI
-  Responses `dispatch` gives the same `LlmResponse` or error as the stream of the same reply when a `function_call` is
-  cut off (its status is `incomplete`, or its arguments are not empty or a JSON object). A `completed` response carrying
-  such a call now fails with `parse`, as the stream fails with `unterminated_tool_use`; Rust, TypeScript, Python, Java
-  and Go dropped it when only the item was incomplete. A `failed` response or a refusal with a cut-off call now drops
-  the call and keeps the text, as the stream does; `dispatch` failed with `parse`. A `function_call` after a cut-off
-  call now fails with `parse`, as the stream fails with `overlapping_tool_use_start`; `dispatch` returned the later
-  call. TypeScript, Python, Java and Go also read a `failed` status as `filtered { other: "response.failed" }` in
-  `dispatch` and on any terminal stream event, as Rust did, and Python no longer drops a call with empty arguments from
-  an incomplete reply. Spec §7 states the rules; TCK wire cases
+  `wire/openai-responses/stream-tool-call-chunks-arrive-live`). The spec now states the incomplete-reason mapping
+  (`content_filter` is `filtered { safety }`) that the code and docs already followed.
+- **All languages:** an OpenAI Responses `dispatch` gives the same `LlmResponse` or error as the stream of the same
+  reply when a `function_call` is cut off (its status is `incomplete`, or its arguments are not empty or a JSON object).
+  A `completed` response carrying such a call now fails with `parse`, as the stream fails with `unterminated_tool_use`;
+  Rust, TypeScript, Python, Java and Go dropped it when only the item was incomplete. A `failed` response or a refusal
+  with a cut-off call now drops the call and keeps the text, as the stream does; `dispatch` failed with `parse`. A
+  `function_call` after a cut-off call now fails with `parse`, as the stream fails with `overlapping_tool_use_start`;
+  `dispatch` returned the later call. TypeScript, Python, Java and Go also read a `failed` status as `filtered { other:
+  "response.failed" }` in `dispatch` and on any terminal stream event, as Rust did, and Python no longer drops a call
+  with empty arguments from an incomplete reply. The spec states the rules; TCK wire cases
   `wire/openai-responses/err-unary-completed-with-incomplete-tool-item`, `unary-failed-drops-truncated-args-tool`,
-  `err-unary-tool-item-after-cut-off-call` and their `streaming` twins. - **TypeScript, Python, Java and Go:** a Chat
-  Completions `dispatch` whose reply carries tool calls with `finish_reason: "content_filter"` (or any reason other than
-  `stop`, `length` and `tool_calls`) now reports `filtered` as the stream of the same reply does, instead of `tool_use`,
-  which hid the vendor's content-filter flag from a caller about to run the tool. Only `end_turn` becomes `tool_use`, as
-  in the aggregator and in Rust (spec §7). - **Python, Java and Go:** a mid-stream OpenAI Responses `error` event with
-  no code whose message names the context length (for example "maximum context length") now fails with
-  `context_exceeded`, as the same text in a `400` body does. Python checked only the code and type there, and Java and
-  Go read the event's own `type: "error"` as an error type, which turned off the message check. Go and Python now apply
-  one overflow predicate to error bodies and stream events alike (spec §7). - **All languages:** an OpenAI Responses
-  stream drops a `function_call` whose arguments were cut short on an incomplete reply even when its item carries no
-  `incomplete` status, as `dispatch` does; it failed with `parse`. A call whose arguments are not a whole JSON object at
-  its `output_item.done` stays open to the end of the stream, and on a completed reply it still fails closed. TypeScript
-  no longer reads the done item's own `arguments` for this, only the streamed deltas, like the other languages (spec
-  §7). - **Rust, TypeScript, Python and Java:** an empty `code` or `type` in an OpenAI error counts as absent, as in Go,
-  so a `400` whose message names the context length is `context_exceeded` (spec §7). - **Python and Java:** a Responses
-  stream `error` event without a `message` no longer matches the overflow phrases against the raw event JSON; like Rust,
-  TypeScript and Go, they match a fixed text, so a phrase in another field no longer turns a `status` error into
-  `context_exceeded`. - **Rust:** a `dispatch`, `dispatch_stream` or `list_models` future that the caller drops
-  (`tokio::time::timeout`, `select!`, a dropped server handler) now reports to the observer: the attempt in flight ends
-  with an `AttemptEndEvent` without `http_status`, then one `CallEndEvent` with outcome `error` and `error_kind`
-  `cancelled`. Both were lost, so metrics and span-per-call tracing missed exactly the timed-out and abandoned calls
-  (spec §6.5). - **TypeScript:** `ReplayProvider.fromCassette` validates the cassette it loads, as the other four
-  languages do. It queued every entry's response unchecked, so a cassette with an unknown key, a finish reason outside
-  the closed union, a negative token count or an unknown capability replayed as a valid `LlmResponse`, and one without
-  `entries` failed with a plain `TypeError`. Each now fails with `configuration` (spec §6.4); the cassette replay TCK
-  cases pin it. - **Python and Java:** a negative token count in an `LlmResponse` or streaming `usage` read from JSON (a
-  cassette entry, for one) is refused with `configuration`. Spec §2.4 makes the counts non-negative integers, and Rust
-  and Go already refused one. TCK case `vectors/cassette/err-negative-usage`. - **TCK:** an observer attempt's
-  `safe_headers` is compared exactly, not as a subset, in all five runners. A header outside the §6.3 allowlist that
-  reached `on_attempt_end`, such as the `set-cookie` that `wire/openai-responses/unary-chat-no-reasoning-double-count`
-  serves for this purpose, passed every runner. The spec states the rule (§8.2) and the scenario schema's description
-  says the same. - **Docs:** the Go guide's error switch printed `RetryAfterSeconds`, a `*uint64`, as a pointer address.
-  It now prints the seconds, and no value when the final `429` had no `Retry-After`. - **Releases:** the crates.io and
-  npm publish workflows no longer run dependency code where a publish token can be minted or is held. `publish-rust.yml`
-  packaged and built the crate (its dependencies' build scripts and proc-macros) in the job with the `crates-io`
-  environment and `id-token: write`, also on a dry run, and the final `cargo publish` compiled again with the token in
-  its environment; `publish-ts.yml` ran pnpm and `tsc` in the job with the `npm` environment. Each now builds in a job
-  without the environment or `id-token`, as `publish-python.yml` already did, and publishes from a second job that runs
-  only `cargo publish --no-verify` of the verified commit, or `npm publish` of the uploaded tarball. Both publish
-  through OIDC trusted publishing alone: the fallbacks to a static `CRATES_IO_TOKEN` or `NPM_TOKEN` are gone. -
-  **Releases:** `publish-python.yml` uploads through PyPI trusted publishing, with PEP 740 attestations. It passed the
+  `err-unary-tool-item-after-cut-off-call` and their `streaming` twins.
+- **TypeScript, Python, Java and Go:** a Chat Completions `dispatch` whose reply carries tool calls with `finish_reason:
+  "content_filter"` (or any reason other than `stop`, `length` and `tool_calls`) now reports `filtered` as the stream of
+  the same reply does, instead of `tool_use`, which hid the vendor's content-filter flag from a caller about to run the
+  tool. Only `end_turn` becomes `tool_use`, as in the aggregator and in Rust.
+- **Python, Java and Go:** a mid-stream OpenAI Responses `error` event with no code whose message names the context
+  length (for example "maximum context length") now fails with `context_exceeded`, as the same text in a `400` body
+  does. Python checked only the code and type there, and Java and Go read the event's own `type: "error"` as an error
+  type, which turned off the message check. Go and Python now apply one overflow predicate to error bodies and stream
+  events alike.
+- **All languages:** an OpenAI Responses stream drops a `function_call` whose arguments were cut short on an incomplete
+  reply even when its item carries no `incomplete` status, as `dispatch` does; it failed with `parse`. A call whose
+  arguments are not a whole JSON object at its `output_item.done` stays open to the end of the stream, and on a
+  completed reply it still fails closed. TypeScript no longer reads the done item's own `arguments` for this, only the
+  streamed deltas, like the other languages.
+- **Rust, TypeScript, Python and Java:** an empty `code` or `type` in an OpenAI error counts as absent, as in Go, so a
+  `400` whose message names the context length is `context_exceeded`.
+- **Python and Java:** a Responses stream `error` event without a `message` no longer matches the overflow phrases
+  against the raw event JSON; like Rust, TypeScript and Go, they match a fixed text, so a phrase in another field no
+  longer turns a `status` error into `context_exceeded`.
+- **Rust:** a `dispatch`, `dispatch_stream` or `list_models` future that the caller drops (`tokio::time::timeout`,
+  `select!`, a dropped server handler) now reports to the observer: the attempt in flight ends with an `AttemptEndEvent`
+  without `http_status`, then one `CallEndEvent` with outcome `error` and `error_kind` `cancelled`. Both were lost, so
+  metrics and span-per-call tracing missed exactly the timed-out and abandoned calls.
+- **TypeScript:** `ReplayProvider.fromCassette` validates the cassette it loads, as the other four languages do. It
+  queued every entry's response unchecked, so a cassette with an unknown key, a finish reason outside the closed union,
+  a negative token count or an unknown capability replayed as a valid `LlmResponse`, and one without `entries` failed
+  with a plain `TypeError`. Each now fails with `configuration`; the cassette replay TCK cases pin it.
+- **Python and Java:** a negative token count in an `LlmResponse` or streaming `usage` read from JSON (a cassette entry,
+  for one) is refused with `configuration`. The spec makes the counts non-negative integers, and Rust and Go already
+  refused one. TCK case `vectors/cassette/err-negative-usage`.
+- **TCK:** an observer attempt's `safe_headers` is compared exactly, not as a subset, in all five runners. A header
+  outside the safe header allowlist that reached `on_attempt_end`, such as the `set-cookie` that
+  `wire/openai-responses/unary-chat-no-reasoning-double-count` serves for this purpose, passed every runner. The spec
+  states the rule and the scenario schema's description says the same.
+- **Docs:** the Go guide's error switch printed `RetryAfterSeconds`, a `*uint64`, as a pointer address. It now prints
+  the seconds, and no value when the final `429` had no `Retry-After`.
+- **Releases:** the crates.io and npm publish workflows no longer run dependency code where a publish token can be
+  minted or is held. `publish-rust.yml` packaged and built the crate (its dependencies' build scripts and proc-macros)
+  in the job with the `crates-io` environment and `id-token: write`, also on a dry run, and the final `cargo publish`
+  compiled again with the token in its environment; `publish-ts.yml` ran pnpm and `tsc` in the job with the `npm`
+  environment. Each now builds in a job without the environment or `id-token`, as `publish-python.yml` already did, and
+  publishes from a second job that runs only `cargo publish --no-verify` of the verified commit, or `npm publish` of the
+  uploaded tarball. Both publish through OIDC trusted publishing alone: the fallbacks to a static `CRATES_IO_TOKEN` or
+  `NPM_TOKEN` are gone.
+- **Releases:** `publish-python.yml` uploads through PyPI trusted publishing, with PEP 740 attestations. It passed the
   static `PYPI_API_TOKEN`, which turned trusted publishing and attestations off, so the published files had no
-  provenance; it now reads no PyPI token. - **CI:** a push to `main` is tested from the head of the last successful run
-  on `main`, not from the previous push. A newer push replaces a pending run in the concurrency group, and the next run
-  diffed only its own push, so a cancelled run's languages went untested on `main` and its Java change was not published
-  as a SNAPSHOT until a later push touched `java/`; a failed language was likewise skipped by the next run that did not
-  touch it. CodeQL's push runs choose their languages the same way. - **Rust and TypeScript:** a `base_url` whose first
-  `://` comes after the host (`http:evil.example/://localhost`, `http:/evil.example/://localhost`,
-  `http:\\evil.example/://localhost`) is refused as `invalid_base_url`. It used to be judged loopback from the text
-  after that `://` while the URL parser sent the request to the host before it, so the key went over plain `http://` to
-  that host. An empty authority (`https:///api.example.com`) is refused too. The spec now says the scheme is followed
-  directly by `//` and a non-empty authority (§2.3); four profile vectors pin it in every language. - **Python:**
-  `ProviderProfile`'s constructor and `dataclasses.replace` run the same validation as `ProviderProfile.create`, so a
-  profile with a non-loopback `http://` base URL, or a remote one marked keyless, can no longer be built that way.
-  `allows_authless` is computed, not passed. - **Rust, TypeScript, Python, Java and Go:** a plain `http://` request,
-  which only a loopback `base_url` allows, is sent direct and never through a proxy (`HTTP_PROXY`, `ALL_PROXY`, Node's
-  `NODE_USE_ENV_PROXY`, or a Java default `ProxySelector`), so the key and prompt no longer reach a proxy host in clear
-  text. `https://` requests keep each stack's proxy handling. The spec states the rule (§6.1), and each language pins it
-  with a test. - **Go:** formatting a provider with `%s` or `%q` no longer prints its API key or token as decimal bytes.
-  This happened for a provider built with `ClientOptions.Observer`, a `RecordingProvider`, and a caller's struct holding
-  a provider or a `*ProviderCredential` in an unexported field: `fmt` reached the adapter by reflection and, for those
-  verbs, dumped its fields. Every secret byte slice (in `ProviderCredential` and the four adapters) now sits behind a
-  pointer, which `fmt` prints only as an address. `TestProviderRedactionCanary` formats each of these holders with every
-  verb and looks for the secret as text, decimal and hex bytes. - **Python:** a credential with a lone surrogate (what
-  `os.environ` gives for a byte that is not UTF-8) is refused as `configuration`, as the spec requires. It raised a
-  builtin `UnicodeEncodeError` whose `.object` held the whole secret. - **TypeScript:** a concrete adapter that refuses
-  `ClientOptions.observer` no longer leaves an unwiped copy of the secret behind. Each adapter builds its egress, which
-  holds the refusal, before it copies the credential.
+  provenance; it now reads no PyPI token.
+- **CI:** a push to `main` is tested from the head of the last successful run on `main`, not from the previous push. A
+  newer push replaces a pending run in the concurrency group, and the next run diffed only its own push, so a cancelled
+  run's languages went untested on `main` and its Java change was not published as a SNAPSHOT until a later push touched
+  `java/`; a failed language was likewise skipped by the next run that did not touch it. CodeQL's push runs choose their
+  languages the same way.
+- **Rust and TypeScript:** a `base_url` whose first `://` comes after the host (`http:evil.example/://localhost`,
+  `http:/evil.example/://localhost`, `http:\\evil.example/://localhost`) is refused as `invalid_base_url`. It used to be
+  judged loopback from the text after that `://` while the URL parser sent the request to the host before it, so the key
+  went over plain `http://` to that host. An empty authority (`https:///api.example.com`) is refused too. The spec now
+  says the scheme is followed directly by `//` and a non-empty authority; four profile vectors pin it in every language.
+- **Python:** `ProviderProfile`'s constructor and `dataclasses.replace` run the same validation as
+  `ProviderProfile.create`, so a profile with a non-loopback `http://` base URL, or a remote one marked keyless, can no
+  longer be built that way. `allows_authless` is computed, not passed.
+- **Rust, TypeScript, Python, Java and Go:** a plain `http://` request, which only a loopback `base_url` allows, is sent
+  direct and never through a proxy (`HTTP_PROXY`, `ALL_PROXY`, Node's `NODE_USE_ENV_PROXY`, or a Java default
+  `ProxySelector`), so the key and prompt no longer reach a proxy host in clear text. `https://` requests keep each
+  stack's proxy handling. The spec states the rule, and each language pins it with a test.
+- **Go:** formatting a provider with `%s` or `%q` no longer prints its API key or token as decimal bytes. This happened
+  for a provider built with `ClientOptions.Observer`, a `RecordingProvider`, and a caller's struct holding a provider or
+  a `*ProviderCredential` in an unexported field: `fmt` reached the adapter by reflection and, for those verbs, dumped
+  its fields. Every secret byte slice (in `ProviderCredential` and the four adapters) now sits behind a pointer, which
+  `fmt` prints only as an address. `TestProviderRedactionCanary` formats each of these holders with every verb and looks
+  for the secret as text, decimal and hex bytes.
+- **Python:** a credential with a lone surrogate (what `os.environ` gives for a byte that is not UTF-8) is refused as
+  `configuration`, as the spec requires. It raised a builtin `UnicodeEncodeError` whose `.object` held the whole secret.
+- **TypeScript:** a concrete adapter that refuses `ClientOptions.observer` no longer leaves an unwiped copy of the
+  secret behind. Each adapter builds its egress, which holds the refusal, before it copies the credential.
 
 ### Added
 
-- **TCK:** `wire/anthropic/err-429-zero-retries-caller-paces` pins `max_rate_limit_retries = 0`: the first `429`
-  returns `rate_limited` at once, and the observer gets the status, `Retry-After` and `anthropic-ratelimit-*`
-  headers. Wire scenarios accept `client_options.max_rate_limit_retries`. Spec §6.2 and the retries guide describe
-  pacing calls with the caller's own limiter.
-- **TCK:** cassette replay vectors in `cassette-digest.json` (spec §6.4), run by all five languages against `ReplayProvider` loaded from the cassette's JSON form: per-digest FIFO order with each response, opaque values included, replayed exactly as recorded; the `internal` miss; `dispatch_stream` refused as `capability_unsupported` and `list_models` as `configuration`; cancellation checked first and `configuration` after close. Further cases pin strict loading: an unknown key on the cassette, an entry or a response, an unknown finish reason, a negative token count, and an unknown capability. The spec now states that loading refuses such a cassette (§6.4). The hand-written replay checks in the runners that these cases replace are gone.
-- **TCK:** wire cases for the two Gemini auth rows of the spec §7 table that no case dispatched: `wire/gemini/vertex-gcp-adc-streaming-path-and-bearer` (the Vertex project/location publisher path with `alt=sse`, the access token only as `Authorization: Bearer`) and `wire/gemini/developer-oauth-bearer-unary` (an `oauth_bearer` token as `Authorization: Bearer`, never `x-goog-api-key`).
-- **TCK:** `validate_dialect` vectors for each disallowed keyword, an unsupported format, an external and an unresolved `$ref`, `minItems: 2`, both limits and their boundaries, and `properties` under a node without `type`; the `$ref` cycle vector now pins its path, and three vectors pin which violation comes first (property names written out of order, a name outside the BMP, `$defs` names). Wire cases `err-blank-tool-name`, `err-compat-unsupported-top-k` and `err-openrouter-unsupported-top-k`. `request-decoding.json`, a new vector file: a request whose `tool_choice` or `response_format` carries a key its kind does not define is refused, unit variants included. `model-routing.json` cases take an `operation` (default `resolve_model_route`), with two `refuse_ambiguous_routes` cases, as spec §8.1 already said the file covers.
-- **Spec:** §1.5 lists whitespace-only tool names and `prompt_caching` as §2.5 already did. §2.5 step 7 refuses a non-finite `temperature` or `top_p`; §5.2 states the walk order (code-point order of property and `$defs` names).
-- **TCK:** `sse-parser.json` cases built by a `generated` field (fed in 64 KiB pushes, with an expected error required to come from a push): an oversized line that never ends, so the 1 MiB line cap must hold while a line is read and not only at its terminator or EOF, and the 32 MiB event cap from both sides (spec §8.1).
-- **TCK:** `wire/openai-responses/err-request-deadline-slow-body` pins that `unary_deadline` bounds the full body read and not only the wait for headers: the headers arrive at once and the body stalls halfway (spec §6.1).
-- **TCK:** `wire/openai-responses/unary-incomplete-content-filter-tool` and `streaming-incomplete-content-filter-tool`, the same incomplete reply cut by `content_filter` in unary and streaming mode.
-- **TCK:** `wire/openai-chat/unary-content-filter-with-tool-call` and `streaming-content-filter-with-tool-call`, one Chat reply with a complete tool call and `finish_reason: "content_filter"` in both modes.
-- **TCK:** `wire/openai-responses/err-stream-error-event-context-exceeded` and `err-stream-error-event-context-exceeded-by-message`, the first wire cases with a Responses mid-stream `error` event.
-- **TCK:** `wire/openai-responses/err-stream-error-event-without-message`, `err-context-exceeded-400-empty-code`, and the pair `unary-incomplete-truncated-args-tool` / `streaming-incomplete-truncated-args-tool`.
-- **TCK:** the runner knob `drop_after_ms`, which abandons a call through the language's native task cancellation (a dropped future in Rust, a cancelled task in Python, an interrupted thread in Java, the `AbortSignal` in TypeScript, the context in Go), with the wire cases `err-dropped-dispatch-reports-cancelled` and `err-dropped-dispatch-stream-reports-cancelled`.
-- **TCK:** `NaN`, `Infinity` and `-Infinity` are named as malformed JSON (spec §2.6, §4.2) and pinned in every language: `vectors/aggregator/err-invalid-tool-args-non-finite`, `wire/openai-chat/err-unary-tool-args-non-finite` and `wire/anthropic/err-unary-tool-input-non-finite`.
-- **TypeScript and Python:** `parse_json` (`responseParseJson`) refuses a number that overflows a double (`1e400`) with `parse` instead of returning `Infinity` or `inf`, as Rust, Java and Go already did and as vendor JSON already is (spec §4.3, §7); TCK vector `vectors/response-helpers/parse-json-err-number-overflows-double`.
-- **Python:** a request map with a `NaN` or infinite `sampling.temperature` or `sampling.top_p` is refused as `configuration`, as in TypeScript.
-- **Python:** a native `task.cancel()` (from `asyncio.timeout`, a `TaskGroup` or `wait_for`) that lands while a call made with a `CancellationToken` finishes is no longer swallowed, so the call can no longer return normally after its task was cancelled; one that lands while the token's cancellation drains the in-flight work stays `asyncio.CancelledError` instead of becoming `LlmProviderError.cancelled` (spec §1.7).
-- **Python:** more than 100 concurrent calls on one provider are all sent. The httpx client had a hidden 100-connection cap, and a call past it failed as `upstream_timeout` without being sent; like the other languages, there is now no client-side cap.
-- **Python:** a request that cannot be encoded (a lone surrogate in a text, a tool input or a tool error output, `NaN` in sampling or a tool input, a non-JSON value in a tool input) or a base URL httpx refuses when it builds the request (a malformed IPv6 literal, an `xn--` label that is not IDNA) is refused as `configuration` before any network call instead of escaping as `UnicodeEncodeError`, `ValueError`, `TypeError` or `httpx.InvalidURL`; Chat Completions and Responses no longer write `NaN` into a replayed tool call's `arguments`, nor send a lone surrogate there escaped as `\ud83d`. The adapters encode the body themselves, so only an encoding failure becomes `configuration`; any other fault while a request is built surfaces as itself. `request_digest` refuses a lone surrogate as `internal`, as it already did for `NaN`.
-- **Python:** every error class (`LlmProviderError`, `ProfileError`, `ModelRouteError`, `AggregatorError`, `CoercionError`, `DialectViolationError`, `SseParseError`) survives `pickle`, `copy.copy` and `copy.deepcopy` with its detail, so one failed call in a `ProcessPoolExecutor` worker reaches the parent as that error instead of breaking the pool.
-- **Python:** a provider closed while a call waits out a `429` makes that call fail as `configuration` ("provider has been closed"), with or without a key; a keyless loopback provider raised httpx's bare `RuntimeError`.
-- **TCK:** credential refusals now pin that the error never echoes the refused secret (`expected.must_not_contain` on refusal cases, checked against the error's message, string and debug forms in every runner), and that a key with DEL, NUL or TAB, and a blank `oauth_bearer` token, are refused (spec §1.5, §2.2).
-- **Python:** the credential vectors also check that `pickle`, `copy` and `deepcopy` of a credential fail with `TypeError`, and that every format spec gives `<redacted:kind>`.
-- **TypeScript, Java:** tests read the secret bytes after a close. TypeScript records the zero-fill of each provider's own copy on `close()` and `[Symbol.dispose]()` for all seven factories; Java checks that the credential's box and each provider's own copy are all zeros after close, for every adapter and auth-header branch.
+- **TCK:** `wire/anthropic/err-429-zero-retries-caller-paces` pins `max_rate_limit_retries = 0`: the first `429` returns
+  `rate_limited` at once, and the observer gets the status, `Retry-After` and `anthropic-ratelimit-*` headers. Wire
+  scenarios accept `client_options.max_rate_limit_retries`. The spec and the retries guide describe pacing calls with
+  the caller's own limiter.
+- **TCK:** cassette replay vectors in `cassette-digest.json`, run by all five languages against `ReplayProvider` loaded
+  from the cassette's JSON form: per-digest FIFO order with each response, opaque values included, replayed exactly as
+  recorded; the `internal` miss; `dispatch_stream` refused as `capability_unsupported` and `list_models` as
+  `configuration`; cancellation checked first and `configuration` after close. Further cases pin strict loading: an
+  unknown key on the cassette, an entry or a response, an unknown finish reason, a negative token count, and an unknown
+  capability. The spec now states that loading refuses such a cassette. The hand-written replay checks in the runners
+  that these cases replace are gone.
+- **TCK:** wire cases for the two Gemini auth rows of the spec's table that no case dispatched:
+  `wire/gemini/vertex-gcp-adc-streaming-path-and-bearer` (the Vertex project/location publisher path with `alt=sse`, the
+  access token only as `Authorization: Bearer`) and `wire/gemini/developer-oauth-bearer-unary` (an `oauth_bearer` token
+  as `Authorization: Bearer`, never `x-goog-api-key`).
+- **TCK:** `validate_dialect` vectors for each disallowed keyword, an unsupported format, an external and an unresolved
+  `$ref`, `minItems: 2`, both limits and their boundaries, and `properties` under a node without `type`; the `$ref`
+  cycle vector now pins its path, and three vectors pin which violation comes first (property names written out of
+  order, a name outside the BMP, `$defs` names). Wire cases `err-blank-tool-name`, `err-compat-unsupported-top-k` and
+  `err-openrouter-unsupported-top-k`. `request-decoding.json`, a new vector file: a request whose `tool_choice` or
+  `response_format` carries a key its kind does not define is refused, unit variants included. `model-routing.json`
+  cases take an `operation` (default `resolve_model_route`), with two `refuse_ambiguous_routes` cases, as the spec
+  already said the file covers.
+- **Spec:** the list of what is refused before a request names whitespace-only tool names and `prompt_caching`. A
+  non-finite `temperature` or `top_p` is refused, and the walk order of `validate_dialect` is stated (code-point order
+  of property and `$defs` names).
+- **TCK:** `sse-parser.json` cases built by a `generated` field (fed in 64 KiB pushes, with an expected error required
+  to come from a push): an oversized line that never ends, so the 1 MiB line cap must hold while a line is read and not
+  only at its terminator or EOF, and the 32 MiB event cap from both sides.
+- **TCK:** `wire/openai-responses/err-request-deadline-slow-body` pins that `unary_deadline` bounds the full body read
+  and not only the wait for headers: the headers arrive at once and the body stalls halfway.
+- **TCK:** `wire/openai-responses/unary-incomplete-content-filter-tool` and `streaming-incomplete-content-filter-tool`,
+  the same incomplete reply cut by `content_filter` in unary and streaming mode.
+- **TCK:** `wire/openai-chat/unary-content-filter-with-tool-call` and `streaming-content-filter-with-tool-call`, one
+  Chat reply with a complete tool call and `finish_reason: "content_filter"` in both modes.
+- **TCK:** `wire/openai-responses/err-stream-error-event-context-exceeded` and
+  `err-stream-error-event-context-exceeded-by-message`, the first wire cases with a Responses mid-stream `error` event.
+- **TCK:** `wire/openai-responses/err-stream-error-event-without-message`, `err-context-exceeded-400-empty-code`, and
+  the pair `unary-incomplete-truncated-args-tool` / `streaming-incomplete-truncated-args-tool`.
+- **TCK:** the runner knob `drop_after_ms`, which abandons a call through the language's native task cancellation (a
+  dropped future in Rust, a cancelled task in Python, an interrupted thread in Java, the `AbortSignal` in TypeScript,
+  the context in Go), with the wire cases `err-dropped-dispatch-reports-cancelled` and
+  `err-dropped-dispatch-stream-reports-cancelled`.
+- **TCK:** `NaN`, `Infinity` and `-Infinity` are named as malformed JSON and pinned in every language:
+  `vectors/aggregator/err-invalid-tool-args-non-finite`, `wire/openai-chat/err-unary-tool-args-non-finite` and
+  `wire/anthropic/err-unary-tool-input-non-finite`.
+- **TypeScript and Python:** `parse_json` (`responseParseJson`) refuses a number that overflows a double (`1e400`) with
+  `parse` instead of returning `Infinity` or `inf`, as Rust, Java and Go already did and as vendor JSON already is; TCK
+  vector `vectors/response-helpers/parse-json-err-number-overflows-double`.
+- **Python:** a request map with a `NaN` or infinite `sampling.temperature` or `sampling.top_p` is refused as
+  `configuration`, as in TypeScript.
+- **Python:** a native `task.cancel()` (from `asyncio.timeout`, a `TaskGroup` or `wait_for`) that lands while a call
+  made with a `CancellationToken` finishes is no longer swallowed, so the call can no longer return normally after its
+  task was cancelled; one that lands while the token's cancellation drains the in-flight work stays
+  `asyncio.CancelledError` instead of becoming `LlmProviderError.cancelled`.
+- **Python:** more than 100 concurrent calls on one provider are all sent. The httpx client had a hidden 100-connection
+  cap, and a call past it failed as `upstream_timeout` without being sent; like the other languages, there is now no
+  client-side cap.
+- **Python:** a request that cannot be encoded (a lone surrogate in a text, a tool input or a tool error output, `NaN`
+  in sampling or a tool input, a non-JSON value in a tool input) or a base URL httpx refuses when it builds the request
+  (a malformed IPv6 literal, an `xn--` label that is not IDNA) is refused as `configuration` before any network call
+  instead of escaping as `UnicodeEncodeError`, `ValueError`, `TypeError` or `httpx.InvalidURL`; Chat Completions and
+  Responses no longer write `NaN` into a replayed tool call's `arguments`, nor send a lone surrogate there escaped as
+  `\ud83d`. The adapters encode the body themselves, so only an encoding failure becomes `configuration`; any other
+  fault while a request is built surfaces as itself. `request_digest` refuses a lone surrogate as `internal`, as it
+  already did for `NaN`.
+- **Python:** every error class (`LlmProviderError`, `ProfileError`, `ModelRouteError`, `AggregatorError`,
+  `CoercionError`, `DialectViolationError`, `SseParseError`) survives `pickle`, `copy.copy` and `copy.deepcopy` with its
+  detail, so one failed call in a `ProcessPoolExecutor` worker reaches the parent as that error instead of breaking the
+  pool.
+- **Python:** a provider closed while a call waits out a `429` makes that call fail as `configuration` ("provider has
+  been closed"), with or without a key; a keyless loopback provider raised httpx's bare `RuntimeError`.
+- **TCK:** credential refusals now pin that the error never echoes the refused secret (`expected.must_not_contain` on
+  refusal cases, checked against the error's message, string and debug forms in every runner), and that a key with DEL,
+  NUL or TAB, and a blank `oauth_bearer` token, are refused.
+- **Python:** the credential vectors also check that `pickle`, `copy` and `deepcopy` of a credential fail with
+  `TypeError`, and that every format spec gives `<redacted:kind>`.
+- **TypeScript, Java:** tests read the secret bytes after a close. TypeScript records the zero-fill of each provider's
+  own copy on `close()` and `[Symbol.dispose]()` for all seven factories; Java checks that the credential's box and each
+  provider's own copy are all zeros after close, for every adapter and auth-header branch.
 
 ### Removed
 
-- **Rust (breaking, needs a minor version bump):** `HttpEgress::new` is removed. It took no `base_url`, so the client it built still sent a plain `http://` request through an environment proxy (spec §6.1).
-- **Rust (breaking, needs a minor version bump):** the `egress` module is crate-private, so `descoped_llm_client::egress::*` paths no longer resolve. `HttpEgress` could no longer be built outside the crate. `capture_safe_headers`, `exponential_backoff`, `parse_retry_after`, `MAX_RESPONSE_BODY_BYTES` and `MAX_ERROR_BODY_BYTES` are public at the crate root; validate options with `ClientOptions::validate`.
+- **Rust (breaking, needs a minor version bump):** `HttpEgress::new` is removed. It took no `base_url`, so the client it
+  built still sent a plain `http://` request through an environment proxy.
+- **Rust (breaking, needs a minor version bump):** the `egress` module is crate-private, so
+  `descoped_llm_client::egress::*` paths no longer resolve. `HttpEgress` could no longer be built outside the crate.
+  `capture_safe_headers`, `exponential_backoff`, `parse_retry_after`, `MAX_RESPONSE_BODY_BYTES` and
+  `MAX_ERROR_BODY_BYTES` are public at the crate root; validate options with `ClientOptions::validate`.
 
 ## 0.1.1 - 2026-12-17
 
@@ -455,16 +522,24 @@ A patch release of the Go and Python clients. Rust, TypeScript and Java have no 
 
 ### Fixed
 
-- **Go:** cancelling a stream now stops it at once. `ChunkStream.Next` and `All` check the caller's context before every chunk, so no chunk already buffered (up to 32) and no other error is delivered after a cancel, as in the other languages (spec §1.7).
-- **Go:** a slow consumer no longer gets a spurious `upstream_timeout { phase: "stream_idle" }`. The idle timer is reset after a read's chunks are handed over, so only silence on the wire counts (spec §6.1).
-- **Go and Python:** `RecordingProvider` and `ReplayProvider` keep their own copy of each response. A caller's change to a response it was given (a tool input, a signature) no longer changes a recording, a cassette or a later replay, as `docs/guide/cassettes.md` promises and Rust, TypeScript and Java already did.
+- **Go:** cancelling a stream now stops it at once. `ChunkStream.Next` and `All` check the caller's context before every
+  chunk, so no chunk already buffered (up to 32) and no other error is delivered after a cancel, as in the other
+  languages.
+- **Go:** a slow consumer no longer gets a spurious `upstream_timeout { phase: "stream_idle" }`. The idle timer is reset
+  after a read's chunks are handed over, so only silence on the wire counts.
+- **Go and Python:** `RecordingProvider` and `ReplayProvider` keep their own copy of each response. A caller's change to
+  a response it was given (a tool input, a signature) no longer changes a recording, a cassette or a later replay, as
+  `docs/guide/cassettes.md` promises and Rust, TypeScript and Java already did.
 
 ### Added
 
-- **Releases:** a release publishes only the packages it changes. The five packages keep one version number and one
-  tag, and every package is bumped to it, so a package nothing changed in skips that version on its registry. The
+- **Releases:** a release publishes only the packages it changes. The five packages keep one version number and one tag,
+  and every package is bumped to it, so a package nothing changed in skips that version on its registry. The
   `Published:` line under each version's heading says which packages it published (`RELEASING.md`).
-- **TCK:** `pause_after_first_chunk_ms` (the runner stops pulling a stream for that long after the first chunk) and `expected.max_chunks`, with the wire cases `stream-slow-consumer-not-idle` and `err-cancel-mid-stream-no-stale-chunks`. The spec now states both rules in words: no chunk after a cancel (§1.7), and time the caller takes is not wire silence (§6.1).
+- **TCK:** `pause_after_first_chunk_ms` (the runner stops pulling a stream for that long after the first chunk) and
+  `expected.max_chunks`, with the wire cases `stream-slow-consumer-not-idle` and
+  `err-cancel-mid-stream-no-stale-chunks`. The spec now states both rules in words: no chunk after a cancel, and time
+  the caller takes is not wire silence.
 
 ## 0.1.0 - 2026-12-16
 
@@ -477,12 +552,29 @@ Initial public release of `descoped/llm-client`: a direct, zero-framework LLM wi
 - **Rust:** `descoped-llm-client` (`descoped_llm_client`, edition 2024, MSRV 1.100)
 - **TypeScript:** `@descoped/llm-client` (strict ESM, Node >= 24, zero runtime dependencies)
 - **Python:** `descoped-llm-client` (`import descoped_llm_client`, Python >= 3.11, `asyncio`, `httpx` only)
-- **Java:** `io.descoped.llm:llm-client` (Java 25+, JPMS `io.descoped.llm.client`, Kotlin JVM 25+ compatible via optional JSpecify `@NullMarked` / `@Nullable`, optional `io.descoped.safe:safe-buffers` off-heap secret storage)
+- **Java:** `io.descoped.llm:llm-client` (Java 25+, JPMS `io.descoped.llm.client`, Kotlin JVM 25+ compatible via
+  optional JSpecify `@NullMarked` / `@Nullable`, optional `io.descoped.safe:safe-buffers` off-heap secret storage)
 - **Go:** `github.com/descoped/llm-client/go` (Go 1.26+, stdlib-only, zero external dependencies)
 
 ### Highlights
 
-- **Five vendor adapters, one credential per platform:** OpenAI (Responses API, also accepting Responses-compatible endpoints), OpenAI-compatible (Chat Completions, Azure OpenAI, and keyless local loopback endpoints), Google Gemini (Developer API and Vertex AI via `gcp_adc`), Anthropic (Messages API with adaptive reasoning and ephemeral prompt caching), and OpenRouter.
-- **Secret isolation and fail-closed validation:** `ProviderProfile` is secret-free by construction; `ProviderCredential` redacts to `<redacted:kind>` in every string, debug, repr, log, and error path; every concrete provider owns its own copy of the secret bytes, wipes them on close/drop, and fails closed afterwards. Unknown keys, incompatible credentials, malformed keys, unadvertised capabilities, non-loopback `http://` URLs, redirects, and ambiguous model routes are refused before any network call.
-- **Ergonomic, thin facade:** Seven direct vendor factories (`openai`, `gemini`, `gemini_vertex`, `anthropic`, `openrouter`, `openai_compatible`, `azure_openai`), `LlmResponse` projections (`text`, `thinking`, `tool_uses`, verbatim `to_assistant_message` preserving opaque reasoning/tool signatures, strict `parse_json`), `Message` tool-result constructors, `collect_stream` / `ChunkStream.collect`, live paginated `list_models()`, and `reconcile_catalog`.
-- **Production egress, streaming, observability, and testing:** Bounded WHATWG-subset SSE parser and normative `StreamAggregator` matching unary responses identically; configurable connect, unary, header, and raw-byte stream-idle timeouts; bounded `429`-only retries honouring `Retry-After` and cancellable while sleeping; closed, secret-free `ClientOptions.observer` telemetry (`AttemptEndEvent` + `CallEndEvent` with `TokenUsage`); structured-output JSON Schema dialect validation and explicit tool coercion; and cross-language RFC 8785 JCS cassette recording/replay (`RecordingProvider` / `ReplayProvider`).
+- **Five vendor adapters, one credential per platform:** OpenAI (Responses API, also accepting Responses-compatible
+  endpoints), OpenAI-compatible (Chat Completions, Azure OpenAI, and keyless local loopback endpoints), Google Gemini
+  (Developer API and Vertex AI via `gcp_adc`), Anthropic (Messages API with adaptive reasoning and ephemeral prompt
+  caching), and OpenRouter.
+- **Secret isolation and fail-closed validation:** `ProviderProfile` is secret-free by construction;
+  `ProviderCredential` redacts to `<redacted:kind>` in every string, debug, repr, log, and error path; every concrete
+  provider owns its own copy of the secret bytes, wipes them on close/drop, and fails closed afterwards. Unknown keys,
+  incompatible credentials, malformed keys, unadvertised capabilities, non-loopback `http://` URLs, redirects, and
+  ambiguous model routes are refused before any network call.
+- **Ergonomic, thin facade:** Seven direct vendor factories (`openai`, `gemini`, `gemini_vertex`, `anthropic`,
+  `openrouter`, `openai_compatible`, `azure_openai`), `LlmResponse` projections (`text`, `thinking`, `tool_uses`,
+  verbatim `to_assistant_message` preserving opaque reasoning/tool signatures, strict `parse_json`), `Message`
+  tool-result constructors, `collect_stream` / `ChunkStream.collect`, live paginated `list_models()`, and
+  `reconcile_catalog`.
+- **Production egress, streaming, observability, and testing:** Bounded WHATWG-subset SSE parser and normative
+  `StreamAggregator` matching unary responses identically; configurable connect, unary, header, and raw-byte stream-idle
+  timeouts; bounded `429`-only retries honouring `Retry-After` and cancellable while sleeping; closed, secret-free
+  `ClientOptions.observer` telemetry (`AttemptEndEvent` + `CallEndEvent` with `TokenUsage`); structured-output JSON
+  Schema dialect validation and explicit tool coercion; and cross-language RFC 8785 JCS cassette recording/replay
+  (`RecordingProvider` / `ReplayProvider`).
