@@ -15,7 +15,11 @@ public enum ReasoningEffort {
     /** Medium reasoning effort. */
     MEDIUM("medium"),
     /** High reasoning effort. */
-    HIGH("high");
+    HIGH("high"),
+    /** Extra high reasoning effort. */
+    XHIGH("xhigh"),
+    /** Maximum reasoning effort. */
+    MAX("max");
 
     private final String wireValue;
 
@@ -47,6 +51,8 @@ public enum ReasoningEffort {
             case "low" -> LOW;
             case "medium" -> MEDIUM;
             case "high" -> HIGH;
+            case "xhigh" -> XHIGH;
+            case "max" -> MAX;
             default ->
                     throw new IllegalArgumentException("Unknown ReasoningEffort: '" + raw + "'");
         };

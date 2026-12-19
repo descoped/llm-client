@@ -529,6 +529,16 @@ public final class GeminiProvider implements LlmProvider {
                                         .put("includeThoughts", true)
                                         .put("thinkingLevel", "HIGH")
                                         .build();
+                        case XHIGH ->
+                                JsonValue.objectBuilder()
+                                        .put("includeThoughts", true)
+                                        .put("thinkingLevel", "XHIGH")
+                                        .build();
+                        case MAX ->
+                                JsonValue.objectBuilder()
+                                        .put("includeThoughts", true)
+                                        .put("thinkingLevel", "MAX")
+                                        .build();
                     };
             genCfg.put("thinkingConfig", tc);
         }

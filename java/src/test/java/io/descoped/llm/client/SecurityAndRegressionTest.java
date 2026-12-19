@@ -737,6 +737,8 @@ final class SecurityAndRegressionTest {
                         case LOW -> 3;
                         case MEDIUM -> 4;
                         case HIGH -> 5;
+                        case XHIGH -> 6;
+                        case MAX -> 7;
                     };
             assertTrue(tag > 0);
         }
