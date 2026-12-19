@@ -563,34 +563,30 @@ class _ResponsesStreamTranslator:
         if event_name == "error":
             err_obj = val.get("error")
             err_dict = err_obj if isinstance(err_obj, dict) else val
+            # An empty code or type counts as absent, and the event's own type is no error type.
             raw_code = err_dict.get("code")
-            code = raw_code if isinstance(raw_code, str) else None
+            code = raw_code if isinstance(raw_code, str) and raw_code else None
             raw_ty = err_dict.get("type")
-            err_ty = raw_ty if isinstance(raw_ty, str) and raw_ty != "error" else None
+            err_ty = raw_ty if isinstance(raw_ty, str) and raw_ty and raw_ty != "error" else None
             raw_msg = err_dict.get("message")
             message = raw_msg if isinstance(raw_msg, str) else "upstream stream error"
-            raw_status = err_dict.get("status")
-            status = (
-                raw_status
-                if isinstance(raw_status, int) and not isinstance(raw_status, bool)
-                else None
-            )
             if is_openai_context_overflow(code, err_ty, message):
                 raise LlmProviderError.context_exceeded(model=self._model)
-            if code == "rate_limit_exceeded" or err_ty == "rate_limit_error" or status == 429:
+            if code == "rate_limit_exceeded" or err_ty == "rate_limit_error":
                 raise LlmProviderError.rate_limited(RateLimitReason.RATE)
-            if err_ty in ("server_error", "overloaded_error") or (
-                status is not None and 500 <= status <= 599
+            if err_ty in ("server_error", "api_error", "overloaded_error") or code in (
+                "server_error",
+                "overloaded",
             ):
+                overloaded = err_ty == "overloaded_error" or code == "overloaded"
+                # The vendor's code (else type) names the error; the status is a field of its own.
+                name = code or err_ty
                 raise LlmProviderError.transient(
-                    status=status if status is not None else 500,
-                    detail=message,
+                    status=529 if overloaded else 500,
+                    detail=f"{name}: {message}" if name else message,
                 )
             formatted = f"{code}: {message}" if code else message
-            raise LlmProviderError.status_error(
-                status=status if status is not None else 400,
-                message=formatted,
-            )
+            raise LlmProviderError.status_error(status=400, message=formatted)
         if event_name == "response.created":
             resp = val.get("response")
             if isinstance(resp, dict):
