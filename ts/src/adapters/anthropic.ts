@@ -747,10 +747,10 @@ class AnthropicStreamTranslator {
         const msg = asString(errObj["message"]) ?? "upstream stream error";
         const formatted = errType.length === 0 ? msg : `${errType}: ${msg}`;
         if (errType === "overloaded_error") {
-          throw LlmClientError.transient(529, `529: ${formatted}`);
+          throw LlmClientError.transient(529, formatted);
         }
         if (errType === "api_error") {
-          throw LlmClientError.transient(500, `500: ${formatted}`);
+          throw LlmClientError.transient(500, formatted);
         }
         if (errType === "rate_limit_error") {
           throw LlmClientError.rateLimited("rate");

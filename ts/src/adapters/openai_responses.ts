@@ -735,8 +735,17 @@ class ResponsesStreamTranslator {
         if (code === "rate_limit_exceeded" || ty === "rate_limit_error") {
           throw LlmClientError.rateLimited("rate");
         }
-        if (ty === "server_error" || code === "server_error" || ty === "overloaded_error") {
-          throw LlmClientError.transient(500, `500: ${msg}`);
+        if (
+          ty === "server_error" ||
+          ty === "api_error" ||
+          ty === "overloaded_error" ||
+          code === "server_error" ||
+          code === "overloaded"
+        ) {
+          const status = ty === "overloaded_error" || code === "overloaded" ? 529 : 500;
+          // The detail names the vendor's code (else type), never the HTTP status (spec §2.6).
+          const name = code ?? ty;
+          throw LlmClientError.transient(status, name !== undefined ? `${name}: ${msg}` : msg);
         }
         const formatted = code !== undefined && code.length > 0 ? `${code}: ${msg}` : msg;
         throw LlmClientError.status(400, formatted);
