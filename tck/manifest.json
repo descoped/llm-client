@@ -448,7 +448,12 @@
         "wire/anthropic/request-required-tool",
         "wire/anthropic/request-named-tool-after-tool-results",
         "wire/anthropic/request-no-tool-json-schema",
-        "wire/anthropic/request-thinking-replayed"
+        "wire/anthropic/request-thinking-replayed",
+        "wire/anthropic/stop-sequence-unary",
+        "wire/anthropic/context-window-exceeded-unary",
+        "wire/anthropic/context-window-exceeded-stream",
+        "wire/anthropic/refusal-other-category",
+        "wire/anthropic/refusal-null-category"
       ]
     },
     {
@@ -501,7 +506,13 @@
         "wire/gemini/reasoning-max",
         "wire/gemini/request-required-tool",
         "wire/gemini/request-named-tool-after-tool-results",
-        "wire/gemini/request-no-tool-json-schema"
+        "wire/gemini/request-no-tool-json-schema",
+        "wire/gemini/finish-reason-max-tokens",
+        "wire/gemini/finish-reason-recitation",
+        "wire/gemini/finish-reason-blocklist",
+        "wire/gemini/finish-reason-prohibited-content",
+        "wire/gemini/finish-reason-spii",
+        "wire/gemini/finish-reason-other"
       ]
     },
     {

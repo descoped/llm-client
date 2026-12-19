@@ -504,7 +504,7 @@ fn map_anthropic_stop_reason(
 ) -> FinishReason {
     match stop_reason {
         None | Some("end_turn") => FinishReason::EndTurn,
-        Some("max_tokens") => FinishReason::MaxTokens,
+        Some("max_tokens" | "model_context_window_exceeded") => FinishReason::MaxTokens,
         Some("stop_sequence") => FinishReason::StopSequence,
         Some("tool_use") => FinishReason::ToolUse,
         Some("refusal") => {
@@ -516,7 +516,10 @@ fn map_anthropic_stop_reason(
                 Some("bio") => SafetyCategory::Bio,
                 Some("frontier_llm") => SafetyCategory::FrontierLlm,
                 Some("general_harms") => SafetyCategory::GeneralHarms,
-                _ => SafetyCategory::Safety,
+                Some(other) => SafetyCategory::Other {
+                    reason: other.to_string(),
+                },
+                None => SafetyCategory::Safety,
             };
             FinishReason::Filtered { reason: category }
         }

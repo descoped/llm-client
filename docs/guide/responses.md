@@ -47,7 +47,7 @@ adapters and the streaming aggregator normalize `end_turn` to `tool_use` wheneve
 | Variant | Meaning |
 | --- | --- |
 | `end_turn` | Model finished naturally with no tool calls |
-| `max_tokens` | Output reached `max_tokens` (`length`, `MAX_TOKENS`, or OpenAI `incomplete` with `max_output_tokens`) |
+| `max_tokens` | Output was cut off at `max_tokens` (`length`, `MAX_TOKENS`, or OpenAI `incomplete` with `max_output_tokens`) or at the end of the context window (Anthropic `model_context_window_exceeded`) |
 | `stop_sequence` | Output matched a stop sequence (Anthropic `stop_sequence`) |
 | `tool_use` | Model emitted one or more tool calls |
 | `filtered` | Output was blocked or refused; carries `reason: SafetyCategory` |
@@ -75,7 +75,7 @@ sets `finish_reason` to `filtered` with `safety`. When Gemini returns `promptFee
 | `bio` | Anthropic `stop_details.category = "bio"` |
 | `frontier_llm` | Anthropic `stop_details.category = "frontier_llm"` |
 | `general_harms` | Anthropic `stop_details.category = "general_harms"` |
-| `other` | Unrecognized vendor stop or filter string preserved verbatim in `reason` (including OpenAI `response.failed`) |
+| `other` | Unrecognized vendor stop, filter or refusal category preserved verbatim in `reason` (including OpenAI `response.failed`) |
 
 ## Token usage accounting
 
