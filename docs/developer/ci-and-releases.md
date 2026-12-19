@@ -115,8 +115,8 @@ Each configured target runs these checks in order.
    finish reason (`end_turn`, `max_tokens`, or `stop_sequence`).
 2. `stream_text`: streaming dispatch fed through `StreamAggregator`, verifying at least one text delta chunk and a
    complete finalized response.
-3. `tool_roundtrip`: a `get_weather` tool call on turn 1, asked for in the prompt with tool choice `auto` (the Claude
-   5.5 models and Fable 5.2 refuse a forced tool choice), followed by a turn 2 `ToolResult` with tool choice set to
+3. `tool_roundtrip`: a `get_weather` tool call on turn 1, asked for in the prompt with tool choice `auto` (Claude Opus
+   5.5, Sonnet 5.5 and Fable 5.2 refuse a forced tool choice), followed by a turn 2 `ToolResult` with tool choice set to
    none. A turn 1 that fails with no tool call means the model answered in text instead (a small local model behind
    `compat` can), not that the client is wrong.
 4. `structured_output`: JSON Schema response format (`smoke_answer`) verifying valid JSON with `ok: true` and
@@ -149,15 +149,14 @@ map (`openrouter` has no `prompt_cache`):
 | `cancel_stream` | Cancelling after the first text delta ends the stream as `cancelled`. |
 | `error_unknown_model`, `error_bad_key` | The vendor's refusals surface as `status` `404` (`400` on `openrouter`) and `401` (`400` for a key on `gemini`). |
 
-A model may refuse a request feature with a `400` (Opus 5.5 and Fable 5.2 refuse `reasoning: none`, and with Sonnet 5.5 a forced
-tool choice; current Claude models refuse the sampling parameters; OpenAI's reasoning models refuse the sampling parameters
-and some reasoning levels, and its models without reasoning refuse every level and `structured_reasoning`; Gemini's pro
-models refuse `reasoning: minimal`). The check
-then reports `refused_by_model`, or names the refused value in the `reasoning` and `sampling` lines, instead of failing:
-the client sent what the spec says, and the vendor decided. An OpenAI model also decides for itself whether to reason: a
-`thinking_replay` turn 1 that comes back without reasoning is reported as `not_reasoned` and replayed without it, as a
-reply that reads nothing from the cache is reported as `not_cached`. The summary lists the refused checks and values and
-what a model left out.
+A model may refuse a request feature with a `400` (Opus 5.5 and Fable 5.2 refuse `reasoning: none`; those two and Sonnet
+5.5 refuse a forced tool choice; current Claude models refuse the sampling parameters; OpenAI's reasoning models refuse
+the sampling parameters and some reasoning levels, and its models without reasoning refuse every level and
+`structured_reasoning`; Gemini's pro models refuse `reasoning: minimal`). The check then reports `refused_by_model`, or
+names the refused value in the `reasoning` and `sampling` lines, instead of failing: the client sent what the spec says,
+and the vendor decided. An OpenAI model also decides for itself whether to reason: a `thinking_replay` turn 1 that comes
+back without reasoning is reported as `not_reasoned` and replayed without it, as a reply that reads nothing from the
+cache is reported as `not_cached`. The summary lists the refused checks and values and what a model left out.
 
 Each target makes at most five paid calls per language (32 for `anthropic`, `openai` and `gemini`, 30 for `openrouter`;
 refusals and the error checks are not billed), and a target stops at its first failed check. A target that fails in one

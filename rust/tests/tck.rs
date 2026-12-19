@@ -9,7 +9,8 @@ use descoped_llm_client::cassette::{
 };
 use descoped_llm_client::credential::{ProviderAuthMode, ProviderCredential};
 use descoped_llm_client::error::{
-    AggregatorError, LlmProviderError, ModelRouteError, ProfileError, UpstreamTimeoutPhase,
+    AggregatorError, CoercionError, LlmProviderError, ModelRouteError, ProfileError,
+    UpstreamTimeoutPhase,
 };
 use descoped_llm_client::profile::{ProviderKind, ProviderProfile, ProviderProfileParams};
 use descoped_llm_client::provider::{ChunkStream, ClientOptions, LlmProvider, collect_stream};
@@ -585,8 +586,18 @@ fn run_schema_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<St
                             name: tool_name.into(),
                         }
                     && match extracted {
-                        Ok(map) => Value::Object(map.clone()) == exp["extracted"],
-                        Err(_) => false,
+                        Ok(map) => exp.get("extracted") == Some(&Value::Object(map.clone())),
+                        Err(CoercionError::NoToolUseBlock) => {
+                            exp.get("error") == Some(&json!({"kind": "no_tool_use_block"}))
+                        }
+                        Err(CoercionError::ToolNameMismatch { expected, found }) => {
+                            exp.get("error")
+                                == Some(&json!({
+                                    "kind": "tool_name_mismatch",
+                                    "expected": expected,
+                                    "found": found,
+                                }))
+                        }
                     }
             }
             other => panic!("unknown schema op {other}"),

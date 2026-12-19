@@ -37,6 +37,7 @@ from descoped_llm_client import (
     CapabilityUnsupportedErrorDetail,
     ChunkStream,
     ClientOptions,
+    CoercionError,
     ContentBlock,
     ContextExceededErrorDetail,
     DialectViolationError,
@@ -512,11 +513,14 @@ def _run_schema_vectors(root: pathlib.Path, passed: list[str], failed: list[str]
             tool_name = case["tool_name"]
             tool_def, choice = coerce_via_tool_use(tool_name, "coerce", case["schema"])
             resp = LlmResponse.from_dict(case["response"])
-            extracted = extract_coerced_response(resp, tool_name)
+            try:
+                outcome: dict[str, Any] = {"extracted": extract_coerced_response(resp, tool_name)}
+            except CoercionError as err:
+                outcome = {"error": dataclasses.asdict(err.detail)}
             ok = (
                 tool_def.name == tool_name
                 and choice == ToolChoiceTool(name=tool_name)
-                and extracted == exp["extracted"]
+                and outcome == exp
             )
         else:
             raise AssertionError(f"unknown schema operation {op!r}")

@@ -600,11 +600,19 @@ function runSchemaVectors(passed: string[], failed: string[]): void {
       const toolName = c.tool_name!;
       const [def, choice] = coerceViaToolUse(toolName, "coerce", c.schema);
       const resp = parseLlmResponse(c.response);
-      const extracted = extractCoercedResponse(resp, toolName);
+      let outcome: Record<string, unknown>;
+      try {
+        outcome = { extracted: extractCoercedResponse(resp, toolName) };
+      } catch (err) {
+        if (!(err instanceof ToolCoercionError)) {
+          throw err;
+        }
+        outcome = { error: err.error };
+      }
       ok =
         def.name === toolName &&
         deepEqual(choice, { kind: "tool", name: toolName }) &&
-        deepEqual(extracted, c.expected.extracted);
+        deepEqual(outcome, c.expected);
     }
     if (ok) {
       passed.push(c.id);
