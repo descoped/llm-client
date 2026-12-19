@@ -9,6 +9,7 @@ import {
   ProviderCredential,
   ProviderProfile,
   RecordingProvider,
+  ResilientRetry,
   responseToolUses,
   StreamAggregator,
   systemMessage,
@@ -16,10 +17,12 @@ import {
   toolResultBlock,
   toolResultsMessage,
   userMessage,
+  type AttemptEndEvent,
   type ClientOptions,
   type ContentBlock,
   type FinishReason,
   type JsonObject,
+  type LlmObserver,
   type LlmProvider,
   type LlmRequest,
   type LlmResponse,
@@ -392,6 +395,31 @@ export async function runSmokeTarget(
 // and `badKey` holds a credential the vendor refuses.
 
 type ToolUseBlock = Extract<ContentBlock, { kind: "tool_use" }>;
+
+/** Prints one line per attempt the retry policy retried, so a run shows how it rode out a busy vendor. */
+function retryReporter(targetName: string): LlmObserver {
+  return {
+    onAttemptEnd(event: AttemptEndEvent): void {
+      const retry = event.retry;
+      if (retry === undefined) {
+        return;
+      }
+      const status = event.http_status === undefined ? "none" : String(event.http_status);
+      console.info(
+        `[smoke] retry target=${targetName} attempt=${event.attempt} status=${status} delay_ms=${retry.delay_ms} source=${retry.source}`,
+      );
+    },
+    onCallEnd(): void {},
+  };
+}
+
+/**
+ * The options a smoke target runs with: `ResilientRetry`, as a caller that wants to ride out a busy
+ * vendor would choose, and an observer that reports each retry, on top of `base`.
+ */
+function smokeOptions(targetName: string, base: ClientOptions = {}): ClientOptions {
+  return { ...base, retryPolicy: new ResilientRetry(), observer: retryReporter(targetName) };
+}
 
 function badKeyProvider(
   vendor: EdgeVendor,
@@ -1211,7 +1239,11 @@ describe("@descoped/llm-client live smoke harness", () => {
 
           const { profile, credential } = scenario.build(begin.base_url);
           try {
-            using provider = createProvider(profile, credential, SELFTEST_OPTIONS);
+            using provider = createProvider(
+              profile,
+              credential,
+              smokeOptions(scenario.targetName, SELFTEST_OPTIONS),
+            );
             const edges = edgeVendor(profile.kind);
             await runSmokeTarget(provider, scenario.targetName, scenario.model, edges);
             if (edges !== undefined) {
@@ -1272,7 +1304,7 @@ describe("@descoped/llm-client live smoke harness", () => {
           // The recorder passes every call through and keeps the unary replies, so a passing
           // target leaves a cassette at no extra cost.
           // Closing the recorder closes `direct`, the provider it wraps.
-          const direct = createProvider(profile, credential);
+          const direct = createProvider(profile, credential, smokeOptions(target.targetName));
           using recorder = new RecordingProvider(direct);
           // Only the direct vendors run the edge checks (azure and compat are also
           // openai_compatible, openrouter fronts other vendors).
