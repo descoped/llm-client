@@ -13,7 +13,10 @@ import type { TokenUsage } from "./types.js";
 
 export const DEFAULT_MIN_LIMIT = 1;
 export const DEFAULT_MAX_LIMIT = 64;
-/** The default starts at `maxLimit`: the limit stays open until a vendor says it is busy. */
+/**
+ * The default `maxLimit`: the limit stays open until a vendor says it is busy. It does not follow a
+ * `maxLimit` the caller sets.
+ */
 export const DEFAULT_INITIAL_LIMIT = DEFAULT_MAX_LIMIT;
 export const DEFAULT_DECREASE_FACTOR = 0.7;
 export const DEFAULT_HINTED_DECREASE_FACTOR = 0.5;
@@ -144,11 +147,13 @@ function limitParam(value: unknown, defaultValue: number, field: string): number
 }
 
 function factorParam(value: unknown, defaultValue: number, field: string): number {
-  const factor = value ?? defaultValue;
-  if (typeof factor !== "number" || !(factor > 0 && factor < 1)) {
+  if (value === undefined) {
+    return defaultValue;
+  }
+  if (typeof value !== "number" || !(value > 0 && value < 1)) {
     return refuse(`${field} must lie in (0, 1)`);
   }
-  return factor;
+  return value;
 }
 
 function keyParam(value: unknown): AimdKey {
@@ -173,7 +178,9 @@ function resolveAimdParams(params: AimdParams): ResolvedAimdParams {
     refuse("maxLimit must not be below minLimit");
   }
   if (initialLimit < minLimit || initialLimit > maxLimit) {
-    refuse("initialLimit must lie between minLimit and maxLimit");
+    refuse(
+      "initialLimit must lie between minLimit and maxLimit; the default does not follow a lower maxLimit",
+    );
   }
   return {
     key: keyParam(raw["key"]),

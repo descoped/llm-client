@@ -79,6 +79,25 @@ func ParseDelayHint(headers http.Header, now time.Time) (time.Duration, bool) {
 	return delta.Truncate(time.Millisecond), true
 }
 
+// isOpenAIQuotaCode reports whether an OpenAI-family error.code says the account's credit, spend or
+// billing limit is reached (spec §6.2.4).
+func isOpenAIQuotaCode(code string) bool {
+	switch code {
+	case "insufficient_quota", "credit_balance_exhausted",
+		"project_spend_limit_exceeded", "organization_spend_limit_exceeded":
+		return true
+	}
+	return false
+}
+
+// quotaOrRate is the reason of a vendor's rate limit.
+func quotaOrRate(quota bool) RateLimitReason {
+	if quota {
+		return RateLimitReasonQuota
+	}
+	return RateLimitReasonRate
+}
+
 // RateLimitReasonFor reads the reason of a 429 from its error body (spec §6.2.4): quota when the body
 // says the account's credit, spend or billing limit is reached, else rate. A body that is not JSON, or
 // lacks the vendor's field, gives rate.
@@ -89,11 +108,7 @@ func RateLimitReasonFor(kind ProviderKind, body []byte) RateLimitReason {
 		if val, err := decodeJSONMap(body); err == nil {
 			errObj, _ := jsonMap(val, "error")
 			code, _ := jsonString(errObj, "code")
-			switch code {
-			case "insufficient_quota", "credit_balance_exhausted",
-				"project_spend_limit_exceeded", "organization_spend_limit_exceeded":
-				quota = true
-			}
+			quota = isOpenAIQuotaCode(code)
 		}
 	case ProviderKindAnthropic:
 		if val, err := decodeJSONMap(body); err == nil {
@@ -108,10 +123,7 @@ func RateLimitReasonFor(kind ProviderKind, body []byte) RateLimitReason {
 		}
 	case ProviderKindOpenRouter:
 	}
-	if quota {
-		return RateLimitReasonQuota
-	}
-	return RateLimitReasonRate
+	return quotaOrRate(quota)
 }
 
 const (

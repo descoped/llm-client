@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 
 DEFAULT_MIN_LIMIT: int = 1
 DEFAULT_MAX_LIMIT: int = 64
-#: The limit stays open until a vendor says it is busy.
+#: The limit stays open until a vendor says it is busy; it does not follow a caller's `max_limit`.
 DEFAULT_INITIAL_LIMIT: int = DEFAULT_MAX_LIMIT
 DEFAULT_DECREASE_FACTOR: float = 0.7
 DEFAULT_HINTED_DECREASE_FACTOR: float = 0.5
@@ -150,7 +150,8 @@ class AimdParams:
             )
         if not min_limit <= initial <= max_limit:
             raise LlmProviderError.configuration(
-                "AimdParams: initial_limit must lie between min_limit and max_limit"
+                "AimdParams: initial_limit must lie between min_limit and max_limit; "
+                "the default does not follow a lower max_limit"
             )
         for name in ("decrease_factor", "hinted_decrease_factor"):
             factor = getattr(self, name)

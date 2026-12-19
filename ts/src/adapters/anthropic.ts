@@ -41,8 +41,11 @@ import {
   extractSingleSystemText,
   jsonBody,
   nonNegIntField,
+  rateLimitReason,
   sumTokenCounts,
 } from "./shared.js";
+
+const utf8Encoder = new TextEncoder();
 
 export const ANTHROPIC_DEFAULT_BASE_URL = "https://api.anthropic.com";
 export const ANTHROPIC_VERSION = "2023-06-01";
@@ -753,7 +756,7 @@ class AnthropicStreamTranslator {
           throw LlmClientError.transient(500, formatted);
         }
         if (errType === "rate_limit_error") {
-          throw LlmClientError.rateLimited("rate");
+          throw LlmClientError.rateLimited(rateLimitReason("anthropic", utf8Encoder.encode(data)));
         }
         const lower = msg.toLowerCase();
         if (

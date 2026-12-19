@@ -134,6 +134,9 @@ describe("shipped policy parameters", () => {
     { budgetCapacity: -1 },
     { budgetRetryCost: 1.5 },
     { budgetSuccessCredit: "1" },
+    { maxRetries: null },
+    { budgetCapacity: null },
+    { random: null },
     { bogus: 1 },
   ])("ResilientRetry refuses %j", (params) => {
     expect(() => new ResilientRetry(params as never)).toThrow(LlmClientError);
@@ -330,6 +333,13 @@ describe("retry policy onSuccess", () => {
 });
 
 describe("AimdLimiter queue", () => {
+  it.each([{ initialLimit: null }, { decreaseFactor: null }, { hintedDecreaseFactor: null }])(
+    "refuses %j",
+    (params) => {
+      expect(() => new AimdLimiter(params as never)).toThrow(LlmClientError);
+    },
+  );
+
   it("a waiting attempt is admitted when a place is released", async () => {
     const limiter = new AimdLimiter({ initialLimit: 1, maxQueueWaitMs: 5_000 });
     const first = await limiter.acquire(call("m"));

@@ -115,7 +115,14 @@ public final class ResilientRetry implements RetryPolicy {
     public void onSuccess(CallInfo info) {
         int capacity = budget.capacity();
         int credit = budget.successCredit();
-        tokens.updateAndGet(held -> (int) Math.min((long) held + credit, capacity));
+        while (true) {
+            int held = tokens.get();
+            int next = (int) Math.min((long) held + credit, capacity);
+            // A full budget is read, not written.
+            if (next == held || tokens.compareAndSet(held, next)) {
+                return;
+            }
+        }
     }
 
     /** Whether a retry of this error is paid from the budget: {@code transient} and {@code http}. */

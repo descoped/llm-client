@@ -14,9 +14,18 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 
 /** Shared internal utilities for wire protocol adapters. */
 public final class AdapterSupport {
+    /** The OpenAI-family {@code error.code} values that mean the account's quota is spent. */
+    private static final Set<String> OPENAI_QUOTA_CODES =
+            Set.of(
+                    "insufficient_quota",
+                    "credit_balance_exhausted",
+                    "project_spend_limit_exceeded",
+                    "organization_spend_limit_exceeded");
+
     private AdapterSupport() {}
 
     /** Scoped outbound auth header applier backed by the provider-owned secret copy (heap by default, guarded native memory when opted in). */
@@ -290,6 +299,14 @@ public final class AdapterSupport {
      * @param fallbackMessage fallback diagnostic message when {@code classified} is null
      */
     public record OpenAiErrorParse(LlmProviderError classified, String fallbackMessage) {}
+
+    /**
+     * Whether an OpenAI-family {@code error.code} says the account's credit or spend limit is
+     * reached ({@code spec/v0.1.md} §6.2.4).
+     */
+    public static boolean isOpenAiQuotaCode(String code) {
+        return OPENAI_QUOTA_CODES.contains(code);
+    }
 
     /**
      * Classifies OpenAI-family {@code { error: { code, type, message } }} error bodies.

@@ -1,4 +1,6 @@
-use crate::adapters::{extract_single_system_text, parse_openai_error, parse_openai_models_list};
+use crate::adapters::{
+    extract_single_system_text, is_openai_quota_code, parse_openai_error, parse_openai_models_list,
+};
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::egress::{
     CallSpec, ErrorResponse, HttpEgress, classify_generic_status, sensitive_header_value,
@@ -788,9 +790,14 @@ impl ResponsesStreamTranslator {
                         requested_tokens: None,
                     });
                 }
-                if code == Some("rate_limit_exceeded") || ty == Some("rate_limit_error") {
+                let quota = code.is_some_and(is_openai_quota_code);
+                if quota || code == Some("rate_limit_exceeded") || ty == Some("rate_limit_error") {
                     return Err(LlmProviderError::RateLimited {
-                        reason: RateLimitReason::Rate,
+                        reason: if quota {
+                            RateLimitReason::Quota
+                        } else {
+                            RateLimitReason::Rate
+                        },
                         retry_after_seconds: None,
                     });
                 }

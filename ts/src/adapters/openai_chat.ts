@@ -41,6 +41,7 @@ import {
   decodeUtf8Lossy,
   encodePathSegment,
   encodeQueryValue,
+  isOpenAiQuotaCode,
   jsonBody,
   jsonInString,
   nonNegIntField,
@@ -841,8 +842,14 @@ function classifyChatErrorObject(
   ) {
     return LlmClientError.contextExceeded(model);
   }
-  if (ty === "rate_limit_error" || code === "rate_limit_exceeded" || statusNum === 429) {
-    return LlmClientError.rateLimited("rate");
+  const quota = !isOpenRouter && isOpenAiQuotaCode(code);
+  if (
+    quota ||
+    ty === "rate_limit_error" ||
+    code === "rate_limit_exceeded" ||
+    statusNum === 429
+  ) {
+    return LlmClientError.rateLimited(quota ? "quota" : "rate");
   }
   // The detail names the vendor's error type, never the HTTP status (a field of its own, spec §2.6).
   if (statusNum !== undefined && statusNum >= 500 && statusNum <= 599) {

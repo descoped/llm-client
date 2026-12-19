@@ -12,7 +12,8 @@ import (
 
 // The parameters of AimdCore and AimdLimiter (spec §6.2.6).
 const (
-	// DefaultInitialLimit is DefaultMaxLimit: the limit stays open until a vendor says it is busy.
+	// DefaultInitialLimit is DefaultMaxLimit: the limit stays open until a vendor says it is busy. It
+	// does not follow a MaxLimit the caller sets.
 	DefaultInitialLimit         = DefaultMaxLimit
 	DefaultMinLimit             = 1
 	DefaultMaxLimit             = 64
@@ -127,7 +128,7 @@ func (p AimdParams) validate() error {
 		return refuse("MaxLimit must not be below MinLimit")
 	}
 	if p.InitialLimit < p.MinLimit || p.InitialLimit > p.MaxLimit {
-		return refuse("InitialLimit must lie between MinLimit and MaxLimit")
+		return refuse("InitialLimit must lie between MinLimit and MaxLimit; the default does not follow a lower MaxLimit")
 	}
 	for _, f := range []struct {
 		name  string

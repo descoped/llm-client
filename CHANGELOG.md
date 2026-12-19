@@ -13,8 +13,8 @@ All notable changes to `descoped/llm-client` are documented here.
 - **Breaking, all five languages:** `ClientOptions.retry_policy` replaces `max_rate_limit_retries`,
   `retry_backoff_base`, `retry_backoff_ceiling` and `max_retry_after`. The values are now parameters of the shipped
   `RateLimitRetry`, which stays the default with today's semantics: only a `429` rate limit is retried, at most 6
-  times, waiting the vendor's delay hint capped at 60 s, else backoff from 0.5 s to 8 s (spec §6.2). Callers that set
-  none of the four fields need no change.
+  times, waiting the vendor's delay hint (`retry-after-ms`, else `Retry-After`) capped at 60 s, else backoff from
+  0.5 s to 8 s (spec §6.2). Callers that set none of the four fields need no change.
 - **All five languages:** the backoff without a delay hint uses equal jitter: each wait falls in the upper half of its
   cap (`250`..`500` ms for the first retry with the defaults), so callers that hit a limit together stop retrying in
   step. The random draw is a parameter, so tests and the TCK fix it.
@@ -62,6 +62,20 @@ All notable changes to `descoped/llm-client` are documented here.
   (rounded up to whole milliseconds) when no `Retry-After` header gives one; the daily quota's `"1s"` is ignored. The
   hint reaches the retry policy, the limiter and `retry_after_seconds` as a header's does. Neither rule reads the
   message text (spec §6.2.4).
+- **All five languages:** a rate limit reported inside a stream carries the `reason` its event gives, as a `429`'s body
+  does. An Anthropic `rate_limit_error` with `details.error_code` `enforced_spend_limit_reached` is `quota` instead of
+  `rate`, and an OpenAI Responses `error` event or a Chat Completions error object with a quota code such as
+  `insufficient_quota` is `rate_limited` with `reason: "quota"` instead of `status` `400` (spec §6.2.4, §7).
+- **Spec, guide and Python README:** `AimdLimiter`'s default `initial_limit` is `64` and does not follow a `max_limit`
+  the caller sets: a `max_limit` below `64` needs an `initial_limit` too. The text said it starts at `max_limit`; the
+  `configuration` error now says so as well.
+- **TypeScript:** `null` for a count, `random` or a decrease factor of the shipped policies and limiter is refused with
+  `configuration` instead of read as the default.
+- **TypeScript:** a Gemini `retryDelay` with more digits than a protobuf duration can have is refused before it is parsed
+  as a number, so a hostile body costs no large-integer work. The result is the same.
+- **Go:** refilling a `ResilientRetry` budget whose capacity is near the largest `int` no longer overflows to a negative
+  count, and the methods of a zero `ResilientRetry` no longer panic: it never retries.
+- **Python:** a cancellation raised inside a policy's `on_success` closes the response and reports the attempt once.
 - **All five languages:** an error event Gemini sends inside a stream after its `2xx` head
   (`{"error": {"code": 503, "status": "UNAVAILABLE", …}}`) ends the stream with the typed error that body gives, such
   as `transient` `503` with detail `UNAVAILABLE: …`, instead of a `parse` error about a missing finish reason. It is

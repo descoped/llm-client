@@ -329,7 +329,7 @@ _CHAT_COMPLETION = (
 )
 
 
-async def _dispatch_to_a_2xx_server(policy: Any) -> str:
+async def _dispatch_to_a_2xx_server(policy: Any, observer: Any = None) -> str:
     """Dispatches once to a loopback server that answers `200` with a chat completion."""
 
     async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -357,7 +357,7 @@ async def _dispatch_to_a_2xx_server(policy: Any) -> str:
             base_url=f"http://127.0.0.1:{port}",
         )
     )
-    provider = create_provider(profile, None, ClientOptions(retry_policy=policy))
+    provider = create_provider(profile, None, ClientOptions(retry_policy=policy, observer=observer))
     try:
         return (await provider.dispatch(_request())).text
     finally:
@@ -382,6 +382,30 @@ async def test_a_raising_on_success_is_contained() -> None:
     policy = _RaisingOnSuccess()
     assert await _dispatch_to_a_2xx_server(policy) == "pong"
     assert policy.successes == [_loopback_call()]
+
+
+class _CancelledOnSuccess(_RaisingOnSuccess):
+    def on_success(self, info: CallInfo) -> None:
+        raise asyncio.CancelledError
+
+
+async def test_a_cancellation_in_on_success_closes_the_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # It propagates (spec §1.7): the response is closed and its attempt is reported once.
+    closed: list[int] = []
+    aclose = httpx.Response.aclose
+
+    async def recording(self: httpx.Response) -> None:
+        closed.append(self.status_code)
+        await aclose(self)
+
+    monkeypatch.setattr(httpx.Response, "aclose", recording)
+    observer = _Attempts()
+    with pytest.raises(asyncio.CancelledError):
+        await _dispatch_to_a_2xx_server(_CancelledOnSuccess(), observer)
+    assert closed == [200]
+    assert [event.http_status for event in observer.events] == [200]
 
 
 async def test_a_policy_without_on_success_is_still_a_retry_policy() -> None:

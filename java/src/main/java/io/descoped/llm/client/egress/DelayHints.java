@@ -2,6 +2,7 @@ package io.descoped.llm.client.egress;
 
 import io.descoped.llm.client.ProviderKind;
 import io.descoped.llm.client.error.RateLimitReason;
+import io.descoped.llm.client.internal.adapters.AdapterSupport;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
 import java.time.Duration;
@@ -17,7 +18,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
@@ -29,14 +29,6 @@ final class DelayHints {
     private static final DateTimeFormatter ASCTIME_FORMATTER =
             DateTimeFormatter.ofPattern("EEE MMM ppd HH:mm:ss yyyy", Locale.US)
                     .withZone(ZoneOffset.UTC);
-
-    /** The OpenAI-family {@code error.code} values that mean the account's quota is spent. */
-    private static final Set<String> OPENAI_QUOTA_CODES =
-            Set.of(
-                    "insufficient_quota",
-                    "credit_balance_exhausted",
-                    "project_spend_limit_exceeded",
-                    "organization_spend_limit_exceeded");
 
     private static final String GEMINI_QUOTA_FAILURE = "type.googleapis.com/google.rpc.QuotaFailure";
     private static final String GEMINI_RETRY_INFO = "type.googleapis.com/google.rpc.RetryInfo";
@@ -78,7 +70,7 @@ final class DelayHints {
                     case OPENAI, OPENAI_COMPATIBLE ->
                             errorObject(body)
                                     .flatMap(error -> error.getString("code"))
-                                    .filter(OPENAI_QUOTA_CODES::contains)
+                                    .filter(AdapterSupport::isOpenAiQuotaCode)
                                     .isPresent();
                     case ANTHROPIC ->
                             errorObject(body)

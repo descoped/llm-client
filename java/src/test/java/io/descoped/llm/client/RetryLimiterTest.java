@@ -29,6 +29,12 @@ import io.descoped.llm.client.observer.CallEndEvent;
 import io.descoped.llm.client.observer.LlmObserver;
 import io.descoped.llm.client.observer.Operation;
 import io.descoped.llm.client.observer.RetrySource;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -236,6 +242,84 @@ final class RetryLimiterTest {
             policy.onSuccess(call("m"));
         }
         assertEquals(50, policy.budgetTokens());
+    }
+
+    /** A fault inside {@code onSuccess} is contained and ignored: the call succeeds (spec section 6.2.2). */
+    @Test
+    void aThrowingOnSuccessIsIgnored() throws Exception {
+        byte[] body =
+                """
+                {"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"pong"},"finish_reason":"stop"}]}"""
+                        .getBytes(StandardCharsets.UTF_8);
+        RetryPolicy throwing =
+                new RetryPolicy() {
+                    @Override
+                    public RetryDecision decide(RetryContext context) {
+                        return RetryDecision.stop();
+                    }
+
+                    @Override
+                    public void onSuccess(CallInfo info) {
+                        throw new IllegalStateException("onSuccess fails");
+                    }
+                };
+        try (ServerSocket listener = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+                ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            Future<?> served =
+                    executor.submit(
+                            () -> {
+                                answerOnce(listener, body);
+                                return null;
+                            });
+            ProviderProfile profile =
+                    ProviderProfile.of(
+                            ProviderProfileParams.builder(
+                                            "loopback", ProviderKind.OPENAI_COMPATIBLE)
+                                    .baseUrl("http://127.0.0.1:" + listener.getLocalPort())
+                                    .build());
+            try (LlmProvider provider =
+                    LlmProviders.create(
+                            profile, null, ClientOptions.builder().retryPolicy(throwing).build())) {
+                assertEquals(
+                        "pong",
+                        provider.dispatch(
+                                        LlmRequest.builder("m", List.of(Message.user("ping")), 16)
+                                                .build(),
+                                        CancellationToken.create())
+                                .text());
+            }
+            served.get(5, TimeUnit.SECONDS);
+        }
+    }
+
+    /** Reads one request, its body included, and answers it with {@code 200} and {@code body}. */
+    private static void answerOnce(ServerSocket listener, byte[] body) throws Exception {
+        try (Socket conn = listener.accept()) {
+            InputStream in = conn.getInputStream();
+            StringBuilder head = new StringBuilder();
+            while (head.indexOf("\r\n\r\n") < 0) {
+                int b = in.read();
+                assertTrue(b >= 0, "the request ended early");
+                head.append((char) b);
+            }
+            int length =
+                    head.toString()
+                            .lines()
+                            .filter(l -> l.regionMatches(true, 0, "content-length:", 0, 15))
+                            .mapToInt(l -> Integer.parseInt(l.substring(15).trim()))
+                            .findFirst()
+                            .orElseThrow();
+            assertEquals(length, in.readNBytes(length).length);
+            OutputStream out = conn.getOutputStream();
+            out.write(
+                    ("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\n"
+                                    + "content-length: "
+                                    + body.length
+                                    + "\r\n\r\n")
+                            .getBytes(StandardCharsets.US_ASCII));
+            out.write(body);
+            out.flush();
+        }
     }
 
     @Test

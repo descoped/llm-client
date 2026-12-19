@@ -246,6 +246,11 @@ const OPENAI_QUOTA_CODES: ReadonlySet<string> = new Set([
   "organization_spend_limit_exceeded",
 ]);
 
+/** Whether an OpenAI-family `error.code` says the account's credit or spend limit is reached. */
+export function isOpenAiQuotaCode(code: unknown): boolean {
+  return typeof code === "string" && OPENAI_QUOTA_CODES.has(code);
+}
+
 /**
  * The `reason` of a `429` (`spec/v0.1.md` §6.2.4): `quota` when the error body says the account's
  * credit, spend or billing limit is reached, else `rate`. A body that is not JSON, or lacks the
@@ -262,11 +267,9 @@ export function rateLimitReason(kind: ProviderKind, body: Uint8Array): RateLimit
   let quota: boolean;
   switch (kind) {
     case "openai":
-    case "openai_compatible": {
-      const code = error()?.["code"];
-      quota = typeof code === "string" && OPENAI_QUOTA_CODES.has(code);
+    case "openai_compatible":
+      quota = isOpenAiQuotaCode(error()?.["code"]);
       break;
-    }
     case "anthropic":
       quota = asRecord(error()?.["details"])?.["error_code"] === "enforced_spend_limit_reached";
       break;
@@ -366,7 +369,12 @@ function parseProtoDuration(text: string): number | undefined {
   if (m === null) {
     return undefined;
   }
-  const seconds = BigInt(m[1] as string);
+  // The range has 12 digits: a longer number is refused before it is parsed.
+  const digits = (m[1] as string).replace(/^0+(?=[0-9])/, "");
+  if (digits.length > 12) {
+    return undefined;
+  }
+  const seconds = BigInt(digits);
   if (seconds > MAX_PROTO_DURATION_SECONDS) {
     return undefined;
   }

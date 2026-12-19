@@ -157,7 +157,7 @@
             },
             "error": {
               "type": "object",
-              "description": "Spec §8.2: the error's kind and the fields a runner compares; any other key is refused so a misspelled one cannot pass unchecked.",
+              "description": "Spec §8.2: the error's kind and the fields a runner compares; any other key, or one the kind does not have, is refused so it cannot pass unchecked.",
               "additionalProperties": false,
               "required": ["kind"],
               "properties": {
@@ -170,6 +170,16 @@
                 "capability": { "type": "string" },
                 "detail": { "type": "string" },
                 "message": { "type": "string" }
+              },
+              "dependentSchemas": {
+                "status": { "properties": { "kind": { "enum": ["transient", "status"] } } },
+                "detail": { "properties": { "kind": { "const": "transient" } } },
+                "message": { "properties": { "kind": { "const": "status" } } },
+                "reason": { "properties": { "kind": { "const": "rate_limited" } } },
+                "retry_after_seconds": { "properties": { "kind": { "const": "rate_limited" } } },
+                "phase": { "properties": { "kind": { "const": "upstream_timeout" } } },
+                "model": { "properties": { "kind": { "const": "context_exceeded" } } },
+                "capability": { "properties": { "kind": { "const": "capability_unsupported" } } }
               }
             },
             "min_chunks": { "type": "integer", "minimum": 0 },

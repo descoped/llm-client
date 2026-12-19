@@ -1,5 +1,6 @@
 use crate::adapters::{
-    encode_path_segment, encode_query_value, parse_openai_error, parse_openai_models_list,
+    encode_path_segment, encode_query_value, is_openai_quota_code, parse_openai_error,
+    parse_openai_models_list,
 };
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::egress::{
@@ -814,12 +815,18 @@ fn classify_chat_error_body(
                 .and_then(|c| u16::try_from(c).ok());
             let code_str = err_obj.and_then(|o| o.get("code")).and_then(Value::as_str);
             let ty = err_obj.and_then(|o| o.get("type")).and_then(Value::as_str);
-            if code_u16 == Some(429)
+            let quota = !is_openrouter && code_str.is_some_and(is_openai_quota_code);
+            if quota
+                || code_u16 == Some(429)
                 || code_str == Some("rate_limit_exceeded")
                 || ty == Some("rate_limit_error")
             {
                 LlmProviderError::RateLimited {
-                    reason: RateLimitReason::Rate,
+                    reason: if quota {
+                        RateLimitReason::Quota
+                    } else {
+                        RateLimitReason::Rate
+                    },
                     retry_after_seconds: None,
                 }
             } else if let Some(s) = code_u16

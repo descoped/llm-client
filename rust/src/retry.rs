@@ -250,6 +250,7 @@ impl RetryBudget {
                 .is_ok()
     }
 
+    /// Adds `success_credit` tokens, up to `capacity`; a full budget is read, not written.
     fn credit(&self) {
         let RetryBudgetParams {
             capacity,
@@ -259,7 +260,8 @@ impl RetryBudget {
         let _ = self
             .tokens
             .try_update(Ordering::AcqRel, Ordering::Acquire, |held| {
-                Some(held.saturating_add(success_credit).min(capacity))
+                let next = held.saturating_add(success_credit).min(capacity);
+                (next != held).then_some(next)
             });
     }
 }

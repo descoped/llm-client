@@ -12,6 +12,7 @@ from descoped_llm_client.adapters._common import (
     extract_single_system_text,
     is_well_formed,
     json_body,
+    rate_limit_reason,
     sum_token_counts,
 )
 from descoped_llm_client.credential import (
@@ -22,7 +23,7 @@ from descoped_llm_client.credential import (
     _clone_credential,
 )
 from descoped_llm_client.egress import CallSpec, ChunkStream, ErrorResponse, HttpEgress
-from descoped_llm_client.error import LlmProviderError, RateLimitReason
+from descoped_llm_client.error import LlmProviderError
 from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import (
     MAX_MODEL_LIST_PAGES,
@@ -665,7 +666,9 @@ class _AnthropicStreamTranslator:
             if err_ty == "api_error":
                 raise LlmProviderError.transient(status=500, detail=f"api_error: {msg}")
             if err_ty == "rate_limit_error":
-                raise LlmProviderError.rate_limited(RateLimitReason.RATE)
+                raise LlmProviderError.rate_limited(
+                    rate_limit_reason(ProviderKind.ANTHROPIC, data.encode("utf-8"))
+                )
             if err_ty == "invalid_request_error" and _is_anthropic_context_overflow(msg.lower()):
                 raise LlmProviderError.context_exceeded(model=self._model)
             formatted = f"{err_ty}: {msg}" if err_ty else msg

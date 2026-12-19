@@ -33,7 +33,7 @@ public record AimdParams(
     public static final int DEFAULT_MAX_LIMIT = 64;
     /**
      * Default starting limit ({@link #DEFAULT_MAX_LIMIT}, 64): the limit stays open until a vendor
-     * says it is busy.
+     * says it is busy. It does not follow a {@code maxLimit} the caller sets.
      */
     public static final int DEFAULT_INITIAL_LIMIT = DEFAULT_MAX_LIMIT;
     /** Default factor for a busy answer without a delay hint (0.7). */
@@ -63,7 +63,8 @@ public record AimdParams(
             throw refuse("maxLimit must not be below minLimit");
         }
         if (initialLimit < minLimit || initialLimit > maxLimit) {
-            throw refuse("initialLimit must lie between minLimit and maxLimit");
+            throw refuse(
+                    "initialLimit must lie between minLimit and maxLimit; the default does not follow a lower maxLimit");
         }
         if (!(decreaseFactor > 0.0 && decreaseFactor < 1.0)) {
             throw refuse("decreaseFactor must lie in (0, 1)");

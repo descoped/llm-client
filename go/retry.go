@@ -289,13 +289,14 @@ func (b *retryBudget) take() bool {
 	}
 }
 
-// credit adds SuccessCredit tokens, up to Capacity.
+// credit adds SuccessCredit tokens, up to Capacity. It compares with the room left, so a sum past the
+// largest int64 cannot wrap.
 func (b *retryBudget) credit() {
 	capacity, credit := int64(b.params.Capacity), int64(b.params.SuccessCredit)
 	for {
 		held := b.tokens.Load()
-		next := min(held+credit, capacity)
-		if next == held || b.tokens.CompareAndSwap(held, next) {
+		add := min(credit, capacity-held)
+		if add == 0 || b.tokens.CompareAndSwap(held, held+add) {
 			return
 		}
 	}
@@ -305,7 +306,8 @@ func (b *retryBudget) credit() {
 // the call's elapsed time plus the next delay stays within MaxElapsed. The retries of transient and
 // http are paid from a retry budget that successes refill (it implements SuccessRecorder); a retry of a
 // 429 rate limit takes nothing. The budget belongs to the policy value NewResilientRetry returns and is
-// shared by every call and every provider that uses it.
+// shared by every call and every provider that uses it. The zero value never retries and has an empty
+// budget; create a policy with NewResilientRetry.
 type ResilientRetry struct {
 	params     RetryParams
 	maxElapsed time.Duration
@@ -337,10 +339,20 @@ func (p *ResilientRetry) Params() RetryParams { return p.params }
 func (p *ResilientRetry) MaxElapsed() time.Duration { return p.maxElapsed }
 
 // BudgetParams returns the retry budget's parameters.
-func (p *ResilientRetry) BudgetParams() RetryBudgetParams { return p.budget.params }
+func (p *ResilientRetry) BudgetParams() RetryBudgetParams {
+	if p.budget == nil {
+		return RetryBudgetParams{}
+	}
+	return p.budget.params
+}
 
 // BudgetTokens returns the number of tokens the retry budget holds now.
-func (p *ResilientRetry) BudgetTokens() int { return int(p.budget.tokens.Load()) }
+func (p *ResilientRetry) BudgetTokens() int {
+	if p.budget == nil {
+		return 0
+	}
+	return int(p.budget.tokens.Load())
+}
 
 func (p *ResilientRetry) Decide(c RetryContext) RetryDecision {
 	if !retriedBy(c.Error, true) {
@@ -360,7 +372,11 @@ func (p *ResilientRetry) Decide(c RetryContext) RetryDecision {
 }
 
 // OnSuccess adds the budget's SuccessCredit, up to its Capacity.
-func (p *ResilientRetry) OnSuccess(CallInfo) { p.budget.credit() }
+func (p *ResilientRetry) OnSuccess(CallInfo) {
+	if p.budget != nil {
+		p.budget.credit()
+	}
+}
 
 // budgeted reports whether ResilientRetry pays a retry of err from its budget: transient and http only.
 func budgeted(err *LlmProviderError) bool {

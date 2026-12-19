@@ -1,9 +1,9 @@
-use crate::adapters::{encode_query_value, extract_single_system_text};
+use crate::adapters::{encode_query_value, extract_single_system_text, rate_limit_reason};
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::egress::{
     CallSpec, ErrorResponse, HttpEgress, classify_generic_status, sensitive_header_value,
 };
-use crate::error::{LlmProviderError, RateLimitReason};
+use crate::error::LlmProviderError;
 use crate::profile::{ProviderKind, ProviderProfile};
 use crate::provider::{
     ChunkStream, ClientOptions, LlmProvider, MAX_MODEL_LIST_PAGES, preflight_check,
@@ -771,7 +771,7 @@ impl AnthropicStreamTranslator {
                         detail: format!("{err_ty}: {msg}"),
                     },
                     "rate_limit_error" => LlmProviderError::RateLimited {
-                        reason: RateLimitReason::Rate,
+                        reason: rate_limit_reason(ProviderKind::Anthropic, data.as_bytes()),
                         retry_after_seconds: None,
                     },
                     "invalid_request_error" if is_anthropic_context_overflow(msg) => {

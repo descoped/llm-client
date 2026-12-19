@@ -9,6 +9,8 @@ use descoped_llm_client::{
     RateLimitReason, ResilientRetry, RetryBudgetParams, RetryContext, RetryDecision, RetryParams,
     RetryPolicy, RetrySource, create_provider,
 };
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -74,6 +76,66 @@ async fn a_panicking_policy_stops_with_the_attempts_error() {
     );
     assert_eq!(attempts.len(), 1);
     assert_eq!(attempts[0].retry, None);
+}
+
+#[derive(Debug)]
+struct PanickingOnSuccess;
+
+impl RetryPolicy for PanickingOnSuccess {
+    fn decide(&self, _context: &RetryContext) -> RetryDecision {
+        RetryDecision::Stop
+    }
+    fn on_success(&self, _info: &CallInfo) {
+        panic!("on_success panics");
+    }
+}
+
+/// A panic inside `on_success` is contained and ignored: the call succeeds (spec §6.2.2).
+#[tokio::test]
+async fn a_panicking_on_success_is_ignored() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base_url = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut conn, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(conn.try_clone().unwrap());
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            if line.trim_end().is_empty() {
+                break;
+            }
+            if let Some((name, value)) = line.split_once(':')
+                && name.eq_ignore_ascii_case("content-length")
+            {
+                length = value.trim().parse().unwrap();
+            }
+        }
+        reader.read_exact(&mut vec![0; length]).unwrap();
+        let body = r#"{"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"pong"},"finish_reason":"stop"}]}"#;
+        write!(
+            conn,
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+    });
+    let profile = ProviderProfile::new(
+        ProviderProfileParams::new("loopback", ProviderKind::OpenaiCompatible)
+            .with_base_url(base_url),
+    )
+    .unwrap();
+    let options = ClientOptions {
+        retry_policy: Arc::new(PanickingOnSuccess),
+        ..ClientOptions::default()
+    };
+    let response = create_provider(profile, None, options)
+        .unwrap()
+        .dispatch(request(), &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(response.text(), "pong");
+    server.join().unwrap();
 }
 
 #[derive(Debug)]

@@ -853,8 +853,9 @@ func classifyChatStreamError(val, errObj map[string]any, model string, isOpenRou
 	} else {
 		ty, _ := jsonString(errObj, "type")
 		code, _ := jsonString(errObj, "code")
-		if code == "rate_limit_exceeded" || ty == "rate_limit_error" || status == 429 {
-			return NewRateLimitedError(nil)
+		quota := !isOpenRouter && isOpenAIQuotaCode(code)
+		if quota || code == "rate_limit_exceeded" || ty == "rate_limit_error" || status == 429 {
+			return NewRateLimitedErrorWithReason(quotaOrRate(quota), nil)
 		}
 		// The detail names the error's type, then its message; the status is a field of its own.
 		if status >= 500 && status <= 599 {
