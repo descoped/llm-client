@@ -7,7 +7,7 @@ use descoped_llm_client::{
     CancellationToken, ClientOptions, Limiter, LlmObserver, LlmProvider, LlmProviderError,
     LlmRequest, Message, Operation, Permit, ProviderKind, ProviderProfile, ProviderProfileParams,
     RateLimitReason, ResilientRetry, RetryBudgetParams, RetryContext, RetryDecision, RetryParams,
-    RetryPolicy, RetrySource, create_provider,
+    RetryPolicy, RetrySource, collect_stream, create_provider,
 };
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -90,9 +90,11 @@ impl RetryPolicy for PanickingOnSuccess {
     }
 }
 
-/// A panic inside `on_success` is contained and ignored: the call succeeds (spec §6.2.2).
-#[tokio::test]
-async fn a_panicking_on_success_is_ignored() {
+/// Answers one request on loopback with `200` and `body`; returns the base URL and the server.
+fn answer_once(
+    content_type: &'static str,
+    body: &'static str,
+) -> (String, std::thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base_url = format!("http://{}", listener.local_addr().unwrap());
     let server = std::thread::spawn(move || {
@@ -112,14 +114,22 @@ async fn a_panicking_on_success_is_ignored() {
             }
         }
         reader.read_exact(&mut vec![0; length]).unwrap();
-        let body = r#"{"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"pong"},"finish_reason":"stop"}]}"#;
         write!(
             conn,
-            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}",
+            "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}",
             body.len()
         )
         .unwrap();
     });
+    (base_url, server)
+}
+
+const PONG: &str = r#"{"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"pong"},"finish_reason":"stop"}]}"#;
+
+/// A panic inside `on_success` is contained and ignored: the call succeeds (spec §6.2.2).
+#[tokio::test]
+async fn a_panicking_on_success_is_ignored() {
+    let (base_url, server) = answer_once("application/json", PONG);
     let profile = ProviderProfile::new(
         ProviderProfileParams::new("loopback", ProviderKind::OpenaiCompatible)
             .with_base_url(base_url),
@@ -477,18 +487,50 @@ async fn a_waiting_attempt_is_admitted_when_a_later_pause_ends() {
     );
 }
 
-/// `Duration::MAX` turns a deadline off; it does not overflow the clock.
+/// `Duration::MAX` turns a timeout off; it does not overflow the clock, unary or streaming.
 #[tokio::test]
 async fn the_largest_durations_do_not_panic() {
-    let (result, attempts) = dispatch_observed(ClientOptions {
-        unary_deadline: Duration::MAX,
-        stream_idle: Duration::MAX,
-        ..ClientOptions::default()
+    let limiter = AimdLimiter::new(AimdParams {
+        max_queue_wait: Duration::MAX,
+        max_pause: Duration::MAX,
+        ..AimdParams::default()
     })
-    .await;
-    assert!(
-        matches!(result, Err(LlmProviderError::Http { .. })),
-        "{result:?}"
+    .unwrap();
+    let provider = |base_url: String| {
+        let profile = ProviderProfile::new(
+            ProviderProfileParams::new("loopback", ProviderKind::OpenaiCompatible)
+                .with_base_url(base_url),
+        )
+        .unwrap();
+        let options = ClientOptions {
+            connect_timeout: Duration::MAX,
+            unary_deadline: Duration::MAX,
+            awaiting_response: Duration::MAX,
+            stream_idle: Duration::MAX,
+            limiter: Some(Arc::new(limiter.clone())),
+            ..ClientOptions::default()
+        };
+        create_provider(profile, None, options).unwrap()
+    };
+    let cancel = CancellationToken::new();
+
+    let (base_url, server) = answer_once("application/json", PONG);
+    let unary = provider(base_url)
+        .dispatch(request(), &cancel)
+        .await
+        .unwrap();
+    assert_eq!(unary.text(), "pong");
+    server.join().unwrap();
+
+    let (base_url, server) = answer_once(
+        "text/event-stream",
+        "data: {\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"pong\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
     );
-    assert!(!attempts.is_empty());
+    let stream = provider(base_url)
+        .dispatch_stream(request(), &cancel)
+        .await
+        .unwrap();
+    let streamed = collect_stream(stream, |_| {}).await.unwrap();
+    assert_eq!(streamed.text(), "pong");
+    server.join().unwrap();
 }
