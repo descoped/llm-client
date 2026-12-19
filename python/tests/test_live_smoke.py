@@ -84,7 +84,7 @@ class _ThinkingProof(Enum):
 
     # A thinking block's signature (Anthropic).
     SIGNATURE = "signature"
-    # A thinking block's encrypted content (OpenAI).
+    # A thinking block's encrypted content (OpenAI, and OpenRouter's `reasoning_details`).
     ENCRYPTED = "encrypted"
     # A tool call's signature (Gemini's `thoughtSignature` on the `functionCall` part).
     TOOL_SIGNATURE = "tool_signature"
@@ -110,6 +110,10 @@ class _EdgeVendor:
     thinking_proof: _ThinkingProof
     # The status the vendor answers a refused key with.
     bad_key_status: int
+    # The status the vendor answers a model it does not have with.
+    unknown_model_status: int
+    # The adapter offers prompt caching (OpenRouter: no).
+    prompt_cache: bool
     # The prompt is cached on request (Anthropic), so a second call that reads nothing from the
     # cache fails; OpenAI and Gemini cache on their own as best effort, so it is reported as
     # `not_cached`.
@@ -132,6 +136,8 @@ _ANTHROPIC_EDGES = _EdgeVendor(
     none_preflight=False,
     thinking_proof=_ThinkingProof.SIGNATURE,
     bad_key_status=401,
+    unknown_model_status=404,
+    prompt_cache=True,
     cache_guaranteed=True,
     reasoning_optional=False,
 )
@@ -147,6 +153,8 @@ _OPENAI_EDGES = _EdgeVendor(
     none_preflight=False,
     thinking_proof=_ThinkingProof.ENCRYPTED,
     bad_key_status=401,
+    unknown_model_status=404,
+    prompt_cache=True,
     cache_guaranteed=False,
     reasoning_optional=True,
 )
@@ -163,13 +171,33 @@ _GEMINI_EDGES = _EdgeVendor(
     thinking_proof=_ThinkingProof.TOOL_SIGNATURE,
     # Gemini answers a key it does not know with 400 INVALID_ARGUMENT, not 401.
     bad_key_status=400,
+    unknown_model_status=404,
+    prompt_cache=True,
     cache_guaranteed=False,
     reasoning_optional=False,
 )
 
+_OPENROUTER_EDGES = _EdgeVendor(
+    kind=ProviderKind.OPENROUTER,
+    bad_key_profile="smoke-openrouter-bad-key",
+    base_url_env="SMOKE_OPENROUTER_BASE_URL",
+    bad_key="sk-or-v1-not-a-real-key",
+    unknown_model="openai/no-such-model",
+    min_tokens=16,
+    top_k_preflight=True,
+    none_preflight=False,
+    thinking_proof=_ThinkingProof.ENCRYPTED,
+    bad_key_status=401,
+    # OpenRouter answers a model id it does not know with 400, not 404.
+    unknown_model_status=400,
+    prompt_cache=False,
+    cache_guaranteed=False,
+    reasoning_optional=True,
+)
+
 
 def _edge_vendor(kind: ProviderKind) -> _EdgeVendor | None:
-    """The edge checks of a provider kind, if it has them."""
+    """The edge checks the loopback self-test runs for a provider kind, if it has them."""
     match kind:
         case ProviderKind.ANTHROPIC:
             return _ANTHROPIC_EDGES
@@ -188,6 +216,7 @@ _LIVE_EDGES: dict[str, _EdgeVendor] = {
     "anthropic": _ANTHROPIC_EDGES,
     "openai": _OPENAI_EDGES,
     "gemini": _GEMINI_EDGES,
+    "openrouter": _OPENROUTER_EDGES,
 }
 
 _REASONING_LEVELS: tuple[tuple[str, ReasoningEffort], ...] = (
@@ -520,7 +549,7 @@ async def run_smoke_target(
     # long prompt on their own). The same request twice; the second reads what the first cached.
     # OpenAI and Gemini cache as best effort, so a second call that reads nothing is reported as
     # not_cached there.
-    if prompt_cache is not None:
+    if prompt_cache is not None and prompt_cache.prompt_cache:
         cache_req = LlmRequest(
             model=model,
             messages=(Message.system(_SYSTEM_PROMPT), Message.user(_cache_prompt())),
@@ -562,10 +591,10 @@ def _report_ok(target_name: str, model: str, check: str, *usages: TokenUsage) ->
 
 
 # ---------------------------------------------------------------------------------------------
-# Edge checks (Anthropic, OpenAI and Gemini): every request feature the adapter maps, run live
-# once per language after the shared checks. `recorded` keeps the replies of requests built from
-# fixed inputs; `direct` serves the calls whose request carries an earlier reply (or a stream),
-# and `bad_key` holds a credential the vendor refuses.
+# Edge checks (Anthropic, OpenAI, Gemini and OpenRouter): every request feature the adapter maps,
+# run live once per language after the shared checks. `recorded` keeps the replies of requests
+# built from fixed inputs; `direct` serves the calls whose request carries an earlier reply (or a
+# stream), and `bad_key` holds a credential the vendor refuses.
 
 
 @contextlib.asynccontextmanager
@@ -592,7 +621,12 @@ def _refused_by_model(err: LlmProviderError) -> bool:
     match err.detail:
         case StatusErrorDetail(status=400, message=message):
             m = message.lower()
-            return "not supported" in m or "does not support" in m or "deprecated" in m
+            return (
+                "not supported" in m
+                or "does not support" in m
+                or "deprecated" in m
+                or "cannot be disabled" in m
+            )
         case _:
             return False
 
@@ -885,7 +919,8 @@ async def run_edges(
             turn1_resp.to_assistant_message(),
             Message.tool_results(results),
         ),
-        max_tokens=256,
+        # Room for a model that reasons by default before it answers.
+        max_tokens=1024,
         tools=(_WEATHER_TOOL,),
         tool_choice=ToolChoiceNone(),
     )
@@ -924,8 +959,8 @@ async def run_edges(
     _report_ok(target_name, model, "stream_tool", resp.usage)
 
     # thinking_replay: streamed reasoning with its signature (Anthropic), encrypted content
-    # (OpenAI) or tool call signature (Gemini), then the reply replayed verbatim with the tool
-    # result; the vendor checks it. A model without reasoning refuses the level.
+    # (OpenAI, OpenRouter) or tool call signature (Gemini), then the reply replayed verbatim with
+    # the tool result; the vendor checks it. A model without reasoning refuses the level.
     turn1 = _weather_request(
         model,
         "First count the prime numbers below 200, then call get_weather for Oslo.",
@@ -1049,8 +1084,11 @@ async def run_edges(
         max_tokens=16,
     )
     outcome = await _dispatch_outcome(direct, req, cancel)
-    if not _is_status(outcome, 404):
-        raise fail("error_unknown_model", f"expected status 404, got {outcome!r}")
+    if not _is_status(outcome, vendor.unknown_model_status):
+        raise fail(
+            "error_unknown_model",
+            f"expected status {vendor.unknown_model_status}, got {outcome!r}",
+        )
     _report_ok(target_name, model, "error_unknown_model")
     req = LlmRequest(model=model, messages=(Message.user(_PING_PROMPT),), max_tokens=16)
     outcome = await _dispatch_outcome(bad_key, req, cancel)
@@ -1300,8 +1338,7 @@ async def test_live_vendor_smoke() -> None:
                     target.profile, target.credential, _smoke_options(target.name)
                 )
                 async with RecordingProvider(direct) as recorder:
-                    # Only the direct vendors run the edge checks (azure and compat are also
-                    # openai_compatible, openrouter fronts other vendors).
+                    # azure and compat (both openai_compatible) run only the shared checks.
                     edges = _LIVE_EDGES.get(target.name)
                     await run_smoke_target(recorder, target.name, target.model, edges)
                     if edges is not None:

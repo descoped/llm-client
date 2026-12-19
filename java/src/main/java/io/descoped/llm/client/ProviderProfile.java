@@ -31,6 +31,7 @@ public final class ProviderProfile {
                     "base_url",
                     "api_version",
                     "deployment",
+                    "reasoning_field",
                     "serves",
                     "default_model",
                     "default_reasoning");
@@ -41,6 +42,7 @@ public final class ProviderProfile {
     private final @Nullable String baseUrl;
     private final @Nullable String apiVersion;
     private final @Nullable String deployment;
+    private final @Nullable ReasoningField reasoningField;
     private final List<String> serves;
     private final @Nullable String defaultModel;
     private final @Nullable ReasoningEffort defaultReasoning;
@@ -51,6 +53,7 @@ public final class ProviderProfile {
             @Nullable String baseUrl,
             @Nullable String apiVersion,
             @Nullable String deployment,
+            @Nullable ReasoningField reasoningField,
             List<String> serves,
             @Nullable String defaultModel,
             @Nullable ReasoningEffort defaultReasoning,
@@ -60,6 +63,7 @@ public final class ProviderProfile {
         this.baseUrl = baseUrl;
         this.apiVersion = apiVersion;
         this.deployment = deployment;
+        this.reasoningField = reasoningField;
         this.serves = List.copyOf(serves);
         this.defaultModel = defaultModel;
         this.defaultReasoning = defaultReasoning;
@@ -90,6 +94,10 @@ public final class ProviderProfile {
             if (params.deployment() != null) {
                 throw new ProfileError.FieldNotHonoured("deployment", params.kind()).toException();
             }
+            if (params.reasoningField() != null) {
+                throw new ProfileError.FieldNotHonoured("reasoning_field", params.kind())
+                        .toException();
+            }
         }
 
         String apiVersion = null;
@@ -104,6 +112,11 @@ public final class ProviderProfile {
             String trimmedDeployment = stripWhiteSpace(params.deployment());
             if (trimmedDeployment.equals(".") || trimmedDeployment.equals("..")) {
                 throw new ProfileError.InvalidAzureConfig("deployment must not be '.' or '..'")
+                        .toException();
+            }
+            if (params.reasoningField() != null) {
+                throw new ProfileError.InvalidAzureConfig(
+                                "reasoning_field cannot be set with the Azure fields")
                         .toException();
             }
             apiVersion = params.apiVersion();
@@ -133,6 +146,7 @@ public final class ProviderProfile {
                 normalizedBaseUrl,
                 apiVersion,
                 deployment,
+                params.reasoningField(),
                 params.serves().stream().distinct().toList(),
                 params.defaultModel(),
                 params.defaultReasoning(),
@@ -220,6 +234,23 @@ public final class ProviderProfile {
             serves = out;
         }
 
+        ReasoningField reasoningField = null;
+        JsonValue rfVal = obj.get("reasoning_field");
+        if (rfVal != null && !rfVal.isNull()) {
+            String rfStr =
+                    rfVal.asString()
+                            .orElseThrow(
+                                    () ->
+                                            new ProfileError.InvalidId(
+                                                            "reasoning_field must be a string")
+                                                    .toException());
+            try {
+                reasoningField = ReasoningField.fromWireValue(rfStr);
+            } catch (IllegalArgumentException ex) {
+                throw new ProfileError.InvalidId("invalid reasoning_field").toException();
+            }
+        }
+
         ReasoningEffort defaultReasoning = null;
         JsonValue drVal = obj.get("default_reasoning");
         if (drVal != null && !drVal.isNull()) {
@@ -244,6 +275,7 @@ public final class ProviderProfile {
                         baseUrl,
                         apiVersion,
                         deployment,
+                        reasoningField,
                         serves,
                         defaultModel,
                         defaultReasoning));
@@ -261,6 +293,7 @@ public final class ProviderProfile {
         b.put("base_url", baseUrl);
         b.put("api_version", apiVersion);
         b.put("deployment", deployment);
+        b.put("reasoning_field", reasoningField == null ? null : reasoningField.wireValue());
         List<JsonValue> servesJson = new ArrayList<>(serves.size());
         for (String s : serves) {
             servesJson.add(JsonValue.of(s));
@@ -325,6 +358,16 @@ public final class ProviderProfile {
      */
     public Optional<String> deployment() {
         return Optional.ofNullable(deployment);
+    }
+
+    /**
+     * Returns the optional assistant message field in which the server takes its reasoning text
+     * back. Without one, no reasoning is sent back.
+     *
+     * @return optional reasoning field
+     */
+    public Optional<ReasoningField> reasoningField() {
+        return Optional.ofNullable(reasoningField);
     }
 
     /**
@@ -551,6 +594,7 @@ public final class ProviderProfile {
                 && Objects.equals(baseUrl, other.baseUrl)
                 && Objects.equals(apiVersion, other.apiVersion)
                 && Objects.equals(deployment, other.deployment)
+                && reasoningField == other.reasoningField
                 && Objects.equals(serves, other.serves)
                 && Objects.equals(defaultModel, other.defaultModel)
                 && defaultReasoning == other.defaultReasoning;
@@ -564,6 +608,7 @@ public final class ProviderProfile {
                 baseUrl,
                 apiVersion,
                 deployment,
+                reasoningField,
                 serves,
                 defaultModel,
                 defaultReasoning);

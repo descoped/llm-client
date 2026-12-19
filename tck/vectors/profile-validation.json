@@ -16,6 +16,7 @@
           "base_url": null,
           "api_version": null,
           "deployment": null,
+          "reasoning_field": null,
           "serves": [],
           "default_model": null,
           "default_reasoning": null
@@ -38,6 +39,7 @@
           "base_url": "https://xn--exmple-cua.com:8443/api",
           "api_version": null,
           "deployment": null,
+          "reasoning_field": null,
           "serves": [],
           "default_model": null,
           "default_reasoning": null
@@ -125,6 +127,7 @@
           "base_url": "https://gateway.example.com/custom/v1",
           "api_version": null,
           "deployment": null,
+          "reasoning_field": null,
           "serves": [],
           "default_model": null,
           "default_reasoning": null
@@ -147,6 +150,7 @@
           "base_url": "http://127.0.0.1:11434",
           "api_version": null,
           "deployment": null,
+          "reasoning_field": null,
           "serves": [],
           "default_model": null,
           "default_reasoning": null
@@ -169,6 +173,7 @@
           "base_url": "http://[::1]:8080",
           "api_version": null,
           "deployment": null,
+          "reasoning_field": null,
           "serves": [],
           "default_model": null,
           "default_reasoning": null
@@ -196,6 +201,7 @@
           "base_url": "https://example.openai.azure.com",
           "api_version": "2025-04-01-preview",
           "deployment": "gpt-prod",
+          "reasoning_field": null,
           "serves": ["gpt-6.2-sol"],
           "default_model": "gpt-6.2-sol",
           "default_reasoning": "low"
@@ -218,6 +224,7 @@
           "base_url": null,
           "api_version": null,
           "deployment": null,
+          "reasoning_field": null,
           "serves": ["gpt-6-luna", "gpt-6.2-sol"],
           "default_model": null,
           "default_reasoning": null
@@ -616,6 +623,7 @@
           "base_url": "http://LOCALHOST:11434",
           "api_version": null,
           "deployment": null,
+          "reasoning_field": null,
           "serves": [],
           "default_model": null,
           "default_reasoning": null
@@ -828,6 +836,74 @@
         "ok": false,
         "error_kind": "field_not_honoured",
         "field": "api_version"
+      }
+    },
+    {
+      "id": "vectors/profile/valid-reasoning-field",
+      "description": "An openai_compatible server that takes its reasoning text back as reasoning_content",
+      "input": {
+        "id": "deepseek",
+        "kind": "openai_compatible",
+        "base_url": "https://api.deepseek.com",
+        "reasoning_field": "reasoning_content"
+      },
+      "expected": {
+        "ok": true,
+        "normalized": {
+          "id": "deepseek",
+          "kind": "openai_compatible",
+          "base_url": "https://api.deepseek.com",
+          "api_version": null,
+          "deployment": null,
+          "reasoning_field": "reasoning_content",
+          "serves": [],
+          "default_model": null,
+          "default_reasoning": null
+        }
+      }
+    },
+    {
+      "id": "vectors/profile/err-reasoning-field-on-openrouter",
+      "description": "reasoning_field is refused on every kind but openai_compatible",
+      "input": {
+        "id": "or",
+        "kind": "openrouter",
+        "reasoning_field": "reasoning"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "field_not_honoured",
+        "field": "reasoning_field"
+      }
+    },
+    {
+      "id": "vectors/profile/err-reasoning-field-on-azure",
+      "description": "Azure takes no reasoning text, so reasoning_field is refused with the Azure fields",
+      "input": {
+        "id": "azure-eu",
+        "kind": "openai_compatible",
+        "base_url": "https://example.openai.azure.com",
+        "api_version": "2025-04-01-preview",
+        "deployment": "gpt-prod",
+        "reasoning_field": "reasoning_content"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_azure_config"
+      }
+    },
+    {
+      "id": "vectors/profile/err-unknown-reasoning-field",
+      "description": "A reasoning_field outside the closed vocabulary is refused",
+      "input": {
+        "id": "deepseek",
+        "kind": "openai_compatible",
+        "base_url": "https://api.deepseek.com",
+        "reasoning_field": "thinking"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_id"
       }
     }
   ]

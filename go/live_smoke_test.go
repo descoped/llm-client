@@ -48,6 +48,10 @@ type smokeEdgeVendor struct {
 	thinkingProof smokeThinkingProof
 	// badKeyStatus is the status the vendor answers a refused key with.
 	badKeyStatus uint16
+	// unknownModelStatus is the status the vendor answers a model it does not have with.
+	unknownModelStatus uint16
+	// promptCache: the adapter offers prompt caching (OpenRouter: no).
+	promptCache bool
 	// cacheGuaranteed: the prompt is cached on request (Anthropic), so a second call that reads
 	// nothing from the cache fails; OpenAI and Gemini cache on their own as best effort, so it is
 	// reported as not_cached.
@@ -66,7 +70,8 @@ type smokeThinkingProof int
 const (
 	// smokeProofSignature is a thinking block's signature (Anthropic).
 	smokeProofSignature smokeThinkingProof = iota
-	// smokeProofEncrypted is a thinking block's encrypted content (OpenAI).
+	// smokeProofEncrypted is a thinking block's encrypted content (OpenAI, and OpenRouter's
+	// reasoning_details).
 	smokeProofEncrypted
 	// smokeProofToolSignature is a tool call's signature (Gemini's thoughtSignature on the
 	// functionCall part).
@@ -74,33 +79,37 @@ const (
 )
 
 var smokeAnthropicEdges = smokeEdgeVendor{
-	kind:              ProviderKindAnthropic,
-	badKeyProfile:     "smoke-anthropic-bad-key",
-	baseURLEnv:        "SMOKE_ANTHROPIC_BASE_URL",
-	badKey:            "sk-ant-api03-not-a-real-key",
-	unknownModel:      "claude-no-such-model",
-	minTokens:         1,
-	topKPreflight:     false,
-	nonePreflight:     false,
-	thinkingProof:     smokeProofSignature,
-	badKeyStatus:      401,
-	cacheGuaranteed:   true,
-	reasoningOptional: false,
+	kind:               ProviderKindAnthropic,
+	badKeyProfile:      "smoke-anthropic-bad-key",
+	baseURLEnv:         "SMOKE_ANTHROPIC_BASE_URL",
+	badKey:             "sk-ant-api03-not-a-real-key",
+	unknownModel:       "claude-no-such-model",
+	minTokens:          1,
+	topKPreflight:      false,
+	nonePreflight:      false,
+	thinkingProof:      smokeProofSignature,
+	badKeyStatus:       401,
+	unknownModelStatus: 404,
+	promptCache:        true,
+	cacheGuaranteed:    true,
+	reasoningOptional:  false,
 }
 
 var smokeOpenAIEdges = smokeEdgeVendor{
-	kind:              ProviderKindOpenAI,
-	badKeyProfile:     "smoke-openai-bad-key",
-	baseURLEnv:        "SMOKE_OPENAI_BASE_URL",
-	badKey:            "sk-proj-not-a-real-key",
-	unknownModel:      "gpt-no-such-model",
-	minTokens:         16,
-	topKPreflight:     true,
-	nonePreflight:     false,
-	thinkingProof:     smokeProofEncrypted,
-	badKeyStatus:      401,
-	cacheGuaranteed:   false,
-	reasoningOptional: true,
+	kind:               ProviderKindOpenAI,
+	badKeyProfile:      "smoke-openai-bad-key",
+	baseURLEnv:         "SMOKE_OPENAI_BASE_URL",
+	badKey:             "sk-proj-not-a-real-key",
+	unknownModel:       "gpt-no-such-model",
+	minTokens:          16,
+	topKPreflight:      true,
+	nonePreflight:      false,
+	thinkingProof:      smokeProofEncrypted,
+	badKeyStatus:       401,
+	unknownModelStatus: 404,
+	promptCache:        true,
+	cacheGuaranteed:    false,
+	reasoningOptional:  true,
 }
 
 var smokeGeminiEdges = smokeEdgeVendor{
@@ -114,9 +123,29 @@ var smokeGeminiEdges = smokeEdgeVendor{
 	nonePreflight: true,
 	thinkingProof: smokeProofToolSignature,
 	// Gemini answers a key it does not know with 400 INVALID_ARGUMENT, not 401.
-	badKeyStatus:      400,
-	cacheGuaranteed:   false,
-	reasoningOptional: false,
+	badKeyStatus:       400,
+	unknownModelStatus: 404,
+	promptCache:        true,
+	cacheGuaranteed:    false,
+	reasoningOptional:  false,
+}
+
+var smokeOpenRouterEdges = smokeEdgeVendor{
+	kind:          ProviderKindOpenRouter,
+	badKeyProfile: "smoke-openrouter-bad-key",
+	baseURLEnv:    "SMOKE_OPENROUTER_BASE_URL",
+	badKey:        "sk-or-v1-not-a-real-key",
+	unknownModel:  "openai/no-such-model",
+	minTokens:     16,
+	topKPreflight: true,
+	nonePreflight: false,
+	thinkingProof: smokeProofEncrypted,
+	badKeyStatus:  401,
+	// OpenRouter answers a model id it does not know with 400, not 404.
+	unknownModelStatus: 400,
+	promptCache:        false,
+	cacheGuaranteed:    false,
+	reasoningOptional:  true,
 }
 
 // smokeEdgeVendorFor returns the edge checks of a provider kind, or nil when it has none.
@@ -216,9 +245,9 @@ func smokeCachePrompt() string {
 	return b.String()
 }
 
-// runSmokeTarget runs the smoke checks in order against any LlmProvider; promptCache adds the
-// prompt_cache check before list_models.
-func runSmokeTarget(t *testing.T, ctx context.Context, provider LlmProvider, targetName, model string, promptCache *smokeEdgeVendor) {
+// runSmokeTarget runs the smoke checks in order against any LlmProvider; a vendor with edge
+// checks whose adapter offers prompt caching adds the prompt_cache check before list_models.
+func runSmokeTarget(t *testing.T, ctx context.Context, provider LlmProvider, targetName, model string, edges *smokeEdgeVendor) {
 	t.Helper()
 
 	textReq := LlmRequest{
@@ -434,7 +463,7 @@ func runSmokeTarget(t *testing.T, ctx context.Context, provider LlmProvider, tar
 	// long prompt on their own). The same request twice; the second reads what the first cached.
 	// OpenAI and Gemini cache as best effort, so a second call that reads nothing is reported as
 	// not_cached there.
-	if promptCache != nil && !t.Failed() {
+	if edges != nil && edges.promptCache && !t.Failed() {
 		t.Run("prompt_cache", func(t *testing.T) {
 			req := LlmRequest{
 				Model:         model,
@@ -451,7 +480,7 @@ func runSmokeTarget(t *testing.T, ctx context.Context, provider LlmProvider, tar
 				t.Fatalf("%s/prompt_cache: call 2 failed: %v", targetName, err)
 			}
 			cached := second.Usage.CachedTokens
-			if (cached == 0 && promptCache.cacheGuaranteed) || cached > second.Usage.InputTokens {
+			if (cached == 0 && edges.cacheGuaranteed) || cached > second.Usage.InputTokens {
 				t.Fatalf("%s/prompt_cache: expected 0 < cached_tokens <= input_tokens on call 2, got cached=%d input=%d",
 					targetName, cached, second.Usage.InputTokens)
 			}
@@ -542,10 +571,10 @@ func smokeClientOptions(t *testing.T, target string) ClientOptions {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Edge checks (Anthropic, OpenAI and Gemini): every request feature the adapter maps, run live
-// once per language after the shared checks. recorded keeps the replies of requests built from fixed
-// inputs; direct serves the calls whose request carries an earlier reply (or a stream), and
-// badKey holds a credential the vendor refuses.
+// Edge checks (Anthropic, OpenAI, Gemini and OpenRouter): every request feature the adapter maps,
+// run live once per language after the shared checks. recorded keeps the replies of requests built
+// from fixed inputs; direct serves the calls whose request carries an earlier reply (or a stream),
+// and badKey holds a credential the vendor refuses.
 
 // newSmokeBadKeyProvider builds a provider of the vendor's kind with a key the vendor refuses,
 // for the error_bad_key check; the caller closes it.
@@ -592,7 +621,8 @@ func smokeRefusedByModel(err error) bool {
 	m := strings.ToLower(pe.Message)
 	return strings.Contains(m, "not supported") ||
 		strings.Contains(m, "does not support") ||
-		strings.Contains(m, "deprecated")
+		strings.Contains(m, "deprecated") ||
+		strings.Contains(m, "cannot be disabled")
 }
 
 // isSmokeStatus reports whether err is the status error with the given HTTP status.
@@ -889,9 +919,10 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 			}
 			messages := append(append([]Message{}, turn1.Messages...), turn1Resp.ToAssistantMessage(), resultsMsg)
 			turn2 := LlmRequest{
-				Model:      model,
-				Messages:   messages,
-				MaxTokens:  256,
+				Model:    model,
+				Messages: messages,
+				// Room for a model that reasons by default before it answers.
+				MaxTokens:  1024,
 				Tools:      []ToolDefinition{smokeWeatherTool()},
 				ToolChoice: ToolChoiceNone{},
 			}
@@ -926,8 +957,8 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 			logSmokeOK(t, targetName, model, "stream_tool", resp.Usage)
 		}},
 		// thinking_replay: streamed reasoning with its signature (Anthropic), encrypted content
-		// (OpenAI) or tool call signature (Gemini), then the reply replayed verbatim with the tool
-		// result; the vendor checks it. A model without reasoning refuses the level.
+		// (OpenAI, OpenRouter) or tool call signature (Gemini), then the reply replayed verbatim with
+		// the tool result; the vendor checks it. A model without reasoning refuses the level.
 		{"thinking_replay", func(t *testing.T) {
 			high := ReasoningHigh
 			turn1 := smokeWeatherRequest(model, "First count the prime numbers below 200, then call get_weather for Oslo.", 4096)
@@ -1045,8 +1076,8 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 				MaxTokens: 16,
 			}
 			resp, err := direct.Dispatch(ctx, req)
-			if !isSmokeStatus(err, 404) {
-				t.Fatalf("%s/error_unknown_model: expected status 404, got %#v, %v", targetName, resp, err)
+			if !isSmokeStatus(err, vendor.unknownModelStatus) {
+				t.Fatalf("%s/error_unknown_model: expected status %d, got %#v, %v", targetName, vendor.unknownModelStatus, resp, err)
 			}
 			logSmokeOK(t, targetName, model, "error_unknown_model")
 		}},
@@ -1511,8 +1542,7 @@ func TestLiveVendorSmoke(t *testing.T) {
 			// Closing the recorder closes the provider, which wipes its copy of the key.
 			defer recorder.Close()
 
-			// Only the direct vendors run the edge checks (azure and compat are also
-			// openai_compatible, openrouter fronts other vendors).
+			// azure and compat (both openai_compatible) run only the shared checks.
 			var edges *smokeEdgeVendor
 			switch target.name {
 			case "anthropic":
@@ -1521,6 +1551,8 @@ func TestLiveVendorSmoke(t *testing.T) {
 				edges = &smokeOpenAIEdges
 			case "gemini":
 				edges = &smokeGeminiEdges
+			case "openrouter":
+				edges = &smokeOpenRouterEdges
 			}
 			runSmokeTarget(t, t.Context(), recorder, target.name, target.model, edges)
 			if edges != nil && !t.Failed() {

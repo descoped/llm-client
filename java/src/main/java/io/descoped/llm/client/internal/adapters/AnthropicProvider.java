@@ -471,6 +471,8 @@ public final class AnthropicProvider implements LlmProvider {
                         case MINIMAL, LOW -> "low";
                         case MEDIUM -> "medium";
                         case HIGH -> "high";
+                        case XHIGH -> "xhigh";
+                        case MAX -> "max";
                     };
             body.put(
                     "thinking",

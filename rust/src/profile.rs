@@ -34,6 +34,24 @@ impl ProviderKind {
     }
 }
 
+/// The assistant message field in which an `openai_compatible` server takes its reasoning text
+/// back. Servers differ, and some refuse a field they do not know.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReasoningField {
+    ReasoningContent,
+    Reasoning,
+}
+
+impl ReasoningField {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ReasoningContent => "reasoning_content",
+            Self::Reasoning => "reasoning",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderProfileParams {
     pub id: String,
@@ -41,6 +59,7 @@ pub struct ProviderProfileParams {
     pub base_url: Option<String>,
     pub api_version: Option<String>,
     pub deployment: Option<String>,
+    pub reasoning_field: Option<ReasoningField>,
     pub serves: Vec<String>,
     pub default_model: Option<String>,
     pub default_reasoning: Option<ReasoningEffort>,
@@ -54,6 +73,7 @@ impl ProviderProfileParams {
             base_url: None,
             api_version: None,
             deployment: None,
+            reasoning_field: None,
             serves: Vec::new(),
             default_model: None,
             default_reasoning: None,
@@ -72,6 +92,11 @@ impl ProviderProfileParams {
     ) -> Self {
         self.deployment = Some(deployment.into());
         self.api_version = Some(api_version.into());
+        self
+    }
+
+    pub fn with_reasoning_field(mut self, field: ReasoningField) -> Self {
+        self.reasoning_field = Some(field);
         self
     }
 
@@ -99,6 +124,7 @@ pub struct ProviderProfile {
     base_url: Option<String>,
     api_version: Option<String>,
     deployment: Option<String>,
+    reasoning_field: Option<ReasoningField>,
     serves: Vec<String>,
     default_model: Option<String>,
     default_reasoning: Option<ReasoningEffort>,
@@ -114,7 +140,7 @@ impl ProviderProfile {
             });
         }
 
-        // Azure fields allowed ONLY on openai_compatible
+        // Fields allowed ONLY on openai_compatible
         if params.kind != ProviderKind::OpenaiCompatible {
             if params.api_version.is_some() {
                 return Err(ProfileError::FieldNotHonoured {
@@ -125,6 +151,12 @@ impl ProviderProfile {
             if params.deployment.is_some() {
                 return Err(ProfileError::FieldNotHonoured {
                     field: "deployment".into(),
+                    provider_kind: params.kind,
+                });
+            }
+            if params.reasoning_field.is_some() {
+                return Err(ProfileError::FieldNotHonoured {
+                    field: "reasoning_field".into(),
                     provider_kind: params.kind,
                 });
             }
@@ -140,6 +172,11 @@ impl ProviderProfile {
                 if matches!(d.trim(), "." | "..") {
                     return Err(ProfileError::InvalidAzureConfig {
                         detail: "deployment must not be '.' or '..'".into(),
+                    });
+                }
+                if params.reasoning_field.is_some() {
+                    return Err(ProfileError::InvalidAzureConfig {
+                        detail: "reasoning_field cannot be set with the Azure fields".into(),
                     });
                 }
                 (Some(v), Some(d))
@@ -184,6 +221,7 @@ impl ProviderProfile {
             base_url,
             api_version,
             deployment,
+            reasoning_field: params.reasoning_field,
             serves,
             default_model: params.default_model,
             default_reasoning: params.default_reasoning,
@@ -199,6 +237,7 @@ impl ProviderProfile {
             "base_url",
             "api_version",
             "deployment",
+            "reasoning_field",
             "serves",
             "default_model",
             "default_reasoning",
@@ -228,6 +267,15 @@ impl ProviderProfile {
         let base_url = opt_string(obj.get("base_url"), "base_url")?;
         let api_version = opt_string(obj.get("api_version"), "api_version")?;
         let deployment = opt_string(obj.get("deployment"), "deployment")?;
+        let reasoning_field =
+            match obj.get("reasoning_field") {
+                None | Some(Value::Null) => None,
+                Some(v) => Some(serde_json::from_value(v.clone()).map_err(|_| {
+                    ProfileError::InvalidId {
+                        detail: "invalid reasoning_field".into(),
+                    }
+                })?),
+            };
         let default_model = opt_string(obj.get("default_model"), "default_model")?;
         let serves = match obj.get("serves") {
             None | Some(Value::Null) => Vec::new(),
@@ -263,6 +311,7 @@ impl ProviderProfile {
             base_url,
             api_version,
             deployment,
+            reasoning_field,
             serves,
             default_model,
             default_reasoning,
@@ -292,6 +341,11 @@ impl ProviderProfile {
 
     pub fn deployment(&self) -> Option<&str> {
         self.deployment.as_deref()
+    }
+
+    /// The assistant message field in which the server takes its reasoning text back.
+    pub fn reasoning_field(&self) -> Option<ReasoningField> {
+        self.reasoning_field
     }
 
     pub fn is_azure(&self) -> bool {

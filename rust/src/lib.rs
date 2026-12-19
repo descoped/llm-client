@@ -36,7 +36,7 @@ pub use limiter::{
     Limiter, Permit, Refusal, Step,
 };
 pub use observer::{AttemptEndEvent, CallEndEvent, CallOutcome, LlmObserver, Operation, RetryWait};
-pub use profile::{ProviderKind, ProviderProfile, ProviderProfileParams};
+pub use profile::{ProviderKind, ProviderProfile, ProviderProfileParams, ReasoningField};
 pub use provider::{
     ChunkStream, ClientOptions, LlmProvider, MAX_MODEL_LIST_PAGES, collect_stream, preflight_check,
 };

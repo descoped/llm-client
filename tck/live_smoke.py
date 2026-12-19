@@ -142,8 +142,8 @@ CALL = re.compile(
 )
 # The order every runner checks a target in: a failure is at the first check not reported ok.
 # anthropic, openai and gemini add prompt_cache (anthropic's wire changes with the flag, openai and
-# gemini cache a long prompt on their own) and the edge checks: every request feature their
-# adapters map. A check a model refuses with a 400 is reported as refused_by_model, not failed.
+# gemini cache a long prompt on their own); they and openrouter add the edge checks: every request
+# feature their adapters map. A check a model refuses with a 400 is reported as refused_by_model, not failed.
 # openai and gemini cache as best effort: a prompt_cache reply that reads nothing back is reported
 # ok with not_cached. An openai model decides whether to reason: a thinking_replay turn without
 # reasoning is ok with not_reasoned.
@@ -165,11 +165,17 @@ EDGE_CHECKS = (
     "error_unknown_model",
     "error_bad_key",
 )
-EDGE_VENDORS = ("anthropic", "openai", "gemini")
+EDGE_VENDORS = ("anthropic", "openai", "gemini", "openrouter")
+# The openrouter adapter does not offer prompt caching.
+NO_PROMPT_CACHE = ("openrouter",)
 
 
 def checks_for(vendor: str) -> tuple[str, ...]:
-    return EDGE_CHECKS if vendor in EDGE_VENDORS else CHECKS
+    if vendor not in EDGE_VENDORS:
+        return CHECKS
+    if vendor in NO_PROMPT_CACHE:
+        return tuple(c for c in EDGE_CHECKS if c != "prompt_cache")
+    return EDGE_CHECKS
 
 
 def paid_calls(vendor: str) -> int:
@@ -181,7 +187,9 @@ def paid_calls(vendor: str) -> int:
     structured_reasoning, tool_choice_required, parallel_tools (two), stream_tool, thinking_replay
     (two), cancel_stream.
     """
-    return 5 + (20 if vendor in EDGE_VENDORS else 0)
+    if vendor not in EDGE_VENDORS:
+        return 5
+    return 23 if vendor in NO_PROMPT_CACHE else 25
 
 
 class SecretFileError(Exception):

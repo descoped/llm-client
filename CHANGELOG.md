@@ -24,6 +24,23 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Added
 
+- **All five languages:** reasoning through OpenRouter and the Chat Completions dialect (spec §7). Both dropped it: a
+  caller never saw the model's thinking and could not send it back, although the adapters advertise
+  `multi_turn_reasoning`.
+  - `openrouter`: the reasoning text is a `thinking` block (`thinking_delta` on a stream), and OpenRouter's
+    `reasoning_details`, which it requires back unmodified during tool use, are one opaque `encrypted` value that
+    `to_assistant_message` carries and the next request sends.
+  - `openai_compatible`: `reasoning_content` (DeepSeek) or `reasoning` (vLLM) is a `thinking` block. The new profile
+    field `reasoning_field` names the message field that takes it back (`reasoning_content`, which DeepSeek requires in
+    a conversation with tools, or `reasoning`). Unset, none is sent, because some servers refuse a field they do not
+    know.
+- **Breaking in Rust and Java:** `ProviderProfileParams` has the new field `reasoning_field` (Java `reasoningField`), so a
+  Rust struct literal names it and Java's canonical record constructor takes it after `deployment`. Rust's
+  `ProviderProfileParams::new` and Java's builder are unaffected.
+- **Breaking for exhaustive matches, all five languages:** `ReasoningEffort` has the levels `xhigh` and `max`, which
+  OpenAI, Anthropic and OpenRouter document (Gemini documents `xhigh`). The level goes to the vendor as it is, and a
+  level the model does not have surfaces as the vendor's `400`.
+- **Live tests:** `openrouter` runs the extra checks the direct vendors run, prompt caching apart.
 - **TCK:** scenarios can close the provider during a call (`client_options.close_after_ms`); a `307` on a stream and a
   `308` are refused like a `302` (RFC 9110 §15.4).
 - **TCK:** every Gemini error status Google documents for `generateContent` is a wire scenario (`400`

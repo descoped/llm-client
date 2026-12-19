@@ -45,12 +45,30 @@ export function catalogProviderForKind(kind: ProviderKind): string {
   }
 }
 
+/**
+ * The assistant message field in which an `openai_compatible` server takes its reasoning text back.
+ * Servers differ, and some refuse a field they do not know.
+ */
+export type ReasoningField = "reasoning_content" | "reasoning";
+
+export const ALL_REASONING_FIELDS: readonly ReasoningField[] = [
+  "reasoning_content",
+  "reasoning",
+] as const;
+
+const REASONING_FIELD_SET: ReadonlySet<string> = new Set(ALL_REASONING_FIELDS);
+
+export function isReasoningField(value: unknown): value is ReasoningField {
+  return typeof value === "string" && REASONING_FIELD_SET.has(value);
+}
+
 export interface ProviderProfileParams {
   readonly id: string;
   readonly kind: ProviderKind;
   readonly base_url?: string | null;
   readonly api_version?: string | null;
   readonly deployment?: string | null;
+  readonly reasoning_field?: ReasoningField | null;
   readonly serves?: readonly string[] | null;
   readonly default_model?: string | null;
   readonly default_reasoning?: ReasoningEffort | null;
@@ -62,6 +80,7 @@ export interface NormalizedProviderProfileJson {
   readonly base_url: string | null;
   readonly api_version: string | null;
   readonly deployment: string | null;
+  readonly reasoning_field: ReasoningField | null;
   readonly serves: readonly string[];
   readonly default_model: string | null;
   readonly default_reasoning: ReasoningEffort | null;
@@ -73,6 +92,7 @@ const KNOWN_PROFILE_FIELDS: ReadonlySet<string> = new Set([
   "base_url",
   "api_version",
   "deployment",
+  "reasoning_field",
   "serves",
   "default_model",
   "default_reasoning",
@@ -231,6 +251,8 @@ export class ProviderProfile {
   readonly baseUrl: string | undefined;
   readonly apiVersion: string | undefined;
   readonly deployment: string | undefined;
+  /** The assistant message field in which the server takes its reasoning text back. */
+  readonly reasoningField: ReasoningField | undefined;
   readonly serves: readonly string[];
   readonly defaultModel: string | undefined;
   readonly defaultReasoning: ReasoningEffort | undefined;
@@ -243,6 +265,7 @@ export class ProviderProfile {
     baseUrl: string | undefined;
     apiVersion: string | undefined;
     deployment: string | undefined;
+    reasoningField: ReasoningField | undefined;
     serves: readonly string[];
     defaultModel: string | undefined;
     defaultReasoning: ReasoningEffort | undefined;
@@ -253,6 +276,7 @@ export class ProviderProfile {
     this.baseUrl = fields.baseUrl;
     this.apiVersion = fields.apiVersion;
     this.deployment = fields.deployment;
+    this.reasoningField = fields.reasoningField;
     this.serves = Object.freeze([...fields.serves]);
     this.defaultModel = fields.defaultModel;
     this.defaultReasoning = fields.defaultReasoning;
@@ -288,8 +312,19 @@ export class ProviderProfile {
         : undefined;
     const rawDeployment =
       params.deployment !== undefined && params.deployment !== null ? params.deployment : undefined;
+    const reasoningField =
+      params.reasoning_field !== undefined && params.reasoning_field !== null
+        ? params.reasoning_field
+        : undefined;
 
-    // Azure fields allowed ONLY on openai_compatible
+    if (reasoningField !== undefined && !isReasoningField(reasoningField)) {
+      throw new ProfileValidationError({
+        kind: "invalid_id",
+        detail: "invalid reasoning_field",
+      });
+    }
+
+    // Fields allowed ONLY on openai_compatible
     if (params.kind !== "openai_compatible") {
       if (rawApiVersion !== undefined) {
         throw new ProfileValidationError({
@@ -302,6 +337,13 @@ export class ProviderProfile {
         throw new ProfileValidationError({
           kind: "field_not_honoured",
           field: "deployment",
+          provider_kind: params.kind,
+        });
+      }
+      if (reasoningField !== undefined) {
+        throw new ProfileValidationError({
+          kind: "field_not_honoured",
+          field: "reasoning_field",
           provider_kind: params.kind,
         });
       }
@@ -321,6 +363,12 @@ export class ProviderProfile {
         throw new ProfileValidationError({
           kind: "invalid_azure_config",
           detail: "deployment must not be '.' or '..'",
+        });
+      }
+      if (reasoningField !== undefined) {
+        throw new ProfileValidationError({
+          kind: "invalid_azure_config",
+          detail: "reasoning_field cannot be set with the Azure fields",
         });
       }
       apiVersion = rawApiVersion;
@@ -373,6 +421,7 @@ export class ProviderProfile {
       baseUrl,
       apiVersion,
       deployment,
+      reasoningField,
       serves,
       defaultModel,
       defaultReasoning,
@@ -413,6 +462,17 @@ export class ProviderProfile {
     const base_url = optString(value["base_url"], "base_url");
     const api_version = optString(value["api_version"], "api_version");
     const deployment = optString(value["deployment"], "deployment");
+    let reasoning_field: ReasoningField | undefined;
+    const rawReasoningField = value["reasoning_field"];
+    if (rawReasoningField !== undefined && rawReasoningField !== null) {
+      if (!isReasoningField(rawReasoningField)) {
+        throw new ProfileValidationError({
+          kind: "invalid_id",
+          detail: "invalid reasoning_field",
+        });
+      }
+      reasoning_field = rawReasoningField;
+    }
     const default_model = optString(value["default_model"], "default_model");
 
     let serves: string[] = [];
@@ -454,6 +514,7 @@ export class ProviderProfile {
       ...(base_url !== undefined ? { base_url } : {}),
       ...(api_version !== undefined ? { api_version } : {}),
       ...(deployment !== undefined ? { deployment } : {}),
+      ...(reasoning_field !== undefined ? { reasoning_field } : {}),
       serves,
       ...(default_model !== undefined ? { default_model } : {}),
       ...(default_reasoning !== undefined ? { default_reasoning } : {}),
@@ -471,6 +532,7 @@ export class ProviderProfile {
       base_url: this.baseUrl ?? null,
       api_version: this.apiVersion ?? null,
       deployment: this.deployment ?? null,
+      reasoning_field: this.reasoningField ?? null,
       serves: [...this.serves],
       default_model: this.defaultModel ?? null,
       default_reasoning: this.defaultReasoning ?? null,

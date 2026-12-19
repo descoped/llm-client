@@ -3,9 +3,10 @@ from __future__ import annotations
 import math
 import uuid
 from collections.abc import Mapping
+from dataclasses import replace
 from decimal import Decimal
 from enum import StrEnum
-from typing import Any, assert_never
+from typing import Any, ClassVar, assert_never
 from urllib.parse import quote, quote_plus
 
 from descoped_llm_client.adapters._common import (
@@ -20,6 +21,7 @@ from descoped_llm_client.adapters._common import (
     parse_openai_models_list,
     require_well_formed,
 )
+from descoped_llm_client.cassette import jcs_canonicalize
 from descoped_llm_client.credential import (
     ApiKeyCredential,
     GcpAdcCredential,
@@ -54,6 +56,7 @@ from descoped_llm_client.types import (
     ProviderAuthMode,
     ProviderCapability,
     ProviderKind,
+    ReasoningField,
     RedactedThinkingBlock,
     ResponseFormatAuto,
     ResponseFormatJsonSchema,
@@ -64,6 +67,8 @@ from descoped_llm_client.types import (
     TextBlock,
     TextDeltaChunk,
     ThinkingBlock,
+    ThinkingDeltaChunk,
+    ThinkingEncryptedChunk,
     TokenUsage,
     ToolChoiceAuto,
     ToolChoiceNone,
@@ -294,7 +299,11 @@ class OpenAiChatProvider(LlmProvider):
         req = coerce_request(request)
         preflight_check(self, req, False, cancel)
         body = _build_chat_body(
-            req, stream=False, dialect=self._dialect, options=self._egress.options
+            req,
+            stream=False,
+            dialect=self._dialect,
+            reasoning_field=self._profile.reasoning_field,
+            options=self._egress.options,
         )
         url = self._endpoint_url()
 
@@ -341,7 +350,11 @@ class OpenAiChatProvider(LlmProvider):
         req = coerce_request(request)
         preflight_check(self, req, True, cancel)
         body = _build_chat_body(
-            req, stream=True, dialect=self._dialect, options=self._egress.options
+            req,
+            stream=True,
+            dialect=self._dialect,
+            reasoning_field=self._profile.reasoning_field,
+            options=self._egress.options,
         )
         url = self._endpoint_url()
 
@@ -425,6 +438,7 @@ def _build_chat_body(
     *,
     stream: bool,
     dialect: _ChatDialect,
+    reasoning_field: ReasoningField | None,
     options: ClientOptions,
 ) -> dict[str, Any]:
     wire_messages: list[dict[str, Any]] = []
@@ -475,6 +489,8 @@ def _build_chat_body(
             case Role.ASSISTANT:
                 asst_parts: list[str] = []
                 tool_calls: list[dict[str, Any]] = []
+                reasoning_parts: list[str] = []
+                reasoning_details: list[dict[str, Any]] = []
                 for block in msg.content:
                     match block:
                         case TextBlock(text=text):
@@ -490,8 +506,13 @@ def _build_chat_body(
                                     },
                                 }
                             )
+                        # Never into the visible `content`. A block with another vendor's signature
+                        # or encrypted value means nothing to this one, so it is left out.
+                        case ThinkingBlock(text=text, signature=None, encrypted=None):
+                            reasoning_parts.append(text)
+                        case ThinkingBlock(encrypted=str(encrypted)):
+                            reasoning_details.extend(_parse_reasoning_details(encrypted))
                         case ThinkingBlock() | RedactedThinkingBlock():
-                            # Deliberately omit private reasoning blocks on Chat Completions replay.
                             pass
                         case ToolResultBlock():
                             raise LlmProviderError.internal(
@@ -505,6 +526,20 @@ def _build_chat_body(
                     obj["content"] = asst_text
                 if tool_calls:
                     obj["tool_calls"] = tool_calls
+                reasoning_text = "".join(reasoning_parts)
+                match dialect:
+                    case _ChatDialect.OPENROUTER:
+                        if reasoning_details:
+                            obj["reasoning_details"] = reasoning_details
+                        elif reasoning_text:
+                            obj["reasoning"] = reasoning_text
+                    case _ChatDialect.GENERIC_COMPAT | _ChatDialect.AZURE:
+                        # Only in the field the profile names, which an Azure profile cannot: some
+                        # servers refuse a field they do not know.
+                        if reasoning_field is not None and reasoning_text:
+                            obj[reasoning_field.value] = reasoning_text
+                    case _:
+                        assert_never(dialect)
                 wire_messages.append(obj)
             case _:
                 assert_never(msg.role)
@@ -583,6 +618,88 @@ def _build_chat_body(
     return body
 
 
+def _parse_reasoning_details(encrypted: str) -> list[dict[str, Any]]:
+    """OpenRouter's ``reasoning_details`` as this adapter returned them in a thinking block's
+    ``encrypted`` value; empty for another vendor's value."""
+    try:
+        items = _loads_strict_json(encrypted)
+    except (ValueError, RecursionError):
+        return []
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        return []
+    return items
+
+
+def _reasoning_text(obj: dict[str, Any]) -> str | None:
+    """The reasoning text of a message or a delta: ``reasoning_content`` (DeepSeek), or else
+    ``reasoning`` (OpenRouter, vLLM)."""
+    for key in ("reasoning_content", "reasoning"):
+        text = obj.get(key)
+        if isinstance(text, str) and text:
+            return text
+    return None
+
+
+def _details_json(value: Any) -> str:
+    """RFC 8785 form of ``reasoning_details`` or a part of it."""
+    try:
+        return jcs_canonicalize(value)
+    except RecursionError as exc:
+        raise LlmProviderError.parse("reasoning_details are nested too deeply") from exc
+
+
+class _ReasoningDetails:
+    """OpenRouter's ``reasoning_details`` (spec §7): a message's items as they came, or the items
+    of a stream's deltas with the pieces of one item joined."""
+
+    _TEXT_KEYS: ClassVar[dict[str, str]] = {
+        "reasoning.text": "text",
+        "reasoning.summary": "summary",
+    }
+
+    def __init__(self, items: list[dict[str, Any]] | None = None) -> None:
+        self._items: list[dict[str, Any]] = [] if items is None else items
+
+    @classmethod
+    def from_message(cls, msg: dict[str, Any]) -> _ReasoningDetails:
+        return cls(cls._items_of(msg))
+
+    @staticmethod
+    def _items_of(obj: dict[str, Any]) -> list[dict[str, Any]]:
+        items = obj.get("reasoning_details")
+        return [i for i in items if isinstance(i, dict)] if isinstance(items, list) else []
+
+    def add_delta(self, delta: dict[str, Any]) -> None:
+        for item in self._items_of(delta):
+            item_type = item.get("type")
+            text_key = self._TEXT_KEYS.get(item_type) if isinstance(item_type, str) else None
+            last = self._items[-1] if self._items else None
+            if text_key is None or last is None or not self._same_item(last, item):
+                self._items.append(dict(item))
+                continue
+            for key, value in item.items():
+                if value is None:
+                    continue
+                before = last.get(key)
+                if key == text_key and isinstance(before, str) and isinstance(value, str):
+                    last[key] = before + value
+                else:
+                    last[key] = value
+
+    @staticmethod
+    def _same_item(last: dict[str, Any], item: dict[str, Any]) -> bool:
+        # Compared as JSON: in Python 0 == False and 1 == True, and an absent key reads as null.
+        a, b = ({k: d[k] for k in ("type", "index") if k in d} for d in (last, item))
+        return _details_json(a) == _details_json(b)
+
+    def take(self) -> str | None:
+        """The opaque value that replays the items, or None when there are none."""
+        if not self._items:
+            return None
+        items, self._items = self._items, []
+        return _details_json(items)
+
+
 def _parse_chat_usage(usage_val: Any) -> TokenUsage:
     if not isinstance(usage_val, dict):
         return TokenUsage()
@@ -656,6 +773,9 @@ def _parse_chat_body(
     if choice is not None:
         msg = choice.get("message")
         if isinstance(msg, dict):
+            reasoning = _reasoning_text(msg)
+            if reasoning is not None:
+                content.append(ThinkingBlock(text=reasoning))
             refusal = msg.get("refusal")
             if isinstance(refusal, str) and refusal:
                 saw_refusal = True
@@ -699,6 +819,18 @@ def _parse_chat_body(
                             inp = parsed
                         saw_tool_call = True
                         content.append(ToolUseBlock(id=tc_id, name=name, input=inp, signature=None))
+            if is_openrouter:
+                encrypted = _ReasoningDetails.from_message(msg).take()
+                if encrypted is not None:
+                    # As the aggregator does: the value joins the thinking block it follows, and a
+                    # tool call ends that block even when it is dropped as truncated.
+                    tcs = msg.get("tool_calls")
+                    called = isinstance(tcs, list) and bool(tcs)
+                    last = content[-1] if content and not called else None
+                    if isinstance(last, ThinkingBlock):
+                        content[-1] = replace(last, encrypted=encrypted)
+                    else:
+                        content.append(ThinkingBlock(text="", encrypted=encrypted))
 
     finish_reason: FinishReason
     if saw_refusal:
@@ -772,6 +904,12 @@ class _ChatStreamTranslator:
         self._open_tool: tuple[int, str] | None = None
         self._saw_refusal: bool = False
         self._finish_emitted: bool = False
+        self._reasoning_details = _ReasoningDetails()
+
+    def _take_reasoning_details(self) -> list[StreamingChunk]:
+        """The collected ``reasoning_details``, sent once the answer's last block has ended."""
+        encrypted = self._reasoning_details.take()
+        return [] if encrypted is None else [ThinkingEncryptedChunk(encrypted=encrypted)]
 
     def translate(self, ev: SseEvent) -> list[StreamingChunk]:
         data = ev.data.strip()
@@ -782,6 +920,7 @@ class _ChatStreamTranslator:
             if self._open_tool is not None:
                 self._open_tool = None
                 chunks.append(ToolUseStopChunk())
+            chunks.extend(self._take_reasoning_details())
             if not self._finish_emitted:
                 self._finish_emitted = True
                 fr: FinishReason = (
@@ -822,6 +961,11 @@ class _ChatStreamTranslator:
         if choice is not None:
             delta = choice.get("delta")
             if isinstance(delta, dict):
+                reasoning = _reasoning_text(delta)
+                if reasoning is not None:
+                    chunks.append(ThinkingDeltaChunk(text=reasoning))
+                if self._is_openrouter and not self._finish_emitted:
+                    self._reasoning_details.add_delta(delta)
                 refusal = delta.get("refusal")
                 if isinstance(refusal, str) and refusal:
                     self._saw_refusal = True
@@ -868,6 +1012,7 @@ class _ChatStreamTranslator:
                     self._open_tool = None
                     if raw_fr != "length":
                         chunks.append(ToolUseStopChunk())
+                chunks.extend(self._take_reasoning_details())
                 self._finish_emitted = True
                 fr = (
                     FinishReasonFiltered(reason=SafetyCategorySafety())

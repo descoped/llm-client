@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { jcsCanonicalize } from "../cassette.js";
 import {
   cloneCredential,
   exposeCredential,
@@ -24,6 +25,7 @@ import {
   type ContentBlock,
   type FinishReason,
   type JsonObject,
+  type JsonValue,
   type LlmRequest,
   type LlmResponse,
   type ModelInfo,
@@ -181,7 +183,7 @@ export class OpenAiChatProvider implements LlmProvider {
     }
     preflightCheck(this, request, false, signal);
     const body = jsonBody(
-      buildChatBody(request, false, this.#dialect, this.#egress.options),
+      buildChatBody(request, false, this.#dialect, this.#profile, this.#egress.options),
     );
     const url = this.#endpointUrl();
 
@@ -224,7 +226,7 @@ export class OpenAiChatProvider implements LlmProvider {
     }
     preflightCheck(this, request, true, signal);
     const body = jsonBody(
-      buildChatBody(request, true, this.#dialect, this.#egress.options),
+      buildChatBody(request, true, this.#dialect, this.#profile, this.#egress.options),
     );
     const url = this.#endpointUrl();
 
@@ -438,6 +440,7 @@ function buildChatBody(
   request: LlmRequest,
   stream: boolean,
   dialect: ChatDialect,
+  profile: ProviderProfile,
   options: ResolvedClientOptions,
 ): Record<string, unknown> {
   const wireMessages: unknown[] = [];
@@ -499,6 +502,8 @@ function buildChatBody(
       case "assistant": {
         let textParts = "";
         const toolCalls: unknown[] = [];
+        let reasoning = "";
+        const reasoningDetails: unknown[] = [];
         for (const block of msg.content) {
           switch (block.kind) {
             case "text":
@@ -511,10 +516,15 @@ function buildChatBody(
                 function: { name: block.name, arguments: jsonInString(block.input) },
               });
               break;
-            // Chat Completions has no standard structured thinking replay field;
-            // deliberately omit private reasoning blocks rather than leaking them
-            // into visible assistant `content`.
+            // Never into the visible `content`. A block with another vendor's signature or
+            // encrypted value means nothing to this one, so it is left out.
             case "thinking":
+              if (block.encrypted !== undefined) {
+                reasoningDetails.push(...parseReasoningDetails(block.encrypted));
+              } else if (block.signature === undefined) {
+                reasoning += block.text;
+              }
+              break;
             case "redacted_thinking":
               break;
             case "tool_result":
@@ -529,6 +539,24 @@ function buildChatBody(
         }
         if (toolCalls.length > 0) {
           obj["tool_calls"] = toolCalls;
+        }
+        switch (dialect) {
+          case "openrouter":
+            if (reasoningDetails.length > 0) {
+              obj["reasoning_details"] = reasoningDetails;
+            } else if (reasoning.length > 0) {
+              obj["reasoning"] = reasoning;
+            }
+            break;
+          case "generic_compat":
+          case "azure":
+            // Never set on an Azure profile, so Azure is sent none.
+            if (profile.reasoningField !== undefined && reasoning.length > 0) {
+              obj[profile.reasoningField] = reasoning;
+            }
+            break;
+          default:
+            assertNever(dialect, "unhandled ChatDialect");
         }
         wireMessages.push(obj);
         break;
@@ -637,6 +665,93 @@ function buildChatBody(
   return body;
 }
 
+/**
+ * OpenRouter's `reasoning_details` as this adapter returned them in a thinking block's `encrypted`
+ * value; empty for another vendor's value.
+ */
+function parseReasoningDetails(encrypted: string): readonly Record<string, unknown>[] {
+  let items: unknown;
+  try {
+    items = parseJson(encrypted);
+  } catch {
+    return [];
+  }
+  return Array.isArray(items) && items.every(isPlainObject) ? items : [];
+}
+
+/**
+ * The reasoning text of a message or a delta: `reasoning_content` (DeepSeek) or `reasoning`
+ * (OpenRouter, vLLM).
+ */
+function reasoningText(obj: Record<string, unknown>): string | undefined {
+  return asNonEmptyString(obj["reasoning_content"]) ?? asNonEmptyString(obj["reasoning"]);
+}
+
+/** The field of a `reasoning_details` item that a stream sends in pieces, if its type has one. */
+function reasoningTextKey(item: Record<string, unknown>): "text" | "summary" | undefined {
+  switch (item["type"]) {
+    case "reasoning.text":
+      return "text";
+    case "reasoning.summary":
+      return "summary";
+    default:
+      return undefined;
+  }
+}
+
+/** The `reasoning_details` items of an OpenRouter message or delta. */
+function reasoningDetailItems(obj: Record<string, unknown>): Record<string, unknown>[] {
+  const details = obj["reasoning_details"];
+  return Array.isArray(details) ? details.filter(isPlainObject) : [];
+}
+
+/** The opaque value that replays the items, or `undefined` when there are none. */
+function encodeReasoningDetails(items: Record<string, unknown>[]): string | undefined {
+  // Parsed from JSON, so every value in the items is a JSON value.
+  return items.length > 0 ? jcsCanonicalize(items as JsonValue) : undefined;
+}
+
+/**
+ * Collects the `reasoning_details` of a stream's deltas (spec §7): pieces of one item are joined,
+ * every other item and field is kept as it came.
+ */
+class StreamedReasoningDetails {
+  #items: Record<string, unknown>[] = [];
+
+  add(delta: Record<string, unknown>): void {
+    for (const item of reasoningDetailItems(delta)) {
+      const textKey = reasoningTextKey(item);
+      const last = this.#items.at(-1);
+      if (
+        textKey === undefined ||
+        last === undefined ||
+        last["type"] !== item["type"] ||
+        last["index"] !== item["index"]
+      ) {
+        this.#items.push(item);
+        continue;
+      }
+      const joined: Record<string, unknown> = {
+        ...last,
+        ...Object.fromEntries(Object.entries(item).filter(([, value]) => value !== null)),
+      };
+      const text = last[textKey];
+      const more = item[textKey];
+      if (typeof text === "string" && typeof more === "string") {
+        joined[textKey] = text + more;
+      }
+      this.#items[this.#items.length - 1] = joined;
+    }
+  }
+
+  /** The encoded items collected so far, which are then forgotten. */
+  take(): string | undefined {
+    const items = this.#items;
+    this.#items = [];
+    return encodeReasoningDetails(items);
+  }
+}
+
 function parseChatUsage(usageVal: unknown): TokenUsage {
   const u = asRecord(usageVal);
   if (u === undefined) {
@@ -738,6 +853,10 @@ function parseChatBody(val: unknown, fallbackModel: string, isOpenRouter: boolea
   const msg = asRecord(choice?.["message"]);
 
   if (msg !== undefined) {
+    const reasoning = reasoningText(msg);
+    if (reasoning !== undefined) {
+      content.push({ kind: "thinking", text: reasoning });
+    }
     const refusal = asNonEmptyString(msg["refusal"]);
     if (refusal !== undefined) {
       sawRefusal = true;
@@ -781,6 +900,21 @@ function parseChatBody(val: unknown, fallbackModel: string, isOpenRouter: boolea
           }
           sawToolCall = true;
           content.push({ kind: "tool_use", id, name, input });
+        }
+      }
+    }
+    if (isOpenRouter) {
+      const encrypted = encodeReasoningDetails(reasoningDetailItems(msg));
+      if (encrypted !== undefined) {
+        // As the stream aggregator does (spec §4.2): the value joins the thinking block it follows,
+        // and a tool call ends that block even when it is dropped as truncated.
+        const toolCalls = msg["tool_calls"];
+        const called = Array.isArray(toolCalls) && toolCalls.length > 0;
+        const last = content.at(-1);
+        if (last?.kind === "thinking" && !called) {
+          content[content.length - 1] = { ...last, encrypted };
+        } else {
+          content.push({ kind: "thinking", text: "", encrypted });
         }
       }
     }
@@ -868,6 +1002,7 @@ class ChatStreamTranslator {
   #openTool: { index: number; id: string; args: string } | undefined;
   #sawRefusal = false;
   #finishEmitted = false;
+  readonly #reasoningDetails = new StreamedReasoningDetails();
 
   constructor(isOpenRouter: boolean, model: string) {
     this.#isOpenRouter = isOpenRouter;
@@ -885,6 +1020,7 @@ class ChatStreamTranslator {
         this.#openTool = undefined;
         chunks.push({ kind: "tool_use_stop" });
       }
+      this.#pushReasoningDetails(chunks);
       if (!this.#finishEmitted) {
         this.#finishEmitted = true;
         chunks.push({
@@ -936,6 +1072,13 @@ class ChatStreamTranslator {
     if (choice !== undefined) {
       const delta = asRecord(choice["delta"]);
       if (delta !== undefined) {
+        const reasoning = reasoningText(delta);
+        if (reasoning !== undefined) {
+          chunks.push({ kind: "thinking_delta", text: reasoning });
+        }
+        if (this.#isOpenRouter && !this.#finishEmitted) {
+          this.#reasoningDetails.add(delta);
+        }
         const refusal = asNonEmptyString(delta["refusal"]);
         if (refusal !== undefined) {
           this.#sawRefusal = true;
@@ -991,6 +1134,7 @@ class ChatStreamTranslator {
             chunks.push({ kind: "tool_use_stop" });
           }
         }
+        this.#pushReasoningDetails(chunks);
         this.#finishEmitted = true;
         chunks.push({
           kind: "message_delta",
@@ -1009,5 +1153,13 @@ class ChatStreamTranslator {
     }
 
     return chunks;
+  }
+
+  /** The collected `reasoning_details`, once the answer's last block has ended. */
+  #pushReasoningDetails(chunks: StreamingChunk[]): void {
+    const encrypted = this.#reasoningDetails.take();
+    if (encrypted !== undefined) {
+      chunks.push({ kind: "thinking_encrypted", encrypted });
+    }
   }
 }

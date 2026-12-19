@@ -37,6 +37,10 @@ struct EdgeVendor {
     thinking_proof: ThinkingProof,
     /// The status the vendor answers a refused key with.
     bad_key_status: u16,
+    /// The status the vendor answers a model it does not have with.
+    unknown_model_status: u16,
+    /// The adapter offers prompt caching (OpenRouter: no).
+    prompt_cache: bool,
     /// The prompt is cached on request (Anthropic), so a second call that reads nothing from the
     /// cache fails; OpenAI and Gemini cache on their own as best effort, so it is reported as
     /// `not_cached`.
@@ -53,7 +57,7 @@ struct EdgeVendor {
 enum ThinkingProof {
     /// A thinking block's signature (Anthropic).
     Signature,
-    /// A thinking block's encrypted content (OpenAI).
+    /// A thinking block's encrypted content (OpenAI, and OpenRouter's `reasoning_details`).
     Encrypted,
     /// A tool call's signature (Gemini's `thoughtSignature` on the `functionCall` part).
     ToolSignature,
@@ -70,6 +74,8 @@ const ANTHROPIC_EDGES: EdgeVendor = EdgeVendor {
     none_preflight: false,
     thinking_proof: ThinkingProof::Signature,
     bad_key_status: 401,
+    unknown_model_status: 404,
+    prompt_cache: true,
     cache_guaranteed: true,
     reasoning_optional: false,
 };
@@ -85,6 +91,8 @@ const OPENAI_EDGES: EdgeVendor = EdgeVendor {
     none_preflight: false,
     thinking_proof: ThinkingProof::Encrypted,
     bad_key_status: 401,
+    unknown_model_status: 404,
+    prompt_cache: true,
     cache_guaranteed: false,
     reasoning_optional: true,
 };
@@ -101,8 +109,28 @@ const GEMINI_EDGES: EdgeVendor = EdgeVendor {
     thinking_proof: ThinkingProof::ToolSignature,
     // Gemini answers a key it does not know with 400 INVALID_ARGUMENT, not 401.
     bad_key_status: 400,
+    unknown_model_status: 404,
+    prompt_cache: true,
     cache_guaranteed: false,
     reasoning_optional: false,
+};
+
+const OPENROUTER_EDGES: EdgeVendor = EdgeVendor {
+    kind: ProviderKind::Openrouter,
+    bad_key_profile: "smoke-openrouter-bad-key",
+    base_url_env: "SMOKE_OPENROUTER_BASE_URL",
+    bad_key: "sk-or-v1-not-a-real-key",
+    unknown_model: "openai/no-such-model",
+    min_tokens: 16,
+    top_k_preflight: true,
+    none_preflight: false,
+    thinking_proof: ThinkingProof::Encrypted,
+    bad_key_status: 401,
+    // OpenRouter answers a model id it does not know with 400, not 404.
+    unknown_model_status: 400,
+    prompt_cache: false,
+    cache_guaranteed: false,
+    reasoning_optional: true,
 };
 
 /// The edge checks of a provider kind, if it has them.
@@ -506,7 +534,7 @@ async fn run_smoke_target(
     // long prompt on their own). The same request twice; the second reads what the first cached.
     // OpenAI and Gemini cache as best effort, so a second call that reads nothing is reported as
     // not_cached there.
-    if let Some(vendor) = prompt_cache {
+    if let Some(vendor) = prompt_cache.filter(|v| v.prompt_cache) {
         let cache_req = LlmRequest::new(
             model,
             vec![
@@ -592,6 +620,7 @@ fn refused_by_model(err: &LlmProviderError) -> bool {
             m.contains("not supported")
                 || m.contains("does not support")
                 || m.contains("deprecated")
+                || m.contains("cannot be disabled")
         }
         _ => false,
     }
@@ -1010,7 +1039,8 @@ async fn run_edges(
     messages.push(turn1_resp.to_assistant_message());
     messages
         .push(Message::tool_results(results).map_err(|e| fail("parallel_tools", e.to_string()))?);
-    let turn2 = LlmRequest::new(model, messages, 256)
+    // Room for a model that reasons by default before it answers.
+    let turn2 = LlmRequest::new(model, messages, 1024)
         .with_tools(vec![weather_tool_definition()])
         .with_tool_choice(ToolChoice::None);
     let turn2_resp = direct
@@ -1213,11 +1243,14 @@ async fn run_edges(
         16,
     );
     match direct.dispatch(req.clone(), &cancel).await {
-        Err(LlmProviderError::Status { status: 404, .. }) => {}
+        Err(LlmProviderError::Status { status, .. }) if status == vendor.unknown_model_status => {}
         other => {
             return Err(fail(
                 "error_unknown_model",
-                format!("expected status 404, got {other:?}"),
+                format!(
+                    "expected status {}, got {other:?}",
+                    vendor.unknown_model_status
+                ),
             ));
         }
     }
@@ -1563,12 +1596,12 @@ async fn live_vendor_smoke() {
                 // target leaves a cassette at no extra cost.
                 let direct = Arc::clone(&provider);
                 let recorder = RecordingProvider::new(provider);
-                // Only the direct vendors run the edge checks (azure and compat are also
-                // openai_compatible, openrouter fronts other vendors).
+                // azure and compat (both openai_compatible) run only the shared checks.
                 let edges = match target.name {
                     "anthropic" => Some(&ANTHROPIC_EDGES),
                     "openai" => Some(&OPENAI_EDGES),
                     "gemini" => Some(&GEMINI_EDGES),
+                    "openrouter" => Some(&OPENROUTER_EDGES),
                     _ => None,
                 };
                 let mut outcome =

@@ -317,7 +317,8 @@ public sealed interface ContentBlock
      *
      * @param text reasoning text (may be empty when signed or encrypted)
      * @param signature optional opaque signature (Anthropic / Gemini)
-     * @param encrypted optional opaque encrypted content (OpenAI Responses)
+     * @param encrypted optional opaque payload to replay (OpenAI Responses encrypted
+     *     content, OpenRouter {@code reasoning_details})
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
     record Thinking(String text, @Nullable String signature, @Nullable String encrypted)

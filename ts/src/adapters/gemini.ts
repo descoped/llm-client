@@ -498,6 +498,12 @@ function buildGeminiBody(request: LlmRequest): Record<string, unknown> {
       case "high":
         genCfg["thinkingConfig"] = { includeThoughts: true, thinkingLevel: "HIGH" };
         break;
+      case "xhigh":
+        genCfg["thinkingConfig"] = { includeThoughts: true, thinkingLevel: "XHIGH" };
+        break;
+      case "max":
+        genCfg["thinkingConfig"] = { includeThoughts: true, thinkingLevel: "MAX" };
+        break;
       default:
         assertNever(request.reasoning, "unhandled ReasoningEffort");
     }

@@ -1044,15 +1044,21 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 	if s, ok := jsonString(profV, "api_version"); ok {
 		apiVer = &s
 	}
+	var reasoningField *ReasoningField
+	if s, ok := jsonString(profV, "reasoning_field"); ok {
+		f := ReasoningField(s)
+		reasoningField = &f
+	}
 	if s, ok := jsonString(profV, "deployment"); ok {
 		dep = &s
 	}
 	profile, err := NewProviderProfile(ProviderProfileParams{
-		ID:         profID,
-		Kind:       ProviderKind(kindStr),
-		BaseURL:    &baseURL,
-		APIVersion: apiVer,
-		Deployment: dep,
+		ID:             profID,
+		Kind:           ProviderKind(kindStr),
+		BaseURL:        &baseURL,
+		APIVersion:     apiVer,
+		Deployment:     dep,
+		ReasoningField: reasoningField,
 	})
 	if err != nil {
 		return fmt.Errorf("NewProviderProfile failed: %w", err)
@@ -1689,9 +1695,16 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 	}
 	for _, e := range AllReasoningEfforts() {
 		switch e {
-		case ReasoningNone, ReasoningMinimal, ReasoningLow, ReasoningMedium, ReasoningHigh:
+		case ReasoningNone, ReasoningMinimal, ReasoningLow, ReasoningMedium, ReasoningHigh, ReasoningXhigh, ReasoningMax:
 		default:
 			t.Fatalf("unhandled ReasoningEffort: %v", e)
+		}
+	}
+	for _, f := range AllReasoningFields() {
+		switch f {
+		case ReasoningFieldReasoningContent, ReasoningFieldReasoning:
+		default:
+			t.Fatalf("unhandled ReasoningField: %v", f)
 		}
 	}
 	for _, c := range AllProviderCapabilities() {
@@ -2053,7 +2066,7 @@ func TestReviewRegressionsFailClosed(t *testing.T) {
 		t.Fatalf("unexpected safe headers: %v", safe)
 	}
 
-	// 7. OpenAI Chat omits ThinkingBlock on replay and fails closed on invalid block placements.
+	// 7. OpenAI Chat omits a ThinkingBlock on replay without a reasoning_field and fails closed on invalid block placements.
 	chatBody, err := buildChatBody(LlmRequest{
 		Model: "qwen3-coder",
 		Messages: []Message{
@@ -2065,13 +2078,13 @@ func TestReviewRegressionsFailClosed(t *testing.T) {
 			UserMessage("Thanks"),
 		},
 		MaxTokens: 32,
-	}, false, chatDialectGenericCompat, DefaultClientOptions())
+	}, false, chatDialectGenericCompat, nil, DefaultClientOptions())
 	if err != nil {
 		t.Fatalf("buildChatBody: %v", err)
 	}
-	bodyJSON, _ := marshalJSONNoEscape(chatBody)
-	if strings.Contains(string(bodyJSON), "private chain of thought") {
-		t.Fatalf("OpenAI Chat leaked private thinking into wire payload: %s", string(bodyJSON))
+	replayed := chatBody["messages"].([]any)[1].(map[string]any)
+	if want := map[string]any{"role": "assistant", "content": "visible answer"}; !reflect.DeepEqual(replayed, want) {
+		t.Fatalf("OpenAI Chat without a reasoning_field must send no thinking: %v", replayed)
 	}
 	if _, err := buildChatBody(LlmRequest{
 		Model: "qwen3-coder",
@@ -2079,7 +2092,7 @@ func TestReviewRegressionsFailClosed(t *testing.T) {
 			{Role: RoleUser, Content: []ContentBlock{ToolUseBlock{ID: "1", Name: "f", Input: map[string]any{}}}},
 		},
 		MaxTokens: 32,
-	}, false, chatDialectGenericCompat, DefaultClientOptions()); err == nil {
+	}, false, chatDialectGenericCompat, nil, DefaultClientOptions()); err == nil {
 		t.Fatal("expected error for tool_use in user message")
 	}
 }

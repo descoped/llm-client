@@ -482,6 +482,14 @@ function buildAnthropicBody(request: LlmRequest, stream: boolean): Record<string
         body["thinking"] = { type: "adaptive" };
         outputConfig["effort"] = "high";
         break;
+      case "xhigh":
+        body["thinking"] = { type: "adaptive" };
+        outputConfig["effort"] = "xhigh";
+        break;
+      case "max":
+        body["thinking"] = { type: "adaptive" };
+        outputConfig["effort"] = "max";
+        break;
       default:
         assertNever(request.reasoning, "unhandled ReasoningEffort");
     }

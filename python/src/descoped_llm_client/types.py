@@ -48,6 +48,16 @@ class ReasoningEffort(StrEnum):
     LOW = "low"
     MEDIUM = "medium"
     HIGH = "high"
+    XHIGH = "xhigh"
+    MAX = "max"
+
+
+class ReasoningField(StrEnum):
+    """The assistant message field in which an ``openai_compatible`` server takes its reasoning
+    text back. Servers differ, and some refuse a field they do not know."""
+
+    REASONING_CONTENT = "reasoning_content"
+    REASONING = "reasoning"
 
 
 class ProviderCapability(StrEnum):

@@ -2,12 +2,13 @@ use crate::adapters::{
     encode_path_segment, encode_query_value, is_openai_quota_code, parse_openai_error,
     parse_openai_models_list,
 };
+use crate::cassette::jcs_canonicalize;
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::egress::{
     CallSpec, ErrorResponse, HttpEgress, classify_generic_status, sensitive_header_value,
 };
 use crate::error::{LlmProviderError, RateLimitReason};
-use crate::profile::{ProviderKind, ProviderProfile};
+use crate::profile::{ProviderKind, ProviderProfile, ReasoningField};
 use crate::provider::{ChunkStream, ClientOptions, LlmProvider, preflight_check};
 use crate::schema::is_strict_conformant;
 use crate::sse::SseEvent;
@@ -286,7 +287,13 @@ impl LlmProvider for OpenAiChatProvider {
         cancel: &CancellationToken,
     ) -> Result<LlmResponse, LlmProviderError> {
         preflight_check(self, &request, false, cancel)?;
-        let body = build_chat_body(&request, false, self.dialect, self.egress.options())?;
+        let body = build_chat_body(
+            &request,
+            false,
+            self.dialect,
+            &self.profile,
+            self.egress.options(),
+        )?;
         let url = self.endpoint_url()?;
 
         let model = request.model.as_str();
@@ -322,7 +329,13 @@ impl LlmProvider for OpenAiChatProvider {
         cancel: &CancellationToken,
     ) -> Result<ChunkStream, LlmProviderError> {
         preflight_check(self, &request, true, cancel)?;
-        let body = build_chat_body(&request, true, self.dialect, self.egress.options())?;
+        let body = build_chat_body(
+            &request,
+            true,
+            self.dialect,
+            &self.profile,
+            self.egress.options(),
+        )?;
         let url = self.endpoint_url()?;
 
         let head = self
@@ -431,6 +444,7 @@ fn build_chat_body(
     request: &LlmRequest,
     stream: bool,
     dialect: ChatDialect,
+    profile: &ProviderProfile,
     options: &ClientOptions,
 ) -> Result<Value, LlmProviderError> {
     let mut wire_messages: Vec<Value> = Vec::new();
@@ -490,6 +504,8 @@ fn build_chat_body(
             Role::Assistant => {
                 let mut text_parts = String::new();
                 let mut tool_calls: Vec<Value> = Vec::new();
+                let mut reasoning = String::new();
+                let mut reasoning_details: Vec<Value> = Vec::new();
                 for block in &msg.content {
                     match block {
                         ContentBlock::Text { text } => {
@@ -507,9 +523,21 @@ fn build_chat_body(
                                 "function": { "name": name, "arguments": args },
                             }));
                         }
-                        // Chat Completions has no standard structured thinking replay field;
-                        // deliberately omit private reasoning blocks rather than leaking them
-                        // into visible assistant `content`.
+                        // Never into the visible `content`. A block with another vendor's signature
+                        // or encrypted value means nothing to this one, so it is left out.
+                        ContentBlock::Thinking {
+                            text,
+                            signature: None,
+                            encrypted: None,
+                        } => reasoning.push_str(text),
+                        ContentBlock::Thinking {
+                            encrypted: Some(encrypted),
+                            ..
+                        } => {
+                            if let Some(details) = parse_reasoning_details(encrypted) {
+                                reasoning_details.extend(details);
+                            }
+                        }
                         ContentBlock::Thinking { .. } | ContentBlock::RedactedThinking { .. } => {}
                         ContentBlock::ToolResult { .. } => {
                             return Err(LlmProviderError::internal(
@@ -525,6 +553,17 @@ fn build_chat_body(
                 }
                 if !tool_calls.is_empty() {
                     obj.insert("tool_calls".into(), Value::Array(tool_calls));
+                }
+                let reasoning_field = match dialect {
+                    ChatDialect::OpenRouter => Some(ReasoningField::Reasoning),
+                    ChatDialect::GenericCompat | ChatDialect::Azure => profile.reasoning_field(),
+                };
+                if dialect == ChatDialect::OpenRouter && !reasoning_details.is_empty() {
+                    obj.insert("reasoning_details".into(), Value::Array(reasoning_details));
+                } else if let Some(field) = reasoning_field
+                    && !reasoning.is_empty()
+                {
+                    obj.insert(field.as_str().into(), json!(reasoning));
                 }
                 wire_messages.push(Value::Object(obj));
             }
@@ -617,6 +656,83 @@ fn build_chat_body(
     Ok(Value::Object(body))
 }
 
+/// OpenRouter's `reasoning_details` as this adapter returned them in a thinking block's `encrypted`
+/// value, or `None` for another vendor's value.
+fn parse_reasoning_details(encrypted: &str) -> Option<Vec<Value>> {
+    match serde_json::from_str::<Value>(encrypted) {
+        Ok(Value::Array(items)) if items.iter().all(Value::is_object) => Some(items),
+        _ => None,
+    }
+}
+
+/// The reasoning text of a message or a delta: `reasoning_content` (DeepSeek) or `reasoning`
+/// (OpenRouter, vLLM).
+fn reasoning_text(obj: &Value) -> Option<&str> {
+    ["reasoning_content", "reasoning"]
+        .iter()
+        .find_map(|key| obj.get(key)?.as_str().filter(|s| !s.is_empty()))
+}
+
+/// Collects OpenRouter's `reasoning_details` (spec §7): pieces of one streamed item are joined, every
+/// other item and field is kept as it came.
+#[derive(Default)]
+struct ReasoningDetails(Vec<Map<String, Value>>);
+
+impl ReasoningDetails {
+    fn items(obj: &Value) -> impl Iterator<Item = &Map<String, Value>> {
+        obj.get("reasoning_details")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_object)
+    }
+
+    fn from_message(msg: &Value) -> Self {
+        Self(Self::items(msg).cloned().collect())
+    }
+
+    fn add_delta(&mut self, delta: &Value) {
+        for item in Self::items(delta) {
+            let text_key = match item.get("type").and_then(Value::as_str) {
+                Some("reasoning.text") => Some("text"),
+                Some("reasoning.summary") => Some("summary"),
+                _ => None,
+            };
+            match (text_key, self.0.last_mut()) {
+                (Some(text_key), Some(last))
+                    if last.get("type") == item.get("type")
+                        && last.get("index") == item.get("index") =>
+                {
+                    for (key, value) in item {
+                        match (last.get_mut(key), value) {
+                            (_, Value::Null) => {}
+                            (Some(Value::String(text)), Value::String(more)) if key == text_key => {
+                                text.push_str(more);
+                            }
+                            _ => {
+                                last.insert(key.clone(), value.clone());
+                            }
+                        }
+                    }
+                }
+                _ => self.0.push(item.clone()),
+            }
+        }
+    }
+
+    /// The opaque value that replays the items, or `None` when there are none.
+    fn take(&mut self) -> Result<Option<String>, LlmProviderError> {
+        if self.0.is_empty() {
+            return Ok(None);
+        }
+        let items = std::mem::take(&mut self.0);
+        jcs_canonicalize(&Value::Array(
+            items.into_iter().map(Value::Object).collect(),
+        ))
+        .map(Some)
+    }
+}
+
 fn parse_chat_usage(usage_val: Option<&Value>) -> TokenUsage {
     let Some(u) = usage_val.and_then(Value::as_object) else {
         return TokenUsage::default();
@@ -701,6 +817,13 @@ fn parse_chat_body(
     if let Some(ch) = choice
         && let Some(msg) = ch.get("message")
     {
+        if let Some(text) = reasoning_text(msg) {
+            content.push(ContentBlock::Thinking {
+                text: text.to_string(),
+                signature: None,
+                encrypted: None,
+            });
+        }
         if let Some(refusal) = msg.get("refusal").and_then(Value::as_str)
             && !refusal.is_empty()
         {
@@ -751,6 +874,27 @@ fn parse_chat_body(
                     });
                 }
             }
+        }
+    }
+
+    if is_openrouter
+        && let Some(msg) = choice.and_then(|c| c.get("message"))
+        && let Some(replay) = ReasoningDetails::from_message(msg).take()?
+    {
+        // As the aggregator does: an encrypted value joins the thinking block it follows, and a
+        // tool call ends that block even when it is dropped as truncated.
+        let called = msg
+            .get("tool_calls")
+            .and_then(Value::as_array)
+            .is_some_and(|calls| !calls.is_empty());
+        if !called && let Some(ContentBlock::Thinking { encrypted, .. }) = content.last_mut() {
+            *encrypted = Some(replay);
+        } else {
+            content.push(ContentBlock::Thinking {
+                text: String::new(),
+                signature: None,
+                encrypted: Some(replay),
+            });
         }
     }
 
@@ -864,9 +1008,21 @@ struct ChatStreamTranslator {
     open_tool: Option<(u64, String)>,
     saw_refusal: bool,
     finish_emitted: bool,
+    reasoning_details: ReasoningDetails,
 }
 
 impl ChatStreamTranslator {
+    /// The collected `reasoning_details`, once the answer's last block has ended.
+    fn push_reasoning_details(
+        &mut self,
+        chunks: &mut Vec<StreamingChunk>,
+    ) -> Result<(), LlmProviderError> {
+        if let Some(encrypted) = self.reasoning_details.take()? {
+            chunks.push(StreamingChunk::ThinkingEncrypted { encrypted });
+        }
+        Ok(())
+    }
+
     fn translate(&mut self, ev: SseEvent) -> Result<Vec<StreamingChunk>, LlmProviderError> {
         let data = ev.data.trim();
         if data.is_empty() {
@@ -877,6 +1033,7 @@ impl ChatStreamTranslator {
             if self.open_tool.take().is_some() {
                 chunks.push(StreamingChunk::ToolUseStop);
             }
+            self.push_reasoning_details(&mut chunks)?;
             if !self.finish_emitted {
                 self.finish_emitted = true;
                 let finish_reason = if self.saw_refusal {
@@ -925,6 +1082,14 @@ impl ChatStreamTranslator {
             .and_then(|a| a.first())
         {
             if let Some(delta) = choice.get("delta") {
+                if let Some(text) = reasoning_text(delta) {
+                    chunks.push(StreamingChunk::ThinkingDelta {
+                        text: text.to_string(),
+                    });
+                }
+                if self.is_openrouter && !self.finish_emitted {
+                    self.reasoning_details.add_delta(delta);
+                }
                 if let Some(refusal) = delta.get("refusal").and_then(Value::as_str)
                     && !refusal.is_empty()
                 {
@@ -991,6 +1156,7 @@ impl ChatStreamTranslator {
                 } else if self.open_tool.take().is_some() {
                     chunks.push(StreamingChunk::ToolUseStop);
                 }
+                self.push_reasoning_details(&mut chunks)?;
                 self.finish_emitted = true;
                 let finish_reason = if self.saw_refusal {
                     FinishReason::Filtered {

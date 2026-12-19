@@ -82,6 +82,10 @@ interface EdgeVendor {
   readonly thinkingProof: ThinkingProof;
   /** The status the vendor answers a refused key with. */
   readonly badKeyStatus: number;
+  /** The status the vendor answers a model it does not have with. */
+  readonly unknownModelStatus: number;
+  /** The adapter offers prompt caching (OpenRouter: no). */
+  readonly promptCache: boolean;
   /**
    * The prompt is cached on request (Anthropic), so a second call that reads nothing from the
    * cache fails; OpenAI and Gemini cache on their own as best effort, so it is reported as
@@ -99,8 +103,8 @@ interface EdgeVendor {
 
 /**
  * What a vendor returns with its reasoning that it checks again when the reply is replayed:
- * a thinking block's signature (Anthropic), a thinking block's encrypted content (OpenAI), or
- * a tool call's signature (Gemini's `thoughtSignature` on the `functionCall` part).
+ * a thinking block's signature (Anthropic), a thinking block's encrypted content (OpenAI, and
+ * OpenRouter's `reasoning_details`), or a tool call's signature (Gemini's `thoughtSignature` on the `functionCall` part).
  */
 type ThinkingProof = "signature" | "encrypted" | "tool_signature";
 
@@ -115,6 +119,8 @@ const ANTHROPIC_EDGES: EdgeVendor = {
   nonePreflight: false,
   thinkingProof: "signature",
   badKeyStatus: 401,
+  unknownModelStatus: 404,
+  promptCache: true,
   cacheGuaranteed: true,
   reasoningOptional: false,
 };
@@ -130,6 +136,8 @@ const OPENAI_EDGES: EdgeVendor = {
   nonePreflight: false,
   thinkingProof: "encrypted",
   badKeyStatus: 401,
+  unknownModelStatus: 404,
+  promptCache: true,
   cacheGuaranteed: false,
   reasoningOptional: true,
 };
@@ -146,8 +154,28 @@ const GEMINI_EDGES: EdgeVendor = {
   thinkingProof: "tool_signature",
   // Gemini answers a key it does not know with 400 INVALID_ARGUMENT, not 401.
   badKeyStatus: 400,
+  unknownModelStatus: 404,
+  promptCache: true,
   cacheGuaranteed: false,
   reasoningOptional: false,
+};
+
+const OPENROUTER_EDGES: EdgeVendor = {
+  kind: "openrouter",
+  badKeyProfile: "smoke-openrouter-bad-key",
+  baseUrlEnv: "SMOKE_OPENROUTER_BASE_URL",
+  badKey: "sk-or-v1-not-a-real-key",
+  unknownModel: "openai/no-such-model",
+  minTokens: 16,
+  topKPreflight: true,
+  nonePreflight: false,
+  thinkingProof: "encrypted",
+  badKeyStatus: 401,
+  // OpenRouter answers a model id it does not know with 400, not 404.
+  unknownModelStatus: 400,
+  promptCache: false,
+  cacheGuaranteed: false,
+  reasoningOptional: true,
 };
 
 /** The edge checks of a provider kind, if it has them. */
@@ -359,7 +387,7 @@ export async function runSmokeTarget(
   // long prompt on their own). The same request twice; the second reads what the first cached.
   // OpenAI and Gemini cache as best effort, so a second call that reads nothing is reported as
   // not_cached there.
-  if (promptCache !== undefined) {
+  if (promptCache?.promptCache === true) {
     const cacheReq = createRequest({
       model,
       messages: [systemMessage(SYSTEM_PROMPT), userMessage(cachePrompt())],
@@ -451,7 +479,12 @@ function refusedByModel(err: unknown): err is LlmClientError {
     return false;
   }
   const m = err.error.message.toLowerCase();
-  return m.includes("not supported") || m.includes("does not support") || m.includes("deprecated");
+  return (
+    m.includes("not supported") ||
+    m.includes("does not support") ||
+    m.includes("deprecated") ||
+    m.includes("cannot be disabled")
+  );
 }
 
 function errorText(err: unknown): string {
@@ -773,7 +806,8 @@ export async function runEdges(
     const turn2 = createRequest({
       model,
       messages: [...turn1.messages, toAssistantMessage(turn1Resp), toolResultsMessage(results)],
-      max_tokens: 256,
+      // Room for a model that reasons by default before it answers.
+      max_tokens: 1024,
       tools: [WEATHER_TOOL],
       tool_choice: { kind: "none" },
     });
@@ -945,7 +979,7 @@ export async function runEdges(
     "error_unknown_model",
     direct,
     createRequest({ model: vendor.unknownModel, messages: [userMessage(PONG_PROMPT)], max_tokens: 16 }),
-    404,
+    vendor.unknownModelStatus,
   );
   await expectStatus(
     "error_bad_key",
@@ -1068,7 +1102,7 @@ interface LiveTargetConfig {
   };
 }
 
-/** The edge checks of a live target, by its name: only the direct vendors have them. */
+/** The edge checks of a live target, by its name: azure and compat run only the shared checks. */
 function liveEdgeVendor(targetName: string): EdgeVendor | undefined {
   switch (targetName) {
     case "anthropic":
@@ -1077,6 +1111,8 @@ function liveEdgeVendor(targetName: string): EdgeVendor | undefined {
       return OPENAI_EDGES;
     case "gemini":
       return GEMINI_EDGES;
+    case "openrouter":
+      return OPENROUTER_EDGES;
     default:
       return undefined;
   }
@@ -1309,8 +1345,7 @@ describe("@descoped/llm-client live smoke harness", () => {
           // Closing the recorder closes `direct`, the provider it wraps.
           const direct = createProvider(profile, credential, smokeOptions(target.targetName));
           using recorder = new RecordingProvider(direct);
-          // Only the direct vendors run the edge checks (azure and compat are also
-          // openai_compatible, openrouter fronts other vendors).
+          // azure and compat (both openai_compatible) run only the shared checks.
           const edges = liveEdgeVendor(target.targetName);
           await runSmokeTarget(recorder, target.targetName, target.model, edges);
           if (edges !== undefined) {

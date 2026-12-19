@@ -487,6 +487,10 @@ def _build_gemini_body(request: LlmRequest) -> dict[str, Any]:
                 gen_cfg["thinkingConfig"] = {"includeThoughts": True, "thinkingLevel": "MEDIUM"}
             case ReasoningEffort.HIGH:
                 gen_cfg["thinkingConfig"] = {"includeThoughts": True, "thinkingLevel": "HIGH"}
+            case ReasoningEffort.XHIGH:
+                gen_cfg["thinkingConfig"] = {"includeThoughts": True, "thinkingLevel": "XHIGH"}
+            case ReasoningEffort.MAX:
+                gen_cfg["thinkingConfig"] = {"includeThoughts": True, "thinkingLevel": "MAX"}
             case _:
                 assert_never(effort)
     rf = request.response_format

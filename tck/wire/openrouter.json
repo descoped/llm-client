@@ -555,6 +555,1074 @@
           "detail": "Request timed out"
         }
       }
+    },
+    {
+      "id": "wire/openrouter/reasoning-details-stream",
+      "description": "Gemini through OpenRouter (the shape of a captured answer): reasoning text first, the encrypted item beside the tool call; the items come back as one encrypted value after the last block",
+      "mode": "stream",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "google/gemini-3.5-flash-lite",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Count the primes below 50, then call get_weather for Oslo."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 4096,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get weather",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ],
+              "additionalProperties": false
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "reasoning": "high"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions",
+            "body_contains": {
+              "stream": true,
+              "reasoning": {
+                "effort": "high"
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\":\"gen-or-g\",\"model\":\"google/gemini-3.5-flash-lite\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"reasoning\":\"Count, then call.\",\"reasoning_details\":[{\"type\":\"reasoning.text\",\"text\":\"Count, then call.\",\"format\":\"google-gemini-v1\",\"index\":0}]},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"gen-or-g\",\"model\":\"google/gemini-3.5-flash-lite\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"There are 15.\"},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"gen-or-g\",\"model\":\"google/gemini-3.5-flash-lite\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"call_1\",\"index\":0,\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"arguments\":\"{\\\"city\\\":\\\"Oslo\\\"}\"}}],\"reasoning_details\":[{\"type\":\"reasoning.encrypted\",\"data\":\"CiQBopaque==\",\"format\":\"google-gemini-v1\",\"id\":\"call_1\",\"index\":0}]},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"gen-or-g\",\"model\":\"google/gemini-3.5-flash-lite\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":\"tool_calls\"}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"gen-or-g\",\"model\":\"google/gemini-3.5-flash-lite\",\"choices\":[],\"usage\":{\"prompt_tokens\":60,\"completion_tokens\":40}}\n\n"
+              },
+              {
+                "data": "data: [DONE]\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "Count, then call."
+            },
+            {
+              "kind": "text",
+              "text": "There are 15."
+            },
+            {
+              "kind": "tool_use",
+              "id": "call_1",
+              "name": "get_weather",
+              "input": {
+                "city": "Oslo"
+              }
+            },
+            {
+              "kind": "thinking",
+              "text": "",
+              "encrypted": "[{\"format\":\"google-gemini-v1\",\"index\":0,\"text\":\"Count, then call.\",\"type\":\"reasoning.text\"},{\"data\":\"CiQBopaque==\",\"format\":\"google-gemini-v1\",\"id\":\"call_1\",\"index\":0,\"type\":\"reasoning.encrypted\"}]"
+            }
+          ],
+          "finish_reason": {
+            "kind": "tool_use"
+          },
+          "usage": {
+            "input_tokens": 60,
+            "output_tokens": 40,
+            "cached_tokens": 0
+          },
+          "model_id": "google/gemini-3.5-flash-lite",
+          "upstream_route": {
+            "provider_receipt": "gen-or-g"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openrouter/reasoning-details-unary",
+      "description": "The unary form of the same answer gives the same response as the stream",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "google/gemini-3.5-flash-lite",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Count the primes below 50, then call get_weather for Oslo."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 4096,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get weather",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ],
+              "additionalProperties": false
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "reasoning": "high"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions",
+            "body_contains": {
+              "reasoning": {
+                "effort": "high"
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "gen-or-g",
+              "model": "google/gemini-3.5-flash-lite",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "There are 15.",
+                    "refusal": null,
+                    "reasoning": "Count, then call.",
+                    "reasoning_details": [
+                      {
+                        "type": "reasoning.text",
+                        "text": "Count, then call.",
+                        "format": "google-gemini-v1",
+                        "index": 0
+                      },
+                      {
+                        "type": "reasoning.encrypted",
+                        "data": "CiQBopaque==",
+                        "format": "google-gemini-v1",
+                        "id": "call_1",
+                        "index": 0
+                      }
+                    ],
+                    "tool_calls": [
+                      {
+                        "id": "call_1",
+                        "index": 0,
+                        "type": "function",
+                        "function": {
+                          "name": "get_weather",
+                          "arguments": "{\"city\":\"Oslo\"}"
+                        }
+                      }
+                    ]
+                  },
+                  "finish_reason": "tool_calls"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 60,
+                "completion_tokens": 40
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "Count, then call."
+            },
+            {
+              "kind": "text",
+              "text": "There are 15."
+            },
+            {
+              "kind": "tool_use",
+              "id": "call_1",
+              "name": "get_weather",
+              "input": {
+                "city": "Oslo"
+              }
+            },
+            {
+              "kind": "thinking",
+              "text": "",
+              "encrypted": "[{\"format\":\"google-gemini-v1\",\"index\":0,\"text\":\"Count, then call.\",\"type\":\"reasoning.text\"},{\"data\":\"CiQBopaque==\",\"format\":\"google-gemini-v1\",\"id\":\"call_1\",\"index\":0,\"type\":\"reasoning.encrypted\"}]"
+            }
+          ],
+          "finish_reason": {
+            "kind": "tool_use"
+          },
+          "usage": {
+            "input_tokens": 60,
+            "output_tokens": 40,
+            "cached_tokens": 0
+          },
+          "model_id": "google/gemini-3.5-flash-lite",
+          "upstream_route": {
+            "provider_receipt": "gen-or-g"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openrouter/reasoning-details-replayed",
+      "description": "The items of the encrypted value go back unmodified and in order as reasoning_details, and reasoning never enters content (OpenRouter, reasoning tokens)",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "google/gemini-3.5-flash-lite",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Count the primes below 50, then call get_weather for Oslo."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "thinking",
+                "text": "Count, then call."
+              },
+              {
+                "kind": "text",
+                "text": "There are 15."
+              },
+              {
+                "kind": "tool_use",
+                "id": "call_1",
+                "name": "get_weather",
+                "input": {
+                  "city": "Oslo"
+                }
+              },
+              {
+                "kind": "thinking",
+                "text": "",
+                "encrypted": "[{\"format\":\"google-gemini-v1\",\"index\":0,\"text\":\"Count, then call.\",\"type\":\"reasoning.text\"},{\"data\":\"CiQBopaque==\",\"format\":\"google-gemini-v1\",\"id\":\"call_1\",\"index\":0,\"type\":\"reasoning.encrypted\"}]"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "call_1",
+                "output": "2 C",
+                "is_error": false
+              }
+            ]
+          }
+        ],
+        "max_tokens": 4096,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get weather",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ],
+              "additionalProperties": false
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions",
+            "body_contains": {
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Count the primes below 50, then call get_weather for Oslo."
+                },
+                {
+                  "role": "assistant",
+                  "content": "There are 15.",
+                  "tool_calls": [
+                    {
+                      "id": "call_1",
+                      "type": "function",
+                      "function": {
+                        "name": "get_weather",
+                        "arguments": "{\"city\":\"Oslo\"}"
+                      }
+                    }
+                  ],
+                  "reasoning_details": [
+                    {
+                      "type": "reasoning.text",
+                      "text": "Count, then call.",
+                      "format": "google-gemini-v1",
+                      "index": 0
+                    },
+                    {
+                      "type": "reasoning.encrypted",
+                      "data": "CiQBopaque==",
+                      "format": "google-gemini-v1",
+                      "id": "call_1",
+                      "index": 0
+                    }
+                  ]
+                },
+                {
+                  "role": "tool",
+                  "tool_call_id": "call_1",
+                  "content": "2 C"
+                }
+              ]
+            },
+            "body_absent_keys": [
+              "messages.1.reasoning",
+              "messages.1.reasoning_content"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "gen-or-g2",
+              "model": "google/gemini-3.5-flash-lite",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "2 C in Oslo."
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 90,
+                "completion_tokens": 8
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "2 C in Oslo."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 90,
+            "output_tokens": 8,
+            "cached_tokens": 0
+          },
+          "model_id": "google/gemini-3.5-flash-lite",
+          "upstream_route": {
+            "provider_receipt": "gen-or-g2"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openrouter/reasoning-details-stream-joined",
+      "description": "Claude through OpenRouter (the shape of a captured answer): one reasoning.text item arrives in pieces with its signature last; the pieces are joined, and the value stays on the thinking block because nothing follows it",
+      "mode": "stream",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "anthropic/claude-haiku-4.5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Where is Oslo?"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 4096,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "reasoning": "low"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions",
+            "body_contains": {
+              "stream": true
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\":\"gen-or-c\",\"model\":\"anthropic/claude-haiku-4.5\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"reasoning\":\"Oslo is \",\"reasoning_details\":[{\"type\":\"reasoning.text\",\"text\":\"Oslo is \",\"format\":\"anthropic-claude-v1\",\"index\":0}]},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"gen-or-c\",\"model\":\"anthropic/claude-haiku-4.5\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"reasoning\":\"in Norway.\",\"reasoning_details\":[{\"type\":\"reasoning.text\",\"text\":\"in Norway.\",\"format\":\"anthropic-claude-v1\",\"index\":0,\"signature\":null}]},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"gen-or-c\",\"model\":\"anthropic/claude-haiku-4.5\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"reasoning_details\":[{\"type\":\"reasoning.text\",\"signature\":\"EqQBsig\",\"format\":\"anthropic-claude-v1\",\"index\":0}]},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"gen-or-c\",\"model\":\"anthropic/claude-haiku-4.5\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":\"length\"}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"gen-or-c\",\"model\":\"anthropic/claude-haiku-4.5\",\"choices\":[],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":9}}\n\n"
+              },
+              {
+                "data": "data: [DONE]\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "Oslo is in Norway.",
+              "encrypted": "[{\"format\":\"anthropic-claude-v1\",\"index\":0,\"signature\":\"EqQBsig\",\"text\":\"Oslo is in Norway.\",\"type\":\"reasoning.text\"}]"
+            }
+          ],
+          "finish_reason": {
+            "kind": "max_tokens"
+          },
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "anthropic/claude-haiku-4.5",
+          "upstream_route": {
+            "provider_receipt": "gen-or-c"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openrouter/reasoning-text-replayed",
+      "description": "Reasoning without an encrypted value goes back as the plain reasoning string; a block signed by another vendor and a redacted block are left out",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "deepseek/deepseek-v4.1-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "thinking",
+                "text": "Greet."
+              },
+              {
+                "kind": "thinking",
+                "text": "Elsewhere.",
+                "signature": "sig-other"
+              },
+              {
+                "kind": "thinking",
+                "text": "",
+                "encrypted": "gAAAAother"
+              },
+              {
+                "kind": "redacted_thinking",
+                "data": "opaque"
+              },
+              {
+                "kind": "text",
+                "text": "Hello."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather?"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 4096,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions",
+            "body_contains": {
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Hi"
+                },
+                {
+                  "role": "assistant",
+                  "content": "Hello.",
+                  "reasoning": "Greet."
+                },
+                {
+                  "role": "user",
+                  "content": "Weather?"
+                }
+              ]
+            },
+            "body_absent_keys": [
+              "messages.1.reasoning_details"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "gen-or-d",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "2 C in Oslo."
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 90,
+                "completion_tokens": 8
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "2 C in Oslo."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 90,
+            "output_tokens": 8,
+            "cached_tokens": 0
+          },
+          "model_id": "deepseek/deepseek-v4.1-flash",
+          "upstream_route": {
+            "provider_receipt": "gen-or-d"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openrouter/reasoning-max",
+      "description": "The level max is sent as it is",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "deepseek/deepseek-v4.1-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 4096,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "reasoning": "max"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions",
+            "body_contains": {
+              "reasoning": {
+                "effort": "max"
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "gen-or-m",
+              "model": "deepseek/deepseek-v4.1-flash",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "2 C in Oslo."
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 90,
+                "completion_tokens": 8
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "2 C in Oslo."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 90,
+            "output_tokens": 8,
+            "cached_tokens": 0
+          },
+          "model_id": "deepseek/deepseek-v4.1-flash",
+          "upstream_route": {
+            "provider_receipt": "gen-or-m"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openrouter/reasoning-details-truncated-tool-stream",
+      "description": "A tool call cut at max_tokens is dropped, and the reasoning items still come back in a block of their own",
+      "mode": "stream",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "google/gemini-3.5-flash-lite",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Count the primes below 50, then call get_weather for Oslo."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 4096,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get weather",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ],
+              "additionalProperties": false
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions",
+            "body_contains": {
+              "stream": true
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\":\"gen-or-t\",\"model\":\"google/gemini-3.5-flash-lite\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"reasoning\":\"Count, then call.\",\"reasoning_details\":[{\"type\":\"reasoning.text\",\"text\":\"Count, then call.\",\"format\":\"google-gemini-v1\",\"index\":0}]},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"gen-or-t\",\"model\":\"google/gemini-3.5-flash-lite\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"id\":\"call_1\",\"index\":0,\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"arguments\":\"{\\\"ci\"}}],\"reasoning_details\":[{\"type\":\"reasoning.encrypted\",\"data\":\"CiQBopaque==\",\"format\":\"google-gemini-v1\",\"id\":\"call_1\",\"index\":0}]},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"gen-or-t\",\"model\":\"google/gemini-3.5-flash-lite\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\"},\"finish_reason\":\"length\"}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"gen-or-t\",\"model\":\"google/gemini-3.5-flash-lite\",\"choices\":[],\"usage\":{\"prompt_tokens\":60,\"completion_tokens\":40}}\n\n"
+              },
+              {
+                "data": "data: [DONE]\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "Count, then call."
+            },
+            {
+              "kind": "thinking",
+              "text": "",
+              "encrypted": "[{\"format\":\"google-gemini-v1\",\"index\":0,\"text\":\"Count, then call.\",\"type\":\"reasoning.text\"},{\"data\":\"CiQBopaque==\",\"format\":\"google-gemini-v1\",\"id\":\"call_1\",\"index\":0,\"type\":\"reasoning.encrypted\"}]"
+            }
+          ],
+          "finish_reason": {
+            "kind": "max_tokens"
+          },
+          "usage": {
+            "input_tokens": 60,
+            "output_tokens": 40,
+            "cached_tokens": 0
+          },
+          "model_id": "google/gemini-3.5-flash-lite",
+          "upstream_route": {
+            "provider_receipt": "gen-or-t"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openrouter/reasoning-details-truncated-tool-unary",
+      "description": "The unary form of the same answer gives the same response as the stream",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "google/gemini-3.5-flash-lite",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Count the primes below 50, then call get_weather for Oslo."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 4096,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get weather",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ],
+              "additionalProperties": false
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions",
+            "body_contains": {
+              "model": "google/gemini-3.5-flash-lite"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "gen-or-t",
+              "model": "google/gemini-3.5-flash-lite",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": null,
+                    "reasoning": "Count, then call.",
+                    "reasoning_details": [
+                      {
+                        "type": "reasoning.text",
+                        "text": "Count, then call.",
+                        "format": "google-gemini-v1",
+                        "index": 0
+                      },
+                      {
+                        "type": "reasoning.encrypted",
+                        "data": "CiQBopaque==",
+                        "format": "google-gemini-v1",
+                        "id": "call_1",
+                        "index": 0
+                      }
+                    ],
+                    "tool_calls": [
+                      {
+                        "id": "call_1",
+                        "index": 0,
+                        "type": "function",
+                        "function": {
+                          "name": "get_weather",
+                          "arguments": "{\"ci"
+                        }
+                      }
+                    ]
+                  },
+                  "finish_reason": "length"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 60,
+                "completion_tokens": 40
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "Count, then call."
+            },
+            {
+              "kind": "thinking",
+              "text": "",
+              "encrypted": "[{\"format\":\"google-gemini-v1\",\"index\":0,\"text\":\"Count, then call.\",\"type\":\"reasoning.text\"},{\"data\":\"CiQBopaque==\",\"format\":\"google-gemini-v1\",\"id\":\"call_1\",\"index\":0,\"type\":\"reasoning.encrypted\"}]"
+            }
+          ],
+          "finish_reason": {
+            "kind": "max_tokens"
+          },
+          "usage": {
+            "input_tokens": 60,
+            "output_tokens": 40,
+            "cached_tokens": 0
+          },
+          "model_id": "google/gemini-3.5-flash-lite",
+          "upstream_route": {
+            "provider_receipt": "gen-or-t"
+          }
+        }
+      }
     }
   ]
 }

@@ -1526,6 +1526,10 @@ final class TckConformanceTest {
                                 .baseUrl(baseUrl)
                                 .apiVersion(profV.getString("api_version").orElse(null))
                                 .deployment(profV.getString("deployment").orElse(null))
+                                .reasoningField(
+                                        profV.getString("reasoning_field")
+                                                .map(ReasoningField::fromWireValue)
+                                                .orElse(null))
                                 .build());
 
         ProviderCredential credential =

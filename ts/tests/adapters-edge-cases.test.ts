@@ -25,6 +25,7 @@ import {
   type ClientOptions,
   type JsonValue,
   type LlmProvider,
+  type ReasoningField,
 } from "../src/index.js";
 
 interface CapturedRequest {
@@ -68,7 +69,7 @@ async function withMockServer(
 }
 
 describe("adapter, egress, schema, and credential edge cases", () => {
-  it("openai_compatible omits thinking on replay, encodes Azure paths, handles parallel tool switches, and rejects invalid block placements", async () => {
+  it("openai_compatible keeps reasoning out of content on replay, encodes Azure paths, handles parallel tool switches, and rejects invalid block placements", async () => {
     let captured: CapturedRequest | undefined;
     await withMockServer(
       (req, res) => {
@@ -89,7 +90,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         );
       },
       async (baseUrl) => {
-        // 1. Thinking & redacted_thinking omitted on replay
+        // 1. Thinking and redacted_thinking are left out: the profile names no reasoning_field
         const profile = ProviderProfile.create({
           id: "compat-local",
           kind: "openai_compatible",
@@ -504,6 +505,69 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         );
 
         cred.close();
+      },
+    );
+  });
+
+  it("refuses a reasoning_field outside the closed vocabulary", () => {
+    const params = {
+      id: "compat",
+      kind: "openai_compatible" as const,
+      base_url: "https://example.com",
+      reasoning_field: "thinking" as ReasoningField,
+    };
+    for (const build of [ProviderProfile.create, ProviderProfile.fromJson]) {
+      expect(() => build(params)).toThrow("invalid reasoning_field");
+    }
+  });
+
+  it("openrouter joins reasoning_details in a stream up to the finish reason and keeps unary items as they came", async () => {
+    const item = (text: string) => ({ type: "reasoning.text", text });
+    const usage = { prompt_tokens: 5, completion_tokens: 2 };
+    await withMockServer(
+      (req, res) => {
+        if ((JSON.parse(req.body) as { stream: boolean }).stream) {
+          const events = [
+            { delta: { reasoning_details: [item("a")] } },
+            { delta: { reasoning_details: [item("b")] }, finish_reason: "stop" },
+            { delta: { reasoning_details: [item("late")] } },
+          ].map((choice) => `data: ${JSON.stringify({ model: "m", choices: [choice], usage })}\n\n`);
+          res.writeHead(200, { "content-type": "text/event-stream" });
+          res.end(`${events.join("")}data: [DONE]\n\n`);
+        } else {
+          const message = { role: "assistant", reasoning_details: [item("a"), item("b")] };
+          const choices = [{ index: 0, message, finish_reason: "stop" }];
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ model: "m", choices, usage }));
+        }
+      },
+      async (baseUrl) => {
+        const profile = ProviderProfile.create({
+          id: "or-details",
+          kind: "openrouter",
+          base_url: baseUrl,
+        });
+        using cred = ProviderCredential.apiKey("sk-or-details");
+        using provider = createProvider(profile, cred);
+        const req = parseLlmRequest({
+          model: "m",
+          max_tokens: 32,
+          messages: [{ role: "user", content: [{ kind: "text", text: "hi" }] }],
+        });
+        expect((await provider.dispatch(req)).content).toEqual([
+          {
+            kind: "thinking",
+            text: "",
+            encrypted: '[{"text":"a","type":"reasoning.text"},{"text":"b","type":"reasoning.text"}]',
+          },
+        ]);
+        const aggregator = new StreamAggregator();
+        for await (const chunk of await provider.dispatchStream(req)) {
+          aggregator.push(chunk);
+        }
+        expect(aggregator.finalize().content).toEqual([
+          { kind: "thinking", text: "", encrypted: '[{"text":"ab","type":"reasoning.text"}]' },
+        ]);
       },
     );
   });
