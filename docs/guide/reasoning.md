@@ -60,7 +60,8 @@ Always pass `response.to_assistant_message()` back in `messages` when continuing
 - **OpenAI Responses** replays `thinking` blocks that have non-empty `text` or an `encrypted` payload as
   `type: "reasoning"` input items with `summary` and optional `encrypted_content`. It omits `redacted_thinking`.
 - **OpenRouter** replays the `encrypted` payload as `reasoning_details`, unmodified and in order, or plain thinking text
-  as `reasoning` when there is no payload. The payload comes last in the response, often as a `thinking` block with empty `text`.
+  as `reasoning` when there is no payload. The payload comes last in the response, often as a `thinking` block
+  with empty `text`.
 - **OpenAI-compatible** servers get plain thinking text back only when the profile sets `reasoning_field`, because they
   differ in the message field they take and some refuse one they do not know. DeepSeek, Moonshot and Z.ai take
   `reasoning_content`, and DeepSeek requires it in a conversation with tools. Cerebras takes `reasoning`. The direct
