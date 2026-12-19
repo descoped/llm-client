@@ -3660,6 +3660,135 @@
           "model_id": "gemini-3.8-flash"
         }
       }
+    },
+    {
+      "id": "wire/gemini/reasoning-max",
+      "description": "The level max is sent as MAX",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Answer in one word."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Capital of Norway?"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 128,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {
+          "temperature": 0.1,
+          "top_k": 40
+        },
+        "reasoning": "max"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent",
+            "required_headers": {
+              "x-goog-api-key": "AIza-tck-secret",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "x-api-key",
+              "api-key"
+            ],
+            "body_contains": {
+              "generationConfig": {
+                "thinkingConfig": {
+                  "includeThoughts": true,
+                  "thinkingLevel": "MAX"
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "modelVersion": "gemini-3.8-flash",
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "thought": true,
+                        "text": "Norway capital is Oslo.",
+                        "thoughtSignature": "tsig-1"
+                      },
+                      {
+                        "text": "Oslo"
+                      }
+                    ]
+                  },
+                  "finishReason": "STOP"
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 14,
+                "candidatesTokenCount": 3,
+                "thoughtsTokenCount": 9,
+                "cachedContentTokenCount": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "Norway capital is Oslo.",
+              "signature": "tsig-1"
+            },
+            {
+              "kind": "text",
+              "text": "Oslo"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 14,
+            "output_tokens": 12,
+            "cached_tokens": 4
+          },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
     }
   ]
 }

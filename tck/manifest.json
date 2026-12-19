@@ -491,7 +491,8 @@
         "wire/gemini/err-400-api-key-invalid",
         "wire/gemini/streaming-error-event-429-daily-quota",
         "wire/gemini/streaming-error-event-400-context-exceeded",
-        "wire/gemini/reasoning-xhigh"
+        "wire/gemini/reasoning-xhigh",
+        "wire/gemini/reasoning-max"
       ]
     },
     {
