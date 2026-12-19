@@ -2409,7 +2409,7 @@
     },
     {
       "id": "wire/openai-chat/length-cut-after-tool-name-unary",
-      "description": "max_tokens falls right after the second call's name: a call with no arguments yet is cut off and dropped, the complete one is kept",
+      "description": "max_tokens falls right after the second call's name: that call is dropped, and the first, a complete call of a tool without parameters, is kept",
       "mode": "unary",
       "profile": {
         "id": "compat-tck",
@@ -2427,13 +2427,22 @@
             "content": [
               {
                 "kind": "text",
-                "text": "Weather in Oslo and Bergen?"
+                "text": "Which cities do you know, and what is the weather in Oslo?"
               }
             ]
           }
         ],
         "max_tokens": 32,
         "tools": [
+          {
+            "name": "list_cities",
+            "description": "Cities with weather data",
+            "input_schema": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            }
+          },
           {
             "name": "get_weather",
             "description": "Current weather for a city",
@@ -2486,8 +2495,8 @@
                         "id": "call_1",
                         "type": "function",
                         "function": {
-                          "name": "get_weather",
-                          "arguments": "{\"city\":\"Oslo\"}"
+                          "name": "list_cities",
+                          "arguments": ""
                         }
                       },
                       {
@@ -2518,10 +2527,8 @@
             {
               "kind": "tool_use",
               "id": "call_1",
-              "name": "get_weather",
-              "input": {
-                "city": "Oslo"
-              }
+              "name": "list_cities",
+              "input": {}
             }
           ],
           "finish_reason": {
@@ -2556,13 +2563,22 @@
             "content": [
               {
                 "kind": "text",
-                "text": "Weather in Oslo and Bergen?"
+                "text": "Which cities do you know, and what is the weather in Oslo?"
               }
             ]
           }
         ],
         "max_tokens": 32,
         "tools": [
+          {
+            "name": "list_cities",
+            "description": "Cities with weather data",
+            "input_schema": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            }
+          },
           {
             "name": "get_weather",
             "description": "Current weather for a city",
@@ -2604,10 +2620,7 @@
             },
             "stream_chunks": [
               {
-                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"tool_calls\":[{\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"arguments\":\"\"},\"index\":0}]},\"finish_reason\":null}]}\n\n"
-              },
-              {
-                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"city\\\":\\\"Oslo\\\"}\"}}]},\"finish_reason\":null}]}\n\n"
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"tool_calls\":[{\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"list_cities\",\"arguments\":\"\"},\"index\":0}]},\"finish_reason\":null}]}\n\n"
               },
               {
                 "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"id\":\"call_2\",\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"arguments\":\"\"},\"index\":1}]},\"finish_reason\":null}]}\n\n"
@@ -2639,15 +2652,7 @@
           {
             "kind": "tool_use_start",
             "id": "call_1",
-            "name": "get_weather"
-          },
-          {
-            "kind": "model_id",
-            "model": "gpt-6-luna"
-          },
-          {
-            "kind": "tool_use_delta",
-            "partial_args": "{\"city\":\"Oslo\"}"
+            "name": "list_cities"
           },
           {
             "kind": "model_id",
@@ -2689,10 +2694,8 @@
             {
               "kind": "tool_use",
               "id": "call_1",
-              "name": "get_weather",
-              "input": {
-                "city": "Oslo"
-              }
+              "name": "list_cities",
+              "input": {}
             }
           ],
           "finish_reason": {

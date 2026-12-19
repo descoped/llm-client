@@ -80,7 +80,7 @@ All notable changes to `descoped/llm-client` are documented here.
   the call's arguments are a complete JSON object, and drops it otherwise, the same for `dispatch` and a stream. Rust,
   Python and Java dropped a complete call from a stream; Rust, TypeScript and Java returned a call with empty
   arguments when the cut came right after its name; Go and Python dropped an earlier call without arguments from a
-  unary answer (spec §7).
+  unary answer. Malformed arguments of an earlier call now fail as `parse` in `dispatch` too, as in a stream (spec §7).
 - **Java:** a stream that ends with a vendor's error event delivers the chunks that came before it, then throws the
   error. When the text and the error arrived in one network read, the text was lost (spec §4.1).
 - **All five languages:** a Gemini `429` for a spent daily quota (a `google.rpc.QuotaFailure` violation whose `quotaId`
