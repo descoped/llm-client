@@ -709,7 +709,6 @@ public final class OpenAiChatProvider implements LlmProvider {
         List<ContentBlock> content = new ArrayList<>();
         boolean sawRefusal = false;
         boolean sawToolCall = false;
-        boolean droppedToolCall = false;
 
         Optional<JsonValue.JsonObject> choiceOpt =
                 obj.getArray("choices")
@@ -754,7 +753,6 @@ public final class OpenAiChatProvider implements LlmProvider {
                                     parsed = JsonCodec.parse(argsStr);
                                 } catch (IllegalArgumentException ex) {
                                     if (isLength) {
-                                        droppedToolCall = true;
                                         continue;
                                     }
                                     throw new LlmProviderError.Parse(
@@ -763,7 +761,6 @@ public final class OpenAiChatProvider implements LlmProvider {
                                 }
                                 if (!(parsed instanceof JsonValue.JsonObject m)) {
                                     if (isLength) {
-                                        droppedToolCall = true;
                                         continue;
                                     }
                                     throw new LlmProviderError.Parse(
@@ -778,13 +775,14 @@ public final class OpenAiChatProvider implements LlmProvider {
                     }
                 }
                 if (isOpenRouter) {
-                    ReasoningDetails details = new ReasoningDetails();
-                    details.add(msg);
-                    String replay = details.take();
+                    String replay = ReasoningDetails.encode(ReasoningDetails.itemsOf(msg));
                     if (replay != null) {
-                        // As the stream aggregator does (spec §7): on the thinking block when nothing
-                        // followed it, not even a tool call cut off by max_tokens.
-                        if (!droppedToolCall
+                        // As the stream aggregator does (spec §7): on the thinking block when
+                        // nothing follows it. A tool call ends that block even when it is dropped
+                        // as truncated.
+                        boolean called =
+                                msg.getArray("tool_calls").filter(a -> !a.isEmpty()).isPresent();
+                        if (!called
                                 && !content.isEmpty()
                                 && content.getLast() instanceof ContentBlock.Thinking(var t, _, _)) {
                             content.removeLast();
@@ -865,8 +863,8 @@ public final class OpenAiChatProvider implements LlmProvider {
     }
 
     /**
-     * Collects OpenRouter's {@code reasoning_details} (spec §7): the pieces of one streamed item
-     * are joined, every other item and field is kept as it came.
+     * OpenRouter's {@code reasoning_details} (spec §7). An instance collects them from a stream's
+     * deltas: the pieces of one item are joined, every other item and field is kept as it came.
      */
     private static final class ReasoningDetails {
         private final List<JsonValue> items = new ArrayList<>();
@@ -880,15 +878,22 @@ public final class OpenAiChatProvider implements LlmProvider {
         /** The open item's text so far, or null when it has none. */
         private StringBuilder openText;
 
-        void add(JsonValue.JsonObject messageOrDelta) {
-            for (JsonValue value :
-                    messageOrDelta
-                            .getArray("reasoning_details")
-                            .map(JsonValue.JsonArray::elements)
-                            .orElse(List.of())) {
-                if (value instanceof JsonValue.JsonObject item) {
-                    addItem(item);
-                }
+        /** The items of a message or a delta, as they came. */
+        static List<JsonValue> itemsOf(JsonValue.JsonObject messageOrDelta) {
+            return messageOrDelta.getArray("reasoning_details").stream()
+                    .flatMap(a -> a.elements().stream())
+                    .filter(JsonValue.JsonObject.class::isInstance)
+                    .toList();
+        }
+
+        /** The opaque value that replays the items, or null when there are none. */
+        static String encode(List<JsonValue> items) {
+            return items.isEmpty() ? null : JcsCanonicalizer.canonicalize(JsonValue.array(items));
+        }
+
+        void addDelta(JsonValue.JsonObject delta) {
+            for (JsonValue value : itemsOf(delta)) {
+                value.asObject().ifPresent(this::addItem);
             }
         }
 
@@ -949,13 +954,10 @@ public final class OpenAiChatProvider implements LlmProvider {
             openText = null;
         }
 
-        /** Returns the opaque value that replays the items and empties this, or null without any. */
+        /** Ends the collection: {@link #encode} of its items, which are then cleared. */
         String take() {
             closeOpenItem();
-            if (items.isEmpty()) {
-                return null;
-            }
-            String replay = JcsCanonicalizer.canonicalize(JsonValue.array(items));
+            String replay = encode(items);
             items.clear();
             return replay;
         }
@@ -1054,8 +1056,8 @@ public final class OpenAiChatProvider implements LlmProvider {
                     JsonValue.JsonObject delta = deltaOpt.get();
                     reasoningText(delta)
                             .ifPresent(t -> chunks.add(new StreamingChunk.ThinkingDelta(t)));
-                    if (isOpenRouter) {
-                        reasoningDetails.add(delta);
+                    if (isOpenRouter && !finishEmitted) {
+                        reasoningDetails.addDelta(delta);
                     }
                     delta.getString("refusal")
                             .filter(r -> !r.isEmpty())
