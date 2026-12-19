@@ -195,14 +195,20 @@ runs only on a developer machine and reads the key the same way.
 
 ```sh
 just load gemini --model gemini-3.5-flash-lite --callers 10,20,50 --calls 3
-just load anthropic --callers 10 --limiter aimd
+just load gemini --model gemini-3.7-flash --callers 20,50 --repeats 3
+just load anthropic --callers 10 --limiter aimd --stream
 ```
 
-Each round prints one line: the calls that ended out of the calls it started (fewer means a caller stopped early), the
-calls that succeeded, the errors by kind (with the timeout phase), the statuses of the attempts, the retries and their
-waits, the 50th and 90th percentile and the slowest of the call times, attempt times and limiter queue times, and the
-limit the limiter ended on. Before it starts, the probe prints how many calls it makes and how many HTTP attempts they
-can take with retries.
+A vendor's capacity changes from minute to minute, so one round without and one with the limiter can differ for
+reasons of their own. `--repeats` runs each pool size several times; the two modes alternate and swap which goes first
+on every repeat, so both see the vendor in the same state. `--stream` streams each call: a stream is bounded by
+`stream_idle` between bytes, not by the `unary_deadline`, so it shows how long a held request takes to answer.
+
+Each round prints one line, with its mode and repeat: the calls that ended out of the calls it started (fewer means a
+caller stopped early), the calls that succeeded, the errors by kind (with the timeout phase), the statuses of the
+attempts, the retries and their waits, the 50th and 90th percentile and the slowest of the call times, attempt times
+and limiter queue times, and the limit the limiter ended on. Before it starts, the probe prints how many calls it makes
+and how many HTTP attempts they can take with retries.
 
 ## Documentation site
 

@@ -6,13 +6,17 @@
 //! Environment: `LLM_CLIENT_LIVE_LOAD=1`; `LOAD_VENDOR` (`gemini`, `openai` or `anthropic`) with that
 //! vendor's key and optional `SMOKE_<VENDOR>_MODEL` and `SMOKE_<VENDOR>_BASE_URL`; `LOAD_CALLERS`
 //! (comma-separated pool sizes, default `10,20,50`); `LOAD_CALLS` (calls per caller, default `3`);
-//! `LOAD_LIMITER` (`none`, `aimd` or `both`, default `both`); `LOAD_PAUSE_S` (seconds between
-//! rounds, default `20`); `LOAD_MAX_TOKENS` (default `1024`, room for a thinking model's thoughts).
+//! `LOAD_LIMITER` (`none`, `aimd` or `both`, default `both`); `LOAD_REPEATS` (rounds of each pool
+//! size and limiter, default `1`; with `both` the two alternate, and the first of each pair swaps
+//! from one repeat to the next, so both see the vendor in the same state); `LOAD_STREAM` (`1`
+//! streams each call, which the stream idle timeout bounds instead of the unary deadline);
+//! `LOAD_PAUSE_S` (seconds between rounds, default `20`); `LOAD_MAX_TOKENS` (default `1024`, room
+//! for a thinking model's thoughts).
 
 use descoped_llm_client::{
     AimdLimiter, AttemptEndEvent, CallEndEvent, CallInfo, CallOutcome, CancellationToken,
     ClientOptions, LlmObserver, LlmRequest, Message, Operation, ProviderCredential, ProviderKind,
-    ProviderProfile, ProviderProfileParams, ResilientRetry, create_provider,
+    ProviderProfile, ProviderProfileParams, ResilientRetry, collect_stream, create_provider,
 };
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -142,7 +146,25 @@ fn target() -> Target {
     }
 }
 
-async fn run_round(target: &Target, callers: usize, calls: usize, max_tokens: u32, limiter: bool) {
+#[derive(Debug, Clone, Copy)]
+struct RoundSpec {
+    callers: usize,
+    calls: usize,
+    max_tokens: u32,
+    limiter: bool,
+    stream: bool,
+    repeat: usize,
+}
+
+async fn run_round(target: &Target, spec: RoundSpec) {
+    let RoundSpec {
+        callers,
+        calls,
+        max_tokens,
+        limiter,
+        stream,
+        repeat,
+    } = spec;
     let collector = Arc::new(Collector::default());
     let aimd = limiter.then(|| Arc::new(AimdLimiter::default()));
     let mut params = ProviderProfileParams::new(format!("load-{}", target.vendor), target.kind);
@@ -175,7 +197,13 @@ async fn run_round(target: &Target, callers: usize, calls: usize, max_tokens: u3
                     max_tokens,
                 );
                 // The collector records the outcome; the error itself is not needed here.
-                let _ = provider.dispatch(request, &cancel).await;
+                if stream {
+                    if let Ok(chunks) = provider.dispatch_stream(request, &cancel).await {
+                        let _ = collect_stream(chunks, |_| {}).await;
+                    }
+                } else {
+                    let _ = provider.dispatch(request, &cancel).await;
+                }
             }
         }));
     }
@@ -198,11 +226,13 @@ async fn run_round(target: &Target, callers: usize, calls: usize, max_tokens: u3
         },
     );
     println!(
-        "[load] vendor={} model={} callers={callers} limiter={} calls={}/{} ok={} errors={} \
+        "[load] vendor={} model={} mode={} repeat={repeat} callers={callers} limiter={} \
+         calls={}/{} ok={} errors={} \
          statuses={} retries={} retry_wait_ms={} call_ms[{}] attempt_ms[{}] queued_ms[{}] \
          limit_end={limit} wall_ms={}",
         target.vendor,
         target.model,
+        if stream { "stream" } else { "unary" },
         if limiter { "aimd" } else { "none" },
         round.calls.len(),
         callers * calls,
@@ -240,6 +270,10 @@ async fn live_load_probe() {
     let max_tokens: u32 = env_or("LOAD_MAX_TOKENS", "1024")
         .parse()
         .expect("LOAD_MAX_TOKENS: a number");
+    let repeats: usize = env_or("LOAD_REPEATS", "1")
+        .parse()
+        .expect("LOAD_REPEATS: a number");
+    let stream = env_or("LOAD_STREAM", "0") == "1";
     let modes: &[bool] = match env_or("LOAD_LIMITER", "both").as_str() {
         "none" => &[false],
         "aimd" => &[true],
@@ -250,12 +284,29 @@ async fn live_load_probe() {
 
     let mut first = true;
     for &callers in &pools {
-        for &limiter in modes {
-            if !first {
-                tokio::time::sleep(pause).await;
+        for repeat in 1..=repeats {
+            // Swap which mode goes first on every repeat, so a drift in the vendor's state between
+            // two rounds does not always favour the same mode.
+            let order: Vec<bool> = if repeat % 2 == 0 {
+                modes.iter().rev().copied().collect()
+            } else {
+                modes.to_vec()
+            };
+            for limiter in order {
+                if !first {
+                    tokio::time::sleep(pause).await;
+                }
+                first = false;
+                let spec = RoundSpec {
+                    callers,
+                    calls,
+                    max_tokens,
+                    limiter,
+                    stream,
+                    repeat,
+                };
+                run_round(&target, spec).await;
             }
-            first = false;
-            run_round(&target, callers, calls, max_tokens, limiter).await;
         }
     }
 }
