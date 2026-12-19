@@ -474,7 +474,6 @@
         "wire/gemini/err-500-internal",
         "wire/gemini/err-504-deadline-exceeded",
         "wire/gemini/streaming-error-event-500",
-        "wire/gemini/streaming-error-event-400-message",
         "wire/gemini/err-400-api-key-invalid"
       ]
     },

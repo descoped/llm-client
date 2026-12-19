@@ -2732,7 +2732,8 @@
         "outcome": "error",
         "error": {
           "kind": "status",
-          "status": 400
+          "status": 400,
+          "message": "INVALID_ARGUMENT: Request contains an invalid argument."
         }
       }
     },
@@ -3261,72 +3262,6 @@
           "kind": "transient",
           "status": 500,
           "detail": "INTERNAL: Internal error encountered."
-        }
-      }
-    },
-    {
-      "id": "wire/gemini/streaming-error-event-400-message",
-      "description": "A 400 inside the stream is a status error whose message is the status name and the vendor's text",
-      "mode": "stream",
-      "profile": {
-        "id": "gemini-tck",
-        "kind": "gemini"
-      },
-      "credential": {
-        "kind": "api_key",
-        "key": "AIza-tck-secret"
-      },
-      "request": {
-        "model": "gemini-3.8-flash",
-        "messages": [
-          {
-            "role": "user",
-            "content": [
-              {
-                "kind": "text",
-                "text": "Ping"
-              }
-            ]
-          }
-        ],
-        "max_tokens": 32,
-        "tools": [],
-        "response_format": {
-          "kind": "auto"
-        },
-        "sampling": {}
-      },
-      "exchanges": [
-        {
-          "expect_request": {
-            "method": "POST",
-            "path": "/v1beta/models/gemini-3.8-flash:streamGenerateContent",
-            "query": {
-              "alt": "sse"
-            }
-          },
-          "response": {
-            "status": 200,
-            "headers": {
-              "content-type": "text/event-stream"
-            },
-            "stream_chunks": [
-              {
-                "data": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Po\"}]}}],\"modelVersion\":\"gemini-3.8-flash\"}\n\n"
-              },
-              {
-                "data": "data: {\"error\":{\"code\":400,\"message\":\"Request contains an invalid argument.\",\"status\":\"INVALID_ARGUMENT\"}}\n\n"
-              }
-            ]
-          }
-        }
-      ],
-      "expected": {
-        "outcome": "error",
-        "error": {
-          "kind": "status",
-          "status": 400,
-          "message": "INVALID_ARGUMENT: Request contains an invalid argument."
         }
       }
     },

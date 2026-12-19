@@ -155,7 +155,23 @@
                 }
               }
             },
-            "error": { "type": "object" },
+            "error": {
+              "type": "object",
+              "description": "Spec §8.2: the error's kind and the fields a runner compares; any other key is refused so a misspelled one cannot pass unchecked.",
+              "additionalProperties": false,
+              "required": ["kind"],
+              "properties": {
+                "kind": { "type": "string" },
+                "status": { "type": "integer" },
+                "reason": { "enum": ["rate", "quota", "limiter"] },
+                "retry_after_seconds": { "type": "integer", "minimum": 0 },
+                "phase": { "type": "string" },
+                "model": { "type": "string" },
+                "capability": { "type": "string" },
+                "detail": { "type": "string" },
+                "message": { "type": "string" }
+              }
+            },
             "min_chunks": { "type": "integer", "minimum": 0 },
             "max_chunks": { "type": "integer", "minimum": 0, "description": "Streaming only: the stream delivered at most this many chunks to the caller." },
             "policy_successes": {

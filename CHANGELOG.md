@@ -28,7 +28,7 @@ All notable changes to `descoped/llm-client` are documented here.
   `INVALID_ARGUMENT` and `FAILED_PRECONDITION`, a key Gemini does not accept, `403`, `404`, `500`, `504`, and a `500`
   inside a stream), in the `google.rpc.Status` shape, with the text captured live for the unknown model and the bad key.
   Every runner now compares the `message` of a `status` error when a scenario states it, as it already compared the
-  `detail` of a `transient` error (spec §8.2).
+  `detail` of a `transient` error, and the wire scenario schema refuses any other key in `expected.error` (spec §8.2).
 - **All five languages:** a pluggable retry policy and limiter (spec §6.2). A `RetryPolicy` decides whether a failed
   attempt is tried again; an optional `ClientOptions.limiter` admits each attempt. Both are vendor- and model-neutral:
   each adapter reads its vendor's delay hint and the reason of a `429` into the typed error first. Shipped:
