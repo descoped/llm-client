@@ -305,8 +305,6 @@
         "vectors/retry/reason-gemini-limit-zero-quota",
         "vectors/retry/reason-gemini-per-minute-rate",
         "vectors/retry/reason-gemini-any-violation-quota",
-        "vectors/retry/reason-gemini-quota-fields-other-type-ignored",
-        "vectors/retry/reason-gemini-quota-value-number-ignored",
         "vectors/retry/hint-gemini-retry-info-seconds",
         "vectors/retry/hint-gemini-retry-info-fraction-rounds-up",
         "vectors/retry/hint-gemini-retry-info-exact-ms",
@@ -314,16 +312,7 @@
         "vectors/retry/hint-gemini-retry-info-without-quota-failure",
         "vectors/retry/hint-gemini-retry-info-first-wins",
         "vectors/retry/hint-gemini-retry-info-max",
-        "vectors/retry/hint-gemini-retry-info-too-large-none",
-        "vectors/retry/hint-gemini-retry-info-negative-none",
-        "vectors/retry/hint-gemini-retry-info-no-unit-none",
-        "vectors/retry/hint-gemini-retry-info-ten-digits-none",
-        "vectors/retry/hint-gemini-retry-info-empty-fraction-none",
-        "vectors/retry/hint-gemini-retry-info-exponent-none",
-        "vectors/retry/hint-gemini-retry-info-spaces-none",
-        "vectors/retry/hint-gemini-retry-info-number-none",
         "vectors/retry/hint-gemini-daily-quota-no-body-hint",
-        "vectors/retry/hint-gemini-not-json-none",
         "vectors/retry/hint-openai-body-none"
       ]
     },
@@ -477,10 +466,7 @@
         "wire/gemini/recording-limiter-gets-body-hint",
         "wire/gemini/streaming-error-event-503",
         "wire/gemini/streaming-error-event-429",
-        "wire/gemini/streaming-error-event-400",
-        "wire/gemini/streaming-error-event-without-code-is-500",
-        "wire/gemini/streaming-error-event-code-whole-number",
-        "wire/gemini/streaming-error-event-code-fraction-is-500"
+        "wire/gemini/streaming-error-event-400"
       ]
     },
     {

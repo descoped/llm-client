@@ -3,11 +3,9 @@ package llmclient
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -718,12 +716,9 @@ func translateGeminiSSE(ev SSEEvent, model string) ([]StreamingChunk, error) {
 	// An error after the 2xx head ends the stream as that body would end a non-2xx response whose status
 	// is its code (spec §7), without a delay hint; nothing is retried.
 	if errObj, ok := jsonMap(val, "error"); ok {
-		// The code is read by its value: 503.0 is 503; 503.5 or a string is no code.
 		status := http.StatusInternalServerError
-		if n, ok := errObj["code"].(json.Number); ok {
-			if f, err := n.Float64(); err == nil && math.Trunc(f) == f && f >= 400 && f <= 599 {
-				status = int(f)
-			}
+		if code, ok := jsonUint64(errObj, "code"); ok && code >= 400 && code <= 599 {
+			status = int(code)
 		}
 		return nil, classifyGeminiError(errorResponse{status: status, body: []byte(data), kind: ProviderKindGemini}, model)
 	}

@@ -737,11 +737,9 @@ public final class GeminiProvider implements LlmProvider {
             int status =
                     streamError
                             .get()
-                            .getNumber("code")
-                            // Read by its value: 503.0 is 503; 503.5 is no code.
-                            .map(JsonValue.JsonNumber::doubleValue)
-                            .filter(code -> code >= 400 && code <= 599 && code == Math.rint(code))
-                            .map(Double::intValue)
+                            .getLong("code")
+                            .filter(code -> code >= 400 && code <= 599)
+                            .map(Long::intValue)
                             .orElse(500);
             throw classifyError(
                             new HttpEgress.ErrorResponse(

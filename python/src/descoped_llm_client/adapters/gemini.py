@@ -665,14 +665,10 @@ def _translate_gemini_sse(ev: SseEvent, model: str) -> list[StreamingChunk]:
     # status is its code (spec §7), without a delay hint; nothing is retried.
     err = val.get("error")
     if isinstance(err, dict):
-        # The code is read by its value: 503.0 is 503; 503.5, a string or a bool is no code.
         code = err.get("code")
         status = (
-            int(code)
-            if isinstance(code, (int, float))
-            and not isinstance(code, bool)
-            and 400 <= code <= 599
-            and float(code).is_integer()
+            code
+            if isinstance(code, int) and not isinstance(code, bool) and 400 <= code <= 599
             else 500
         )
         raise _classify_gemini_error(
