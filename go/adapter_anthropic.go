@@ -498,6 +498,12 @@ func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
 		case ReasoningHigh:
 			body["thinking"] = map[string]any{"type": "adaptive"}
 			outputConfig["effort"] = "high"
+		case ReasoningXhigh:
+			body["thinking"] = map[string]any{"type": "adaptive"}
+			outputConfig["effort"] = "xhigh"
+		case ReasoningMax:
+			body["thinking"] = map[string]any{"type": "adaptive"}
+			outputConfig["effort"] = "max"
 		}
 	}
 	if len(outputConfig) > 0 {

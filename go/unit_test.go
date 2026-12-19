@@ -12,6 +12,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -208,6 +209,134 @@ func TestOpenAIChatParallelToolCallsAndDone(t *testing.T) {
 	}
 	if _, ok := resp.FinishReason.(FinishReasonToolUse); !ok {
 		t.Fatalf("expected FinishReasonToolUse, got %T", resp.FinishReason)
+	}
+}
+
+// The unary form and the streamed form of one OpenRouter answer give the same content: the pieces of
+// a streamed item are joined, items after the finish reason are ignored, and unknown items and
+// fields, numbers included, come back on replay.
+func TestOpenRouterReasoningDetailsUnaryAndStream(t *testing.T) {
+	const first = `{"type":"reasoning.summary","summary":"Look ","index":0}`
+	const second = `{"type":"reasoning.summary","summary":"it up.","index":0,"id":null,"weight":0.25}`
+	const third = `{"type":"reasoning.later","index":0,"n":9007199254740991,"x":[1,null]}`
+	const joined = `{"index":0,"summary":"Look it up.","type":"reasoning.summary","weight":0.25}`
+	const want = `[` + joined + `,{"index":0,"n":9007199254740991,"type":"reasoning.later","x":[1,null]}]`
+
+	for _, tc := range []struct {
+		name, finish, message string
+		deltas                []string
+		blocks                int
+	}{
+		{
+			name:    "value on the thinking block",
+			finish:  "stop",
+			message: `{"reasoning":"Look it up.","reasoning_details":[` + joined + `,` + third + `]}`,
+			deltas: []string{
+				`{"reasoning":"Look ","reasoning_details":[` + first + `]}`,
+				`{"reasoning":"it up.","reasoning_details":[` + second + `,` + third + `]}`,
+			},
+			blocks: 1,
+		},
+		{
+			name:   "tool call cut off by the token limit",
+			finish: "length",
+			message: `{"reasoning":"Look it up.","reasoning_details":[` + joined + `,` + third + `],` +
+				`"tool_calls":[{"id":"c1","index":0,"function":{"name":"f","arguments":"{\"a"}}]}`,
+			deltas: []string{
+				`{"reasoning":"Look ","reasoning_details":[` + first + `]}`,
+				`{"reasoning":"it up.","reasoning_details":[` + second + `,` + third + `]}`,
+				`{"tool_calls":[{"id":"c1","index":0,"function":{"name":"f","arguments":"{\"a"}}]}`,
+			},
+			blocks: 2,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := decodeJSONMap([]byte(`{"choices":[{"finish_reason":"` + tc.finish + `","message":` + tc.message + `}]}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			unary, err := parseChatBody(body, "m", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			tr := &chatStreamTranslator{isOpenRouter: true, model: "m"}
+			agg := NewStreamAggregator()
+			frames := []string{}
+			for _, delta := range tc.deltas {
+				frames = append(frames, `{"choices":[{"delta":`+delta+`}]}`)
+			}
+			frames = append(frames, `{"choices":[{"delta":{},"finish_reason":"`+tc.finish+`"}]}`,
+				`{"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.later"}]}}]}`, `[DONE]`)
+			for _, frame := range frames {
+				chunks, err := tr.translate(SSEEvent{Data: frame})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, chunk := range chunks {
+					if err := agg.Push(chunk); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			streamed, err := agg.Finalize()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(unary.Content, streamed.Content) {
+				t.Fatalf("unary %#v, streamed %#v", unary.Content, streamed.Content)
+			}
+			if len(unary.Content) != tc.blocks {
+				t.Fatalf("expected %d blocks, got %#v", tc.blocks, unary.Content)
+			}
+			last, ok := unary.Content[tc.blocks-1].(ThinkingBlock)
+			if !ok || last.Encrypted == nil || *last.Encrypted != want {
+				t.Fatalf("expected %s last, got %#v", want, unary.Content[tc.blocks-1])
+			}
+
+			replay, err := buildChatBody(LlmRequest{
+				Model:    "m",
+				Messages: []Message{unary.ToAssistantMessage()},
+			}, false, chatDialectOpenRouter, DefaultClientOptions())
+			if err != nil {
+				t.Fatal(err)
+			}
+			message := replay["messages"].([]any)[0].(map[string]any)
+			sent, err := marshalJSONNoEscape(message["reasoning_details"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(sent) != want {
+				t.Fatalf("replayed %s, want %s", sent, want)
+			}
+		})
+	}
+}
+
+// A unary answer keeps every item as it came, also two that a stream would join.
+func TestOpenRouterUnaryReasoningDetailsAreNotJoined(t *testing.T) {
+	const items = `[{"index":0,"text":"a","type":"reasoning.text"},{"index":0,"signature":null,"text":"b","type":"reasoning.text"}]`
+	body, err := decodeJSONMap([]byte(`{"choices":[{"finish_reason":"stop","message":{"reasoning_details":` + items + `}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := parseChatBody(body, "m", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encrypted := items
+	if want := []ContentBlock{ThinkingBlock{Encrypted: &encrypted}}; !reflect.DeepEqual(resp.Content, want) {
+		t.Fatalf("got %#v, want the items %s", resp.Content, items)
+	}
+}
+
+func TestParseReasoningDetailsRefusesOtherValues(t *testing.T) {
+	for _, value := range []string{
+		``, `gAAAAother`, `null`, `{}`, `["a"]`, `[null]`, `[{}] x`, `[{"n":1e400}]`, `[{"data":"\ud800"}]`,
+	} {
+		if items := parseReasoningDetails(value); len(items) != 0 {
+			t.Errorf("%s: got %v", value, items)
+		}
 	}
 }
 
@@ -1565,7 +1694,7 @@ func TestPointerVariantsOfClosedTypesFailClosed(t *testing.T) {
 			r.Messages = append(r.Messages, Message{Content: []ContentBlock{TextBlock{Text: "and tomorrow?"}}})
 		},
 		"unknown reasoning": func(r *LlmRequest) {
-			effort := ReasoningEffort("xhigh")
+			effort := ReasoningEffort("ultra")
 			r.Reasoning = &effort
 		},
 	}

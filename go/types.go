@@ -203,6 +203,8 @@ const (
 	ReasoningLow     ReasoningEffort = "low"
 	ReasoningMedium  ReasoningEffort = "medium"
 	ReasoningHigh    ReasoningEffort = "high"
+	ReasoningXhigh   ReasoningEffort = "xhigh"
+	ReasoningMax     ReasoningEffort = "max"
 )
 
 func AllReasoningEfforts() []ReasoningEffort {
@@ -212,12 +214,14 @@ func AllReasoningEfforts() []ReasoningEffort {
 		ReasoningLow,
 		ReasoningMedium,
 		ReasoningHigh,
+		ReasoningXhigh,
+		ReasoningMax,
 	}
 }
 
 func (e ReasoningEffort) IsValid() bool {
 	switch e {
-	case ReasoningNone, ReasoningMinimal, ReasoningLow, ReasoningMedium, ReasoningHigh:
+	case ReasoningNone, ReasoningMinimal, ReasoningLow, ReasoningMedium, ReasoningHigh, ReasoningXhigh, ReasoningMax:
 		return true
 	}
 	return false

@@ -524,6 +524,10 @@ func buildGeminiBody(req LlmRequest) (map[string]any, error) {
 			genCfg["thinkingConfig"] = map[string]any{"includeThoughts": true, "thinkingLevel": "MEDIUM"}
 		case ReasoningHigh:
 			genCfg["thinkingConfig"] = map[string]any{"includeThoughts": true, "thinkingLevel": "HIGH"}
+		case ReasoningXhigh:
+			genCfg["thinkingConfig"] = map[string]any{"includeThoughts": true, "thinkingLevel": "XHIGH"}
+		case ReasoningMax:
+			genCfg["thinkingConfig"] = map[string]any{"includeThoughts": true, "thinkingLevel": "MAX"}
 		}
 	}
 	switch rf := req.ResponseFormat.(type) {
