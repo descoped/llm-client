@@ -389,6 +389,30 @@ async def test_a_policy_without_on_success_is_still_a_retry_policy() -> None:
     assert await _dispatch_to_a_2xx_server(_Raising()) == "pong"
 
 
+class _AsyncOnSuccess:
+    def decide(self, context: RetryContext) -> RetryDecision:
+        raise AssertionError("never called")
+
+    async def on_success(self, info: CallInfo) -> None:
+        del info
+
+
+class _OnSuccessNotCallable:
+    on_success = None
+
+    def decide(self, context: RetryContext) -> RetryDecision:
+        raise AssertionError("never called")
+
+
+@pytest.mark.parametrize("policy", [_AsyncOnSuccess(), _OnSuccessNotCallable()])
+def test_client_options_refuse_an_unusable_on_success(policy: object) -> None:
+    # An async `on_success` would never run and a non-callable one would be skipped: both are
+    # refused before any provider exists (spec §6.2.2: `on_success` is synchronous).
+    with pytest.raises(LlmProviderError) as raised:
+        ClientOptions(retry_policy=cast(Any, policy))
+    assert raised.value.kind == "configuration"
+
+
 async def test_a_success_refills_the_resilient_budget() -> None:
     policy = ResilientRetry(budget_capacity=10, budget_retry_cost=5)
     context = RetryContext(

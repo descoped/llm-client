@@ -171,6 +171,30 @@ class _RetryParams:
         return math.floor(cap / 2.0 + r * cap / 2.0)
 
 
+def _budgeted(error: LlmProviderError) -> bool:
+    """Whether a `ResilientRetry` retry of this error takes from the retry budget: `transient`
+    and `http` do; a `429` rate limit does not."""
+    detail = error.detail
+    match detail:
+        case TransientErrorDetail() | HttpErrorDetail():
+            return True
+        case (
+            RateLimitedErrorDetail()
+            | CancelledErrorDetail()
+            | ConfigurationErrorDetail()
+            | CapabilityUnsupportedErrorDetail()
+            | ContextExceededErrorDetail()
+            | FilteredErrorDetail()
+            | UpstreamTimeoutErrorDetail()
+            | StatusErrorDetail()
+            | ParseErrorDetail()
+            | InternalErrorDetail()
+        ):
+            return False
+        case _:
+            assert_never(detail)
+
+
 def _retried_by(error: LlmProviderError, *, resilient: bool) -> bool:
     """Whether a shipped retrying policy retries this error: `rate_limited` with reason `rate`
     always; `transient` and `http` only when resilient."""
@@ -313,8 +337,7 @@ class ResilientRetry:
         decision = self._params.delay(context)
         if decision is None or context.elapsed_ms + decision.delay_ms > self._max_elapsed_ms:
             return RetryDecisionStop()
-        budgeted = isinstance(context.error.detail, (TransientErrorDetail, HttpErrorDetail))
-        if budgeted and not self._budget.try_take():
+        if _budgeted(context.error) and not self._budget.try_take():
             return RetryDecisionStop()
         return decision
 

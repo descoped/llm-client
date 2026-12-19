@@ -328,11 +328,7 @@ impl RetryPolicy for ResilientRetry {
         if context.elapsed.as_millis() + delay.as_millis() > self.max_elapsed.as_millis() {
             return RetryDecision::Stop;
         }
-        let budgeted = matches!(
-            context.error,
-            LlmProviderError::Transient { .. } | LlmProviderError::Http { .. }
-        );
-        if budgeted && !self.budget.try_take() {
+        if budgeted(&context.error) && !self.budget.try_take() {
             return RetryDecision::Stop;
         }
         RetryDecision::Retry { delay, source }
@@ -350,6 +346,24 @@ pub struct NoRetry;
 impl RetryPolicy for NoRetry {
     fn decide(&self, _context: &RetryContext) -> RetryDecision {
         RetryDecision::Stop
+    }
+}
+
+/// Whether a `ResilientRetry` retry of this error kind takes from the retry budget: `transient`
+/// and `http` do; a `429` rate limit does not.
+fn budgeted(error: &LlmProviderError) -> bool {
+    match error {
+        LlmProviderError::Transient { .. } | LlmProviderError::Http { .. } => true,
+        LlmProviderError::RateLimited { .. }
+        | LlmProviderError::Cancelled
+        | LlmProviderError::Configuration { .. }
+        | LlmProviderError::CapabilityUnsupported { .. }
+        | LlmProviderError::ContextExceeded { .. }
+        | LlmProviderError::Filtered { .. }
+        | LlmProviderError::UpstreamTimeout { .. }
+        | LlmProviderError::Status { .. }
+        | LlmProviderError::Parse { .. }
+        | LlmProviderError::Internal { .. } => false,
     }
 }
 
