@@ -1117,6 +1117,8 @@ public final class HttpEgress implements AutoCloseable {
         private final Deque<StreamingChunk> pending = new ArrayDeque<>();
         /** The latest {@code message_delta} usage, reported to the limiter when the stream ends. */
         private TokenUsage usage = TokenUsage.ZERO;
+        /** The error an event ended the stream with, thrown once the chunks before it are out. */
+        private @Nullable LlmProviderError failure;
         private boolean finished;
 
         SseChunkStream(
@@ -1144,6 +1146,9 @@ public final class HttpEgress implements AutoCloseable {
                 if (!pending.isEmpty()) {
                     return Optional.of(pending.removeFirst());
                 }
+                if (failure != null) {
+                    throw fail(failure);
+                }
                 if (finished) {
                     return Optional.empty();
                 }
@@ -1170,8 +1175,10 @@ public final class HttpEgress implements AutoCloseable {
                             throw fail(ex.toProviderException().error());
                         }
                         translateEvents(events);
-                        finished = true;
-                        permit.release(null, null, usage);
+                        if (failure == null) {
+                            finished = true;
+                            permit.release(null, null, usage);
+                        }
                     }
                     case RawItem.Cancelled _ -> {
                         close();
@@ -1203,7 +1210,8 @@ public final class HttpEgress implements AutoCloseable {
                 try {
                     chunks = translator.apply(ev);
                 } catch (LlmProviderException ex) {
-                    throw fail(ex.error());
+                    failure = ex.error();
+                    return;
                 }
                 for (StreamingChunk chunk : chunks) {
                     if (chunk instanceof StreamingChunk.MessageDelta(_, var delta)
@@ -1228,6 +1236,7 @@ public final class HttpEgress implements AutoCloseable {
         @Override
         public void close() {
             finished = true;
+            failure = null;
             pending.clear();
             rawStream.cancel();
             permit.releaseCancelled();

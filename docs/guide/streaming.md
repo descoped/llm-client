@@ -129,6 +129,9 @@ inter-byte silence. Any non-empty raw wire byte chunk resets `stream_idle`, incl
 `: keepalive`. Both timers live on `ClientOptions`; see [Retries and timeouts](retries-and-timeouts.md) and
 [Errors](errors.md).
 
+When a vendor ends a stream with an error event, the chunks before it are delivered first, then the error. Cancelling a
+stream drops the chunks not yet delivered.
+
 `collect_stream` always closes the stream in a `finally` block, including when `on_chunk` or the aggregator raises. In
 Python, `dispatch_stream` returns a `ChunkStream` (annotated as `AsyncIterator[StreamingChunk]` on `LlmProvider`) with
 `aclose()` and `async with`. When iterating manually and stopping early, close the stream explicitly so an attached

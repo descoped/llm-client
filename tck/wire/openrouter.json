@@ -449,6 +449,18 @@
       ],
       "expected": {
         "outcome": "ok",
+        "chunks": [
+          {"kind": "model_id", "model": "openai/gpt-6.2-sol"},
+          {"kind": "model_id", "model": "openai/gpt-6.2-sol"},
+          {"kind": "upstream_route", "route": {"provider_receipt": "gen-or-cheap"}},
+          {"kind": "text_delta", "text": "Cheap"},
+          {"kind": "model_id", "model": "openai/gpt-6.2-sol"},
+          {"kind": "upstream_route", "route": {"provider_receipt": "gen-or-cheap"}},
+          {"kind": "message_delta", "finish_reason": {"kind": "end_turn"}},
+          {"kind": "model_id", "model": "openai/gpt-6.2-sol"},
+          {"kind": "upstream_route", "route": {"settled_cost_usd": "0.00000011", "provider_receipt": "gen-or-cheap"}},
+          {"kind": "message_delta", "usage": {"input_tokens": 3, "output_tokens": 1, "cached_tokens": 0}}
+        ],
         "response": {
           "content": [{ "kind": "text", "text": "Cheap" }],
           "finish_reason": { "kind": "end_turn" },
@@ -649,6 +661,27 @@
       ],
       "expected": {
         "outcome": "ok",
+        "chunks": [
+          {"kind": "model_id", "model": "google/gemini-3.5-flash-lite"},
+          {"kind": "model_id", "model": "google/gemini-3.5-flash-lite"},
+          {"kind": "upstream_route", "route": {"provider_receipt": "gen-or-g"}},
+          {"kind": "thinking_delta", "text": "Count, then call."},
+          {"kind": "model_id", "model": "google/gemini-3.5-flash-lite"},
+          {"kind": "upstream_route", "route": {"provider_receipt": "gen-or-g"}},
+          {"kind": "text_delta", "text": "There are 15."},
+          {"kind": "model_id", "model": "google/gemini-3.5-flash-lite"},
+          {"kind": "upstream_route", "route": {"provider_receipt": "gen-or-g"}},
+          {"kind": "tool_use_start", "id": "call_1", "name": "get_weather"},
+          {"kind": "tool_use_delta", "partial_args": "{\"city\":\"Oslo\"}"},
+          {"kind": "model_id", "model": "google/gemini-3.5-flash-lite"},
+          {"kind": "upstream_route", "route": {"provider_receipt": "gen-or-g"}},
+          {"kind": "tool_use_stop"},
+          {"kind": "thinking_encrypted", "encrypted": "[{\"format\":\"google-gemini-v1\",\"index\":0,\"text\":\"Count, then call.\",\"type\":\"reasoning.text\"},{\"data\":\"CiQBopaque==\",\"format\":\"google-gemini-v1\",\"id\":\"call_1\",\"index\":0,\"type\":\"reasoning.encrypted\"}]"},
+          {"kind": "message_delta", "finish_reason": {"kind": "tool_use"}},
+          {"kind": "model_id", "model": "google/gemini-3.5-flash-lite"},
+          {"kind": "upstream_route", "route": {"provider_receipt": "gen-or-g"}},
+          {"kind": "message_delta", "usage": {"input_tokens": 60, "output_tokens": 40, "cached_tokens": 0}}
+        ],
         "response": {
           "content": [
             {
@@ -1107,6 +1140,24 @@
       ],
       "expected": {
         "outcome": "ok",
+        "chunks": [
+          {"kind": "model_id", "model": "anthropic/claude-haiku-4.5"},
+          {"kind": "model_id", "model": "anthropic/claude-haiku-4.5"},
+          {"kind": "upstream_route", "route": {"provider_receipt": "gen-or-c"}},
+          {"kind": "thinking_delta", "text": "Oslo is "},
+          {"kind": "model_id", "model": "anthropic/claude-haiku-4.5"},
+          {"kind": "upstream_route", "route": {"provider_receipt": "gen-or-c"}},
+          {"kind": "thinking_delta", "text": "in Norway."},
+          {"kind": "model_id", "model": "anthropic/claude-haiku-4.5"},
+          {"kind": "upstream_route", "route": {"provider_receipt": "gen-or-c"}},
+          {"kind": "model_id", "model": "anthropic/claude-haiku-4.5"},
+          {"kind": "upstream_route", "route": {"provider_receipt": "gen-or-c"}},
+          {"kind": "thinking_encrypted", "encrypted": "[{\"format\":\"anthropic-claude-v1\",\"index\":0,\"signature\":\"EqQBsig\",\"text\":\"Oslo is in Norway.\",\"type\":\"reasoning.text\"}]"},
+          {"kind": "message_delta", "finish_reason": {"kind": "max_tokens"}},
+          {"kind": "model_id", "model": "anthropic/claude-haiku-4.5"},
+          {"kind": "upstream_route", "route": {"provider_receipt": "gen-or-c"}},
+          {"kind": "message_delta", "usage": {"input_tokens": 12, "output_tokens": 9, "cached_tokens": 0}}
+        ],
         "response": {
           "content": [
             {
@@ -1456,6 +1507,23 @@
       ],
       "expected": {
         "outcome": "ok",
+        "chunks": [
+          {"kind": "model_id", "model": "google/gemini-3.5-flash-lite"},
+          {"kind": "model_id", "model": "google/gemini-3.5-flash-lite"},
+          {"kind": "upstream_route", "route": {"provider_receipt": "gen-or-t"}},
+          {"kind": "thinking_delta", "text": "Count, then call."},
+          {"kind": "model_id", "model": "google/gemini-3.5-flash-lite"},
+          {"kind": "upstream_route", "route": {"provider_receipt": "gen-or-t"}},
+          {"kind": "tool_use_start", "id": "call_1", "name": "get_weather"},
+          {"kind": "tool_use_delta", "partial_args": "{\"ci"},
+          {"kind": "model_id", "model": "google/gemini-3.5-flash-lite"},
+          {"kind": "upstream_route", "route": {"provider_receipt": "gen-or-t"}},
+          {"kind": "thinking_encrypted", "encrypted": "[{\"format\":\"google-gemini-v1\",\"index\":0,\"text\":\"Count, then call.\",\"type\":\"reasoning.text\"},{\"data\":\"CiQBopaque==\",\"format\":\"google-gemini-v1\",\"id\":\"call_1\",\"index\":0,\"type\":\"reasoning.encrypted\"}]"},
+          {"kind": "message_delta", "finish_reason": {"kind": "max_tokens"}},
+          {"kind": "model_id", "model": "google/gemini-3.5-flash-lite"},
+          {"kind": "upstream_route", "route": {"provider_receipt": "gen-or-t"}},
+          {"kind": "message_delta", "usage": {"input_tokens": 60, "output_tokens": 40, "cached_tokens": 0}}
+        ],
         "response": {
           "content": [
             {

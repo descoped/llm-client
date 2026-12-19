@@ -184,8 +184,12 @@
                 "capability": { "properties": { "kind": { "const": "capability_unsupported" } } }
               }
             },
-            "min_chunks": { "type": "integer", "minimum": 0 },
-            "max_chunks": { "type": "integer", "minimum": 0, "description": "Streaming only: the stream delivered at most this many chunks to the caller." },
+            "chunks": {
+              "type": "array",
+              "description": "Streaming only: exactly the chunks the caller receives, in order, before an error too. Left out when there are none.",
+              "minItems": 1,
+              "items": { "$ref": "streaming-chunk.schema.json" }
+            },
             "policy_successes": {
               "type": "array",
               "description": "Spec §6.2.2 and §8.2: with a scripted retry_policy, the exact CallInfo of each call to on_success, in order.",

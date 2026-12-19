@@ -76,7 +76,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
@@ -1736,7 +1735,7 @@ final class TckConformanceTest {
         }
 
         LlmRequest request = LlmRequest.fromJson(sc.get("request"));
-        AtomicInteger chunkCount = new AtomicInteger(0);
+        List<StreamingChunk> received = new ArrayList<>();
         LlmResponse actualResp = null;
         LlmProviderError actualErr = null;
         // drop_after_ms: the calling thread is interrupted, Java's native task cancellation.
@@ -1766,9 +1765,13 @@ final class TckConformanceTest {
             } else if ("stream".equals(mode) && abandonAfterChunks != null) {
                 try (ChunkStream stream = provider.dispatchStream(request, cancel)) {
                     for (long i = 0; i < abandonAfterChunks; i++) {
-                        if (stream.next().isEmpty()) {
-                            throw new AssertionError("stream ended before the abandon point");
-                        }
+                        received.add(
+                                stream.next()
+                                        .orElseThrow(
+                                                () ->
+                                                        new AssertionError(
+                                                                "stream ended before the abandon"
+                                                                        + " point")));
                     }
                 }
             } else if ("stream".equals(mode)) {
@@ -1777,8 +1780,9 @@ final class TckConformanceTest {
                 actualResp =
                         provider.dispatchStream(request, cancel)
                                 .collect(
-                                        _ -> {
-                                            if (chunkCount.incrementAndGet() == 1 && pauseMs != null) {
+                                        chunk -> {
+                                            received.add(chunk);
+                                            if (received.size() == 1 && pauseMs != null) {
                                                 pause(pauseMs);
                                             }
                                         });
@@ -1799,10 +1803,15 @@ final class TckConformanceTest {
             }
         }
 
-        Optional<Long> maxC = exp.getLong("max_chunks");
-        if (maxC.isPresent() && chunkCount.get() > maxC.get()) {
-            throw new AssertionError(
-                    "expected at most " + maxC.get() + " stream chunks, got " + chunkCount.get());
+        // Exactly the chunks the caller received, before an error too; a case without any says so
+        // by leaving `expected.chunks` out.
+        List<StreamingChunk> expChunks =
+                exp.getArray("chunks").stream()
+                        .flatMap(a -> a.elements().stream())
+                        .map(StreamingChunk::fromJson)
+                        .toList();
+        if (!received.equals(expChunks)) {
+            throw new AssertionError("chunks mismatch\ngot: " + received + "\nexp: " + expChunks);
         }
         if ("ok".equals(outcome)) {
             if (actualErr != null) {
@@ -1817,12 +1826,6 @@ final class TckConformanceTest {
                                     + "\nexp: "
                                     + JsonCodec.stringifyPretty(expResp.toJson()));
                 }
-            }
-            Optional<Long> minC = exp.getLong("min_chunks");
-            if (abandonAfterChunks == null
-                    && minC.isPresent() && chunkCount.get() < minC.get()) {
-                throw new AssertionError(
-                        "expected at least " + minC.get() + " stream chunks, got " + chunkCount.get());
             }
         } else if ("error".equals(outcome)) {
             if (actualErr == null) {
