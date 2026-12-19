@@ -173,9 +173,7 @@ function openRouterFacts(obj: Record<string, unknown>): Omit<ModelInfo, "id"> {
     max_output: publishedLimit(asRecord(obj["top_provider"]), "max_completion_tokens"),
     input_modalities: openRouterModalities(architecture?.["input_modalities"]),
     output_modalities: openRouterModalities(architecture?.["output_modalities"]),
-    reasoning_efforts: Array.isArray(levels)
-      ? [...new Set(levels.filter(isReasoningEffort))]
-      : undefined,
+    reasoning_efforts: Array.isArray(levels) ? levels.filter(isReasoningEffort) : undefined,
     tool_use: Array.isArray(parameters) ? parameters.includes("tools") : undefined,
     structured_outputs: Array.isArray(parameters)
       ? parameters.includes("structured_outputs")

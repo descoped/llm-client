@@ -301,7 +301,7 @@ func addOpenRouterFacts(info *ModelInfo, obj map[string]any) {
 		for _, item := range levels {
 			name, _ := item.(string)
 			level := ReasoningEffort(name)
-			if slices.Contains(AllReasoningEfforts(), level) && !slices.Contains(info.ReasoningEfforts, level) {
+			if slices.Contains(AllReasoningEfforts(), level) {
 				info.ReasoningEfforts = append(info.ReasoningEfforts, level)
 			}
 		}

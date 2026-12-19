@@ -298,11 +298,9 @@ def _openrouter_model(model_id: str, item: Mapping[str, Any]) -> ModelInfo:
         input_modalities=_openrouter_modalities(part("architecture").get("input_modalities")),
         output_modalities=_openrouter_modalities(part("architecture").get("output_modalities")),
         reasoning_efforts=tuple(
-            dict.fromkeys(
-                ReasoningEffort(level)
-                for level in levels
-                if isinstance(level, str) and level in _REASONING_EFFORTS
-            )
+            ReasoningEffort(level)
+            for level in levels
+            if isinstance(level, str) and level in _REASONING_EFFORTS
         )
         if isinstance(levels, list)
         else None,

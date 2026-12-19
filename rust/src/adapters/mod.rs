@@ -298,10 +298,10 @@ pub(crate) fn parse_openai_models_list(
                 .pointer("/reasoning/supported_efforts")
                 .and_then(Value::as_array)
                 .map(|levels| {
-                    let known = levels
+                    levels
                         .iter()
-                        .filter_map(|v| ReasoningEffort::deserialize(v).ok());
-                    distinct(known)
+                        .filter_map(|v| ReasoningEffort::deserialize(v).ok())
+                        .collect()
                 });
             info.tool_use = has("tools");
             info.structured_outputs = has("structured_outputs");
@@ -318,24 +318,18 @@ pub(crate) fn published_limit(value: Option<&Value>) -> Option<u64> {
 
 /// OpenRouter's kinds of data under their standard names (spec §7.1), each once and in its order.
 fn openrouter_modalities(value: Option<&Value>) -> Option<Vec<String>> {
-    let names = value?.as_array()?.iter().filter_map(Value::as_str);
-    Some(distinct(names.filter(|name| !name.is_empty()).map(
-        |name| match name {
-            "file" => "document".to_string(),
-            "speech" => "audio".to_string(),
-            other => other.to_string(),
-        },
-    )))
-}
-
-fn distinct<T: PartialEq>(items: impl Iterator<Item = T>) -> Vec<T> {
-    let mut out = Vec::new();
-    for item in items {
-        if !out.contains(&item) {
-            out.push(item);
+    let mut names = Vec::new();
+    for published in value?.as_array()?.iter().filter_map(Value::as_str) {
+        let name = match published {
+            "file" => "document",
+            "speech" => "audio",
+            other => other,
+        };
+        if !name.is_empty() && !names.iter().any(|known| known == name) {
+            names.push(name.to_string());
         }
     }
-    out
+    Some(names)
 }
 
 /// Extracts at most one text-only `Role::System` message (`spec/v0.1.md` §7).

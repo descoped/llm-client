@@ -2123,14 +2123,14 @@ final class TckConformanceTest {
 
     private static void checkPublished(
             int index, String field, Object actual, JsonValue.JsonObject expected) {
-        JsonValue exp = expected.containsKey(field) ? expected.get(field) : null;
         Object want =
-                switch (exp) {
-                    case null -> null;
-                    case JsonValue.JsonArray array ->
-                            array.elements().stream().map(v -> v.asString().orElseThrow()).toList();
-                    default -> exp.asBoolean().orElseThrow();
-                };
+                expected.getArray(field)
+                        .<Object>map(
+                                names ->
+                                        names.elements().stream()
+                                                .map(v -> v.asString().orElseThrow())
+                                                .toList())
+                        .orElseGet(() -> expected.getBoolean(field).orElse(null));
         if (!java.util.Objects.equals(actual, want)) {
             throw new AssertionError(
                     "models[" + index + "]." + field + " mismatch: got " + actual + ", exp " + want);

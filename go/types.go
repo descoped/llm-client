@@ -1680,6 +1680,7 @@ func (m *ModelSpec) UnmarshalJSON(data []byte) error {
 
 // ModelInfo is one model as its provider publishes it in the model list (spec §2.5). A nil field
 // means the provider does not publish the fact, never that the model lacks it.
+// An empty, non-nil slice is a published fact: the provider lists none.
 type ModelInfo struct {
 	ID            string
 	DisplayName   *string

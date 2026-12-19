@@ -2173,7 +2173,7 @@
     },
     {
       "id": "wire/list-models/openrouter-published-facts",
-      "description": "OpenRouter's limits, kinds of data, reasoning levels, tools and structured output are read under the standard names; 0 is no limit, and an operation keeps OpenRouter's name",
+      "description": "OpenRouter's limits, kinds of data, reasoning levels, tools and structured output are read under the standard names; levels it does not list are absent, 0 is no limit, and an operation keeps OpenRouter's name",
       "mode": "list_models",
       "profile": { "id": "openrouter-facts", "kind": "openrouter" },
       "credential": { "kind": "api_key", "key": "sk-or-tck" },
@@ -2224,6 +2224,46 @@
                     "supported_efforts": ["max", "xhigh", "high", "medium", "low", "none"],
                     "default_effort": "medium"
                   }
+                },
+                {
+                  "id": "moonshotai/kimi-k2.7-code",
+                  "name": "MoonshotAI: Kimi K2.7 Code",
+                  "context_length": 262144,
+                  "architecture": {
+                    "modality": "text+image->text",
+                    "input_modalities": ["text", "image"],
+                    "output_modalities": ["text"],
+                    "tokenizer": "Other",
+                    "instruct_type": null
+                  },
+                  "top_provider": {
+                    "context_length": 262144,
+                    "max_completion_tokens": 235929,
+                    "is_moderated": false
+                  },
+                  "supported_parameters": [
+                    "frequency_penalty",
+                    "include_reasoning",
+                    "logit_bias",
+                    "logprobs",
+                    "max_completion_tokens",
+                    "max_tokens",
+                    "parallel_tool_calls",
+                    "presence_penalty",
+                    "reasoning",
+                    "repetition_penalty",
+                    "response_format",
+                    "seed",
+                    "stop",
+                    "structured_outputs",
+                    "temperature",
+                    "tool_choice",
+                    "tools",
+                    "top_k",
+                    "top_logprobs",
+                    "top_p"
+                  ],
+                  "reasoning": { "mandatory": true, "default_enabled": true }
                 },
                 {
                   "id": "mistralai/pixtral-large-2502",
@@ -2283,6 +2323,16 @@
             "input_modalities": ["document", "image", "text"],
             "output_modalities": ["text"],
             "reasoning_efforts": ["max", "xhigh", "high", "medium", "low", "none"],
+            "tool_use": true,
+            "structured_outputs": true
+          },
+          {
+            "id": "moonshotai/kimi-k2.7-code",
+            "display_name": "MoonshotAI: Kimi K2.7 Code",
+            "context_window": 262144,
+            "max_output": 235929,
+            "input_modalities": ["text", "image"],
+            "output_modalities": ["text"],
             "tool_use": true,
             "structured_outputs": true
           },

@@ -432,7 +432,6 @@ public final class AdapterSupport {
                                 levels ->
                                         nonEmptyStrings(levels).stream()
                                                 .flatMap(AdapterSupport::reasoningEffort)
-                                                .distinct()
                                                 .toList())
                         .orElse(null),
                 parameters.map(p -> p.contains("tools")).orElse(null),
