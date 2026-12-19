@@ -80,14 +80,16 @@ public interface RetryPolicy {
      * §6.2.4): a Gemini {@code RetryInfo.retryDelay} on a rate limit, the first such entry of {@code
      * error.details[]}. It is a protobuf JSON duration (ASCII digits for whole seconds, optionally
      * {@code .} and one to nine digits, then {@code s}; at most {@code 315576000000} seconds),
-     * rounded up to whole milliseconds; any other form is no hint. Every other vendor, and a Gemini
-     * quota ({@link #rateLimitReason} {@link RateLimitReason#QUOTA}), gives none.
+     * rounded up to whole milliseconds; any other form is no hint. For OpenRouter it is the time
+     * until its per-minute limit on free models resets. Every other vendor, and a Gemini quota
+     * ({@link #rateLimitReason} {@link RateLimitReason#QUOTA}), gives none.
      *
      * @param kind the provider's wire kind
      * @param body the {@code 429}'s error body
+     * @param now the current time, for a hint given as a point in time
      * @return the hint, or empty when there is none
      */
-    static Optional<Duration> bodyDelayHint(ProviderKind kind, byte[] body) {
-        return DelayHints.bodyDelayHint(kind, body);
+    static Optional<Duration> bodyDelayHint(ProviderKind kind, byte[] body, Instant now) {
+        return DelayHints.bodyDelayHint(kind, body, now);
     }
 }

@@ -323,7 +323,10 @@
         "vectors/retry/hint-gemini-limit-zero-quota-no-body-hint",
         "vectors/retry/reason-openai-api-key-spend",
         "vectors/retry/reason-compatible-org-usage",
-        "vectors/retry/reason-openai-slow-down-rate"
+        "vectors/retry/reason-openai-slow-down-rate",
+        "vectors/retry/hint-openrouter-free-model-reset",
+        "vectors/retry/hint-openrouter-reset-passed-none",
+        "vectors/retry/hint-openrouter-no-reset-none"
       ]
     },
     {

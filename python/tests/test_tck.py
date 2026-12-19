@@ -552,7 +552,11 @@ def _run_retry_vectors(root: pathlib.Path, passed: list[str], failed: list[str])
             got = None if hint is None else min(hint, case["cap_ms"])
             ok = got == case["expected_ms"]
         elif op == "body_delay_hint":
-            got = body_delay_hint(ProviderKind(case["provider_kind"]), case["body"].encode("utf-8"))
+            got = body_delay_hint(
+                ProviderKind(case["provider_kind"]),
+                case["body"].encode("utf-8"),
+                float(case.get("now_epoch_s", 0)),
+            )
             ok = got == case["expected_ms"]
         elif op == "rate_limit_reason":
             reason = rate_limit_reason(

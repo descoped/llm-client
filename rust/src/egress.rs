@@ -54,7 +54,7 @@ fn trim_ows(value: &str) -> &str {
 }
 
 /// An unsigned decimal integer, trimmed of OWS; one beyond 64 bits saturates.
-fn parse_unsigned(value: &str) -> Option<u64> {
+pub(crate) fn parse_unsigned(value: &str) -> Option<u64> {
     let trimmed = trim_ows(value);
     if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -670,7 +670,9 @@ impl HttpEgress {
                                 // A header hint wins; a 429's body may give one (spec §6.2.4).
                                 let retry_after = header_hint.or_else(|| {
                                     (status == 429)
-                                        .then(|| body_delay_hint(self.kind, &body))
+                                        .then(|| {
+                                            body_delay_hint(self.kind, &body, SystemTime::now())
+                                        })
                                         .flatten()
                                 });
                                 let error = classify(&ErrorResponse {

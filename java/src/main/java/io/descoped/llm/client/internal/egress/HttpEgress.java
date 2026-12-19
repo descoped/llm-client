@@ -555,7 +555,7 @@ public final class HttpEgress implements AutoCloseable {
                             resp.body(), cancel, bodyDeadline, bounds.phase(), MAX_ERROR_BODY_BYTES);
             // A header hint wins; a 429's body may give one (spec §6.2.4).
             if (retryAfter == null && status == 429) {
-                retryAfter = RetryPolicy.bodyDelayHint(kind, body).orElse(null);
+                retryAfter = RetryPolicy.bodyDelayHint(kind, body, Instant.now()).orElse(null);
             }
             error = classify.classify(new ErrorResponse(status, headers, body, retryAfter, kind));
         } catch (LlmProviderException ex) {

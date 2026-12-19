@@ -357,10 +357,14 @@ function geminiQuota(body: unknown): boolean {
 
 /**
  * The delay hint, in milliseconds, a `429`'s body gives when its headers give none (spec §6.2.4): a
- * Gemini `RetryInfo.retryDelay` on a rate limit, rounded up to whole milliseconds. Every other
- * vendor, and a Gemini quota, gives none.
+ * Gemini `RetryInfo.retryDelay` on a rate limit, rounded up to whole milliseconds, or the time until
+ * OpenRouter's free-model limit resets. Everything else gives none.
  */
-export function bodyDelayHint(kind: ProviderKind, body: Uint8Array): number | undefined {
+export function bodyDelayHint(
+  kind: ProviderKind,
+  body: Uint8Array,
+  nowEpochMs: number,
+): number | undefined {
   switch (kind) {
     case "gemini": {
       let root: unknown;
@@ -375,15 +379,36 @@ export function bodyDelayHint(kind: ProviderKind, body: Uint8Array): number | un
       const delay = googleDetails(root, GEMINI_RETRY_INFO)[0]?.["retryDelay"];
       return typeof delay === "string" ? parseProtoDuration(delay) : undefined;
     }
+    case "openrouter": {
+      let root: unknown;
+      try {
+        root = parseWireJson(decodeUtf8Lossy(body));
+      } catch {
+        return undefined;
+      }
+      const metadata = asRecord(asRecord(asRecord(root)?.["error"])?.["metadata"]);
+      const reset = asRecord(metadata?.["headers"])?.["X-RateLimit-Reset"];
+      if (
+        metadata?.["limit_source"] !== OPENROUTER_FREE_MODEL_LIMIT ||
+        typeof reset !== "string" ||
+        !/^[0-9]+$/.test(reset)
+      ) {
+        return undefined;
+      }
+      const wait = Number(reset) - nowEpochMs;
+      return wait > 0 ? wait : undefined;
+    }
     case "openai":
     case "openai_compatible":
     case "anthropic":
-    case "openrouter":
       return undefined;
     default:
       return assertNever(kind, "unhandled ProviderKind");
   }
 }
+
+/** The `limit_source` of an OpenRouter `429` whose limit resets at the next full minute. */
+const OPENROUTER_FREE_MODEL_LIMIT = "openrouter_free_tier_per_minute";
 
 /**
  * A protobuf JSON duration (`"39s"`, `"39.844676573s"`) in whole milliseconds, rounded up; at most

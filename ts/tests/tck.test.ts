@@ -681,6 +681,7 @@ function runRetryVectors(passed: string[], failed: string[]): void {
         const hint = bodyDelayHint(
           c["provider_kind"] as ProviderKind,
           new TextEncoder().encode(c["body"] as string),
+          ((c["now_epoch_s"] as number | undefined) ?? 0) * 1000,
         );
         ok = (hint ?? null) === c["expected_ms"];
         break;

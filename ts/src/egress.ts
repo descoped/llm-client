@@ -1045,7 +1045,7 @@ export class HttpEgress {
           );
           // A header hint wins; a 429's body may give one (spec §6.2.4).
           if (status === 429) {
-            retryAfterMs ??= bodyDelayHint(this.#kind, body);
+            retryAfterMs ??= bodyDelayHint(this.#kind, body, Date.now());
           }
           error = classify({ status, body, retryAfterMs, kind: this.#kind });
         } catch (err) {

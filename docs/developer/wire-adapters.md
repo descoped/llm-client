@@ -41,7 +41,7 @@ Error translation covers four vendor-specific failure classes across unary and s
   covers `error` events on Responses and Anthropic plus inline `error` payloads on Chat Completions.
 
 `list_models` reads a single `{ data }` page for OpenAI, OpenAI-compatible, Azure, and OpenRouter. For OpenRouter, it
-also projects `name` and `context_length`.
+also reads the facts published about each model.
 
 Gemini Developer API (`nextPageToken`, stripping the `models/` prefix) and Anthropic (`has_more` with `last_id`) follow
 cursor pagination up to `MAX_MODEL_LIST_PAGES` (20 pages). Both fail with `Parse` on repeated cursors, missing

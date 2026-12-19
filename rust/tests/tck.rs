@@ -642,7 +642,9 @@ fn run_retry_vectors(
             "body_delay_hint" => {
                 let kind: ProviderKind =
                     serde_json::from_value(case["provider_kind"].clone()).unwrap();
-                let got = body_delay_hint(kind, case["body"].as_str().unwrap().as_bytes())
+                let now =
+                    UNIX_EPOCH + Duration::from_secs(case["now_epoch_s"].as_u64().unwrap_or(0));
+                let got = body_delay_hint(kind, case["body"].as_str().unwrap().as_bytes(), now)
                     .map(|d| u64::try_from(d.as_millis()).unwrap());
                 got == case["expected_ms"].as_u64()
             }

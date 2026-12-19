@@ -84,9 +84,10 @@ final class DelayHints {
         return quota ? RateLimitReason.QUOTA : RateLimitReason.RATE;
     }
 
-    static Optional<Duration> bodyDelayHint(ProviderKind kind, byte[] body) {
+    static Optional<Duration> bodyDelayHint(ProviderKind kind, byte[] body, Instant now) {
         Objects.requireNonNull(kind, "kind");
         Objects.requireNonNull(body, "body");
+        Objects.requireNonNull(now, "now");
         return switch (kind) {
             case GEMINI ->
                     errorObject(body)
@@ -94,8 +95,24 @@ final class DelayHints {
                             .flatMap(error -> googleDetails(error, GEMINI_RETRY_INFO).findFirst())
                             .flatMap(retryInfo -> retryInfo.getString("retryDelay"))
                             .flatMap(DelayHints::parseProtoDuration);
-            case OPENAI, OPENAI_COMPATIBLE, ANTHROPIC, OPENROUTER -> Optional.empty();
+            case OPENROUTER ->
+                    errorObject(body)
+                            .flatMap(error -> error.getObject("metadata"))
+                            .filter(DelayHints::isFreeModelLimit)
+                            .flatMap(metadata -> metadata.getObject("headers"))
+                            .flatMap(headers -> headers.getString("X-RateLimit-Reset"))
+                            .map(DelayHints::parseUnsigned)
+                            .filter(reset -> reset > now.toEpochMilli())
+                            .map(reset -> Duration.ofMillis(reset - now.toEpochMilli()));
+            case OPENAI, OPENAI_COMPATIBLE, ANTHROPIC -> Optional.empty();
         };
+    }
+
+    /** Whether an OpenRouter {@code 429} is the limit that resets at the next full minute. */
+    private static boolean isFreeModelLimit(JsonValue.JsonObject metadata) {
+        return metadata.getString("limit_source")
+                .filter("openrouter_free_tier_per_minute"::equals)
+                .isPresent();
     }
 
     private static Optional<JsonValue.JsonObject> errorObject(byte[] body) {

@@ -130,6 +130,9 @@ func RateLimitReasonFor(kind ProviderKind, body []byte) RateLimitReason {
 const (
 	geminiQuotaFailureType = "type.googleapis.com/google.rpc.QuotaFailure"
 	geminiRetryInfoType    = "type.googleapis.com/google.rpc.RetryInfo"
+	// openRouterFreeModelLimit is the limit_source of an OpenRouter 429 whose limit resets at the next
+	// full minute.
+	openRouterFreeModelLimit = "openrouter_free_tier_per_minute"
 	// maxProtoDurationSeconds is the largest protobuf Duration, in seconds.
 	maxProtoDurationSeconds = 315_576_000_000
 )
@@ -175,10 +178,10 @@ func geminiQuota(body map[string]any) bool {
 }
 
 // BodyDelayHint reads the delay hint a 429's body gives when its headers give none (spec §6.2.4), in
-// whole milliseconds: a Gemini RetryInfo.retryDelay on a rate limit, rounded up. Every other vendor, a
-// Gemini quota, and a body without a valid first RetryInfo give no hint (ok false). The hint is in
+// whole milliseconds: a Gemini RetryInfo.retryDelay on a rate limit, rounded up, or the time from now
+// until OpenRouter's free-model limit resets. Everything else gives no hint (ok false). The hint is in
 // milliseconds because the protobuf range (about 10,000 years) exceeds a time.Duration.
-func BodyDelayHint(kind ProviderKind, body []byte) (millis int64, ok bool) {
+func BodyDelayHint(kind ProviderKind, body []byte, now time.Time) (millis int64, ok bool) {
 	switch kind {
 	case ProviderKindGemini:
 		val, err := decodeJSONMap(body)
@@ -194,7 +197,24 @@ func BodyDelayHint(kind ProviderKind, body []byte) (millis int64, ok bool) {
 			return 0, false
 		}
 		return parseProtoDuration(delay)
-	case ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindAnthropic, ProviderKindOpenRouter:
+	case ProviderKindOpenRouter:
+		val, err := decodeJSONMap(body)
+		if err != nil {
+			return 0, false
+		}
+		errObj, _ := jsonMap(val, "error")
+		metadata, _ := jsonMap(errObj, "metadata")
+		if source, _ := jsonString(metadata, "limit_source"); source != openRouterFreeModelLimit {
+			return 0, false
+		}
+		headers, _ := jsonMap(metadata, "headers")
+		text, _ := jsonString(headers, "X-RateLimit-Reset")
+		reset, valid := parseUnsignedOWS(text)
+		if nowMs := uint64(now.UnixMilli()); valid && reset > nowMs {
+			return int64(min(reset-nowMs, math.MaxInt64)), true
+		}
+		return 0, false
+	case ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindAnthropic:
 		return 0, false
 	}
 	return 0, false
@@ -725,7 +745,7 @@ func (e *httpEgress) attempts(
 			} else {
 				// A header hint wins; a 429's body may give one (spec §6.2.4).
 				if f.retryAfter == nil && status == http.StatusTooManyRequests {
-					if ms, ok := BodyDelayHint(e.kind, body); ok {
+					if ms, ok := BodyDelayHint(e.kind, body, time.Now()); ok {
 						hint := saturatingDuration(uint64(ms), time.Millisecond)
 						f.retryAfter = &hint
 					}
