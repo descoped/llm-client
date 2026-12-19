@@ -453,6 +453,12 @@ def _build_anthropic_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
             case ReasoningEffort.HIGH:
                 body["thinking"] = {"type": "adaptive"}
                 output_config["effort"] = "high"
+            case ReasoningEffort.XHIGH:
+                body["thinking"] = {"type": "adaptive"}
+                output_config["effort"] = "xhigh"
+            case ReasoningEffort.MAX:
+                body["thinking"] = {"type": "adaptive"}
+                output_config["effort"] = "max"
             case _:
                 assert_never(effort)
     if output_config:

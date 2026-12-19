@@ -1652,6 +1652,8 @@ def test_closed_vocabulary_exhaustive_canaries() -> None:
                 | ReasoningEffort.LOW
                 | ReasoningEffort.MEDIUM
                 | ReasoningEffort.HIGH
+                | ReasoningEffort.XHIGH
+                | ReasoningEffort.MAX
             ):
                 pass
             case _:
@@ -1890,7 +1892,7 @@ def test_review_regressions_fail_closed() -> None:
         "request-id": "<non-ascii>",
     }
 
-    # 6. Chat Completions replay omits thinking blocks and refuses invalid block placement.
+    # 6. Chat Completions replay keeps reasoning out of `content`; misplaced blocks are refused.
     req_thinking = LlmRequest(
         model="qwen3-coder",
         messages=(
@@ -1906,7 +1908,11 @@ def test_review_regressions_fail_closed() -> None:
     chat_body = _build_chat_body(
         req_thinking, stream=False, dialect=_ChatDialect.GENERIC_COMPAT, options=ClientOptions()
     )
-    assert chat_body["messages"][1] == {"role": "assistant", "content": "visible"}
+    assert chat_body["messages"][1] == {
+        "role": "assistant",
+        "content": "visible",
+        "reasoning_content": "private",
+    }
 
     req_bad_asst = LlmRequest(
         model="qwen3-coder",
