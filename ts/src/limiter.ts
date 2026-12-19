@@ -502,6 +502,8 @@ function refusedError(retryAfterSeconds: number | undefined): LlmClientError {
 interface Waiter {
   admit(): void;
   refuse(retryAfterSeconds: number | undefined): void;
+  /** Reads again when to wake, after a pause was set or extended. */
+  reschedule(): void;
 }
 
 /**
@@ -536,6 +538,12 @@ export class AimdLimiter implements Limiter {
         }
         released = true;
         this.#deliver(this.#core.release(id, outcome, this.#nowMs()));
+        // A hint may have set or extended a pause.
+        if (outcome.retry_after_ms !== undefined) {
+          for (const waiter of this.#waiters.values()) {
+            waiter.reschedule();
+          }
+        }
       },
     };
   }
@@ -613,6 +621,7 @@ export class AimdLimiter implements Limiter {
       // delay is capped at MAX_TIMER_MS (Node fires a longer one after 1 ms); a capped timer that
       // fires early finds the attempt still waiting and re-arms.
       const schedule = (): void => {
+        clearTimeout(timer);
         const pausedUntil = this.#core.snapshot(info).paused_until_ms;
         const wakeMs = pausedUntil === undefined ? queueEndMs : Math.min(pausedUntil, queueEndMs);
         timer = setTimeout(
@@ -635,6 +644,7 @@ export class AimdLimiter implements Limiter {
           settle();
           reject(refusedError(retryAfterSeconds));
         },
+        reschedule: schedule,
       });
       signal?.addEventListener("abort", onAbort, { once: true });
       schedule();

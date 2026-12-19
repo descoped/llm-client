@@ -234,6 +234,10 @@ public final class AimdLimiter implements Limiter {
             lock.lock();
             try {
                 deliver(core.release(id, outcome, nowMs()));
+                // A hint may have set or extended a pause: waiting attempts re-read when to wake.
+                if (outcome.retryAfter() != null) {
+                    waiters.values().forEach(waiter -> waiter.wake.signal());
+                }
             } finally {
                 lock.unlock();
             }

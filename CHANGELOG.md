@@ -24,6 +24,8 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Added
 
+- **TCK:** scenarios can close the provider during a call (`client_options.close_after_ms`); a `307` on a stream and a
+  `308` are refused like a `302` (RFC 9110 §15.4).
 - **TCK:** every Gemini error status Google documents for `generateContent` is a wire scenario (`400`
   `INVALID_ARGUMENT` and `FAILED_PRECONDITION`, a key Gemini does not accept, `403`, `404`, `500`, `504`, and a `500`
   inside a stream), in the `google.rpc.Status` shape, with the text captured live for the unknown model and the bad key.
@@ -62,6 +64,21 @@ All notable changes to `descoped/llm-client` are documented here.
   (rounded up to whole milliseconds) when no `Retry-After` header gives one; the daily quota's `"1s"` is ignored. The
   hint reaches the retry policy, the limiter and `retry_after_seconds` as a header's does. Neither rule reads the
   message text (spec §6.2.4).
+- **All five languages:** OpenAI's `429` codes `api_key_spend_limit_exceeded` and `organization_usage_limit_exceeded`
+  are `rate_limited` with `reason: "quota"` and are not retried: waiting a few seconds does not raise a limit (spec
+  §6.2.4).
+- **All five languages:** an attempt that waits in `AimdLimiter` when another answer pauses the key is admitted when the
+  pause ends. It waited for the end of its own `max_queue_wait`, `60 s` by default, however short the pause (spec
+  §6.2.6).
+- **TypeScript, Python, Java and Go:** a provider closed while its call waits in the limiter sends nothing more and the
+  call ends as `configuration`. TypeScript and Go sent the request, Java ended as `http` and Python raised a
+  `RuntimeError`. Every language now builds a request, its key included, only once the attempt is admitted (spec
+  §6.2.1).
+- **Python and Java:** an integer in vendor JSON that no finite double can hold is refused like `1e400`, as `parse` or
+  invalid tool arguments (spec §7).
+- **Rust:** `Duration::MAX` as `unary_deadline` or `stream_idle` no longer panics.
+- **Go:** a tool schema or tool value that contains itself is an `internal` error again instead of a stack overflow that
+  ends the process.
 - **All five languages:** a rate limit reported inside a stream carries the `reason` its event gives, as a `429`'s body
   does. An Anthropic `rate_limit_error` with `details.error_code` `enforced_spend_limit_reached` is `quota` instead of
   `rate`, and an OpenAI Responses `error` event or a Chat Completions error object with a quota code such as

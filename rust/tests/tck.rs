@@ -1509,6 +1509,10 @@ async fn execute_wire_scenario(
                 other => return Err(format!("unknown limiter kind {other}")),
             });
         }
+        // Rust has no explicit close, and a running call borrows its provider (spec §8.2).
+        if co.contains_key("close_after_ms") {
+            return Ok(());
+        }
         if let Some(v) = co.get("cancel_after_ms").and_then(Value::as_u64) {
             cancel_after_ms = Some(v);
         }

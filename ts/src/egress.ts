@@ -991,13 +991,15 @@ export class HttpEgress {
       if (signal?.aborted) {
         throw LlmClientError.cancelled();
       }
-      const req = buildRequest();
       const { permit, queuedMs } = await this.#admit(signal, call, bounds);
       let stepTimeoutMs: number;
+      let req: OutboundRequest;
       try {
         stepTimeoutMs = this.#remaining(bounds);
+        // Built only once admitted: a provider closed while the call waited fails here and sends nothing.
+        req = buildRequest();
       } catch (err) {
-        permit.release(asClientError(err, "deadline check failed").error, undefined, undefined);
+        permit.release(asClientError(err, "building the request failed").error, undefined, undefined);
         throw err;
       }
 

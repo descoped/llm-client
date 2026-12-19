@@ -194,7 +194,8 @@
         "vectors/response-helpers/parse-json-valid-array",
         "vectors/response-helpers/parse-json-err-fenced-markdown",
         "vectors/response-helpers/parse-json-err-empty-or-invalid",
-        "vectors/response-helpers/parse-json-err-number-overflows-double"
+        "vectors/response-helpers/parse-json-err-number-overflows-double",
+        "vectors/response-helpers/parse-json-err-integer-overflows-double"
       ]
     },
     {
@@ -315,7 +316,10 @@
         "vectors/retry/hint-gemini-retry-info-max",
         "vectors/retry/hint-gemini-daily-quota-no-body-hint",
         "vectors/retry/hint-openai-body-none",
-        "vectors/retry/hint-gemini-limit-zero-quota-no-body-hint"
+        "vectors/retry/hint-gemini-limit-zero-quota-no-body-hint",
+        "vectors/retry/reason-openai-api-key-spend",
+        "vectors/retry/reason-compatible-org-usage",
+        "vectors/retry/reason-openai-slow-down-rate"
       ]
     },
     {
@@ -406,7 +410,8 @@
         "vectors/aggregator/err-invalid-tool-args-non-finite",
         "vectors/aggregator/err-unterminated-tool-use-on-end-turn",
         "vectors/aggregator/err-missing-finish-reason",
-        "vectors/aggregator/err-invalid-tool-args-number-overflows-double"
+        "vectors/aggregator/err-invalid-tool-args-number-overflows-double",
+        "vectors/aggregator/err-invalid-tool-args-integer-overflows-double"
       ]
     },
     {
@@ -432,7 +437,8 @@
         "wire/anthropic/err-429-spend-limit-not-retried",
         "wire/anthropic/resilient-no-retry-after-2xx-head",
         "wire/anthropic/streaming-error-event-rate-limit",
-        "wire/anthropic/streaming-error-event-spend-limit-quota"
+        "wire/anthropic/streaming-error-event-spend-limit-quota",
+        "wire/anthropic/err-redirect-308-not-followed"
       ]
     },
     {
@@ -604,7 +610,9 @@
         "wire/openai-responses/scripted-policy-on-success",
         "wire/openai-responses/scripted-policy-on-success-stream-head",
         "wire/openai-responses/err-stream-error-event-rate-limit",
-        "wire/openai-responses/err-stream-error-event-insufficient-quota"
+        "wire/openai-responses/err-stream-error-event-insufficient-quota",
+        "wire/openai-responses/err-redirect-307-stream-not-followed",
+        "wire/openai-responses/err-closed-while-waiting-for-admission"
       ]
     },
     {
@@ -649,7 +657,8 @@
         "wire/preflight/err-blank-tool-name-no-break-space",
         "wire/preflight/err-blank-model-next-line",
         "wire/preflight/tool-name-zero-width-no-break-space-not-blank",
-        "wire/preflight/tool-name-unit-separator-not-blank"
+        "wire/preflight/tool-name-unit-separator-not-blank",
+        "wire/preflight/err-closed-provider"
       ]
     }
   ]

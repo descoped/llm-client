@@ -322,6 +322,27 @@ final class RetryLimiterTest {
         }
     }
 
+    /** A pause set while an attempt waits admits it when the pause ends (spec section 6.2.6). */
+    @Test
+    void aWaitingAttemptIsAdmittedWhenALaterPauseEnds() throws Exception {
+        AimdLimiter limiter = onePlace(Duration.ofSeconds(3));
+        Permit held = limiter.acquire(call("m"), CancellationToken.create());
+        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            Future<Permit> waiter =
+                    executor.submit(() -> limiter.acquire(call("m"), CancellationToken.create()));
+            awaitWaiting(limiter, 1);
+            long started = System.nanoTime();
+            held.release(
+                    AttemptOutcome.of(
+                            429,
+                            new LlmProviderError.RateLimited(RateLimitReason.RATE, 1L),
+                            Duration.ofMillis(200)));
+            waiter.get(5, TimeUnit.SECONDS);
+            long waitedMs = (System.nanoTime() - started) / 1_000_000L;
+            assertTrue(waitedMs >= 190 && waitedMs < 1_500, "waited " + waitedMs + " ms");
+        }
+    }
+
     @Test
     void theDefaultLimiterStartsAtMaxLimit() {
         assertEquals(64.0, new AimdLimiter().snapshot(call("m")).limit());

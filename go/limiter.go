@@ -513,15 +513,20 @@ func (l *AimdLimiter) nowMs() uint64 {
 	return durationMs(time.Since(l.started))
 }
 
+// signal wakes a waiting Acquire; one that already has a wake-up pending needs no second.
+func signal(wake chan struct{}) {
+	select {
+	case wake <- struct{}{}:
+	default:
+	}
+}
+
 // deliver hands each decision of step to its waiting Acquire. The caller holds l.mu.
 func (l *AimdLimiter) deliver(step Step) {
 	hand := func(id uint64, d aimdDelivery) {
 		if wake, ok := l.wakers[id]; ok {
 			l.delivered[id] = d
-			select {
-			case wake <- struct{}{}:
-			default:
-			}
+			signal(wake)
 		}
 	}
 	for _, id := range step.Admitted {
@@ -625,6 +630,12 @@ func (l *AimdLimiter) release(id uint64, outcome AttemptOutcome) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.deliver(l.core.Release(id, outcome, now))
+	// A hint may have set or extended a pause: waiting attempts re-read when to wake.
+	if outcome.RetryAfter != nil {
+		for _, wake := range l.wakers {
+			signal(wake)
+		}
+	}
 }
 
 type aimdPermit struct {

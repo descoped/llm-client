@@ -431,3 +431,64 @@ async fn the_default_limiter_and_core_use_the_default_parameters() {
     let limiter = AimdLimiter::default();
     assert_eq!(limiter.snapshot(&call("m")).limit, 64.0);
 }
+
+/// A pause set while an attempt waits admits it when the pause ends, not at `max_queue_wait`
+/// (spec §6.2.6).
+#[tokio::test]
+async fn a_waiting_attempt_is_admitted_when_a_later_pause_ends() {
+    let limiter = AimdLimiter::new(AimdParams {
+        initial_limit: 1,
+        max_queue_wait: Duration::from_secs(3),
+        ..AimdParams::default()
+    })
+    .unwrap();
+    let info = CallInfo {
+        operation: Operation::Dispatch,
+        provider: "p".into(),
+        provider_kind: ProviderKind::Openai,
+        model: Some("m".into()),
+    };
+    let cancel = CancellationToken::new();
+    let held = limiter.acquire(&info, &cancel).await.unwrap();
+    let waiter = tokio::spawn({
+        let (limiter, info, cancel) = (limiter.clone(), info.clone(), cancel.clone());
+        async move { limiter.acquire(&info, &cancel).await.map(drop) }
+    });
+    while limiter.snapshot(&info).waiting == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    // Let the waiter reach its timer before the pause is set.
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let started = std::time::Instant::now();
+    held.release(AttemptOutcome {
+        http_status: Some(429),
+        error: Some(LlmProviderError::RateLimited {
+            reason: RateLimitReason::Rate,
+            retry_after_seconds: Some(1),
+        }),
+        retry_after: Some(Duration::from_millis(200)),
+        ..AttemptOutcome::default()
+    });
+    waiter.await.unwrap().unwrap();
+    let waited = started.elapsed();
+    assert!(
+        waited >= Duration::from_millis(190) && waited < Duration::from_millis(1500),
+        "{waited:?}"
+    );
+}
+
+/// `Duration::MAX` turns a deadline off; it does not overflow the clock.
+#[tokio::test]
+async fn the_largest_durations_do_not_panic() {
+    let (result, attempts) = dispatch_observed(ClientOptions {
+        unary_deadline: Duration::MAX,
+        stream_idle: Duration::MAX,
+        ..ClientOptions::default()
+    })
+    .await;
+    assert!(
+        matches!(result, Err(LlmProviderError::Http { .. })),
+        "{result:?}"
+    );
+    assert!(!attempts.is_empty());
+}

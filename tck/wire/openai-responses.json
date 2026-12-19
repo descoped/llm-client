@@ -5142,6 +5142,141 @@
           }
         }
       }
+    },
+    {
+      "id": "wire/openai-responses/err-redirect-307-stream-not-followed",
+      "description": "A stream's 307 is refused as status; following it would send the prompt and the key again, to the Location (RFC 9110 §15.4.8)",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 307,
+            "headers": {
+              "location": "responses-moved",
+              "content-type": "text/plain"
+            },
+            "body_text": "Temporary Redirect"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 307
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-closed-while-waiting-for-admission",
+      "description": "A provider closed while its call waits in the limiter sends nothing more: the attempt ends as configuration when it is admitted",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "retry_policy": {
+          "kind": "scripted",
+          "decisions": [
+            {
+              "retry": {
+                "delay_ms": 0,
+                "source": "backoff"
+              }
+            }
+          ]
+        },
+        "limiter": {
+          "kind": "aimd",
+          "max_queue_wait_ms": 5000
+        },
+        "close_after_ms": 200
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after": "1"
+            },
+            "body_json": {
+              "error": {
+                "message": "m",
+                "type": "rate_limit_error",
+                "code": "rate_limit_exceeded"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
     }
   ]
 }

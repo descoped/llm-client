@@ -2,6 +2,7 @@ package io.descoped.llm.client.internal.json;
 
 import io.descoped.llm.client.json.JsonValue;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -96,7 +97,11 @@ public final class JacksonBridge {
                 if (node.canConvertToLong()) {
                     return JsonValue.JsonNumber.ofLong(node.longValue());
                 }
-                return JsonValue.JsonNumber.ofBigInteger(node.bigIntegerValue());
+                BigInteger value = node.bigIntegerValue();
+                if (!Double.isFinite(value.doubleValue())) {
+                    throw new IllegalArgumentException("JSON number must be finite");
+                }
+                return JsonValue.JsonNumber.ofBigInteger(value);
             }
             if (node.isBigDecimal()) {
                 return JsonValue.JsonNumber.ofBigDecimal(node.decimalValue());

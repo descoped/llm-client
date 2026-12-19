@@ -363,6 +363,8 @@ pub(crate) fn is_openai_quota_code(code: &str) -> bool {
             | "credit_balance_exhausted"
             | "project_spend_limit_exceeded"
             | "organization_spend_limit_exceeded"
+            | "api_key_spend_limit_exceeded"
+            | "organization_usage_limit_exceeded"
     )
 }
 

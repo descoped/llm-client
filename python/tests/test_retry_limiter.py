@@ -6,6 +6,7 @@ timers."""
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any, cast
 
 import httpx
@@ -500,3 +501,21 @@ def test_a_resilient_budget_parameter_that_is_not_an_integer_ge_zero_is_refused(
 
 def test_the_default_limiter_starts_at_max_limit() -> None:
     assert AimdLimiter().snapshot(_call()).limit == 64.0
+
+
+async def test_a_waiting_attempt_is_admitted_when_a_pause_set_while_it_waits_ends() -> None:
+    limiter = AimdLimiter(AimdParams(initial_limit=1, max_queue_wait=3.0))
+    held = await limiter.acquire(_loopback_call(), None)
+    waiter = asyncio.create_task(limiter.acquire(_loopback_call(), None))
+    await asyncio.sleep(0.02)
+    assert limiter.snapshot(_loopback_call()).waiting == 1
+    started = time.monotonic()
+    held.release(
+        AttemptOutcome(
+            http_status=429,
+            error=LlmProviderError.rate_limited(RateLimitReason.RATE, 1),
+            retry_after_ms=200,
+        )
+    )
+    await waiter
+    assert 0.19 <= time.monotonic() - started < 1.5

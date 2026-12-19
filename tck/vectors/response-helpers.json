@@ -160,6 +160,33 @@
           "error_kind": "parse"
         }
       }
+    },
+    {
+      "id": "vectors/response-helpers/parse-json-err-integer-overflows-double",
+      "description": "parse_json() refuses an integer outside the binary64 range (10^309 written out) with LlmProviderError.parse, as it refuses 1e400",
+      "response": {
+        "content": [
+          {
+            "kind": "text",
+            "text": "{\"x\": 1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000}"
+          }
+        ],
+        "finish_reason": {
+          "kind": "end_turn"
+        },
+        "usage": {
+          "input_tokens": 4,
+          "output_tokens": 4,
+          "cached_tokens": 0
+        },
+        "model_id": "test-model"
+      },
+      "expected": {
+        "parse_json": {
+          "outcome": "error",
+          "error_kind": "parse"
+        }
+      }
     }
   ]
 }

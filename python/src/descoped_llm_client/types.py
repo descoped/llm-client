@@ -82,13 +82,21 @@ def _finite_json_float(token: str) -> float:
     return val
 
 
+def _finite_json_int(token: str) -> int:
+    _finite_json_float(token)
+    return int(token)
+
+
 def _loads_strict_json(raw: str | bytes) -> Any:
     """Parse RFC 8259 JSON, refusing ``NaN``, ``Infinity`` and numbers that overflow a double.
 
     The stdlib accepts those tokens and turns ``1e400`` into ``inf``; here they raise ValueError.
     """
     return json.loads(
-        raw, parse_constant=_reject_non_finite_json_constant, parse_float=_finite_json_float
+        raw,
+        parse_constant=_reject_non_finite_json_constant,
+        parse_float=_finite_json_float,
+        parse_int=_finite_json_int,
     )
 
 

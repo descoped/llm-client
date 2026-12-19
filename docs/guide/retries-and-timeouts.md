@@ -140,7 +140,8 @@ The adapter reads both from the attempt's response.
   `"39.844676573s"`), rounded up to whole milliseconds.
 - **Reason of a `429`.** `quota` when the error body says the account's credit, spend or billing limit is reached,
   else `rate`. For `openai` and `openai_compatible` that is `error.code` `insufficient_quota`,
-  `credit_balance_exhausted`, `project_spend_limit_exceeded` or `organization_spend_limit_exceeded`; for `anthropic`,
+  `credit_balance_exhausted`, `project_spend_limit_exceeded`, `organization_spend_limit_exceeded`,
+  `api_key_spend_limit_exceeded` or `organization_usage_limit_exceeded`; for `anthropic`,
   `error.details.error_code` `enforced_spend_limit_reached`; for `gemini`, a `google.rpc.QuotaFailure` detail with a
   violation whose `quotaId` contains `PerDay` (the daily quota) or whose `quotaValue` is `"0"` (no quota for the model
   on your tier). A Gemini quota takes no hint from its body: Google states `1s` on a spent daily quota, which no

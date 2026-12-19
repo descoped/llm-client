@@ -1286,6 +1286,18 @@ async def _execute_wire_scenario(
 
             cancel_task = asyncio.create_task(_delayed_cancel())
 
+    close_after_ms: int | None = co.get("close_after_ms")
+    close_task: asyncio.Task[None] | None = None
+    if close_after_ms == 0:
+        await provider.aclose()
+    elif close_after_ms is not None:
+
+        async def _delayed_close(ms: int = close_after_ms) -> None:
+            await asyncio.sleep(ms / 1000.0)
+            await provider.aclose()
+
+        close_task = asyncio.create_task(_delayed_close())
+
     mode: str = sc["mode"]
     exp = sc["expected"]
 
@@ -1301,6 +1313,8 @@ async def _execute_wire_scenario(
         finally:
             if cancel_task is not None and not cancel_task.done():
                 cancel_task.cancel()
+            if close_task is not None:
+                close_task.cancel()
 
         if exp["outcome"] == "ok":
             assert list_err is None, f"expected ok, got error: {list_err!r}"
@@ -1398,6 +1412,8 @@ async def _execute_wire_scenario(
     finally:
         if cancel_task is not None and not cancel_task.done():
             cancel_task.cancel()
+        if close_task is not None:
+            close_task.cancel()
 
     if "max_chunks" in exp:
         assert chunk_count <= exp["max_chunks"], (
