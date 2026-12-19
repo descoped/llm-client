@@ -34,6 +34,9 @@ All notable changes to `descoped/llm-client` are documented here.
     field `reasoning_field` names the message field that takes it back (`reasoning_content`, which DeepSeek requires in
     a conversation with tools, or `reasoning`). Unset, none is sent, because some servers refuse a field they do not
     know.
+- **Breaking in Rust and Java:** `ProviderProfileParams` has the new field `reasoning_field` (Java `reasoningField`), so a
+  Rust struct literal names it and Java's canonical record constructor takes it after `deployment`. Rust's
+  `ProviderProfileParams::new` and Java's builder are unaffected.
 - **Breaking for exhaustive matches, all five languages:** `ReasoningEffort` has the levels `xhigh` and `max`, which
   OpenAI, Anthropic and OpenRouter document (Gemini documents `xhigh`). The level goes to the vendor as it is, and a
   level the model does not have surfaces as the vendor's `400`.

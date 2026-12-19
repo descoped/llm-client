@@ -891,6 +891,20 @@
         "ok": false,
         "error_kind": "invalid_azure_config"
       }
+    },
+    {
+      "id": "vectors/profile/err-unknown-reasoning-field",
+      "description": "A reasoning_field outside the closed vocabulary is refused",
+      "input": {
+        "id": "deepseek",
+        "kind": "openai_compatible",
+        "base_url": "https://api.deepseek.com",
+        "reasoning_field": "thinking"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_id"
+      }
     }
   ]
 }

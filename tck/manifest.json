@@ -168,7 +168,8 @@
         "vectors/profile/err-azure-on-gemini-not-honoured",
         "vectors/profile/valid-reasoning-field",
         "vectors/profile/err-reasoning-field-on-openrouter",
-        "vectors/profile/err-reasoning-field-on-azure"
+        "vectors/profile/err-reasoning-field-on-azure",
+        "vectors/profile/err-unknown-reasoning-field"
       ]
     },
     {
