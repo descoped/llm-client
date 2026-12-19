@@ -2489,7 +2489,40 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/chat/completions",
-            "required_headers": { "authorization": "Bearer sk-compat-tck" }
+            "required_headers": { "authorization": "Bearer sk-compat-tck" },
+            "body": {
+              "model": "gpt-6-luna",
+              "messages": [
+                { "role": "user", "content": "Which cities do you know, and what is the weather in Oslo?" }
+              ],
+              "max_tokens": 32,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "list_cities",
+                    "description": "Cities with weather data",
+                    "parameters": { "type": "object", "properties": {}, "additionalProperties": false },
+                    "strict": true
+                  }
+                },
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "get_weather",
+                    "description": "Current weather for a city",
+                    "parameters": {
+                      "type": "object",
+                      "properties": { "city": { "type": "string" } },
+                      "required": ["city"],
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
+                }
+              ]
+            }
           },
           "response": {
             "status": 200,
@@ -2620,7 +2653,41 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/chat/completions",
-            "required_headers": { "authorization": "Bearer sk-compat-tck" }
+            "required_headers": { "authorization": "Bearer sk-compat-tck" },
+            "body": {
+              "model": "gpt-6-luna",
+              "messages": [
+                { "role": "user", "content": "Which cities do you know, and what is the weather in Oslo?" }
+              ],
+              "max_tokens": 32,
+              "stream": true,
+              "stream_options": { "include_usage": true },
+              "tools": [
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "list_cities",
+                    "description": "Cities with weather data",
+                    "parameters": { "type": "object", "properties": {}, "additionalProperties": false },
+                    "strict": true
+                  }
+                },
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "get_weather",
+                    "description": "Current weather for a city",
+                    "parameters": {
+                      "type": "object",
+                      "properties": { "city": { "type": "string" } },
+                      "required": ["city"],
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
+                }
+              ]
+            }
           },
           "response": {
             "status": 200,
@@ -2773,7 +2840,29 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/chat/completions",
-            "required_headers": { "authorization": "Bearer sk-compat-tck" }
+            "required_headers": { "authorization": "Bearer sk-compat-tck" },
+            "body": {
+              "model": "gpt-6-luna",
+              "messages": [{ "role": "user", "content": "Weather in Oslo and Bergen?" }],
+              "max_tokens": 32,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "get_weather",
+                    "description": "Current weather for a city",
+                    "parameters": {
+                      "type": "object",
+                      "properties": { "city": { "type": "string" } },
+                      "required": ["city"],
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
+                }
+              ]
+            }
           },
           "response": {
             "status": 200,
@@ -2889,7 +2978,30 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/chat/completions",
-            "required_headers": { "authorization": "Bearer sk-compat-tck" }
+            "required_headers": { "authorization": "Bearer sk-compat-tck" },
+            "body": {
+              "model": "gpt-6-luna",
+              "messages": [{ "role": "user", "content": "Weather in Oslo and Bergen?" }],
+              "max_tokens": 32,
+              "stream": true,
+              "stream_options": { "include_usage": true },
+              "tools": [
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "get_weather",
+                    "description": "Current weather for a city",
+                    "parameters": {
+                      "type": "object",
+                      "properties": { "city": { "type": "string" } },
+                      "required": ["city"],
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
+                }
+              ]
+            }
           },
           "response": {
             "status": 200,

@@ -1074,6 +1074,28 @@ mod tests {
     }
 
     #[test]
+    fn verify_refuses_a_body_that_differs_anywhere() {
+        let mut exp = expect_post("/v1/x");
+        exp.body = Some(json::parse(r#"{"model":"m","reasoning":{"effort":"low"}}"#).unwrap());
+        let errors = |body: &str| {
+            let mut request = sent("POST", " HTTP/1.1");
+            request.body = body.as_bytes().to_vec();
+            verify_request_against_expectation(0, &exp, &request, "/v1/x")
+        };
+        // Key order does not matter.
+        assert!(errors(r#"{"reasoning":{"effort":"low"},"model":"m"}"#).is_empty());
+        for wrong in [
+            r#"{"model":"m","reasoning":{"effort":"low"},"extra":1}"#,
+            r#"{"model":"m","reasoning":{"effort":"high"}}"#,
+            r#"{"model":"m"}"#,
+        ] {
+            let errs = errors(wrong);
+            assert_eq!(errs.len(), 1, "{errs:?}");
+            assert!(errs[0].contains("request body differs"), "{errs:?}");
+        }
+    }
+
+    #[test]
     fn scenario_with_an_empty_stream_chunk_is_refused() {
         let scenario = json::parse(
             r#"{"id":"s","exchanges":[{"expect_request":{"method":"POST","path":"/p"},
