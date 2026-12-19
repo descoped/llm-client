@@ -4466,6 +4466,54 @@
           "model_id": "gemini-3.8-flash"
         }
       }
+    },
+    {
+      "id": "wire/gemini/err-stream-cut-off-after-its-last-event",
+      "description": "A stream without its final chunk is http, also when its last event had arrived",
+      "mode": "stream",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Ping" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:streamGenerateContent",
+            "query": { "alt": "sse" }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"modelVersion\":\"gemini-3.8-flash\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Pong\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":4,\"candidatesTokenCount\":2}}\n\n"
+              }
+            ],
+            "break_connection": "in_body"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "http" },
+        "chunks": [
+          { "kind": "model_id", "model": "gemini-3.8-flash" },
+          { "kind": "model_id", "model": "gemini-3.8-flash" },
+          { "kind": "text_delta", "text": "Pong" },
+          {
+            "kind": "message_delta",
+            "finish_reason": { "kind": "end_turn" },
+            "usage": { "input_tokens": 4, "output_tokens": 2, "cached_tokens": 0 }
+          }
+        ]
+      }
     }
   ]
 }

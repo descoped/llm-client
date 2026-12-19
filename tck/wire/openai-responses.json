@@ -6273,6 +6273,245 @@
           }
         ]
       }
+    },
+    {
+      "id": "wire/openai-responses/err-connection-closed-before-head",
+      "description": "A connection closed without an answer is http, and the request is sent once with the default policy",
+      "mode": "unary",
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Ping" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": { "break_connection": "before_head" }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "http" },
+        "observer": {
+          "attempts": [{ "operation": "dispatch", "attempt": 1 }],
+          "call_end": { "operation": "dispatch", "outcome": "error", "attempts": 1, "error_kind": "http" }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/resilient-retries-connection-closed-before-head",
+      "description": "ResilientRetry sends a request again whose connection closed without an answer",
+      "mode": "unary",
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "client_options": { "retry_policy": { "kind": "resilient", "backoff_base_ms": 0 } },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Ping" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": { "break_connection": "before_head" }
+        },
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_1",
+              "model": "gpt-6.2-sol",
+              "status": "completed",
+              "output": [
+                { "type": "message", "role": "assistant", "content": [{ "type": "output_text", "text": "Pong" }] }
+              ],
+              "usage": { "input_tokens": 4, "output_tokens": 2 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "Pong" }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 4, "output_tokens": 2, "cached_tokens": 0 },
+          "model_id": "gpt-6.2-sol"
+        },
+        "observer": {
+          "attempts": [
+            { "operation": "dispatch", "attempt": 1, "retry": { "delay_ms": 0, "source": "backoff" } },
+            { "operation": "dispatch", "attempt": 2, "http_status": 200 }
+          ],
+          "call_end": { "operation": "dispatch", "outcome": "ok", "attempts": 2 }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-body-cut-off",
+      "description": "A body shorter than its Content-Length is http, and nothing is retried after the 2xx head",
+      "mode": "unary",
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "client_options": { "retry_policy": { "kind": "resilient", "backoff_base_ms": 0 } },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Ping" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_1",
+              "model": "gpt-6.2-sol",
+              "status": "completed",
+              "output": [
+                { "type": "message", "role": "assistant", "content": [{ "type": "output_text", "text": "Pong" }] }
+              ],
+              "usage": { "input_tokens": 4, "output_tokens": 2 }
+            },
+            "break_connection": "in_body"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "http" },
+        "observer": {
+          "attempts": [{ "operation": "dispatch", "attempt": 1, "http_status": 200 }],
+          "call_end": { "operation": "dispatch", "outcome": "error", "attempts": 1, "error_kind": "http" }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/aimd-admits-when-the-pause-ends",
+      "description": "AimdLimiter pauses the key for a 429's hint, and an attempt the policy starts at once is admitted when the pause ends",
+      "mode": "unary",
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "client_options": {
+        "retry_policy": { "kind": "scripted", "decisions": [{ "retry": { "delay_ms": 0, "source": "backoff" } }] },
+        "limiter": { "kind": "aimd", "max_queue_wait_ms": 5000 }
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Ping" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 429,
+            "headers": { "content-type": "application/json", "retry-after-ms": "50" },
+            "body_json": { "error": { "message": "m", "type": "rate_limit_error", "code": "rate_limit_exceeded" } }
+          }
+        },
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_1",
+              "model": "gpt-6.2-sol",
+              "status": "completed",
+              "output": [
+                { "type": "message", "role": "assistant", "content": [{ "type": "output_text", "text": "Pong" }] }
+              ],
+              "usage": { "input_tokens": 4, "output_tokens": 2 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "Pong" }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 4, "output_tokens": 2, "cached_tokens": 0 },
+          "model_id": "gpt-6.2-sol"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 429,
+              "retry": { "delay_ms": 0, "source": "backoff" }
+            },
+            { "operation": "dispatch", "attempt": 2, "http_status": 200 }
+          ],
+          "call_end": { "operation": "dispatch", "outcome": "ok", "attempts": 2 }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-stream-cut-off-after-its-last-event",
+      "description": "A stream without its final chunk is http, also when its last event had arrived",
+      "mode": "stream",
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Ping" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"Pong\"}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"model\":\"gpt-6.2-sol\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Pong\"}]}],\"usage\":{\"input_tokens\":4,\"output_tokens\":2}}}\n\n"
+              }
+            ],
+            "break_connection": "in_body"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "http" },
+        "chunks": [
+          { "kind": "model_id", "model": "gpt-6.2-sol" },
+          { "kind": "text_delta", "text": "Pong" },
+          { "kind": "model_id", "model": "gpt-6.2-sol" },
+          {
+            "kind": "message_delta",
+            "finish_reason": { "kind": "end_turn" },
+            "usage": { "input_tokens": 4, "output_tokens": 2, "cached_tokens": 0 }
+          }
+        ]
+      }
     }
   ]
 }

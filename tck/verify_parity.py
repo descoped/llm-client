@@ -183,7 +183,10 @@ def validate_wire_suite(path: pathlib.Path, doc: Any) -> list[str]:
                 rs = ex.get("response")
                 if not isinstance(er, dict) or not er.get("method") or not er.get("path"):
                     errors.append(f"{path} ({sid}) exchange[{idx}]: missing method/path")
-                if not isinstance(rs, dict) or not isinstance(rs.get("status"), int):
+                if not isinstance(rs, dict) or (
+                    rs.get("break_connection") != "before_head"
+                    and not isinstance(rs.get("status"), int)
+                ):
                     errors.append(f"{path} ({sid}) exchange[{idx}]: missing integer status")
         expected = sc.get("expected")
         if not isinstance(expected, dict) or expected.get("outcome") not in VALID_OUTCOMES:
@@ -273,6 +276,11 @@ def validate_tck(
             errors.extend(validate_wire_suite(suite_file, doc))
         elif suite_file.name == "cassette-digest.json":
             errors.extend(validate_cassette_digests(suite_file, doc))
+        elif suite_file.name == "sse-parser.json":
+            for item in items:
+                size = item.get("push_bytes", 1)
+                if type(size) is not int or size < 1:
+                    errors.append(f"{suite_file} ({item.get('id')}): push_bytes must be an integer >= 1")
 
         file_ids = [item.get("id") for item in items]
         if len(file_ids) != len(set(file_ids)):

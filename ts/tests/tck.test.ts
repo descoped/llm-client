@@ -455,6 +455,7 @@ function runSseVectors(passed: string[], failed: string[]): void {
     cases: Array<{
       id: string;
       chunks?: string[];
+      push_bytes?: number;
       generated?: { line_bytes: number; lines: number; terminated: boolean };
       expected: {
         ok: boolean;
@@ -476,6 +477,11 @@ function runSseVectors(passed: string[], failed: string[]): void {
         const input = generatedSseInput(c.generated);
         for (let start = 0; start < input.length; start += SSE_GENERATED_PUSH_BYTES) {
           pushes.push(input.subarray(start, start + SSE_GENERATED_PUSH_BYTES));
+        }
+      } else if (c.push_bytes !== undefined) {
+        const input = encoder.encode((c.chunks ?? []).join(""));
+        for (let start = 0; start < input.length; start += c.push_bytes) {
+          pushes.push(input.subarray(start, start + c.push_bytes));
         }
       } else {
         for (const ch of c.chunks ?? []) {

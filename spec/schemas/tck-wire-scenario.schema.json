@@ -326,8 +326,14 @@
         "response": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["status"],
+          "if": { "required": ["break_connection"], "properties": { "break_connection": { "const": "before_head" } } },
+          "then": { "maxProperties": 1 },
+          "else": { "required": ["status"] },
           "properties": {
+            "break_connection": {
+              "enum": ["before_head", "in_body"],
+              "description": "Spec \u00a78.2: the server closes the connection after it has read the request, without an answer, or before the last byte of the body or the last chunk of a stream"
+            },
             "status": { "type": "integer", "minimum": 100, "maximum": 599 },
             "delay_headers_ms": { "type": "integer", "minimum": 0 },
             "headers": {

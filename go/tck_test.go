@@ -453,6 +453,13 @@ func runSSEVectors(t *testing.T, root string, passed, failed *[]string) {
 			for _, ch := range chunks {
 				pushes = append(pushes, []byte(ch.(string)))
 			}
+			if raw, ok := c["push_bytes"].(json.Number); ok {
+				size, err := raw.Int64()
+				if err != nil {
+					t.Fatalf("%s: push_bytes: %v", id, err)
+				}
+				pushes = slices.Collect(slices.Chunk(slices.Concat(pushes...), int(size)))
+			}
 		}
 		var gotEvents []SSEEvent
 		var parseErr error

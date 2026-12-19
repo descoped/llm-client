@@ -2852,6 +2852,59 @@
           { "kind": "message_delta", "usage": { "input_tokens": 222, "output_tokens": 9, "cached_tokens": 0 } }
         ]
       }
+    },
+    {
+      "id": "wire/openrouter/err-stream-cut-off-after-its-last-event",
+      "description": "A stream without its final chunk is http, also when its last event had arrived",
+      "mode": "stream",
+      "profile": { "id": "openrouter-tck", "kind": "openrouter" },
+      "credential": { "kind": "api_key", "key": "sk-or-tck" },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Ping" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\":\"g\",\"model\":\"openai/gpt-6.2-sol\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Pong\"},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"g\",\"model\":\"openai/gpt-6.2-sol\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"g\",\"model\":\"openai/gpt-6.2-sol\",\"choices\":[],\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":2}}\n\n"
+              },
+              { "data": "data: [DONE]\n\n" }
+            ],
+            "break_connection": "in_body"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "http" },
+        "chunks": [
+          { "kind": "model_id", "model": "openai/gpt-6.2-sol" },
+          { "kind": "model_id", "model": "openai/gpt-6.2-sol" },
+          { "kind": "upstream_route", "route": { "provider_receipt": "g" } },
+          { "kind": "text_delta", "text": "Pong" },
+          { "kind": "model_id", "model": "openai/gpt-6.2-sol" },
+          { "kind": "upstream_route", "route": { "provider_receipt": "g" } },
+          { "kind": "message_delta", "finish_reason": { "kind": "end_turn" } },
+          { "kind": "model_id", "model": "openai/gpt-6.2-sol" },
+          { "kind": "upstream_route", "route": { "provider_receipt": "g" } },
+          { "kind": "message_delta", "usage": { "input_tokens": 4, "output_tokens": 2, "cached_tokens": 0 } }
+        ]
+      }
     }
   ]
 }

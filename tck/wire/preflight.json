@@ -857,6 +857,76 @@
           "kind": "configuration"
         }
       }
+    },
+    {
+      "id": "wire/preflight/order-cancelled-before-model",
+      "description": "A cancelled call with an empty model is cancelled: cancellation is checked first",
+      "mode": "unary",
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "client_options": { "cancel_after_ms": 0 },
+      "request": {
+        "model": "   ",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": { "outcome": "error", "error": { "kind": "cancelled" } }
+    },
+    {
+      "id": "wire/preflight/order-tool-names-before-capability",
+      "description": "Duplicate tool names on a model without tool_use are configuration: the tools are checked before the capabilities",
+      "mode": "unary",
+      "profile": { "id": "openai-basic", "kind": "openai", "capabilities_override": ["basic_completion"] },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Use tool" }] }],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "ping",
+            "description": "Ping",
+            "input_schema": { "type": "object", "additionalProperties": false, "properties": {} }
+          },
+          {
+            "name": "ping",
+            "description": "Ping",
+            "input_schema": { "type": "object", "additionalProperties": false, "properties": {} }
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": { "outcome": "error", "error": { "kind": "configuration" } }
+    },
+    {
+      "id": "wire/preflight/order-capability-before-schema",
+      "description": "A schema outside the dialect on a model without structured_outputs is capability_unsupported: the capability is checked before the schema",
+      "mode": "unary",
+      "profile": { "id": "openai-basic", "kind": "openai", "capabilities_override": ["basic_completion"] },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "JSON" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "json_schema",
+          "name": "OkSchema",
+          "schema": { "type": "object", "required": ["ok"], "properties": { "ok": { "type": "boolean" } } }
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "capability_unsupported", "capability": "structured_outputs" }
+      }
     }
   ]
 }

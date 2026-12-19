@@ -2334,6 +2334,61 @@
           "model_id": "claude-sonnet-4-5"
         }
       }
+    },
+    {
+      "id": "wire/anthropic/err-stream-cut-off-after-its-last-event",
+      "description": "A stream without its final chunk is http, also when its last event had arrived",
+      "mode": "stream",
+      "profile": { "id": "anthropic-tck", "kind": "anthropic" },
+      "credential": { "kind": "api_key", "key": "sk-ant-tck" },
+      "request": {
+        "model": "claude-sonnet-4-5",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Ping" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/messages" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"model\":\"claude-sonnet-4-5\",\"usage\":{\"input_tokens\":4,\"output_tokens\":1}}}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Pong\"}}\n\n"
+              },
+              { "data": "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n" },
+              {
+                "data": "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2}}\n\n"
+              },
+              { "data": "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n" }
+            ],
+            "break_connection": "in_body"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "http" },
+        "chunks": [
+          { "kind": "model_id", "model": "claude-sonnet-4-5" },
+          { "kind": "model_id", "model": "claude-sonnet-4-5" },
+          { "kind": "text_delta", "text": "Pong" },
+          {
+            "kind": "message_delta",
+            "finish_reason": { "kind": "end_turn" },
+            "usage": { "input_tokens": 4, "output_tokens": 2, "cached_tokens": 0 }
+          }
+        ]
+      }
     }
   ]
 }

@@ -385,12 +385,22 @@ fn run_sse_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<Strin
                 .chunks(SSE_GENERATED_PUSH_BYTES)
                 .map(<[u8]>::to_vec)
                 .collect(),
-            None => case["chunks"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|ch| ch.as_str().unwrap().as_bytes().to_vec())
-                .collect(),
+            None => {
+                let chunks: Vec<Vec<u8>> = case["chunks"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|ch| ch.as_str().unwrap().as_bytes().to_vec())
+                    .collect();
+                match case.get("push_bytes") {
+                    Some(size) => chunks
+                        .concat()
+                        .chunks(size.as_u64().unwrap() as usize)
+                        .map(<[u8]>::to_vec)
+                        .collect(),
+                    None => chunks,
+                }
+            }
         };
         let mut outcome: Result<Vec<SseEvent>, SseParseError> = Ok(Vec::new());
         for bytes in &pushes {
