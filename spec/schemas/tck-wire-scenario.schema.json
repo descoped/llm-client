@@ -46,6 +46,7 @@
             "kind": { "$ref": "provider-profile.schema.json#/$defs/ProviderKind" },
             "api_version": { "type": "string" },
             "deployment": { "type": "string" },
+            "reasoning_field": { "$ref": "provider-profile.schema.json#/$defs/ReasoningField" },
             "base_url_suffix": { "type": "string" },
             "capabilities_override": {
               "type": "array",

@@ -61,8 +61,9 @@ Always pass `response.to_assistant_message()` back in `messages` when continuing
   `type: "reasoning"` input items with `summary` and optional `encrypted_content`. It omits `redacted_thinking`.
 - **OpenRouter** replays the `encrypted` payload as `reasoning_details`, unmodified and in order, or plain thinking text
   as `reasoning` when there is no payload. The payload comes last in the response, often as a `thinking` block with empty `text`.
-- **OpenAI-compatible** servers get plain thinking text back as `reasoning_content`, which DeepSeek requires in a
-  conversation with tools. Azure is sent none.
+- **OpenAI-compatible** servers get plain thinking text back only when the profile sets `reasoning_field`, because they
+  differ in the message field they take and some refuse one they do not know. DeepSeek, Moonshot and Z.ai take
+  `reasoning_content`, and DeepSeek requires it in a conversation with tools. Cerebras takes `reasoning`.
 
 OpenRouter and OpenAI-compatible requests omit `redacted_thinking` and any `thinking` block that carries another
 vendor's `signature` or `encrypted` payload.

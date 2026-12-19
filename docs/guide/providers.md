@@ -32,7 +32,7 @@ their wire paths to `base_url` after stripping trailing slashes.
 ## Profiles and endpoint rules
 
 `ProviderProfile` is immutable and secret-free. Its fields are `id`, `kind`, `base_url`, `deployment`, `api_version`,
-`serves`, `default_model`, and `default_reasoning`.
+`reasoning_field`, `serves`, `default_model`, and `default_reasoning`.
 
 Validation enforces these rules at construction and refuses violations with `ProfileError`:
 
@@ -48,6 +48,8 @@ Validation enforces these rules at construction and refuses violations with `Pro
   `exämple.com`). Path prefixes are preserved, and trailing `/` characters are stripped.
 - `deployment` and `api_version` are valid only on `openai_compatible` and must both be set or both be omitted. Both
   must be non-blank (not empty or only Unicode `White_Space`), and `deployment` cannot be `.` or `..`.
+- `reasoning_field` (`reasoning_content` or `reasoning`) is valid only on `openai_compatible` without the Azure fields.
+  It names the message field in which the server takes [reasoning](reasoning.md) back; unset, none is sent.
 - `serves` stores deduplicated canonical model IDs in first-seen order for [Models and routing](models-and-routing.md).
 - JSON and map parsers refuse any unknown key with `ProfileError`.
 

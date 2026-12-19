@@ -30,8 +30,10 @@ All notable changes to `descoped/llm-client` are documented here.
   - `openrouter`: the reasoning text is a `thinking` block (`thinking_delta` on a stream), and OpenRouter's
     `reasoning_details`, which it requires back unmodified during tool use, are one opaque `encrypted` value that
     `to_assistant_message` carries and the next request sends.
-  - `openai_compatible`: `reasoning_content` (DeepSeek) or `reasoning` (vLLM) is a `thinking` block, and goes back as
-    `reasoning_content`, which DeepSeek requires in a conversation with tools. Azure is sent none.
+  - `openai_compatible`: `reasoning_content` (DeepSeek) or `reasoning` (vLLM) is a `thinking` block. The new profile
+    field `reasoning_field` names the message field that takes it back (`reasoning_content`, which DeepSeek requires in
+    a conversation with tools, or `reasoning`). Unset, none is sent, because some servers refuse a field they do not
+    know.
 - **Breaking for exhaustive matches, all five languages:** `ReasoningEffort` has the levels `xhigh` and `max`, which
   OpenAI, Anthropic and OpenRouter document (Gemini documents `xhigh`). The level goes to the vendor as it is, and a
   level the model does not have surfaces as the vendor's `400`.

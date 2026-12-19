@@ -8,7 +8,7 @@ use crate::egress::{
     CallSpec, ErrorResponse, HttpEgress, classify_generic_status, sensitive_header_value,
 };
 use crate::error::{LlmProviderError, RateLimitReason};
-use crate::profile::{ProviderKind, ProviderProfile};
+use crate::profile::{ProviderKind, ProviderProfile, ReasoningField};
 use crate::provider::{ChunkStream, ClientOptions, LlmProvider, preflight_check};
 use crate::schema::is_strict_conformant;
 use crate::sse::SseEvent;
@@ -287,7 +287,13 @@ impl LlmProvider for OpenAiChatProvider {
         cancel: &CancellationToken,
     ) -> Result<LlmResponse, LlmProviderError> {
         preflight_check(self, &request, false, cancel)?;
-        let body = build_chat_body(&request, false, self.dialect, self.egress.options())?;
+        let body = build_chat_body(
+            &request,
+            false,
+            self.dialect,
+            &self.profile,
+            self.egress.options(),
+        )?;
         let url = self.endpoint_url()?;
 
         let model = request.model.as_str();
@@ -323,7 +329,13 @@ impl LlmProvider for OpenAiChatProvider {
         cancel: &CancellationToken,
     ) -> Result<ChunkStream, LlmProviderError> {
         preflight_check(self, &request, true, cancel)?;
-        let body = build_chat_body(&request, true, self.dialect, self.egress.options())?;
+        let body = build_chat_body(
+            &request,
+            true,
+            self.dialect,
+            &self.profile,
+            self.egress.options(),
+        )?;
         let url = self.endpoint_url()?;
 
         let head = self
@@ -432,6 +444,7 @@ fn build_chat_body(
     request: &LlmRequest,
     stream: bool,
     dialect: ChatDialect,
+    profile: &ProviderProfile,
     options: &ClientOptions,
 ) -> Result<Value, LlmProviderError> {
     let mut wire_messages: Vec<Value> = Vec::new();
@@ -541,17 +554,16 @@ fn build_chat_body(
                 if !tool_calls.is_empty() {
                     obj.insert("tool_calls".into(), Value::Array(tool_calls));
                 }
-                match dialect {
-                    ChatDialect::OpenRouter if !reasoning_details.is_empty() => {
-                        obj.insert("reasoning_details".into(), Value::Array(reasoning_details));
-                    }
-                    ChatDialect::OpenRouter if !reasoning.is_empty() => {
-                        obj.insert("reasoning".into(), json!(reasoning));
-                    }
-                    ChatDialect::GenericCompat if !reasoning.is_empty() => {
-                        obj.insert("reasoning_content".into(), json!(reasoning));
-                    }
-                    ChatDialect::OpenRouter | ChatDialect::GenericCompat | ChatDialect::Azure => {}
+                let reasoning_field = match dialect {
+                    ChatDialect::OpenRouter => Some(ReasoningField::Reasoning),
+                    ChatDialect::GenericCompat | ChatDialect::Azure => profile.reasoning_field(),
+                };
+                if dialect == ChatDialect::OpenRouter && !reasoning_details.is_empty() {
+                    obj.insert("reasoning_details".into(), Value::Array(reasoning_details));
+                } else if let Some(field) = reasoning_field
+                    && !reasoning.is_empty()
+                {
+                    obj.insert(field.as_str().into(), json!(reasoning));
                 }
                 wire_messages.push(Value::Object(obj));
             }

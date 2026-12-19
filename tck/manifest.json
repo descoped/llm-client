@@ -165,7 +165,10 @@
         "vectors/profile/err-azure-blank-deployment",
         "vectors/profile/err-azure-blank-api-version",
         "vectors/profile/err-azure-on-openai-not-honoured",
-        "vectors/profile/err-azure-on-gemini-not-honoured"
+        "vectors/profile/err-azure-on-gemini-not-honoured",
+        "vectors/profile/valid-reasoning-field",
+        "vectors/profile/err-reasoning-field-on-openrouter",
+        "vectors/profile/err-reasoning-field-on-azure"
       ]
     },
     {
@@ -544,8 +547,9 @@
         "wire/openai-chat/err-stream-error-chunk-insufficient-quota",
         "wire/openai-chat/reasoning-content-stream",
         "wire/openai-chat/reasoning-content-replayed",
+        "wire/openai-chat/reasoning-field-replayed",
         "wire/openai-chat/reasoning-field-unary",
-        "wire/openai-chat/azure-reasoning-not-replayed"
+        "wire/openai-chat/reasoning-not-replayed-unset"
       ]
     },
     {

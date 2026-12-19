@@ -220,6 +220,7 @@ fn run_credential_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Ve
                 serves: vec![],
                 default_model: None,
                 default_reasoning: None,
+                reasoning_field: None,
             })
             .unwrap();
             let mut options = ClientOptions::default();
@@ -1441,6 +1442,11 @@ async fn execute_wire_scenario(
             .get("deployment")
             .and_then(Value::as_str)
             .map(ToOwned::to_owned),
+        reasoning_field: prof_v
+            .get("reasoning_field")
+            .map(|v| serde_json::from_value(v.clone()))
+            .transpose()
+            .map_err(|e| format!("invalid profile.reasoning_field: {e}"))?,
         serves: vec![],
         default_model: None,
         default_reasoning: None,
@@ -2139,6 +2145,7 @@ async fn cassette_recording_and_replay_roundtrip() {
         serves: vec![],
         default_model: None,
         default_reasoning: None,
+        reasoning_field: None,
     })
     .unwrap();
     let inner = create_provider(profile, None, ClientOptions::default()).unwrap();
@@ -2480,6 +2487,7 @@ fn review_regressions_fail_closed() {
         serves: vec![],
         default_model: None,
         default_reasoning: None,
+        reasoning_field: None,
     })
     .unwrap();
     let catalog: Vec<ModelSpec> = serde_json::from_value(json!([

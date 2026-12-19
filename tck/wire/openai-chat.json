@@ -1787,7 +1787,8 @@
       "mode": "unary",
       "profile": {
         "id": "deepseek-tck",
-        "kind": "openai_compatible"
+        "kind": "openai_compatible",
+        "reasoning_field": "reasoning_content"
       },
       "credential": {
         "kind": "api_key",
@@ -1949,6 +1950,174 @@
       }
     },
     {
+      "id": "wire/openai-chat/reasoning-field-replayed",
+      "description": "Cerebras takes reasoning text back as reasoning, the field it returns it in",
+      "mode": "unary",
+      "profile": {
+        "id": "cerebras-tck",
+        "kind": "openai_compatible",
+        "reasoning_field": "reasoning"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "csk-tck"
+      },
+      "request": {
+        "model": "gpt-oss-120b",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Count the primes below 50, then call get_weather for Oslo."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "thinking",
+                "text": "Count, then call."
+              },
+              {
+                "kind": "text",
+                "text": "There are 15."
+              },
+              {
+                "kind": "tool_use",
+                "id": "call_1",
+                "name": "get_weather",
+                "input": {
+                  "city": "Oslo"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "call_1",
+                "output": "2 C",
+                "is_error": false
+              }
+            ]
+          }
+        ],
+        "max_tokens": 4096,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get weather",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ],
+              "additionalProperties": false
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "body_contains": {
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Count the primes below 50, then call get_weather for Oslo."
+                },
+                {
+                  "role": "assistant",
+                  "content": "There are 15.",
+                  "reasoning": "Count, then call.",
+                  "tool_calls": [
+                    {
+                      "id": "call_1",
+                      "type": "function",
+                      "function": {
+                        "name": "get_weather",
+                        "arguments": "{\"city\":\"Oslo\"}"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "role": "tool",
+                  "tool_call_id": "call_1",
+                  "content": "2 C"
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "ds-2",
+              "model": "gpt-oss-120b",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "2 C in Oslo.",
+                    "reasoning": "Read the result."
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 90,
+                "completion_tokens": 8
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "Read the result."
+            },
+            {
+              "kind": "text",
+              "text": "2 C in Oslo."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 90,
+            "output_tokens": 8,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-oss-120b"
+        }
+      }
+    },
+    {
       "id": "wire/openai-chat/reasoning-field-unary",
       "description": "vLLM names the field reasoning",
       "mode": "unary",
@@ -2042,21 +2211,19 @@
       }
     },
     {
-      "id": "wire/openai-chat/azure-reasoning-not-replayed",
-      "description": "Azure returns no reasoning text and is sent none: a thinking block in the history is left out",
+      "id": "wire/openai-chat/reasoning-not-replayed-unset",
+      "description": "Without reasoning_field the server is sent no reasoning: some refuse a message field they do not know",
       "mode": "unary",
       "profile": {
-        "id": "azure-eu",
-        "kind": "openai_compatible",
-        "api_version": "2025-04-01-preview",
-        "deployment": "gpt-prod"
+        "id": "compat-tck",
+        "kind": "openai_compatible"
       },
       "credential": {
         "kind": "api_key",
-        "key": "az-tck-secret"
+        "key": "sk-compat-tck"
       },
       "request": {
-        "model": "gpt-6.2-sol",
+        "model": "mistral-small-latest",
         "messages": [
           {
             "role": "user",
@@ -2101,17 +2268,14 @@
         {
           "expect_request": {
             "method": "POST",
-            "path": "/openai/deployments/gpt-prod/chat/completions",
-            "query": {
-              "api-version": "2025-04-01-preview"
-            },
+            "path": "/v1/chat/completions",
             "required_headers": {
-              "api-key": "az-tck-secret",
+              "authorization": "Bearer sk-compat-tck",
               "content-type": "application/json"
             },
             "forbidden_headers": [
-              "authorization",
               "x-api-key",
+              "api-key",
               "x-goog-api-key"
             ],
             "body_contains": {
@@ -2141,13 +2305,13 @@
               "content-type": "application/json"
             },
             "body_json": {
-              "model": "gpt-6.2-sol",
+              "model": "mistral-small-latest",
               "choices": [
                 {
                   "index": 0,
                   "message": {
                     "role": "assistant",
-                    "content": "Azure pong"
+                    "content": "Pong"
                   },
                   "finish_reason": "stop"
                 }
@@ -2166,7 +2330,7 @@
           "content": [
             {
               "kind": "text",
-              "text": "Azure pong"
+              "text": "Pong"
             }
           ],
           "finish_reason": {
@@ -2177,7 +2341,7 @@
             "output_tokens": 3,
             "cached_tokens": 0
           },
-          "model_id": "gpt-6.2-sol"
+          "model_id": "mistral-small-latest"
         }
       }
     }

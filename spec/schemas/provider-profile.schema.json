@@ -27,6 +27,9 @@
       "type": "string",
       "minLength": 1
     },
+    "reasoning_field": {
+      "$ref": "#/$defs/ReasoningField"
+    },
     "serves": {
       "type": "array",
       "items": {
@@ -61,6 +64,10 @@
     "ReasoningEffort": {
       "type": "string",
       "enum": ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+    },
+    "ReasoningField": {
+      "type": "string",
+      "enum": ["reasoning_content", "reasoning"]
     },
     "ProviderCapability": {
       "type": "string",
