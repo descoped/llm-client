@@ -436,7 +436,7 @@ def _provider_message(err_obj: dict[str, Any]) -> str | None:
             if isinstance(candidate, str):
                 text = candidate
                 break
-    return None if text in message else f"{message}: {text}"
+    return f"{message}: {text}"
 
 
 def _with_provider_message(body: bytes) -> bytes:

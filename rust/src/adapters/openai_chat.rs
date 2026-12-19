@@ -418,9 +418,6 @@ fn with_provider_message(body: &[u8]) -> Option<Vec<u8>> {
         })
         .unwrap_or(raw);
     let message = err.get("message")?.as_str()?;
-    if message.contains(text) {
-        return None;
-    }
     err["message"] = json!(format!("{message}: {text}"));
     Some(val.to_string().into_bytes())
 }

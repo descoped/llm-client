@@ -437,7 +437,7 @@ function withProviderMessage(errObj: Record<string, unknown>): Record<string, un
   }
   const text =
     asString(asRecord(payload?.["error"])?.["message"]) ?? asString(payload?.["message"]) ?? raw;
-  return message.includes(text) ? errObj : { ...errObj, message: `${message}: ${text}` };
+  return { ...errObj, message: `${message}: ${text}` };
 }
 
 function classifyOpenRouterErrorObject(

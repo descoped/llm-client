@@ -408,9 +408,6 @@ public final class OpenAiChatProvider implements LlmProvider {
                         .flatMap(e -> e.getString("message"))
                         .or(() -> payload.flatMap(p -> p.getString("message")))
                         .orElse(raw.get());
-        if (message.get().contains(text)) {
-            return body;
-        }
         Map<String, JsonValue> fields = new LinkedHashMap<>(err.get().fields());
         fields.put("message", JsonValue.of(message.get() + ": " + text));
         JsonValue named =

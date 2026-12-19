@@ -2661,6 +2661,55 @@
           "message": "Provider returned error: tool_choice: type \"tool\" and \"any\" are not supported for this model."
         }
       }
+    },
+    {
+      "id": "wire/openrouter/err-400-provider-message-not-json",
+      "description": "A provider whose payload is not JSON (Alibaba's SSE frame): the payload itself follows OpenRouter's message",
+      "mode": "unary",
+      "profile": { "id": "openrouter-tck", "kind": "openrouter", "base_url_suffix": "/api/v1" },
+      "credential": { "kind": "api_key", "key": "sk-or-tck" },
+      "request": {
+        "model": "qwen/qwen4-max",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "hi" }] }],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "t",
+            "description": "x",
+            "input_schema": { "type": "object", "properties": { "a": { "type": "nonsense" } } }
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/api/v1/chat/completions" },
+          "response": {
+            "status": 400,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "message": "Provider returned error",
+                "code": 400,
+                "metadata": {
+                  "raw": "data: {\"error\":{\"code\":\"invalid_parameter_error\",\"param\":null,\"message\":\"An error occurred in model serving, error message is: [Invalid request parameters.]\",\"type\":\"invalid_request_error\"},\"id\":\"chatcmpl-1\"}\n\n",
+                  "provider_name": "Alibaba",
+                  "is_byok": false
+                }
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400,
+          "message": "Provider returned error: data: {\"error\":{\"code\":\"invalid_parameter_error\",\"param\":null,\"message\":\"An error occurred in model serving, error message is: [Invalid request parameters.]\",\"type\":\"invalid_request_error\"},\"id\":\"chatcmpl-1\"}\n\n"
+        }
+      }
     }
   ]
 }

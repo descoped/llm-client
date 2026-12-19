@@ -497,9 +497,6 @@ func withProviderMessage(body []byte) []byte {
 			text = top
 		}
 	}
-	if strings.Contains(message, text) {
-		return body
-	}
 	errObj["message"] = message + ": " + text
 	named, err := marshalJSONNoEscape(val)
 	if err != nil {
