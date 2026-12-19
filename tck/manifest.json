@@ -224,7 +224,9 @@
         "vectors/limiter/construct-initial-above-max",
         "vectors/limiter/construct-min-zero",
         "vectors/limiter/construct-factor-one",
-        "vectors/limiter/construct-factor-zero"
+        "vectors/limiter/construct-factor-zero",
+        "vectors/limiter/transient-only-frees",
+        "vectors/limiter/default-starts-at-max-limit"
       ]
     },
     {
@@ -287,7 +289,18 @@
         "vectors/retry/construct-defaults",
         "vectors/retry/construct-zero-durations",
         "vectors/retry/random-one-taken-as-zero",
-        "vectors/retry/random-negative-taken-as-zero"
+        "vectors/retry/random-negative-taken-as-zero",
+        "vectors/retry/resilient-budget-runs-out",
+        "vectors/retry/resilient-budget-refills-on-success",
+        "vectors/retry/resilient-budget-capped-at-capacity",
+        "vectors/retry/resilient-budget-http-costs",
+        "vectors/retry/resilient-budget-rate-limit-free",
+        "vectors/retry/resilient-budget-not-taken-on-stop",
+        "vectors/retry/resilient-budget-cost-zero-off",
+        "vectors/retry/resilient-budget-defaults",
+        "vectors/retry/rate-limit-on-success-ignored",
+        "vectors/retry/construct-resilient-budget-negative",
+        "vectors/retry/construct-resilient-budget-zero"
       ]
     },
     {
@@ -430,7 +443,8 @@
         "wire/gemini/err-400-body-number-overflows-double-classified-from-raw-text",
         "wire/gemini/tools-send-parameters-json-schema",
         "wire/gemini/resilient-retries-503-backoff",
-        "wire/gemini/err-503-unavailable-detail"
+        "wire/gemini/err-503-unavailable-detail",
+        "wire/gemini/resilient-retry-budget-stops"
       ]
     },
     {
@@ -549,7 +563,9 @@
         "wire/openai-responses/err-stream-error-event-server-error",
         "wire/openai-responses/err-stream-error-event-overloaded",
         "wire/openai-responses/err-stream-error-event-api-error-type",
-        "wire/openai-responses/err-stream-error-event-status-field-ignored"
+        "wire/openai-responses/err-stream-error-event-status-field-ignored",
+        "wire/openai-responses/scripted-policy-on-success",
+        "wire/openai-responses/scripted-policy-on-success-stream-head"
       ]
     },
     {

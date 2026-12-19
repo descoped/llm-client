@@ -3,11 +3,12 @@
 //! vendor-neutral data: the adapter has already read the vendor's error and delay hint.
 
 use crate::error::{LlmProviderError, RateLimitReason};
+use crate::limiter::CallInfo;
 use crate::observer::Operation;
 use crate::profile::ProviderKind;
 use serde::Serialize;
 use std::fmt;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -16,11 +17,21 @@ pub const DEFAULT_BACKOFF_BASE: Duration = Duration::from_millis(500);
 pub const DEFAULT_BACKOFF_CEILING: Duration = Duration::from_secs(8);
 pub const DEFAULT_MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
 pub const DEFAULT_MAX_ELAPSED: Duration = Duration::from_secs(120);
+pub const DEFAULT_BUDGET_CAPACITY: u32 = 500;
+pub const DEFAULT_BUDGET_RETRY_COST: u32 = 5;
+pub const DEFAULT_BUDGET_SUCCESS_CREDIT: u32 = 1;
 
-/// Decides whether a failed attempt is retried. `decide` is synchronous, must not block, and is
-/// called concurrently from many calls. A panic inside it is contained and counts as `Stop`.
+/// Decides whether a failed attempt is retried. `decide` and `on_success` are synchronous, must
+/// not block, and are called concurrently from many calls. A panic inside `decide` is contained
+/// and counts as `Stop`; one inside `on_success` is contained and ignored.
 pub trait RetryPolicy: Send + Sync + fmt::Debug {
     fn decide(&self, context: &RetryContext) -> RetryDecision;
+
+    /// Called once for each attempt that gets a `2xx` response head, whatever follows it, so a
+    /// policy can keep state across calls (spec §6.2.2). The default does nothing.
+    fn on_success(&self, info: &CallInfo) {
+        let _ = info;
+    }
 }
 
 /// What a policy sees of one failed attempt.
@@ -189,19 +200,91 @@ impl RetryPolicy for RateLimitRetry {
     }
 }
 
-/// Retries `rate_limited` with reason `rate`, `transient` and `http`, within `max_elapsed`.
+/// The parameters of `ResilientRetry`'s retry budget (§6.2.3): a count of tokens that each retry
+/// of `transient` or `http` spends and each success refills, so an outage fails calls fast.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RetryBudgetParams {
+    /// The tokens the budget starts with and never exceeds.
+    pub capacity: u32,
+    /// The tokens a retry of `transient` or `http` takes; `0` turns the budget off.
+    pub retry_cost: u32,
+    /// The tokens each `on_success` adds.
+    pub success_credit: u32,
+}
+
+impl Default for RetryBudgetParams {
+    fn default() -> Self {
+        Self {
+            capacity: DEFAULT_BUDGET_CAPACITY,
+            retry_cost: DEFAULT_BUDGET_RETRY_COST,
+            success_credit: DEFAULT_BUDGET_SUCCESS_CREDIT,
+        }
+    }
+}
+
+/// The tokens of a retry budget, shared by every call that uses one policy instance.
+#[derive(Debug)]
+struct RetryBudget {
+    params: RetryBudgetParams,
+    tokens: AtomicU32,
+}
+
+impl RetryBudget {
+    fn new(params: RetryBudgetParams) -> Self {
+        Self {
+            params,
+            tokens: AtomicU32::new(params.capacity),
+        }
+    }
+
+    /// Takes `retry_cost` tokens if there are that many; atomic, so concurrent decisions never
+    /// take more than the budget holds.
+    fn try_take(&self) -> bool {
+        let cost = self.params.retry_cost;
+        cost == 0
+            || self
+                .tokens
+                .try_update(Ordering::AcqRel, Ordering::Acquire, |held| {
+                    held.checked_sub(cost)
+                })
+                .is_ok()
+    }
+
+    fn credit(&self) {
+        let RetryBudgetParams {
+            capacity,
+            success_credit,
+            ..
+        } = self.params;
+        let _ = self
+            .tokens
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |held| {
+                Some(held.saturating_add(success_credit).min(capacity))
+            });
+    }
+}
+
+/// Retries `rate_limited` with reason `rate`, `transient` and `http`, within `max_elapsed`; the
+/// retries of `transient` and `http` are paid from a retry budget that successes refill. Clones
+/// share one budget.
 #[derive(Debug, Clone)]
 pub struct ResilientRetry {
     params: RetryParams,
     max_elapsed: Duration,
+    budget: Arc<RetryBudget>,
 }
 
 impl ResilientRetry {
-    pub fn new(params: RetryParams, max_elapsed: Duration) -> Result<Self, LlmProviderError> {
+    pub fn new(
+        params: RetryParams,
+        max_elapsed: Duration,
+        budget: RetryBudgetParams,
+    ) -> Result<Self, LlmProviderError> {
         params.validate("ResilientRetry")?;
         Ok(Self {
             params,
             max_elapsed,
+            budget: Arc::new(RetryBudget::new(budget)),
         })
     }
 
@@ -212,6 +295,15 @@ impl ResilientRetry {
     pub fn max_elapsed(&self) -> Duration {
         self.max_elapsed
     }
+
+    pub fn budget_params(&self) -> RetryBudgetParams {
+        self.budget.params
+    }
+
+    /// The tokens the retry budget holds now.
+    pub fn budget_tokens(&self) -> u32 {
+        self.budget.tokens.load(Ordering::Acquire)
+    }
 }
 
 impl Default for ResilientRetry {
@@ -219,6 +311,7 @@ impl Default for ResilientRetry {
         Self {
             params: RetryParams::default(),
             max_elapsed: DEFAULT_MAX_ELAPSED,
+            budget: Arc::new(RetryBudget::new(RetryBudgetParams::default())),
         }
     }
 }
@@ -235,7 +328,18 @@ impl RetryPolicy for ResilientRetry {
         if context.elapsed.as_millis() + delay.as_millis() > self.max_elapsed.as_millis() {
             return RetryDecision::Stop;
         }
+        let budgeted = matches!(
+            context.error,
+            LlmProviderError::Transient { .. } | LlmProviderError::Http { .. }
+        );
+        if budgeted && !self.budget.try_take() {
+            return RetryDecision::Stop;
+        }
         RetryDecision::Retry { delay, source }
+    }
+
+    fn on_success(&self, _info: &CallInfo) {
+        self.budget.credit();
     }
 }
 

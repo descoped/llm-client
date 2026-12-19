@@ -644,6 +644,7 @@ impl HttpEgress {
                     permit.head(status, resp.headers());
                     if (200..300).contains(&status) {
                         in_flight.report(Some(status), Some(resp.headers()), duration, None);
+                        self.on_success(call);
                         return Ok((resp, permit));
                     }
                     let headers = resp.headers().clone();
@@ -732,12 +733,7 @@ impl HttpEgress {
         let Some(limiter) = &self.options.limiter else {
             return Ok((PermitGuard::new(None), None));
         };
-        let info = CallInfo {
-            operation: call.operation,
-            provider: self.provider.clone(),
-            provider_kind: self.kind,
-            model: call.model.clone(),
-        };
+        let info = self.call_info(call);
         let started = Instant::now();
         let panicked = || LlmProviderError::internal("limiter acquire panicked");
         let acquire = catch_unwind(AssertUnwindSafe(|| limiter.acquire(&info, cancel)))
@@ -758,6 +754,24 @@ impl HttpEgress {
         })
         .await?;
         Ok((PermitGuard::new(Some(permit)), Some(started.elapsed())))
+    }
+
+    fn call_info(&self, call: &CallSpec) -> CallInfo {
+        CallInfo {
+            operation: call.operation,
+            provider: self.provider.clone(),
+            provider_kind: self.kind,
+            model: call.model.clone(),
+        }
+    }
+
+    /// Tells the retry policy an attempt got a `2xx` head; a panic inside it is contained and
+    /// ignored (spec §6.2.2).
+    fn on_success(&self, call: &CallSpec) {
+        let info = self.call_info(call);
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            self.options.retry_policy.on_success(&info);
+        }));
     }
 
     /// Calls the retry policy; a panic inside it counts as `Stop` (spec §6.2.2).

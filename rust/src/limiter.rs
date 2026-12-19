@@ -15,7 +15,7 @@ use std::time::Duration;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
-pub const DEFAULT_INITIAL_LIMIT: u32 = 4;
+pub const DEFAULT_INITIAL_LIMIT: u32 = DEFAULT_MAX_LIMIT;
 pub const DEFAULT_MIN_LIMIT: u32 = 1;
 pub const DEFAULT_MAX_LIMIT: u32 = 64;
 pub const DEFAULT_DECREASE_FACTOR: f64 = 0.7;
@@ -406,7 +406,9 @@ enum Answer {
 }
 
 /// A good answer is a `2xx` head and no error; a busy answer is `rate_limited` with reason
-/// `rate`, or `transient`; anything else only frees the place.
+/// `rate`; anything else, `transient` included, only frees the place (spec §6.2.6): a `5xx` or
+/// overload answer reports the vendor's shared capacity, which this caller's concurrency does
+/// not move.
 fn classify(outcome: &AttemptOutcome) -> Answer {
     match &outcome.error {
         None => match outcome.http_status {
@@ -418,8 +420,8 @@ fn classify(outcome: &AttemptOutcome) -> Answer {
                 RateLimitReason::Rate => Answer::Busy,
                 RateLimitReason::Quota | RateLimitReason::Limiter => Answer::Neutral,
             },
-            LlmProviderError::Transient { .. } => Answer::Busy,
-            LlmProviderError::Cancelled
+            LlmProviderError::Transient { .. }
+            | LlmProviderError::Cancelled
             | LlmProviderError::Configuration { .. }
             | LlmProviderError::CapabilityUnsupported { .. }
             | LlmProviderError::ContextExceeded { .. }

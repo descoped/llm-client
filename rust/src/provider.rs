@@ -22,7 +22,7 @@ use tokio_util::sync::CancellationToken;
 pub type ChunkStream = Pin<Box<dyn Stream<Item = Result<StreamingChunk, LlmProviderError>> + Send>>;
 
 pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
-pub const DEFAULT_UNARY_DEADLINE: Duration = Duration::from_secs(120);
+pub const DEFAULT_UNARY_DEADLINE: Duration = Duration::from_secs(600);
 pub const DEFAULT_AWAITING_RESPONSE: Duration = Duration::from_secs(600);
 pub const DEFAULT_STREAM_IDLE: Duration = Duration::from_secs(600);
 pub const MAX_MODEL_LIST_PAGES: usize = 20;

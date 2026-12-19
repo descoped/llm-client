@@ -932,6 +932,729 @@
         "delay_ms": 250,
         "source": "backoff"
       }
+    },
+    {
+      "id": "vectors/retry/resilient-budget-runs-out",
+      "description": "Each retry of a transient takes budget_retry_cost tokens; with fewer left, the policy stops",
+      "operation": "decide_sequence",
+      "policy": {
+        "kind": "resilient",
+        "random": 0.0,
+        "budget_capacity": 10,
+        "budget_retry_cost": 5,
+        "budget_success_credit": 1
+      },
+      "steps": [
+        {
+          "decide": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model",
+            "attempt": 1,
+            "elapsed_ms": 0,
+            "error": {
+              "kind": "transient",
+              "status": 503
+            }
+          },
+          "expected": {
+            "delay_ms": 250,
+            "source": "backoff"
+          }
+        },
+        {
+          "decide": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model",
+            "attempt": 1,
+            "elapsed_ms": 0,
+            "error": {
+              "kind": "transient",
+              "status": 503
+            }
+          },
+          "expected": {
+            "delay_ms": 250,
+            "source": "backoff"
+          }
+        },
+        {
+          "decide": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model",
+            "attempt": 1,
+            "elapsed_ms": 0,
+            "error": {
+              "kind": "transient",
+              "status": 503
+            }
+          },
+          "expected": "stop"
+        }
+      ]
+    },
+    {
+      "id": "vectors/retry/resilient-budget-refills-on-success",
+      "description": "Each on_success adds budget_success_credit; five successes pay for one more retry",
+      "operation": "decide_sequence",
+      "policy": {
+        "kind": "resilient",
+        "random": 0.0,
+        "budget_capacity": 10,
+        "budget_retry_cost": 5,
+        "budget_success_credit": 1
+      },
+      "steps": [
+        {
+          "decide": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model",
+            "attempt": 1,
+            "elapsed_ms": 0,
+            "error": {
+              "kind": "transient",
+              "status": 503
+            }
+          },
+          "expected": {
+            "delay_ms": 250,
+            "source": "backoff"
+          }
+        },
+        {
+          "decide": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model",
+            "attempt": 1,
+            "elapsed_ms": 0,
+            "error": {
+              "kind": "transient",
+              "status": 503
+            }
+          },
+          "expected": {
+            "delay_ms": 250,
+            "source": "backoff"
+          }
+        },
+        {
+          "success": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model"
+          }
+        },
+        {
+          "success": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model"
+          }
+        },
+        {
+          "success": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model"
+          }
+        },
+        {
+          "success": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model"
+          }
+        },
+        {
+          "decide": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model",
+            "attempt": 1,
+            "elapsed_ms": 0,
+            "error": {
+              "kind": "transient",
+              "status": 503
+            }
+          },
+          "expected": "stop"
+        },
+        {
+          "success": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model"
+          }
+        },
+        {
+          "decide": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model",
+            "attempt": 1,
+            "elapsed_ms": 0,
+            "error": {
+              "kind": "transient",
+              "status": 503
+            }
+          },
+          "expected": {
+            "delay_ms": 250,
+            "source": "backoff"
+          }
+        },
+        {
+          "decide": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model",
+            "attempt": 1,
+            "elapsed_ms": 0,
+            "error": {
+              "kind": "transient",
+              "status": 503
+            }
+          },
+          "expected": "stop"
+        }
+      ]
+    },
+    {
+      "id": "vectors/retry/resilient-budget-capped-at-capacity",
+      "description": "Successes never fill the budget past budget_capacity",
+      "operation": "decide_sequence",
+      "policy": {
+        "kind": "resilient",
+        "random": 0.0,
+        "budget_capacity": 5,
+        "budget_retry_cost": 5,
+        "budget_success_credit": 1
+      },
+      "steps": [
+        {
+          "success": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model"
+          }
+        },
+        {
+          "success": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model"
+          }
+        },
+        {
+          "success": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model"
+          }
+        },
+        {
+          "decide": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model",
+            "attempt": 1,
+            "elapsed_ms": 0,
+            "error": {
+              "kind": "transient",
+              "status": 503
+            }
+          },
+          "expected": {
+            "delay_ms": 250,
+            "source": "backoff"
+          }
+        },
+        {
+          "decide": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model",
+            "attempt": 1,
+            "elapsed_ms": 0,
+            "error": {
+              "kind": "transient",
+              "status": 503
+            }
+          },
+          "expected": "stop"
+        }
+      ]
+    },
+    {
+      "id": "vectors/retry/resilient-budget-http-costs",
+      "description": "A transport error's retry takes from the same budget",
+      "operation": "decide_sequence",
+      "policy": {
+        "kind": "resilient",
+        "random": 0.0,
+        "budget_capacity": 5,
+        "budget_retry_cost": 5,
+        "budget_success_credit": 1
+      },
+      "steps": [
+        {
+          "decide": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model",
+            "attempt": 1,
+            "elapsed_ms": 0,
+            "error": {
+              "kind": "http"
+            }
+          },
+          "expected": {
+            "delay_ms": 250,
+            "source": "backoff"
+          }
+        },
+        {
+          "decide": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model",
+            "attempt": 1,
+            "elapsed_ms": 0,
+            "error": {
+              "kind": "http"
+            }
+          },
+          "expected": "stop"
+        },
+        {
+          "decide": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model",
+            "attempt": 1,
+            "elapsed_ms": 0,
+            "error": {
+              "kind": "transient",
+              "status": 503
+            }
+          },
+          "expected": "stop"
+        }
+      ]
+    },
+    {
+      "id": "vectors/retry/resilient-budget-rate-limit-free",
+      "description": "A 429 rate limit's retry takes nothing: the vendor paces it",
+      "operation": "decide_sequence",
+      "policy": {
+        "kind": "resilient",
+        "random": 0.0,
+        "budget_capacity": 5,
+        "budget_retry_cost": 5,
+        "budget_success_credit": 1
+      },
+      "steps": [
+        {
+          "decide": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model",
+            "attempt": 1,
+            "elapsed_ms": 0,
+            "error": {
+              "kind": "transient",
+              "status": 503
+            }
+          },
+          "expected": {
+            "delay_ms": 250,
+            "source": "backoff"
+          }
+        },
+        {
+          "decide": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model",
+            "attempt": 1,
+            "elapsed_ms": 0,
+            "error": {
+              "kind": "rate_limited",
+              "reason": "rate"
+            }
+          },
+          "expected": {
+            "delay_ms": 250,
+            "source": "backoff"
+          }
+        },
+        {
+          "decide": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model",
+            "attempt": 1,
+            "elapsed_ms": 0,
+            "error": {
+              "kind": "rate_limited",
+              "reason": "rate",
+              "retry_after_seconds": 2
+            },
+            "retry_after_ms": 2000
+          },
+          "expected": {
+            "delay_ms": 2000,
+            "source": "retry_after"
+          }
+        },
+        {
+          "decide": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model",
+            "attempt": 1,
+            "elapsed_ms": 0,
+            "error": {
+              "kind": "transient",
+              "status": 503
+            }
+          },
+          "expected": "stop"
+        }
+      ]
+    },
+    {
+      "id": "vectors/retry/resilient-budget-not-taken-on-stop",
+      "description": "A decision that stops for another reason takes nothing",
+      "operation": "decide_sequence",
+      "policy": {
+        "kind": "resilient",
+        "random": 0.0,
+        "budget_capacity": 5,
+        "budget_retry_cost": 5,
+        "budget_success_credit": 1
+      },
+      "steps": [
+        {
+          "decide": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model",
+            "attempt": 7,
+            "elapsed_ms": 0,
+            "error": {
+              "kind": "transient",
+              "status": 503
+            }
+          },
+          "expected": "stop"
+        },
+        {
+          "decide": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model",
+            "attempt": 1,
+            "elapsed_ms": 119900,
+            "error": {
+              "kind": "transient",
+              "status": 503
+            }
+          },
+          "expected": "stop"
+        },
+        {
+          "decide": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model",
+            "attempt": 1,
+            "elapsed_ms": 0,
+            "error": {
+              "kind": "status",
+              "status": 400
+            }
+          },
+          "expected": "stop"
+        },
+        {
+          "decide": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model",
+            "attempt": 1,
+            "elapsed_ms": 0,
+            "error": {
+              "kind": "transient",
+              "status": 503
+            }
+          },
+          "expected": {
+            "delay_ms": 250,
+            "source": "backoff"
+          }
+        },
+        {
+          "decide": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model",
+            "attempt": 1,
+            "elapsed_ms": 0,
+            "error": {
+              "kind": "transient",
+              "status": 503
+            }
+          },
+          "expected": "stop"
+        }
+      ]
+    },
+    {
+      "id": "vectors/retry/resilient-budget-cost-zero-off",
+      "description": "budget_retry_cost 0 turns the budget off, even with budget_capacity 0",
+      "operation": "decide_sequence",
+      "policy": {
+        "kind": "resilient",
+        "random": 0.0,
+        "budget_capacity": 0,
+        "budget_retry_cost": 0
+      },
+      "steps": [
+        {
+          "decide": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model",
+            "attempt": 1,
+            "elapsed_ms": 0,
+            "error": {
+              "kind": "transient",
+              "status": 503
+            }
+          },
+          "expected": {
+            "delay_ms": 250,
+            "source": "backoff"
+          }
+        },
+        {
+          "decide": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model",
+            "attempt": 1,
+            "elapsed_ms": 0,
+            "error": {
+              "kind": "transient",
+              "status": 503
+            }
+          },
+          "expected": {
+            "delay_ms": 250,
+            "source": "backoff"
+          }
+        },
+        {
+          "decide": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model",
+            "attempt": 1,
+            "elapsed_ms": 0,
+            "error": {
+              "kind": "transient",
+              "status": 503
+            }
+          },
+          "expected": {
+            "delay_ms": 250,
+            "source": "backoff"
+          }
+        }
+      ]
+    },
+    {
+      "id": "vectors/retry/resilient-budget-defaults",
+      "description": "With the defaults (500 tokens, 5 a retry) 100 transient retries are paid for and the 101st stops",
+      "operation": "decide_sequence",
+      "policy": {
+        "kind": "resilient",
+        "random": 0.0
+      },
+      "steps": [
+        {
+          "decide": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model",
+            "attempt": 1,
+            "elapsed_ms": 0,
+            "error": {
+              "kind": "transient",
+              "status": 503
+            }
+          },
+          "expected": {
+            "delay_ms": 250,
+            "source": "backoff"
+          },
+          "repeat": 100
+        },
+        {
+          "decide": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model",
+            "attempt": 1,
+            "elapsed_ms": 0,
+            "error": {
+              "kind": "transient",
+              "status": 503
+            }
+          },
+          "expected": "stop"
+        }
+      ]
+    },
+    {
+      "id": "vectors/retry/rate-limit-on-success-ignored",
+      "description": "RateLimitRetry keeps no budget: successes change nothing and transients still stop",
+      "operation": "decide_sequence",
+      "policy": {
+        "kind": "rate_limit",
+        "random": 0.0
+      },
+      "steps": [
+        {
+          "success": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model"
+          }
+        },
+        {
+          "decide": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model",
+            "attempt": 1,
+            "elapsed_ms": 0,
+            "error": {
+              "kind": "transient",
+              "status": 503
+            }
+          },
+          "expected": "stop"
+        },
+        {
+          "decide": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model",
+            "attempt": 1,
+            "elapsed_ms": 0,
+            "error": {
+              "kind": "rate_limited",
+              "reason": "rate"
+            }
+          },
+          "expected": {
+            "delay_ms": 250,
+            "source": "backoff"
+          }
+        },
+        {
+          "success": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model"
+          }
+        },
+        {
+          "decide": {
+            "operation": "dispatch",
+            "provider": "tck",
+            "provider_kind": "gemini",
+            "model": "tck-model",
+            "attempt": 1,
+            "elapsed_ms": 0,
+            "error": {
+              "kind": "rate_limited",
+              "reason": "rate"
+            }
+          },
+          "expected": {
+            "delay_ms": 250,
+            "source": "backoff"
+          }
+        }
+      ]
+    },
+    {
+      "id": "vectors/retry/construct-resilient-budget-negative",
+      "description": "A negative budget parameter is refused",
+      "operation": "construct_policy",
+      "policy": {
+        "kind": "resilient",
+        "budget_capacity": -1
+      },
+      "expected": "configuration"
+    },
+    {
+      "id": "vectors/retry/construct-resilient-budget-zero",
+      "description": "Zero budget parameters are allowed",
+      "operation": "construct_policy",
+      "policy": {
+        "kind": "resilient",
+        "budget_capacity": 0,
+        "budget_retry_cost": 0,
+        "budget_success_credit": 0
+      },
+      "expected": "ok"
     }
   ]
 }
