@@ -39,6 +39,10 @@ OpenRouter's mapping, so `502` is `transient` and `402` is `configuration`. When
 answer, OpenRouter puts the error on the choice beside the partial text: `dispatch` then fails with that error too. To
 keep the partial text, use a stream.
 
+When the provider behind OpenRouter refuses a request, OpenRouter's message is only `Provider returned error`. The
+provider's own text follows it in the error: `Provider returned error: tool_choice: type "tool" and "any" are not
+supported for this model.`
+
 `rate_limited.reason` is a closed `RateLimitReason`: `rate` (the vendor's rate limit; trying later can succeed),
 `quota` (the account's credit, spend or billing limit is reached; trying later does not help), or `limiter` (the
 caller's limiter refused to admit the attempt). `retry_after_seconds` is the attempt's delay hint rounded up to whole

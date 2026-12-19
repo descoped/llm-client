@@ -396,13 +396,25 @@ export class OpenAiChatProvider implements LlmProvider {
   }
 
   #classifyError(resp: ErrorResponse, model: string): LlmClientError {
+    let body = resp.body;
     if (this.#dialect === "openrouter") {
-      const orErr = classifyOpenRouterError(resp.status, resp.body, model);
+      const raw = decodeUtf8Lossy(resp.body);
+      let errObj: Record<string, unknown> | undefined;
+      try {
+        errObj = asRecord(asRecord(parseWireJson(raw))?.["error"]);
+      } catch {
+        errObj = undefined;
+      }
+      const named = errObj === undefined ? undefined : withProviderMessage(errObj);
+      const orErr = classifyOpenRouterErrorObject(resp.status, named, raw, model);
       if (orErr !== undefined) {
         return orErr;
       }
+      if (named !== errObj) {
+        body = new TextEncoder().encode(JSON.stringify({ error: named }));
+      }
     }
-    const parsed = parseOpenAiError(resp.status, resp.body, model);
+    const parsed = parseOpenAiError(resp.status, body, model);
     if (parsed.kind === "classified") {
       return parsed.error;
     }
@@ -410,19 +422,22 @@ export class OpenAiChatProvider implements LlmProvider {
   }
 }
 
-function classifyOpenRouterError(
-  status: number,
-  rawBody: Uint8Array,
-  model: string,
-): LlmClientError | undefined {
-  const raw = decodeUtf8Lossy(rawBody);
-  let val: unknown;
-  try {
-    val = parseWireJson(raw);
-  } catch {
-    val = undefined;
+/** OpenRouter's error with the provider's own message after its own (spec §7, Provider errors). */
+function withProviderMessage(errObj: Record<string, unknown>): Record<string, unknown> {
+  const message = asString(errObj["message"]);
+  const raw = asString(asRecord(errObj["metadata"])?.["raw"]);
+  if (message === undefined || raw === undefined) {
+    return errObj;
   }
-  return classifyOpenRouterErrorObject(status, asRecord(asRecord(val)?.["error"]), raw, model);
+  let payload: Record<string, unknown> | undefined;
+  try {
+    payload = asRecord(parseWireJson(raw));
+  } catch {
+    payload = undefined;
+  }
+  const text =
+    asString(asRecord(payload?.["error"])?.["message"]) ?? asString(payload?.["message"]) ?? raw;
+  return { ...errObj, message: `${message}: ${text}` };
 }
 
 function classifyOpenRouterErrorObject(
@@ -966,11 +981,12 @@ function parseChatBody(val: unknown, fallbackModel: string, isOpenRouter: boolea
  * get one kind (spec §7, Chat Completions).
  */
 function classifyChatErrorObject(
-  errObj: Record<string, unknown>,
+  wireErr: Record<string, unknown>,
   rawBody: Uint8Array,
   model: string,
   isOpenRouter: boolean,
 ): LlmClientError {
+  const errObj = isOpenRouter ? withProviderMessage(wireErr) : wireErr;
   // An empty code or type counts as absent (spec §7).
   const code = asNonEmptyString(errObj["code"]);
   const ty = asNonEmptyString(errObj["type"]);

@@ -265,11 +265,13 @@ class OpenAiChatProvider(LlmProvider):
         return headers
 
     def _classify_error(self, resp: ErrorResponse, model: str) -> LlmProviderError:
+        body = resp.body
         if self._dialect is _ChatDialect.OPENROUTER:
-            or_err = _classify_openrouter_error(resp.status, resp.body, model)
+            body = _with_provider_message(body)
+            or_err = _classify_openrouter_error(resp.status, body, model)
             if or_err is not None:
                 return or_err
-        classified = parse_openai_error(resp.status, resp.body, model)
+        classified = parse_openai_error(resp.status, body, model)
         if isinstance(classified, LlmProviderError):
             return classified
         return classify_generic_status(resp, classified)
@@ -413,6 +415,40 @@ class OpenAiChatProvider(LlmProvider):
                 self._credential.close()
         finally:
             await self._egress.aclose()
+
+
+def _provider_message(err_obj: dict[str, Any]) -> str | None:
+    """OpenRouter's message followed by the provider's own (spec §7, Provider errors), or None."""
+    message = err_obj.get("message")
+    metadata = err_obj.get("metadata")
+    raw = metadata.get("raw") if isinstance(metadata, dict) else None
+    if not isinstance(message, str) or not isinstance(raw, str):
+        return None
+    try:
+        payload = _loads_strict_json(raw)
+    except (ValueError, RecursionError):
+        payload = None
+    text = raw
+    if isinstance(payload, dict):
+        inner = payload.get("error")
+        nested = inner.get("message") if isinstance(inner, dict) else None
+        for candidate in (nested, payload.get("message")):
+            if isinstance(candidate, str):
+                text = candidate
+                break
+    return f"{message}: {text}"
+
+
+def _with_provider_message(body: bytes) -> bytes:
+    """The error body with the provider's own message in it, or as it came."""
+    try:
+        val = _loads_strict_json(body)
+    except (ValueError, RecursionError):
+        return body
+    err_obj = val.get("error") if isinstance(val, dict) else None
+    if not isinstance(err_obj, dict) or (message := _provider_message(err_obj)) is None:
+        return body
+    return json.dumps({"error": {**err_obj, "message": message}}).encode()
 
 
 def _classify_openrouter_error(status: int, raw_body: bytes, model: str) -> LlmProviderError | None:
@@ -889,6 +925,8 @@ def _classify_chat_error_object(
     when the upstream provider fails after the headers went out). Both forms of one failure
     get one kind (spec §7, Chat Completions).
     """
+    if is_openrouter and (message := _provider_message(err_obj)) is not None:
+        err_obj = {**err_obj, "message": message}
     raw_code = err_obj.get("code")
     code = raw_code if isinstance(raw_code, str) else None
     status = raw_code if isinstance(raw_code, int) and not isinstance(raw_code, bool) else None

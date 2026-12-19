@@ -85,6 +85,9 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **All five languages:** an error from the provider behind OpenRouter says what the provider said. OpenRouter's own
+  message is only `Provider returned error`; the provider's text, in `error.metadata.raw`, now follows it (spec §7).
+  Before, a refused `tool_choice` and an invalid tool schema read the same.
 - **All five languages:** OpenRouter errors follow its documentation (spec §7). A `502` is `transient`, also without
   `metadata.provider_name`; it was `configuration`, so `ResilientRetry` did not retry a provider that was down. A
   `metadata.error_type` of `context_length_exceeded` is `context_exceeded`, and a `403` with `content_policy_violation`

@@ -329,6 +329,7 @@ func (p *OpenAIChatProvider) applyHeaders(req *http.Request, stream bool) error 
 
 func (p *OpenAIChatProvider) classifyError(r errorResponse, model string) *LlmProviderError {
 	if p.dialect == chatDialectOpenRouter {
+		r.body = withProviderMessage(r.body)
 		if err := classifyOpenRouterError(r.status, r.body, model); err != nil {
 			return err
 		}
@@ -471,6 +472,37 @@ func (p *OpenAIChatProvider) ListModels(ctx context.Context) ([]ModelInfo, error
 		},
 		noUsage[[]ModelInfo],
 	)
+}
+
+// withProviderMessage returns the error body with the provider's own message after OpenRouter's (spec §7,
+// Provider errors), or the body as it came when it states none.
+func withProviderMessage(body []byte) []byte {
+	val, err := decodeJSONMap(body)
+	if err != nil {
+		return body
+	}
+	errObj, _ := jsonMap(val, "error")
+	meta, _ := jsonMap(errObj, "metadata")
+	message, hasMessage := jsonString(errObj, "message")
+	raw, hasRaw := jsonString(meta, "raw")
+	if !hasMessage || !hasRaw {
+		return body
+	}
+	text := raw
+	if payload, err := decodeJSONMap([]byte(raw)); err == nil {
+		inner, _ := jsonMap(payload, "error")
+		if nested, ok := jsonString(inner, "message"); ok {
+			text = nested
+		} else if top, ok := jsonString(payload, "message"); ok {
+			text = top
+		}
+	}
+	errObj["message"] = message + ": " + text
+	named, err := marshalJSONNoEscape(val)
+	if err != nil {
+		return body
+	}
+	return named
 }
 
 func classifyOpenRouterError(status int, rawBody []byte, model string) *LlmProviderError {
@@ -1036,6 +1068,7 @@ func classifyChatStreamError(val, errObj map[string]any, model string, isOpenRou
 		status = int(codeNum)
 	}
 	if isOpenRouter {
+		rawBytes = withProviderMessage(rawBytes)
 		if err := classifyOpenRouterError(status, rawBytes, model); err != nil {
 			return err
 		}
