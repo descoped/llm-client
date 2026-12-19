@@ -76,6 +76,7 @@ from descoped_llm_client import (
     RateLimitReason,
     RateLimitRetry,
     ReasoningEffort,
+    ReasoningField,
     RecordingProvider,
     RedactedThinkingBlock,
     ReplayProvider,
@@ -1204,6 +1205,9 @@ async def _execute_wire_scenario(
             base_url=base_url,
             api_version=prof_v.get("api_version"),
             deployment=prof_v.get("deployment"),
+            reasoning_field=(
+                ReasoningField(prof_v["reasoning_field"]) if "reasoning_field" in prof_v else None
+            ),
         )
     )
     raw_cred = sc.get("credential")
@@ -1659,6 +1663,13 @@ def test_closed_vocabulary_exhaustive_canaries() -> None:
             case _:
                 assert_never(e)
 
+    for rf in ReasoningField:
+        match rf:
+            case ReasoningField.REASONING_CONTENT | ReasoningField.REASONING:
+                pass
+            case _:
+                assert_never(rf)
+
     safety_cases: list[SafetyCategory] = [
         SafetyCategorySafety(),
         SafetyCategoryRecitation(),
@@ -1905,14 +1916,20 @@ def test_review_regressions_fail_closed() -> None:
         ),
         max_tokens=32,
     )
-    chat_body = _build_chat_body(
-        req_thinking, stream=False, dialect=_ChatDialect.GENERIC_COMPAT, options=ClientOptions()
-    )
-    assert chat_body["messages"][1] == {
-        "role": "assistant",
-        "content": "visible",
-        "reasoning_content": "private",
-    }
+    visible: dict[str, Any] = {"role": "assistant", "content": "visible"}
+    for field, sent in (
+        (None, visible),
+        (ReasoningField.REASONING_CONTENT, {**visible, "reasoning_content": "private"}),
+        (ReasoningField.REASONING, {**visible, "reasoning": "private"}),
+    ):
+        chat_body = _build_chat_body(
+            req_thinking,
+            stream=False,
+            dialect=_ChatDialect.GENERIC_COMPAT,
+            reasoning_field=field,
+            options=ClientOptions(),
+        )
+        assert chat_body["messages"][1] == sent
 
     req_bad_asst = LlmRequest(
         model="qwen3-coder",
@@ -1926,7 +1943,11 @@ def test_review_regressions_fail_closed() -> None:
     )
     with pytest.raises(LlmProviderError) as bad_asst_err:
         _build_chat_body(
-            req_bad_asst, stream=False, dialect=_ChatDialect.GENERIC_COMPAT, options=ClientOptions()
+            req_bad_asst,
+            stream=False,
+            dialect=_ChatDialect.GENERIC_COMPAT,
+            reasoning_field=None,
+            options=ClientOptions(),
         )
     assert bad_asst_err.value.kind == "internal"
 

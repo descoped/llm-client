@@ -3,11 +3,14 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from enum import StrEnum
+from typing import Any, TypeVar
 from urllib.parse import urlsplit
 
 from descoped_llm_client.error import ProfileError
-from descoped_llm_client.types import ProviderKind, ReasoningEffort
+from descoped_llm_client.types import ProviderKind, ReasoningEffort, ReasoningField
+
+_E = TypeVar("_E", bound=StrEnum)
 
 # The Unicode White_Space property (PropList.txt, spec §2.5). str.isspace is a different set: it
 # also takes U+001C..U+001F, which are not White_Space.
@@ -25,6 +28,7 @@ _KNOWN_PROFILE_FIELDS: frozenset[str] = frozenset(
         "base_url",
         "api_version",
         "deployment",
+        "reasoning_field",
         "serves",
         "default_model",
         "default_reasoning",
@@ -106,6 +110,7 @@ class ProviderProfileParams:
     serves: Sequence[str] = ()
     default_model: str | None = None
     default_reasoning: ReasoningEffort | None = None
+    reasoning_field: ReasoningField | None = None
 
     def __post_init__(self) -> None:
         if isinstance(self.serves, (str, bytes)):
@@ -126,6 +131,8 @@ class ProviderProfile:
     serves: tuple[str, ...]
     default_model: str | None
     default_reasoning: ReasoningEffort | None
+    reasoning_field: ReasoningField | None = None
+    """The assistant message field in which the server takes its reasoning text back."""
     allows_authless: bool = field(init=False)
     """Whether a provider may be built without a credential: loopback `openai_compatible` only."""
 
@@ -135,12 +142,14 @@ class ProviderProfile:
         if not is_valid_identifier(self.id):
             raise ProfileError.invalid_id("id must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
 
-        # Azure fields allowed ONLY on openai_compatible
+        # Fields allowed ONLY on openai_compatible
         if self.kind is not ProviderKind.OPENAI_COMPATIBLE:
             if self.api_version is not None:
                 raise ProfileError.field_not_honoured("api_version", self.kind)
             if self.deployment is not None:
                 raise ProfileError.field_not_honoured("deployment", self.kind)
+            if self.reasoning_field is not None:
+                raise ProfileError.field_not_honoured("reasoning_field", self.kind)
 
         if self.api_version is not None and self.deployment is not None:
             # Blank and surrounding whitespace are the Unicode White_Space property (spec §2.5),
@@ -153,6 +162,10 @@ class ProviderProfile:
                 )
             if self.deployment.strip(_WHITE_SPACE_CHARS) in {".", ".."}:
                 raise ProfileError.invalid_azure_config("deployment must not be '.' or '..'")
+            if self.reasoning_field is not None:
+                raise ProfileError.invalid_azure_config(
+                    "reasoning_field cannot be set with the Azure fields"
+                )
         elif self.api_version is not None or self.deployment is not None:
             raise ProfileError.invalid_azure_config(
                 "api_version and deployment must both be set or both omitted"
@@ -189,6 +202,7 @@ class ProviderProfile:
             serves=tuple(params.serves),
             default_model=params.default_model,
             default_reasoning=params.default_reasoning,
+            reasoning_field=params.reasoning_field,
         )
 
     @classmethod
@@ -215,6 +229,7 @@ class ProviderProfile:
         base_url = _opt_str(value, "base_url")
         api_version = _opt_str(value, "api_version")
         deployment = _opt_str(value, "deployment")
+        reasoning_field = _opt_enum(value, "reasoning_field", ReasoningField)
         default_model = _opt_str(value, "default_model")
 
         raw_serves = value.get("serves")
@@ -230,17 +245,7 @@ class ProviderProfile:
         else:
             raise ProfileError.invalid_id("serves must be an array of strings")
 
-        raw_reasoning = value.get("default_reasoning")
-        default_reasoning: ReasoningEffort | None
-        if raw_reasoning is None:
-            default_reasoning = None
-        elif isinstance(raw_reasoning, str):
-            try:
-                default_reasoning = ReasoningEffort(raw_reasoning)
-            except ValueError as exc:
-                raise ProfileError.invalid_id("invalid default_reasoning") from exc
-        else:
-            raise ProfileError.invalid_id("field 'default_reasoning' must be a string")
+        default_reasoning = _opt_enum(value, "default_reasoning", ReasoningEffort)
 
         return cls.create(
             ProviderProfileParams(
@@ -252,6 +257,7 @@ class ProviderProfile:
                 serves=serves,
                 default_model=default_model,
                 default_reasoning=default_reasoning,
+                reasoning_field=reasoning_field,
             )
         )
 
@@ -262,6 +268,7 @@ class ProviderProfile:
             "base_url": self.base_url,
             "api_version": self.api_version,
             "deployment": self.deployment,
+            "reasoning_field": None if self.reasoning_field is None else self.reasoning_field.value,
             "serves": list(self.serves),
             "default_model": self.default_model,
             "default_reasoning": (
@@ -277,3 +284,13 @@ def _opt_str(data: Mapping[str, Any], key: str) -> str | None:
     if not isinstance(val, str):
         raise ProfileError.invalid_id(f"field '{key}' must be a string")
     return val
+
+
+def _opt_enum(data: Mapping[str, Any], key: str, enum: type[_E]) -> _E | None:
+    val = _opt_str(data, key)
+    if val is None:
+        return None
+    try:
+        return enum(val)
+    except ValueError as exc:
+        raise ProfileError.invalid_id(f"invalid {key}") from exc
