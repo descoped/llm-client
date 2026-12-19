@@ -183,9 +183,9 @@ public sealed interface StreamingChunk
     }
 
     /**
-     * Opaque encrypted reasoning payload (OpenAI Responses).
+     * Opaque reasoning payload to replay (OpenAI Responses, OpenRouter).
      *
-     * @param encrypted opaque base64 payload
+     * @param encrypted opaque payload
      */
     record ThinkingEncrypted(String encrypted) implements StreamingChunk {
         /** Compact constructor checking non-null encrypted payload. */

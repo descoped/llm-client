@@ -20,6 +20,7 @@ import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.ToolChoice;
 import io.descoped.llm.client.ToolDefinition;
 import io.descoped.llm.client.UpstreamRoute;
+import io.descoped.llm.client.cassette.JcsCanonicalizer;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.RateLimitReason;
 import io.descoped.llm.client.internal.egress.HttpEgress;
@@ -36,7 +37,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -459,6 +462,8 @@ public final class OpenAiChatProvider implements LlmProvider {
                 case ASSISTANT -> {
                     StringBuilder textParts = new StringBuilder();
                     List<JsonValue> toolCalls = new ArrayList<>();
+                    StringBuilder reasoning = new StringBuilder();
+                    List<JsonValue> reasoningDetails = new ArrayList<>();
                     for (ContentBlock block : msg.content()) {
                         switch (block) {
                             case ContentBlock.Text(var text) -> textParts.append(text);
@@ -476,9 +481,17 @@ public final class OpenAiChatProvider implements LlmProvider {
                                                                 .build())
                                                 .build());
                             }
-                            // Omit private reasoning blocks on Chat Completions replay rather than
-                            // leaking them into visible assistant content.
-                            case ContentBlock.Thinking _, ContentBlock.RedactedThinking _ -> {}
+                            // Never into the visible content. A block with another vendor's
+                            // signature or encrypted value means nothing to this one, so it is
+                            // left out.
+                            case ContentBlock.Thinking(var text, var signature, var encrypted) -> {
+                                if (encrypted != null) {
+                                    reasoningDetails.addAll(parseReasoningDetails(encrypted));
+                                } else if (signature == null) {
+                                    reasoning.append(text);
+                                }
+                            }
+                            case ContentBlock.RedactedThinking _ -> {}
                             case ContentBlock.ToolResult _ ->
                                     throw new LlmProviderError.Internal(
                                                     "assistant message cannot contain tool_result blocks")
@@ -492,6 +505,22 @@ public final class OpenAiChatProvider implements LlmProvider {
                     }
                     if (!toolCalls.isEmpty()) {
                         obj.put("tool_calls", JsonValue.array(toolCalls));
+                    }
+                    switch (dialect) {
+                        case OPENROUTER -> {
+                            if (!reasoningDetails.isEmpty()) {
+                                obj.put("reasoning_details", JsonValue.array(reasoningDetails));
+                            } else if (!reasoning.isEmpty()) {
+                                obj.put("reasoning", reasoning.toString());
+                            }
+                        }
+                        case GENERIC_COMPAT -> {
+                            if (!reasoning.isEmpty()) {
+                                obj.put("reasoning_content", reasoning.toString());
+                            }
+                        }
+                        // Azure returns no reasoning text and is sent none.
+                        case AZURE -> {}
                     }
                     wireMessages.add(obj.build());
                 }
@@ -595,6 +624,33 @@ public final class OpenAiChatProvider implements LlmProvider {
         return body.build();
     }
 
+    /**
+     * OpenRouter's {@code reasoning_details} as this adapter returned them in a thinking block's
+     * {@code encrypted} value, or no items for another vendor's value.
+     */
+    private static List<JsonValue> parseReasoningDetails(String encrypted) {
+        JsonValue parsed;
+        try {
+            parsed = JsonCodec.parse(encrypted);
+        } catch (IllegalArgumentException ignored) {
+            return List.of();
+        }
+        return parsed instanceof JsonValue.JsonArray(var items)
+                        && items.stream().allMatch(JsonValue.JsonObject.class::isInstance)
+                ? items
+                : List.of();
+    }
+
+    /**
+     * The reasoning text of a message or a delta: {@code reasoning_content} (DeepSeek), or else
+     * {@code reasoning} (OpenRouter, vLLM).
+     */
+    private static Optional<String> reasoningText(JsonValue.JsonObject obj) {
+        return obj.getString("reasoning_content")
+                .filter(s -> !s.isEmpty())
+                .or(() -> obj.getString("reasoning").filter(s -> !s.isEmpty()));
+    }
+
     private static TokenUsage parseUsage(Optional<JsonValue> usageVal) {
         Optional<JsonValue.JsonObject> uOpt = usageVal.flatMap(JsonValue::asObject);
         if (uOpt.isEmpty()) {
@@ -653,6 +709,7 @@ public final class OpenAiChatProvider implements LlmProvider {
         List<ContentBlock> content = new ArrayList<>();
         boolean sawRefusal = false;
         boolean sawToolCall = false;
+        boolean droppedToolCall = false;
 
         Optional<JsonValue.JsonObject> choiceOpt =
                 obj.getArray("choices")
@@ -665,6 +722,8 @@ public final class OpenAiChatProvider implements LlmProvider {
             Optional<JsonValue.JsonObject> msgOpt = choiceOpt.get().getObject("message");
             if (msgOpt.isPresent()) {
                 JsonValue.JsonObject msg = msgOpt.get();
+                reasoningText(msg)
+                        .ifPresent(t -> content.add(new ContentBlock.Thinking(t, null, null)));
                 String refusal = msg.getString("refusal").orElse("");
                 if (!refusal.isEmpty()) {
                     sawRefusal = true;
@@ -695,6 +754,7 @@ public final class OpenAiChatProvider implements LlmProvider {
                                     parsed = JsonCodec.parse(argsStr);
                                 } catch (IllegalArgumentException ex) {
                                     if (isLength) {
+                                        droppedToolCall = true;
                                         continue;
                                     }
                                     throw new LlmProviderError.Parse(
@@ -703,6 +763,7 @@ public final class OpenAiChatProvider implements LlmProvider {
                                 }
                                 if (!(parsed instanceof JsonValue.JsonObject m)) {
                                     if (isLength) {
+                                        droppedToolCall = true;
                                         continue;
                                     }
                                     throw new LlmProviderError.Parse(
@@ -713,6 +774,23 @@ public final class OpenAiChatProvider implements LlmProvider {
                             }
                             sawToolCall = true;
                             content.add(new ContentBlock.ToolUse(id, name, input, null));
+                        }
+                    }
+                }
+                if (isOpenRouter) {
+                    ReasoningDetails details = new ReasoningDetails();
+                    details.add(msg);
+                    String replay = details.take();
+                    if (replay != null) {
+                        // As the stream aggregator does (spec §7): on the thinking block when nothing
+                        // followed it, not even a tool call cut off by max_tokens.
+                        if (!droppedToolCall
+                                && !content.isEmpty()
+                                && content.getLast() instanceof ContentBlock.Thinking(var t, _, _)) {
+                            content.removeLast();
+                            content.add(new ContentBlock.Thinking(t, null, replay));
+                        } else {
+                            content.add(new ContentBlock.Thinking("", null, replay));
                         }
                     }
                 }
@@ -786,9 +864,107 @@ public final class OpenAiChatProvider implements LlmProvider {
         return new LlmProviderError.Status(s, msg);
     }
 
+    /**
+     * Collects OpenRouter's {@code reasoning_details} (spec §7): the pieces of one streamed item
+     * are joined, every other item and field is kept as it came.
+     */
+    private static final class ReasoningDetails {
+        private final List<JsonValue> items = new ArrayList<>();
+
+        /** The last item while a later piece may continue it, else null; not yet in items. */
+        private Map<String, JsonValue> open;
+
+        /** The field of the open item whose pieces are appended. */
+        private String openTextKey;
+
+        /** The open item's text so far, or null when it has none. */
+        private StringBuilder openText;
+
+        void add(JsonValue.JsonObject messageOrDelta) {
+            for (JsonValue value :
+                    messageOrDelta
+                            .getArray("reasoning_details")
+                            .map(JsonValue.JsonArray::elements)
+                            .orElse(List.of())) {
+                if (value instanceof JsonValue.JsonObject item) {
+                    addItem(item);
+                }
+            }
+        }
+
+        private void addItem(JsonValue.JsonObject item) {
+            String textKey =
+                    switch (item.getString("type").orElse("")) {
+                        case "reasoning.text" -> "text";
+                        case "reasoning.summary" -> "summary";
+                        default -> null;
+                    };
+            if (textKey == null) {
+                closeOpenItem();
+                items.add(item);
+                return;
+            }
+            // The text key stands for the type: equal keys are equal types.
+            boolean continues =
+                    open != null
+                            && textKey.equals(openTextKey)
+                            && Objects.equals(open.get("index"), item.get("index"));
+            if (!continues) {
+                closeOpenItem();
+                open = new LinkedHashMap<>(item.fields());
+                openTextKey = textKey;
+                openText = item.getString(textKey).map(StringBuilder::new).orElse(null);
+                return;
+            }
+            item.fields()
+                    .forEach(
+                            (key, value) -> {
+                                if (value.isNull()) {
+                                    return;
+                                }
+                                if (!key.equals(openTextKey)) {
+                                    open.put(key, value);
+                                } else if (value instanceof JsonValue.JsonString(var more)) {
+                                    if (openText == null) {
+                                        openText = new StringBuilder();
+                                    }
+                                    openText.append(more);
+                                } else {
+                                    openText = null;
+                                    open.put(key, value);
+                                }
+                            });
+        }
+
+        private void closeOpenItem() {
+            if (open == null) {
+                return;
+            }
+            if (openText != null) {
+                open.put(openTextKey, JsonValue.of(openText.toString()));
+            }
+            items.add(new JsonValue.JsonObject(open));
+            open = null;
+            openTextKey = null;
+            openText = null;
+        }
+
+        /** Returns the opaque value that replays the items and empties this, or null without any. */
+        String take() {
+            closeOpenItem();
+            if (items.isEmpty()) {
+                return null;
+            }
+            String replay = JcsCanonicalizer.canonicalize(JsonValue.array(items));
+            items.clear();
+            return replay;
+        }
+    }
+
     private static final class ChatStreamTranslator {
         private final boolean isOpenRouter;
         private final String requestedModel;
+        private final ReasoningDetails reasoningDetails = new ReasoningDetails();
         private Long openToolIndex;
         private String openToolId;
         private boolean sawRefusal;
@@ -797,6 +973,14 @@ public final class OpenAiChatProvider implements LlmProvider {
         ChatStreamTranslator(boolean isOpenRouter, String requestedModel) {
             this.isOpenRouter = isOpenRouter;
             this.requestedModel = requestedModel;
+        }
+
+        /** Adds the collected {@code reasoning_details}, once the answer's last block has ended. */
+        private void addReasoningDetails(List<StreamingChunk> chunks) {
+            String replay = reasoningDetails.take();
+            if (replay != null) {
+                chunks.add(new StreamingChunk.ThinkingEncrypted(replay));
+            }
         }
 
         List<StreamingChunk> translate(SseEvent ev) {
@@ -811,6 +995,7 @@ public final class OpenAiChatProvider implements LlmProvider {
                     openToolId = null;
                     chunks.add(StreamingChunk.TOOL_USE_STOP);
                 }
+                addReasoningDetails(chunks);
                 if (!finishEmitted) {
                     finishEmitted = true;
                     FinishReason fr =
@@ -867,6 +1052,11 @@ public final class OpenAiChatProvider implements LlmProvider {
                 Optional<JsonValue.JsonObject> deltaOpt = choice.getObject("delta");
                 if (deltaOpt.isPresent()) {
                     JsonValue.JsonObject delta = deltaOpt.get();
+                    reasoningText(delta)
+                            .ifPresent(t -> chunks.add(new StreamingChunk.ThinkingDelta(t)));
+                    if (isOpenRouter) {
+                        reasoningDetails.add(delta);
+                    }
                     delta.getString("refusal")
                             .filter(r -> !r.isEmpty())
                             .ifPresent(
@@ -934,6 +1124,7 @@ public final class OpenAiChatProvider implements LlmProvider {
                             chunks.add(StreamingChunk.TOOL_USE_STOP);
                         }
                     }
+                    addReasoningDetails(chunks);
                     finishEmitted = true;
                     chunks.add(new StreamingChunk.MessageDelta(fr, null));
                 }

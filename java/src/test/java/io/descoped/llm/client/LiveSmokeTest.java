@@ -75,10 +75,12 @@ final class LiveSmokeTest {
      *     turns thinking off)
      * @param thinkingProof what proves that a reply's reasoning can be replayed
      * @param badKeyStatus the status the vendor answers a refused key with
+     * @param unknownModelStatus the status the vendor answers a model it does not have with
+     * @param promptCache the adapter offers prompt caching (OpenRouter: no)
      * @param cacheGuaranteed the prompt is cached on request (Anthropic), so a second call that
      *     reads nothing from the cache fails; OpenAI and Gemini cache on their own as best effort,
      *     so it is reported as {@code not_cached}
-     * @param reasoningOptional the model decides whether to reason (OpenAI): one without
+     * @param reasoningOptional the model decides whether to reason (OpenAI, OpenRouter): one without
      *     reasoning may refuse {@code structured_reasoning} and {@code thinking_replay} with a 400
      *     (reported as refused), and a {@code thinking_replay} turn 1 without reasoning is reported
      *     as {@code not_reasoned} and replayed without it; where it is false (Anthropic, Gemini),
@@ -95,6 +97,8 @@ final class LiveSmokeTest {
             boolean nonePreflight,
             ThinkingProof thinkingProof,
             int badKeyStatus,
+            int unknownModelStatus,
+            boolean promptCache,
             boolean cacheGuaranteed,
             boolean reasoningOptional) {}
 
@@ -102,7 +106,7 @@ final class LiveSmokeTest {
     private enum ThinkingProof {
         /** A thinking block's signature (Anthropic). */
         SIGNATURE,
-        /** A thinking block's encrypted content (OpenAI). */
+        /** A thinking block's encrypted content (OpenAI, and OpenRouter's reasoning_details). */
         ENCRYPTED,
         /**
          * A tool call's signature (Gemini's {@code thoughtSignature} on the {@code functionCall}
@@ -123,6 +127,8 @@ final class LiveSmokeTest {
                     false,
                     ThinkingProof.SIGNATURE,
                     401,
+                    404,
+                    true,
                     true,
                     false);
 
@@ -138,6 +144,8 @@ final class LiveSmokeTest {
                     false,
                     ThinkingProof.ENCRYPTED,
                     401,
+                    404,
+                    true,
                     false,
                     true);
 
@@ -154,10 +162,30 @@ final class LiveSmokeTest {
                     ThinkingProof.TOOL_SIGNATURE,
                     // Gemini answers a key it does not know with 400 INVALID_ARGUMENT, not 401.
                     400,
+                    404,
+                    true,
                     false,
                     false);
 
-    /** The edge checks of a provider kind, if it has them. */
+    private static final EdgeVendor OPENROUTER_EDGES =
+            new EdgeVendor(
+                    ProviderKind.OPENROUTER,
+                    "smoke-openrouter-bad-key",
+                    "SMOKE_OPENROUTER_BASE_URL",
+                    "sk-or-v1-not-a-real-key",
+                    "openai/no-such-model",
+                    16,
+                    true,
+                    false,
+                    ThinkingProof.ENCRYPTED,
+                    401,
+                    // OpenRouter answers a model id it does not know with 400, not 404.
+                    400,
+                    false,
+                    false,
+                    true);
+
+    /** The edge checks the loopback self-test runs for a provider kind, if it has them. */
     private static Optional<EdgeVendor> edgeVendor(ProviderKind kind) {
         return switch (kind) {
             case ANTHROPIC -> Optional.of(ANTHROPIC_EDGES);
@@ -249,7 +277,7 @@ final class LiveSmokeTest {
     /**
      * Runs the smoke checks in order against {@code provider}: {@code unary_text}, {@code
      * stream_text}, {@code tool_roundtrip}, {@code structured_output}, {@code prompt_cache} when
-     * {@code promptCache} holds a vendor, and {@code list_models}.
+     * {@code promptCache} holds a vendor whose adapter offers it, and {@code list_models}.
      */
     static void runSmokeTarget(
             LlmProvider provider,
@@ -430,7 +458,7 @@ final class LiveSmokeTest {
         // a long prompt on their own). The same request twice; the second reads what the first
         // cached. OpenAI and Gemini cache as best effort, so a second call that reads nothing is
         // reported as not_cached there.
-        if (promptCache.isPresent()) {
+        if (promptCache.filter(EdgeVendor::promptCache).isPresent()) {
             boolean guaranteed = promptCache.get().cacheGuaranteed();
             LlmRequest cacheRequest =
                     LlmRequest.builder(
@@ -559,10 +587,10 @@ final class LiveSmokeTest {
     }
 
     // -----------------------------------------------------------------------------------------
-    // Edge checks (Anthropic, OpenAI and Gemini): every request feature the adapter maps, run
-    // live once per language after the shared checks. `recorded` keeps the replies of requests built from
-    // fixed inputs; `direct` serves the calls whose request carries an earlier reply (or a
-    // stream), and `badKey` holds a credential the vendor refuses.
+    // Edge checks (Anthropic, OpenAI, Gemini and OpenRouter): every request feature the adapter
+    // maps, run live once per language after the shared checks. `recorded` keeps the replies of
+    // requests built from fixed inputs; `direct` serves the calls whose request carries an earlier
+    // reply (or a stream), and `badKey` holds a credential the vendor refuses.
 
     /** A provider for {@code vendor} at {@code baseUrl} (its own when null) with a refused key. */
     private static LlmProvider badKeyProvider(EdgeVendor vendor, String baseUrl) {
@@ -587,7 +615,8 @@ final class LiveSmokeTest {
                 yield status == 400
                         && (m.contains("not supported")
                                 || m.contains("does not support")
-                                || m.contains("deprecated"));
+                                || m.contains("deprecated")
+                                || m.contains("cannot be disabled"));
             }
             case LlmProviderError.Cancelled _,
                     LlmProviderError.Configuration _,
@@ -1131,7 +1160,8 @@ final class LiveSmokeTest {
         parallelMessages.add(parallelResp1.toAssistantMessage());
         parallelMessages.add(Message.toolResults(parallelResults));
         LlmRequest parallelTurn2 =
-                LlmRequest.builder(model, parallelMessages, 256)
+                // Room for a model that reasons by default before it answers.
+                LlmRequest.builder(model, parallelMessages, 1024)
                         .tools(List.of(GET_WEATHER_TOOL))
                         .toolChoice(new ToolChoice.None())
                         .build();
@@ -1181,8 +1211,8 @@ final class LiveSmokeTest {
         reportOk(targetName, model, "stream_tool", streamTool.response().usage());
 
         // thinking_replay: streamed reasoning with its signature (Anthropic) or encrypted content
-        // (OpenAI), then the reply replayed verbatim with the tool result; the vendor checks it. A
-        // model without reasoning refuses the level.
+        // (OpenAI, OpenRouter), then the reply replayed verbatim with the tool result; the vendor
+        // checks it. A model without reasoning refuses the level.
         LlmRequest replayTurn1 =
                 weatherRequest(
                                 model,
@@ -1226,7 +1256,12 @@ final class LiveSmokeTest {
         LlmRequest unknownModelReq =
                 LlmRequest.builder(vendor.unknownModel(), List.of(Message.user(PONG_PROMPT)), 16)
                         .build();
-        expectStatus(direct, unknownModelReq, 404, targetName, "error_unknown_model");
+        expectStatus(
+                direct,
+                unknownModelReq,
+                vendor.unknownModelStatus(),
+                targetName,
+                "error_unknown_model");
         reportOk(targetName, model, "error_unknown_model");
         LlmRequest badKeyReq =
                 LlmRequest.builder(model, List.of(Message.user(PONG_PROMPT)), 16).build();
@@ -1513,13 +1548,13 @@ final class LiveSmokeTest {
                             LlmProviders.create(
                                     target.profile(), credential, smokeOptions(target.name()))) {
                 RecordingProvider recorder = new RecordingProvider(direct);
-                // Only the direct vendors run the edge checks (azure and compat are also
-                // openai_compatible, openrouter fronts other vendors).
+                // azure and compat (both openai_compatible) run only the shared checks.
                 Optional<EdgeVendor> edges =
                         switch (target.name()) {
                             case "anthropic" -> Optional.of(ANTHROPIC_EDGES);
                             case "openai" -> Optional.of(OPENAI_EDGES);
                             case "gemini" -> Optional.of(GEMINI_EDGES);
+                            case "openrouter" -> Optional.of(OPENROUTER_EDGES);
                             default -> Optional.empty();
                         };
                 runSmokeTarget(recorder, target.name(), target.model(), edges);
