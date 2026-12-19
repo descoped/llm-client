@@ -128,7 +128,8 @@ Each configured target runs these checks in order.
    Claude and OpenAI model; Gemini's minimum differs per model. OpenAI and Gemini cache as best effort, and some of their
    models read nothing back on a second call made right after the first (or a Gemini prompt is below that model's
    minimum), so on `openai` and `gemini` such a reply is reported as `not_cached` instead of failing.
-6. `list_models`: live model listing verifying at least one entry with non-empty `id` and `capabilities`.
+6. `list_models`: live model listing verifying non-empty ids and, on `anthropic`, `gemini` and `openrouter`, at least
+   one published context window.
 
 `anthropic`, `openai`, `gemini` and `openrouter` then run the edge checks, one for each request feature their adapters
 map (`openrouter` has no `prompt_cache`):

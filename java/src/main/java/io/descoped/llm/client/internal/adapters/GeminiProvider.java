@@ -315,17 +315,17 @@ public final class GeminiProvider implements LlmProvider {
                 }
                 String displayName =
                         obj.getString("displayName").filter(s -> !s.isEmpty()).orElse(null);
-                Long contextWindow =
-                        obj.getLong("inputTokenLimit").filter(v -> v >= 0L).orElse(null);
-                Long maxOutput =
-                        obj.getLong("outputTokenLimit").filter(v -> v >= 0L).orElse(null);
                 models.add(
                         new ModelInfo(
                                 id,
                                 displayName,
-                                contextWindow,
-                                maxOutput,
-                                capabilitiesFor(id)));
+                                AdapterSupport.publishedLimit(obj, "inputTokenLimit"),
+                                AdapterSupport.publishedLimit(obj, "outputTokenLimit"),
+                                null,
+                                null,
+                                null,
+                                null,
+                                null));
             }
 
             String next = root.getString("nextPageToken").filter(s -> !s.isEmpty()).orElse(null);

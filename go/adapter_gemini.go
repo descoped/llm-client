@@ -115,12 +115,11 @@ func (p *GeminiProvider) Close() error {
 	return nil
 }
 
-func (p *GeminiProvider) Name() string                           { return p.profile.ID() }
-func (p *GeminiProvider) Kind() ProviderKind                     { return ProviderKindGemini }
-func (p *GeminiProvider) AuthMode() ProviderAuthMode             { return p.authMode }
-func (p *GeminiProvider) Capabilities() CapabilitySet            { return p.capabilities.Clone() }
-func (p *GeminiProvider) CapabilitiesFor(_ string) CapabilitySet { return p.capabilities.Clone() }
-func (p *GeminiProvider) MinOutputTokens() uint32                { return 1 }
+func (p *GeminiProvider) Name() string                { return p.profile.ID() }
+func (p *GeminiProvider) Kind() ProviderKind          { return ProviderKindGemini }
+func (p *GeminiProvider) AuthMode() ProviderAuthMode  { return p.authMode }
+func (p *GeminiProvider) Capabilities() CapabilitySet { return p.capabilities.Clone() }
+func (p *GeminiProvider) MinOutputTokens() uint32     { return 1 }
 
 func (p *GeminiProvider) String() string {
 	if p == nil {
@@ -367,22 +366,11 @@ func (p *GeminiProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 				d := dn
 				displayName = &d
 			}
-			var contextWindow *uint64
-			if cw, ok := jsonUint64(obj, "inputTokenLimit"); ok {
-				c := cw
-				contextWindow = &c
-			}
-			var maxOutput *uint64
-			if mo, ok := jsonUint64(obj, "outputTokenLimit"); ok {
-				m := mo
-				maxOutput = &m
-			}
 			models = append(models, ModelInfo{
 				ID:            id,
 				DisplayName:   displayName,
-				ContextWindow: contextWindow,
-				MaxOutput:     maxOutput,
-				Capabilities:  p.CapabilitiesFor(id),
+				ContextWindow: publishedLimit(obj, "inputTokenLimit"),
+				MaxOutput:     publishedLimit(obj, "outputTokenLimit"),
 			})
 		}
 

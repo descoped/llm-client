@@ -474,14 +474,33 @@ pub struct ModelSpec {
     pub supported_reasoning: Vec<ReasoningEffort>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// One model as its provider publishes it in the model list (`spec/v0.1.md` §2.5).
+///
+/// `None` means the provider does not publish the fact, never that the model lacks it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelInfo {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_window: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_output: Option<u64>,
-    pub capabilities: BTreeSet<ProviderCapability>,
+    /// Kinds of data the model takes: `text`, `image`, `audio`, `video`, `document`, or the
+    /// provider's own name for anything else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_modalities: Option<Vec<String>>,
+    /// Kinds of data the model gives, named as in `input_modalities`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_modalities: Option<Vec<String>>,
+    /// Published levels that `LlmRequest.reasoning` can set on this model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_efforts: Option<Vec<ReasoningEffort>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_use: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub structured_outputs: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

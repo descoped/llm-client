@@ -1,4 +1,6 @@
-use crate::adapters::{encode_query_value, extract_single_system_text, rate_limit_reason};
+use crate::adapters::{
+    encode_query_value, extract_single_system_text, published_limit, rate_limit_reason,
+};
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::egress::{
     CallSpec, ErrorResponse, HttpEgress, classify_generic_status, sensitive_header_value,
@@ -272,11 +274,15 @@ impl LlmProvider for AnthropicProvider {
                     .filter(|s| !s.is_empty())
                     .map(ToOwned::to_owned);
                 models.push(ModelInfo {
-                    capabilities: self.capabilities_for(id),
                     id: id.to_string(),
                     display_name,
-                    context_window: None,
-                    max_output: None,
+                    context_window: published_limit(obj.get("max_input_tokens")),
+                    max_output: published_limit(obj.get("max_tokens")),
+                    input_modalities: published_input(item),
+                    output_modalities: None,
+                    reasoning_efforts: published_efforts(item),
+                    tool_use: None,
+                    structured_outputs: supported(item, "structured_outputs"),
                 });
             }
 
@@ -835,4 +841,53 @@ fn classify_anthropic_error(resp: &ErrorResponse<'_>, model: &str) -> LlmProvide
         return classify_generic_status(resp, formatted);
     }
     classify_generic_status(resp, raw.into_owned())
+}
+
+/// `capabilities.{path}.supported` of a listed model, when it is a boolean.
+fn supported(model: &Value, path: &str) -> Option<bool> {
+    model
+        .pointer(&format!("/capabilities/{path}/supported"))?
+        .as_bool()
+}
+
+/// The input kinds Anthropic publishes (spec §7.1): text, which every model takes, and two flags.
+fn published_input(model: &Value) -> Option<Vec<String>> {
+    let (image, document) = (
+        supported(model, "image_input")?,
+        supported(model, "pdf_input")?,
+    );
+    let kinds = [("text", true), ("image", image), ("document", document)];
+    Some(
+        kinds
+            .iter()
+            .filter(|(_, taken)| *taken)
+            .map(|(kind, _)| (*kind).to_string())
+            .collect(),
+    )
+}
+
+/// The levels `LlmRequest.reasoning` can set (spec §7.1). A level goes out with adaptive thinking.
+fn published_efforts(model: &Value) -> Option<Vec<ReasoningEffort>> {
+    model.pointer("/capabilities/effort")?.as_object()?;
+    model.pointer("/capabilities/thinking/types")?.as_object()?;
+    let accepted = |path: &str| supported(model, path) == Some(true);
+    let mut efforts = Vec::new();
+    if accepted("thinking/types/disabled") {
+        efforts.push(ReasoningEffort::None);
+    }
+    if accepted("thinking/types/adaptive") {
+        let levels = [
+            ReasoningEffort::Low,
+            ReasoningEffort::Medium,
+            ReasoningEffort::High,
+            ReasoningEffort::Xhigh,
+            ReasoningEffort::Max,
+        ];
+        efforts.extend(
+            levels
+                .into_iter()
+                .filter(|level| accepted(&format!("effort/{}", level.as_str()))),
+        );
+    }
+    Some(efforts)
 }

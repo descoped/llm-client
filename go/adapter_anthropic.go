@@ -106,12 +106,11 @@ func (p *AnthropicProvider) Close() error {
 	return nil
 }
 
-func (p *AnthropicProvider) Name() string                           { return p.profile.ID() }
-func (p *AnthropicProvider) Kind() ProviderKind                     { return ProviderKindAnthropic }
-func (p *AnthropicProvider) AuthMode() ProviderAuthMode             { return p.authMode }
-func (p *AnthropicProvider) Capabilities() CapabilitySet            { return p.capabilities.Clone() }
-func (p *AnthropicProvider) CapabilitiesFor(_ string) CapabilitySet { return p.capabilities.Clone() }
-func (p *AnthropicProvider) MinOutputTokens() uint32                { return 1 }
+func (p *AnthropicProvider) Name() string                { return p.profile.ID() }
+func (p *AnthropicProvider) Kind() ProviderKind          { return ProviderKindAnthropic }
+func (p *AnthropicProvider) AuthMode() ProviderAuthMode  { return p.authMode }
+func (p *AnthropicProvider) Capabilities() CapabilitySet { return p.capabilities.Clone() }
+func (p *AnthropicProvider) MinOutputTokens() uint32     { return 1 }
 
 func (p *AnthropicProvider) String() string {
 	if p == nil {
@@ -341,12 +340,15 @@ func (p *AnthropicProvider) ListModels(ctx context.Context) ([]ModelInfo, error)
 				d := dn
 				displayName = &d
 			}
+			capabilities, _ := jsonMap(obj, "capabilities")
 			models = append(models, ModelInfo{
-				ID:            id,
-				DisplayName:   displayName,
-				ContextWindow: nil,
-				MaxOutput:     nil,
-				Capabilities:  p.CapabilitiesFor(id),
+				ID:                id,
+				DisplayName:       displayName,
+				ContextWindow:     publishedLimit(obj, "max_input_tokens"),
+				MaxOutput:         publishedLimit(obj, "max_tokens"),
+				InputModalities:   publishedInput(capabilities),
+				ReasoningEfforts:  publishedEfforts(capabilities),
+				StructuredOutputs: capabilitySupported(capabilities, "structured_outputs"),
 			})
 		}
 
@@ -791,4 +793,58 @@ func classifyAnthropicError(r errorResponse, model string) *LlmProviderError {
 		}
 	}
 	return classifyGenericStatus(r, raw)
+}
+
+// capabilitySupported reads {name}.supported, nil when it is not a boolean.
+func capabilitySupported(capabilities map[string]any, name string) *bool {
+	capability, _ := jsonMap(capabilities, name)
+	if supported, ok := jsonBool(capability, "supported"); ok {
+		return &supported
+	}
+	return nil
+}
+
+// publishedInput lists the input kinds Anthropic publishes (spec §7.1): text, which every model
+// takes, and two flags.
+func publishedInput(capabilities map[string]any) []string {
+	image := capabilitySupported(capabilities, "image_input")
+	document := capabilitySupported(capabilities, "pdf_input")
+	if image == nil || document == nil {
+		return nil
+	}
+	kinds := []string{"text"}
+	if *image {
+		kinds = append(kinds, "image")
+	}
+	if *document {
+		kinds = append(kinds, "document")
+	}
+	return kinds
+}
+
+// publishedEfforts lists the levels a request can set (spec §7.1). A level goes out together with
+// adaptive thinking, so it needs both.
+func publishedEfforts(capabilities map[string]any) []ReasoningEffort {
+	effort, hasEffort := jsonMap(capabilities, "effort")
+	thinking, _ := jsonMap(capabilities, "thinking")
+	types, hasTypes := jsonMap(thinking, "types")
+	if !hasEffort || !hasTypes {
+		return nil
+	}
+	accepted := func(m map[string]any, name string) bool {
+		supported := capabilitySupported(m, name)
+		return supported != nil && *supported
+	}
+	efforts := []ReasoningEffort{}
+	if accepted(types, "disabled") {
+		efforts = append(efforts, ReasoningNone)
+	}
+	if accepted(types, "adaptive") {
+		for _, level := range []ReasoningEffort{ReasoningLow, ReasoningMedium, ReasoningHigh, ReasoningXhigh, ReasoningMax} {
+			if accepted(effort, string(level)) {
+				efforts = append(efforts, level)
+			}
+		}
+	}
+	return efforts
 }

@@ -192,10 +192,6 @@ export class RecordingProvider implements LlmProvider {
     return this.#inner.capabilities();
   }
 
-  capabilitiesFor(model: string): ReadonlySet<ProviderCapability> {
-    return this.#inner.capabilitiesFor(model);
-  }
-
   minOutputTokens(): number {
     return this.#inner.minOutputTokens();
   }
@@ -316,10 +312,6 @@ export class ReplayProvider implements LlmProvider {
 
   capabilities(): ReadonlySet<ProviderCapability> {
     return new Set(this.#capabilities);
-  }
-
-  capabilitiesFor(_model: string): ReadonlySet<ProviderCapability> {
-    return this.capabilities();
   }
 
   minOutputTokens(): number {

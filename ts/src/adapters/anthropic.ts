@@ -41,6 +41,8 @@ import {
   extractSingleSystemText,
   jsonBody,
   nonNegIntField,
+  publishedFacts,
+  publishedLimit,
   rateLimitReason,
   sumTokenCounts,
 } from "./shared.js";
@@ -122,10 +124,6 @@ export class AnthropicProvider implements LlmProvider {
 
   capabilities(): ReadonlySet<ProviderCapability> {
     return new Set(this.#capabilities);
-  }
-
-  capabilitiesFor(_model: string): ReadonlySet<ProviderCapability> {
-    return this.capabilities();
   }
 
   minOutputTokens(): number {
@@ -249,8 +247,12 @@ export class AnthropicProvider implements LlmProvider {
         const displayName = asNonEmptyString(obj["display_name"]);
         models.push({
           id,
-          ...(displayName !== undefined ? { display_name: displayName } : {}),
-          capabilities: this.capabilitiesFor(id),
+          ...publishedFacts({
+            display_name: displayName,
+            context_window: publishedLimit(obj, "max_input_tokens"),
+            max_output: publishedLimit(obj, "max_tokens"),
+            ...capabilityFacts(asRecord(obj["capabilities"])),
+          }),
         });
       }
 
@@ -815,4 +817,41 @@ function classifyAnthropicError(resp: ErrorResponse, model: string): LlmClientEr
     return classifyGenericStatus(resp, formatted);
   }
   return classifyGenericStatus(resp, raw);
+}
+
+function isSupported(capability: unknown): boolean | undefined {
+  const supported = asRecord(capability)?.["supported"];
+  return typeof supported === "boolean" ? supported : undefined;
+}
+
+/**
+ * The facts in Anthropic's `capabilities` object (spec §7.1). Every model takes text; image and
+ * document come from two flags. A reasoning level goes out with adaptive thinking, so it needs both.
+ */
+function capabilityFacts(
+  capabilities: Record<string, unknown> | undefined,
+): Pick<
+  { [K in keyof ModelInfo]: ModelInfo[K] | undefined },
+  "input_modalities" | "reasoning_efforts" | "structured_outputs"
+> {
+  const image = isSupported(capabilities?.["image_input"]);
+  const document = isSupported(capabilities?.["pdf_input"]);
+  const effort = asRecord(capabilities?.["effort"]);
+  const types = asRecord(asRecord(capabilities?.["thinking"])?.["types"]);
+  const adaptive = isSupported(types?.["adaptive"]) === true;
+  const levels = ["low", "medium", "high", "xhigh", "max"] as const;
+  return {
+    input_modalities:
+      image === undefined || document === undefined
+        ? undefined
+        : ["text", ...(image ? ["image"] : []), ...(document ? ["document"] : [])],
+    reasoning_efforts:
+      effort === undefined || types === undefined
+        ? undefined
+        : [
+            ...(isSupported(types["disabled"]) === true ? (["none"] as const) : []),
+            ...levels.filter((level) => adaptive && isSupported(effort[level]) === true),
+          ],
+    structured_outputs: isSupported(capabilities?.["structured_outputs"]),
+  };
 }

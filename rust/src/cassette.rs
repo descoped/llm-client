@@ -202,10 +202,6 @@ impl LlmProvider for RecordingProvider {
         self.inner.capabilities()
     }
 
-    fn capabilities_for(&self, model: &str) -> BTreeSet<ProviderCapability> {
-        self.inner.capabilities_for(model)
-    }
-
     fn min_output_tokens(&self) -> u32 {
         self.inner.min_output_tokens()
     }

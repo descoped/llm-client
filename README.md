@@ -29,7 +29,7 @@ program behaves the same in every language.
   same `LlmResponse`. The caller always sets `model` and `max_tokens`.
 - **Typed results.** Text, thinking, tool uses, token usage and the finish reason, with vendor reasoning signatures
   kept verbatim so a conversation can be replayed.
-- **Fails closed.** Unknown parameters, incompatible credentials, duplicate tool names, capabilities a model does not
+- **Fails closed.** Unknown parameters, incompatible credentials, duplicate tool names, capabilities a provider does not
   advertise and non-loopback `http://` URLs are refused before any network call. Secrets never appear in output.
 - **Built-in egress rules.** Timeouts, a replaceable retry policy (by default `429` retries that honour the vendor's
   delay hint), an optional limiter that admits each attempt, cancellation, and an observer hook for every HTTP attempt

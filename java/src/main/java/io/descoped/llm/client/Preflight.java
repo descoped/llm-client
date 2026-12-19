@@ -74,7 +74,7 @@ public final class Preflight {
             }
         }
 
-        Set<ProviderCapability> caps = provider.capabilitiesFor(request.model());
+        Set<ProviderCapability> caps = provider.capabilities();
         if (!request.tools().isEmpty() && !caps.contains(ProviderCapability.TOOL_USE)) {
             throw new LlmProviderError.CapabilityUnsupported(ProviderCapability.TOOL_USE)
                     .toException();

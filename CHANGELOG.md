@@ -6,6 +6,20 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Changed
 
+- **Breaking, all five languages:** `list_models` tells what the provider publishes about each model. Until now
+  `ModelInfo.capabilities` held the adapter's own set for every entry, so a transcription or embedding model was listed
+  with the same tools and reasoning as a chat model.
+  - `ModelInfo.capabilities` and `capabilities_for(model)` are gone. Use `capabilities()` for what the adapter can send;
+    it returns the same set `capabilities_for` did.
+  - New optional fields: `input_modalities` and `output_modalities` (`text`, `image`, `audio`, `video`, `document`, the
+    names of the OpenTelemetry GenAI conventions, or the provider's own name for anything else), `reasoning_efforts`,
+    `tool_use` and `structured_outputs`. Anthropic and OpenRouter publish them; Gemini publishes limits, and OpenAI
+    only the id.
+  - Anthropic's `context_window` and `max_output` and OpenRouter's `max_output` are filled in. A published limit of `0`,
+    which OpenRouter sends for a model without one, counts as not published.
+  - An absent field means the provider does not publish it, never that the model lacks it, and no call is refused because
+    of a published fact.
+  - Java's `ModelInfo` has a new canonical constructor, and `new ModelInfo(id)` for an entry with only an id.
 - **All five languages:** the default `unary_deadline` is `600 s`, as long as `awaiting_response`, instead of `120 s`. A
   model that thinks before it writes can take minutes over one healthy answer; at `120 s` such calls ended as
   `upstream_timeout` while the vendor was still working. `ResilientRetry`'s `max_elapsed` stays `120 s`, so retries stop

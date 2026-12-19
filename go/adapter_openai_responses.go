@@ -89,10 +89,7 @@ func (p *OpenAIResponsesProvider) Name() string                { return p.profil
 func (p *OpenAIResponsesProvider) Kind() ProviderKind          { return ProviderKindOpenAI }
 func (p *OpenAIResponsesProvider) AuthMode() ProviderAuthMode  { return p.authMode }
 func (p *OpenAIResponsesProvider) Capabilities() CapabilitySet { return p.capabilities.Clone() }
-func (p *OpenAIResponsesProvider) CapabilitiesFor(_ string) CapabilitySet {
-	return p.capabilities.Clone()
-}
-func (p *OpenAIResponsesProvider) MinOutputTokens() uint32 { return 16 }
+func (p *OpenAIResponsesProvider) MinOutputTokens() uint32     { return 16 }
 
 func (p *OpenAIResponsesProvider) String() string {
 	if p == nil {
@@ -277,7 +274,7 @@ func (p *OpenAIResponsesProvider) ListModels(ctx context.Context) ([]ModelInfo, 
 			return httpReq, nil
 		},
 		func(r errorResponse) *LlmProviderError { return classifyOpenAIError(r, "") },
-		func(rawBody []byte) ([]ModelInfo, error) { return parseOpenAIModelsList(p, rawBody, false) },
+		func(rawBody []byte) ([]ModelInfo, error) { return parseOpenAIModelsList(rawBody, false) },
 		noUsage[[]ModelInfo],
 	)
 }

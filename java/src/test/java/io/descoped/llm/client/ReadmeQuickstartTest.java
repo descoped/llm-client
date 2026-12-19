@@ -65,7 +65,7 @@ final class ReadmeQuickstartTest {
         try (LlmProvider provider = LlmProviders.gemini(System.getenv("GEMINI_API_KEY"))) {
             List<ModelInfo> models = provider.listModels();
             for (ModelInfo model : models) {
-                System.out.println(model.id() + " -> " + model.capabilities());
+                System.out.println(model.id() + " -> " + model.contextWindow()); // null: not published
             }
         }
     }

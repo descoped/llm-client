@@ -403,7 +403,7 @@ class OpenAiChatProvider(LlmProvider):
             ),
             lambda resp: self._classify_error(resp, ""),
             lambda raw_body: parse_openai_models_list(
-                self, raw_body, include_openrouter_fields=self._dialect is _ChatDialect.OPENROUTER
+                raw_body, include_openrouter_fields=self._dialect is _ChatDialect.OPENROUTER
             ),
             lambda _models: None,
         )

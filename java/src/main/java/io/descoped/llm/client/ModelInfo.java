@@ -1,19 +1,24 @@
 package io.descoped.llm.client;
 
-import java.util.Collections;
-import java.util.EnumSet;
+import java.util.List;
 import java.util.Objects;
-import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Provider-discovered model metadata returned by {@link LlmProvider#listModels(CancellationToken)}.
+ * One model as its provider publishes it in the model list, returned by {@link
+ * LlmProvider#listModels(CancellationToken)} ({@code spec/v0.1.md} §2.5). A {@code null} component
+ * means the provider does not publish the fact, never that the model lacks it.
  *
  * @param id model identifier
- * @param displayName optional display name
- * @param contextWindow optional context window in tokens
- * @param maxOutput optional maximum output tokens
- * @param capabilities advertised capabilities
+ * @param displayName human-readable name
+ * @param contextWindow context window in tokens
+ * @param maxOutput largest output in tokens
+ * @param inputModalities kinds of data the model takes: {@code text}, {@code image}, {@code audio},
+ *     {@code video}, {@code document}, or the provider's own name for anything else
+ * @param outputModalities kinds of data the model gives, named as in {@code inputModalities}
+ * @param reasoningEfforts published levels that {@link LlmRequest#reasoning()} can set on this model
+ * @param toolUse whether the model takes tools
+ * @param structuredOutputs whether the model takes a JSON schema for its answer
  */
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record ModelInfo(
@@ -21,14 +26,26 @@ public record ModelInfo(
         @Nullable String displayName,
         @Nullable Long contextWindow,
         @Nullable Long maxOutput,
-        Set<ProviderCapability> capabilities) {
+        @Nullable List<String> inputModalities,
+        @Nullable List<String> outputModalities,
+        @Nullable List<ReasoningEffort> reasoningEfforts,
+        @Nullable Boolean toolUse,
+        @Nullable Boolean structuredOutputs) {
 
-    /** Compact constructor checking non-null id and copying capabilities defensively. */
+    /** Compact constructor checking non-null id and copying the lists defensively. */
     public ModelInfo {
         Objects.requireNonNull(id, "id");
-        capabilities =
-                capabilities == null || capabilities.isEmpty()
-                        ? Set.of()
-                        : Collections.unmodifiableSet(EnumSet.copyOf(capabilities));
+        inputModalities = inputModalities == null ? null : List.copyOf(inputModalities);
+        outputModalities = outputModalities == null ? null : List.copyOf(outputModalities);
+        reasoningEfforts = reasoningEfforts == null ? null : List.copyOf(reasoningEfforts);
+    }
+
+    /**
+     * Creates an entry of which only the identifier is published.
+     *
+     * @param id model identifier
+     */
+    public ModelInfo(String id) {
+        this(id, null, null, null, null, null, null, null, null);
     }
 }

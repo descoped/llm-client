@@ -13,6 +13,7 @@ from descoped_llm_client.adapters._common import (
     is_well_formed,
     json_body,
     json_in_string,
+    published_limit,
     sum_token_counts,
 )
 from descoped_llm_client.credential import (
@@ -321,25 +322,12 @@ class GeminiProvider(LlmProvider):
                     raise LlmProviderError.parse("Gemini models entry 'name' resolves to empty id")
                 raw_dn = item.get("displayName")
                 display_name = raw_dn if isinstance(raw_dn, str) and raw_dn else None
-                raw_in = item.get("inputTokenLimit")
-                context_window = (
-                    raw_in
-                    if isinstance(raw_in, int) and not isinstance(raw_in, bool) and raw_in >= 0
-                    else None
-                )
-                raw_out = item.get("outputTokenLimit")
-                max_output = (
-                    raw_out
-                    if isinstance(raw_out, int) and not isinstance(raw_out, bool) and raw_out >= 0
-                    else None
-                )
                 models.append(
                     ModelInfo(
                         id=model_id,
                         display_name=display_name,
-                        context_window=context_window,
-                        max_output=max_output,
-                        capabilities=self.capabilities_for(model_id),
+                        context_window=published_limit(item.get("inputTokenLimit")),
+                        max_output=published_limit(item.get("outputTokenLimit")),
                     )
                 )
 

@@ -151,10 +151,14 @@
                   "display_name": { "type": ["string", "null"] },
                   "context_window": { "type": ["integer", "null"], "minimum": 0 },
                   "max_output": { "type": ["integer", "null"], "minimum": 0 },
-                  "capabilities": {
+                  "input_modalities": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+                  "output_modalities": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+                  "reasoning_efforts": {
                     "type": "array",
-                    "items": { "$ref": "provider-profile.schema.json#/$defs/ProviderCapability" }
-                  }
+                    "items": { "enum": ["none", "minimal", "low", "medium", "high", "xhigh", "max"] }
+                  },
+                  "tool_use": { "type": "boolean" },
+                  "structured_outputs": { "type": "boolean" }
                 }
               }
             },

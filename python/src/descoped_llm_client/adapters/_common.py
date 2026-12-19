@@ -7,11 +7,11 @@ from urllib.parse import quote
 
 from descoped_llm_client.egress import ErrorResponse, ceil_seconds, gemini_quota
 from descoped_llm_client.error import LlmProviderError, RateLimitReason
-from descoped_llm_client.provider import LlmProvider
 from descoped_llm_client.types import (
     Message,
     ModelInfo,
     ProviderKind,
+    ReasoningEffort,
     RedactedThinkingBlock,
     Role,
     TextBlock,
@@ -246,7 +246,6 @@ def parse_openai_error(status: int, body: bytes, model: str) -> LlmProviderError
 
 
 def parse_openai_models_list(
-    provider: LlmProvider,
     raw_body: bytes,
     *,
     include_openrouter_fields: bool,
@@ -270,23 +269,62 @@ def parse_openai_models_list(
         if not isinstance(raw_id, str) or not raw_id:
             raise LlmProviderError.parse("models list entry missing non-empty 'id'")
 
-        display_name: str | None = None
-        context_window: int | None = None
-        if include_openrouter_fields:
-            raw_name = item.get("name")
-            if isinstance(raw_name, str) and raw_name:
-                display_name = raw_name
-            raw_cw = item.get("context_length")
-            if isinstance(raw_cw, int) and not isinstance(raw_cw, bool) and raw_cw >= 0:
-                context_window = raw_cw
-
         models.append(
-            ModelInfo(
-                id=raw_id,
-                display_name=display_name,
-                context_window=context_window,
-                max_output=None,
-                capabilities=provider.capabilities_for(raw_id),
-            )
+            _openrouter_model(raw_id, item) if include_openrouter_fields else ModelInfo(id=raw_id)
         )
     return models
+
+
+def published_limit(val: Any) -> int | None:
+    """A published token limit: 0 and anything but an integer count as not published (§7.1)."""
+    return as_token_count_or_none(val) or None
+
+
+def _openrouter_model(model_id: str, item: Mapping[str, Any]) -> ModelInfo:
+    """The facts OpenRouter publishes about a model (spec/v0.1.md §7.1)."""
+
+    def part(key: str) -> dict[str, Any]:
+        value = item.get(key)
+        return value if isinstance(value, dict) else {}
+
+    name = item.get("name")
+    levels = part("reasoning").get("supported_efforts")
+    parameters = item.get("supported_parameters")
+    return ModelInfo(
+        id=model_id,
+        display_name=name if isinstance(name, str) and name else None,
+        context_window=published_limit(item.get("context_length")),
+        max_output=published_limit(part("top_provider").get("max_completion_tokens")),
+        input_modalities=_openrouter_modalities(part("architecture").get("input_modalities")),
+        output_modalities=_openrouter_modalities(part("architecture").get("output_modalities")),
+        reasoning_efforts=tuple(
+            dict.fromkeys(
+                ReasoningEffort(level)
+                for level in levels
+                if isinstance(level, str) and level in _REASONING_EFFORTS
+            )
+        )
+        if isinstance(levels, list)
+        else None,
+        tool_use="tools" in parameters if isinstance(parameters, list) else None,
+        structured_outputs="structured_outputs" in parameters
+        if isinstance(parameters, list)
+        else None,
+    )
+
+
+_REASONING_EFFORTS = frozenset(effort.value for effort in ReasoningEffort)
+_OPENROUTER_MODALITY_NAMES = {"file": "document", "speech": "audio"}
+
+
+def _openrouter_modalities(names: Any) -> tuple[str, ...] | None:
+    """OpenRouter's kinds of data under their standard names, each once and in its order."""
+    if not isinstance(names, list):
+        return None
+    return tuple(
+        dict.fromkeys(
+            _OPENROUTER_MODALITY_NAMES.get(name, name)
+            for name in names
+            if isinstance(name, str) and name
+        )
+    )

@@ -166,10 +166,6 @@ export class OpenAiChatProvider implements LlmProvider {
     return new Set(this.#capabilities);
   }
 
-  capabilitiesFor(_model: string): ReadonlySet<ProviderCapability> {
-    return this.capabilities();
-  }
-
   minOutputTokens(): number {
     return 1;
   }
@@ -274,7 +270,7 @@ export class OpenAiChatProvider implements LlmProvider {
         headers: this.#buildAuthAndVendorHeaders(),
       }),
       (resp) => this.#classifyError(resp, ""),
-      (raw) => parseOpenAiModelsList(this, raw, this.#dialect === "openrouter"),
+      (raw) => parseOpenAiModelsList(raw, this.#dialect === "openrouter"),
       () => undefined,
     );
   }

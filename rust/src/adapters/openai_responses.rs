@@ -204,7 +204,7 @@ impl LlmProvider for OpenAiResponsesProvider {
                 &CallSpec::list_models(),
                 |client| self.apply_auth_header(client.get(&url)),
                 |resp| classify_openai_error(resp, ""),
-                |raw_body| parse_openai_models_list(self, raw_body, false),
+                |raw_body| parse_openai_models_list(raw_body, false),
                 |_| None,
             )
             .await
