@@ -170,6 +170,13 @@ impl ContentBlock {
         }
     }
 
+    pub fn document_with_filename(source: MediaSource, filename: impl Into<String>) -> Self {
+        Self::Document {
+            source,
+            filename: Some(filename.into()),
+        }
+    }
+
     pub fn tool_result(tool_use_id: impl Into<String>, output: impl Into<String>) -> Self {
         Self::ToolResult {
             tool_use_id: tool_use_id.into(),

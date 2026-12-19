@@ -1705,6 +1705,13 @@ func TestPointerVariantsOfClosedTypesFailClosed(t *testing.T) {
 		"pointer content block": func(r *LlmRequest) {
 			r.Messages = []Message{{Role: RoleUser, Content: []ContentBlock{&TextBlock{Text: "hi"}}}}
 		},
+		"image without a source": func(r *LlmRequest) {
+			r.Messages = []Message{{Role: RoleUser, Content: []ContentBlock{ImageBlock{}}}}
+		},
+		"pointer document source": func(r *LlmRequest) {
+			source := &URLSource{URL: "https://example.com/a.pdf"}
+			r.Messages = []Message{{Role: RoleUser, Content: []ContentBlock{DocumentBlock{Source: source}}}}
+		},
 		"nil content block": func(r *LlmRequest) { r.Messages = []Message{{Role: RoleUser, Content: []ContentBlock{nil}}} },
 		"unknown role": func(r *LlmRequest) {
 			r.Messages = append(r.Messages, Message{Role: Role("tool"), Content: []ContentBlock{TextBlock{Text: "x"}}})

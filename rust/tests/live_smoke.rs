@@ -1271,13 +1271,10 @@ async fn run_edges(
                     field("image", "media_type"),
                     field("image", "data"),
                 )),
-                ContentBlock::Document {
-                    source: MediaSource::base64(
-                        field("document", "media_type"),
-                        field("document", "data"),
-                    ),
-                    filename: Some(field("document", "filename")),
-                },
+                ContentBlock::document_with_filename(
+                    MediaSource::base64(field("document", "media_type"), field("document", "data")),
+                    field("document", "filename"),
+                ),
                 ContentBlock::text(question),
             ],
         }],

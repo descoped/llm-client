@@ -1895,6 +1895,18 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 		}
 	}
 
+	sources := []MediaSource{
+		Base64Source{MediaType: "image/png", Data: "iVBORw=="},
+		URLSource{URL: "https://example.com/a.png"},
+	}
+	for _, s := range sources {
+		switch s.(type) {
+		case Base64Source, URLSource:
+		default:
+			t.Fatalf("unhandled MediaSource: %T", s)
+		}
+	}
+
 	chunks := []StreamingChunk{
 		TextDeltaChunk{Text: "a"},
 		ThinkingDeltaChunk{Text: "t"},

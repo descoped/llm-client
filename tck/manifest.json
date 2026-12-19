@@ -595,7 +595,8 @@
         "wire/openai-chat/request-named-tool-after-tool-results",
         "wire/openai-chat/request-no-tool-json-schema",
         "wire/openai-chat/azure-request-named-tool-after-tool-results",
-        "wire/openai-chat/image-and-document-input"
+        "wire/openai-chat/image-and-document-input",
+        "wire/openai-chat/azure-image-and-document-after-tool-result"
       ]
     },
     {
