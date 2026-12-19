@@ -1003,9 +1003,12 @@ def _verify_expected_error(call_err: LlmProviderError, exp_err: dict[str, Any]) 
             if "detail" in exp_err:
                 want = exp_err["detail"]
                 assert detail == want, f"detail mismatch: got {detail!r}, exp {want!r}"
-        case StatusErrorDetail(status=st):
+        case StatusErrorDetail(status=st, message=message):
             if "status" in exp_err:
                 assert st == exp_err["status"]
+            if "message" in exp_err:
+                want = exp_err["message"]
+                assert message == want, f"message mismatch: got {message!r}, exp {want!r}"
         case UpstreamTimeoutErrorDetail(phase=ph):
             if "phase" in exp_err:
                 assert ph.value == exp_err["phase"]

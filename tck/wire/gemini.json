@@ -2969,7 +2969,7 @@
     },
     {
       "id": "wire/gemini/err-404-not-found",
-      "description": "A 404 NOT_FOUND is a status error and is not retried",
+      "description": "A 404 NOT_FOUND for an unknown model (the text Gemini sends, captured live) is a status error and is not retried",
       "mode": "unary",
       "profile": {
         "id": "gemini-tck",
@@ -3013,7 +3013,7 @@
             "body_json": {
               "error": {
                 "code": 404,
-                "message": "The requested resource wasn't found.",
+                "message": "models/gemini-3.8-flash is not found for API version v1beta, or is not supported for generateContent. Call ModelService.ListModels to see the list of available models and their supported methods.",
                 "status": "NOT_FOUND"
               }
             }
@@ -3025,7 +3025,7 @@
         "error": {
           "kind": "status",
           "status": 404,
-          "message": "NOT_FOUND: The requested resource wasn't found."
+          "message": "NOT_FOUND: models/gemini-3.8-flash is not found for API version v1beta, or is not supported for generateContent. Call ModelService.ListModels to see the list of available models and their supported methods."
         },
         "observer": {
           "attempts": [
@@ -3327,6 +3327,83 @@
           "kind": "status",
           "status": 400,
           "message": "INVALID_ARGUMENT: Request contains an invalid argument."
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/err-400-api-key-invalid",
+      "description": "A key Gemini does not accept is a 400 INVALID_ARGUMENT (the text Gemini sends, captured live): a status error, not retried",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent"
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "code": 400,
+                "message": "API key not valid. Please pass a valid API key.",
+                "status": "INVALID_ARGUMENT"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400,
+          "message": "INVALID_ARGUMENT: API key not valid. Please pass a valid API key."
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 400
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "outcome": "error",
+            "attempts": 1,
+            "error_kind": "status"
+          }
         }
       }
     }
