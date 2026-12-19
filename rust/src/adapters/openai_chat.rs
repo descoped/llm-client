@@ -667,14 +667,20 @@ fn reasoning_text(obj: &Value) -> Option<&str> {
 struct ReasoningDetails(Vec<Map<String, Value>>);
 
 impl ReasoningDetails {
-    fn add(&mut self, obj: &Value) {
-        for item in obj
-            .get("reasoning_details")
+    fn items(obj: &Value) -> impl Iterator<Item = &Map<String, Value>> {
+        obj.get("reasoning_details")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
             .filter_map(Value::as_object)
-        {
+    }
+
+    fn from_message(msg: &Value) -> Self {
+        Self(Self::items(msg).cloned().collect())
+    }
+
+    fn add_delta(&mut self, delta: &Value) {
+        for item in Self::items(delta) {
             let text_key = match item.get("type").and_then(Value::as_str) {
                 Some("reasoning.text") => Some("text"),
                 Some("reasoning.summary") => Some("summary"),
@@ -859,20 +865,24 @@ fn parse_chat_body(
         }
     }
 
-    if is_openrouter && let Some(msg) = choice.and_then(|c| c.get("message")) {
-        let mut details = ReasoningDetails::default();
-        details.add(msg);
-        if let Some(replay) = details.take()? {
-            // As the aggregator does: an encrypted value joins the thinking block it follows.
-            if let Some(ContentBlock::Thinking { encrypted, .. }) = content.last_mut() {
-                *encrypted = Some(replay);
-            } else {
-                content.push(ContentBlock::Thinking {
-                    text: String::new(),
-                    signature: None,
-                    encrypted: Some(replay),
-                });
-            }
+    if is_openrouter
+        && let Some(msg) = choice.and_then(|c| c.get("message"))
+        && let Some(replay) = ReasoningDetails::from_message(msg).take()?
+    {
+        // As the aggregator does: an encrypted value joins the thinking block it follows, and a
+        // tool call ends that block even when it is dropped as truncated.
+        let called = msg
+            .get("tool_calls")
+            .and_then(Value::as_array)
+            .is_some_and(|calls| !calls.is_empty());
+        if !called && let Some(ContentBlock::Thinking { encrypted, .. }) = content.last_mut() {
+            *encrypted = Some(replay);
+        } else {
+            content.push(ContentBlock::Thinking {
+                text: String::new(),
+                signature: None,
+                encrypted: Some(replay),
+            });
         }
     }
 
@@ -1065,8 +1075,8 @@ impl ChatStreamTranslator {
                         text: text.to_string(),
                     });
                 }
-                if self.is_openrouter {
-                    self.reasoning_details.add(delta);
+                if self.is_openrouter && !self.finish_emitted {
+                    self.reasoning_details.add_delta(delta);
                 }
                 if let Some(refusal) = delta.get("refusal").and_then(Value::as_str)
                     && !refusal.is_empty()

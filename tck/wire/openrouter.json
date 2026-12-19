@@ -1369,6 +1369,260 @@
           }
         }
       }
+    },
+    {
+      "id": "wire/openrouter/reasoning-details-truncated-tool-stream",
+      "description": "A tool call cut at max_tokens is dropped, and the reasoning items still come back in a block of their own",
+      "mode": "stream",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "google/gemini-3.5-flash-lite",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Count the primes below 50, then call get_weather for Oslo."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 4096,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get weather",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ],
+              "additionalProperties": false
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions",
+            "body_contains": {
+              "stream": true
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\":\"gen-or-t\",\"model\":\"google/gemini-3.5-flash-lite\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"reasoning\":\"Count, then call.\",\"reasoning_details\":[{\"type\":\"reasoning.text\",\"text\":\"Count, then call.\",\"format\":\"google-gemini-v1\",\"index\":0}]},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"gen-or-t\",\"model\":\"google/gemini-3.5-flash-lite\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"id\":\"call_1\",\"index\":0,\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"arguments\":\"{\\\"ci\"}}],\"reasoning_details\":[{\"type\":\"reasoning.encrypted\",\"data\":\"CiQBopaque==\",\"format\":\"google-gemini-v1\",\"id\":\"call_1\",\"index\":0}]},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"gen-or-t\",\"model\":\"google/gemini-3.5-flash-lite\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\"},\"finish_reason\":\"length\"}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"gen-or-t\",\"model\":\"google/gemini-3.5-flash-lite\",\"choices\":[],\"usage\":{\"prompt_tokens\":60,\"completion_tokens\":40}}\n\n"
+              },
+              {
+                "data": "data: [DONE]\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "Count, then call."
+            },
+            {
+              "kind": "thinking",
+              "text": "",
+              "encrypted": "[{\"format\":\"google-gemini-v1\",\"index\":0,\"text\":\"Count, then call.\",\"type\":\"reasoning.text\"},{\"data\":\"CiQBopaque==\",\"format\":\"google-gemini-v1\",\"id\":\"call_1\",\"index\":0,\"type\":\"reasoning.encrypted\"}]"
+            }
+          ],
+          "finish_reason": {
+            "kind": "max_tokens"
+          },
+          "usage": {
+            "input_tokens": 60,
+            "output_tokens": 40,
+            "cached_tokens": 0
+          },
+          "model_id": "google/gemini-3.5-flash-lite",
+          "upstream_route": {
+            "provider_receipt": "gen-or-t"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openrouter/reasoning-details-truncated-tool-unary",
+      "description": "The unary form of the same answer gives the same response as the stream",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "google/gemini-3.5-flash-lite",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Count the primes below 50, then call get_weather for Oslo."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 4096,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get weather",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ],
+              "additionalProperties": false
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions",
+            "body_contains": {
+              "model": "google/gemini-3.5-flash-lite"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "gen-or-t",
+              "model": "google/gemini-3.5-flash-lite",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": null,
+                    "reasoning": "Count, then call.",
+                    "reasoning_details": [
+                      {
+                        "type": "reasoning.text",
+                        "text": "Count, then call.",
+                        "format": "google-gemini-v1",
+                        "index": 0
+                      },
+                      {
+                        "type": "reasoning.encrypted",
+                        "data": "CiQBopaque==",
+                        "format": "google-gemini-v1",
+                        "id": "call_1",
+                        "index": 0
+                      }
+                    ],
+                    "tool_calls": [
+                      {
+                        "id": "call_1",
+                        "index": 0,
+                        "type": "function",
+                        "function": {
+                          "name": "get_weather",
+                          "arguments": "{\"ci"
+                        }
+                      }
+                    ]
+                  },
+                  "finish_reason": "length"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 60,
+                "completion_tokens": 40
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "Count, then call."
+            },
+            {
+              "kind": "thinking",
+              "text": "",
+              "encrypted": "[{\"format\":\"google-gemini-v1\",\"index\":0,\"text\":\"Count, then call.\",\"type\":\"reasoning.text\"},{\"data\":\"CiQBopaque==\",\"format\":\"google-gemini-v1\",\"id\":\"call_1\",\"index\":0,\"type\":\"reasoning.encrypted\"}]"
+            }
+          ],
+          "finish_reason": {
+            "kind": "max_tokens"
+          },
+          "usage": {
+            "input_tokens": 60,
+            "output_tokens": 40,
+            "cached_tokens": 0
+          },
+          "model_id": "google/gemini-3.5-flash-lite",
+          "upstream_route": {
+            "provider_receipt": "gen-or-t"
+          }
+        }
+      }
     }
   ]
 }

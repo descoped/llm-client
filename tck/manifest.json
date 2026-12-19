@@ -643,7 +643,9 @@
         "wire/openrouter/reasoning-details-replayed",
         "wire/openrouter/reasoning-details-stream-joined",
         "wire/openrouter/reasoning-text-replayed",
-        "wire/openrouter/reasoning-max"
+        "wire/openrouter/reasoning-max",
+        "wire/openrouter/reasoning-details-truncated-tool-stream",
+        "wire/openrouter/reasoning-details-truncated-tool-unary"
       ]
     },
     {
