@@ -7,6 +7,7 @@ import io.descoped.llm.client.FinishReason;
 import io.descoped.llm.client.LlmProvider;
 import io.descoped.llm.client.LlmRequest;
 import io.descoped.llm.client.LlmResponse;
+import io.descoped.llm.client.MediaSource;
 import io.descoped.llm.client.Message;
 import io.descoped.llm.client.ModelInfo;
 import io.descoped.llm.client.Preflight;
@@ -347,6 +348,19 @@ public final class AnthropicProvider implements LlmProvider {
         }
     }
 
+    private static JsonValue.JsonObject mediaSource(MediaSource source) {
+        return switch (source) {
+            case MediaSource.Base64(var mediaType, var data) ->
+                    JsonValue.objectBuilder()
+                            .put("type", "base64")
+                            .put("media_type", mediaType)
+                            .put("data", data)
+                            .build();
+            case MediaSource.Url(var url) ->
+                    JsonValue.objectBuilder().put("type", "url").put("url", url).build();
+        };
+    }
+
     private static JsonValue.JsonObject buildBody(LlmRequest request, boolean stream) {
         Optional<String> systemText = AdapterSupport.extractSingleSystemText(request.messages());
         List<Message> nonSystem = new ArrayList<>();
@@ -377,6 +391,22 @@ public final class AnthropicProvider implements LlmProvider {
                                             .put("type", "text")
                                             .put("text", text)
                                             .build());
+                    case ContentBlock.Image(var source) ->
+                            blocks.add(
+                                    JsonValue.objectBuilder()
+                                            .put("type", "image")
+                                            .put("source", mediaSource(source))
+                                            .build());
+                    case ContentBlock.Document(var source, var filename) -> {
+                        JsonValue.JsonObject.Builder document =
+                                JsonValue.objectBuilder()
+                                        .put("type", "document")
+                                        .put("source", mediaSource(source));
+                        if (filename != null) {
+                            document.put("title", filename);
+                        }
+                        blocks.add(document.build());
+                    }
                     case ContentBlock.ToolUse(var id, var name, var input, _) ->
                             blocks.add(
                                     JsonValue.objectBuilder()

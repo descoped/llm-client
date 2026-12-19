@@ -44,6 +44,8 @@ import {
   nonNegIntField,
   parseOpenAiError,
   parseOpenAiModelsList,
+  DEFAULT_DOCUMENT_NAME,
+  mediaUrl,
 } from "./shared.js";
 
 export const OPENAI_DEFAULT_BASE_URL = "https://api.openai.com";
@@ -275,6 +277,21 @@ function buildResponsesBody(request: LlmRequest, stream: boolean): Record<string
       switch (block.kind) {
         case "text":
           pendingParts.push({ type: textPartType, text: block.text });
+          break;
+        case "image":
+          pendingParts.push({ type: "input_image", image_url: mediaUrl(block.source) });
+          break;
+        case "document":
+          // The API refuses a filename next to `file_url`, and file data without one.
+          pendingParts.push(
+            block.source.kind === "url"
+              ? { type: "input_file", file_url: block.source.url }
+              : {
+                  type: "input_file",
+                  filename: block.filename ?? DEFAULT_DOCUMENT_NAME,
+                  file_data: mediaUrl(block.source),
+                },
+          );
           break;
         case "tool_use":
           flushParts();

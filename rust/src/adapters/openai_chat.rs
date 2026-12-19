@@ -1,6 +1,6 @@
 use crate::adapters::{
-    encode_path_segment, encode_query_value, is_openai_quota_code, parse_openai_error,
-    parse_openai_models_list,
+    DEFAULT_DOCUMENT_NAME, encode_path_segment, encode_query_value, is_openai_quota_code,
+    media_url, parse_openai_error, parse_openai_models_list,
 };
 use crate::cassette::jcs_canonicalize;
 use crate::credential::{ProviderAuthMode, ProviderCredential};
@@ -485,7 +485,9 @@ fn build_chat_body(
                 for block in &msg.content {
                     match block {
                         ContentBlock::Text { text: t } => text.push_str(t),
-                        ContentBlock::ToolUse { .. }
+                        ContentBlock::Image { .. }
+                        | ContentBlock::Document { .. }
+                        | ContentBlock::ToolUse { .. }
                         | ContentBlock::ToolResult { .. }
                         | ContentBlock::Thinking { .. }
                         | ContentBlock::RedactedThinking { .. } => {
@@ -499,6 +501,8 @@ fn build_chat_body(
             }
             Role::User => {
                 let mut text_parts = String::new();
+                let mut parts: Vec<Value> = Vec::new();
+                let mut has_media = false;
                 for block in &msg.content {
                     match block {
                         ContentBlock::ToolResult {
@@ -517,17 +521,43 @@ fn build_chat_body(
                                 "content": content,
                             }));
                         }
-                        ContentBlock::Text { text } => text_parts.push_str(text),
+                        ContentBlock::Text { text } => {
+                            text_parts.push_str(text);
+                            parts.push(json!({ "type": "text", "text": text }));
+                        }
+                        ContentBlock::Image { source } => {
+                            has_media = true;
+                            parts.push(json!({
+                                "type": "image_url",
+                                "image_url": { "url": media_url(source) },
+                            }));
+                        }
+                        ContentBlock::Document { source, filename } => {
+                            has_media = true;
+                            let mut file = json!({ "file_data": media_url(source) });
+                            let name = match dialect {
+                                ChatDialect::OpenRouter => filename.as_deref(),
+                                ChatDialect::GenericCompat | ChatDialect::Azure => {
+                                    Some(filename.as_deref().unwrap_or(DEFAULT_DOCUMENT_NAME))
+                                }
+                            };
+                            if let Some(name) = name {
+                                file["filename"] = json!(name);
+                            }
+                            parts.push(json!({ "type": "file", "file": file }));
+                        }
                         ContentBlock::ToolUse { .. }
                         | ContentBlock::Thinking { .. }
                         | ContentBlock::RedactedThinking { .. } => {
                             return Err(LlmProviderError::internal(
-                                "user message may contain only text or tool_result blocks",
+                                "user message may contain only text, image, document or tool_result blocks",
                             ));
                         }
                     }
                 }
-                if !text_parts.is_empty() {
+                if has_media {
+                    wire_messages.push(json!({ "role": "user", "content": parts }));
+                } else if !text_parts.is_empty() {
                     wire_messages.push(json!({ "role": "user", "content": text_parts }));
                 }
             }
@@ -569,9 +599,11 @@ fn build_chat_body(
                             }
                         }
                         ContentBlock::Thinking { .. } | ContentBlock::RedactedThinking { .. } => {}
-                        ContentBlock::ToolResult { .. } => {
+                        ContentBlock::Image { .. }
+                        | ContentBlock::Document { .. }
+                        | ContentBlock::ToolResult { .. } => {
                             return Err(LlmProviderError::internal(
-                                "assistant message cannot contain tool_result blocks",
+                                "assistant message cannot contain image, document or tool_result blocks",
                             ));
                         }
                     }

@@ -48,7 +48,9 @@ public record LlmResponse(
         for (ContentBlock block : content) {
             switch (block) {
                 case ContentBlock.Text(var text) -> out.append(text);
-                case ContentBlock.ToolUse _,
+                case ContentBlock.Image _,
+                        ContentBlock.Document _,
+                        ContentBlock.ToolUse _,
                         ContentBlock.ToolResult _,
                         ContentBlock.Thinking _,
                         ContentBlock.RedactedThinking _ -> {}
@@ -69,6 +71,8 @@ public record LlmResponse(
             switch (block) {
                 case ContentBlock.Thinking(var text, _, _) -> out.append(text);
                 case ContentBlock.Text _,
+                        ContentBlock.Image _,
+                        ContentBlock.Document _,
                         ContentBlock.ToolUse _,
                         ContentBlock.ToolResult _,
                         ContentBlock.RedactedThinking _ -> {}
@@ -89,6 +93,8 @@ public record LlmResponse(
             switch (block) {
                 case ContentBlock.ToolUse toolUse -> out.add(toolUse);
                 case ContentBlock.Text _,
+                        ContentBlock.Image _,
+                        ContentBlock.Document _,
                         ContentBlock.ToolResult _,
                         ContentBlock.Thinking _,
                         ContentBlock.RedactedThinking _ -> {}

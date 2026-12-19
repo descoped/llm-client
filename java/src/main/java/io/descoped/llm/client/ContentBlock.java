@@ -7,10 +7,12 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Closed 5-variant conversation content block sum type ({@code spec/v0.1.md} §2.4).
+ * Closed 7-variant conversation content block sum type ({@code spec/v0.1.md} §2.4).
  */
 public sealed interface ContentBlock
         permits ContentBlock.Text,
+                ContentBlock.Image,
+                ContentBlock.Document,
                 ContentBlock.ToolUse,
                 ContentBlock.ToolResult,
                 ContentBlock.Thinking,
@@ -24,6 +26,37 @@ public sealed interface ContentBlock
      */
     static Text text(String text) {
         return new Text(text);
+    }
+
+    /**
+     * Creates an {@link Image} block.
+     *
+     * @param source where the image comes from
+     * @return image block
+     */
+    static Image image(MediaSource source) {
+        return new Image(source);
+    }
+
+    /**
+     * Creates a {@link Document} block without a filename.
+     *
+     * @param source where the PDF comes from
+     * @return document block
+     */
+    static Document document(MediaSource source) {
+        return new Document(source, null);
+    }
+
+    /**
+     * Creates a {@link Document} block.
+     *
+     * @param source where the PDF comes from
+     * @param filename the PDF's filename
+     * @return document block
+     */
+    static Document document(MediaSource source, String filename) {
+        return new Document(source, Objects.requireNonNull(filename, "filename"));
     }
 
     /**
@@ -81,6 +114,21 @@ public sealed interface ContentBlock
         return switch (this) {
             case Text(var text) ->
                     JsonValue.objectBuilder().put("kind", "text").put("text", text).build();
+            case Image(var source) ->
+                    JsonValue.objectBuilder()
+                            .put("kind", "image")
+                            .put("source", source.toJson())
+                            .build();
+            case Document(var source, var filename) -> {
+                var b =
+                        JsonValue.objectBuilder()
+                                .put("kind", "document")
+                                .put("source", source.toJson());
+                if (filename != null) {
+                    b.put("filename", filename);
+                }
+                yield b.build();
+            }
             case ToolUse(var id, var name, var input, var signature) -> {
                 var b =
                         JsonValue.objectBuilder()
@@ -150,6 +198,17 @@ public sealed interface ContentBlock
                                                                 "ContentBlock.text missing 'text'")
                                                         .toException());
                 yield new Text(text);
+            }
+            case "image" -> {
+                rejectUnknownFields(obj, Set.of("kind", "source"), "ContentBlock.image");
+                yield new Image(mediaSource(obj, "ContentBlock.image"));
+            }
+            case "document" -> {
+                rejectUnknownFields(
+                        obj, Set.of("kind", "source", "filename"), "ContentBlock.document");
+                yield new Document(
+                        mediaSource(obj, "ContentBlock.document"),
+                        optString(obj.get("filename"), "filename"));
             }
             case "tool_use" -> {
                 rejectUnknownFields(
@@ -243,6 +302,14 @@ public sealed interface ContentBlock
         };
     }
 
+    private static MediaSource mediaSource(JsonValue.JsonObject obj, String ctx) {
+        JsonValue source = obj.get("source");
+        if (source == null) {
+            throw new LlmProviderError.Configuration(ctx + " missing 'source'").toException();
+        }
+        return MediaSource.fromJson(source);
+    }
+
     private static void rejectUnknownFields(
             JsonValue.JsonObject obj, Set<String> allowed, String ctx) {
         for (String key : obj.fields().keySet()) {
@@ -275,6 +342,32 @@ public sealed interface ContentBlock
         /** Compact constructor checking non-null text. */
         public Text {
             Objects.requireNonNull(text, "text");
+        }
+    }
+
+    /**
+     * An image for the model to read, in a {@link Role#USER} message.
+     *
+     * @param source where the image comes from
+     */
+    record Image(MediaSource source) implements ContentBlock {
+        /** Compact constructor checking non-null source. */
+        public Image {
+            Objects.requireNonNull(source, "source");
+        }
+    }
+
+    /**
+     * A PDF for the model to read, in a {@link Role#USER} message.
+     *
+     * @param source where the PDF comes from
+     * @param filename optional filename
+     */
+    @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+    record Document(MediaSource source, @Nullable String filename) implements ContentBlock {
+        /** Compact constructor checking non-null source. */
+        public Document {
+            Objects.requireNonNull(source, "source");
         }
     }
 

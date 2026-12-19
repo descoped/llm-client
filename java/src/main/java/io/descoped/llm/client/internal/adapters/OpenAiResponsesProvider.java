@@ -7,6 +7,7 @@ import io.descoped.llm.client.FinishReason;
 import io.descoped.llm.client.LlmProvider;
 import io.descoped.llm.client.LlmRequest;
 import io.descoped.llm.client.LlmResponse;
+import io.descoped.llm.client.MediaSource;
 import io.descoped.llm.client.Message;
 import io.descoped.llm.client.ModelInfo;
 import io.descoped.llm.client.Preflight;
@@ -261,6 +262,30 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                     JsonValue.objectBuilder()
                                             .put("type", textPartType)
                                             .put("text", text)
+                                            .build());
+                    case ContentBlock.Image(var source) ->
+                            pendingParts.add(
+                                    JsonValue.objectBuilder()
+                                            .put("type", "input_image")
+                                            .put("image_url", AdapterSupport.mediaUrl(source))
+                                            .build());
+                    // The API refuses a filename next to file_url, and file data without one.
+                    case ContentBlock.Document(MediaSource.Url(var url), _) ->
+                            pendingParts.add(
+                                    JsonValue.objectBuilder()
+                                            .put("type", "input_file")
+                                            .put("file_url", url)
+                                            .build());
+                    case ContentBlock.Document(MediaSource.Base64 source, var filename) ->
+                            pendingParts.add(
+                                    JsonValue.objectBuilder()
+                                            .put("type", "input_file")
+                                            .put(
+                                                    "filename",
+                                                    filename != null
+                                                            ? filename
+                                                            : AdapterSupport.DEFAULT_DOCUMENT_NAME)
+                                            .put("file_data", AdapterSupport.mediaUrl(source))
                                             .build());
                     case ContentBlock.ToolUse(var id, var name, var input, _) -> {
                         flushParts(roleStr, pendingParts, inputItems);

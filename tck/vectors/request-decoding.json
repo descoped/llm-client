@@ -97,6 +97,47 @@
         "tool_choice": { "kind": "tool", "name": "get_weather", "strict": true }
       },
       "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/request/ok-document-source-base64",
+      "description": "A document block with base64 data and a filename decodes",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "document",
+                "source": { "kind": "base64", "media_type": "application/pdf", "data": "JVBERi0xLjQK" },
+                "filename": "invoice.pdf"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/request/err-unknown-key-on-source-url",
+      "description": "A source of kind url with a media_type is refused, not read without it",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "image",
+                "source": { "kind": "url", "url": "https://example.com/photo.jpg", "media_type": "image/jpeg" }
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64
+      },
+      "expected": { "ok": false }
     }
   ]
 }

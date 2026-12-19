@@ -348,7 +348,7 @@ func (s *CapabilitySet) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// ContentBlock is a closed sum type (5 variants) sealed by an unexported marker method.
+// ContentBlock is a closed sum type (7 variants) sealed by an unexported marker method.
 type ContentBlock interface {
 	isContentBlock()
 	ContentBlockKind() string
@@ -366,6 +366,119 @@ func (b TextBlock) MarshalJSON() ([]byte, error) {
 		Kind string `json:"kind"`
 		Text string `json:"text"`
 	}{Kind: "text", Text: b.Text})
+}
+
+// MediaSource is where the bytes of an ImageBlock or a DocumentBlock come from: a closed sum type
+// (Base64Source, URLSource) sealed by an unexported marker method.
+type MediaSource interface {
+	isMediaSource()
+	MediaSourceKind() string
+}
+
+// Base64Source is the bytes themselves.
+type Base64Source struct {
+	// MediaType is the IANA media type, such as image/png.
+	MediaType string
+	// Data is the bytes in standard base64 with padding (RFC 4648 section 4).
+	Data string
+}
+
+func (Base64Source) isMediaSource()          {}
+func (Base64Source) MediaSourceKind() string { return "base64" }
+
+func (s Base64Source) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Kind      string `json:"kind"`
+		MediaType string `json:"media_type"`
+		Data      string `json:"data"`
+	}{Kind: "base64", MediaType: s.MediaType, Data: s.Data})
+}
+
+// URLSource is a public address the provider fetches; the library never fetches it.
+type URLSource struct {
+	URL string
+}
+
+func (URLSource) isMediaSource()          {}
+func (URLSource) MediaSourceKind() string { return "url" }
+
+func (s URLSource) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Kind string `json:"kind"`
+		URL  string `json:"url"`
+	}{Kind: "url", URL: s.URL})
+}
+
+func UnmarshalMediaSource(data []byte) (MediaSource, error) {
+	kind, raw, err := decodeTaggedObject(data)
+	if err != nil {
+		return nil, err
+	}
+	required := func(key string) (string, error) {
+		v, ok := raw[key]
+		if !ok {
+			return "", fmt.Errorf("%s source missing required field %q", kind, key)
+		}
+		return decodeExactString(v)
+	}
+	switch kind {
+	case "base64":
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "media_type", "data")); err != nil {
+			return nil, err
+		}
+		mediaType, err := required("media_type")
+		if err != nil {
+			return nil, err
+		}
+		content, err := required("data")
+		if err != nil {
+			return nil, err
+		}
+		return Base64Source{MediaType: mediaType, Data: content}, nil
+	case "url":
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "url")); err != nil {
+			return nil, err
+		}
+		url, err := required("url")
+		if err != nil {
+			return nil, err
+		}
+		return URLSource{URL: url}, nil
+	default:
+		return nil, fmt.Errorf("unknown media source kind %q", kind)
+	}
+}
+
+// ImageBlock is an image for the model to read, in a RoleUser message.
+type ImageBlock struct {
+	Source MediaSource
+}
+
+func (ImageBlock) isContentBlock()          {}
+func (ImageBlock) ContentBlockKind() string { return "image" }
+
+func (b ImageBlock) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Kind   string      `json:"kind"`
+		Source MediaSource `json:"source"`
+	}{Kind: "image", Source: b.Source})
+}
+
+// DocumentBlock is a PDF for the model to read, in a RoleUser message.
+type DocumentBlock struct {
+	Source   MediaSource
+	Filename *string
+}
+
+func (DocumentBlock) isContentBlock()          {}
+func (DocumentBlock) ContentBlockKind() string { return "document" }
+
+func (b DocumentBlock) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Kind     string      `json:"kind"`
+		Source   MediaSource `json:"source"`
+		Filename *string     `json:"filename,omitempty"`
+	}{Kind: "document", Source: b.Source, Filename: b.Filename})
 }
 
 type ToolUseBlock struct {
@@ -478,6 +591,40 @@ func UnmarshalContentBlock(data []byte) (ContentBlock, error) {
 			return nil, err
 		}
 		return TextBlock{Text: text}, nil
+	case "image":
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "source")); err != nil {
+			return nil, err
+		}
+		sourceRaw, ok := raw["source"]
+		if !ok {
+			return nil, fmt.Errorf("image block missing required field \"source\"")
+		}
+		source, err := UnmarshalMediaSource(sourceRaw)
+		if err != nil {
+			return nil, err
+		}
+		return ImageBlock{Source: source}, nil
+	case "document":
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "source", "filename")); err != nil {
+			return nil, err
+		}
+		sourceRaw, ok := raw["source"]
+		if !ok {
+			return nil, fmt.Errorf("document block missing required field \"source\"")
+		}
+		source, err := UnmarshalMediaSource(sourceRaw)
+		if err != nil {
+			return nil, err
+		}
+		var filename *string
+		if nameRaw, ok := raw["filename"]; ok && !isJSONNull(nameRaw) {
+			name, err := decodeExactString(nameRaw)
+			if err != nil {
+				return nil, err
+			}
+			filename = &name
+		}
+		return DocumentBlock{Source: source, Filename: filename}, nil
 	case "tool_use":
 		if err := checkAllowedKeys(raw, allowedKeys("kind", "id", "name", "input", "signature")); err != nil {
 			return nil, err
@@ -1429,7 +1576,7 @@ func (r LlmResponse) Text() string {
 		switch b := block.(type) {
 		case TextBlock:
 			out.WriteString(b.Text)
-		case ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock:
+		case ImageBlock, DocumentBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock:
 		}
 	}
 	return out.String()
@@ -1443,7 +1590,7 @@ func (r LlmResponse) Thinking() string {
 		switch b := block.(type) {
 		case ThinkingBlock:
 			out.WriteString(b.Text)
-		case TextBlock, ToolUseBlock, ToolResultBlock, RedactedThinkingBlock:
+		case TextBlock, ImageBlock, DocumentBlock, ToolUseBlock, ToolResultBlock, RedactedThinkingBlock:
 		}
 	}
 	return out.String()
@@ -1456,7 +1603,7 @@ func (r LlmResponse) ToolUses() []ToolUseBlock {
 		switch b := block.(type) {
 		case ToolUseBlock:
 			out = append(out, b)
-		case TextBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock:
+		case TextBlock, ImageBlock, DocumentBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock:
 		}
 	}
 	return out

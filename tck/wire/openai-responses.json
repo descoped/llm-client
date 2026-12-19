@@ -6512,6 +6512,114 @@
           }
         ]
       }
+    },
+    {
+      "id": "wire/openai-responses/image-and-document-input",
+      "description": "Images and PDFs, as data and by URL, keep their place among the text parts of the user message; a file sent as data always has a filename, a file by URL never",
+      "mode": "unary",
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              { "kind": "text", "text": "Compare these." },
+              {
+                "kind": "image",
+                "source": {
+                  "kind": "base64",
+                  "media_type": "image/png",
+                  "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+                }
+              },
+              { "kind": "image", "source": { "kind": "url", "url": "https://example.com/photo.jpg" } },
+              {
+                "kind": "document",
+                "source": { "kind": "base64", "media_type": "application/pdf", "data": "JVBERi0xLjQK" },
+                "filename": "invoice.pdf"
+              },
+              {
+                "kind": "document",
+                "source": { "kind": "base64", "media_type": "application/pdf", "data": "JVBERi0xLjQK" }
+              },
+              {
+                "kind": "document",
+                "source": { "kind": "url", "url": "https://example.com/report.pdf" },
+                "filename": "report.pdf"
+              },
+              { "kind": "text", "text": "Answer in one word." }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "body": {
+              "model": "gpt-6.2-sol",
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    { "type": "input_text", "text": "Compare these." },
+                    {
+                      "type": "input_image",
+                      "image_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+                    },
+                    { "type": "input_image", "image_url": "https://example.com/photo.jpg" },
+                    {
+                      "type": "input_file",
+                      "filename": "invoice.pdf",
+                      "file_data": "data:application/pdf;base64,JVBERi0xLjQK"
+                    },
+                    {
+                      "type": "input_file",
+                      "filename": "document.pdf",
+                      "file_data": "data:application/pdf;base64,JVBERi0xLjQK"
+                    },
+                    { "type": "input_file", "file_url": "https://example.com/report.pdf" },
+                    { "type": "input_text", "text": "Answer in one word." }
+                  ]
+                }
+              ],
+              "max_output_tokens": 64,
+              "store": false,
+              "stream": false
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_req",
+              "model": "gpt-6.2-sol",
+              "status": "completed",
+              "output": [
+                { "type": "message", "role": "assistant", "content": [{ "type": "output_text", "text": "No" }] }
+              ],
+              "usage": { "input_tokens": 50, "output_tokens": 9 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "No" }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "model_id": "gpt-6.2-sol"
+        }
+      }
     }
   ]
 }

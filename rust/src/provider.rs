@@ -7,8 +7,8 @@ use crate::profile::ProviderKind;
 use crate::retry::{RateLimitRetry, RetryPolicy};
 use crate::schema::validate_dialect;
 use crate::types::{
-    LlmRequest, LlmResponse, ModelInfo, ProviderCapability, ReasoningEffort, ResponseFormat,
-    StreamingChunk,
+    ContentBlock, LlmRequest, LlmResponse, MediaSource, ModelInfo, ProviderCapability,
+    ReasoningEffort, ResponseFormat, Role, StreamingChunk,
 };
 use futures_core::Stream;
 use serde_json::Value;
@@ -229,6 +229,68 @@ pub fn preflight_check(
         | ProviderKind::OpenaiCompatible
         | ProviderKind::Openrouter
         | ProviderKind::Anthropic => {}
+    }
+    for message in &request.messages {
+        for block in &message.content {
+            check_media(provider, message.role, block)?;
+        }
+    }
+    Ok(())
+}
+
+/// Refuses an image or a document that no provider of this kind can be sent (§2.5, step 9).
+fn check_media(
+    provider: &dyn LlmProvider,
+    role: Role,
+    block: &ContentBlock,
+) -> Result<(), LlmProviderError> {
+    let (source, document) = match block {
+        ContentBlock::Image { source } => (source, false),
+        ContentBlock::Document { source, .. } => (source, true),
+        ContentBlock::Text { .. }
+        | ContentBlock::ToolUse { .. }
+        | ContentBlock::ToolResult { .. }
+        | ContentBlock::Thinking { .. }
+        | ContentBlock::RedactedThinking { .. } => return Ok(()),
+    };
+    if role != Role::User {
+        return Err(LlmProviderError::configuration(
+            "image and document blocks belong in user messages",
+        ));
+    }
+    match source {
+        MediaSource::Base64 { media_type, .. } if document => {
+            if media_type != "application/pdf" {
+                return Err(LlmProviderError::configuration(
+                    "a document must have the media type application/pdf",
+                ));
+            }
+        }
+        MediaSource::Base64 { media_type, .. } => {
+            let image = media_type.strip_prefix("image/").is_some_and(|subtype| {
+                !subtype.is_empty()
+                    && subtype
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"!#$&-^_.+".contains(&b))
+            });
+            if !image {
+                return Err(LlmProviderError::configuration(
+                    "an image must have an image media type, such as image/png",
+                ));
+            }
+        }
+        MediaSource::Url { .. } => {
+            if document && provider.kind() == ProviderKind::OpenaiCompatible {
+                return Err(LlmProviderError::configuration(
+                    "Chat Completions takes a PDF only as base64 data, not by URL",
+                ));
+            }
+            if !document && provider.auth_mode() == ProviderAuthMode::GcpAdc {
+                return Err(LlmProviderError::configuration(
+                    "Agent Platform needs the media type of an image by URL; send the image as base64 data",
+                ));
+            }
+        }
     }
     Ok(())
 }

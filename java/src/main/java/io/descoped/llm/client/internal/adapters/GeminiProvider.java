@@ -7,6 +7,7 @@ import io.descoped.llm.client.FinishReason;
 import io.descoped.llm.client.LlmProvider;
 import io.descoped.llm.client.LlmRequest;
 import io.descoped.llm.client.LlmResponse;
+import io.descoped.llm.client.MediaSource;
 import io.descoped.llm.client.Message;
 import io.descoped.llm.client.ModelInfo;
 import io.descoped.llm.client.Preflight;
@@ -44,6 +45,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Google Gemini Developer API and Vertex AI ({@code gcp_adc}) adapter ({@code spec/v0.1.md} §7).
@@ -397,6 +399,30 @@ public final class GeminiProvider implements LlmProvider {
         return id;
     }
 
+    /** A source as one part. {@code urlType} is the media type sent with a URL, when known. */
+    private static JsonValue.JsonObject mediaPart(MediaSource source, @Nullable String urlType) {
+        return switch (source) {
+            case MediaSource.Base64(var mediaType, var data) ->
+                    JsonValue.objectBuilder()
+                            .put(
+                                    "inlineData",
+                                    JsonValue.objectBuilder()
+                                            .put("mimeType", mediaType)
+                                            .put("data", data)
+                                            .build())
+                            .build();
+            case MediaSource.Url(var url) -> {
+                JsonValue.JsonObject.Builder file = JsonValue.objectBuilder();
+                if (urlType != null) {
+                    file.put("mimeType", urlType);
+                }
+                yield JsonValue.objectBuilder()
+                        .put("fileData", file.put("fileUri", url).build())
+                        .build();
+            }
+        };
+    }
+
     private static JsonValue.JsonObject buildBody(LlmRequest request) {
         Optional<String> systemText = AdapterSupport.extractSingleSystemText(request.messages());
 
@@ -425,6 +451,9 @@ public final class GeminiProvider implements LlmProvider {
                 switch (block) {
                     case ContentBlock.Text(var text) ->
                             parts.add(JsonValue.objectBuilder().put("text", text).build());
+                    case ContentBlock.Image(var source) -> parts.add(mediaPart(source, null));
+                    case ContentBlock.Document(var source, _) ->
+                            parts.add(mediaPart(source, "application/pdf"));
                     case ContentBlock.Thinking(var text, var signature, _) -> {
                         JsonValue.JsonObject.Builder p =
                                 JsonValue.objectBuilder()

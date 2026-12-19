@@ -19,6 +19,7 @@ import {
   rejectUnknownKeys,
   type Sampling,
   type ToolChoice,
+  type MediaSource,
 } from "./types.js";
 
 /**
@@ -62,10 +63,29 @@ export function jcsCanonicalize(value: JsonValue): string {
   return `{${parts.join(",")}}`;
 }
 
+function serializeMediaSource(source: MediaSource): JsonObject {
+  switch (source.kind) {
+    case "base64":
+      return { kind: "base64", media_type: source.media_type, data: source.data };
+    case "url":
+      return { kind: "url", url: source.url };
+    default:
+      return assertNever(source, "unhandled MediaSource");
+  }
+}
+
 function serializeContentBlock(block: ContentBlock): JsonObject {
   switch (block.kind) {
     case "text":
       return { kind: "text", text: block.text };
+    case "image":
+      return { kind: "image", source: serializeMediaSource(block.source) };
+    case "document":
+      return {
+        kind: "document",
+        source: serializeMediaSource(block.source),
+        ...(block.filename !== undefined ? { filename: block.filename } : {}),
+      };
     case "tool_use":
       return {
         kind: "tool_use",

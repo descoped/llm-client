@@ -11,6 +11,7 @@ from typing import Any, ClassVar, assert_never
 from urllib.parse import quote, quote_plus
 
 from descoped_llm_client.adapters._common import (
+    DEFAULT_DOCUMENT_NAME,
     as_nonneg_int,
     as_token_count,
     classify_generic_status,
@@ -19,6 +20,7 @@ from descoped_llm_client.adapters._common import (
     is_openai_quota_code,
     json_body,
     json_in_string,
+    media_url,
     parse_openai_error,
     parse_openai_models_list,
     require_well_formed,
@@ -45,11 +47,13 @@ from descoped_llm_client.schema import is_strict_conformant
 from descoped_llm_client.sse import SseEvent
 from descoped_llm_client.types import (
     ContentBlock,
+    DocumentBlock,
     FinishReason,
     FinishReasonEndTurn,
     FinishReasonFiltered,
     FinishReasonMaxTokens,
     FinishReasonToolUse,
+    ImageBlock,
     LlmRequest,
     LlmResponse,
     MessageDeltaChunk,
@@ -505,7 +509,9 @@ def _build_chat_body(
                         case TextBlock(text=text):
                             sys_parts.append(text)
                         case (
-                            ToolUseBlock()
+                            ImageBlock()
+                            | DocumentBlock()
+                            | ToolUseBlock()
                             | ToolResultBlock()
                             | ThinkingBlock()
                             | RedactedThinkingBlock()
@@ -518,6 +524,8 @@ def _build_chat_body(
                 wire_messages.append({"role": "system", "content": "".join(sys_parts)})
             case Role.USER:
                 user_parts: list[str] = []
+                media_parts: list[dict[str, Any]] = []
+                has_media = False
                 for block in msg.content:
                     match block:
                         case ToolResultBlock(tool_use_id=tid, output=output, is_error=is_error):
@@ -531,14 +539,31 @@ def _build_chat_body(
                             )
                         case TextBlock(text=text):
                             user_parts.append(text)
+                            media_parts.append({"type": "text", "text": text})
+                        case ImageBlock(source=source):
+                            has_media = True
+                            media_parts.append(
+                                {"type": "image_url", "image_url": {"url": media_url(source)}}
+                            )
+                        case DocumentBlock(source=source, filename=filename):
+                            has_media = True
+                            file = {"file_data": media_url(source)}
+                            if filename is None and dialect is not _ChatDialect.OPENROUTER:
+                                filename = DEFAULT_DOCUMENT_NAME
+                            if filename is not None:
+                                file["filename"] = filename
+                            media_parts.append({"type": "file", "file": file})
                         case ToolUseBlock() | ThinkingBlock() | RedactedThinkingBlock():
                             raise LlmProviderError.internal(
-                                "user message may contain only text or tool_result blocks"
+                                "user message may contain only text, image, document "
+                                "or tool_result blocks"
                             )
                         case _:
                             assert_never(block)
                 user_text = "".join(user_parts)
-                if user_text:
+                if has_media:
+                    wire_messages.append({"role": "user", "content": media_parts})
+                elif user_text:
                     wire_messages.append({"role": "user", "content": user_text})
             case Role.ASSISTANT:
                 asst_parts: list[str] = []
@@ -568,9 +593,10 @@ def _build_chat_body(
                             reasoning_details.extend(_parse_reasoning_details(encrypted))
                         case ThinkingBlock() | RedactedThinkingBlock():
                             pass
-                        case ToolResultBlock():
+                        case ImageBlock() | DocumentBlock() | ToolResultBlock():
                             raise LlmProviderError.internal(
-                                "assistant message cannot contain tool_result blocks"
+                                "assistant message cannot contain image, document "
+                                "or tool_result blocks"
                             )
                         case _:
                             assert_never(block)

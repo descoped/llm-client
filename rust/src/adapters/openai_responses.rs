@@ -1,5 +1,6 @@
 use crate::adapters::{
-    extract_single_system_text, is_openai_quota_code, parse_openai_error, parse_openai_models_list,
+    DEFAULT_DOCUMENT_NAME, extract_single_system_text, is_openai_quota_code, media_url,
+    parse_openai_error, parse_openai_models_list,
 };
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::egress::{
@@ -11,8 +12,9 @@ use crate::provider::{ChunkStream, ClientOptions, LlmProvider, preflight_check};
 use crate::schema::is_strict_conformant;
 use crate::sse::SseEvent;
 use crate::types::{
-    ContentBlock, FinishReason, LlmRequest, LlmResponse, ModelInfo, ProviderCapability,
-    ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice,
+    ContentBlock, FinishReason, LlmRequest, LlmResponse, MediaSource, ModelInfo,
+    ProviderCapability, ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage,
+    ToolChoice,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -251,6 +253,23 @@ fn build_responses_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
             match block {
                 ContentBlock::Text { text } => {
                     pending_parts.push(json!({ "type": text_part_type, "text": text }));
+                }
+                ContentBlock::Image { source } => {
+                    pending_parts
+                        .push(json!({ "type": "input_image", "image_url": media_url(source) }));
+                }
+                ContentBlock::Document { source, filename } => {
+                    pending_parts.push(match source {
+                        MediaSource::Base64 { .. } => json!({
+                            "type": "input_file",
+                            "filename": filename.as_deref().unwrap_or(DEFAULT_DOCUMENT_NAME),
+                            "file_data": media_url(source),
+                        }),
+                        // The API refuses a filename next to `file_url`.
+                        MediaSource::Url { url } => {
+                            json!({ "type": "input_file", "file_url": url })
+                        }
+                    });
                 }
                 ContentBlock::ToolUse {
                     id, name, input, ..

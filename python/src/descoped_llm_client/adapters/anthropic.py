@@ -35,15 +35,19 @@ from descoped_llm_client.provider import (
 )
 from descoped_llm_client.sse import SseEvent
 from descoped_llm_client.types import (
+    Base64Source,
     ContentBlock,
+    DocumentBlock,
     FinishReason,
     FinishReasonEndTurn,
     FinishReasonFiltered,
     FinishReasonMaxTokens,
     FinishReasonStopSequence,
     FinishReasonToolUse,
+    ImageBlock,
     LlmRequest,
     LlmResponse,
+    MediaSource,
     MessageDeltaChunk,
     ModelIdChunk,
     ModelInfo,
@@ -79,6 +83,7 @@ from descoped_llm_client.types import (
     ToolUseDeltaChunk,
     ToolUseStartChunk,
     ToolUseStopChunk,
+    UrlSource,
     _loads_strict_json,
 )
 
@@ -339,6 +344,16 @@ class AnthropicProvider(LlmProvider):
             await self._egress.aclose()
 
 
+def _media_source(source: MediaSource) -> dict[str, Any]:
+    match source:
+        case Base64Source(media_type=media_type, data=data):
+            return {"type": "base64", "media_type": media_type, "data": data}
+        case UrlSource(url=url):
+            return {"type": "url", "url": url}
+        case _:
+            assert_never(source)
+
+
 def _build_anthropic_body(request: LlmRequest, *, stream: bool) -> dict[str, Any]:
     system_text = extract_single_system_text(request.messages)
     non_system = [m for m in request.messages if m.role is not Role.SYSTEM]
@@ -362,6 +377,16 @@ def _build_anthropic_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
             match block:
                 case TextBlock(text=text):
                     blocks.append({"type": "text", "text": text})
+                case ImageBlock(source=source):
+                    blocks.append({"type": "image", "source": _media_source(source)})
+                case DocumentBlock(source=source, filename=filename):
+                    document: dict[str, Any] = {
+                        "type": "document",
+                        "source": _media_source(source),
+                    }
+                    if filename is not None:
+                        document["title"] = filename
+                    blocks.append(document)
                 case ToolUseBlock(id=id_, name=name, input=inp):
                     blocks.append(
                         {

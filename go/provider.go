@@ -8,6 +8,7 @@ import (
 	"iter"
 	"math"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -311,6 +312,13 @@ func PreflightCheck(ctx context.Context, provider LlmProvider, req LlmRequest, s
 		}
 	case ProviderKindAnthropic:
 	}
+	for _, msg := range req.Messages {
+		for _, block := range msg.Content {
+			if err := checkMedia(provider, msg.Role, block); err != nil {
+				return err
+			}
+		}
+	}
 	if err := refuseNonValueVariants(req); err != nil {
 		return err
 	}
@@ -318,6 +326,50 @@ func PreflightCheck(ctx context.Context, provider LlmProvider, req LlmRequest, s
 		return NewConfigurationError(errNotWellFormed)
 	}
 	return nil
+}
+
+// imageMediaType matches an image media type: image/ and a subtype in RFC 6838's characters.
+var imageMediaType = regexp.MustCompile(`^image/[A-Za-z0-9!#$&^_.+-]+$`)
+
+// checkMedia refuses an image or a document that no provider of this kind can be sent (spec §2.5,
+// step 9).
+func checkMedia(provider LlmProvider, role Role, block ContentBlock) error {
+	switch b := block.(type) {
+	case ImageBlock:
+		if role != RoleUser {
+			return errMediaOutsideUser()
+		}
+		switch s := b.Source.(type) {
+		case Base64Source:
+			if !imageMediaType.MatchString(s.MediaType) {
+				return NewConfigurationError("an image must have an image media type, such as image/png")
+			}
+		case URLSource:
+			if provider.AuthMode() == AuthModeGCPADC {
+				return NewConfigurationError("Agent Platform needs the media type of an image by URL; send the image as base64 data")
+			}
+		}
+	case DocumentBlock:
+		if role != RoleUser {
+			return errMediaOutsideUser()
+		}
+		switch s := b.Source.(type) {
+		case Base64Source:
+			if s.MediaType != "application/pdf" {
+				return NewConfigurationError("a document must have the media type application/pdf")
+			}
+		case URLSource:
+			if provider.Kind() == ProviderKindOpenAICompatible {
+				return NewConfigurationError("Chat Completions takes a PDF only as base64 data, not by URL")
+			}
+		}
+	case TextBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock:
+	}
+	return nil
+}
+
+func errMediaOutsideUser() error {
+	return NewConfigurationError("image and document blocks belong in user messages")
 }
 
 // visit identifies a map, slice or pointer that wellFormedText has entered.
@@ -388,7 +440,7 @@ func wellFormedText(v reflect.Value, seen map[visit]bool) bool {
 }
 
 // refuseNonValueVariants fails closed on request values that satisfy a closed type but that no
-// adapter matches. The sum types (ToolChoice, ResponseFormat, ContentBlock) are matched as values, so
+// adapter matches. The sum types (ToolChoice, ResponseFormat, ContentBlock, MediaSource) are matched as values, so
 // &ToolChoiceNone{} would satisfy ToolChoice, match no case, and be silently ignored. Role and
 // ReasoningEffort are string types, so a Go literal can hold a value outside their vocabulary that
 // an adapter would drop or send as another value. Go-only, so it runs after the normative guards and
@@ -411,9 +463,23 @@ func refuseNonValueVariants(req LlmRequest) error {
 			if block == nil || isPointerVariant(block) {
 				return NewConfigurationError("message content must be ContentBlock values, not nil or pointers")
 			}
+			if source, isMedia := mediaSourceOf(block); isMedia && (source == nil || isPointerVariant(source)) {
+				return NewConfigurationError("an image or document source must be a MediaSource value, not nil or a pointer")
+			}
 		}
 	}
 	return nil
+}
+
+func mediaSourceOf(block ContentBlock) (MediaSource, bool) {
+	switch b := block.(type) {
+	case ImageBlock:
+		return b.Source, true
+	case DocumentBlock:
+		return b.Source, true
+	case TextBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock:
+	}
+	return nil, false
 }
 
 func isPointerVariant(v any) bool {

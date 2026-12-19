@@ -12,8 +12,9 @@ use crate::provider::{
 };
 use crate::sse::SseEvent;
 use crate::types::{
-    ContentBlock, FinishReason, LlmRequest, LlmResponse, ModelInfo, ProviderCapability,
-    ReasoningEffort, ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice,
+    ContentBlock, FinishReason, LlmRequest, LlmResponse, MediaSource, ModelInfo,
+    ProviderCapability, ReasoningEffort, ResponseFormat, Role, SafetyCategory, StreamingChunk,
+    TokenUsage, ToolChoice,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -341,6 +342,22 @@ fn outbound_call_id(id: &str) -> Option<&str> {
     }
 }
 
+/// A source as one part. `url_type` is the media type sent with a URL, when the block tells it.
+fn media_part(source: &MediaSource, url_type: Option<&str>) -> Value {
+    match source {
+        MediaSource::Base64 { media_type, data } => {
+            json!({ "inlineData": { "mimeType": media_type, "data": data } })
+        }
+        MediaSource::Url { url } => {
+            let mut file = json!({ "fileUri": url });
+            if let Some(media_type) = url_type {
+                file["mimeType"] = json!(media_type);
+            }
+            json!({ "fileData": file })
+        }
+    }
+}
+
 fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
     let system_text = extract_single_system_text(&request.messages)?;
 
@@ -368,6 +385,10 @@ fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
             match block {
                 ContentBlock::Text { text } => {
                     parts.push(json!({ "text": text }));
+                }
+                ContentBlock::Image { source } => parts.push(media_part(source, None)),
+                ContentBlock::Document { source, .. } => {
+                    parts.push(media_part(source, Some("application/pdf")));
                 }
                 ContentBlock::Thinking {
                     text, signature, ..

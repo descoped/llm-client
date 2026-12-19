@@ -31,6 +31,7 @@ import {
   type StreamingChunk,
   type TokenUsage,
   parseWireJson,
+  type MediaSource,
 } from "../types.js";
 import {
   asNonEmptyString,
@@ -377,6 +378,23 @@ function outboundCallId(id: string): string | undefined {
   return id;
 }
 
+/** A source as one part. `urlType` is the media type sent with a URL, when the block tells it. */
+function mediaPart(source: MediaSource, urlType?: string): Record<string, unknown> {
+  switch (source.kind) {
+    case "base64":
+      return { inlineData: { mimeType: source.media_type, data: source.data } };
+    case "url":
+      return {
+        fileData: {
+          ...(urlType !== undefined ? { mimeType: urlType } : {}),
+          fileUri: source.url,
+        },
+      };
+    default:
+      return assertNever(source, "unhandled MediaSource");
+  }
+}
+
 function buildGeminiBody(request: LlmRequest): Record<string, unknown> {
   const systemText = extractSingleSystemText(request.messages);
 
@@ -411,6 +429,12 @@ function buildGeminiBody(request: LlmRequest): Record<string, unknown> {
       switch (block.kind) {
         case "text":
           parts.push({ text: block.text });
+          break;
+        case "image":
+          parts.push(mediaPart(block.source));
+          break;
+        case "document":
+          parts.push(mediaPart(block.source, "application/pdf"));
           break;
         case "thinking": {
           const p: Record<string, unknown> = { thought: true, text: block.text };

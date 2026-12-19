@@ -2467,6 +2467,8 @@ fn closed_vocabulary_exhaustive_canaries() {
     for c in _cb {
         match c {
             ContentBlock::Text { .. }
+            | ContentBlock::Image { .. }
+            | ContentBlock::Document { .. }
             | ContentBlock::ToolUse { .. }
             | ContentBlock::ToolResult { .. }
             | ContentBlock::Thinking { .. }

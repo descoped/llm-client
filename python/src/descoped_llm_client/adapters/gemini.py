@@ -36,14 +36,18 @@ from descoped_llm_client.provider import (
 )
 from descoped_llm_client.sse import SseEvent
 from descoped_llm_client.types import (
+    Base64Source,
     ContentBlock,
+    DocumentBlock,
     FinishReason,
     FinishReasonEndTurn,
     FinishReasonFiltered,
     FinishReasonMaxTokens,
     FinishReasonToolUse,
+    ImageBlock,
     LlmRequest,
     LlmResponse,
+    MediaSource,
     MessageDeltaChunk,
     ModelIdChunk,
     ModelInfo,
@@ -79,6 +83,7 @@ from descoped_llm_client.types import (
     ToolUseSignatureChunk,
     ToolUseStartChunk,
     ToolUseStopChunk,
+    UrlSource,
     _loads_strict_json,
 )
 
@@ -384,6 +389,20 @@ def _outbound_call_id(id_: str) -> str | None:
     return id_
 
 
+def _media_part(source: MediaSource, url_type: str | None = None) -> dict[str, Any]:
+    """One part; ``url_type`` is the media type sent with a URL, when the block tells it."""
+    match source:
+        case Base64Source(media_type=media_type, data=data):
+            return {"inlineData": {"mimeType": media_type, "data": data}}
+        case UrlSource(url=url):
+            file = {"fileUri": url}
+            if url_type is not None:
+                file["mimeType"] = url_type
+            return {"fileData": file}
+        case _:
+            assert_never(source)
+
+
 def _build_gemini_body(request: LlmRequest) -> dict[str, Any]:
     system_text = extract_single_system_text(request.messages)
 
@@ -412,6 +431,10 @@ def _build_gemini_body(request: LlmRequest) -> dict[str, Any]:
             match block:
                 case TextBlock(text=text):
                     parts.append({"text": text})
+                case ImageBlock(source=source):
+                    parts.append(_media_part(source))
+                case DocumentBlock(source=source):
+                    parts.append(_media_part(source, "application/pdf"))
                 case ThinkingBlock(text=text, signature=sig):
                     p: dict[str, Any] = {"thought": True, "text": text}
                     if sig:

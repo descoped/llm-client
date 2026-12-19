@@ -619,7 +619,14 @@ func smokeProviderError(err error) *LlmProviderError {
 // vendor's choice per model, reported as refused_by_model rather than failed.
 func smokeRefusedByModel(err error) bool {
 	pe := smokeProviderError(err)
-	if pe == nil || pe.Kind != ErrKindStatus || pe.Status != 400 {
+	if pe == nil || pe.Kind != ErrKindStatus {
+		return false
+	}
+	// OpenRouter, for a model none of whose hosts takes the input.
+	if pe.Status == 404 {
+		return strings.Contains(pe.Message, "No endpoints found that support")
+	}
+	if pe.Status != 400 {
 		return false
 	}
 	m := strings.ToLower(pe.Message)
@@ -680,6 +687,35 @@ func readSmokeTools(t *testing.T) smokeToolDoc {
 	dec.UseNumber()
 	var doc smokeToolDoc
 	if err := dec.Decode(&doc); err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+// smokeMediaDoc is tck/smoke-media.json: a question about an image and a PDF, and what the answer
+// names.
+type smokeMediaDoc struct {
+	Question string `json:"question"`
+	Image    struct {
+		MediaType string `json:"media_type"`
+		Data      string `json:"data"`
+	} `json:"image"`
+	Document struct {
+		MediaType string `json:"media_type"`
+		Data      string `json:"data"`
+		Filename  string `json:"filename"`
+	} `json:"document"`
+	AnswerContains []string `json:"answer_contains"`
+}
+
+func readSmokeMedia(t *testing.T) smokeMediaDoc {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(repoRoot(t), "tck", "smoke-media.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc smokeMediaDoc
+	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatal(err)
 	}
 	return doc
@@ -1089,6 +1125,37 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 			}
 			logSmokeOK(t, targetName, model, "tool_loop", usages...)
 		}},
+		// media_input: an image and a PDF as data, in one message with a question about both. A
+		// model that takes no images refuses it.
+		{"media_input", func(t *testing.T) {
+			doc := readSmokeMedia(t)
+			resp, err := direct.Dispatch(ctx, LlmRequest{
+				Model: model,
+				Messages: []Message{{Role: RoleUser, Content: []ContentBlock{
+					ImageBlock{Source: Base64Source{MediaType: doc.Image.MediaType, Data: doc.Image.Data}},
+					DocumentBlock{
+						Source:   Base64Source{MediaType: doc.Document.MediaType, Data: doc.Document.Data},
+						Filename: &doc.Document.Filename,
+					},
+					TextBlock{Text: doc.Question},
+				}}},
+				MaxTokens: 1024,
+			})
+			if smokeRefusedByModel(err) {
+				logSmokeRefused(t, targetName, model, "media_input", err)
+				return
+			}
+			if err != nil {
+				t.Fatalf("%s/media_input: dispatch failed: %v", targetName, err)
+			}
+			text := strings.ToLower(resp.Text())
+			for _, word := range doc.AnswerContains {
+				if !strings.Contains(text, word) {
+					t.Fatalf("%s/media_input: unexpected answer %q", targetName, text)
+				}
+			}
+			logSmokeOK(t, targetName, model, "media_input", resp.Usage)
+		}},
 		// thinking_replay: streamed reasoning with its signature (Anthropic), encrypted content
 		// (OpenAI, OpenRouter) or tool call signature (Gemini), then the reply replayed verbatim with
 		// the tool result; the vendor checks it. A model without reasoning refuses the level.
@@ -1242,7 +1309,7 @@ func smokeHasThinking(blocks []ContentBlock) bool {
 		switch block.(type) {
 		case ThinkingBlock:
 			return true
-		case TextBlock, ToolUseBlock, ToolResultBlock, RedactedThinkingBlock:
+		case TextBlock, ImageBlock, DocumentBlock, ToolUseBlock, ToolResultBlock, RedactedThinkingBlock:
 		}
 	}
 	return false
@@ -1255,7 +1322,7 @@ func smokeHasSignedThinking(blocks []ContentBlock) bool {
 			if b.Signature != nil && *b.Signature != "" {
 				return true
 			}
-		case TextBlock, ToolUseBlock, ToolResultBlock, RedactedThinkingBlock:
+		case TextBlock, ImageBlock, DocumentBlock, ToolUseBlock, ToolResultBlock, RedactedThinkingBlock:
 		}
 	}
 	return false
@@ -1268,7 +1335,7 @@ func smokeHasEncryptedThinking(blocks []ContentBlock) bool {
 			if b.Encrypted != nil && *b.Encrypted != "" {
 				return true
 			}
-		case TextBlock, ToolUseBlock, ToolResultBlock, RedactedThinkingBlock:
+		case TextBlock, ImageBlock, DocumentBlock, ToolUseBlock, ToolResultBlock, RedactedThinkingBlock:
 		}
 	}
 	return false
@@ -1281,7 +1348,7 @@ func smokeHasSignedToolUse(blocks []ContentBlock) bool {
 			if b.Signature != nil && *b.Signature != "" {
 				return true
 			}
-		case TextBlock, ThinkingBlock, ToolResultBlock, RedactedThinkingBlock:
+		case TextBlock, ImageBlock, DocumentBlock, ThinkingBlock, ToolResultBlock, RedactedThinkingBlock:
 		}
 	}
 	return false

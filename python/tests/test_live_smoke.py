@@ -19,11 +19,14 @@ from descoped_llm_client import (
     AggregatorError,
     ApiKeyCredential,
     AttemptEndEvent,
+    Base64Source,
     CallEndEvent,
     CancellationToken,
     ChunkStream,
     ClientOptions,
     ConfigurationErrorDetail,
+    DocumentBlock,
+    ImageBlock,
     LlmProvider,
     LlmProviderError,
     LlmRequest,
@@ -633,6 +636,9 @@ def _refused_by_model(err: LlmProviderError) -> bool:
                 or "deprecated" in m
                 or "cannot be disabled" in m
             )
+        # OpenRouter, for a model none of whose hosts takes the input.
+        case StatusErrorDetail(status=404, message=message):
+            return "No endpoints found that support" in message
         case _:
             return False
 
@@ -713,6 +719,11 @@ def _weather_request(
 def _smoke_tools() -> dict[str, Any]:
     """tck/smoke-tools.json: a tool list as an MCP server returns it, a task, and the results."""
     return json.loads((_repo_root() / "tck" / "smoke-tools.json").read_text(encoding="utf-8"))
+
+
+def _smoke_media() -> dict[str, Any]:
+    """tck/smoke-media.json: a question about an image and a PDF, and what the answer names."""
+    return json.loads((_repo_root() / "tck" / "smoke-media.json").read_text(encoding="utf-8"))
 
 
 def _tool_definitions(doc: dict[str, Any]) -> tuple[ToolDefinition, ...]:
@@ -1043,6 +1054,42 @@ async def run_edges(
     if "4101" not in resp.text or resp.finish_reason.kind != "end_turn":
         raise fail("tool_loop", f"unexpected answer {resp.text!r} ({resp.finish_reason!r})")
     _report_ok(target_name, model, "tool_loop", *loop_usage)
+
+    # media_input: an image and a PDF as data, in one message with a question about both. A model
+    # that takes no images refuses it.
+    media = _smoke_media()
+    image, document = media["image"], media["document"]
+    req = LlmRequest(
+        model=model,
+        messages=(
+            Message(
+                role=Role.USER,
+                content=(
+                    ImageBlock(
+                        source=Base64Source(media_type=image["media_type"], data=image["data"])
+                    ),
+                    DocumentBlock(
+                        source=Base64Source(
+                            media_type=document["media_type"], data=document["data"]
+                        ),
+                        filename=document["filename"],
+                    ),
+                    TextBlock(text=media["question"]),
+                ),
+            ),
+        ),
+        max_tokens=1024,
+    )
+    try:
+        resp = await direct.dispatch(req, cancel)
+    except LlmProviderError as exc:
+        if not _refused_by_model(exc):
+            raise fail("media_input", f"dispatch failed: {exc}") from exc
+        _report_refused(target_name, model, "media_input", exc)
+    else:
+        if not all(word in resp.text.lower() for word in media["answer_contains"]):
+            raise fail("media_input", f"unexpected answer {resp.text!r}")
+        _report_ok(target_name, model, "media_input", resp.usage)
 
     # thinking_replay: streamed reasoning with its signature (Anthropic), encrypted content
     # (OpenAI, OpenRouter) or tool call signature (Gemini), then the reply replayed verbatim with

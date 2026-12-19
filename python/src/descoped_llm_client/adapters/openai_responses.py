@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from typing import Any, assert_never
 
 from descoped_llm_client.adapters._common import (
+    DEFAULT_DOCUMENT_NAME,
     as_nonneg_int,
     as_token_count,
     classify_generic_status,
@@ -13,6 +14,7 @@ from descoped_llm_client.adapters._common import (
     is_openai_quota_code,
     json_body,
     json_in_string,
+    media_url,
     parse_openai_error,
     parse_openai_models_list,
 )
@@ -37,12 +39,14 @@ from descoped_llm_client.schema import is_strict_conformant
 from descoped_llm_client.sse import SseEvent
 from descoped_llm_client.types import (
     ContentBlock,
+    DocumentBlock,
     FinishReason,
     FinishReasonEndTurn,
     FinishReasonFiltered,
     FinishReasonMaxTokens,
     FinishReasonStopSequence,
     FinishReasonToolUse,
+    ImageBlock,
     LlmRequest,
     LlmResponse,
     MessageDeltaChunk,
@@ -73,6 +77,7 @@ from descoped_llm_client.types import (
     ToolUseDeltaChunk,
     ToolUseStartChunk,
     ToolUseStopChunk,
+    UrlSource,
     _loads_strict_json,
 )
 
@@ -287,6 +292,19 @@ def _build_responses_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
             match block:
                 case TextBlock(text=text):
                     pending_parts.append({"type": text_part_type, "text": text})
+                case ImageBlock(source=source):
+                    pending_parts.append({"type": "input_image", "image_url": media_url(source)})
+                # The API refuses a filename next to `file_url`, and file data without one.
+                case DocumentBlock(source=UrlSource(url=url)):
+                    pending_parts.append({"type": "input_file", "file_url": url})
+                case DocumentBlock(source=source, filename=filename):
+                    pending_parts.append(
+                        {
+                            "type": "input_file",
+                            "filename": DEFAULT_DOCUMENT_NAME if filename is None else filename,
+                            "file_data": media_url(source),
+                        }
+                    )
                 case ToolUseBlock(id=id_, name=name, input=inp):
                     _flush_parts()
                     input_items.append(

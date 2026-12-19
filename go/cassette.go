@@ -555,7 +555,10 @@ func cloneBlock(block ContentBlock) ContentBlock {
 		b.Signature = cloneString(b.Signature)
 		b.Encrypted = cloneString(b.Encrypted)
 		return b
-	case TextBlock, ToolResultBlock, RedactedThinkingBlock:
+	case DocumentBlock:
+		b.Filename = cloneString(b.Filename)
+		return b
+	case TextBlock, ImageBlock, ToolResultBlock, RedactedThinkingBlock:
 		return b
 	}
 	return block // a pointer to a variant (no adapter or decoded cassette makes one): passed through unchanged

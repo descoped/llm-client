@@ -801,6 +801,8 @@ final class SecurityAndRegressionTest {
         List<ContentBlock> blocks =
                 List.of(
                         ContentBlock.text("a"),
+                        ContentBlock.image(MediaSource.url("https://example.com/a.png")),
+                        ContentBlock.document(MediaSource.base64("application/pdf", "JVBERg==")),
                         new ContentBlock.ToolUse("1", "n", JsonValue.emptyObject(), null),
                         new ContentBlock.ToolResult("1", "ok", false),
                         new ContentBlock.Thinking("t", null, null),
@@ -813,6 +815,8 @@ final class SecurityAndRegressionTest {
                         case ContentBlock.ToolResult _ -> 3;
                         case ContentBlock.Thinking _ -> 4;
                         case ContentBlock.RedactedThinking _ -> 5;
+                        case ContentBlock.Image _ -> 6;
+                        case ContentBlock.Document _ -> 7;
                     };
             assertTrue(tag > 0);
         }
