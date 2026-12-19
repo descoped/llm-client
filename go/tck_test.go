@@ -621,10 +621,18 @@ func runSchemaVectors(t *testing.T, root string, passed, failed *[]string) {
 			}
 			extracted, err := ExtractCoercedResponse(&resp, toolName)
 			tcTool, isTool := choice.(ToolChoiceTool)
-			ok = def.Name == toolName &&
-				isTool && tcTool.Name == toolName &&
-				err == nil &&
-				canonicalEqual(extracted, exp["extracted"])
+			ok = def.Name == toolName && isTool && tcTool.Name == toolName
+			var coercion *CoercionError
+			if errors.As(err, &coercion) {
+				want, _ := jsonMap(exp, "error")
+				got := map[string]any{"kind": coercion.KindStr()}
+				if coercion.Kind == CoercionErrToolNameMismatch {
+					got["expected"], got["found"] = coercion.Expected, coercion.Found
+				}
+				ok = ok && want != nil && canonicalEqual(got, want)
+			} else {
+				ok = ok && err == nil && canonicalEqual(extracted, exp["extracted"])
+			}
 		default:
 			t.Fatalf("unknown schema op %q", op)
 		}

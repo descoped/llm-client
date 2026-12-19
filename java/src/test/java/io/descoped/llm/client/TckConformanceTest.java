@@ -16,6 +16,8 @@ import io.descoped.llm.client.egress.RetryParams;
 import io.descoped.llm.client.egress.RetryPolicy;
 import io.descoped.llm.client.egress.SafeHeaders;
 import io.descoped.llm.client.error.AggregatorException;
+import io.descoped.llm.client.error.CoercionError;
+import io.descoped.llm.client.error.CoercionException;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.error.ModelRouteError;
@@ -635,11 +637,17 @@ final class TckConformanceTest {
                             ToolCoercion.CoercedTool coerced =
                                     ToolCoercion.coerceViaToolUse(toolName, "coerce", c.get("schema"));
                             LlmResponse resp = LlmResponse.fromJson(c.get("response"));
-                            JsonValue.JsonObject extracted =
-                                    ToolCoercion.extractCoercedResponse(resp, toolName);
+                            JsonValue.JsonObject.Builder outcome = JsonValue.objectBuilder();
+                            try {
+                                outcome.put(
+                                        "extracted",
+                                        ToolCoercion.extractCoercedResponse(resp, toolName));
+                            } catch (CoercionException e) {
+                                outcome.put("error", coercionErrorJson(e.error()));
+                            }
                             yield coerced.tool().name().equals(toolName)
                                     && coerced.toolChoice().equals(ToolChoice.tool(toolName))
-                                    && extracted.equals(exp.get("extracted"));
+                                    && outcome.build().equals(exp);
                         }
                         default -> throw new IllegalStateException("Unknown schema op: " + op);
                     };
@@ -648,6 +656,19 @@ final class TckConformanceTest {
             }
             (ok ? passed : failed).add(id);
         }
+    }
+
+    private static JsonValue.JsonObject coercionErrorJson(CoercionError error) {
+        return switch (error) {
+            case CoercionError.NoToolUseBlock _ ->
+                    JsonValue.objectBuilder().put("kind", "no_tool_use_block").build();
+            case CoercionError.ToolNameMismatch(var expected, var found) ->
+                    JsonValue.objectBuilder()
+                            .put("kind", "tool_name_mismatch")
+                            .put("expected", expected)
+                            .put("found", found)
+                            .build();
+        };
     }
 
     private static void runRetryVectors(Path root, List<String> passed, List<String> failed)

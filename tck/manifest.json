@@ -374,7 +374,10 @@
         "vectors/schema/dialect-err-first-violation-in-defs-name-order",
         "vectors/schema/openai-strict-conformant-true",
         "vectors/schema/openai-strict-conformant-false-optional-prop",
-        "vectors/schema/coerce-via-tool-use-roundtrip"
+        "vectors/schema/coerce-via-tool-use-roundtrip",
+        "vectors/schema/coerce-named-call-beside-another",
+        "vectors/schema/err-coerce-only-other-calls",
+        "vectors/schema/err-coerce-no-call"
       ]
     },
     {

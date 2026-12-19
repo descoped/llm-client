@@ -158,8 +158,10 @@ EDGE_CHECKS = (
     "sampling",
     "structured_reasoning",
     "tool_choice_required",
+    "tool_choice_named",
     "parallel_tools",
     "stream_tool",
+    "tool_loop",
     "thinking_replay",
     "cancel_stream",
     "error_unknown_model",
@@ -184,12 +186,12 @@ def paid_calls(vendor: str) -> int:
     Every vendor: unary_text, stream_text, two tool turns, structured_output. anthropic, openai and
     gemini add prompt_cache (two), unicode, reasoning (five levels; gemini's none is refused before
     the network), max_tokens, sampling (three; openai's top_k is refused before the network),
-    structured_reasoning, tool_choice_required, parallel_tools (two), stream_tool, thinking_replay
-    (two), cancel_stream.
+    structured_reasoning, tool_choice_required, tool_choice_named, parallel_tools (two),
+    stream_tool, tool_loop (up to six), thinking_replay (two), cancel_stream.
     """
     if vendor not in EDGE_VENDORS:
         return 5
-    return 23 if vendor in NO_PROMPT_CACHE else 25
+    return 30 if vendor in NO_PROMPT_CACHE else 32
 
 
 class SecretFileError(Exception):

@@ -33,6 +33,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -48,6 +50,9 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
  */
 final class LiveSmokeTest {
 
+    private static final String NAMED_TOOL_PROMPT =
+            "What time is it on the tracker? My ticket is number 1.";
+    private static final int MAX_LOOP_ROUNDS = 6;
     private static final String SYSTEM_PROMPT = "You are a concise test assistant.";
     private static final String TOOL_OUTPUT_OSLO =
             "{\"city\":\"Oslo\",\"temp_c\":2,\"condition\":\"clear\"}";
@@ -722,6 +727,55 @@ final class LiveSmokeTest {
         return new AssertionError(targetName + " [" + check + "]: " + message, cause);
     }
 
+    /**
+     * {@code tck/smoke-tools.json}: a tool list as an MCP server returns it, a task, and the
+     * results.
+     */
+    private static JsonValue.JsonObject smokeTools() {
+        try {
+            return JsonCodec.parse(
+                            Files.readString(
+                                    TckServerGuard.repoRoot().resolve("tck/smoke-tools.json")))
+                    .asObject()
+                    .orElseThrow();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static List<JsonValue.JsonObject> objects(JsonValue.JsonObject doc, String key) {
+        return doc.getArray(key).orElseThrow().elements().stream()
+                .map(item -> item.asObject().orElseThrow())
+                .toList();
+    }
+
+    private static List<ToolDefinition> toolDefinitions(JsonValue.JsonObject doc) {
+        return objects(doc, "tools").stream()
+                .map(
+                        tool ->
+                                new ToolDefinition(
+                                        tool.getString("name").orElseThrow(),
+                                        tool.getString("description").orElseThrow(),
+                                        tool.getObject("inputSchema").orElseThrow()))
+                .toList();
+    }
+
+    /** The first scripted result for the tool, with the id the call asks for if it names one. */
+    private static ContentBlock.ToolResult scriptedResult(
+            JsonValue.JsonObject doc, ContentBlock.ToolUse call) {
+        for (JsonValue.JsonObject result : objects(doc, "results")) {
+            Optional<Long> id = result.getLong("id");
+            if (result.getString("name").orElseThrow().equals(call.name())
+                    && (id.isEmpty() || id.equals(call.input().getLong("id")))) {
+                return new ContentBlock.ToolResult(
+                        call.id(),
+                        result.getString("text").orElseThrow(),
+                        result.getBoolean("isError").orElseThrow());
+            }
+        }
+        return ContentBlock.toolError(call.id(), "Unknown tool");
+    }
+
     private static LlmRequest.Builder weatherRequest(String model, String prompt, int maxTokens) {
         return LlmRequest.builder(
                         model, List.of(Message.system(SYSTEM_PROMPT), Message.user(prompt)), maxTokens)
@@ -1127,6 +1181,39 @@ final class LiveSmokeTest {
             reportRefused(targetName, model, "tool_choice_required", e);
         }
 
+        // tool_choice_named: the model must call the named tool, though the question asks for another.
+        JsonValue.JsonObject toolDoc = smokeTools();
+        List<ToolDefinition> smokeTools = toolDefinitions(toolDoc);
+        try {
+            LlmResponse resp =
+                    recorded.dispatch(
+                            LlmRequest.builder(
+                                            model,
+                                            List.of(
+                                                    Message.system(SYSTEM_PROMPT),
+                                                    Message.user(NAMED_TOOL_PROMPT)),
+                                            1024)
+                                    .tools(smokeTools)
+                                    .toolChoice(new ToolChoice.Tool("get-ticket"))
+                                    .build(),
+                            cancel);
+            List<String> names = resp.toolUses().stream().map(ContentBlock.ToolUse::name).toList();
+            if (!names.contains("get-ticket")
+                    || !(resp.finishReason() instanceof FinishReason.ToolUse)) {
+                throw edgeFailure(
+                        targetName,
+                        "tool_choice_named",
+                        "expected a get-ticket call, got " + names);
+            }
+            reportOk(targetName, model, "tool_choice_named", resp.usage());
+        } catch (LlmProviderException e) {
+            if (!refusedByModel(e.error())) {
+                throw edgeFailure(
+                        targetName, "tool_choice_named", "dispatch failed: " + e.getMessage(), e);
+            }
+            reportRefused(targetName, model, "tool_choice_named", e);
+        }
+
         // parallel_tools: two tool calls in one reply, answered in one message with one result and
         // one error result.
         LlmRequest parallelTurn1 =
@@ -1209,6 +1296,68 @@ final class LiveSmokeTest {
                     "unexpected finish_reason " + streamTool.response().finishReason());
         }
         reportOk(targetName, model, "stream_tool", streamTool.response().usage());
+
+        // tool_loop: streamed rounds over several tools, one of them without arguments, with a
+        // failed result among them, until the model answers.
+        List<Message> loopMessages = new ArrayList<>();
+        loopMessages.add(Message.system(SYSTEM_PROMPT));
+        loopMessages.add(Message.user(toolDoc.getString("task").orElseThrow()));
+        Set<String> called = new TreeSet<>();
+        List<TokenUsage> loopUsages = new ArrayList<>();
+        int failedResults = 0;
+        LlmResponse answer;
+        while (true) {
+            if (loopUsages.size() == MAX_LOOP_ROUNDS) {
+                throw edgeFailure(
+                        targetName, "tool_loop", "no answer after " + MAX_LOOP_ROUNDS + " rounds");
+            }
+            try {
+                answer =
+                        streamCollect(
+                                        direct,
+                                        LlmRequest.builder(model, loopMessages, 4096)
+                                                .tools(smokeTools)
+                                                .toolChoice(new ToolChoice.Auto())
+                                                .build(),
+                                        cancel)
+                                .response();
+            } catch (LlmProviderException e) {
+                throw edgeFailure(
+                        targetName,
+                        "tool_loop",
+                        "round " + (loopUsages.size() + 1) + " failed: " + e.getMessage(),
+                        e);
+            }
+            loopUsages.add(answer.usage());
+            if (answer.toolUses().isEmpty()) {
+                break;
+            }
+            List<ContentBlock.ToolResult> results = new ArrayList<>();
+            for (ContentBlock.ToolUse call : answer.toolUses()) {
+                ContentBlock.ToolResult result = scriptedResult(toolDoc, call);
+                called.add(call.name());
+                failedResults += result.isError() ? 1 : 0;
+                results.add(result);
+            }
+            loopMessages.add(answer.toAssistantMessage());
+            loopMessages.add(Message.toolResults(results));
+        }
+        Set<String> advertised = new TreeSet<>();
+        smokeTools.forEach(tool -> advertised.add(tool.name()));
+        if (!called.equals(advertised) || failedResults == 0) {
+            throw edgeFailure(
+                    targetName,
+                    "tool_loop",
+                    "called only " + called + ", with " + failedResults + " failed results");
+        }
+        if (!answer.text().contains("4101")
+                || !(answer.finishReason() instanceof FinishReason.EndTurn)) {
+            throw edgeFailure(
+                    targetName,
+                    "tool_loop",
+                    "unexpected answer " + answer.text() + " (" + answer.finishReason() + ")");
+        }
+        reportOk(targetName, model, "tool_loop", loopUsages.toArray(TokenUsage[]::new));
 
         // thinking_replay: streamed reasoning with its signature (Anthropic) or encrypted content
         // (OpenAI, OpenRouter), then the reply replayed verbatim with the tool result; the vendor

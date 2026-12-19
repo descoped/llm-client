@@ -421,6 +421,54 @@
       "expected": {
         "extracted": { "score": 95 }
       }
+    },
+    {
+      "id": "vectors/schema/coerce-named-call-beside-another",
+      "description": "A model may call another tool beside the forced one: the input of the named call is returned",
+      "operation": "coerce_roundtrip",
+      "tool_name": "emit_result",
+      "schema": { "type": "object", "properties": { "score": { "type": "integer" } } },
+      "response": {
+        "content": [
+          { "kind": "tool_use", "id": "call_1", "name": "server_time", "input": {} },
+          { "kind": "tool_use", "id": "call_2", "name": "emit_result", "input": { "score": 95 } }
+        ],
+        "finish_reason": { "kind": "tool_use" },
+        "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 },
+        "model_id": "claude-haiku-5-5"
+      },
+      "expected": { "extracted": { "score": 95 } }
+    },
+    {
+      "id": "vectors/schema/err-coerce-only-other-calls",
+      "description": "Calls to other tools alone are tool_name_mismatch, naming the first",
+      "operation": "coerce_roundtrip",
+      "tool_name": "emit_result",
+      "schema": { "type": "object", "properties": { "score": { "type": "integer" } } },
+      "response": {
+        "content": [
+          { "kind": "tool_use", "id": "call_1", "name": "server_time", "input": {} },
+          { "kind": "tool_use", "id": "call_2", "name": "get-ticket", "input": { "id": 1 } }
+        ],
+        "finish_reason": { "kind": "tool_use" },
+        "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 },
+        "model_id": "claude-haiku-5-5"
+      },
+      "expected": { "error": { "kind": "tool_name_mismatch", "expected": "emit_result", "found": "server_time" } }
+    },
+    {
+      "id": "vectors/schema/err-coerce-no-call",
+      "description": "An answer in text alone is no_tool_use_block",
+      "operation": "coerce_roundtrip",
+      "tool_name": "emit_result",
+      "schema": { "type": "object", "properties": { "score": { "type": "integer" } } },
+      "response": {
+        "content": [{ "kind": "text", "text": "The score is 95." }],
+        "finish_reason": { "kind": "end_turn" },
+        "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 },
+        "model_id": "claude-haiku-5-5"
+      },
+      "expected": { "error": { "kind": "no_tool_use_block" } }
     }
   ]
 }

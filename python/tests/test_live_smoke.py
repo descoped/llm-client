@@ -52,6 +52,7 @@ from descoped_llm_client import (
     ToolChoiceAuto,
     ToolChoiceNone,
     ToolChoiceRequired,
+    ToolChoiceTool,
     ToolDefinition,
     ToolResultBlock,
     ToolUseBlock,
@@ -69,6 +70,8 @@ _SYSTEM_PROMPT = "You are a concise test assistant."
 _PING_PROMPT = "Reply with exactly the single word PONG."
 _TOOL_PROMPT = "Use the get_weather tool to check the weather in Oslo."
 _TOOL_RESULT_JSON = '{"city":"Oslo","temp_c":2,"condition":"clear"}'
+_NAMED_TOOL_PROMPT = "What time is it on the tracker? My ticket is number 1."
+_MAX_LOOP_ROUNDS = 6
 _STRUCTURED_PROMPT = "Return JSON with ok set to true and answer set to 42."
 # Non-ASCII text in several scripts, an emoji, and characters JSON escapes.
 _UNICODE_PROMPT = (
@@ -704,6 +707,30 @@ def _weather_request(
     )
 
 
+def _smoke_tools() -> dict[str, Any]:
+    """tck/smoke-tools.json: a tool list as an MCP server returns it, a task, and the results."""
+    return json.loads((_repo_root() / "tck" / "smoke-tools.json").read_text(encoding="utf-8"))
+
+
+def _tool_definitions(doc: dict[str, Any]) -> tuple[ToolDefinition, ...]:
+    return tuple(
+        ToolDefinition(
+            name=tool["name"], description=tool["description"], input_schema=tool["inputSchema"]
+        )
+        for tool in doc["tools"]
+    )
+
+
+def _scripted_result(doc: dict[str, Any], call: ToolUseBlock) -> ToolResultBlock:
+    """The first scripted result for the tool, with the id the call asks for if it names one."""
+    for result in doc["results"]:
+        if result["name"] == call.name and result.get("id") in (None, call.input.get("id")):
+            return ToolResultBlock(
+                tool_use_id=call.id, output=result["text"], is_error=result["isError"]
+            )
+    return ToolResultBlock(tool_use_id=call.id, output="Unknown tool", is_error=True)
+
+
 async def _stream_collect(
     provider: LlmProvider, request: LlmRequest, cancel: CancellationToken
 ) -> tuple[LlmResponse, list[str]]:
@@ -891,6 +918,27 @@ async def run_edges(
             raise fail("tool_choice_required", "returned no tool call")
         _report_ok(target_name, model, "tool_choice_required", resp.usage)
 
+    # tool_choice_named: the model must call the named tool, though the question asks for another.
+    tool_doc = _smoke_tools()
+    req = LlmRequest(
+        model=model,
+        messages=(Message.system(_SYSTEM_PROMPT), Message.user(_NAMED_TOOL_PROMPT)),
+        max_tokens=1024,
+        tools=_tool_definitions(tool_doc),
+        tool_choice=ToolChoiceTool(name="get-ticket"),
+    )
+    try:
+        resp = await recorded.dispatch(req, cancel=cancel)
+    except LlmProviderError as exc:
+        if not _refused_by_model(exc):
+            raise fail("tool_choice_named", f"dispatch failed: {exc}") from exc
+        _report_refused(target_name, model, "tool_choice_named", exc)
+    else:
+        names = {call.name for call in resp.tool_uses}
+        if "get-ticket" not in names or resp.finish_reason.kind != "tool_use":
+            raise fail("tool_choice_named", f"expected a get-ticket call, got {sorted(names)}")
+        _report_ok(target_name, model, "tool_choice_named", resp.usage)
+
     # parallel_tools: two tool calls in one reply, answered in one message with one result and
     # one error result.
     turn1 = _weather_request(
@@ -957,6 +1005,41 @@ async def run_edges(
     if resp.finish_reason.kind != "tool_use":
         raise fail("stream_tool", f"unexpected finish_reason {resp.finish_reason!r}")
     _report_ok(target_name, model, "stream_tool", resp.usage)
+
+    # tool_loop: streamed rounds over several tools, one of them without arguments, with a failed
+    # result among them, until the model answers.
+    messages = [Message.system(_SYSTEM_PROMPT), Message.user(tool_doc["task"])]
+    called: set[str] = set()
+    failed_results = 0
+    loop_usage: list[TokenUsage] = []
+    while True:
+        if len(loop_usage) == _MAX_LOOP_ROUNDS:
+            raise fail("tool_loop", f"no answer after {_MAX_LOOP_ROUNDS} rounds")
+        req = LlmRequest(
+            model=model,
+            messages=tuple(messages),
+            max_tokens=4096,
+            tools=_tool_definitions(tool_doc),
+            tool_choice=ToolChoiceAuto(),
+        )
+        try:
+            resp, _ = await _stream_collect(direct, req, cancel)
+        except (LlmProviderError, AggregatorError) as exc:
+            raise fail("tool_loop", f"round {len(loop_usage) + 1} failed: {exc}") from exc
+        loop_usage.append(resp.usage)
+        if not resp.tool_uses:
+            break
+        results = [_scripted_result(tool_doc, call) for call in resp.tool_uses]
+        called.update(call.name for call in resp.tool_uses)
+        failed_results += sum(result.is_error for result in results)
+        messages += [resp.to_assistant_message(), Message.tool_results(results)]
+    if called != {tool["name"] for tool in tool_doc["tools"]} or failed_results == 0:
+        raise fail(
+            "tool_loop", f"called only {sorted(called)}, with {failed_results} failed results"
+        )
+    if "4101" not in resp.text or resp.finish_reason.kind != "end_turn":
+        raise fail("tool_loop", f"unexpected answer {resp.text!r} ({resp.finish_reason!r})")
+    _report_ok(target_name, model, "tool_loop", *loop_usage)
 
     # thinking_replay: streamed reasoning with its signature (Anthropic), encrypted content
     # (OpenAI, OpenRouter) or tool call signature (Gemini), then the reply replayed verbatim with
