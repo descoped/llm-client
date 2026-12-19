@@ -60,7 +60,7 @@
     },
     "ReasoningEffort": {
       "type": "string",
-      "enum": ["none", "minimal", "low", "medium", "high"]
+      "enum": ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
     },
     "ProviderCapability": {
       "type": "string",

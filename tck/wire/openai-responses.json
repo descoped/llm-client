@@ -5277,6 +5277,168 @@
           "kind": "configuration"
         }
       }
+    },
+    {
+      "id": "wire/openai-responses/reasoning-max",
+      "description": "The level max is sent as it is",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Be concise."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "reasoning": "max"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-tck-openai",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "x-api-key",
+              "api-key",
+              "x-goog-api-key"
+            ],
+            "body_contains": {
+              "reasoning": {
+                "effort": "max"
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json",
+              "x-request-id": "req_tck_1",
+              "x-ratelimit-remaining-requests": "99",
+              "set-cookie": "sid=not-allowlisted"
+            },
+            "body_json": {
+              "id": "resp_001",
+              "model": "gpt-6.2-sol-2026-11",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "reasoning",
+                  "summary": [
+                    {
+                      "type": "summary_text",
+                      "text": "Short greeting."
+                    }
+                  ],
+                  "encrypted_content": "ZW5jcnlwdGVkLW9wYXF1ZQ=="
+                },
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "Hello!"
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 15,
+                "output_tokens": 42,
+                "input_tokens_details": {
+                  "cached_tokens": 5
+                },
+                "output_tokens_details": {
+                  "reasoning_tokens": 30
+                }
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "Short greeting.",
+              "encrypted": "ZW5jcnlwdGVkLW9wYXF1ZQ=="
+            },
+            {
+              "kind": "text",
+              "text": "Hello!"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 15,
+            "output_tokens": 42,
+            "cached_tokens": 5
+          },
+          "model_id": "gpt-6.2-sol-2026-11"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 200,
+              "safe_headers": {
+                "x-request-id": "req_tck_1",
+                "x-ratelimit-remaining-requests": "99"
+              }
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "ok",
+            "attempts": 1,
+            "usage": {
+              "input_tokens": 15,
+              "output_tokens": 42,
+              "cached_tokens": 5
+            }
+          }
+        }
+      }
     }
   ]
 }

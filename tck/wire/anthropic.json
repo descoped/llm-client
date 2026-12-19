@@ -1506,6 +1506,103 @@
           "status": 308
         }
       }
+    },
+    {
+      "id": "wire/anthropic/reasoning-xhigh-sends-adaptive-effort",
+      "description": "The level xhigh is sent as it is, with adaptive thinking",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-opus-4-8",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Think about it"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 4096,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "reasoning": "xhigh"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-tck",
+              "anthropic-version": "2023-06-01"
+            },
+            "body_contains": {
+              "thinking": {
+                "type": "adaptive"
+              },
+              "output_config": {
+                "effort": "xhigh"
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_r",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-opus-4-8-202610",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Done."
+                }
+              ],
+              "stop_reason": "end_turn",
+              "usage": {
+                "input_tokens": 4,
+                "output_tokens": 2
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Done."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 4,
+            "output_tokens": 2,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-opus-4-8-202610"
+        }
+      }
     }
   ]
 }

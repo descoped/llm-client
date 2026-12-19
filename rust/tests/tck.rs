@@ -2342,6 +2342,8 @@ fn closed_vocabulary_exhaustive_canaries() {
         ReasoningEffort::Low,
         ReasoningEffort::Medium,
         ReasoningEffort::High,
+        ReasoningEffort::Xhigh,
+        ReasoningEffort::Max,
     ];
     for e in _effort {
         match e {
@@ -2349,7 +2351,9 @@ fn closed_vocabulary_exhaustive_canaries() {
             | ReasoningEffort::Minimal
             | ReasoningEffort::Low
             | ReasoningEffort::Medium
-            | ReasoningEffort::High => {}
+            | ReasoningEffort::High
+            | ReasoningEffort::Xhigh
+            | ReasoningEffort::Max => {}
         }
     }
     let _safety = [

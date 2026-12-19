@@ -447,6 +447,8 @@ fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
             ReasoningEffort::Minimal | ReasoningEffort::Low => ("adaptive", Some("low")),
             ReasoningEffort::Medium => ("adaptive", Some("medium")),
             ReasoningEffort::High => ("adaptive", Some("high")),
+            ReasoningEffort::Xhigh => ("adaptive", Some("xhigh")),
+            ReasoningEffort::Max => ("adaptive", Some("max")),
         };
         body.insert("thinking".into(), json!({ "type": thinking }));
         if let Some(level) = level {

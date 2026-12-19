@@ -1684,6 +1684,502 @@
           }
         }
       }
+    },
+    {
+      "id": "wire/openai-chat/reasoning-content-stream",
+      "description": "DeepSeek thinking mode: delta.reasoning_content is reasoning text, apart from the answer",
+      "mode": "stream",
+      "profile": {
+        "id": "deepseek-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ds-tck"
+      },
+      "request": {
+        "model": "deepseek-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 4096,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "reasoning": "xhigh"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "body_contains": {
+              "stream": true,
+              "reasoning_effort": "xhigh"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\":\"ds-1\",\"model\":\"deepseek-flash\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":null,\"reasoning_content\":\"Gre\"},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"ds-1\",\"model\":\"deepseek-flash\",\"choices\":[{\"index\":0,\"delta\":{\"content\":null,\"reasoning_content\":\"et.\"},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"ds-1\",\"model\":\"deepseek-flash\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello.\"},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"ds-1\",\"model\":\"deepseek-flash\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\"},\"finish_reason\":\"stop\"}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"ds-1\",\"model\":\"deepseek-flash\",\"choices\":[],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":6}}\n\n"
+              },
+              {
+                "data": "data: [DONE]\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "Greet."
+            },
+            {
+              "kind": "text",
+              "text": "Hello."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 5,
+            "output_tokens": 6,
+            "cached_tokens": 0
+          },
+          "model_id": "deepseek-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/reasoning-content-replayed",
+      "description": "DeepSeek thinking mode: in a conversation with tools the reasoning must go back as reasoning_content, or the API answers 400",
+      "mode": "unary",
+      "profile": {
+        "id": "deepseek-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ds-tck"
+      },
+      "request": {
+        "model": "deepseek-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Count the primes below 50, then call get_weather for Oslo."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "thinking",
+                "text": "Count, then call."
+              },
+              {
+                "kind": "text",
+                "text": "There are 15."
+              },
+              {
+                "kind": "tool_use",
+                "id": "call_1",
+                "name": "get_weather",
+                "input": {
+                  "city": "Oslo"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "call_1",
+                "output": "2 C",
+                "is_error": false
+              }
+            ]
+          }
+        ],
+        "max_tokens": 4096,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get weather",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ],
+              "additionalProperties": false
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "body_contains": {
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Count the primes below 50, then call get_weather for Oslo."
+                },
+                {
+                  "role": "assistant",
+                  "content": "There are 15.",
+                  "reasoning_content": "Count, then call.",
+                  "tool_calls": [
+                    {
+                      "id": "call_1",
+                      "type": "function",
+                      "function": {
+                        "name": "get_weather",
+                        "arguments": "{\"city\":\"Oslo\"}"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "role": "tool",
+                  "tool_call_id": "call_1",
+                  "content": "2 C"
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "ds-2",
+              "model": "deepseek-flash",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "2 C in Oslo.",
+                    "reasoning_content": "Read the result."
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 90,
+                "completion_tokens": 8
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "Read the result."
+            },
+            {
+              "kind": "text",
+              "text": "2 C in Oslo."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 90,
+            "output_tokens": 8,
+            "cached_tokens": 0
+          },
+          "model_id": "deepseek-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/reasoning-field-unary",
+      "description": "vLLM names the field reasoning",
+      "mode": "unary",
+      "profile": {
+        "id": "deepseek-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ds-tck"
+      },
+      "request": {
+        "model": "qwen3",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 4096,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "body_contains": {
+              "model": "qwen3"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "v-1",
+              "model": "qwen3",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "reasoning": "Greet.",
+                    "content": "Hello."
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 5,
+                "completion_tokens": 6
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "Greet."
+            },
+            {
+              "kind": "text",
+              "text": "Hello."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 5,
+            "output_tokens": 6,
+            "cached_tokens": 0
+          },
+          "model_id": "qwen3"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/azure-reasoning-not-replayed",
+      "description": "Azure returns no reasoning text and is sent none: a thinking block in the history is left out",
+      "mode": "unary",
+      "profile": {
+        "id": "azure-eu",
+        "kind": "openai_compatible",
+        "api_version": "2025-04-01-preview",
+        "deployment": "gpt-prod"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "az-tck-secret"
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "thinking",
+                "text": "Greet."
+              },
+              {
+                "kind": "text",
+                "text": "Hello."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 100,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/openai/deployments/gpt-prod/chat/completions",
+            "query": {
+              "api-version": "2025-04-01-preview"
+            },
+            "required_headers": {
+              "api-key": "az-tck-secret",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "x-api-key",
+              "x-goog-api-key"
+            ],
+            "body_contains": {
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Hi"
+                },
+                {
+                  "role": "assistant",
+                  "content": "Hello."
+                },
+                {
+                  "role": "user",
+                  "content": "Ping"
+                }
+              ]
+            },
+            "body_absent_keys": [
+              "messages.1.reasoning_content",
+              "messages.1.reasoning"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "model": "gpt-6.2-sol",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "Azure pong"
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 6,
+                "completion_tokens": 3
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Azure pong"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 6,
+            "output_tokens": 3,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
+        }
+      }
     }
   ]
 }

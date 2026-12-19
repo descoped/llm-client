@@ -462,6 +462,8 @@ fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
                 json!({ "includeThoughts": true, "thinkingLevel": "MEDIUM" })
             }
             ReasoningEffort::High => json!({ "includeThoughts": true, "thinkingLevel": "HIGH" }),
+            ReasoningEffort::Xhigh => json!({ "includeThoughts": true, "thinkingLevel": "XHIGH" }),
+            ReasoningEffort::Max => json!({ "includeThoughts": true, "thinkingLevel": "MAX" }),
         };
         gen_cfg.insert("thinkingConfig".into(), tc);
     }

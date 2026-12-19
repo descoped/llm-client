@@ -57,12 +57,10 @@ struct EdgeVendor {
 enum ThinkingProof {
     /// A thinking block's signature (Anthropic).
     Signature,
-    /// A thinking block's encrypted content (OpenAI).
+    /// A thinking block's encrypted content (OpenAI, and OpenRouter's `reasoning_details`).
     Encrypted,
     /// A tool call's signature (Gemini's `thoughtSignature` on the `functionCall` part).
     ToolSignature,
-    /// Nothing: the adapter returns no reasoning, so the reply is replayed without it (OpenRouter).
-    None,
 }
 
 const ANTHROPIC_EDGES: EdgeVendor = EdgeVendor {
@@ -126,7 +124,7 @@ const OPENROUTER_EDGES: EdgeVendor = EdgeVendor {
     min_tokens: 16,
     top_k_preflight: true,
     none_preflight: false,
-    thinking_proof: ThinkingProof::None,
+    thinking_proof: ThinkingProof::Encrypted,
     bad_key_status: 401,
     // OpenRouter answers a model id it does not know with 400, not 404.
     unknown_model_status: 400,
@@ -1041,7 +1039,8 @@ async fn run_edges(
     messages.push(turn1_resp.to_assistant_message());
     messages
         .push(Message::tool_results(results).map_err(|e| fail("parallel_tools", e.to_string()))?);
-    let turn2 = LlmRequest::new(model, messages, 256)
+    // Room for a model that reasons by default before it answers.
+    let turn2 = LlmRequest::new(model, messages, 1024)
         .with_tools(vec![weather_tool_definition()])
         .with_tool_choice(ToolChoice::None);
     let turn2_resp = direct
@@ -1135,7 +1134,6 @@ async fn run_edges(
                     }),
                     "tool_use_signature",
                 ),
-                ThinkingProof::None => (true, ""),
             };
             let calls = tool_uses(&turn1_resp);
             let not_reasoned = vendor.reasoning_optional
@@ -1598,8 +1596,7 @@ async fn live_vendor_smoke() {
                 // target leaves a cassette at no extra cost.
                 let direct = Arc::clone(&provider);
                 let recorder = RecordingProvider::new(provider);
-                // Only the direct vendors run the edge checks (azure and compat are also
-                // openai_compatible, openrouter fronts other vendors).
+                // azure and compat (both openai_compatible) run only the shared checks.
                 let edges = match target.name {
                     "anthropic" => Some(&ANTHROPIC_EDGES),
                     "openai" => Some(&OPENAI_EDGES),
