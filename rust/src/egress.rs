@@ -313,6 +313,7 @@ pub(crate) struct StreamHead {
 /// The `http` error of a transport failure, without the request URL. `reqwest`'s own message is only
 /// "error sending request"; what went wrong (an unknown host, a refused connection, an untrusted
 /// certificate) is in its sources, so each of them is added.
+/// A certificate error may name the host, which tells the caller which server failed; the spec bars the URL.
 fn transport_error(error: reqwest::Error) -> LlmProviderError {
     let error = error.without_url();
     let mut detail = error.to_string();
