@@ -165,11 +165,17 @@ EDGE_CHECKS = (
     "error_unknown_model",
     "error_bad_key",
 )
-EDGE_VENDORS = ("anthropic", "openai", "gemini")
+EDGE_VENDORS = ("anthropic", "openai", "gemini", "openrouter")
+# The openrouter adapter does not offer prompt caching.
+NO_PROMPT_CACHE = ("openrouter",)
 
 
 def checks_for(vendor: str) -> tuple[str, ...]:
-    return EDGE_CHECKS if vendor in EDGE_VENDORS else CHECKS
+    if vendor not in EDGE_VENDORS:
+        return CHECKS
+    if vendor in NO_PROMPT_CACHE:
+        return tuple(c for c in EDGE_CHECKS if c != "prompt_cache")
+    return EDGE_CHECKS
 
 
 def paid_calls(vendor: str) -> int:
