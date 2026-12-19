@@ -3296,6 +3296,74 @@
       }
     },
     {
+      "id": "wire/openai-chat/err-tool-strict-on-loose-schema",
+      "description": "A tool whose caller turned strict on is sent that way although its schema is not strict-conformant, and OpenAI's refusal is the error",
+      "mode": "unary",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "local-model",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Weather in Oslo and Bergen?" }] }],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "find_places",
+            "description": "Find places near a city",
+            "input_schema": {
+              "type": "object",
+              "properties": { "near": { "type": "string" }, "limit": { "type": "integer" } },
+              "required": ["near"]
+            },
+            "strict": true
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "body": {
+              "model": "local-model",
+              "messages": [{ "role": "user", "content": "Weather in Oslo and Bergen?" }],
+              "max_tokens": 1024,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "find_places",
+                    "description": "Find places near a city",
+                    "parameters": {
+                      "type": "object",
+                      "properties": { "near": { "type": "string" }, "limit": { "type": "integer" } },
+                      "required": ["near"]
+                    },
+                    "strict": true
+                  }
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 400,
+            "headers": { "content-type": "application/json" },
+            "body_text": "{\"error\":{\"message\":\"Invalid schema for function 'find_places': In context=(), 'additionalProperties' is required to be supplied and to be false.\",\"type\":\"invalid_request_error\",\"param\":\"tools[0].function.parameters\",\"code\":\"invalid_function_parameters\"}}"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400,
+          "message": "invalid_function_parameters: Invalid schema for function 'find_places': In context=(), 'additionalProperties' is required to be supplied and to be false."
+        }
+      }
+    },
+    {
       "id": "wire/openai-chat/request-named-tool-after-tool-results",
       "description": "One named tool is forced after two tool results, one of them an error, with top_p",
       "mode": "unary",

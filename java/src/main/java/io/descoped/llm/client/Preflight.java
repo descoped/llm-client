@@ -152,6 +152,12 @@ public final class Preflight {
         for (ProviderTool tool : request.providerTools()) {
             checkProviderTool(provider.kind(), request.toolChoice(), tool);
         }
+        if (provider.kind() == ProviderKind.GEMINI
+                && request.tools().stream().anyMatch(t -> Boolean.TRUE.equals(t.strict()))) {
+            throw new LlmProviderError.Configuration(
+                            "gemini has no strict tools: leave ToolDefinition.strict unset")
+                    .toException();
+        }
     }
 
     /**

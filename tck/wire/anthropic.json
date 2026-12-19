@@ -1714,6 +1714,103 @@
       }
     },
     {
+      "id": "wire/anthropic/request-tool-strict",
+      "description": "A tool carries the strict its caller set, on and off",
+      "mode": "unary",
+      "profile": { "id": "anthropic-tck", "kind": "anthropic" },
+      "credential": { "kind": "api_key", "key": "sk-ant-tck" },
+      "request": {
+        "model": "claude-haiku-4-5",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Weather in Oslo and Bergen?" }] }],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "properties": { "city": { "type": "string" } },
+              "required": ["city"],
+              "additionalProperties": false
+            },
+            "strict": true
+          },
+          {
+            "name": "find_places",
+            "description": "Find places near a city",
+            "input_schema": {
+              "type": "object",
+              "properties": { "near": { "type": "string" }, "limit": { "type": "integer" } },
+              "required": ["near"]
+            },
+            "strict": false
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-haiku-4-5",
+              "max_tokens": 1024,
+              "messages": [
+                { "role": "user", "content": [{ "type": "text", "text": "Weather in Oslo and Bergen?" }] }
+              ],
+              "tools": [
+                {
+                  "name": "get_weather",
+                  "description": "Get the weather in a city",
+                  "input_schema": {
+                    "type": "object",
+                    "properties": { "city": { "type": "string" } },
+                    "required": ["city"],
+                    "additionalProperties": false
+                  },
+                  "strict": true
+                },
+                {
+                  "name": "find_places",
+                  "description": "Find places near a city",
+                  "input_schema": {
+                    "type": "object",
+                    "properties": { "near": { "type": "string" }, "limit": { "type": "integer" } },
+                    "required": ["near"]
+                  },
+                  "strict": false
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "msg_req",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-haiku-4-5",
+              "content": [{ "type": "tool_use", "id": "call_1", "name": "get_weather", "input": { "city": "Oslo" } }],
+              "stop_reason": "tool_use",
+              "usage": { "input_tokens": 50, "output_tokens": 9 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "tool_use", "id": "call_1", "name": "get_weather", "input": { "city": "Oslo" } }],
+          "finish_reason": { "kind": "tool_use" },
+          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "model_id": "claude-haiku-4-5"
+        }
+      }
+    },
+    {
       "id": "wire/anthropic/request-named-tool-after-tool-results",
       "description": "One named tool is forced after two tool results, one of them an error, with top_p",
       "mode": "unary",

@@ -541,11 +541,15 @@ func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
 	if len(req.Tools) > 0 || len(req.ProviderTools) > 0 {
 		tools := make([]any, 0, len(req.Tools)+len(req.ProviderTools))
 		for _, t := range req.Tools {
-			tools = append(tools, map[string]any{
+			tool := map[string]any{
 				"name":         t.Name,
 				"description":  t.Description,
 				"input_schema": t.InputSchema,
-			})
+			}
+			if t.Strict != nil {
+				tool["strict"] = *t.Strict
+			}
+			tools = append(tools, tool)
 		}
 		for _, t := range req.ProviderTools {
 			tools = append(tools, anthropicProviderTool(t))

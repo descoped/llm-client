@@ -452,7 +452,7 @@ func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
 				"name":        t.Name,
 				"description": t.Description,
 				"parameters":  t.InputSchema,
-				"strict":      IsStrictConformant(t.InputSchema),
+				"strict":      strictTool(t),
 			})
 		}
 		for _, t := range req.ProviderTools {

@@ -341,6 +341,13 @@ func PreflightCheck(ctx context.Context, provider LlmProvider, req LlmRequest, s
 			return err
 		}
 	}
+	if provider.Kind() == ProviderKindGemini {
+		for _, tool := range req.Tools {
+			if tool.Strict != nil && *tool.Strict {
+				return NewConfigurationError("gemini has no strict tools: leave ToolDefinition.Strict unset")
+			}
+		}
+	}
 	if err := refuseNonValueVariants(req); err != nil {
 		return err
 	}

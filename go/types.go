@@ -888,6 +888,9 @@ type ToolDefinition struct {
 	Name        string
 	Description string
 	InputSchema any
+	// Strict says whether the provider must hold the arguments to the schema (spec §5.3); nil
+	// leaves the choice to the adapter.
+	Strict *bool
 }
 
 func (t ToolDefinition) MarshalJSON() ([]byte, error) {
@@ -895,15 +898,17 @@ func (t ToolDefinition) MarshalJSON() ([]byte, error) {
 		Name        string `json:"name"`
 		Description string `json:"description"`
 		InputSchema any    `json:"input_schema"`
+		Strict      *bool  `json:"strict,omitempty"`
 	}{
 		Name:        t.Name,
 		Description: t.Description,
 		InputSchema: t.InputSchema,
+		Strict:      t.Strict,
 	})
 }
 
 func (t *ToolDefinition) UnmarshalJSON(data []byte) error {
-	raw, err := decodeStrictObject(data, allowedKeys("name", "description", "input_schema"))
+	raw, err := decodeStrictObject(data, allowedKeys("name", "description", "input_schema", "strict"))
 	if err != nil {
 		return err
 	}
@@ -931,9 +936,16 @@ func (t *ToolDefinition) UnmarshalJSON(data []byte) error {
 	if err != nil {
 		return err
 	}
+	var strict *bool
+	if strictRaw, ok := raw["strict"]; ok {
+		if err := json.Unmarshal(strictRaw, &strict); err != nil {
+			return fmt.Errorf("tool definition field \"strict\" must be a boolean: %w", err)
+		}
+	}
 	t.Name = name
 	t.Description = desc
 	t.InputSchema = schema
+	t.Strict = strict
 	return nil
 }
 

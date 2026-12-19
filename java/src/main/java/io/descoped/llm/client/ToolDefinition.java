@@ -4,6 +4,7 @@ import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.json.JsonValue;
 import java.util.Objects;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Function tool definition ({@code spec/v0.1.md} §2.4).
@@ -11,9 +12,14 @@ import java.util.Set;
  * @param name unique tool name
  * @param description human-readable tool description
  * @param inputSchema JSON Schema describing tool arguments
+ * @param strict whether the provider must hold the arguments to the schema (spec §5.3); {@code
+ *     null} leaves the choice to the adapter
  */
-public record ToolDefinition(String name, String description, JsonValue inputSchema) {
-    private static final Set<String> KNOWN_FIELDS = Set.of("name", "description", "input_schema");
+@SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+public record ToolDefinition(
+        String name, String description, JsonValue inputSchema, @Nullable Boolean strict) {
+    private static final Set<String> KNOWN_FIELDS =
+            Set.of("name", "description", "input_schema", "strict");
 
     /** Compact constructor checking non-null fields. */
     public ToolDefinition {
@@ -23,16 +29,31 @@ public record ToolDefinition(String name, String description, JsonValue inputSch
     }
 
     /**
+     * Creates a tool that leaves {@code strict} to the adapter.
+     *
+     * @param name unique tool name
+     * @param description human-readable tool description
+     * @param inputSchema JSON Schema describing tool arguments
+     */
+    public ToolDefinition(String name, String description, JsonValue inputSchema) {
+        this(name, description, inputSchema, null);
+    }
+
+    /**
      * Serializes this tool definition to JSON.
      *
      * @return JSON object
      */
     public JsonValue.JsonObject toJson() {
-        return JsonValue.objectBuilder()
-                .put("name", name)
-                .put("description", description)
-                .put("input_schema", inputSchema)
-                .build();
+        JsonValue.JsonObject.Builder b =
+                JsonValue.objectBuilder()
+                        .put("name", name)
+                        .put("description", description)
+                        .put("input_schema", inputSchema);
+        if (strict != null) {
+            b.put("strict", strict);
+        }
+        return b.build();
     }
 
     /**
@@ -75,6 +96,10 @@ public record ToolDefinition(String name, String description, JsonValue inputSch
             throw new LlmProviderError.Configuration("ToolDefinition missing 'input_schema'")
                     .toException();
         }
-        return new ToolDefinition(name, desc, schema);
+        return new ToolDefinition(
+                name,
+                desc,
+                schema,
+                new JsonFields(obj, "ToolDefinition").optionalBoolean("strict"));
     }
 }

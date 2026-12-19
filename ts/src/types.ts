@@ -172,6 +172,8 @@ export interface ToolDefinition {
   readonly name: string;
   readonly description: string;
   readonly input_schema: JsonValue;
+  /** Whether the provider must hold the arguments to the schema; unset leaves the choice to the adapter. */
+  readonly strict?: boolean;
 }
 
 /** An approximate place to search from. */
@@ -899,7 +901,7 @@ export function parseMessage(value: unknown): Message {
   return { role, content: rawContent.map(parseContentBlock) };
 }
 
-const TOOL_DEF_KEYS = new Set(["name", "description", "input_schema"]);
+const TOOL_DEF_KEYS = new Set(["name", "description", "input_schema", "strict"]);
 
 export function parseToolDefinition(value: unknown): ToolDefinition {
   const obj = assertObject(value, "ToolDefinition");
@@ -908,6 +910,9 @@ export function parseToolDefinition(value: unknown): ToolDefinition {
     name: requireString(obj, "name", "ToolDefinition"),
     description: requireString(obj, "description", "ToolDefinition"),
     input_schema: requireJsonValue(obj, "input_schema", "ToolDefinition"),
+    ...(obj["strict"] !== undefined && obj["strict"] !== null
+      ? { strict: requireBoolean(obj, "strict", "ToolDefinition") }
+      : {}),
   };
 }
 

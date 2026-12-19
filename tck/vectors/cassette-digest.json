@@ -211,6 +211,32 @@
       "expected_sha256_hex": "2692d75733d674eb245b2afb16277a17a4fc779d4c7d598882f4376629f8ba16"
     },
     {
+      "id": "vectors/cassette/tool-strict-in-digest",
+      "description": "A tool's strict is part of the request digest when it is set",
+      "request": {
+        "model": "any-model",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Weather in Oslo?" }] }],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "properties": { "city": { "type": "string" } },
+              "required": ["city"],
+              "additionalProperties": false
+            },
+            "strict": false
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "expected_canonical_json": "{\"max_tokens\":64,\"messages\":[{\"content\":[{\"kind\":\"text\",\"text\":\"Weather in Oslo?\"}],\"role\":\"user\"}],\"model\":\"any-model\",\"response_format\":{\"kind\":\"auto\"},\"sampling\":{},\"tools\":[{\"description\":\"Get the weather in a city\",\"input_schema\":{\"additionalProperties\":false,\"properties\":{\"city\":{\"type\":\"string\"}},\"required\":[\"city\"],\"type\":\"object\"},\"name\":\"get_weather\",\"strict\":false}]}",
+      "expected_sha256_hex": "77812786b04e3c3f1330464c1e6da56072f592851de7d9c55407341a4410c70e"
+    },
+    {
       "id": "vectors/cassette/replay-fifo-per-digest",
       "description": "Entries replay in recorded order per request digest; each response comes back exactly as recorded, opaque values included; a digest's exhausted queue is a miss (internal)",
       "provider_kind": "openai",

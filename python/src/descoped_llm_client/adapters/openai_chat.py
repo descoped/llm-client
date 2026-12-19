@@ -709,7 +709,9 @@ def _build_chat_body(
                         "name": t.name,
                         "description": t.description,
                         "parameters": t.input_schema,
-                        "strict": is_strict_conformant(t.input_schema),
+                        "strict": (
+                            is_strict_conformant(t.input_schema) if t.strict is None else t.strict
+                        ),
                     },
                 }
                 for t in request.tools

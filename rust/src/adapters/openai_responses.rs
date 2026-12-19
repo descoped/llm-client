@@ -392,7 +392,7 @@ fn build_responses_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
                     "name": t.name,
                     "description": t.description,
                     "parameters": t.input_schema,
-                    "strict": is_strict_conformant(&t.input_schema),
+                    "strict": t.strict.unwrap_or_else(|| is_strict_conformant(&t.input_schema)),
                 })
             })
             .collect();

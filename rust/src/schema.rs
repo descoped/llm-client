@@ -419,11 +419,7 @@ pub fn coerce_via_tool_use(
     schema: Value,
 ) -> (ToolDefinition, ToolChoice) {
     let name = name.into();
-    let def = ToolDefinition {
-        name: name.clone(),
-        description: description.into(),
-        input_schema: schema,
-    };
+    let def = ToolDefinition::new(name.clone(), description, schema);
     let choice = ToolChoice::Tool { name };
     (def, choice)
 }

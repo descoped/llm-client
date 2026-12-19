@@ -37,6 +37,14 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Added
 
+- **All five languages:** a tool can say whether the provider must hold its arguments to the schema:
+  `ToolDefinition.strict`. `openai`, `openai_compatible`, `openrouter` and `anthropic` send the value as it is, and
+  `gemini`, which has no such field, refuses `true` before the network. Unset, nothing changes: the OpenAI-family
+  adapters decide from the schema, and the others send nothing. Until now a caller could not turn it off, so a host that
+  refuses a mix of strict and other tools could not be used with both.
+  - **Breaking in Rust:** a `ToolDefinition` literal names the new field. `ToolDefinition::new(name, description,
+    input_schema)` is new and does not need it. A Java record pattern of `ToolDefinition` takes a fourth component; its
+    constructor with three arguments stays.
 - **All five languages:** the provider's own web search and web fetch. `provider_tools` on a request takes `web_search`
   and `web_fetch`, and the provider runs them inside the call, also beside the caller's own tools. Search works on
   `anthropic`, `openai`, `gemini` and `openrouter`, and fetch on all of these but `openai`. Any other combination is

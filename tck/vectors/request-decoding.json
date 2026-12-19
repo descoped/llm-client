@@ -204,6 +204,31 @@
         ]
       },
       "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/request/err-tool-strict-not-boolean",
+      "description": "A tool's strict that is not a boolean is refused",
+      "request": {
+        "model": "any-model",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Weather in Oslo?" }] }],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "properties": { "city": { "type": "string" } },
+              "required": ["city"],
+              "additionalProperties": false
+            },
+            "strict": "true"
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "expected": { "ok": false }
     }
   ]
 }

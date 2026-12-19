@@ -870,3 +870,11 @@ func isValidUUID(s string) bool {
 	}
 	return true
 }
+
+// strictTool is the caller's choice for an OpenAI-family tool, or what its schema allows (spec §5.3).
+func strictTool(t ToolDefinition) bool {
+	if t.Strict != nil {
+		return *t.Strict
+	}
+	return IsStrictConformant(t.InputSchema)
+}

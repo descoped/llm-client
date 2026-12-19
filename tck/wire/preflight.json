@@ -1265,6 +1265,35 @@
       },
       "exchanges": [],
       "expected": { "outcome": "error", "error": { "kind": "capability_unsupported", "capability": "web_fetch" } }
+    },
+    {
+      "id": "wire/preflight/err-gemini-strict-tool",
+      "description": "Gemini has no strict field on a function declaration, so strict: true is refused",
+      "mode": "unary",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "any-model",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Weather in Oslo?" }] }],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "properties": { "city": { "type": "string" } },
+              "required": ["city"],
+              "additionalProperties": false
+            },
+            "strict": true
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": { "outcome": "error", "error": { "kind": "configuration" } }
     }
   ]
 }

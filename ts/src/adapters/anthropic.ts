@@ -528,6 +528,7 @@ function buildAnthropicBody(request: LlmRequest, stream: boolean): Record<string
       name: t.name,
       description: t.description,
       input_schema: t.input_schema,
+      ...(t.strict !== undefined ? { strict: t.strict } : {}),
     })),
     ...(request.provider_tools ?? []).map(wireProviderTool),
   ];
