@@ -916,11 +916,11 @@ impl AnthropicStreamTranslator {
                             {
                                 if let Some((_, input)) = &mut self.provider_tool {
                                     input.push_str(p);
-                                    return Ok(chunks);
+                                } else {
+                                    chunks.push(StreamingChunk::ToolUseDelta {
+                                        partial_args: p.to_string(),
+                                    });
                                 }
-                                chunks.push(StreamingChunk::ToolUseDelta {
-                                    partial_args: p.to_string(),
-                                });
                             }
                         }
                         _ => {}

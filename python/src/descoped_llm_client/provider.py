@@ -319,15 +319,30 @@ def preflight_check(
 def _has_wire_form(kind: ProviderKind, tool: ProviderTool) -> bool:
     """Whether the provider's wire has a form for the tool (§7), whatever the caller's
     capabilities say."""
-    match kind:
-        case ProviderKind.GEMINI | ProviderKind.ANTHROPIC | ProviderKind.OPENROUTER:
-            return True
-        case ProviderKind.OPENAI:
-            return isinstance(tool, WebSearch)
-        case ProviderKind.OPENAI_COMPATIBLE:
-            return False
+    match tool:
+        case WebSearch():
+            match kind:
+                case (
+                    ProviderKind.OPENAI
+                    | ProviderKind.GEMINI
+                    | ProviderKind.ANTHROPIC
+                    | ProviderKind.OPENROUTER
+                ):
+                    return True
+                case ProviderKind.OPENAI_COMPATIBLE:
+                    return False
+                case _:
+                    assert_never(kind)
+        case WebFetch():
+            match kind:
+                case ProviderKind.GEMINI | ProviderKind.ANTHROPIC | ProviderKind.OPENROUTER:
+                    return True
+                case ProviderKind.OPENAI | ProviderKind.OPENAI_COMPATIBLE:
+                    return False
+                case _:
+                    assert_never(kind)
         case _:
-            assert_never(kind)
+            assert_never(tool)
 
 
 def _check_provider_tool(

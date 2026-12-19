@@ -330,17 +330,33 @@ export function preflightCheck(
 
 /** Whether the provider's wire has a form for the tool (§7), whatever the caller's capabilities say. */
 function hasWireForm(kind: ProviderKind, tool: ProviderTool): boolean {
-  switch (kind) {
-    case "gemini":
-    case "anthropic":
-    case "openrouter":
-      return true;
-    case "openai":
-      return tool.kind === "web_search";
-    case "openai_compatible":
-      return false;
+  switch (tool.kind) {
+    case "web_search":
+      switch (kind) {
+        case "openai":
+        case "gemini":
+        case "anthropic":
+        case "openrouter":
+          return true;
+        case "openai_compatible":
+          return false;
+        default:
+          return assertNever(kind, "unhandled ProviderKind");
+      }
+    case "web_fetch":
+      switch (kind) {
+        case "gemini":
+        case "anthropic":
+        case "openrouter":
+          return true;
+        case "openai":
+        case "openai_compatible":
+          return false;
+        default:
+          return assertNever(kind, "unhandled ProviderKind");
+      }
     default:
-      return assertNever(kind, "unhandled ProviderKind");
+      return assertNever(tool, "unhandled ProviderTool");
   }
 }
 

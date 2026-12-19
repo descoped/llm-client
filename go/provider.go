@@ -364,18 +364,21 @@ func providerToolCapability(tool ProviderTool) ProviderCapability {
 // hasWireForm reports whether the provider's wire has a form for the tool (spec §7), whatever the
 // caller's capabilities say.
 func hasWireForm(kind ProviderKind, tool ProviderTool) bool {
-	switch kind {
-	case ProviderKindGemini, ProviderKindAnthropic, ProviderKindOpenRouter:
-		return true
-	case ProviderKindOpenAI:
-		switch tool.(type) {
-		case WebSearchTool:
+	switch tool.(type) {
+	case WebSearchTool:
+		switch kind {
+		case ProviderKindOpenAI, ProviderKindGemini, ProviderKindAnthropic, ProviderKindOpenRouter:
 			return true
-		case WebFetchTool:
+		case ProviderKindOpenAICompatible:
 			return false
 		}
-	case ProviderKindOpenAICompatible:
-		return false
+	case WebFetchTool:
+		switch kind {
+		case ProviderKindGemini, ProviderKindAnthropic, ProviderKindOpenRouter:
+			return true
+		case ProviderKindOpenAI, ProviderKindOpenAICompatible:
+			return false
+		}
 	}
 	return false
 }

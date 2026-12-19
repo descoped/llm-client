@@ -159,14 +159,17 @@ public final class Preflight {
      * capabilities say.
      */
     private static boolean hasWireForm(ProviderKind kind, ProviderTool tool) {
-        return switch (kind) {
-            case GEMINI, ANTHROPIC, OPENROUTER -> true;
-            case OPENAI ->
-                    switch (tool) {
-                        case ProviderTool.WebSearch _ -> true;
-                        case ProviderTool.WebFetch _ -> false;
+        return switch (tool) {
+            case ProviderTool.WebSearch _ ->
+                    switch (kind) {
+                        case OPENAI, GEMINI, ANTHROPIC, OPENROUTER -> true;
+                        case OPENAI_COMPATIBLE -> false;
                     };
-            case OPENAI_COMPATIBLE -> false;
+            case ProviderTool.WebFetch _ ->
+                    switch (kind) {
+                        case GEMINI, ANTHROPIC, OPENROUTER -> true;
+                        case OPENAI, OPENAI_COMPATIBLE -> false;
+                    };
         };
     }
 

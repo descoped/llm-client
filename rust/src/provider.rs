@@ -257,12 +257,18 @@ pub fn preflight_check(
 
 /// Whether the provider's wire has a form for the tool (§7), whatever the caller's capabilities say.
 fn has_wire_form(kind: ProviderKind, tool: &ProviderTool) -> bool {
-    match (kind, tool) {
-        (ProviderKind::Gemini | ProviderKind::Anthropic | ProviderKind::Openrouter, _)
-        | (ProviderKind::Openai, ProviderTool::WebSearch(_)) => true,
-        (ProviderKind::Openai, ProviderTool::WebFetch(_)) | (ProviderKind::OpenaiCompatible, _) => {
-            false
-        }
+    match tool {
+        ProviderTool::WebSearch(_) => match kind {
+            ProviderKind::Openai
+            | ProviderKind::Gemini
+            | ProviderKind::Anthropic
+            | ProviderKind::Openrouter => true,
+            ProviderKind::OpenaiCompatible => false,
+        },
+        ProviderTool::WebFetch(_) => match kind {
+            ProviderKind::Gemini | ProviderKind::Anthropic | ProviderKind::Openrouter => true,
+            ProviderKind::Openai | ProviderKind::OpenaiCompatible => false,
+        },
     }
 }
 
