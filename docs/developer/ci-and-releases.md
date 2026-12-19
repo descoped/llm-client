@@ -200,15 +200,16 @@ just load anthropic --callers 10 --limiter aimd --stream
 ```
 
 A vendor's capacity changes from minute to minute, so one round without and one with the limiter can differ for
-reasons of their own. `--repeats` runs each pool size several times; the two modes alternate and swap which goes first
-on every repeat, so both see the vendor in the same state. `--stream` streams each call: a stream is bounded by
-`stream_idle` between bytes, not by the `unary_deadline`, so it shows how long a held request takes to answer.
+reasons of their own. `--repeats` runs each pool size several times; the two limiter settings alternate and swap which
+goes first on every repeat, so both see the vendor in the same state. `--stream` streams each call: a stream is bounded
+by `stream_idle` between bytes, not by the `unary_deadline`, and its round also reports the time to the first output
+chunk, which shows how long the vendor held the request.
 
-Each round prints one line, with its mode and repeat: the calls that ended out of the calls it started (fewer means a
-caller stopped early), the calls that succeeded, the errors by kind (with the timeout phase), the statuses of the
-attempts, the retries and their waits, the 50th and 90th percentile and the slowest of the call times, attempt times
-and limiter queue times, and the limit the limiter ended on. Before it starts, the probe prints how many calls it makes
-and how many HTTP attempts they can take with retries.
+Each round prints one line, with its mode (`unary` or `stream`) and repeat: the calls that ended out of the calls it
+started (fewer means a caller stopped early), the calls that succeeded, the errors by kind (with the timeout phase),
+the statuses of the attempts, the retries and their waits, the 50th and 90th percentile and the slowest of the call
+times, attempt times and limiter queue times, and the limit the limiter ended on. Before it starts, the probe prints
+how many calls it makes and how many HTTP attempts they can take with retries.
 
 ## Documentation site
 

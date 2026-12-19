@@ -36,8 +36,9 @@ All notable changes to `descoped/llm-client` are documented here.
   attempt (status, time, and the wait of a retried one) and one per call; the summary gives each target's median and
   slowest call, its attempt statuses and its retries. A live load probe (`tck/live_load.py`, `just load`, Rust only)
   runs pools of callers that share one provider, without and with an `AimdLimiter`, and reports outcomes, statuses,
-  retries, latency percentiles, limiter queue times and the limit it ended on. `--repeats` alternates the two modes
-  and swaps their order on each repeat, so both meet the vendor in the same state; `--stream` streams each call.
+  retries, latency percentiles, limiter queue times and the limit it ended on. `--repeats` alternates the two limiter
+  settings and swaps their order on each repeat, so both meet the vendor in the same state; `--stream` streams each call
+  and reports the time to the first output chunk.
 
 ### Fixed
 

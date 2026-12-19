@@ -30,6 +30,7 @@ struct Round {
     statuses: BTreeMap<String, u32>,
     attempt_ms: Vec<u64>,
     queued_ms: Vec<u64>,
+    ttft_ms: Vec<u64>,
     retries: u32,
     retry_wait_ms: u64,
 }
@@ -58,6 +59,9 @@ impl LlmObserver for Collector {
     fn on_call_end(&self, event: &CallEndEvent) {
         let mut round = self.0.lock().expect("collector lock");
         round.calls.push(event.duration_ms);
+        if let Some(ttft) = event.ttft_ms {
+            round.ttft_ms.push(ttft);
+        }
         match event.outcome {
             CallOutcome::Ok => round.ok += 1,
             CallOutcome::Error | CallOutcome::Abandoned => {
@@ -228,7 +232,7 @@ async fn run_round(target: &Target, spec: RoundSpec) {
     println!(
         "[load] vendor={} model={} mode={} repeat={repeat} callers={callers} limiter={} \
          calls={}/{} ok={} errors={} \
-         statuses={} retries={} retry_wait_ms={} call_ms[{}] attempt_ms[{}] queued_ms[{}] \
+         statuses={} retries={} retry_wait_ms={} call_ms[{}] attempt_ms[{}] queued_ms[{}]{} \
          limit_end={limit} wall_ms={}",
         target.vendor,
         target.model,
@@ -244,6 +248,12 @@ async fn run_round(target: &Target, spec: RoundSpec) {
         summary(&round.calls),
         summary(&round.attempt_ms),
         summary(&round.queued_ms),
+        // A stream's time to its first output chunk: how long the vendor held the request.
+        if stream {
+            format!(" ttft_ms[{}]", summary(&round.ttft_ms))
+        } else {
+            String::new()
+        },
         wall.as_millis(),
     );
 }
@@ -273,6 +283,7 @@ async fn live_load_probe() {
     let repeats: usize = env_or("LOAD_REPEATS", "1")
         .parse()
         .expect("LOAD_REPEATS: a number");
+    assert!(repeats >= 1, "LOAD_REPEATS must be at least 1");
     let stream = env_or("LOAD_STREAM", "0") == "1";
     let modes: &[bool] = match env_or("LOAD_LIMITER", "both").as_str() {
         "none" => &[false],

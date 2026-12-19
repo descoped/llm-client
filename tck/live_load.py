@@ -51,6 +51,8 @@ def main() -> int:
     parser.add_argument("--pause", type=int, default=20, help="seconds between rounds")
     parser.add_argument("--max-tokens", type=int, default=1024)
     args = parser.parse_args()
+    if args.repeats < 1 or args.calls < 1:
+        parser.error("--repeats and --calls must be at least 1")
 
     if os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"):
         print("the live load probe runs only on a developer machine, never in CI", file=sys.stderr)
