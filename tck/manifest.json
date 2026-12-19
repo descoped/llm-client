@@ -551,7 +551,11 @@
         "wire/openai-chat/reasoning-content-replayed",
         "wire/openai-chat/reasoning-field-replayed",
         "wire/openai-chat/reasoning-field-unary",
-        "wire/openai-chat/reasoning-not-replayed-unset"
+        "wire/openai-chat/reasoning-not-replayed-unset",
+        "wire/openai-chat/length-cut-after-tool-name-unary",
+        "wire/openai-chat/length-cut-after-tool-name-stream",
+        "wire/openai-chat/length-cut-between-tool-calls-unary",
+        "wire/openai-chat/length-cut-between-tool-calls-stream"
       ]
     },
     {

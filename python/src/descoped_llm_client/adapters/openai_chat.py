@@ -737,6 +737,13 @@ def _parse_openrouter_route(val: dict[str, Any]) -> UpstreamRoute | None:
     return None
 
 
+def _is_json_object(raw: str) -> bool:
+    try:
+        return isinstance(_loads_strict_json(raw), dict)
+    except (ValueError, RecursionError):
+        return False
+
+
 def _map_chat_finish_reason(raw: Any) -> FinishReason:
     if raw is None or raw == "stop":
         return FinishReasonEndTurn()
@@ -786,9 +793,11 @@ def _parse_chat_body(
                     content.append(TextBlock(text=text))
                 tcs = msg.get("tool_calls")
                 if isinstance(tcs, list):
-                    for tc in tcs:
+                    for i, tc in enumerate(tcs):
                         if not isinstance(tc, dict):
                             continue
+                        # Only the last call can be cut off (spec §7).
+                        cut_off = is_length and i == len(tcs) - 1
                         raw_id = tc.get("id")
                         tc_id = raw_id if isinstance(raw_id, str) else ""
                         func = tc.get("function")
@@ -798,20 +807,20 @@ def _parse_chat_body(
                         raw_args = func_dict.get("arguments")
                         args_str = raw_args if isinstance(raw_args, str) else ""
                         if not args_str:
-                            if is_length:
+                            if cut_off:
                                 continue
                             inp: dict[str, Any] = {}
                         else:
                             try:
                                 parsed = _loads_strict_json(args_str)
                             except (ValueError, RecursionError) as exc:
-                                if is_length:
+                                if cut_off:
                                     continue
                                 raise LlmProviderError.parse(
                                     "Chat Completions tool arguments must be a JSON object"
                                 ) from exc
                             if not isinstance(parsed, dict):
-                                if is_length:
+                                if cut_off:
                                     continue
                                 raise LlmProviderError.parse(
                                     "Chat Completions tool arguments must be a JSON object"
@@ -902,6 +911,7 @@ class _ChatStreamTranslator:
         self._is_openrouter = is_openrouter
         self._model = model
         self._open_tool: tuple[int, str] | None = None
+        self._open_tool_args: list[str] = []
         self._saw_refusal: bool = False
         self._finish_emitted: bool = False
         self._reasoning_details = _ReasoningDetails()
@@ -1000,17 +1010,19 @@ class _ChatStreamTranslator:
                                     else f"chat-call:{uuid.uuid4()}"
                                 )
                                 self._open_tool = (idx, tc_id)
+                                self._open_tool_args = []
                                 chunks.append(ToolUseStartChunk(id=tc_id, name=name))
                         if self._open_tool is not None and self._open_tool[0] == idx:
                             args = func_dict.get("arguments")
                             if isinstance(args, str) and args:
+                                self._open_tool_args.append(args)
                                 chunks.append(ToolUseDeltaChunk(partial_args=args))
 
             raw_fr = choice.get("finish_reason")
             if isinstance(raw_fr, str):
                 if self._open_tool is not None:
                     self._open_tool = None
-                    if raw_fr != "length":
+                    if raw_fr != "length" or _is_json_object("".join(self._open_tool_args)):
                         chunks.append(ToolUseStopChunk())
                 chunks.extend(self._take_reasoning_details())
                 self._finish_emitted = True
