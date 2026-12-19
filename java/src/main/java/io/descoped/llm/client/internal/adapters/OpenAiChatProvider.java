@@ -378,10 +378,10 @@ public final class OpenAiChatProvider implements LlmProvider {
                     present(meta, "reasons")
                             ? Optional.of(new LlmProviderError.Filtered(SafetyCategory.SAFETY))
                             : Optional.empty();
-            case 408 -> Optional.of(new LlmProviderError.Transient(status, "408: " + msg));
+            case 408 -> Optional.of(new LlmProviderError.Transient(status, msg));
             case 502 -> {
                 if (present(meta, "provider_name")) {
-                    yield Optional.of(new LlmProviderError.Transient(status, "502: " + msg));
+                    yield Optional.of(new LlmProviderError.Transient(status, msg));
                 }
                 yield Optional.of(new LlmProviderError.Configuration(msg));
             }
@@ -767,12 +767,20 @@ public final class OpenAiChatProvider implements LlmProvider {
         if (parsedErr.classified() != null) {
             return parsedErr.classified();
         }
-        if ((status >= 500 && status <= 599) || "server_error".equals(type)) {
-            int s = (status >= 500 && status <= 599) ? status : 500;
-            return new LlmProviderError.Transient(s, s + ": " + parsedErr.fallbackMessage());
+        // The detail names the vendor's error type, never the HTTP status (spec §2.6).
+        String msg = parsedErr.fallbackMessage();
+        if (status >= 500 && status <= 599) {
+            return new LlmProviderError.Transient(status, type.isEmpty() ? msg : type + ": " + msg);
+        }
+        switch (type) {
+            case "server_error", "api_error", "overloaded_error" -> {
+                int s = "overloaded_error".equals(type) ? 529 : 500;
+                return new LlmProviderError.Transient(s, type + ": " + msg);
+            }
+            default -> {}
         }
         int s = (status >= 400 && status <= 499) ? status : 400;
-        return new LlmProviderError.Status(s, parsedErr.fallbackMessage());
+        return new LlmProviderError.Status(s, msg);
     }
 
     private static final class ChatStreamTranslator {
