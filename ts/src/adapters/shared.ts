@@ -1,3 +1,4 @@
+import { parseUnsignedMs } from "../egress.js";
 import { LlmClientError, type RateLimitReason } from "../error.js";
 import { assertNever } from "../exhaustive.js";
 import type { ProviderKind } from "../profile.js";
@@ -388,14 +389,10 @@ export function bodyDelayHint(
       }
       const metadata = asRecord(asRecord(asRecord(root)?.["error"])?.["metadata"]);
       const reset = asRecord(metadata?.["headers"])?.["X-RateLimit-Reset"];
-      if (
-        metadata?.["limit_source"] !== OPENROUTER_FREE_MODEL_LIMIT ||
-        typeof reset !== "string" ||
-        !/^[0-9]+$/.test(reset)
-      ) {
+      if (metadata?.["limit_source"] !== OPENROUTER_FREE_MODEL_LIMIT || typeof reset !== "string") {
         return undefined;
       }
-      const wait = Number(reset) - nowEpochMs;
+      const wait = (parseUnsignedMs(reset, 1n) ?? 0) - nowEpochMs;
       return wait > 0 ? wait : undefined;
     }
     case "openai":
