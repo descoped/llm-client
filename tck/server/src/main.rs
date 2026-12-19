@@ -1252,9 +1252,9 @@ mod tests {
         // prompt_cache's two and their edge checks (openai and gemini have one exchange fewer:
         // openai's top_k and gemini's reasoning none are refused before the network).
         for (id, exchanges) in [
-            ("smoke/openai", 31),
-            ("smoke/gemini", 31),
-            ("smoke/anthropic", 32),
+            ("smoke/openai", 32),
+            ("smoke/gemini", 32),
+            ("smoke/anthropic", 33),
             ("smoke/openrouter", 6),
             ("smoke/azure", 6),
             ("smoke/compat", 6),
