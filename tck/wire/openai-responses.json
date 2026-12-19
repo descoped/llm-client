@@ -2969,6 +2969,232 @@
       }
     },
     {
+      "id": "wire/openai-responses/replay-thinking-without-content",
+      "description": "A thinking block with only another provider's signature holds nothing OpenAI can read and is not sent",
+      "mode": "unary",
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Step 1" }] },
+          {
+            "role": "assistant",
+            "content": [
+              { "kind": "thinking", "text": "", "signature": "sig-from-another-provider" },
+              { "kind": "text", "text": "Done step 1" }
+            ]
+          },
+          { "role": "user", "content": [{ "kind": "text", "text": "Step 2" }] }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "body": {
+              "model": "gpt-6.2-sol",
+              "input": [
+                { "type": "message", "role": "user", "content": [{ "type": "input_text", "text": "Step 1" }] },
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [{ "type": "output_text", "text": "Done step 1" }]
+                },
+                { "type": "message", "role": "user", "content": [{ "type": "input_text", "text": "Step 2" }] }
+              ],
+              "max_output_tokens": 32,
+              "store": false,
+              "stream": false
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_rep_1",
+              "model": "gpt-6.2-sol",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [{ "type": "output_text", "text": "Done step 2" }]
+                }
+              ],
+              "usage": { "input_tokens": 20, "output_tokens": 4 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "Done step 2" }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 20, "output_tokens": 4, "cached_tokens": 0 },
+          "model_id": "gpt-6.2-sol"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/unary-reasoning-summary-parts",
+      "description": "The parts of a reasoning summary are one thinking text, joined with a line break",
+      "mode": "unary",
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Which two pairs of cubes sum to 1729?" }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_1",
+              "model": "gpt-6-luna",
+              "status": "completed",
+              "output": [
+                {
+                  "id": "rs_1",
+                  "type": "reasoning",
+                  "summary": [
+                    { "type": "summary_text", "text": "**Analyzing pair sums**" },
+                    { "type": "summary_text", "text": "**Considering proof strategies**" }
+                  ],
+                  "encrypted_content": "enc-1"
+                },
+                {
+                  "id": "msg_1",
+                  "type": "message",
+                  "role": "assistant",
+                  "status": "completed",
+                  "content": [{ "type": "output_text", "text": "Two pairs." }]
+                }
+              ],
+              "usage": {
+                "input_tokens": 20,
+                "output_tokens": 40,
+                "output_tokens_details": { "reasoning_tokens": 30 }
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "**Analyzing pair sums**\n**Considering proof strategies**",
+              "encrypted": "enc-1"
+            },
+            { "kind": "text", "text": "Two pairs." }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 20, "output_tokens": 40, "cached_tokens": 0 },
+          "model_id": "gpt-6-luna"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/streaming-reasoning-summary-parts",
+      "description": "A stream gives the parts of a reasoning summary the same line break as unary",
+      "mode": "stream",
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Which two pairs of cubes sum to 1729?" }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"rs_1\",\"type\":\"reasoning\",\"summary\":[]}}\n\n"
+              },
+              {
+                "data": "event: response.reasoning_summary_part.added\ndata: {\"type\":\"response.reasoning_summary_part.added\",\"item_id\":\"rs_1\",\"output_index\":0,\"summary_index\":0,\"part\":{\"type\":\"summary_text\",\"text\":\"\"}}\n\n"
+              },
+              {
+                "data": "event: response.reasoning_summary_text.delta\ndata: {\"type\":\"response.reasoning_summary_text.delta\",\"item_id\":\"rs_1\",\"output_index\":0,\"summary_index\":0,\"delta\":\"**Analyzing pair sums**\"}\n\n"
+              },
+              {
+                "data": "event: response.reasoning_summary_part.added\ndata: {\"type\":\"response.reasoning_summary_part.added\",\"item_id\":\"rs_1\",\"output_index\":0,\"summary_index\":1,\"part\":{\"type\":\"summary_text\",\"text\":\"\"}}\n\n"
+              },
+              {
+                "data": "event: response.reasoning_summary_text.delta\ndata: {\"type\":\"response.reasoning_summary_text.delta\",\"item_id\":\"rs_1\",\"output_index\":0,\"summary_index\":1,\"delta\":\"**Considering proof strategies**\"}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"rs_1\",\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"**Analyzing pair sums**\"},{\"type\":\"summary_text\",\"text\":\"**Considering proof strategies**\"}],\"encrypted_content\":\"enc-1\"}}\n\n"
+              },
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"output_index\":1,\"content_index\":0,\"delta\":\"Two pairs.\"}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"model\":\"gpt-6-luna\",\"status\":\"completed\",\"output\":[{\"id\":\"rs_1\",\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"**Analyzing pair sums**\"},{\"type\":\"summary_text\",\"text\":\"**Considering proof strategies**\"}],\"encrypted_content\":\"enc-1\"},{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"Two pairs.\"}]}],\"usage\":{\"input_tokens\":20,\"output_tokens\":40,\"output_tokens_details\":{\"reasoning_tokens\":30}}}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          { "kind": "model_id", "model": "gpt-6-luna" },
+          { "kind": "thinking_delta", "text": "**Analyzing pair sums**" },
+          { "kind": "thinking_delta", "text": "\n" },
+          { "kind": "thinking_delta", "text": "**Considering proof strategies**" },
+          { "kind": "thinking_encrypted", "encrypted": "enc-1" },
+          { "kind": "text_delta", "text": "Two pairs." },
+          { "kind": "model_id", "model": "gpt-6-luna" },
+          {
+            "kind": "message_delta",
+            "finish_reason": { "kind": "end_turn" },
+            "usage": { "input_tokens": 20, "output_tokens": 40, "cached_tokens": 0 }
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "**Analyzing pair sums**\n**Considering proof strategies**",
+              "encrypted": "enc-1"
+            },
+            { "kind": "text", "text": "Two pairs." }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 20, "output_tokens": 40, "cached_tokens": 0 },
+          "model_id": "gpt-6-luna"
+        }
+      }
+    },
+    {
       "id": "wire/openai-responses/err-redirect-302-not-followed",
       "description": "HTTP 302 redirect is never followed so credentials cannot leak across origins or schemes",
       "mode": "unary",

@@ -758,8 +758,9 @@ public final class AnthropicProvider implements LlmProvider {
         // A call cut off by the token limit: a stream never closes its block (spec §7).
         if (finishReason instanceof FinishReason.MaxTokens
                 && !content.isEmpty()
-                && content.getLast() instanceof ContentBlock.ProviderTool(_, var data)
-                && "server_tool_use".equals(data.getString("type").orElse(""))) {
+                && (content.getLast() instanceof ContentBlock.ToolUse
+                        || content.getLast() instanceof ContentBlock.ProviderTool(_, var data)
+                                && "server_tool_use".equals(data.getString("type").orElse("")))) {
             content.removeLast();
         }
         String modelId = obj.getString("model").filter(s -> !s.isEmpty()).orElse(fallbackModel);

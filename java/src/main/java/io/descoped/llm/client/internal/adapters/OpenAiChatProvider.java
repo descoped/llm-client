@@ -853,6 +853,14 @@ public final class OpenAiChatProvider implements LlmProvider {
         return null;
     }
 
+    /**
+     * Whether an answer with this finish reason may stop in the middle of a tool call: at the token
+     * limit, or where a content filter cut it (spec §7).
+     */
+    private static boolean endsMidCall(String finishReason) {
+        return "length".equals(finishReason) || "content_filter".equals(finishReason);
+    }
+
     private static FinishReason mapFinishReason(String raw) {
         if (raw == null || "stop".equals(raw)) {
             return FinishReason.END_TURN;
@@ -883,7 +891,7 @@ public final class OpenAiChatProvider implements LlmProvider {
                         .filter(arr -> !arr.isEmpty())
                         .flatMap(arr -> arr.get(0).asObject());
         String rawFinish = choiceOpt.flatMap(c -> c.getString("finish_reason")).orElse(null);
-        boolean isLength = "length".equals(rawFinish);
+        boolean isCutOff = endsMidCall(rawFinish);
 
         if (choiceOpt.isPresent()) {
             Optional<JsonValue.JsonObject> msgOpt = choiceOpt.get().getObject("message");
@@ -909,7 +917,7 @@ public final class OpenAiChatProvider implements LlmProvider {
                                 continue;
                             }
                             // Only the last call can be cut off (spec §7).
-                            boolean cutOff = isLength && i == tcs.size() - 1;
+                            boolean cutOff = isCutOff && i == tcs.size() - 1;
                             JsonValue.JsonObject tc = tcOpt.get();
                             String id = tc.getString("id").orElse("");
                             Optional<JsonValue.JsonObject> func = tc.getObject("function");
@@ -1310,7 +1318,7 @@ public final class OpenAiChatProvider implements LlmProvider {
                     if (openToolIndex != null) {
                         openToolIndex = null;
                         openToolId = null;
-                        if (!"length".equals(frOpt.get())
+                        if (!endsMidCall(frOpt.get())
                                 || isJsonObject(openToolArgs.toString())) {
                             chunks.add(StreamingChunk.TOOL_USE_STOP);
                         }

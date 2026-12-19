@@ -364,6 +364,8 @@ def _build_responses_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
                     )
                 case ThinkingBlock(text=text, encrypted=encrypted):
                     _flush_parts()
+                    if not text and encrypted is None:
+                        continue
                     item: dict[str, Any] = {
                         "type": "reasoning",
                         "summary": [{"type": "summary_text", "text": text}] if text else [],
@@ -750,6 +752,10 @@ class _ResponsesStreamTranslator:
                 if idx in self._call_args:
                     self._call_args[idx].append(delta)
                 chunks.append(ToolUseDeltaChunk(partial_args=delta))
+        elif event_name == "response.reasoning_summary_part.added":
+            # Unary joins the parts of a summary with a line break; so does the stream (spec §7).
+            if as_nonneg_int(val.get("summary_index")) > 0:
+                chunks.append(ThinkingDeltaChunk(text="\n"))
         elif event_name == "response.reasoning_summary_text.delta":
             delta = val.get("delta")
             if isinstance(delta, str) and delta:

@@ -1007,6 +1007,12 @@ func parseOpenRouterRoute(val map[string]any) (*UpstreamRoute, error) {
 	}, nil
 }
 
+// endsMidCall reports whether an answer with this finish reason may stop in the middle of a tool call:
+// at the token limit, or where a content filter cut it (spec §7).
+func endsMidCall(finishReason string) bool {
+	return finishReason == "length" || finishReason == "content_filter"
+}
+
 func mapChatFinishReason(raw string, hasRaw bool) FinishReason {
 	if !hasRaw || raw == "stop" {
 		return FinishReasonEndTurn{}
@@ -1056,7 +1062,7 @@ func parseChatBody(val map[string]any, fallbackModel string, isOpenRouter bool) 
 							continue
 						}
 						// Only the last call can be cut off (spec §7).
-						cutOff := frRaw == "length" && i == len(tcs)-1
+						cutOff := endsMidCall(frRaw) && i == len(tcs)-1
 						id, _ := jsonString(tc, "id")
 						fn, _ := jsonMap(tc, "function")
 						name, _ := jsonString(fn, "name")
@@ -1325,7 +1331,7 @@ func (t *chatStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) 
 					t.openToolID = ""
 					argsStr := t.openToolArgs.String()
 					t.openToolArgs.Reset()
-					if frStr == "length" {
+					if endsMidCall(frStr) {
 						if argsStr != "" {
 							if _, err := decodeJSONMap([]byte(argsStr)); err == nil {
 								chunks = append(chunks, ToolUseStopChunk{})

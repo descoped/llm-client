@@ -411,6 +411,9 @@ func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
 				})
 			case ThinkingBlock:
 				flushParts()
+				if b.Text == "" && b.Encrypted == nil {
+					continue
+				}
 				summary := []any{}
 				if b.Text != "" {
 					summary = []any{map[string]any{"type": "summary_text", "text": b.Text}}
@@ -860,6 +863,11 @@ func (t *responsesStreamTranslator) translateEvent(ev SSEEvent) ([]StreamingChun
 				b.WriteString(delta)
 			}
 			chunks = append(chunks, ToolUseDeltaChunk{PartialArgs: delta})
+		}
+	case "response.reasoning_summary_part.added":
+		// Unary joins the parts of a summary with a line break; so does the stream (spec §7).
+		if index, _ := jsonUint64(val, "summary_index"); index > 0 {
+			chunks = append(chunks, ThinkingDeltaChunk{Text: "\n"})
 		}
 	case "response.reasoning_summary_text.delta":
 		if delta, ok := jsonString(val, "delta"); ok && delta != "" {

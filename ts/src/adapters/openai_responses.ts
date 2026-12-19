@@ -349,6 +349,9 @@ function buildResponsesBody(request: LlmRequest, stream: boolean): Record<string
         }
         case "thinking": {
           flushParts();
+          if (block.text.length === 0 && block.encrypted === undefined) {
+            break;
+          }
           const item: Record<string, unknown> = {
             type: "reasoning",
             summary:
@@ -801,6 +804,13 @@ class ResponsesStreamTranslator {
             open.args += delta;
           }
           chunks.push({ kind: "tool_use_delta", partial_args: delta });
+        }
+        break;
+      }
+      // Unary joins the parts of a summary with a line break; so does the stream (spec §7).
+      case "response.reasoning_summary_part.added": {
+        if ((nonNegIntField(root, "summary_index") ?? 0) > 0) {
+          chunks.push({ kind: "thinking_delta", text: "\n" });
         }
         break;
       }

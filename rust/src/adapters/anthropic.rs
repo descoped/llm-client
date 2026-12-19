@@ -768,8 +768,13 @@ fn parse_anthropic_body(
     );
     // A call cut off by the token limit: a stream never closes its block (spec §7).
     if finish_reason == FinishReason::MaxTokens
-        && let Some(ContentBlock::ProviderTool { data, .. }) = content.last()
-        && data.get("type").and_then(Value::as_str) == Some("server_tool_use")
+        && match content.last() {
+            Some(ContentBlock::ToolUse { .. }) => true,
+            Some(ContentBlock::ProviderTool { data, .. }) => {
+                data.get("type").and_then(Value::as_str) == Some("server_tool_use")
+            }
+            _ => false,
+        }
     {
         content.pop();
     }

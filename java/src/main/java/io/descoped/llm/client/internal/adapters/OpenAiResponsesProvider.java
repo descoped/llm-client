@@ -346,6 +346,9 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                     }
                     case ContentBlock.Thinking(var text, _, var encrypted) -> {
                         flushParts(roleStr, pendingParts, inputItems);
+                        if (text.isEmpty() && encrypted == null) {
+                            continue;
+                        }
                         JsonValue.JsonObject.Builder item =
                                 JsonValue.objectBuilder().put("type", "reasoning");
                         if (!text.isEmpty()) {
@@ -876,6 +879,12 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                         }
                                         chunks.add(new StreamingChunk.ToolUseDelta(d));
                                     });
+                }
+                // Unary joins the parts of a summary with a line break; so does the stream (spec §7).
+                case "response.reasoning_summary_part.added" -> {
+                    if (val.getLong("summary_index").orElse(0L) > 0) {
+                        chunks.add(new StreamingChunk.ThinkingDelta("\n"));
+                    }
                 }
                 case "response.reasoning_summary_text.delta" ->
                         val.getString("delta")

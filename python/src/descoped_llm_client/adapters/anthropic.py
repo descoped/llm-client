@@ -696,7 +696,9 @@ def _parse_anthropic_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
     # A call cut off by the token limit: a stream never closes its block (spec §7).
     if isinstance(finish_reason, FinishReasonMaxTokens) and content:
         last = content[-1]
-        if isinstance(last, ProviderToolBlock) and last.data.get("type") == "server_tool_use":
+        if isinstance(last, ToolUseBlock) or (
+            isinstance(last, ProviderToolBlock) and last.data.get("type") == "server_tool_use"
+        ):
             content.pop()
     raw_model = val.get("model")
     model_id = raw_model if isinstance(raw_model, str) and raw_model else fallback_model

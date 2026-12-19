@@ -124,10 +124,10 @@ outside `[0, 1)`, or not a number, is taken as `r = 0`. Durations must be non-ne
 **Writing your own policy.** Implement `decide`, and `on_success` when the policy keeps state across calls: it
 receives the call's `CallInfo` (operation, profile id, provider kind, model) once for each attempt that gets a `2xx`
 head, and does nothing by default. Both are synchronous, must not block, and are called concurrently from many calls;
-an exception from `on_success` is ignored. If it throws, the decision counts as `stop` and the call returns the attempt's own error. A decision that
-is neither `stop` nor a valid `retry` ends the call with `internal`: no decision at all, a value of another type, or a
-`retry` whose source is not `retry_after` or `backoff`, or whose delay is negative, not whole milliseconds or not
-finite.
+an exception from `on_success` is ignored. If `decide` throws, the decision counts as `stop` and the call returns the
+attempt's own error. A decision that is neither `stop` nor a valid `retry` ends the call with `internal`: no decision at
+all, a value of another type (an `async` `decide` returns a promise or coroutine, not a decision), or a `retry` whose
+source is not `retry_after` or `backoff`, or whose delay is negative, not whole milliseconds or not finite.
 
 ## Delay hint and 429 reason
 

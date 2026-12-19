@@ -289,6 +289,71 @@
       }
     },
     {
+      "id": "wire/anthropic/unary-truncated-tool",
+      "description": "A tool call cut off by max_tokens arrives as a valid input without its missing fields and is left out",
+      "mode": "unary",
+      "profile": { "id": "anthropic-tck", "kind": "anthropic" },
+      "credential": { "kind": "api_key", "key": "sk-ant-tck" },
+      "request": {
+        "model": "claude-haiku-4-5",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Save a 300 word story about a pelican." }] }
+        ],
+        "max_tokens": 70,
+        "tools": [
+          {
+            "name": "save_story",
+            "description": "Save a story",
+            "input_schema": {
+              "type": "object",
+              "properties": { "title": { "type": "string" }, "text": { "type": "string" } },
+              "required": ["title", "text"]
+            }
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": {},
+        "tool_choice": { "kind": "tool", "name": "save_story" }
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/messages" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "msg_cut",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-haiku-4-5",
+              "content": [
+                { "type": "text", "text": "Saving it." },
+                {
+                  "type": "tool_use",
+                  "id": "toolu_cut",
+                  "name": "save_story",
+                  "input": { "title": "The Pelican's Journey" },
+                  "caller": { "type": "direct" }
+                }
+              ],
+              "stop_reason": "max_tokens",
+              "stop_sequence": null,
+              "usage": { "input_tokens": 676, "output_tokens": 70 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "Saving it." }],
+          "finish_reason": { "kind": "max_tokens" },
+          "usage": { "input_tokens": 676, "output_tokens": 70, "cached_tokens": 0 },
+          "model_id": "claude-haiku-4-5"
+        }
+      }
+    },
+    {
       "id": "wire/anthropic/streaming-usage-sum-capped-and-delta-beyond-2-53-ignored",
       "description": "Anthropic input_tokens + cache counts above 2^53 - 1 is 2^53 - 1, and a message_delta output_tokens above 2^53 - 1 leaves the earlier value",
       "mode": "stream",

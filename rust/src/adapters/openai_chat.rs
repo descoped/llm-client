@@ -912,6 +912,12 @@ fn map_chat_finish_reason(raw: Option<&str>) -> FinishReason {
     }
 }
 
+/// Whether an answer with this `finish_reason` may stop in the middle of a tool call: at the token
+/// limit, or where a content filter cut it (spec §7).
+fn ends_mid_call(finish_reason: &str) -> bool {
+    matches!(finish_reason, "length" | "content_filter")
+}
+
 fn parse_chat_body(
     val: &Value,
     fallback_model: &str,
@@ -928,7 +934,7 @@ fn parse_chat_body(
     let raw_finish_reason = choice
         .and_then(|c| c.get("finish_reason"))
         .and_then(Value::as_str);
-    let is_length_truncated = raw_finish_reason == Some("length");
+    let is_cut_off = raw_finish_reason.is_some_and(ends_mid_call);
 
     if let Some(ch) = choice
         && let Some(msg) = ch.get("message")
@@ -957,7 +963,7 @@ fn parse_chat_body(
             if let Some(tcs) = msg.get("tool_calls").and_then(Value::as_array) {
                 for (i, tc) in tcs.iter().enumerate() {
                     // Only the last call can be cut off (spec §7).
-                    let cut_off = is_length_truncated && i + 1 == tcs.len();
+                    let cut_off = is_cut_off && i + 1 == tcs.len();
                     let id = tc
                         .get("id")
                         .and_then(Value::as_str)
@@ -1279,7 +1285,7 @@ impl ChatStreamTranslator {
 
             if let Some(fr_str) = choice.get("finish_reason").and_then(Value::as_str) {
                 if let Some((_, _, args)) = self.open_tool.take()
-                    && (fr_str != "length"
+                    && (!ends_mid_call(fr_str)
                         || serde_json::from_str::<Map<String, Value>>(&args).is_ok())
                 {
                     chunks.push(StreamingChunk::ToolUseStop);

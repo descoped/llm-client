@@ -68,11 +68,12 @@ describe("retry policy containment", () => {
     expect(attempts[0]!.retry).toBeUndefined();
   });
 
-  it("a policy that returns a promise stops, and its rejection is contained", async () => {
-    const { error, attempts } = await dispatchObserved({
-      retryPolicy: policy(() => Promise.reject(new Error("async policy"))),
-    });
-    expect(error?.kind).toBe("http");
+  it.each([
+    ["resolves", () => Promise.resolve({ kind: "retry", delay_ms: 0, source: "backoff" })],
+    ["rejects", () => Promise.reject(new Error("async policy"))],
+  ])("a policy that returns a promise that %s ends as internal", async (_, decide) => {
+    const { error, attempts } = await dispatchObserved({ retryPolicy: policy(decide) });
+    expect(error?.kind).toBe("internal");
     expect(attempts).toHaveLength(1);
   });
 
