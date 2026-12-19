@@ -465,14 +465,17 @@ public final class HttpEgress implements AutoCloseable {
         while (true) {
             attempt++;
             cancel.throwIfCancelled();
-            HttpRequest request = requestFactory.get();
             Admitted admitted = admit(cancel, call, bounds);
             PermitGuard permit = admitted.permit();
             boolean handedOff = false;
             try {
                 long stepTimeoutNanos;
+                HttpRequest request;
                 try {
                     stepTimeoutNanos = remainingNanos(bounds);
+                    // Built only once admitted: a provider closed while the call waited fails here
+                    // and sends nothing.
+                    request = requestFactory.get();
                 } catch (LlmProviderException ex) {
                     permit.release(ex.error(), null, null);
                     throw ex;

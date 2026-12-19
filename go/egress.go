@@ -84,7 +84,8 @@ func ParseDelayHint(headers http.Header, now time.Time) (time.Duration, bool) {
 func isOpenAIQuotaCode(code string) bool {
 	switch code {
 	case "insufficient_quota", "credit_balance_exhausted",
-		"project_spend_limit_exceeded", "organization_spend_limit_exceeded":
+		"project_spend_limit_exceeded", "organization_spend_limit_exceeded",
+		"api_key_spend_limit_exceeded", "organization_usage_limit_exceeded":
 		return true
 	}
 	return false
@@ -659,22 +660,22 @@ func (e *httpEgress) attempts(
 		if ctx.Err() != nil {
 			return nil, nil, nil, NewCancelledError()
 		}
-		reqCtx, cancelReq := context.WithCancel(ctx)
-		req, err := build(reqCtx)
-		if err != nil {
-			cancelReq()
-			return nil, nil, nil, err
-		}
 		permit, queued, admitErr := e.admit(ctx, call, b)
 		if admitErr != nil {
-			cancelReq()
 			return nil, nil, nil, admitErr
 		}
 		stepTimeout, remErr := e.remaining(b)
 		if remErr != nil {
-			cancelReq()
 			permit.release(remErr, nil, nil)
 			return nil, nil, nil, remErr
+		}
+		// Built only once admitted: a provider closed while the call waited fails here and sends nothing.
+		reqCtx, cancelReq := context.WithCancel(ctx)
+		req, err := build(reqCtx)
+		if err != nil {
+			cancelReq()
+			permit.release(asProviderError(err), nil, nil)
+			return nil, nil, nil, err
 		}
 
 		var timedOut atomic.Bool

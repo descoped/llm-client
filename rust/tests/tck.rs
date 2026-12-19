@@ -1509,6 +1509,18 @@ async fn execute_wire_scenario(
                 other => return Err(format!("unknown limiter kind {other}")),
             });
         }
+        // Rust has no explicit close, and a running call borrows its provider (spec §8.2).
+        // Only a scenario that expects nothing but that refusal holds by construction.
+        if co.contains_key("close_after_ms") {
+            let refusal = serde_json::json!({
+                "outcome": "error",
+                "error": { "kind": "configuration" }
+            });
+            if sc["expected"] != refusal {
+                return Err("close_after_ms with more than a configuration error expected".into());
+            }
+            return Ok(());
+        }
         if let Some(v) = co.get("cancel_after_ms").and_then(Value::as_u64) {
             cancel_after_ms = Some(v);
         }

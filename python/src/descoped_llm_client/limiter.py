@@ -439,6 +439,11 @@ class _Waiter:
         self.event = asyncio.Event()
         self.decision: AdmissionAdmitted | AdmissionRefused | None = None
 
+    def wake(self) -> None:
+        # RuntimeError: the waiter's event loop is closed.
+        with contextlib.suppress(RuntimeError):
+            self.loop.call_soon_threadsafe(self.event.set)
+
 
 class AimdLimiter:
     """`AimdCore` driven by asyncio's timers on a monotonic clock that starts at construction.
@@ -470,13 +475,16 @@ class AimdLimiter:
             waiter = self._waiters.get(id)
             if waiter is not None:
                 waiter.decision = decision
-                with contextlib.suppress(RuntimeError):
-                    waiter.loop.call_soon_threadsafe(waiter.event.set)
+                waiter.wake()
 
     def _release(self, id: int, outcome: AttemptOutcome) -> None:
         now = self._now_ms()
         with self._lock:
             self._deliver(self._core.release(id, outcome, now))
+            # A hint may have set or extended a pause: waiting attempts re-read when to wake.
+            if outcome.retry_after_ms is not None:
+                for waiter in self._waiters.values():
+                    waiter.wake()
 
     async def acquire(self, info: CallInfo, cancel: CancellationToken | None) -> Permit:
         if cancel is not None and cancel.is_cancelled:

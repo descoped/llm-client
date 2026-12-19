@@ -315,10 +315,17 @@ func PreflightCheck(ctx context.Context, provider LlmProvider, req LlmRequest, s
 	if err := refuseNonValueVariants(req); err != nil {
 		return err
 	}
-	if !wellFormedText(reflect.ValueOf(req)) {
+	if !wellFormedText(reflect.ValueOf(req), map[visit]bool{}) {
 		return NewConfigurationError(errNotWellFormed)
 	}
 	return nil
+}
+
+// visit identifies a map, slice or pointer that wellFormedText has entered.
+type visit struct {
+	typ    reflect.Type
+	ptr    uintptr
+	length int
 }
 
 // errNotWellFormed is the configuration error for text that is not well-formed Unicode.
@@ -328,19 +335,34 @@ const errNotWellFormed = "request is not encodable: a string is not well-formed 
 // "Well-formed text"): encoding/json would send each invalid byte as U+FFFD without a word. Every
 // string of a request goes through here, in one pass before any network call; byte slices are
 // opaque values, not text. It reads values only, never through Interface, so unexported fields
-// are read too.
-func wellFormedText(v reflect.Value) bool {
+// are read too. seen holds the maps, slices and pointers already entered, so that a value that
+// contains itself ends the walk; encoding/json then reports the cycle.
+func wellFormedText(v reflect.Value, seen map[visit]bool) bool {
+	switch v.Kind() {
+	case reflect.Map, reflect.Slice, reflect.Pointer:
+		if v.IsNil() {
+			return true
+		}
+		at := visit{typ: v.Type(), ptr: v.Pointer()}
+		if v.Kind() == reflect.Slice {
+			at.length = v.Len()
+		}
+		if seen[at] {
+			return true
+		}
+		seen[at] = true
+	}
 	switch v.Kind() {
 	case reflect.String:
 		return utf8.ValidString(v.String())
 	case reflect.Pointer, reflect.Interface:
-		return v.IsNil() || wellFormedText(v.Elem())
+		return v.IsNil() || wellFormedText(v.Elem(), seen)
 	case reflect.Slice, reflect.Array:
 		if v.Type().Elem().Kind() == reflect.Uint8 {
 			return true
 		}
 		for i := range v.Len() {
-			if !wellFormedText(v.Index(i)) {
+			if !wellFormedText(v.Index(i), seen) {
 				return false
 			}
 		}
@@ -348,14 +370,14 @@ func wellFormedText(v reflect.Value) bool {
 	case reflect.Map:
 		iter := v.MapRange()
 		for iter.Next() {
-			if !wellFormedText(iter.Key()) || !wellFormedText(iter.Value()) {
+			if !wellFormedText(iter.Key(), seen) || !wellFormedText(iter.Value(), seen) {
 				return false
 			}
 		}
 		return true
 	case reflect.Struct:
 		for i := range v.NumField() {
-			if !wellFormedText(v.Field(i)) {
+			if !wellFormedText(v.Field(i), seen) {
 				return false
 			}
 		}

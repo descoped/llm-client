@@ -7,7 +7,7 @@ use descoped_llm_client::{
     CancellationToken, ClientOptions, Limiter, LlmObserver, LlmProvider, LlmProviderError,
     LlmRequest, Message, Operation, Permit, ProviderKind, ProviderProfile, ProviderProfileParams,
     RateLimitReason, ResilientRetry, RetryBudgetParams, RetryContext, RetryDecision, RetryParams,
-    RetryPolicy, RetrySource, create_provider,
+    RetryPolicy, RetrySource, collect_stream, create_provider,
 };
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -90,9 +90,11 @@ impl RetryPolicy for PanickingOnSuccess {
     }
 }
 
-/// A panic inside `on_success` is contained and ignored: the call succeeds (spec §6.2.2).
-#[tokio::test]
-async fn a_panicking_on_success_is_ignored() {
+/// Answers one request on loopback with `200` and `body`; returns the base URL and the server.
+fn answer_once(
+    content_type: &'static str,
+    body: &'static str,
+) -> (String, std::thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base_url = format!("http://{}", listener.local_addr().unwrap());
     let server = std::thread::spawn(move || {
@@ -112,14 +114,22 @@ async fn a_panicking_on_success_is_ignored() {
             }
         }
         reader.read_exact(&mut vec![0; length]).unwrap();
-        let body = r#"{"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"pong"},"finish_reason":"stop"}]}"#;
         write!(
             conn,
-            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}",
+            "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}",
             body.len()
         )
         .unwrap();
     });
+    (base_url, server)
+}
+
+const PONG: &str = r#"{"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"pong"},"finish_reason":"stop"}]}"#;
+
+/// A panic inside `on_success` is contained and ignored: the call succeeds (spec §6.2.2).
+#[tokio::test]
+async fn a_panicking_on_success_is_ignored() {
+    let (base_url, server) = answer_once("application/json", PONG);
     let profile = ProviderProfile::new(
         ProviderProfileParams::new("loopback", ProviderKind::OpenaiCompatible)
             .with_base_url(base_url),
@@ -430,4 +440,97 @@ async fn the_default_limiter_and_core_use_the_default_parameters() {
     );
     let limiter = AimdLimiter::default();
     assert_eq!(limiter.snapshot(&call("m")).limit, 64.0);
+}
+
+/// A pause set while an attempt waits admits it when the pause ends, not at `max_queue_wait`
+/// (spec §6.2.6).
+#[tokio::test]
+async fn a_waiting_attempt_is_admitted_when_a_later_pause_ends() {
+    let limiter = AimdLimiter::new(AimdParams {
+        initial_limit: 1,
+        max_queue_wait: Duration::from_secs(3),
+        ..AimdParams::default()
+    })
+    .unwrap();
+    let info = CallInfo {
+        operation: Operation::Dispatch,
+        provider: "p".into(),
+        provider_kind: ProviderKind::Openai,
+        model: Some("m".into()),
+    };
+    let cancel = CancellationToken::new();
+    let held = limiter.acquire(&info, &cancel).await.unwrap();
+    let waiter = tokio::spawn({
+        let (limiter, info, cancel) = (limiter.clone(), info.clone(), cancel.clone());
+        async move { limiter.acquire(&info, &cancel).await.map(drop) }
+    });
+    while limiter.snapshot(&info).waiting == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    // Let the waiter reach its timer before the pause is set.
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let started = std::time::Instant::now();
+    held.release(AttemptOutcome {
+        http_status: Some(429),
+        error: Some(LlmProviderError::RateLimited {
+            reason: RateLimitReason::Rate,
+            retry_after_seconds: Some(1),
+        }),
+        retry_after: Some(Duration::from_millis(200)),
+        ..AttemptOutcome::default()
+    });
+    waiter.await.unwrap().unwrap();
+    let waited = started.elapsed();
+    assert!(
+        waited >= Duration::from_millis(190) && waited < Duration::from_millis(1500),
+        "{waited:?}"
+    );
+}
+
+/// `Duration::MAX` turns a timeout off; it does not overflow the clock, unary or streaming.
+#[tokio::test]
+async fn the_largest_durations_do_not_panic() {
+    let limiter = AimdLimiter::new(AimdParams {
+        max_queue_wait: Duration::MAX,
+        max_pause: Duration::MAX,
+        ..AimdParams::default()
+    })
+    .unwrap();
+    let provider = |base_url: String| {
+        let profile = ProviderProfile::new(
+            ProviderProfileParams::new("loopback", ProviderKind::OpenaiCompatible)
+                .with_base_url(base_url),
+        )
+        .unwrap();
+        let options = ClientOptions {
+            connect_timeout: Duration::MAX,
+            unary_deadline: Duration::MAX,
+            awaiting_response: Duration::MAX,
+            stream_idle: Duration::MAX,
+            limiter: Some(Arc::new(limiter.clone())),
+            ..ClientOptions::default()
+        };
+        create_provider(profile, None, options).unwrap()
+    };
+    let cancel = CancellationToken::new();
+
+    let (base_url, server) = answer_once("application/json", PONG);
+    let unary = provider(base_url)
+        .dispatch(request(), &cancel)
+        .await
+        .unwrap();
+    assert_eq!(unary.text(), "pong");
+    server.join().unwrap();
+
+    let (base_url, server) = answer_once(
+        "text/event-stream",
+        "data: {\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"pong\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+    );
+    let stream = provider(base_url)
+        .dispatch_stream(request(), &cancel)
+        .await
+        .unwrap();
+    let streamed = collect_stream(stream, |_| {}).await.unwrap();
+    assert_eq!(streamed.text(), "pong");
+    server.join().unwrap();
 }

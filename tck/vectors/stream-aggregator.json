@@ -276,6 +276,28 @@
         "ok": false,
         "error_kind": "invalid_tool_args"
       }
+    },
+    {
+      "id": "vectors/aggregator/err-invalid-tool-args-integer-overflows-double",
+      "description": "Tool args holding 10^309 written out as an integer, which no finite double can hold, are rejected like 1e400",
+      "chunks": [
+        {
+          "kind": "tool_use_start",
+          "id": "call_big",
+          "name": "f"
+        },
+        {
+          "kind": "tool_use_delta",
+          "partial_args": "{\"x\": 1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000}"
+        },
+        {
+          "kind": "tool_use_stop"
+        }
+      ],
+      "expected": {
+        "ok": false,
+        "error_kind": "invalid_tool_args"
+      }
     }
   ]
 }

@@ -1142,6 +1142,17 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 			time.AfterFunc(delay, cancel)
 		}
 	}
+	// close_after_ms: the provider is closed that long after the call starts; 0 closes it now.
+	if co, ok := jsonMap(sc, "client_options"); ok {
+		if closeAfterMs, ok := jsonUint64(co, "close_after_ms"); ok {
+			closeProvider := func() { _ = provider.(interface{ Close() error }).Close() }
+			if closeAfterMs == 0 {
+				closeProvider()
+			} else {
+				time.AfterFunc(time.Duration(closeAfterMs)*time.Millisecond, closeProvider)
+			}
+		}
+	}
 	// drop_after_ms: Go's native task cancellation is its context.
 	if dropAfterMs, ok := jsonUint64(sc, "drop_after_ms"); ok {
 		time.AfterFunc(time.Duration(dropAfterMs)*time.Millisecond, cancel)

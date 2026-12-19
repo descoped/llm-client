@@ -160,3 +160,23 @@ func TestRawJSONWellFormed(t *testing.T) {
 		}
 	}
 }
+
+// A tool schema that contains itself is refused with an error, as encoding/json reports it, and does
+// not overflow the stack.
+func TestCyclicToolSchemaIsAnError(t *testing.T) {
+	node := map[string]any{"type": "object"}
+	node["properties"] = map[string]any{"children": map[string]any{"type": "array", "items": node}}
+	req := wellFormedRequest("m", UserMessage("hi"))
+	req.Tools = []ToolDefinition{{Name: "tree", InputSchema: node}}
+	providers := map[string]LlmProvider{}
+	must := mustProvider(t)
+	providers["compatible"] = must(OpenAICompatible(closedPort, ""))
+	providers["openai"] = must(OpenAI("sk-test", WithBaseURL(closedPort)))
+	providers["anthropic"] = must(Anthropic("sk-test", WithBaseURL(closedPort)))
+	providers["gemini"] = must(Gemini("sk-test", WithBaseURL(closedPort)))
+	for name, p := range providers {
+		if _, err := p.Dispatch(context.Background(), req); errorKind(t, err) != ErrKindInternal {
+			t.Errorf("%s: want internal, got %v", name, err)
+		}
+	}
+}

@@ -118,6 +118,7 @@
             "retry_policy": { "$ref": "#/$defs/RetryPolicyOption" },
             "limiter": { "$ref": "#/$defs/LimiterOption" },
             "cancel_after_ms": { "type": "integer", "minimum": 0 },
+            "close_after_ms": { "type": "integer", "minimum": 0, "description": "Spec §8.2: closes the provider this long after the call starts; 0 closes it before the call." },
             "openrouter_referer": { "type": "string" },
             "openrouter_title": { "type": "string" },
             "openrouter_provider_preferences": { "type": "object" }

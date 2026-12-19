@@ -533,3 +533,38 @@ func TestRandomOutsideTheUnitIntervalIsZero(t *testing.T) {
 		}
 	}
 }
+
+// A pause set while an attempt waits admits it when the pause ends, not at MaxQueueWait (spec §6.2.6).
+func TestAimdLimiterAdmitsAWaiterWhenALaterPauseEnds(t *testing.T) {
+	params := DefaultAimdParams()
+	params.InitialLimit = 1
+	params.MaxQueueWait = 3 * time.Second
+	limiter, err := NewAimdLimiter(params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := CallInfo{Operation: OperationDispatch, Provider: "p", ProviderKind: ProviderKindOpenAI}
+	held, err := limiter.Acquire(context.Background(), info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admitted := make(chan error, 1)
+	go func() {
+		_, err := limiter.Acquire(context.Background(), info)
+		admitted <- err
+	}()
+	for limiter.Snapshot(info).Waiting == 0 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	// Let the waiter reach its timer before the pause is set.
+	time.Sleep(20 * time.Millisecond)
+	started := time.Now()
+	hint := 200 * time.Millisecond
+	held.Release(AttemptOutcome{Error: NewRateLimitedError(nil), RetryAfter: &hint})
+	if err := <-admitted; err != nil {
+		t.Fatal(err)
+	}
+	if waited := time.Since(started); waited < 190*time.Millisecond || waited > 1500*time.Millisecond {
+		t.Fatalf("want admission when the 200 ms pause ends, waited %v", waited)
+	}
+}

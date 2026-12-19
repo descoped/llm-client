@@ -441,6 +441,14 @@ async fn send_chunk(
     }
 }
 
+/// `d` from now, or a far future when the clock cannot hold it (`Duration::MAX`), as tokio's own
+/// timers do.
+fn instant_after(d: Duration) -> tokio::time::Instant {
+    const FAR_FUTURE: Duration = Duration::from_secs(86_400 * 365 * 30);
+    let now = tokio::time::Instant::now();
+    now.checked_add(d).unwrap_or_else(|| now + FAR_FUTURE)
+}
+
 #[derive(Clone)]
 pub struct HttpEgress {
     client: Client,
@@ -506,7 +514,7 @@ impl HttpEgress {
         U: FnOnce(&T) -> Option<TokenUsage>,
     {
         let bounds = Bounds {
-            deadline: Some(tokio::time::Instant::now() + self.options.unary_deadline),
+            deadline: Some(instant_after(self.options.unary_deadline)),
             phase: UpstreamTimeoutPhase::RequestDeadline,
         };
         let (resp, mut permit) = self
@@ -611,10 +619,11 @@ impl HttpEgress {
             if cancel.is_cancelled() {
                 return Err(LlmProviderError::Cancelled);
             }
-            let req = build_req()?;
             let (mut permit, queued) = self.admit(cancel, call, bounds).await?;
-            let step_timeout = match self.remaining(bounds) {
-                Ok(t) => t,
+            // Built only once admitted, so no request holding the key waits in the limiter.
+            let ready = self.remaining(bounds).and_then(|t| Ok((t, build_req()?)));
+            let (step_timeout, req) = match ready {
+                Ok(ready) => ready,
                 Err(e) => {
                     permit.release(Some(e.clone()), None, None);
                     return Err(e);
@@ -922,7 +931,7 @@ where
         }
         tokio::pin!(byte_stream);
         let mut parser = SseParser::new();
-        let mut idle_deadline = tokio::time::Instant::now() + idle;
+        let mut idle_deadline = instant_after(idle);
 
         loop {
             let next_item = tokio::select! {
@@ -979,7 +988,7 @@ where
                     if slice.is_empty() {
                         continue;
                     }
-                    idle_deadline = tokio::time::Instant::now() + idle;
+                    idle_deadline = instant_after(idle);
                     match parser.push_bytes(slice) {
                         Ok(evs) => evs,
                         Err(e) => {

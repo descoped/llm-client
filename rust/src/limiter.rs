@@ -492,6 +492,12 @@ impl AimdShared {
         let mut state = self.lock();
         let step = state.core.release(id, outcome, now);
         state.deliver(step);
+        // A hint may have set or extended a pause: waiting attempts re-read when to wake.
+        if outcome.retry_after.is_some() {
+            for waker in state.wakers.values() {
+                waker.notify_one();
+            }
+        }
     }
 }
 

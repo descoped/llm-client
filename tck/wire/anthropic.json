@@ -1450,6 +1450,62 @@
           }
         }
       }
+    },
+    {
+      "id": "wire/anthropic/err-redirect-308-not-followed",
+      "description": "A 308 is refused as status; following it would send the prompt and the key again, to the Location (RFC 9110 §15.4.9)",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-sonnet-4-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages"
+          },
+          "response": {
+            "status": 308,
+            "headers": {
+              "location": "messages-moved",
+              "content-type": "text/plain"
+            },
+            "body_text": "Permanent Redirect"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 308
+        }
+      }
     }
   ]
 }

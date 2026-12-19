@@ -1665,6 +1665,14 @@ async function executeWireScenario(
     }
   }
 
+  let closeTimer: ReturnType<typeof setTimeout> | undefined;
+  const closeAfterMs = co?.["close_after_ms"];
+  if (closeAfterMs === 0) {
+    provider.close();
+  } else if (typeof closeAfterMs === "number") {
+    closeTimer = setTimeout(() => provider.close(), closeAfterMs);
+  }
+
   let chunkCount = 0;
   let abandoned = false;
   let response: LlmResponse | undefined;
@@ -1720,6 +1728,7 @@ async function executeWireScenario(
       throw err;
     }
   } finally {
+    clearTimeout(closeTimer);
     if (cancelTimer !== undefined) {
       clearTimeout(cancelTimer);
     }

@@ -1767,6 +1767,30 @@
       "provider_kind": "gemini",
       "body": "{\"error\": {\"code\": 429, \"message\": \"You exceeded your current quota, please check your plan and billing details.\", \"status\": \"RESOURCE_EXHAUSTED\", \"details\": [{\"@type\": \"type.googleapis.com/google.rpc.QuotaFailure\", \"violations\": [{\"quotaMetric\": \"generativelanguage.googleapis.com/generate_content_free_tier_requests\", \"quotaId\": \"GenerateRequestsPerMinutePerProjectPerModel-FreeTier\", \"quotaDimensions\": {\"location\": \"global\", \"model\": \"gemini-3.8-flash\"}, \"quotaValue\": \"0\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.Help\", \"links\": [{\"description\": \"Learn more about Gemini API quotas\", \"url\": \"https://ai.google.dev/gemini-api/docs/rate-limits\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.RetryInfo\", \"retryDelay\": \"30s\"}]}}",
       "expected_ms": null
+    },
+    {
+      "id": "vectors/retry/reason-openai-api-key-spend",
+      "description": "api_key_spend_limit_exceeded is quota",
+      "operation": "rate_limit_reason",
+      "provider_kind": "openai",
+      "body": "{\"error\": {\"message\": \"m\", \"type\": \"insufficient_quota\", \"code\": \"api_key_spend_limit_exceeded\"}}",
+      "expected": "quota"
+    },
+    {
+      "id": "vectors/retry/reason-compatible-org-usage",
+      "description": "organization_usage_limit_exceeded is quota",
+      "operation": "rate_limit_reason",
+      "provider_kind": "openai_compatible",
+      "body": "{\"error\": {\"message\": \"m\", \"type\": \"insufficient_quota\", \"code\": \"organization_usage_limit_exceeded\"}}",
+      "expected": "quota"
+    },
+    {
+      "id": "vectors/retry/reason-openai-slow-down-rate",
+      "description": "slow_down is a rate limit: OpenAI asks for a lower request rate, and waiting cures it",
+      "operation": "rate_limit_reason",
+      "provider_kind": "openai",
+      "body": "{\"error\": {\"message\": \"m\", \"type\": \"rate_limit_error\", \"code\": \"slow_down\"}}",
+      "expected": "rate"
     }
   ]
 }

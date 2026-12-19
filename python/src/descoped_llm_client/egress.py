@@ -667,10 +667,6 @@ class HttpEgress:
             attempt += 1
             if cancel is not None and cancel.is_cancelled:
                 raise LlmProviderError.cancelled()
-            if self._client.is_closed:
-                # Closed while waiting out a retry: fail like any call on a closed provider.
-                raise LlmProviderError.configuration("provider has been closed")
-            req = self._build(build_request)
             permit, queued = await self._admit(cancel, call, deadline, phase)
 
             if deadline is not None:
@@ -681,6 +677,16 @@ class HttpEgress:
                     raise timed_out
             else:
                 step_timeout = self._options.awaiting_response
+
+            # Built only once admitted: a provider closed while the call waited for a retry or a
+            # place fails like any call on a closed provider, and sends nothing.
+            try:
+                if self._client.is_closed:
+                    raise LlmProviderError.configuration("provider has been closed")
+                req = self._build(build_request)
+            except BaseException as exc:
+                permit.release(_outcome_error(exc))
+                raise
 
             sent_at = time.monotonic()
             status: int | None = None

@@ -1588,6 +1588,8 @@ final class TckConformanceTest {
             }
         }
 
+        Long closeAfterMs =
+                sc.getObject("client_options").flatMap(o -> o.getLong("close_after_ms")).orElse(null);
         CancellationToken cancel = CancellationToken.create();
         Thread cancelThread = null;
         if (cancelAfterMs != null) {
@@ -1632,6 +1634,7 @@ final class TckConformanceTest {
                     LlmProvider provider =
                             LlmProviders.create(profile, credential, optsBuilder.build())) {
                 defaultCaps = provider.capabilities();
+                closeAfter(provider, closeAfterMs);
                 actualModels = provider.listModels(cancel);
             } catch (LlmProviderException ex) {
                 actualErr = ex.error();
@@ -1753,6 +1756,7 @@ final class TckConformanceTest {
         try (ProviderCredential _ = credential;
                 LlmProvider provider =
                         LlmProviders.create(profile, credential, optsBuilder.build())) {
+            closeAfter(provider, closeAfterMs);
             if ("unary".equals(mode)) {
                 actualResp = provider.dispatch(request, cancel);
             } else if ("stream".equals(mode) && abandonAfterChunks != null) {
@@ -2037,6 +2041,23 @@ final class TckConformanceTest {
                 throw new AssertionError("observer events carry the credential");
             }
         }
+    }
+
+    /** {@code close_after_ms}: closes the provider that long after the call starts; 0 closes it now. */
+    private static void closeAfter(LlmProvider provider, Long delayMs) {
+        if (delayMs == null) {
+            return;
+        }
+        if (delayMs == 0L) {
+            provider.close();
+            return;
+        }
+        Thread.ofVirtual()
+                .start(
+                        () -> {
+                            pause(delayMs);
+                            provider.close();
+                        });
     }
 
     /** The consumer's pause after the first stream chunk; an interrupt ends it early and is kept. */

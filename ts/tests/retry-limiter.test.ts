@@ -350,6 +350,23 @@ describe("AimdLimiter queue", () => {
     await expect(waiter).resolves.toHaveProperty("release");
   });
 
+  it("a waiting attempt is admitted when a pause set while it waits ends", async () => {
+    const limiter = new AimdLimiter({ initialLimit: 1, maxQueueWaitMs: 3_000 });
+    const held = await limiter.acquire(call("m"));
+    const waiter = limiter.acquire(call("m"));
+    const started = performance.now();
+    held.release({
+      http_status: 429,
+      error: { kind: "rate_limited", reason: "rate", retry_after_seconds: 1 },
+      retry_after_ms: 200,
+      safe_headers: {},
+    });
+    await waiter;
+    const waited = performance.now() - started;
+    expect(waited).toBeGreaterThanOrEqual(190);
+    expect(waited).toBeLessThan(1_500);
+  });
+
   it("a waiting attempt is refused after maxQueueWaitMs", async () => {
     const limiter = new AimdLimiter({ initialLimit: 1, maxQueueWaitMs: 50 });
     await limiter.acquire(call("m"));
