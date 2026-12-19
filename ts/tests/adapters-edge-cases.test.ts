@@ -449,7 +449,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
     );
   });
 
-  it("openrouter maps 403 moderation, 408 timeout, and 502 without provider_name", async () => {
+  it("openrouter maps 403 moderation, 408 timeout, and 502", async () => {
     let statusToSend = 403;
     let bodyToSend: unknown = {
       error: { message: "Moderated", metadata: { reasons: ["violence"] } },
@@ -497,11 +497,12 @@ describe("adapter, egress, schema, and credential edge cases", () => {
             e instanceof LlmClientError && e.error.kind === "transient" && e.error.status === 408,
         );
 
-        // 502 without provider_name -> configuration
+        // 502 -> transient, with or without metadata
         statusToSend = 502;
         bodyToSend = { error: { message: "No route configured" } };
         await expect(provider.dispatch(req)).rejects.toSatisfy(
-          (e: unknown) => e instanceof LlmClientError && e.error.kind === "configuration",
+          (e: unknown) =>
+            e instanceof LlmClientError && e.error.kind === "transient" && e.error.status === 502,
         );
 
         cred.close();

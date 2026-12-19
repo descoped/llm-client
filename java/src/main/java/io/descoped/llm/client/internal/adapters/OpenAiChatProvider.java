@@ -238,7 +238,7 @@ public final class OpenAiChatProvider implements LlmProvider {
 
     private LlmProviderError classifyError(HttpEgress.ErrorResponse resp, String model) {
         if (dialect == ChatDialect.OPENROUTER) {
-            Optional<LlmProviderError> orErr = classifyOpenRouterError(resp.status(), resp.body());
+            Optional<LlmProviderError> orErr = classifyOpenRouterError(resp.status(), resp.body(), model);
             if (orErr.isPresent()) {
                 return orErr.get();
             }
@@ -305,6 +305,19 @@ public final class OpenAiChatProvider implements LlmProvider {
                         throw classifyErrorObject(errObj.get(), body, model, isOpenRouter)
                                 .toException();
                     }
+                    Optional<JsonValue.JsonObject> choiceErr =
+                            isOpenRouter ? choiceError(val) : Optional.empty();
+                    if (choiceErr.isPresent()) {
+                        JsonValue envelope =
+                                JsonValue.objectBuilder().put("error", choiceErr.get()).build();
+                        throw classifyErrorObject(
+                                        choiceErr.get(),
+                                        JsonCodec.stringify(envelope)
+                                                .getBytes(StandardCharsets.UTF_8),
+                                        model,
+                                        true)
+                                .toException();
+                    }
                     return parseBody(val, model, isOpenRouter);
                 },
                 LlmResponse::usage);
@@ -364,7 +377,17 @@ public final class OpenAiChatProvider implements LlmProvider {
         }
     }
 
-    private static Optional<LlmProviderError> classifyOpenRouterError(int status, byte[] rawBody) {
+    /** The error OpenRouter puts on the choice when the provider fails after part of the answer. */
+    private static Optional<JsonValue.JsonObject> choiceError(JsonValue body) {
+        return body.asObject()
+                .flatMap(o -> o.getArray("choices"))
+                .filter(choices -> !choices.isEmpty())
+                .flatMap(choices -> choices.get(0).asObject())
+                .flatMap(choice -> choice.getObject("error"));
+    }
+
+    private static Optional<LlmProviderError> classifyOpenRouterError(
+            int status, byte[] rawBody, String model) {
         String raw = new String(rawBody, StandardCharsets.UTF_8);
         JsonValue val = null;
         try {
@@ -374,22 +397,27 @@ public final class OpenAiChatProvider implements LlmProvider {
         }
         Optional<JsonValue.JsonObject> errObj =
                 val == null ? Optional.empty() : val.asObject().flatMap(o -> o.getObject("error"));
+        return classifyOpenRouterError(status, errObj, raw, model);
+    }
+
+    private static Optional<LlmProviderError> classifyOpenRouterError(
+            int status, Optional<JsonValue.JsonObject> errObj, String raw, String model) {
         String msg = errObj.flatMap(e -> e.getString("message")).orElse(raw);
         Optional<JsonValue.JsonObject> meta = errObj.flatMap(e -> e.getObject("metadata"));
+        String errorType = meta.flatMap(m -> m.getString("error_type")).orElse("");
+        if ("context_length_exceeded".equals(errorType)) {
+            return Optional.of(new LlmProviderError.ContextExceeded(model, null, null));
+        }
 
         return switch (status) {
             case 402 -> Optional.of(new LlmProviderError.Configuration(msg));
             case 403 ->
                     present(meta, "reasons")
+                                    || "content_policy_violation".equals(errorType)
+                                    || "refusal".equals(errorType)
                             ? Optional.of(new LlmProviderError.Filtered(SafetyCategory.SAFETY))
                             : Optional.empty();
             case 408 -> Optional.of(new LlmProviderError.Transient(status, msg));
-            case 502 -> {
-                if (present(meta, "provider_name")) {
-                    yield Optional.of(new LlmProviderError.Transient(status, msg));
-                }
-                yield Optional.of(new LlmProviderError.Configuration(msg));
-            }
             default -> Optional.empty();
         };
     }
@@ -837,7 +865,11 @@ public final class OpenAiChatProvider implements LlmProvider {
         Optional<Long> codeNum = err.getLong("code");
         if (isOpenRouter && codeNum.isPresent()) {
             Optional<LlmProviderError> orErr =
-                    classifyOpenRouterError(codeNum.get().intValue(), rawBytes);
+                    classifyOpenRouterError(
+                            codeNum.get().intValue(),
+                            Optional.of(err),
+                            new String(rawBytes, StandardCharsets.UTF_8),
+                            requestedModel);
             if (orErr.isPresent()) {
                 return orErr.get();
             }

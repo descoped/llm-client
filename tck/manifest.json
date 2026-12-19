@@ -640,7 +640,6 @@
         "wire/openrouter/unary-preferences-and-settled-cost",
         "wire/openrouter/err-402-insufficient-credits",
         "wire/openrouter/err-502-upstream-transient",
-        "wire/openrouter/err-502-null-provider-name-configuration",
         "wire/openrouter/err-403-null-reasons-status",
         "wire/openrouter/err-200-error-body-upstream-transient",
         "wire/openrouter/err-200-error-body-402-configuration",
@@ -655,7 +654,15 @@
         "wire/openrouter/reasoning-text-replayed",
         "wire/openrouter/reasoning-max",
         "wire/openrouter/reasoning-details-truncated-tool-stream",
-        "wire/openrouter/reasoning-details-truncated-tool-unary"
+        "wire/openrouter/reasoning-details-truncated-tool-unary",
+        "wire/openrouter/err-502-provider-unavailable",
+        "wire/openrouter/err-400-typed-context-length-exceeded",
+        "wire/openrouter/err-403-typed-content-policy-violation",
+        "wire/openrouter/err-403-typed-refusal",
+        "wire/openrouter/err-200-choice-error",
+        "wire/openrouter/err-stream-502-without-metadata",
+        "wire/openrouter/err-stream-429-typed",
+        "wire/openrouter/err-200-error-body-context-exceeded"
       ]
     },
     {

@@ -25,7 +25,7 @@ All six languages expose the same twelve `LlmProviderError` kinds and fields. `u
 | `context_exceeded` | `model`, optional `limit_tokens`, optional `requested_tokens` | Deterministic refusal | No | Input exceeds the model context window |
 | `filtered` | `reason` (`SafetyCategory`) | Deterministic refusal | No | Vendor refused the request on safety or policy grounds |
 | `rate_limited` | `reason` (`RateLimitReason`), optional `retry_after_seconds` | Vendor transient | `rate` and `limiter` after waiting; `quota` no | HTTP `429` the retry policy did not retry, a rate limit inside a stream, or a limiter refusal |
-| `transient` | `status`, `detail` | Vendor transient | Yes | Vendor returned `5xx`, mid-stream overload or server error, or OpenRouter `408`, or `502` with a non-null `metadata.provider_name` (without one, `configuration`) |
+| `transient` | `status`, `detail` | Vendor transient | Yes | Vendor returned `5xx`, mid-stream overload or server error, or OpenRouter `408` |
 | `upstream_timeout` | `phase` (`UpstreamTimeoutPhase`) | Network/vendor transient | Yes | Exceeded `request_deadline`, `awaiting_response`, or `stream_idle` |
 | `status` | `status`, `message` | Caller or vendor | No | Other non-2xx HTTP status (such as `400`, `401`, `403`, `404`, or refused `3xx` redirect) |
 | `parse` | `detail` | Wire/parse failure | No | Malformed JSON, SSE `line_too_long` or `event_too_large`, aggregator error, oversized body, or strict `parse_json` failure |
@@ -35,7 +35,9 @@ All six languages expose the same twelve `LlmProviderError` kinds and fields. `u
 A `2xx` Chat Completions body (`openai_compatible`, `openrouter`) that holds an `error` object instead of a
 completion is never returned as a response: it gets the kind the same error would get in a stream chunk. OpenRouter
 sends such a body when the upstream provider fails after the headers went out; its `error.code` goes through
-OpenRouter's mapping, so `502` with a `provider_name` is `transient` and `402` is `configuration`.
+OpenRouter's mapping, so `502` is `transient` and `402` is `configuration`. When the provider fails after part of the
+answer, OpenRouter puts the error on the choice beside the partial text: `dispatch` then fails with that error too. To
+keep the partial text, use a stream.
 
 `rate_limited.reason` is a closed `RateLimitReason`: `rate` (the vendor's rate limit; trying later can succeed),
 `quota` (the account's credit, spend or billing limit is reached; trying later does not help), or `limiter` (the

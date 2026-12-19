@@ -246,7 +246,7 @@ impl OpenAiChatProvider {
 
     fn classify_error(&self, resp: &ErrorResponse<'_>, model: &str) -> LlmProviderError {
         if self.dialect == ChatDialect::OpenRouter
-            && let Some(err) = classify_openrouter_error(resp.status, resp.body)
+            && let Some(err) = classify_openrouter_error(resp.status, resp.body, model)
         {
             return err;
         }
@@ -315,6 +315,15 @@ impl LlmProvider for OpenAiChatProvider {
                             model,
                             is_openrouter,
                         ));
+                    }
+                    // A provider that failed after part of the answer: the error is on the choice.
+                    if is_openrouter
+                        && let Some(err) = val.pointer("/choices/0/error")
+                        && err.is_object()
+                    {
+                        let val = json!({ "error": err });
+                        let raw = val.to_string();
+                        return Err(classify_chat_error_body(&val, raw.as_bytes(), model, true));
                     }
                     parse_chat_body(&val, model, is_openrouter)
                 },
@@ -390,7 +399,11 @@ impl LlmProvider for OpenAiChatProvider {
     }
 }
 
-fn classify_openrouter_error(status: u16, raw_body: &[u8]) -> Option<LlmProviderError> {
+fn classify_openrouter_error(
+    status: u16,
+    raw_body: &[u8],
+    model: &str,
+) -> Option<LlmProviderError> {
     let raw = String::from_utf8_lossy(raw_body);
     let val = serde_json::from_str::<Value>(&raw).ok();
     let msg = val
@@ -404,6 +417,16 @@ fn classify_openrouter_error(status: u16, raw_body: &[u8]) -> Option<LlmProvider
         .as_ref()
         .and_then(|v| v.get("error"))
         .and_then(|e| e.get("metadata"));
+    let error_type = meta
+        .and_then(|m| m.get("error_type"))
+        .and_then(Value::as_str);
+    if error_type == Some("context_length_exceeded") {
+        return Some(LlmProviderError::ContextExceeded {
+            model: model.to_string(),
+            limit_tokens: None,
+            requested_tokens: None,
+        });
+    }
 
     match status {
         402 => Some(LlmProviderError::configuration(msg)),
@@ -411,6 +434,7 @@ fn classify_openrouter_error(status: u16, raw_body: &[u8]) -> Option<LlmProvider
             if meta
                 .and_then(|m| m.get("reasons"))
                 .is_some_and(|v| !v.is_null())
+                || matches!(error_type, Some("content_policy_violation" | "refusal"))
             {
                 Some(LlmProviderError::Filtered {
                     reason: SafetyCategory::Safety,
@@ -423,19 +447,6 @@ fn classify_openrouter_error(status: u16, raw_body: &[u8]) -> Option<LlmProvider
             status,
             detail: msg,
         }),
-        502 => {
-            if meta
-                .and_then(|m| m.get("provider_name"))
-                .is_some_and(|v| !v.is_null())
-            {
-                Some(LlmProviderError::Transient {
-                    status,
-                    detail: msg,
-                })
-            } else {
-                Some(LlmProviderError::configuration(msg))
-            }
-        }
         _ => None,
     }
 }
@@ -940,30 +951,26 @@ fn classify_chat_error_body(
     model: &str,
     is_openrouter: bool,
 ) -> LlmProviderError {
+    let status = val
+        .get("error")
+        .and_then(|e| e.get("code"))
+        .and_then(Value::as_u64)
+        .and_then(|c| u16::try_from(c).ok());
     if is_openrouter {
-        let status = val
-            .get("error")
-            .and_then(|e| e.get("code"))
-            .and_then(Value::as_u64)
-            .and_then(|c| u16::try_from(c).ok())
-            .unwrap_or(500);
-        if let Some(err) = classify_openrouter_error(status, raw) {
+        let status = status.unwrap_or(500);
+        if let Some(err) = classify_openrouter_error(status, raw, model) {
             return err;
         }
     }
-    match parse_openai_error(400, raw, model) {
+    match parse_openai_error(status.unwrap_or(400), raw, model) {
         Ok(err) => err,
         Err(msg) => {
             let err_obj = val.get("error").and_then(Value::as_object);
-            let code_u16 = err_obj
-                .and_then(|o| o.get("code"))
-                .and_then(Value::as_u64)
-                .and_then(|c| u16::try_from(c).ok());
             let code_str = err_obj.and_then(|o| o.get("code")).and_then(Value::as_str);
             let ty = err_obj.and_then(|o| o.get("type")).and_then(Value::as_str);
             let quota = !is_openrouter && code_str.is_some_and(is_openai_quota_code);
             if quota
-                || code_u16 == Some(429)
+                || status == Some(429)
                 || code_str == Some("rate_limit_exceeded")
                 || ty == Some("rate_limit_error")
             {
@@ -975,7 +982,7 @@ fn classify_chat_error_body(
                     },
                     retry_after_seconds: None,
                 }
-            } else if let Some(s) = code_u16
+            } else if let Some(s) = status
                 && (500..=599).contains(&s)
             {
                 LlmProviderError::Transient {
@@ -995,7 +1002,7 @@ fn classify_chat_error_body(
                 }
             } else {
                 LlmProviderError::Status {
-                    status: code_u16.unwrap_or(400),
+                    status: status.unwrap_or(400),
                     message: msg,
                 }
             }

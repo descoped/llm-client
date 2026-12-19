@@ -329,7 +329,7 @@ func (p *OpenAIChatProvider) applyHeaders(req *http.Request, stream bool) error 
 
 func (p *OpenAIChatProvider) classifyError(r errorResponse, model string) *LlmProviderError {
 	if p.dialect == chatDialectOpenRouter {
-		if err := classifyOpenRouterError(r.status, r.body); err != nil {
+		if err := classifyOpenRouterError(r.status, r.body, model); err != nil {
 			return err
 		}
 	}
@@ -381,6 +381,13 @@ func (p *OpenAIChatProvider) Dispatch(ctx context.Context, req LlmRequest) (*Llm
 			// stream chunk.
 			if errObj, ok := jsonMap(val, "error"); ok {
 				return nil, classifyChatStreamError(val, errObj, req.Model, p.dialect == chatDialectOpenRouter)
+			}
+			// A provider that failed after part of the answer: OpenRouter puts the error on the choice.
+			if choices, _ := jsonSlice(val, "choices"); p.dialect == chatDialectOpenRouter && len(choices) > 0 {
+				choice, _ := choices[0].(map[string]any)
+				if errObj, ok := jsonMap(choice, "error"); ok {
+					return nil, classifyChatStreamError(map[string]any{"error": errObj}, errObj, req.Model, true)
+				}
 			}
 			return parseChatBody(val, req.Model, p.dialect == chatDialectOpenRouter)
 		},
@@ -466,7 +473,7 @@ func (p *OpenAIChatProvider) ListModels(ctx context.Context) ([]ModelInfo, error
 	)
 }
 
-func classifyOpenRouterError(status int, rawBody []byte) *LlmProviderError {
+func classifyOpenRouterError(status int, rawBody []byte, model string) *LlmProviderError {
 	raw := string(rawBody)
 	val, _ := decodeJSONMap(rawBody)
 	errObj, _ := jsonMap(val, "error")
@@ -475,26 +482,21 @@ func classifyOpenRouterError(status int, rawBody []byte) *LlmProviderError {
 		msg = raw
 	}
 	meta, _ := jsonMap(errObj, "metadata")
+	errorType, _ := jsonString(meta, "error_type")
+	if errorType == "context_length_exceeded" {
+		return NewContextExceededError(model, nil, nil)
+	}
 
 	switch status {
 	case 402:
 		return NewConfigurationError(msg)
 	case 403:
-		if meta != nil {
-			if reasons, hasReasons := meta["reasons"]; hasReasons && reasons != nil {
-				return NewFilteredError(SafetyCategorySafety{})
-			}
+		if meta["reasons"] != nil || errorType == "content_policy_violation" || errorType == "refusal" {
+			return NewFilteredError(SafetyCategorySafety{})
 		}
 		return nil
 	case 408:
 		return NewTransientError(408, msg)
-	case 502:
-		if meta != nil {
-			if prov, hasProv := meta["provider_name"]; hasProv && prov != nil {
-				return NewTransientError(502, msg)
-			}
-		}
-		return NewConfigurationError(msg)
 	default:
 		return nil
 	}
@@ -1034,7 +1036,7 @@ func classifyChatStreamError(val, errObj map[string]any, model string, isOpenRou
 		status = int(codeNum)
 	}
 	if isOpenRouter {
-		if err := classifyOpenRouterError(status, rawBytes); err != nil {
+		if err := classifyOpenRouterError(status, rawBytes, model); err != nil {
 			return err
 		}
 	}
