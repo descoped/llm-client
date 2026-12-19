@@ -519,18 +519,19 @@ public final class AnthropicProvider implements LlmProvider {
             return FinishReason.END_TURN;
         }
         return switch (stopReason) {
-            case "max_tokens" -> FinishReason.MAX_TOKENS;
+            case "max_tokens", "model_context_window_exceeded" -> FinishReason.MAX_TOKENS;
             case "stop_sequence" -> FinishReason.STOP_SEQUENCE;
             case "tool_use" -> FinishReason.TOOL_USE;
             case "refusal" -> {
-                String cat = stopDetails.flatMap(d -> d.getString("category")).orElse("");
+                String cat = stopDetails.flatMap(d -> d.getString("category")).orElse(null);
                 SafetyCategory safety =
                         switch (cat) {
+                            case null -> SafetyCategory.SAFETY;
                             case "cyber" -> SafetyCategory.CYBER;
                             case "bio" -> SafetyCategory.BIO;
                             case "frontier_llm" -> SafetyCategory.FRONTIER_LLM;
                             case "general_harms" -> SafetyCategory.GENERAL_HARMS;
-                            default -> SafetyCategory.SAFETY;
+                            default -> SafetyCategory.other(cat);
                         };
                 yield FinishReason.filtered(safety);
             }

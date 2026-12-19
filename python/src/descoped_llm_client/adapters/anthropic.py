@@ -489,7 +489,7 @@ def _parse_anthropic_usage(usage_val: Any) -> TokenUsage:
 def _map_anthropic_stop_reason(stop_reason: Any, stop_details: Any) -> FinishReason:
     if stop_reason is None or stop_reason == "end_turn":
         return FinishReasonEndTurn()
-    if stop_reason == "max_tokens":
+    if stop_reason in ("max_tokens", "model_context_window_exceeded"):
         return FinishReasonMaxTokens()
     if stop_reason == "stop_sequence":
         return FinishReasonStopSequence()
@@ -506,6 +506,8 @@ def _map_anthropic_stop_reason(stop_reason: Any, stop_details: Any) -> FinishRea
             category = SafetyCategoryFrontierLlm()
         elif raw_cat == "general_harms":
             category = SafetyCategoryGeneralHarms()
+        elif isinstance(raw_cat, str):
+            category = SafetyCategoryOther(reason=raw_cat)
         else:
             category = SafetyCategorySafety()
         return FinishReasonFiltered(reason=category)

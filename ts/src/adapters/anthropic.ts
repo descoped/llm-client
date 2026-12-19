@@ -535,6 +535,7 @@ function mapAnthropicStopReason(
     case "end_turn":
       return { kind: "end_turn" };
     case "max_tokens":
+    case "model_context_window_exceeded":
       return { kind: "max_tokens" };
     case "stop_sequence":
       return { kind: "stop_sequence" };
@@ -556,8 +557,11 @@ function mapAnthropicStopReason(
         case "general_harms":
           category = { kind: "general_harms" };
           break;
-        default:
+        case undefined:
           category = { kind: "safety" };
+          break;
+        default:
+          category = { kind: "other", reason: rawCat };
           break;
       }
       return { kind: "filtered", reason: category };

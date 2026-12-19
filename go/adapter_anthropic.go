@@ -541,14 +541,14 @@ func mapAnthropicStopReason(stopReason string, hasReason bool, stopDetails map[s
 		return FinishReasonEndTurn{}
 	}
 	switch stopReason {
-	case "max_tokens":
+	case "max_tokens", "model_context_window_exceeded":
 		return FinishReasonMaxTokens{}
 	case "stop_sequence":
 		return FinishReasonStopSequence{}
 	case "tool_use":
 		return FinishReasonToolUse{}
 	case "refusal":
-		cat, _ := jsonString(stopDetails, "category")
+		cat, named := jsonString(stopDetails, "category")
 		var reason SafetyCategory
 		switch cat {
 		case "cyber":
@@ -561,6 +561,9 @@ func mapAnthropicStopReason(stopReason string, hasReason bool, stopDetails map[s
 			reason = SafetyCategoryGeneralHarms{}
 		default:
 			reason = SafetyCategorySafety{}
+			if named {
+				reason = SafetyCategoryOther{Reason: cat}
+			}
 		}
 		return FinishReasonFiltered{Reason: reason}
 	default:

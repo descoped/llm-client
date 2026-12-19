@@ -85,6 +85,10 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **All five languages:** an Anthropic answer cut off because the context window was full
+  (`stop_reason: "model_context_window_exceeded"`) ends with `max_tokens`, as Anthropic describes it; it was `filtered`,
+  which reads as a refusal. A refusal category without a `SafetyCategory` of its own, such as `reasoning_extraction`,
+  is `other` with its name; it was `safety`, and the name was lost (spec §7).
 - **All five languages:** a tool call whose arguments are the JSON value `null` has the input `{}`, in `dispatch` and in
   a stream (spec §4.2, §7). Some hosts send `null` for a tool that takes no arguments. Over Chat Completions the
   whole response failed with `parse`; over Responses the call was dropped without an error.
