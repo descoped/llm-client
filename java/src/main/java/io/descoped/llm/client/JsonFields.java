@@ -33,6 +33,10 @@ record JsonFields(JsonValue.JsonObject object, String context) {
         return optional(key, JsonValue::asString, "a string");
     }
 
+    @Nullable Boolean optionalBoolean(String key) {
+        return optional(key, JsonValue::asBoolean, "a boolean");
+    }
+
     JsonValue.JsonObject object(String key) {
         return object.getObject(key).orElseThrow(() -> mustBe(key, "a JSON object"));
     }

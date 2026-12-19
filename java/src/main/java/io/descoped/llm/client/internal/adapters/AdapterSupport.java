@@ -9,10 +9,12 @@ import io.descoped.llm.client.ModelInfo;
 import io.descoped.llm.client.ProviderTool;
 import io.descoped.llm.client.ReasoningEffort;
 import io.descoped.llm.client.Role;
+import io.descoped.llm.client.ToolDefinition;
 import io.descoped.llm.client.UserLocation;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
+import io.descoped.llm.client.schema.SchemaValidator;
 import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -580,5 +582,11 @@ public final class AdapterSupport {
      */
     static @Nullable Long publishedLimit(JsonValue.JsonObject model, String key) {
         return tokenCount(model, key).orElse(null);
+    }
+
+    /** The caller's choice for an OpenAI-family tool, or what its schema allows (spec §5.3). */
+    static boolean strict(ToolDefinition tool) {
+        Boolean chosen = tool.strict();
+        return chosen != null ? chosen : SchemaValidator.isStrictConformant(tool.inputSchema());
     }
 }

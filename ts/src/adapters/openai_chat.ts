@@ -715,7 +715,7 @@ function buildChatBody(
         name: t.name,
         description: t.description,
         parameters: t.input_schema,
-        strict: isStrictConformant(t.input_schema),
+        strict: t.strict ?? isStrictConformant(t.input_schema),
       },
     })),
     ...(request.provider_tools ?? []).map(openRouterTool),

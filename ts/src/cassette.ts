@@ -217,6 +217,7 @@ export function requestToJson(request: LlmRequest): JsonObject {
       name: t.name,
       description: t.description,
       input_schema: t.input_schema,
+      ...(t.strict !== undefined ? { strict: t.strict } : {}),
     })),
     ...(request.provider_tools !== undefined && request.provider_tools.length > 0
       ? { provider_tools: request.provider_tools.map(serializeProviderTool) }

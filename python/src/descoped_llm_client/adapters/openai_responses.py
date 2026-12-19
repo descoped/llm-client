@@ -398,7 +398,9 @@ def _build_responses_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
                     "name": t.name,
                     "description": t.description,
                     "parameters": t.input_schema,
-                    "strict": is_strict_conformant(t.input_schema),
+                    "strict": (
+                        is_strict_conformant(t.input_schema) if t.strict is None else t.strict
+                    ),
                 }
                 for t in request.tools
             ),

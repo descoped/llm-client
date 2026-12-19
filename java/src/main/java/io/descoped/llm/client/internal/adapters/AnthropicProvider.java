@@ -532,12 +532,15 @@ public final class AnthropicProvider implements LlmProvider {
         if (!request.tools().isEmpty() || !request.providerTools().isEmpty()) {
             List<JsonValue> tools = new ArrayList<>();
             for (ToolDefinition t : request.tools()) {
-                tools.add(
+                JsonValue.JsonObject.Builder tool =
                         JsonValue.objectBuilder()
                                 .put("name", t.name())
                                 .put("description", t.description())
-                                .put("input_schema", t.inputSchema())
-                                .build());
+                                .put("input_schema", t.inputSchema());
+                if (t.strict() != null) {
+                    tool.put("strict", t.strict());
+                }
+                tools.add(tool.build());
             }
             for (ProviderTool tool : request.providerTools()) {
                 tools.add(wireProviderTool(tool));

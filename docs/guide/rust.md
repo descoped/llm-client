@@ -122,16 +122,16 @@ async fn tool_and_json_examples(
     provider: &dyn LlmProvider,
     cancel: &CancellationToken,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let weather_tool = ToolDefinition {
-        name: "get_weather".into(),
-        description: "Return weather for a city.".into(),
-        input_schema: json!({
+    let weather_tool = ToolDefinition::new(
+        "get_weather",
+        "Return weather for a city.",
+        json!({
             "type": "object",
             "additionalProperties": false,
             "required": ["city"],
             "properties": { "city": { "type": "string" } }
         }),
-    };
+    );
     let req1 = LlmRequest::new("gpt-6-luna", vec![Message::user("Weather in Oslo?")], 256)
         .with_tools(vec![weather_tool.clone()])
         .with_tool_choice(ToolChoice::Tool {

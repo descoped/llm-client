@@ -314,6 +314,10 @@ def preflight_check(
             _check_media(provider, message.role, block)
     for provider_tool in request.provider_tools:
         _check_provider_tool(kind, request.tool_choice, provider_tool)
+    if kind is ProviderKind.GEMINI and any(tool.strict for tool in request.tools):
+        raise LlmProviderError.configuration(
+            "gemini has no strict tools: leave ToolDefinition.strict unset"
+        )
 
 
 def _has_wire_form(kind: ProviderKind, tool: ProviderTool) -> bool:

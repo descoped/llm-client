@@ -395,7 +395,7 @@ function buildResponsesBody(request: LlmRequest, stream: boolean): Record<string
         name: t.name,
         description: t.description,
         parameters: t.input_schema,
-        strict: isStrictConformant(t.input_schema),
+        strict: t.strict ?? isStrictConformant(t.input_schema),
       })),
       ...providerTools.map(wireProviderTool),
     ];

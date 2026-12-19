@@ -764,7 +764,7 @@ func buildChatBody(
 					"name":        t.Name,
 					"description": t.Description,
 					"parameters":  t.InputSchema,
-					"strict":      IsStrictConformant(t.InputSchema),
+					"strict":      strictTool(t),
 				},
 			})
 		}

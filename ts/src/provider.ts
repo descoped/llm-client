@@ -326,6 +326,11 @@ export function preflightCheck(
   for (const tool of providerTools) {
     checkProviderTool(kind, request.tool_choice, tool);
   }
+  if (kind === "gemini" && request.tools.some((tool) => tool.strict === true)) {
+    throw LlmClientError.configuration(
+      "gemini has no strict tools: leave ToolDefinition.strict unset",
+    );
+  }
 }
 
 /** Whether the provider's wire has a form for the tool (§7), whatever the caller's capabilities say. */

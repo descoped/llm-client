@@ -286,10 +286,10 @@ fn cache_prompt() -> String {
 }
 
 fn weather_tool_definition() -> ToolDefinition {
-    ToolDefinition {
-        name: WEATHER_TOOL_NAME.into(),
-        description: "Return the current weather for a city.".into(),
-        input_schema: json!({
+    ToolDefinition::new(
+        WEATHER_TOOL_NAME,
+        "Return the current weather for a city.",
+        json!({
             "type": "object",
             "properties": {
                 "city": {
@@ -300,7 +300,7 @@ fn weather_tool_definition() -> ToolDefinition {
             "required": ["city"],
             "additionalProperties": false
         }),
-    }
+    )
 }
 
 async fn run_smoke_target(
@@ -799,10 +799,12 @@ fn smoke_tool_definitions(doc: &Value) -> Vec<ToolDefinition> {
         .as_array()
         .expect("tools")
         .iter()
-        .map(|tool| ToolDefinition {
-            name: text(tool, "name"),
-            description: text(tool, "description"),
-            input_schema: tool["inputSchema"].clone(),
+        .map(|tool| {
+            ToolDefinition::new(
+                text(tool, "name"),
+                text(tool, "description"),
+                tool["inputSchema"].clone(),
+            )
         })
         .collect()
 }

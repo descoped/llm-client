@@ -252,6 +252,13 @@ pub fn preflight_check(
     for tool in &request.provider_tools {
         check_provider_tool(provider.kind(), request.tool_choice.as_ref(), tool)?;
     }
+    if provider.kind() == ProviderKind::Gemini
+        && request.tools.iter().any(|tool| tool.strict == Some(true))
+    {
+        return Err(LlmProviderError::configuration(
+            "gemini has no strict tools: leave ToolDefinition.strict unset",
+        ));
+    }
     Ok(())
 }
 

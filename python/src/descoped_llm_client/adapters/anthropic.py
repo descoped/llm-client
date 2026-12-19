@@ -515,6 +515,7 @@ def _build_anthropic_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
                     "name": t.name,
                     "description": t.description,
                     "input_schema": t.input_schema,
+                    **({} if t.strict is None else {"strict": t.strict}),
                 }
                 for t in request.tools
             ),

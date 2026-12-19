@@ -526,11 +526,12 @@ fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
             .tools
             .iter()
             .map(|t| {
-                json!({
-                    "name": t.name,
-                    "description": t.description,
-                    "input_schema": t.input_schema,
-                })
+                let mut wire = Map::new();
+                wire.insert("name".into(), json!(t.name));
+                wire.insert("description".into(), json!(t.description));
+                wire.insert("input_schema".into(), t.input_schema.clone());
+                put(&mut wire, "strict", t.strict.as_ref());
+                Value::Object(wire)
             })
             .chain(request.provider_tools.iter().map(provider_tool))
             .collect();

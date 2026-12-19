@@ -60,8 +60,12 @@ non-`tool_result` block to `Message.tool_results` fails with `configuration`.
 - **Verbatim signature replay.** `response.to_assistant_message()` wraps `response.content` unchanged with role
   `assistant`. It preserves `thinking` signatures and encrypted blobs, `redacted_thinking` data, and `tool_use`
   signatures across turns. See [Reasoning](reasoning.md) and [Reasoning signature](../glossary.md#reasoning-signature).
-- **Automatic `strict` flag on OpenAI-family adapters.** On `openai` (Responses), `openai_compatible`, and `openrouter`
-  (Chat Completions), each tool's wire `strict` field is set from `is_strict_conformant(tool.input_schema)`.
+- **Strict tools.** `ToolDefinition.strict` says whether the provider must hold the arguments to the schema. A value you
+  set is sent as it is on `openai`, `openai_compatible`, `openrouter` and `anthropic`, and a provider that cannot apply
+  it to the schema answers with a `400`. `gemini` has no such field and refuses `true` with `configuration` before the
+  network. Left unset, the OpenAI-family adapters set it from `is_strict_conformant(tool.input_schema)`, and `anthropic`
+  sends nothing. Some hosts behind OpenRouter refuse a request that mixes strict and other tools; set `strict` to
+  `false` on all of them there.
 - **Gemini minted IDs and tool-name lookup.** When Gemini omits `functionCall.id`, the adapter mints
   `gemini:<name>:<uuid>` locally so results correlate, then strips minted IDs on replay, also when the tool name
   contains a colon (`ns:get_weather`). It recovers each

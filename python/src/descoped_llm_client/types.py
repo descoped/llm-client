@@ -801,19 +801,23 @@ class ToolDefinition:
     name: str
     description: str
     input_schema: dict[str, Any]
+    strict: bool | None = None
+    """Whether the provider must hold the arguments to the schema. ``None`` leaves the choice to
+    the adapter."""
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "name": self.name,
-            "description": self.description,
-            "input_schema": self.input_schema,
-        }
+        return _present(
+            name=self.name,
+            description=self.description,
+            input_schema=self.input_schema,
+            strict=self.strict,
+        )
 
     @classmethod
     def from_dict(cls, value: Any) -> ToolDefinition:
         data = _require_mapping(value, "ToolDefinition")
         _check_unknown_keys(
-            data, frozenset({"name", "description", "input_schema"}), "ToolDefinition"
+            data, frozenset({"name", "description", "input_schema", "strict"}), "ToolDefinition"
         )
         schema = data.get("input_schema")
         if not isinstance(schema, dict):
@@ -822,6 +826,11 @@ class ToolDefinition:
             name=_require_str(data, "name", "ToolDefinition"),
             description=_require_str(data, "description", "ToolDefinition"),
             input_schema=dict(schema),
+            strict=(
+                _require_bool(data, "strict", "ToolDefinition")
+                if data.get("strict") is not None
+                else None
+            ),
         )
 
 

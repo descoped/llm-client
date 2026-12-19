@@ -47,16 +47,16 @@ where
 {
     let provider = gemini(std::env::var("GEMINI_API_KEY")?)?;
     let cancel = CancellationToken::new();
-    let weather_tool = ToolDefinition {
-        name: "get_weather".into(),
-        description: "Return weather for a city.".into(),
-        input_schema: json!({
+    let weather_tool = ToolDefinition::new(
+        "get_weather",
+        "Return weather for a city.",
+        json!({
             "type": "object",
             "additionalProperties": false,
             "required": ["city"],
             "properties": { "city": { "type": "string" } }
         }),
-    };
+    );
     let req1 = LlmRequest::new(
         "gemini-3.5-flash-lite",
         vec![Message::user("Weather in Oslo?")],

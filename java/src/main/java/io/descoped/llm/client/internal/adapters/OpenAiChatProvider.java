@@ -29,7 +29,6 @@ import io.descoped.llm.client.error.RateLimitReason;
 import io.descoped.llm.client.internal.egress.HttpEgress;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
-import io.descoped.llm.client.schema.SchemaValidator;
 import io.descoped.llm.client.streaming.ChunkStream;
 import io.descoped.llm.client.streaming.SseEvent;
 import io.descoped.llm.client.streaming.StreamingChunk;
@@ -717,10 +716,7 @@ public final class OpenAiChatProvider implements LlmProvider {
                                                 .put("name", t.name())
                                                 .put("description", t.description())
                                                 .put("parameters", t.inputSchema())
-                                                .put(
-                                                        "strict",
-                                                        SchemaValidator.isStrictConformant(
-                                                                t.inputSchema()))
+                                                .put("strict", AdapterSupport.strict(t))
                                                 .build())
                                 .build());
             }
