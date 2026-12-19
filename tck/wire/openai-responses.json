@@ -409,7 +409,16 @@
       ],
       "expected": {
         "outcome": "ok",
-        "min_chunks": 5,
+        "chunks": [
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "tool_use_start", "id": "call_w1", "name": "get_weather"},
+          {"kind": "tool_use_delta", "partial_args": "{\"city\":"},
+          {"kind": "tool_use_delta", "partial_args": "\"Oslo\"}"},
+          {"kind": "tool_use_stop"},
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "message_delta", "finish_reason": {"kind": "tool_use"}, "usage": {"input_tokens": 20, "output_tokens": 14, "cached_tokens": 0}}
+        ],
         "response": {
           "content": [
             { "kind": "tool_use", "id": "call_w1", "name": "get_weather", "input": { "city": "Oslo" } }
@@ -650,6 +659,10 @@
       ],
       "expected": {
         "outcome": "error",
+        "chunks": [
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "text_delta", "text": "Hel"}
+        ],
         "error": { "kind": "context_exceeded", "model": "gpt-6.2-sol" }
       }
     },
@@ -685,6 +698,10 @@
       ],
       "expected": {
         "outcome": "error",
+        "chunks": [
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "text_delta", "text": "Hel"}
+        ],
         "error": { "kind": "context_exceeded", "model": "gpt-6.2-sol" }
       }
     },
@@ -720,6 +737,10 @@
       ],
       "expected": {
         "outcome": "error",
+        "chunks": [
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "text_delta", "text": "Hel"}
+        ],
         "error": { "kind": "status", "status": 400 }
       }
     },
@@ -792,6 +813,10 @@
       ],
       "expected": {
         "outcome": "error",
+        "chunks": [
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "text_delta", "text": "Hi"}
+        ],
         "error": { "kind": "upstream_timeout", "phase": "stream_idle" },
         "observer": {
           "attempts": [
@@ -853,6 +878,12 @@
       ],
       "expected": {
         "outcome": "ok",
+        "chunks": [
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "text_delta", "text": "Alive"},
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "message_delta", "finish_reason": {"kind": "end_turn"}, "usage": {"input_tokens": 4, "output_tokens": 1, "cached_tokens": 0}}
+        ],
         "response": {
           "content": [{ "kind": "text", "text": "Alive" }],
           "finish_reason": { "kind": "end_turn" },
@@ -954,6 +985,71 @@
       ],
       "expected": {
         "outcome": "ok",
+        "chunks": [
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "text_delta", "text": "a"},
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "message_delta", "finish_reason": {"kind": "end_turn"}, "usage": {"input_tokens": 4, "output_tokens": 60, "cached_tokens": 0}}
+        ],
         "response": {
           "content": [{ "kind": "text", "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }],
           "finish_reason": { "kind": "end_turn" },
@@ -1055,8 +1151,10 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "cancelled" },
-        "max_chunks": 1
+        "chunks": [
+          {"kind": "model_id", "model": "gpt-6.2-sol"}
+        ],
+        "error": { "kind": "cancelled" }
       }
     },
     {
@@ -1460,6 +1558,12 @@
       ],
       "expected": {
         "outcome": "ok",
+        "chunks": [
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "text_delta", "text": "Alive"},
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "message_delta", "finish_reason": {"kind": "end_turn"}, "usage": {"input_tokens": 4, "output_tokens": 1, "cached_tokens": 0}}
+        ],
         "response": {
           "content": [
             {
@@ -1780,7 +1884,14 @@
       ],
       "expected": {
         "outcome": "ok",
-        "min_chunks": 4,
+        "chunks": [
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "text_delta", "text": "Working..."},
+          {"kind": "tool_use_start", "id": "call_cut_1", "name": "write_doc"},
+          {"kind": "tool_use_delta", "partial_args": "{\"body\":\"trun"},
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "message_delta", "finish_reason": {"kind": "max_tokens"}, "usage": {"input_tokens": 12, "output_tokens": 32, "cached_tokens": 0}}
+        ],
         "response": {
           "content": [{ "kind": "text", "text": "Working..." }],
           "finish_reason": { "kind": "max_tokens" },
@@ -1901,6 +2012,14 @@
       ],
       "expected": {
         "outcome": "ok",
+        "chunks": [
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "text_delta", "text": "Working..."},
+          {"kind": "tool_use_start", "id": "call_cut_1", "name": "write_doc"},
+          {"kind": "tool_use_delta", "partial_args": "{\"body\":\"trun"},
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "message_delta", "finish_reason": {"kind": "filtered", "reason": {"kind": "safety"}}, "usage": {"input_tokens": 12, "output_tokens": 32, "cached_tokens": 0}}
+        ],
                 "response": {
           "content": [{ "kind": "text", "text": "Working..." }],
           "finish_reason": { "kind": "filtered", "reason": { "kind": "safety" } },
@@ -2020,6 +2139,14 @@
       ],
       "expected": {
         "outcome": "ok",
+        "chunks": [
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "text_delta", "text": "Working..."},
+          {"kind": "tool_use_start", "id": "call_cut_1", "name": "write_doc"},
+          {"kind": "tool_use_delta", "partial_args": "{\"body\":\"trun"},
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "message_delta", "finish_reason": {"kind": "filtered", "reason": {"kind": "safety"}}, "usage": {"input_tokens": 12, "output_tokens": 32, "cached_tokens": 0}}
+        ],
                 "response": {
           "content": [{ "kind": "text", "text": "Working..." }],
           "finish_reason": { "kind": "filtered", "reason": { "kind": "safety" } },
@@ -2214,6 +2341,14 @@
       ],
       "expected": {
         "outcome": "error",
+        "chunks": [
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "text_delta", "text": "Working..."},
+          {"kind": "tool_use_start", "id": "call_inc_1", "name": "write_doc"},
+          {"kind": "tool_use_delta", "partial_args": "{\"body\":\"done\"}"},
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "message_delta", "finish_reason": {"kind": "end_turn"}, "usage": {"input_tokens": 12, "output_tokens": 32, "cached_tokens": 0}}
+        ],
         "error": {
           "kind": "parse"
         }
@@ -2422,6 +2557,14 @@
       ],
       "expected": {
         "outcome": "ok",
+        "chunks": [
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "text_delta", "text": "Working..."},
+          {"kind": "tool_use_start", "id": "call_cut_2", "name": "write_doc"},
+          {"kind": "tool_use_delta", "partial_args": "{\"body\":\"trun"},
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "message_delta", "finish_reason": {"kind": "filtered", "reason": {"kind": "other", "reason": "response.failed"}}, "usage": {"input_tokens": 12, "output_tokens": 32, "cached_tokens": 0}}
+        ],
         "response": {
           "content": [
             {
@@ -2649,6 +2792,12 @@
       ],
       "expected": {
         "outcome": "error",
+        "chunks": [
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "text_delta", "text": "Working..."},
+          {"kind": "tool_use_start", "id": "call_cut_3", "name": "write_doc"},
+          {"kind": "tool_use_delta", "partial_args": "{\"body\":\"trun"}
+        ],
         "error": {
           "kind": "parse"
         }
@@ -2928,6 +3077,10 @@
       ],
       "expected": {
         "outcome": "ok",
+        "chunks": [
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "text_delta", "text": "Hi"}
+        ],
         "observer": {
           "attempts": [
             {
@@ -2992,6 +3145,11 @@
       ],
       "expected": {
         "outcome": "ok",
+        "chunks": [
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "tool_use_start", "id": "call_live_1", "name": "get_weather"},
+          {"kind": "tool_use_delta", "partial_args": "{\"city\":"}
+        ],
         "observer": {
           "attempts": [{ "operation": "dispatch_stream", "attempt": 1, "http_status": 200 }],
           "call_end": {
@@ -4387,6 +4545,13 @@
       ],
       "expected": {
         "outcome": "ok",
+        "chunks": [
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "text_delta", "text": "Hi"},
+          {"kind": "text_delta", "text": " there"},
+          {"kind": "message_delta", "finish_reason": {"kind": "end_turn"}, "usage": {"input_tokens": 3, "output_tokens": 2, "cached_tokens": 0}}
+        ],
         "response": {
           "content": [
             {
@@ -4487,6 +4652,9 @@
       ],
       "expected": {
         "outcome": "ok",
+        "chunks": [
+          {"kind": "model_id", "model": "gpt-6.2-sol"}
+        ],
         "limiter_events": [
           {
             "acquire": {
@@ -4553,10 +4721,7 @@
             },
             "stream_chunks": [
               {
-                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Hel\"}\n\n"
-              },
-              {
-                "data": "event: error\ndata: {\"type\":\"error\",\"code\":\"server_error\",\"message\":\"The server had an error while processing your request\",\"param\":null}\n\n"
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Hel\"}\n\nevent: error\ndata: {\"type\":\"error\",\"code\":\"server_error\",\"message\":\"The server had an error while processing your request\",\"param\":null}\n\n"
               }
             ]
           }
@@ -4564,6 +4729,10 @@
       ],
       "expected": {
         "outcome": "error",
+        "chunks": [
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "text_delta", "text": "Hel"}
+        ],
         "error": {
           "kind": "transient",
           "status": 500,
@@ -4627,6 +4796,10 @@
       ],
       "expected": {
         "outcome": "error",
+        "chunks": [
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "text_delta", "text": "Hel"}
+        ],
         "error": {
           "kind": "transient",
           "status": 529,
@@ -4690,6 +4863,10 @@
       ],
       "expected": {
         "outcome": "error",
+        "chunks": [
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "text_delta", "text": "Hel"}
+        ],
         "error": {
           "kind": "transient",
           "status": 500,
@@ -4753,6 +4930,10 @@
       ],
       "expected": {
         "outcome": "error",
+        "chunks": [
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "text_delta", "text": "Hel"}
+        ],
         "error": {
           "kind": "status",
           "status": 400
@@ -4964,6 +5145,11 @@
       ],
       "expected": {
         "outcome": "error",
+        "chunks": [
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "text_delta", "text": "Po"}
+        ],
         "error": {
           "kind": "transient",
           "status": 500
@@ -5040,6 +5226,10 @@
       ],
       "expected": {
         "outcome": "error",
+        "chunks": [
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "model_id", "model": "gpt-6.2-sol"}
+        ],
         "error": {
           "kind": "rate_limited",
           "reason": "rate"
@@ -5122,6 +5312,10 @@
       ],
       "expected": {
         "outcome": "error",
+        "chunks": [
+          {"kind": "model_id", "model": "gpt-6.2-sol"},
+          {"kind": "model_id", "model": "gpt-6.2-sol"}
+        ],
         "error": {
           "kind": "rate_limited",
           "reason": "quota"

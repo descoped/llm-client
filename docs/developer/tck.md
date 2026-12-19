@@ -62,8 +62,8 @@ and runs every scenario through an isolated HTTP session.
    then replies with scripted statuses, header delays, bodies, or timed chunked SSE frames.
 3. The runner calls `POST /__tck/session/<session_id>/verify` to assert that the completed exchange count matches the
    scenario and that the server recorded zero request mismatches.
-4. The runner checks client-side assertions on the typed response, model list, error variant, minimum chunk count, and
-   observer `attempts` and `call_end` events.
+4. The runner checks client-side assertions on the typed response, model list, error variant, and observer
+   `attempts` and `call_end` events. A stream must deliver exactly the chunks in `expected.chunks`, before an error too.
 
 ## Manifest and parity gate
 
@@ -100,6 +100,14 @@ go -C go test -race -count=1 -run TestTCKConformance100Percent ./...
 ## Adding a vector or wire scenario
 
 Follow the cross-language workflow in [Changing behaviour](changing-behaviour.md) whenever adding or editing fixtures.
+A case belongs in the TCK when all four hold; otherwise the check belongs in a language's own tests:
+
+- It proves a rule the spec states. If the spec has no sentence for it, write the sentence first.
+- Its input occurs: it comes from vendor documentation, a captured response, or a standard.
+- It checks what the vendor receives or the caller gets, not how a language does it inside.
+- It gives the same result on every run, and every language runs it.
+
+Then:
 
 1. Add the case to the matching suite in `tck/vectors/*.json` or `tck/wire/*.json` using a unique case ID.
 2. Register the case ID in the same suite entry in `tck/manifest.json`.

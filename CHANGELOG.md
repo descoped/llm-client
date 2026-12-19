@@ -41,6 +41,8 @@ All notable changes to `descoped/llm-client` are documented here.
   OpenAI, Anthropic and OpenRouter document (Gemini documents `xhigh`). The level goes to the vendor as it is, and a
   level the model does not have surfaces as the vendor's `400`.
 - **Live tests:** `openrouter` runs the extra checks the direct vendors run, prompt caching apart.
+- **TCK:** a streaming scenario lists exactly the chunks the caller receives, before an error too (`expected.chunks`).
+  It replaces `min_chunks` and `max_chunks`, which only bounded their number. Spec §4.1 states the sequence.
 - **TCK:** scenarios can close the provider during a call (`client_options.close_after_ms`); a `307` on a stream and a
   `308` are refused like a `302` (RFC 9110 §15.4).
 - **TCK:** every Gemini error status Google documents for `generateContent` is a wire scenario (`400`
@@ -74,6 +76,8 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **Java:** a stream that ends with a vendor's error event delivers the chunks that came before it, then throws the
+  error. When the text and the error arrived in one network read, the text was lost (spec §4.1).
 - **All five languages:** a Gemini `429` for a spent daily quota (a `google.rpc.QuotaFailure` violation whose `quotaId`
   contains `PerDay`) or for a model without quota on the caller's tier (`quotaValue` `"0"`) is `rate_limited` with
   `reason: "quota"` and returns after one attempt, instead of being retried six times as a rate limit. A Gemini

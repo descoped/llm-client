@@ -1670,7 +1670,7 @@ async fn execute_wire_scenario(
     let request: LlmRequest = serde_json::from_value(sc["request"].clone())
         .map_err(|e| format!("parse LlmRequest: {e}"))?;
 
-    let mut chunk_count = 0usize;
+    let mut received: Vec<StreamingChunk> = Vec::new();
     let mut abandoned = false;
     // drop_after_ms: the call's future is dropped, Rust's native task cancellation; the runner
     // records the abandoned call as cancelled.
@@ -1696,7 +1696,7 @@ async fn execute_wire_scenario(
                 if let Some(n) = sc.get("abandon_after_chunks").and_then(Value::as_u64) {
                     for _ in 0..n {
                         match stream.next().await {
-                            Some(Ok(_)) => {}
+                            Some(Ok(chunk)) => received.push(chunk),
                             other => {
                                 return Err(format!("stream ended before {n} chunks: {other:?}"));
                             }
@@ -1723,21 +1723,26 @@ async fn execute_wire_scenario(
                             }
                             None => stream,
                         };
-                    collect_stream(stream, |_| {
-                        chunk_count += 1;
-                    })
-                    .await
+                    collect_stream(stream, |chunk| received.push(chunk.clone())).await
                 }
             }
         },
         other => return Err(format!("unknown mode {other}")),
     };
 
-    if let Some(max_c) = exp.get("max_chunks").and_then(Value::as_u64)
-        && (chunk_count as u64) > max_c
-    {
+    // Exactly the chunks the caller received, before an error too; a case without any says so by
+    // leaving `expected.chunks` out.
+    let exp_chunks: Vec<StreamingChunk> = match exp.get("chunks") {
+        Some(v) => {
+            serde_json::from_value(v.clone()).map_err(|e| format!("parse expected chunks: {e}"))?
+        }
+        None => Vec::new(),
+    };
+    if received != exp_chunks {
         return Err(format!(
-            "expected at most {max_c} stream chunks, got {chunk_count}"
+            "chunks mismatch\ngot: {}\nexp: {}",
+            serde_json::to_string(&received).unwrap(),
+            serde_json::to_string(&exp_chunks).unwrap()
         ));
     }
 
@@ -1760,13 +1765,6 @@ async fn execute_wire_scenario(
                         serde_json::to_string_pretty(&exp_resp).unwrap()
                     ));
                 }
-            }
-            if let Some(min_c) = exp.get("min_chunks").and_then(Value::as_u64)
-                && (chunk_count as u64) < min_c
-            {
-                return Err(format!(
-                    "expected at least {min_c} stream chunks, got {chunk_count}"
-                ));
             }
         }
         "error" => {

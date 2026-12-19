@@ -1366,7 +1366,7 @@ async def _execute_wire_scenario(
 
     request = LlmRequest.from_dict(sc["request"])
 
-    chunk_count = 0
+    received: list[StreamingChunk] = []
     call_resp: LlmResponse | None = None
     call_err: LlmProviderError | None = None
     abandoned = False
@@ -1395,20 +1395,16 @@ async def _execute_wire_scenario(
                     abandon_after: int | None = sc.get("abandon_after_chunks")
                     if abandon_after is not None:
                         for _ in range(abandon_after):
-                            await anext(stream)
+                            received.append(await anext(stream))
                         await cast("Any", stream).aclose()
                         abandoned = True
                         raise LlmProviderError.cancelled()
-
-                    def _count_chunk(_chunk: StreamingChunk) -> None:
-                        nonlocal chunk_count
-                        chunk_count += 1
 
                     pause_ms: int | None = sc.get("pause_after_first_chunk_ms")
                     if pause_ms is not None:
                         # The consumer stops pulling for pause_ms after the first chunk.
                         stream = _pause_after_first(stream, pause_ms)
-                    call_resp = await collect_stream(stream, _count_chunk)
+                    call_resp = await collect_stream(stream, received.append)
                 except LlmProviderError as err:
                     call_err = err
             else:
@@ -1419,10 +1415,10 @@ async def _execute_wire_scenario(
         if close_task is not None:
             close_task.cancel()
 
-    if "max_chunks" in exp:
-        assert chunk_count <= exp["max_chunks"], (
-            f"expected at most {exp['max_chunks']} chunks, got {chunk_count}"
-        )
+    # Exactly the chunks the caller received, before an error too; a case without any says so by
+    # leaving `expected.chunks` out.
+    exp_chunks = [streaming_chunk_from_dict(c) for c in exp.get("chunks", [])]
+    assert received == exp_chunks, f"chunks mismatch\ngot: {received}\nexp: {exp_chunks}"
     if abandoned:
         pass
     elif exp["outcome"] == "ok":
@@ -1431,10 +1427,6 @@ async def _execute_wire_scenario(
         if "response" in exp:
             exp_resp = LlmResponse.from_dict(exp["response"])
             assert call_resp == exp_resp, f"\ngot: {call_resp.to_dict()}\nexp: {exp_resp.to_dict()}"
-        if "min_chunks" in exp:
-            assert chunk_count >= exp["min_chunks"], (
-                f"expected at least {exp['min_chunks']} chunks, got {chunk_count}"
-            )
     elif exp["outcome"] == "error":
         assert call_err is not None, f"expected error, got ok response: {call_resp!r}"
         _verify_expected_error(call_err, exp["error"])

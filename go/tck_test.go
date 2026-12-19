@@ -1267,7 +1267,7 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 		return fmt.Errorf("parse LlmRequest: %w", err)
 	}
 
-	chunkCount := 0
+	received := []StreamingChunk{}
 	abandoned := false
 	var callResp *LlmResponse
 	var callErr error
@@ -1281,18 +1281,20 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 			callErr = err
 		} else if n, ok := jsonUint64(sc, "abandon_after_chunks"); ok {
 			for i := uint64(0); i < n; i++ {
-				if _, more, err := stream.Next(); err != nil || !more {
+				chunk, more, err := stream.Next()
+				if err != nil || !more {
 					return fmt.Errorf("stream ended before %d chunks: %v", n, err)
 				}
+				received = append(received, chunk)
 			}
 			_ = stream.Close()
 			abandoned = true
 		} else {
 			// pause_after_first_chunk_ms: the consumer stops pulling for that long after the first chunk.
 			pauseMs, pause := jsonUint64(sc, "pause_after_first_chunk_ms")
-			callResp, callErr = CollectStream(stream, func(StreamingChunk) {
-				chunkCount++
-				if pause && chunkCount == 1 {
+			callResp, callErr = CollectStream(stream, func(chunk StreamingChunk) {
+				received = append(received, chunk)
+				if pause && len(received) == 1 {
 					time.Sleep(time.Duration(pauseMs) * time.Millisecond)
 				}
 			})
@@ -1301,8 +1303,22 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 		return fmt.Errorf("unknown mode %q", mode)
 	}
 
-	if maxC, ok := jsonUint64(exp, "max_chunks"); ok && uint64(chunkCount) > maxC {
-		return fmt.Errorf("expected at most %d stream chunks, got %d", maxC, chunkCount)
+	// Exactly the chunks the caller received, before an error too; a case without any says so by
+	// leaving `expected.chunks` out.
+	expChunks := []StreamingChunk{}
+	expChunkVals, _ := jsonSlice(exp, "chunks")
+	for _, v := range expChunkVals {
+		b, _ := marshalJSONNoEscape(v)
+		chunk, err := UnmarshalStreamingChunk(b)
+		if err != nil {
+			return fmt.Errorf("parse expected chunk: %w", err)
+		}
+		expChunks = append(expChunks, chunk)
+	}
+	if !reflect.DeepEqual(received, expChunks) {
+		got, _ := marshalJSONNoEscape(received)
+		want, _ := marshalJSONNoEscape(expChunks)
+		return fmt.Errorf("chunks mismatch\ngot: %s\nexp: %s", got, want)
 	}
 	if abandoned {
 		outcome = "abandoned"
@@ -1322,9 +1338,6 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 			gotPretty, _ := json.MarshalIndent(callResp, "", "  ")
 			expPretty, _ := json.MarshalIndent(expResp, "", "  ")
 			return fmt.Errorf("response mismatch\ngot: %s\nexp: %s", gotPretty, expPretty)
-		}
-		if minC, ok := jsonUint64(exp, "min_chunks"); ok && uint64(chunkCount) < minC {
-			return fmt.Errorf("expected at least %d stream chunks, got %d", minC, chunkCount)
 		}
 	case "error":
 		if callErr == nil {

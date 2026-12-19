@@ -251,7 +251,15 @@
       ],
       "expected": {
         "outcome": "ok",
-        "min_chunks": 5,
+        "chunks": [
+          {"kind": "model_id", "model": "claude-sonnet-4-5"},
+          {"kind": "model_id", "model": "claude-sonnet-4-5"},
+          {"kind": "thinking_delta", "text": "Planning..."},
+          {"kind": "thinking_signature", "signature": "anth-sig-1"},
+          {"kind": "tool_use_start", "id": "toolu_cut", "name": "write_note"},
+          {"kind": "tool_use_delta", "partial_args": "{\"body\":\"half"},
+          {"kind": "message_delta", "finish_reason": {"kind": "max_tokens"}, "usage": {"input_tokens": 15, "output_tokens": 64, "cached_tokens": 3}}
+        ],
         "response": {
           "content": [
             { "kind": "thinking", "text": "Planning...", "signature": "anth-sig-1" }
@@ -339,7 +347,12 @@
       ],
       "expected": {
         "outcome": "ok",
-        "min_chunks": 2,
+        "chunks": [
+          {"kind": "model_id", "model": "claude-sonnet-4-5"},
+          {"kind": "model_id", "model": "claude-sonnet-4-5"},
+          {"kind": "text_delta", "text": "ok"},
+          {"kind": "message_delta", "finish_reason": {"kind": "end_turn"}, "usage": {"input_tokens": 9007199254740991, "output_tokens": 5, "cached_tokens": 0}}
+        ],
         "response": {
           "content": [
             {
@@ -392,14 +405,18 @@
             "status": 200,
             "headers": { "content-type": "text/event-stream" },
             "stream_chunks": [
-              { "data": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_ov\",\"model\":\"claude-sonnet-4-5\",\"usage\":{\"input_tokens\":5,\"output_tokens\":0}}}\n\n" },
-              { "data": "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n" }
+              { "data": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_ov\",\"model\":\"claude-sonnet-4-5\",\"usage\":{\"input_tokens\":5,\"output_tokens\":0}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hel\"}}\n\nevent: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n" }
             ]
           }
         }
       ],
       "expected": {
         "outcome": "error",
+        "chunks": [
+          {"kind": "model_id", "model": "claude-sonnet-4-5"},
+          {"kind": "model_id", "model": "claude-sonnet-4-5"},
+          {"kind": "text_delta", "text": "Hel"}
+        ],
         "error": { "kind": "transient", "status": 529, "detail": "overloaded_error: Overloaded" }
       }
     },
@@ -1260,6 +1277,10 @@
       ],
       "expected": {
         "outcome": "error",
+        "chunks": [
+          {"kind": "model_id", "model": "claude-sonnet-4-5"},
+          {"kind": "model_id", "model": "claude-sonnet-4-5"}
+        ],
         "error": {
           "kind": "transient",
           "status": 529,
@@ -1348,6 +1369,10 @@
       ],
       "expected": {
         "outcome": "error",
+        "chunks": [
+          {"kind": "model_id", "model": "claude-sonnet-4-5"},
+          {"kind": "model_id", "model": "claude-sonnet-4-5"}
+        ],
         "error": {
           "kind": "rate_limited",
           "reason": "rate"
@@ -1430,6 +1455,10 @@
       ],
       "expected": {
         "outcome": "error",
+        "chunks": [
+          {"kind": "model_id", "model": "claude-sonnet-4-5"},
+          {"kind": "model_id", "model": "claude-sonnet-4-5"}
+        ],
         "error": {
           "kind": "rate_limited",
           "reason": "quota"

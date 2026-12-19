@@ -171,7 +171,17 @@
       ],
       "expected": {
         "outcome": "ok",
-        "min_chunks": 4,
+        "chunks": [
+          {"kind": "model_id", "model": "gpt-6-luna"},
+          {"kind": "model_id", "model": "gpt-6-luna"},
+          {"kind": "text_delta", "text": "Hel"},
+          {"kind": "model_id", "model": "gpt-6-luna"},
+          {"kind": "text_delta", "text": "lo"},
+          {"kind": "model_id", "model": "gpt-6-luna"},
+          {"kind": "message_delta", "finish_reason": {"kind": "end_turn"}},
+          {"kind": "model_id", "model": "gpt-6-luna"},
+          {"kind": "message_delta", "usage": {"input_tokens": 10, "output_tokens": 2, "cached_tokens": 0}}
+        ],
         "response": {
           "content": [{ "kind": "text", "text": "Hello" }],
           "finish_reason": { "kind": "end_turn" },
@@ -224,7 +234,18 @@
       ],
       "expected": {
         "outcome": "ok",
-        "min_chunks": 4,
+        "chunks": [
+          {"kind": "model_id", "model": "gpt-6-luna"},
+          {"kind": "model_id", "model": "gpt-6-luna"},
+          {"kind": "tool_use_start", "id": "call_rep1", "name": "get_weather"},
+          {"kind": "tool_use_delta", "partial_args": "{\"city\":"},
+          {"kind": "model_id", "model": "gpt-6-luna"},
+          {"kind": "tool_use_delta", "partial_args": "\"Oslo\"}"},
+          {"kind": "model_id", "model": "gpt-6-luna"},
+          {"kind": "tool_use_stop"},
+          {"kind": "message_delta", "finish_reason": {"kind": "tool_use"}},
+          {"kind": "message_delta", "usage": {"input_tokens": 11, "output_tokens": 8, "cached_tokens": 0}}
+        ],
         "response": {
           "content": [
             { "kind": "tool_use", "id": "call_rep1", "name": "get_weather", "input": { "city": "Oslo" } }
@@ -344,7 +365,18 @@
       ],
       "expected": {
         "outcome": "ok",
-        "min_chunks": 4,
+        "chunks": [
+          {"kind": "model_id", "model": "gpt-6-luna"},
+          {"kind": "model_id", "model": "gpt-6-luna"},
+          {"kind": "tool_use_start", "id": "call_cf1", "name": "get_weather"},
+          {"kind": "tool_use_delta", "partial_args": "{\"city\":"},
+          {"kind": "model_id", "model": "gpt-6-luna"},
+          {"kind": "tool_use_delta", "partial_args": "\"Oslo\"}"},
+          {"kind": "model_id", "model": "gpt-6-luna"},
+          {"kind": "tool_use_stop"},
+          {"kind": "message_delta", "finish_reason": {"kind": "filtered", "reason": {"kind": "safety"}}},
+          {"kind": "message_delta", "usage": {"input_tokens": 11, "output_tokens": 8, "cached_tokens": 0}}
+        ],
         "response": {
           "content": [
             { "kind": "tool_use", "id": "call_cf1", "name": "get_weather", "input": { "city": "Oslo" } }
@@ -391,7 +423,14 @@
       ],
       "expected": {
         "outcome": "ok",
-        "min_chunks": 3,
+        "chunks": [
+          {"kind": "model_id", "model": "gpt-6-luna"},
+          {"kind": "model_id", "model": "gpt-6-luna"},
+          {"kind": "text_delta", "text": "Cannot comply."},
+          {"kind": "model_id", "model": "gpt-6-luna"},
+          {"kind": "message_delta", "finish_reason": {"kind": "filtered", "reason": {"kind": "safety"}}},
+          {"kind": "message_delta", "usage": {"input_tokens": 5, "output_tokens": 3, "cached_tokens": 0}}
+        ],
         "response": {
           "content": [{ "kind": "text", "text": "Cannot comply." }],
           "finish_reason": { "kind": "filtered", "reason": { "kind": "safety" } },
@@ -709,6 +748,14 @@
       ],
       "expected": {
         "outcome": "ok",
+        "chunks": [
+          {"kind": "model_id", "model": "gpt-6-luna"},
+          {"kind": "model_id", "model": "gpt-6-luna"},
+          {"kind": "text_delta", "text": "Hello"},
+          {"kind": "model_id", "model": "gpt-6-luna"},
+          {"kind": "message_delta", "finish_reason": {"kind": "end_turn"}},
+          {"kind": "message_delta", "usage": {"input_tokens": 10, "output_tokens": 1, "cached_tokens": 0}}
+        ],
         "response": {
           "content": [{ "kind": "text", "text": "Hello" }],
           "finish_reason": { "kind": "end_turn" },
@@ -1653,10 +1700,7 @@
             },
             "stream_chunks": [
               {
-                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Po\"},\"finish_reason\":null}]}\n\n"
-              },
-              {
-                "data": "data: {\"error\":{\"message\":\"You exceeded your current quota, please check your plan and billing details.\",\"type\":\"insufficient_quota\",\"param\":null,\"code\":\"insufficient_quota\"}}\n\n"
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Po\"},\"finish_reason\":null}]}\n\ndata: {\"error\":{\"message\":\"You exceeded your current quota, please check your plan and billing details.\",\"type\":\"insufficient_quota\",\"param\":null,\"code\":\"insufficient_quota\"}}\n\n"
               }
             ]
           }
@@ -1664,6 +1708,11 @@
       ],
       "expected": {
         "outcome": "error",
+        "chunks": [
+          {"kind": "model_id", "model": "gpt-6-luna"},
+          {"kind": "model_id", "model": "gpt-6-luna"},
+          {"kind": "text_delta", "text": "Po"}
+        ],
         "error": {
           "kind": "rate_limited",
           "reason": "quota"
@@ -1758,6 +1807,19 @@
       ],
       "expected": {
         "outcome": "ok",
+        "chunks": [
+          {"kind": "model_id", "model": "deepseek-flash"},
+          {"kind": "model_id", "model": "deepseek-flash"},
+          {"kind": "thinking_delta", "text": "Gre"},
+          {"kind": "model_id", "model": "deepseek-flash"},
+          {"kind": "thinking_delta", "text": "et."},
+          {"kind": "model_id", "model": "deepseek-flash"},
+          {"kind": "text_delta", "text": "Hello."},
+          {"kind": "model_id", "model": "deepseek-flash"},
+          {"kind": "message_delta", "finish_reason": {"kind": "end_turn"}},
+          {"kind": "model_id", "model": "deepseek-flash"},
+          {"kind": "message_delta", "usage": {"input_tokens": 5, "output_tokens": 6, "cached_tokens": 0}}
+        ],
         "response": {
           "content": [
             {

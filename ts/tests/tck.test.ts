@@ -1678,7 +1678,7 @@ async function executeWireScenario(
     closeTimer = setTimeout(() => provider.close(), closeAfterMs);
   }
 
-  let chunkCount = 0;
+  const received: StreamingChunk[] = [];
   let abandoned = false;
   let response: LlmResponse | undefined;
   let models: readonly ModelInfo[] | undefined;
@@ -1700,6 +1700,7 @@ async function executeWireScenario(
           if (next.done === true) {
             throw new Error(`stream ended before ${sc["abandon_after_chunks"]} chunks`);
           }
+          received.push(next.value);
         }
         await iterator.return?.();
         abandoned = true;
@@ -1719,8 +1720,8 @@ async function executeWireScenario(
                 }
               })()
             : stream;
-        response = await collectStream(consumed, () => {
-          chunkCount += 1;
+        response = await collectStream(consumed, (chunk) => {
+          received.push(chunk);
         });
       }
     } else {
@@ -1742,8 +1743,13 @@ async function executeWireScenario(
   }
 
   const exp = sc["expected"] as Record<string, unknown>;
-  if (typeof exp["max_chunks"] === "number" && chunkCount > exp["max_chunks"]) {
-    throw new Error(`expected at most ${exp["max_chunks"]} stream chunks, got ${chunkCount}`);
+  // Exactly the chunks the caller received, before an error too; a case without any says so by
+  // leaving `expected.chunks` out.
+  const expChunks = ((exp["chunks"] as unknown[] | undefined) ?? []).map(parseStreamingChunk);
+  if (!deepEqual(received, expChunks)) {
+    throw new Error(
+      `chunks mismatch\ngot: ${JSON.stringify(received)}\nexp: ${JSON.stringify(expChunks)}`,
+    );
   }
   const outcome = abandoned ? "abandoned" : String(exp["outcome"]);
   if (outcome === "abandoned") {
@@ -1813,9 +1819,6 @@ async function executeWireScenario(
             `response mismatch\ngot: ${JSON.stringify(response, null, 2)}\nexp: ${JSON.stringify(expResp, null, 2)}`,
           );
         }
-      }
-      if (typeof exp["min_chunks"] === "number" && chunkCount < exp["min_chunks"]) {
-        throw new Error(`expected at least ${exp["min_chunks"]} stream chunks, got ${chunkCount}`);
       }
     }
   } else if (outcome === "error") {
