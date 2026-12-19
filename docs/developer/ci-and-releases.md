@@ -163,8 +163,8 @@ language is skipped in the languages after it, so a wrong key or a retired model
 in every language). The run ends with a summary of each language and target, the tokens they used, and whether the
 cassettes agree.
 
-Every target calls with `ResilientRetry` (spec §6.2), as a caller that wants to ride out a busy vendor would, and an
-observer that prints one line per HTTP attempt and one per call:
+Every target calls with [`ResilientRetry`](../guide/retries-and-timeouts.md), as a caller that wants to ride out a
+busy vendor would, and an observer that prints one line per HTTP attempt and one per call:
 
 ```text
 [smoke] attempt target=gemini attempt=1 status=503 duration_ms=812 delay_ms=415 source=backoff
