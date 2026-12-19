@@ -28,22 +28,17 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1beta/models/gemini-3.8-flash:generateContent",
-            "required_headers": {
-              "x-goog-api-key": "AIza-tck-secret",
-              "content-type": "application/json"
-            },
+            "required_headers": { "x-goog-api-key": "AIza-tck-secret", "content-type": "application/json" },
             "forbidden_headers": ["authorization", "x-api-key", "api-key"],
-            "body_contains": {
-              "systemInstruction": { "parts": [{ "text": "Answer in one word." }] },
+            "body": {
+              "contents": [{ "role": "user", "parts": [{ "text": "Capital of Norway?" }] }],
               "generationConfig": {
                 "maxOutputTokens": 128,
                 "temperature": 0.1,
                 "topK": 40,
-                "thinkingConfig": {
-                  "includeThoughts": true,
-                  "thinkingLevel": "LOW"
-                }
-              }
+                "thinkingConfig": { "includeThoughts": true, "thinkingLevel": "LOW" }
+              },
+              "systemInstruction": { "parts": [{ "text": "Answer in one word." }] }
             }
           },
           "response": {
@@ -109,14 +104,11 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1beta/models/gemini-3.8-flash:generateContent",
-            "required_headers": {
-              "x-goog-api-key": "AIza-tck-secret",
-              "content-type": "application/json"
-            },
-            "body_contains": {
+            "required_headers": { "x-goog-api-key": "AIza-tck-secret", "content-type": "application/json" },
+            "body": {
+              "contents": [{ "role": "user", "parts": [{ "text": "Capital of Norway?" }] }],
               "generationConfig": { "maxOutputTokens": 128 }
-            },
-            "body_absent_keys": ["cache_control", "cachedContent", "prompt_caching"]
+            }
           },
           "response": {
             "status": 200,
@@ -203,7 +195,7 @@
             "method": "POST",
             "path": "/v1beta/models/gemini-3.8-flash:generateContent",
             "required_headers": { "x-goog-api-key": "AIza-tck-secret" },
-            "body_contains": {
+            "body": {
               "contents": [
                 { "role": "user", "parts": [{ "text": "Check weather" }] },
                 {
@@ -227,7 +219,25 @@
                     }
                   ]
                 }
-              ]
+              ],
+              "generationConfig": { "maxOutputTokens": 128 },
+              "tools": [
+                {
+                  "functionDeclarations": [
+                    {
+                      "name": "get_weather",
+                      "description": "Get weather",
+                      "parametersJsonSchema": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["city"],
+                        "properties": { "city": { "type": "string" } }
+                      }
+                    }
+                  ]
+                }
+              ],
+              "toolConfig": { "functionCallingConfig": { "mode": "AUTO" } }
             }
           },
           "response": {
@@ -696,7 +706,7 @@
             "method": "POST",
             "path": "/v1beta/models/gemini-3.8-flash:generateContent",
             "required_headers": { "x-goog-api-key": "AIza-tck-secret" },
-            "body_contains": {
+            "body": {
               "contents": [
                 { "role": "user", "parts": [{ "text": "Weather and news for Oslo" }] },
                 {
@@ -709,7 +719,12 @@
                 {
                   "role": "user",
                   "parts": [
-                    { "functionResponse": { "name": "lookup", "response": { "name": "lookup", "content": "No news" } } },
+                    {
+                      "functionResponse": {
+                        "name": "lookup",
+                        "response": { "name": "lookup", "content": "No news" }
+                      }
+                    },
                     {
                       "functionResponse": {
                         "name": "ns:get_weather",
@@ -718,14 +733,36 @@
                     }
                   ]
                 }
-              ]
-            },
-            "body_absent_keys": [
-              "contents.1.parts.0.functionCall.id",
-              "contents.1.parts.1.functionCall.id",
-              "contents.2.parts.0.functionResponse.id",
-              "contents.2.parts.1.functionResponse.id"
-            ]
+              ],
+              "generationConfig": { "maxOutputTokens": 128 },
+              "tools": [
+                {
+                  "functionDeclarations": [
+                    {
+                      "name": "lookup",
+                      "description": "Look up news",
+                      "parametersJsonSchema": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["q"],
+                        "properties": { "q": { "type": "string" } }
+                      }
+                    },
+                    {
+                      "name": "ns:get_weather",
+                      "description": "Get weather",
+                      "parametersJsonSchema": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["city"],
+                        "properties": { "city": { "type": "string" } }
+                      }
+                    }
+                  ]
+                }
+              ],
+              "toolConfig": { "functionCallingConfig": { "mode": "AUTO" } }
+            }
           },
           "response": {
             "status": 200,
@@ -1370,10 +1407,10 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1beta/models/gemini-3.8-flash:generateContent",
-            "required_headers": {
-              "x-goog-api-key": "AIza-tck-secret"
-            },
-            "body_contains": {
+            "required_headers": { "x-goog-api-key": "AIza-tck-secret" },
+            "body": {
+              "contents": [{ "role": "user", "parts": [{ "text": "Weather in Oslo?" }] }],
+              "generationConfig": { "maxOutputTokens": 128 },
               "tools": [
                 {
                   "functionDeclarations": [
@@ -1383,28 +1420,18 @@
                       "parametersJsonSchema": {
                         "type": "object",
                         "properties": {
-                          "city": {
-                            "type": "string",
-                            "description": "City name"
-                          },
-                          "days": {
-                            "type": "integer",
-                            "minimum": 1
-                          }
+                          "city": { "type": "string", "description": "City name" },
+                          "days": { "type": "integer", "minimum": 1 }
                         },
-                        "required": [
-                          "city"
-                        ],
+                        "required": ["city"],
                         "additionalProperties": false
                       }
                     }
                   ]
                 }
-              ]
-            },
-            "body_absent_keys": [
-              "tools.0.functionDeclarations.0.parameters"
-            ]
+              ],
+              "toolConfig": { "functionCallingConfig": { "mode": "AUTO" } }
+            }
           },
           "response": {
             "status": 200,
@@ -3630,22 +3657,17 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1beta/models/gemini-3.8-flash:generateContent",
-            "required_headers": {
-              "x-goog-api-key": "AIza-tck-secret",
-              "content-type": "application/json"
-            },
-            "forbidden_headers": [
-              "authorization",
-              "x-api-key",
-              "api-key"
-            ],
-            "body_contains": {
+            "required_headers": { "x-goog-api-key": "AIza-tck-secret", "content-type": "application/json" },
+            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+            "body": {
+              "contents": [{ "role": "user", "parts": [{ "text": "Capital of Norway?" }] }],
               "generationConfig": {
-                "thinkingConfig": {
-                  "includeThoughts": true,
-                  "thinkingLevel": "XHIGH"
-                }
-              }
+                "maxOutputTokens": 128,
+                "temperature": 0.1,
+                "topK": 40,
+                "thinkingConfig": { "includeThoughts": true, "thinkingLevel": "XHIGH" }
+              },
+              "systemInstruction": { "parts": [{ "text": "Answer in one word." }] }
             }
           },
           "response": {
@@ -3759,22 +3781,17 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1beta/models/gemini-3.8-flash:generateContent",
-            "required_headers": {
-              "x-goog-api-key": "AIza-tck-secret",
-              "content-type": "application/json"
-            },
-            "forbidden_headers": [
-              "authorization",
-              "x-api-key",
-              "api-key"
-            ],
-            "body_contains": {
+            "required_headers": { "x-goog-api-key": "AIza-tck-secret", "content-type": "application/json" },
+            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+            "body": {
+              "contents": [{ "role": "user", "parts": [{ "text": "Capital of Norway?" }] }],
               "generationConfig": {
-                "thinkingConfig": {
-                  "includeThoughts": true,
-                  "thinkingLevel": "MAX"
-                }
-              }
+                "maxOutputTokens": 128,
+                "temperature": 0.1,
+                "topK": 40,
+                "thinkingConfig": { "includeThoughts": true, "thinkingLevel": "MAX" }
+              },
+              "systemInstruction": { "parts": [{ "text": "Answer in one word." }] }
             }
           },
           "response": {
@@ -3834,6 +3851,385 @@
             "output_tokens": 12,
             "cached_tokens": 4
           },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/request-required-tool",
+      "description": "A required tool call, with a system text, a strict and a non-strict tool schema, and temperature",
+      "mode": "unary",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          { "role": "system", "content": [{ "kind": "text", "text": "Be brief." }] },
+          { "role": "user", "content": [{ "kind": "text", "text": "Weather in Oslo and Bergen?" }] }
+        ],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "properties": { "city": { "type": "string" } },
+              "required": ["city"],
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "find_places",
+            "description": "Find places near a city",
+            "input_schema": {
+              "type": "object",
+              "properties": { "near": { "type": "string" }, "limit": { "type": "integer" } },
+              "required": ["near"]
+            }
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": { "temperature": 0.5 },
+        "tool_choice": { "kind": "required" }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent",
+            "body": {
+              "contents": [{ "role": "user", "parts": [{ "text": "Weather in Oslo and Bergen?" }] }],
+              "systemInstruction": { "parts": [{ "text": "Be brief." }] },
+              "generationConfig": { "maxOutputTokens": 1024, "temperature": 0.5 },
+              "tools": [
+                {
+                  "functionDeclarations": [
+                    {
+                      "name": "get_weather",
+                      "description": "Get the weather in a city",
+                      "parametersJsonSchema": {
+                        "type": "object",
+                        "properties": { "city": { "type": "string" } },
+                        "required": ["city"],
+                        "additionalProperties": false
+                      }
+                    },
+                    {
+                      "name": "find_places",
+                      "description": "Find places near a city",
+                      "parametersJsonSchema": {
+                        "type": "object",
+                        "properties": { "near": { "type": "string" }, "limit": { "type": "integer" } },
+                        "required": ["near"]
+                      }
+                    }
+                  ]
+                }
+              ],
+              "toolConfig": { "functionCallingConfig": { "mode": "ANY" } }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "modelVersion": "gemini-3.8-flash",
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      { "functionCall": { "id": "call_1", "name": "get_weather", "args": { "city": "Oslo" } } }
+                    ]
+                  },
+                  "finishReason": "STOP"
+                }
+              ],
+              "usageMetadata": { "promptTokenCount": 50, "candidatesTokenCount": 9 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "tool_use", "id": "call_1", "name": "get_weather", "input": { "city": "Oslo" } }],
+          "finish_reason": { "kind": "tool_use" },
+          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/request-named-tool-after-tool-results",
+      "description": "One named tool is forced after two tool results, one of them an error, with top_p",
+      "mode": "unary",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Weather in Oslo and Bergen?" }] },
+          {
+            "role": "assistant",
+            "content": [
+              { "kind": "text", "text": "I will check both." },
+              {
+                "kind": "tool_use",
+                "id": "call_a",
+                "name": "get_weather",
+                "input": { "city": "Oslo" },
+                "signature": "CiQBsig=="
+              },
+              { "kind": "tool_use", "id": "call_b", "name": "get_weather", "input": { "city": "Bergen" } }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              { "kind": "tool_result", "tool_use_id": "call_a", "output": "Sunny", "is_error": false },
+              { "kind": "tool_result", "tool_use_id": "call_b", "output": "timed out", "is_error": true }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "properties": { "city": { "type": "string" } },
+              "required": ["city"],
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "find_places",
+            "description": "Find places near a city",
+            "input_schema": {
+              "type": "object",
+              "properties": { "near": { "type": "string" }, "limit": { "type": "integer" } },
+              "required": ["near"]
+            }
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": { "top_p": 0.9 },
+        "tool_choice": { "kind": "tool", "name": "find_places" }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent",
+            "body": {
+              "contents": [
+                { "role": "user", "parts": [{ "text": "Weather in Oslo and Bergen?" }] },
+                {
+                  "role": "model",
+                  "parts": [
+                    { "text": "I will check both." },
+                    {
+                      "thoughtSignature": "CiQBsig==",
+                      "functionCall": { "id": "call_a", "name": "get_weather", "args": { "city": "Oslo" } }
+                    },
+                    { "functionCall": { "id": "call_b", "name": "get_weather", "args": { "city": "Bergen" } } }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "functionResponse": {
+                        "id": "call_a",
+                        "name": "get_weather",
+                        "response": { "name": "get_weather", "content": "Sunny" }
+                      }
+                    },
+                    {
+                      "functionResponse": {
+                        "id": "call_b",
+                        "name": "get_weather",
+                        "response": { "name": "get_weather", "error": "timed out" }
+                      }
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": { "maxOutputTokens": 1024, "topP": 0.9 },
+              "tools": [
+                {
+                  "functionDeclarations": [
+                    {
+                      "name": "get_weather",
+                      "description": "Get the weather in a city",
+                      "parametersJsonSchema": {
+                        "type": "object",
+                        "properties": { "city": { "type": "string" } },
+                        "required": ["city"],
+                        "additionalProperties": false
+                      }
+                    },
+                    {
+                      "name": "find_places",
+                      "description": "Find places near a city",
+                      "parametersJsonSchema": {
+                        "type": "object",
+                        "properties": { "near": { "type": "string" }, "limit": { "type": "integer" } },
+                        "required": ["near"]
+                      }
+                    }
+                  ]
+                }
+              ],
+              "toolConfig": { "functionCallingConfig": { "mode": "ANY", "allowedFunctionNames": ["find_places"] } }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "modelVersion": "gemini-3.8-flash",
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      { "functionCall": { "id": "call_1", "name": "find_places", "args": { "near": "Oslo" } } }
+                    ]
+                  },
+                  "finishReason": "STOP"
+                }
+              ],
+              "usageMetadata": { "promptTokenCount": 50, "candidatesTokenCount": 9 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "tool_use", "id": "call_1", "name": "find_places", "input": { "near": "Oslo" } }],
+          "finish_reason": { "kind": "tool_use" },
+          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/request-no-tool-json-schema",
+      "description": "Tools that may not be called, with a JSON schema for the answer, and top_k",
+      "mode": "unary",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Weather in Oslo and Bergen?" }] }],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "properties": { "city": { "type": "string" } },
+              "required": ["city"],
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "find_places",
+            "description": "Find places near a city",
+            "input_schema": {
+              "type": "object",
+              "properties": { "near": { "type": "string" }, "limit": { "type": "integer" } },
+              "required": ["near"]
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "json_schema",
+          "name": "answer",
+          "schema": {
+            "type": "object",
+            "properties": { "answer": { "type": "string" } },
+            "required": ["answer"],
+            "additionalProperties": false
+          }
+        },
+        "sampling": { "top_k": 40 },
+        "tool_choice": { "kind": "none" }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent",
+            "body": {
+              "contents": [{ "role": "user", "parts": [{ "text": "Weather in Oslo and Bergen?" }] }],
+              "generationConfig": {
+                "maxOutputTokens": 1024,
+                "topK": 40,
+                "responseMimeType": "application/json",
+                "responseJsonSchema": {
+                  "type": "object",
+                  "properties": { "answer": { "type": "string" } },
+                  "required": ["answer"],
+                  "additionalProperties": false
+                }
+              },
+              "tools": [
+                {
+                  "functionDeclarations": [
+                    {
+                      "name": "get_weather",
+                      "description": "Get the weather in a city",
+                      "parametersJsonSchema": {
+                        "type": "object",
+                        "properties": { "city": { "type": "string" } },
+                        "required": ["city"],
+                        "additionalProperties": false
+                      }
+                    },
+                    {
+                      "name": "find_places",
+                      "description": "Find places near a city",
+                      "parametersJsonSchema": {
+                        "type": "object",
+                        "properties": { "near": { "type": "string" }, "limit": { "type": "integer" } },
+                        "required": ["near"]
+                      }
+                    }
+                  ]
+                }
+              ],
+              "toolConfig": { "functionCallingConfig": { "mode": "NONE" } }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "modelVersion": "gemini-3.8-flash",
+              "candidates": [
+                {
+                  "content": { "role": "model", "parts": [{ "text": "{\"answer\":\"Sunny\"}" }] },
+                  "finishReason": "STOP"
+                }
+              ],
+              "usageMetadata": { "promptTokenCount": 50, "candidatesTokenCount": 9 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "{\"answer\":\"Sunny\"}" }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
           "model_id": "gemini-3.8-flash"
         }
       }

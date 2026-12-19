@@ -42,15 +42,13 @@
               "content-type": "application/json"
             },
             "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
-            "body_contains": {
+            "body": {
               "model": "openai/gpt-6.2-sol",
+              "messages": [{ "role": "user", "content": "Route test" }],
               "max_tokens": 64,
+              "stream": false,
               "reasoning": { "effort": "low" },
-              "provider": {
-                "require_parameters": true,
-                "allow_fallbacks": false,
-                "sort": "latency"
-              }
+              "provider": { "require_parameters": true, "allow_fallbacks": false, "sort": "latency" }
             }
           },
           "response": {
@@ -373,7 +371,17 @@
       },
       "exchanges": [
         {
-          "expect_request": { "method": "POST", "path": "/api/v1/chat/completions", "body_contains": { "stream": true } },
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions",
+            "body": {
+              "model": "openai/gpt-6.2-sol",
+              "messages": [{ "role": "user", "content": "Short" }],
+              "max_tokens": 8,
+              "stream": true,
+              "stream_options": { "include_usage": true }
+            }
+          },
           "response": {
             "status": 200,
             "headers": { "content-type": "text/event-stream" },
@@ -563,11 +571,31 @@
           "expect_request": {
             "method": "POST",
             "path": "/api/v1/chat/completions",
-            "body_contains": {
+            "body": {
+              "model": "google/gemini-3.5-flash-lite",
+              "messages": [
+                { "role": "user", "content": "Count the primes below 50, then call get_weather for Oslo." }
+              ],
+              "max_tokens": 4096,
               "stream": true,
-              "reasoning": {
-                "effort": "high"
-              }
+              "stream_options": { "include_usage": true },
+              "tools": [
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "get_weather",
+                    "description": "Get weather",
+                    "parameters": {
+                      "type": "object",
+                      "properties": { "city": { "type": "string" } },
+                      "required": ["city"],
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
+                }
+              ],
+              "reasoning": { "effort": "high" }
             }
           },
           "response": {
@@ -716,10 +744,30 @@
           "expect_request": {
             "method": "POST",
             "path": "/api/v1/chat/completions",
-            "body_contains": {
-              "reasoning": {
-                "effort": "high"
-              }
+            "body": {
+              "model": "google/gemini-3.5-flash-lite",
+              "messages": [
+                { "role": "user", "content": "Count the primes below 50, then call get_weather for Oslo." }
+              ],
+              "max_tokens": 4096,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "get_weather",
+                    "description": "Get weather",
+                    "parameters": {
+                      "type": "object",
+                      "properties": { "city": { "type": "string" } },
+                      "required": ["city"],
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
+                }
+              ],
+              "reasoning": { "effort": "high" }
             }
           },
           "response": {
@@ -909,12 +957,10 @@
           "expect_request": {
             "method": "POST",
             "path": "/api/v1/chat/completions",
-            "body_contains": {
+            "body": {
+              "model": "google/gemini-3.5-flash-lite",
               "messages": [
-                {
-                  "role": "user",
-                  "content": "Count the primes below 50, then call get_weather for Oslo."
-                },
+                { "role": "user", "content": "Count the primes below 50, then call get_weather for Oslo." },
                 {
                   "role": "assistant",
                   "content": "There are 15.",
@@ -922,39 +968,46 @@
                     {
                       "id": "call_1",
                       "type": "function",
-                      "function": {
-                        "name": "get_weather",
-                        "arguments": "{\"city\":\"Oslo\"}"
-                      }
+                      "function": { "name": "get_weather", "arguments": "{\"city\":\"Oslo\"}" }
                     }
                   ],
                   "reasoning_details": [
                     {
-                      "type": "reasoning.text",
-                      "text": "Count, then call.",
                       "format": "google-gemini-v1",
-                      "index": 0
+                      "index": 0,
+                      "text": "Count, then call.",
+                      "type": "reasoning.text"
                     },
                     {
-                      "type": "reasoning.encrypted",
                       "data": "CiQBopaque==",
                       "format": "google-gemini-v1",
                       "id": "call_1",
-                      "index": 0
+                      "index": 0,
+                      "type": "reasoning.encrypted"
                     }
                   ]
                 },
+                { "role": "tool", "tool_call_id": "call_1", "content": "2 C" }
+              ],
+              "max_tokens": 4096,
+              "stream": false,
+              "tools": [
                 {
-                  "role": "tool",
-                  "tool_call_id": "call_1",
-                  "content": "2 C"
+                  "type": "function",
+                  "function": {
+                    "name": "get_weather",
+                    "description": "Get weather",
+                    "parameters": {
+                      "type": "object",
+                      "properties": { "city": { "type": "string" } },
+                      "required": ["city"],
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
                 }
               ]
-            },
-            "body_absent_keys": [
-              "messages.1.reasoning",
-              "messages.1.reasoning_content"
-            ]
+            }
           },
           "response": {
             "status": 200,
@@ -1045,8 +1098,13 @@
           "expect_request": {
             "method": "POST",
             "path": "/api/v1/chat/completions",
-            "body_contains": {
-              "stream": true
+            "body": {
+              "model": "anthropic/claude-haiku-4.5",
+              "messages": [{ "role": "user", "content": "Where is Oslo?" }],
+              "max_tokens": 4096,
+              "stream": true,
+              "stream_options": { "include_usage": true },
+              "reasoning": { "effort": "low" }
             }
           },
           "response": {
@@ -1194,26 +1252,16 @@
           "expect_request": {
             "method": "POST",
             "path": "/api/v1/chat/completions",
-            "body_contains": {
+            "body": {
+              "model": "deepseek/deepseek-v4.1-flash",
               "messages": [
-                {
-                  "role": "user",
-                  "content": "Hi"
-                },
-                {
-                  "role": "assistant",
-                  "content": "Hello.",
-                  "reasoning": "Greet."
-                },
-                {
-                  "role": "user",
-                  "content": "Weather?"
-                }
-              ]
-            },
-            "body_absent_keys": [
-              "messages.1.reasoning_details"
-            ]
+                { "role": "user", "content": "Hi" },
+                { "role": "assistant", "content": "Hello.", "reasoning": "Greet." },
+                { "role": "user", "content": "Weather?" }
+              ],
+              "max_tokens": 4096,
+              "stream": false
+            }
           },
           "response": {
             "status": 200,
@@ -1304,10 +1352,12 @@
           "expect_request": {
             "method": "POST",
             "path": "/api/v1/chat/completions",
-            "body_contains": {
-              "reasoning": {
-                "effort": "max"
-              }
+            "body": {
+              "model": "deepseek/deepseek-v4.1-flash",
+              "messages": [{ "role": "user", "content": "Hi" }],
+              "max_tokens": 4096,
+              "stream": false,
+              "reasoning": { "effort": "max" }
             }
           },
           "response": {
@@ -1415,8 +1465,30 @@
           "expect_request": {
             "method": "POST",
             "path": "/api/v1/chat/completions",
-            "body_contains": {
-              "stream": true
+            "body": {
+              "model": "google/gemini-3.5-flash-lite",
+              "messages": [
+                { "role": "user", "content": "Count the primes below 50, then call get_weather for Oslo." }
+              ],
+              "max_tokens": 4096,
+              "stream": true,
+              "stream_options": { "include_usage": true },
+              "tools": [
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "get_weather",
+                    "description": "Get weather",
+                    "parameters": {
+                      "type": "object",
+                      "properties": { "city": { "type": "string" } },
+                      "required": ["city"],
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
+                }
+              ]
             }
           },
           "response": {
@@ -1545,8 +1617,29 @@
           "expect_request": {
             "method": "POST",
             "path": "/api/v1/chat/completions",
-            "body_contains": {
-              "model": "google/gemini-3.5-flash-lite"
+            "body": {
+              "model": "google/gemini-3.5-flash-lite",
+              "messages": [
+                { "role": "user", "content": "Count the primes below 50, then call get_weather for Oslo." }
+              ],
+              "max_tokens": 4096,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "get_weather",
+                    "description": "Get weather",
+                    "parameters": {
+                      "type": "object",
+                      "properties": { "city": { "type": "string" } },
+                      "required": ["city"],
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
+                }
+              ]
             }
           },
           "response": {
@@ -2184,6 +2277,288 @@
         "error": {
           "kind": "context_exceeded",
           "model": "openai/gpt-6.2-sol"
+        }
+      }
+    },
+    {
+      "id": "wire/openrouter/request-named-tool-after-tool-results",
+      "description": "One named tool is forced after two tool results, one of them an error, with top_p",
+      "mode": "unary",
+      "profile": { "id": "openrouter-tck", "kind": "openrouter", "base_url_suffix": "/api/v1" },
+      "credential": { "kind": "api_key", "key": "sk-or-tck" },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Weather in Oslo and Bergen?" }] },
+          {
+            "role": "assistant",
+            "content": [
+              { "kind": "text", "text": "I will check both." },
+              { "kind": "tool_use", "id": "call_a", "name": "get_weather", "input": { "city": "Oslo" } },
+              { "kind": "tool_use", "id": "call_b", "name": "get_weather", "input": { "city": "Bergen" } }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              { "kind": "tool_result", "tool_use_id": "call_a", "output": "Sunny", "is_error": false },
+              { "kind": "tool_result", "tool_use_id": "call_b", "output": "timed out", "is_error": true }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "properties": { "city": { "type": "string" } },
+              "required": ["city"],
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "find_places",
+            "description": "Find places near a city",
+            "input_schema": {
+              "type": "object",
+              "properties": { "near": { "type": "string" }, "limit": { "type": "integer" } },
+              "required": ["near"]
+            }
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": { "top_p": 0.9 },
+        "tool_choice": { "kind": "tool", "name": "find_places" }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions",
+            "body": {
+              "model": "openai/gpt-6.2-sol",
+              "messages": [
+                { "role": "user", "content": "Weather in Oslo and Bergen?" },
+                {
+                  "role": "assistant",
+                  "content": "I will check both.",
+                  "tool_calls": [
+                    {
+                      "id": "call_a",
+                      "type": "function",
+                      "function": { "name": "get_weather", "arguments": "{\"city\":\"Oslo\"}" }
+                    },
+                    {
+                      "id": "call_b",
+                      "type": "function",
+                      "function": { "name": "get_weather", "arguments": "{\"city\":\"Bergen\"}" }
+                    }
+                  ]
+                },
+                { "role": "tool", "tool_call_id": "call_a", "content": "Sunny" },
+                { "role": "tool", "tool_call_id": "call_b", "content": "{\"error\":\"timed out\"}" }
+              ],
+              "max_tokens": 1024,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "get_weather",
+                    "description": "Get the weather in a city",
+                    "parameters": {
+                      "type": "object",
+                      "properties": { "city": { "type": "string" } },
+                      "required": ["city"],
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
+                },
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "find_places",
+                    "description": "Find places near a city",
+                    "parameters": {
+                      "type": "object",
+                      "properties": { "near": { "type": "string" }, "limit": { "type": "integer" } },
+                      "required": ["near"]
+                    },
+                    "strict": false
+                  }
+                }
+              ],
+              "tool_choice": { "type": "function", "function": { "name": "find_places" } },
+              "top_p": 0.9
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "gen-or-req",
+              "model": "openai/gpt-6.2-sol",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": null,
+                    "tool_calls": [
+                      {
+                        "id": "call_1",
+                        "type": "function",
+                        "function": { "name": "find_places", "arguments": "{\"near\":\"Oslo\"}" }
+                      }
+                    ]
+                  },
+                  "finish_reason": "tool_calls"
+                }
+              ],
+              "usage": { "prompt_tokens": 50, "completion_tokens": 9 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "tool_use", "id": "call_1", "name": "find_places", "input": { "near": "Oslo" } }],
+          "finish_reason": { "kind": "tool_use" },
+          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "model_id": "openai/gpt-6.2-sol",
+          "upstream_route": { "provider_receipt": "gen-or-req" }
+        }
+      }
+    },
+    {
+      "id": "wire/openrouter/request-no-tool-json-schema",
+      "description": "Tools that may not be called, with a JSON schema for the answer",
+      "mode": "unary",
+      "profile": { "id": "openrouter-tck", "kind": "openrouter", "base_url_suffix": "/api/v1" },
+      "credential": { "kind": "api_key", "key": "sk-or-tck" },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Weather in Oslo and Bergen?" }] }],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "properties": { "city": { "type": "string" } },
+              "required": ["city"],
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "find_places",
+            "description": "Find places near a city",
+            "input_schema": {
+              "type": "object",
+              "properties": { "near": { "type": "string" }, "limit": { "type": "integer" } },
+              "required": ["near"]
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "json_schema",
+          "name": "answer",
+          "schema": {
+            "type": "object",
+            "properties": { "answer": { "type": "string" } },
+            "required": ["answer"],
+            "additionalProperties": false
+          }
+        },
+        "sampling": {},
+        "tool_choice": { "kind": "none" }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions",
+            "body": {
+              "model": "openai/gpt-6.2-sol",
+              "messages": [{ "role": "user", "content": "Weather in Oslo and Bergen?" }],
+              "max_tokens": 1024,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "get_weather",
+                    "description": "Get the weather in a city",
+                    "parameters": {
+                      "type": "object",
+                      "properties": { "city": { "type": "string" } },
+                      "required": ["city"],
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
+                },
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "find_places",
+                    "description": "Find places near a city",
+                    "parameters": {
+                      "type": "object",
+                      "properties": { "near": { "type": "string" }, "limit": { "type": "integer" } },
+                      "required": ["near"]
+                    },
+                    "strict": false
+                  }
+                }
+              ],
+              "tool_choice": "none",
+              "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                  "name": "answer",
+                  "schema": {
+                    "type": "object",
+                    "properties": { "answer": { "type": "string" } },
+                    "required": ["answer"],
+                    "additionalProperties": false
+                  },
+                  "strict": true
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "gen-or-req",
+              "model": "openai/gpt-6.2-sol",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": { "role": "assistant", "content": "{\"answer\":\"Sunny\"}" },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": { "prompt_tokens": 50, "completion_tokens": 9 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "{\"answer\":\"Sunny\"}" }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "model_id": "openai/gpt-6.2-sol",
+          "upstream_route": { "provider_receipt": "gen-or-req" }
         }
       }
     }

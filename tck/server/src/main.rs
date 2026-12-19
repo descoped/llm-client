@@ -18,6 +18,9 @@ struct ExpectRequest {
     query: BTreeMap<String, String>,
     required_headers: BTreeMap<String, String>,
     forbidden_headers: Vec<String>,
+    /// The exact body. The scenarios under `tck/wire` use this one.
+    body: Option<JsonValue>,
+    /// Partial checks, for the live runners' self-test (`tck/smoke-selftest`).
     body_contains: Option<JsonValue>,
     body_absent_keys: Vec<String>,
 }
@@ -135,6 +138,7 @@ fn parse_scenario(val: &JsonValue) -> Result<Scenario, String> {
         let query = string_map(req_v.get("query"), false)?;
         let required_headers = string_map(req_v.get("required_headers"), true)?;
         let forbidden_headers = string_list(req_v.get("forbidden_headers"), true)?;
+        let body = req_v.get("body").cloned();
         let body_contains = req_v.get("body_contains").cloned();
         let body_absent_keys = string_list(req_v.get("body_absent_keys"), false)?;
 
@@ -195,6 +199,7 @@ fn parse_scenario(val: &JsonValue) -> Result<Scenario, String> {
                 query,
                 required_headers,
                 forbidden_headers,
+                body,
                 body_contains,
                 body_absent_keys,
             },
@@ -490,12 +495,25 @@ fn verify_request_against_expectation(
             errs.push(format!("exchange[{idx}]: forbidden header '{h}' was sent"));
         }
     }
-    if expected.body_contains.is_some() || !expected.body_absent_keys.is_empty() {
+    if expected.body.is_some()
+        || expected.body_contains.is_some()
+        || !expected.body_absent_keys.is_empty()
+    {
         match std::str::from_utf8(&actual.body)
             .map_err(|e| format!("not UTF-8: {e}"))
             .and_then(|body| json::parse(body).map_err(|e| e.to_string()))
         {
             Ok(actual_json) => {
+                if expected
+                    .body
+                    .as_ref()
+                    .is_some_and(|body| *body != actual_json)
+                {
+                    errs.push(format!(
+                        "exchange[{idx}]: request body differs, got {}",
+                        String::from_utf8_lossy(&actual.body)
+                    ));
+                }
                 if let Some(ref exp_body) = expected.body_contains {
                     assert_contains(
                         &format!("exchange[{idx}].body"),
@@ -888,7 +906,7 @@ mod tests {
         let sid = sess_val.get("session_id").unwrap().as_str().unwrap();
 
         // 3. Execute matching vendor request (no Authorization header)
-        let req_body = r#"{"model":"qwen3-coder","max_tokens":64,"temperature":0.2,"stream":false,"messages":[]}"#;
+        let req_body = r#"{"model":"qwen3-coder","messages":[{"role":"user","content":"Hello local"}],"max_tokens":64,"stream":false,"temperature":0.2}"#;
         let vendor = raw_http(
             addr,
             &format!(
@@ -983,6 +1001,7 @@ mod tests {
             query: BTreeMap::new(),
             required_headers: BTreeMap::new(),
             forbidden_headers: Vec::new(),
+            body: None,
             body_contains: None,
             body_absent_keys: Vec::new(),
         }
@@ -1052,6 +1071,28 @@ mod tests {
                 .any(|e| e.contains("expected method POST, got post")),
             "{errs:?}"
         );
+    }
+
+    #[test]
+    fn verify_refuses_a_body_that_differs_anywhere() {
+        let mut exp = expect_post("/v1/x");
+        exp.body = Some(json::parse(r#"{"model":"m","reasoning":{"effort":"low"}}"#).unwrap());
+        let errors = |body: &str| {
+            let mut request = sent("POST", " HTTP/1.1");
+            request.body = body.as_bytes().to_vec();
+            verify_request_against_expectation(0, &exp, &request, "/v1/x")
+        };
+        // Key order does not matter.
+        assert!(errors(r#"{"reasoning":{"effort":"low"},"model":"m"}"#).is_empty());
+        for wrong in [
+            r#"{"model":"m","reasoning":{"effort":"low"},"extra":1}"#,
+            r#"{"model":"m","reasoning":{"effort":"high"}}"#,
+            r#"{"model":"m"}"#,
+        ] {
+            let errs = errors(wrong);
+            assert_eq!(errs.len(), 1, "{errs:?}");
+            assert!(errs[0].contains("request body differs"), "{errs:?}");
+        }
     }
 
     #[test]

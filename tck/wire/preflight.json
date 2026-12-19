@@ -641,8 +641,22 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/chat/completions",
-            "body_contains": {
-              "model": "qwen3-coder"
+            "body": {
+              "model": "qwen3-coder",
+              "messages": [{ "role": "user", "content": "Use tools" }],
+              "max_tokens": 64,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "﻿",
+                    "description": "Name under test",
+                    "parameters": { "type": "object", "additionalProperties": false, "properties": {} },
+                    "strict": true
+                  }
+                }
+              ]
             }
           },
           "response": {
@@ -736,8 +750,22 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/chat/completions",
-            "body_contains": {
-              "model": "qwen3-coder"
+            "body": {
+              "model": "qwen3-coder",
+              "messages": [{ "role": "user", "content": "Use tools" }],
+              "max_tokens": 64,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "\u001f",
+                    "description": "Name under test",
+                    "parameters": { "type": "object", "additionalProperties": false, "properties": {} },
+                    "strict": true
+                  }
+                }
+              ]
             }
           },
           "response": {

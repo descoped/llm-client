@@ -41,6 +41,11 @@ All notable changes to `descoped/llm-client` are documented here.
   OpenAI, Anthropic and OpenRouter document (Gemini documents `xhigh`). The level goes to the vendor as it is, and a
   level the model does not have surfaces as the vendor's `400`.
 - **Live tests:** `openrouter` runs the extra checks the direct vendors run, prompt caching apart.
+- **TCK:** a scenario that checks the request states the whole JSON body (`expect_request.body`), so a field that is
+  missing, different or not expected fails. It replaces `body_contains` and `body_absent_keys`, which missed a field
+  nobody had listed. New cases cover each form of `tool_choice`, strict and non-strict tools, replayed tool calls with
+  a failed result, replayed Anthropic thinking, `top_p`, `top_k` and `json_schema`. Spec §7 states how `tool_choice`
+  and `json_schema` are written for each vendor.
 - **TCK:** a report lists the cases a language cannot express under `not_applicable`, and the gate compares that list
   with the one in `tck/manifest.json`, which states the reasons. Rust and TypeScript reported such cases as passed.
   `not_applicable` replaces `skipped`, which was always empty. An expected error states every field a caller reads, and
