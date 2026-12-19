@@ -12,6 +12,8 @@ import org.jspecify.annotations.Nullable;
  * @param baseUrl optional base URL (required for {@link ProviderKind#OPENAI_COMPATIBLE})
  * @param apiVersion optional Azure API version (only on {@code openai_compatible})
  * @param deployment optional Azure deployment name (only on {@code openai_compatible})
+ * @param reasoningField optional message field in which the server takes its reasoning text back
+ *     (only on {@code openai_compatible}, not with the Azure fields)
  * @param serves explicit canonical model IDs served by this profile (empty = wildcard)
  * @param defaultModel optional convenience default model ID
  * @param defaultReasoning optional convenience default reasoning effort
@@ -23,6 +25,7 @@ public record ProviderProfileParams(
         @Nullable String baseUrl,
         @Nullable String apiVersion,
         @Nullable String deployment,
+        @Nullable ReasoningField reasoningField,
         List<String> serves,
         @Nullable String defaultModel,
         @Nullable ReasoningEffort defaultReasoning) {
@@ -50,6 +53,7 @@ public record ProviderProfileParams(
         private @Nullable String baseUrl;
         private @Nullable String apiVersion;
         private @Nullable String deployment;
+        private @Nullable ReasoningField reasoningField;
         private List<String> serves = List.of();
         private @Nullable String defaultModel;
         private @Nullable ReasoningEffort defaultReasoning;
@@ -89,6 +93,17 @@ public record ProviderProfileParams(
          */
         public Builder deployment(@Nullable String deployment) {
             this.deployment = deployment;
+            return this;
+        }
+
+        /**
+         * Sets the message field in which the server takes its reasoning text back.
+         *
+         * @param reasoningField reasoning field
+         * @return this builder
+         */
+        public Builder reasoningField(@Nullable ReasoningField reasoningField) {
+            this.reasoningField = reasoningField;
             return this;
         }
 
@@ -137,6 +152,7 @@ public record ProviderProfileParams(
                     baseUrl,
                     apiVersion,
                     deployment,
+                    reasoningField,
                     serves,
                     defaultModel,
                     defaultReasoning);

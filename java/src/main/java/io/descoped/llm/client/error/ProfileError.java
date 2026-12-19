@@ -120,7 +120,8 @@ public sealed interface ProfileError
     }
 
     /**
-     * Only one of {@code api_version} / {@code deployment} set, or blank.
+     * Only one of {@code api_version} / {@code deployment} set, or blank, or {@code
+     * reasoning_field} set with them.
      *
      * @param detail diagnostic detail
      */
@@ -132,7 +133,7 @@ public sealed interface ProfileError
     }
 
     /**
-     * Azure-only field supplied on a non-{@code openai_compatible} provider kind.
+     * Field of {@code openai_compatible} supplied on another provider kind.
      *
      * @param field field name
      * @param providerKind provider kind

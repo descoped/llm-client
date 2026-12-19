@@ -710,6 +710,14 @@ final class SecurityAndRegressionTest {
                     };
             assertTrue(tag > 0);
         }
+        for (ReasoningField f : ReasoningField.values()) {
+            int tag =
+                    switch (f) {
+                        case REASONING_CONTENT -> 1;
+                        case REASONING -> 2;
+                    };
+            assertTrue(tag > 0);
+        }
         for (ProviderAuthMode m : ProviderAuthMode.values()) {
             int tag =
                     switch (m) {
