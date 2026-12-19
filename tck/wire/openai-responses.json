@@ -4978,6 +4978,170 @@
           }
         ]
       }
+    },
+    {
+      "id": "wire/openai-responses/err-stream-error-event-rate-limit",
+      "description": "An error event with code rate_limit_exceeded is rate_limited with reason rate and no delay hint, and is not retried",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "retry_policy": {
+          "kind": "resilient"
+        }
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_q1\",\"model\":\"gpt-6.2-sol\"}}\n\n"
+              },
+              {
+                "data": "event: error\ndata: {\"type\":\"error\",\"code\":\"rate_limit_exceeded\",\"message\":\"Rate limit reached for requests\",\"param\":null,\"sequence_number\":1}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "rate_limited",
+          "reason": "rate"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch_stream",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "outcome": "error",
+            "attempts": 1,
+            "error_kind": "rate_limited"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-stream-error-event-insufficient-quota",
+      "description": "An error event with a quota code is rate_limited with reason quota, as a 429's body with that code is",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "retry_policy": {
+          "kind": "resilient"
+        }
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_q1\",\"model\":\"gpt-6.2-sol\"}}\n\n"
+              },
+              {
+                "data": "event: error\ndata: {\"type\":\"error\",\"code\":\"insufficient_quota\",\"message\":\"You exceeded your current quota, please check your plan and billing details.\",\"param\":null,\"sequence_number\":1}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "rate_limited",
+          "reason": "quota"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch_stream",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "outcome": "error",
+            "attempts": 1,
+            "error_kind": "rate_limited"
+          }
+        }
+      }
     }
   ]
 }

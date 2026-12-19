@@ -47,7 +47,7 @@ the model (`provider_model`, the default; `list_models` uses the profile id), or
 
 | Parameter | Default | Rule |
 | --- | --- | --- |
-| `initial_limit` | `64` | Between `min_limit` and `max_limit`; the default starts open, at `max_limit` |
+| `initial_limit` | `64` | Between `min_limit` and `max_limit`. The default starts open, at the default `max_limit`, and does not follow the `max_limit` you set: below `64`, set both, or construction fails with `configuration` |
 | `min_limit` | `1` | At least `1` |
 | `max_limit` | `64` | At least `min_limit` |
 | `decrease_factor` | `0.7` | In `(0, 1)`; cuts the limit on a busy answer without a delay hint |

@@ -762,8 +762,12 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                             || lower.contains("n_ctx")))) {
                         throw LlmProviderError.ContextExceeded.of(requestedModel).toException();
                     }
-                    if ("rate_limit_exceeded".equals(code) || "rate_limit_error".equals(type)) {
-                        throw new LlmProviderError.RateLimited(RateLimitReason.RATE, null)
+                    boolean quota = AdapterSupport.isOpenAiQuotaCode(code);
+                    if (quota
+                            || "rate_limit_exceeded".equals(code)
+                            || "rate_limit_error".equals(type)) {
+                        throw new LlmProviderError.RateLimited(
+                                        quota ? RateLimitReason.QUOTA : RateLimitReason.RATE, null)
                                 .toException();
                     }
                     boolean overloaded =

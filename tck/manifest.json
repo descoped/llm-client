@@ -226,7 +226,8 @@
         "vectors/limiter/construct-factor-one",
         "vectors/limiter/construct-factor-zero",
         "vectors/limiter/transient-only-frees",
-        "vectors/limiter/default-starts-at-max-limit"
+        "vectors/limiter/default-starts-at-max-limit",
+        "vectors/limiter/construct-max-limit-below-default-initial"
       ]
     },
     {
@@ -313,7 +314,8 @@
         "vectors/retry/hint-gemini-retry-info-first-wins",
         "vectors/retry/hint-gemini-retry-info-max",
         "vectors/retry/hint-gemini-daily-quota-no-body-hint",
-        "vectors/retry/hint-openai-body-none"
+        "vectors/retry/hint-openai-body-none",
+        "vectors/retry/hint-gemini-limit-zero-quota-no-body-hint"
       ]
     },
     {
@@ -428,7 +430,9 @@
         "wire/anthropic/err-unary-tool-input-non-finite",
         "wire/anthropic/err-429-zero-retries-caller-paces",
         "wire/anthropic/err-429-spend-limit-not-retried",
-        "wire/anthropic/resilient-no-retry-after-2xx-head"
+        "wire/anthropic/resilient-no-retry-after-2xx-head",
+        "wire/anthropic/streaming-error-event-rate-limit",
+        "wire/anthropic/streaming-error-event-spend-limit-quota"
       ]
     },
     {
@@ -474,7 +478,9 @@
         "wire/gemini/err-500-internal",
         "wire/gemini/err-504-deadline-exceeded",
         "wire/gemini/streaming-error-event-500",
-        "wire/gemini/err-400-api-key-invalid"
+        "wire/gemini/err-400-api-key-invalid",
+        "wire/gemini/streaming-error-event-429-daily-quota",
+        "wire/gemini/streaming-error-event-400-context-exceeded"
       ]
     },
     {
@@ -526,7 +532,8 @@
         "wire/openai-chat/azure-retry-after-ms-honoured",
         "wire/openai-chat/err-200-error-body-api-error-transient",
         "wire/openai-chat/err-200-error-body-overloaded-transient",
-        "wire/openai-chat/err-200-error-body-status-field-ignored"
+        "wire/openai-chat/err-200-error-body-status-field-ignored",
+        "wire/openai-chat/err-stream-error-chunk-insufficient-quota"
       ]
     },
     {
@@ -595,7 +602,9 @@
         "wire/openai-responses/err-stream-error-event-api-error-type",
         "wire/openai-responses/err-stream-error-event-status-field-ignored",
         "wire/openai-responses/scripted-policy-on-success",
-        "wire/openai-responses/scripted-policy-on-success-stream-head"
+        "wire/openai-responses/scripted-policy-on-success-stream-head",
+        "wire/openai-responses/err-stream-error-event-rate-limit",
+        "wire/openai-responses/err-stream-error-event-insufficient-quota"
       ]
     },
     {

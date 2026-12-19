@@ -616,8 +616,8 @@ func classifyResponsesStreamError(val map[string]any, model string) *LlmProvider
 	if isOpenAIContextOverflow(code, ty, msg) {
 		return NewContextExceededError(model, nil, nil)
 	}
-	if code == "rate_limit_exceeded" || ty == "rate_limit_error" {
-		return NewRateLimitedError(nil)
+	if quota := isOpenAIQuotaCode(code); quota || code == "rate_limit_exceeded" || ty == "rate_limit_error" {
+		return NewRateLimitedErrorWithReason(quotaOrRate(quota), nil)
 	}
 	if ty == "server_error" || ty == "api_error" || ty == "overloaded_error" || code == "server_error" || code == "overloaded" {
 		status := uint16(500)

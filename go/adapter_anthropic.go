@@ -737,7 +737,7 @@ func (t *anthropicStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 		case "api_error":
 			return nil, NewTransientError(500, fmt.Sprintf("%s: %s", errType, msg))
 		case "rate_limit_error":
-			return nil, NewRateLimitedError(nil)
+			return nil, NewRateLimitedErrorWithReason(RateLimitReasonFor(ProviderKindAnthropic, []byte(data)), nil)
 		case "invalid_request_error":
 			if isAnthropicContextOverflow(msg) {
 				return nil, NewContextExceededError(t.model, nil, nil)

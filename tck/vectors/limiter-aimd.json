@@ -1711,6 +1711,15 @@
           }
         }
       ]
+    },
+    {
+      "id": "vectors/limiter/construct-max-limit-below-default-initial",
+      "description": "initial_limit does not follow max_limit: a max_limit below the default initial_limit (64) is refused unless initial_limit is set too",
+      "operation": "construct_aimd",
+      "limiter": {
+        "max_limit": 8
+      },
+      "expected": "configuration"
     }
   ]
 }

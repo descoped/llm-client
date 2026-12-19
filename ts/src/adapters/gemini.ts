@@ -707,9 +707,8 @@ function translateGeminiSse(ev: SseEvent, model: string): StreamingChunk[] {
   // status is its code (spec §7), without a delay hint; nothing is retried.
   const err = asRecord(root["error"]);
   if (err !== undefined) {
-    const code = err["code"];
-    const status =
-      typeof code === "number" && Number.isInteger(code) && code >= 400 && code <= 599 ? code : 500;
+    const code = nonNegIntField(err, "code");
+    const status = code !== undefined && code >= 400 && code <= 599 ? code : 500;
     throw classifyGeminiError(
       { status, body: utf8Encoder.encode(data), retryAfterMs: undefined, kind: "gemini" },
       model,

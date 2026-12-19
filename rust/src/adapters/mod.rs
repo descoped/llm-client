@@ -354,6 +354,18 @@ pub(crate) fn encode_path_segment(segment: &str) -> String {
     out
 }
 
+/// Whether an OpenAI-family `error.code` says the account's credit, spend or billing limit is reached
+/// (spec §6.2.4).
+pub(crate) fn is_openai_quota_code(code: &str) -> bool {
+    matches!(
+        code,
+        "insufficient_quota"
+            | "credit_balance_exhausted"
+            | "project_spend_limit_exceeded"
+            | "organization_spend_limit_exceeded"
+    )
+}
+
 /// The `reason` of a `429` (`spec/v0.1.md` §6.2.4): `quota` when the error body says the account's
 /// credit, spend or billing limit is reached, else `rate`. A body that is not JSON, or lacks the
 /// vendor's field, gives `rate`.
@@ -361,15 +373,9 @@ pub fn rate_limit_reason(kind: ProviderKind, body: &[u8]) -> RateLimitReason {
     let parsed = || serde_json::from_slice::<Value>(body).ok();
     let quota = match kind {
         ProviderKind::Openai | ProviderKind::OpenaiCompatible => parsed().is_some_and(|v| {
-            matches!(
-                v.pointer("/error/code").and_then(Value::as_str),
-                Some(
-                    "insufficient_quota"
-                        | "credit_balance_exhausted"
-                        | "project_spend_limit_exceeded"
-                        | "organization_spend_limit_exceeded"
-                )
-            )
+            v.pointer("/error/code")
+                .and_then(Value::as_str)
+                .is_some_and(is_openai_quota_code)
         }),
         ProviderKind::Anthropic => parsed().is_some_and(|v| {
             v.pointer("/error/details/error_code")

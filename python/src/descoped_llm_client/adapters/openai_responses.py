@@ -10,6 +10,7 @@ from descoped_llm_client.adapters._common import (
     classify_generic_status,
     extract_single_system_text,
     is_openai_context_overflow,
+    is_openai_quota_code,
     json_body,
     json_in_string,
     parse_openai_error,
@@ -572,8 +573,11 @@ class _ResponsesStreamTranslator:
             message = raw_msg if isinstance(raw_msg, str) else "upstream stream error"
             if is_openai_context_overflow(code, err_ty, message):
                 raise LlmProviderError.context_exceeded(model=self._model)
-            if code == "rate_limit_exceeded" or err_ty == "rate_limit_error":
-                raise LlmProviderError.rate_limited(RateLimitReason.RATE)
+            quota = is_openai_quota_code(code)
+            if quota or code == "rate_limit_exceeded" or err_ty == "rate_limit_error":
+                raise LlmProviderError.rate_limited(
+                    RateLimitReason.QUOTA if quota else RateLimitReason.RATE
+                )
             if err_ty in ("server_error", "api_error", "overloaded_error") or code in (
                 "server_error",
                 "overloaded",

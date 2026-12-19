@@ -38,6 +38,7 @@ import {
   asString,
   decodeUtf8Lossy,
   extractSingleSystemText,
+  isOpenAiQuotaCode,
   jsonBody,
   jsonInString,
   nonNegIntField,
@@ -732,8 +733,9 @@ class ResponsesStreamTranslator {
         ) {
           throw LlmClientError.contextExceeded(this.#model);
         }
-        if (code === "rate_limit_exceeded" || ty === "rate_limit_error") {
-          throw LlmClientError.rateLimited("rate");
+        const quota = isOpenAiQuotaCode(code);
+        if (quota || code === "rate_limit_exceeded" || ty === "rate_limit_error") {
+          throw LlmClientError.rateLimited(quota ? "quota" : "rate");
         }
         if (
           ty === "server_error" ||

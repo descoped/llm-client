@@ -161,6 +161,12 @@ _OPENAI_QUOTA_CODES: frozenset[str] = frozenset(
 )
 
 
+def is_openai_quota_code(code: object) -> bool:
+    """Whether an OpenAI-family ``error.code`` says the account's credit or spend limit is
+    reached (spec §6.2.4)."""
+    return isinstance(code, str) and code in _OPENAI_QUOTA_CODES
+
+
 def _json_path(body: bytes, *path: str) -> object:
     """The value at ``path`` in a JSON object body, or None when the body or a step is missing."""
     try:
@@ -180,8 +186,7 @@ def rate_limit_reason(kind: ProviderKind, body: bytes) -> RateLimitReason:
     lacks the vendor's field, gives ``rate``; the message text is never matched."""
     match kind:
         case ProviderKind.OPENAI | ProviderKind.OPENAI_COMPATIBLE:
-            code = _json_path(body, "error", "code")
-            quota = isinstance(code, str) and code in _OPENAI_QUOTA_CODES
+            quota = is_openai_quota_code(_json_path(body, "error", "code"))
         case ProviderKind.ANTHROPIC:
             quota = _json_path(body, "error", "details", "error_code") == (
                 "enforced_spend_limit_reached"

@@ -756,10 +756,13 @@ public final class OpenAiChatProvider implements LlmProvider {
             }
         }
         int status = codeNum.map(Long::intValue).orElse(0);
-        if (status == 429
+        boolean quota = !isOpenRouter && AdapterSupport.isOpenAiQuotaCode(codeStr);
+        if (quota
+                || status == 429
                 || "rate_limit_error".equals(type)
                 || "rate_limit_exceeded".equals(codeStr)) {
-            return new LlmProviderError.RateLimited(RateLimitReason.RATE, null);
+            return new LlmProviderError.RateLimited(
+                    quota ? RateLimitReason.QUOTA : RateLimitReason.RATE, null);
         }
         AdapterSupport.OpenAiErrorParse parsedErr =
                 AdapterSupport.parseOpenAiError(

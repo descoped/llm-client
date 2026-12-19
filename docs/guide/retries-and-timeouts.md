@@ -146,7 +146,7 @@ The adapter reads both from the attempt's response.
   on your tier). A Gemini quota takes no hint from its body: Google states `1s` on a spent daily quota, which no
   short wait cures. `openrouter` always gives `rate`. The message text is never matched.
 - **Mid-stream rate limit.** A rate limit a vendor reports inside a stream after its `2xx` head is `rate_limited` with
-  no hint, its reason read from the event as from a body, and is never retried.
+  no hint and is never retried. Its reason is read from the error in the event, by the same codes as from a body.
 
 `rate_limited` carries the reason and `retry_after_seconds`, the hint rounded up to whole seconds; see
 [Errors](errors.md).

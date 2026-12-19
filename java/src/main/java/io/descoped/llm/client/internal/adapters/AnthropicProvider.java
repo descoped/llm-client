@@ -20,8 +20,8 @@ import io.descoped.llm.client.SafetyCategory;
 import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.ToolChoice;
 import io.descoped.llm.client.ToolDefinition;
+import io.descoped.llm.client.egress.RetryPolicy;
 import io.descoped.llm.client.error.LlmProviderError;
-import io.descoped.llm.client.error.RateLimitReason;
 import io.descoped.llm.client.internal.egress.HttpEgress;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
@@ -756,7 +756,10 @@ public final class AnthropicProvider implements LlmProvider {
                                         .toException();
                         case "rate_limit_error" ->
                                 throw new LlmProviderError.RateLimited(
-                                                RateLimitReason.RATE, null)
+                                                RetryPolicy.rateLimitReason(
+                                                        ProviderKind.ANTHROPIC,
+                                                        data.getBytes(StandardCharsets.UTF_8)),
+                                                null)
                                         .toException();
                         case "invalid_request_error" -> {
                             if (isContextOverflowMessage(lower)) {

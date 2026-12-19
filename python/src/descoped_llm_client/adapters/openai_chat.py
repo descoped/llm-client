@@ -13,6 +13,7 @@ from descoped_llm_client.adapters._common import (
     as_token_count,
     classify_generic_status,
     encode_path_segment,
+    is_openai_quota_code,
     json_body,
     json_in_string,
     parse_openai_error,
@@ -742,8 +743,11 @@ def _classify_chat_error_object(
             return or_err
     if code == "context_length_exceeded" or err_ty == "exceed_context_size_error":
         return LlmProviderError.context_exceeded(model=model)
-    if status == 429 or err_ty == "rate_limit_error" or code == "rate_limit_exceeded":
-        return LlmProviderError.rate_limited(RateLimitReason.RATE)
+    quota = not is_openrouter and is_openai_quota_code(code)
+    if quota or status == 429 or err_ty == "rate_limit_error" or code == "rate_limit_exceeded":
+        return LlmProviderError.rate_limited(
+            RateLimitReason.QUOTA if quota else RateLimitReason.RATE
+        )
     formatted = f"{code}: {msg}" if code else msg
     # The vendor's type names the error; the status is a field of its own.
     if status is not None and 500 <= status <= 599:
