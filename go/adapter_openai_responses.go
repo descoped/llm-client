@@ -619,8 +619,21 @@ func classifyResponsesStreamError(val map[string]any, model string) *LlmProvider
 	if code == "rate_limit_exceeded" || ty == "rate_limit_error" {
 		return NewRateLimitedError(nil)
 	}
-	if ty == "server_error" || code == "server_error" {
-		return NewTransientError(500, fmt.Sprintf("500: %s", msg))
+	if ty == "server_error" || ty == "api_error" || ty == "overloaded_error" || code == "server_error" || code == "overloaded" {
+		status := uint16(500)
+		if ty == "overloaded_error" || code == "overloaded" {
+			status = 529
+		}
+		// The detail names the error's code (else its type), then its message; the status is a
+		// field of its own.
+		name := code
+		if name == "" {
+			name = ty
+		}
+		if name != "" {
+			return NewTransientError(status, fmt.Sprintf("%s: %s", name, msg))
+		}
+		return NewTransientError(status, msg)
 	}
 	if code != "" {
 		return NewStatusError(400, fmt.Sprintf("%s: %s", code, msg))

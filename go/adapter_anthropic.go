@@ -733,9 +733,9 @@ func (t *anthropicStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 		}
 		switch errType {
 		case "overloaded_error":
-			return nil, NewTransientError(529, fmt.Sprintf("529: %s", msg))
+			return nil, NewTransientError(529, fmt.Sprintf("%s: %s", errType, msg))
 		case "api_error":
-			return nil, NewTransientError(500, fmt.Sprintf("500: %s", msg))
+			return nil, NewTransientError(500, fmt.Sprintf("%s: %s", errType, msg))
 		case "rate_limit_error":
 			return nil, NewRateLimitedError(nil)
 		case "invalid_request_error":
