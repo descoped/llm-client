@@ -660,10 +660,15 @@ fn run_retry_vectors(
                 ok
             }
             "construct_policy" => {
-                // The parameter is a `u32`: a negative one cannot be written.
-                if case["policy"]["budget_capacity"]
-                    .as_i64()
-                    .is_some_and(|n| n < 0)
+                // The budget parameters are `u32`: a negative one cannot be written.
+                let params = [
+                    "budget_capacity",
+                    "budget_retry_cost",
+                    "budget_success_credit",
+                ];
+                if params
+                    .iter()
+                    .any(|p| case["policy"][p].as_i64().is_some_and(|n| n < 0))
                 {
                     not_applicable.push(id);
                     continue;
@@ -1754,8 +1759,14 @@ async fn execute_wire_scenario(
         ));
     }
 
-    match exp["outcome"].as_str().unwrap() {
-        "abandoned" if abandoned => {}
+    let outcome = exp["outcome"].as_str().unwrap();
+    if abandoned != (outcome == "abandoned") {
+        return Err(format!(
+            "expected outcome {outcome}, abandoned: {abandoned}"
+        ));
+    }
+    match outcome {
+        "abandoned" => {}
         "ok" => {
             let resp = call_outcome.map_err(|e| format!("expected ok, got error: {e:?}"))?;
             // `expected.response` is optional: a case may pin only the outcome and its events.

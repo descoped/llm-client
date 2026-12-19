@@ -306,7 +306,13 @@ def validate_not_applicable(manifest: dict[str, Any], manifest_ids: set[str]) ->
     """Every entry names a required case once, and at least one language still runs it."""
     errors: list[str] = []
     seen: set[str] = set()
-    for entry in manifest.get("not_applicable", []):
+    entries = manifest.get("not_applicable")
+    if not isinstance(entries, list):
+        return ["not_applicable must be a list"]
+    for entry in entries:
+        if not isinstance(entry, dict) or set(entry) != {"case", "languages", "reason"}:
+            errors.append(f"not_applicable: an entry has a case, languages and a reason: {entry}")
+            continue
         cid = entry["case"]
         if cid not in manifest_ids:
             errors.append(f"not_applicable: '{cid}' is not a required case")
@@ -376,7 +382,7 @@ def main() -> int:
     manifest_ids, used_jsonschema, errors = validate_tck(
         args.repo_root.resolve(), args.manifest.resolve(), args.require_jsonschema
     )
-    if args.reports:
+    if args.reports and not errors:
         errors.extend(
             validate_reports(
                 load_json(args.manifest.resolve()), manifest_ids, [p.resolve() for p in args.reports]

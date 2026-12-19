@@ -135,6 +135,8 @@
           "type": "object",
           "additionalProperties": false,
           "required": ["outcome"],
+          "if": { "properties": { "outcome": { "const": "abandoned" } } },
+          "then": { "not": { "anyOf": [{ "required": ["response"] }, { "required": ["error"] }] } },
           "properties": {
             "outcome": { "enum": ["ok", "error", "abandoned"] },
             "response": { "type": "object" },
