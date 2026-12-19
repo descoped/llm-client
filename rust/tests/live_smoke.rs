@@ -1,9 +1,10 @@
 use descoped_llm_client::{
-    AttemptEndEvent, CancellationToken, ClientOptions, ContentBlock, FinishReason, LlmObserver,
-    LlmProvider, LlmProviderError, LlmRequest, LlmResponse, Message, ProviderCredential,
-    ProviderKind, ProviderProfile, ProviderProfileParams, ReasoningEffort, RecordingProvider,
-    ResilientRetry, ResponseFormat, RetrySource, Role, Sampling, StreamAggregator, StreamingChunk,
-    TokenUsage, ToolChoice, ToolDefinition, create_provider,
+    AttemptEndEvent, CallEndEvent, CallOutcome, CancellationToken, ClientOptions, ContentBlock,
+    FinishReason, LlmObserver, LlmProvider, LlmProviderError, LlmRequest, LlmResponse, Message,
+    Operation, ProviderCredential, ProviderKind, ProviderProfile, ProviderProfileParams,
+    ReasoningEffort, RecordingProvider, ResilientRetry, ResponseFormat, RetrySource, Role,
+    Sampling, StreamAggregator, StreamingChunk, TokenUsage, ToolChoice, ToolDefinition,
+    create_provider,
 };
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
@@ -596,7 +597,8 @@ fn refused_by_model(err: &LlmProviderError) -> bool {
     }
 }
 
-/// Prints one line per attempt the retry policy retried, so a run shows how it rode out a busy vendor.
+/// Prints one line per HTTP attempt (its status, its time and, when the policy retried it, the wait)
+/// and one per call, so a run shows how long the vendor took and how the policy rode out a busy one.
 #[derive(Debug)]
 struct RetryReporter {
     target: String,
@@ -604,19 +606,37 @@ struct RetryReporter {
 
 impl LlmObserver for RetryReporter {
     fn on_attempt_end(&self, event: &AttemptEndEvent) {
-        if let Some(retry) = &event.retry {
-            let status = event
-                .http_status
-                .map_or_else(|| "none".to_string(), |s| s.to_string());
+        let status = event
+            .http_status
+            .map_or_else(|| "none".to_string(), |s| s.to_string());
+        let retry = event.retry.as_ref().map_or_else(String::new, |retry| {
             let source = match retry.source {
                 RetrySource::RetryAfter => "retry_after",
                 RetrySource::Backoff => "backoff",
             };
-            println!(
-                "[smoke] retry target={} attempt={} status={status} delay_ms={} source={source}",
-                self.target, event.attempt, retry.delay_ms
-            );
-        }
+            format!(" delay_ms={} source={source}", retry.delay_ms)
+        });
+        println!(
+            "[smoke] attempt target={} attempt={} status={status} duration_ms={}{retry}",
+            self.target, event.attempt, event.duration_ms
+        );
+    }
+
+    fn on_call_end(&self, event: &CallEndEvent) {
+        let operation = match event.operation {
+            Operation::Dispatch => "dispatch",
+            Operation::DispatchStream => "dispatch_stream",
+            Operation::ListModels => "list_models",
+        };
+        let outcome = match event.outcome {
+            CallOutcome::Ok => "ok",
+            CallOutcome::Error => "error",
+            CallOutcome::Abandoned => "abandoned",
+        };
+        println!(
+            "[smoke] call target={} operation={operation} outcome={outcome} attempts={} duration_ms={}",
+            self.target, event.attempts, event.duration_ms
+        );
     }
 }
 
