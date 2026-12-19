@@ -92,6 +92,35 @@ func TestPanickingOnSuccessIsIgnored(t *testing.T) {
 	}
 }
 
+// Refilling a budget near the largest int neither wraps nor exceeds Capacity (spec §6.2.3).
+func TestResilientRetryBudgetRefillDoesNotOverflow(t *testing.T) {
+	params := DefaultRetryParams()
+	budget := RetryBudgetParams{Capacity: math.MaxInt, RetryCost: 5, SuccessCredit: math.MaxInt}
+	policy, err := NewResilientRetry(params, DefaultMaxElapsed, budget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := policy.Decide(RetryContext{Attempt: 1, Error: NewTransientError(503, "")}).(RetryDecisionRetry); !ok {
+		t.Fatal("want a retry")
+	}
+	policy.OnSuccess(CallInfo{})
+	if policy.BudgetTokens() != math.MaxInt {
+		t.Fatalf("want a full budget, got %d", policy.BudgetTokens())
+	}
+}
+
+// The zero value never retries and has an empty budget; none of its methods panics.
+func TestZeroResilientRetryStops(t *testing.T) {
+	policy := &ResilientRetry{}
+	if _, ok := policy.Decide(RetryContext{Attempt: 1, Error: NewTransientError(503, "")}).(RetryDecisionStop); !ok {
+		t.Fatal("want a stop")
+	}
+	policy.OnSuccess(CallInfo{})
+	if policy.BudgetTokens() != 0 || policy.BudgetParams() != (RetryBudgetParams{}) {
+		t.Fatalf("want an empty budget, got %d of %+v", policy.BudgetTokens(), policy.BudgetParams())
+	}
+}
+
 // Concurrent decisions never take more than the budget holds, and a copy of the policy value shares the
 // budget rather than splitting it (spec §6.2.3).
 func TestResilientRetryBudgetIsSharedAndAtomic(t *testing.T) {

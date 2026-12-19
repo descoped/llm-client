@@ -142,11 +142,13 @@ export function durationMsParam(
 
 /** A count parameter: an integer `>= 0`. */
 function countParam(value: unknown, defaultValue: number, owner: string, field: string): number {
-  const count = value ?? defaultValue;
-  if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) {
+  if (value === undefined) {
+    return defaultValue;
+  }
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
     throw LlmClientError.configuration(`${owner}.${field} must be an integer >= 0`);
   }
-  return count;
+  return value;
 }
 
 class SharedParams {
@@ -181,7 +183,7 @@ class SharedParams {
         `${owner}.backoffCeilingMs must not be below backoffBaseMs`,
       );
     }
-    const random = params["random"] ?? Math.random;
+    const random = params["random"] === undefined ? Math.random : params["random"];
     if (typeof random !== "function") {
       throw LlmClientError.configuration(`${owner}.random must be a function`);
     }

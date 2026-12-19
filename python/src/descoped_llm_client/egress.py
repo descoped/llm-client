@@ -686,6 +686,7 @@ class HttpEgress:
             status: int | None = None
             safe: dict[str, str] = {}
             retry_after_ms: int | None = None
+            accepted: httpx.Response | None = None
             try:
                 try:
                     resp = await cancel_or(
@@ -702,32 +703,44 @@ class HttpEgress:
                     permit.head(status, resp.headers)
                     safe = capture_safe_headers(resp.headers) if active() else {}
                     if 200 <= status < 300:
-                        attempt_end(status, safe, duration, None, queued)
-                        self._on_success(call)
-                        return resp, permit
-                    retry_after_ms = parse_delay_hint(resp.headers, time.time())
-                    body_timeout = (
-                        self._options.awaiting_response
-                        if deadline is None
-                        else deadline - loop.time()
-                    )
-                    try:
-                        body = await cancel_or(
-                            cancel, self._read_error_body(resp, body_timeout, phase)
+                        accepted = resp
+                    else:
+                        retry_after_ms = parse_delay_hint(resp.headers, time.time())
+                        body_timeout = (
+                            self._options.awaiting_response
+                            if deadline is None
+                            else deadline - loop.time()
                         )
-                        # A header hint wins; a 429's body may give one (spec §6.2.4).
-                        if retry_after_ms is None and status == 429:
-                            retry_after_ms = body_delay_hint(self._kind, body)
-                        error = classify(ErrorResponse(status, body, retry_after_ms, self._kind))
-                    except LlmProviderError as exc:
-                        error = exc
-                    finally:
-                        await resp.aclose()
+                        try:
+                            body = await cancel_or(
+                                cancel, self._read_error_body(resp, body_timeout, phase)
+                            )
+                            # A header hint wins; a 429's body may give one (spec §6.2.4).
+                            if retry_after_ms is None and status == 429:
+                                retry_after_ms = body_delay_hint(self._kind, body)
+                            error = classify(
+                                ErrorResponse(status, body, retry_after_ms, self._kind)
+                            )
+                        except LlmProviderError as exc:
+                            error = exc
+                        finally:
+                            await resp.aclose()
             except BaseException as exc:
                 # Native cancellation (or a fault) while the attempt was in flight.
                 attempt_end(None, {}, time.monotonic() - sent_at, None, queued)
                 permit.release(_outcome_error(exc))
                 raise
+
+            if accepted is not None:
+                attempt_end(status, safe, duration, None, queued)
+                try:
+                    self._on_success(call)
+                except BaseException as exc:
+                    # Not an `Exception`, which `_on_success` contains: the caller gets no response.
+                    permit.release(_outcome_error(exc))
+                    await accepted.aclose()
+                    raise
+                return accepted, permit
 
             permit.release(error, retry_after_ms)
 

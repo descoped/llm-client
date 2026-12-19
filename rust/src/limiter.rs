@@ -123,7 +123,9 @@ impl AimdParams {
             return refuse("max_limit must not be below min_limit");
         }
         if self.initial_limit < self.min_limit || self.initial_limit > self.max_limit {
-            return refuse("initial_limit must lie between min_limit and max_limit");
+            return refuse(
+                "initial_limit must lie between min_limit and max_limit; the default does not follow a lower max_limit",
+            );
         }
         for (name, factor) in [
             ("decrease_factor", self.decrease_factor),
