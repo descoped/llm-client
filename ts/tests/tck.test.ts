@@ -2335,6 +2335,8 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
         case "low":
         case "medium":
         case "high":
+        case "xhigh":
+        case "max":
           break;
         default:
           assertNever(e);

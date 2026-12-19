@@ -68,7 +68,7 @@ async function withMockServer(
 }
 
 describe("adapter, egress, schema, and credential edge cases", () => {
-  it("openai_compatible omits thinking on replay, encodes Azure paths, handles parallel tool switches, and rejects invalid block placements", async () => {
+  it("openai_compatible keeps reasoning out of content on replay, encodes Azure paths, handles parallel tool switches, and rejects invalid block placements", async () => {
     let captured: CapturedRequest | undefined;
     await withMockServer(
       (req, res) => {
@@ -89,7 +89,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         );
       },
       async (baseUrl) => {
-        // 1. Thinking & redacted_thinking omitted on replay
+        // 1. Thinking text goes back as reasoning_content, never in content; redacted_thinking is omitted
         const profile = ProviderProfile.create({
           id: "compat-local",
           kind: "openai_compatible",
@@ -117,8 +117,11 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         const body = JSON.parse(captured!.body) as {
           messages: Array<{ role: string; content?: string }>;
         };
-        expect(body.messages[1]).toEqual({ role: "assistant", content: "visible" });
-        expect(captured!.body).not.toContain("secret-thought");
+        expect(body.messages[1]).toEqual({
+          role: "assistant",
+          content: "visible",
+          reasoning_content: "secret-thought",
+        });
         expect(captured!.body).not.toContain("opaque");
 
         // 2. Fail closed on invalid block placements
@@ -504,6 +507,60 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         );
 
         cred.close();
+      },
+    );
+  });
+
+  it("openrouter reasoning before a tool call cut off by the token limit is the same unary and streamed", async () => {
+    const tool_calls = [
+      { index: 0, id: "c1", type: "function", function: { name: "fn", arguments: '{"x":' } },
+    ];
+    const answer = {
+      role: "assistant",
+      reasoning: "Plan.",
+      reasoning_details: [{ type: "reasoning.text", text: "Plan.", index: 0 }],
+      tool_calls,
+    };
+    const usage = { prompt_tokens: 5, completion_tokens: 2 };
+    await withMockServer(
+      (req, res) => {
+        if ((JSON.parse(req.body) as { stream: boolean }).stream) {
+          const choices = [{ index: 0, delta: answer, finish_reason: "length" }];
+          res.writeHead(200, { "content-type": "text/event-stream" });
+          res.end(`data: ${JSON.stringify({ model: "m", choices, usage })}\n\ndata: [DONE]\n\n`);
+        } else {
+          const choices = [{ index: 0, message: answer, finish_reason: "length" }];
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ model: "m", choices, usage }));
+        }
+      },
+      async (baseUrl) => {
+        const profile = ProviderProfile.create({
+          id: "or-cut",
+          kind: "openrouter",
+          base_url: baseUrl,
+        });
+        using cred = ProviderCredential.apiKey("sk-or-cut");
+        using provider = createProvider(profile, cred);
+        const req = parseLlmRequest({
+          model: "m",
+          max_tokens: 32,
+          messages: [{ role: "user", content: [{ kind: "text", text: "hi" }] }],
+        });
+        const unary = await provider.dispatch(req);
+        const aggregator = new StreamAggregator();
+        for await (const chunk of await provider.dispatchStream(req)) {
+          aggregator.push(chunk);
+        }
+        expect(unary).toEqual(aggregator.finalize());
+        expect(unary.content).toEqual([
+          { kind: "thinking", text: "Plan." },
+          {
+            kind: "thinking",
+            text: "",
+            encrypted: '[{"index":0,"text":"Plan.","type":"reasoning.text"}]',
+          },
+        ]);
       },
     );
   });

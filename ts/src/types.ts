@@ -130,7 +130,7 @@ export interface Sampling {
   readonly top_k?: number;
 }
 
-export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high";
+export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
 export const ALL_REASONING_EFFORTS: readonly ReasoningEffort[] = [
   "none",
@@ -138,6 +138,8 @@ export const ALL_REASONING_EFFORTS: readonly ReasoningEffort[] = [
   "low",
   "medium",
   "high",
+  "xhigh",
+  "max",
 ] as const;
 
 export interface LlmRequest {
