@@ -190,6 +190,7 @@
         "vectors/request/err-unknown-key-on-source-url",
         "vectors/request/ok-provider-tools-and-replayed-search",
         "vectors/request/err-unknown-key-on-provider-tool",
+        "vectors/request/ok-tool-strict-null",
         "vectors/request/err-tool-strict-not-boolean"
       ]
     },

@@ -263,6 +263,7 @@ pub struct ToolDefinition {
 }
 
 impl ToolDefinition {
+    /// A tool that leaves `strict` to the adapter.
     pub fn new(
         name: impl Into<String>,
         description: impl Into<String>,
@@ -276,6 +277,7 @@ impl ToolDefinition {
         }
     }
 
+    /// Chooses whether the provider must hold the arguments to the schema.
     #[must_use]
     pub fn with_strict(mut self, strict: bool) -> Self {
         self.strict = Some(strict);
