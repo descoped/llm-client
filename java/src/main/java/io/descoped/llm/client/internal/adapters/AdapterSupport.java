@@ -416,7 +416,7 @@ public final class AdapterSupport {
     private static ModelInfo openRouterModel(String id, JsonValue.JsonObject model) {
         Optional<JsonValue.JsonObject> architecture = model.getObject("architecture");
         Optional<List<String>> parameters =
-                model.getArray("supported_parameters").map(AdapterSupport::nonEmptyStrings);
+                model.getArray("supported_parameters").map(AdapterSupport::strings);
         return new ModelInfo(
                 id,
                 model.getString("name").filter(s -> !s.isEmpty()).orElse(null),
@@ -430,7 +430,7 @@ public final class AdapterSupport {
                         .flatMap(reasoning -> reasoning.getArray("supported_efforts"))
                         .map(
                                 levels ->
-                                        nonEmptyStrings(levels).stream()
+                                        strings(levels).stream()
                                                 .flatMap(AdapterSupport::reasoningEffort)
                                                 .toList())
                         .orElse(null),
@@ -438,30 +438,22 @@ public final class AdapterSupport {
                 parameters.map(p -> p.contains("structured_outputs")).orElse(null));
     }
 
-    /** OpenRouter's kinds of data under their standard names, each once and in its order. */
+    /** OpenRouter's kinds of data under their standard names, in its order. */
     private static @Nullable List<String> openRouterModalities(
             JsonValue.JsonObject architecture, String key) {
         return architecture
                 .getArray(key)
                 .map(
                         names ->
-                                nonEmptyStrings(names).stream()
-                                        .map(
-                                                name ->
-                                                        switch (name) {
-                                                            case "file" -> "document";
-                                                            case "speech" -> "audio";
-                                                            default -> name;
-                                                        })
-                                        .distinct()
+                                strings(names).stream()
+                                        .map(name -> name.equals("file") ? "document" : name)
                                         .toList())
                 .orElse(null);
     }
 
-    private static List<String> nonEmptyStrings(JsonValue.JsonArray array) {
+    private static List<String> strings(JsonValue.JsonArray array) {
         return array.elements().stream()
                 .flatMap(value -> value.asString().stream())
-                .filter(s -> !s.isEmpty())
                 .toList();
     }
 
@@ -470,14 +462,13 @@ public final class AdapterSupport {
     }
 
     /**
-     * Reads a published token limit: {@code 0} and anything but an integer count as not published
-     * ({@code spec/v0.1.md} §7.1).
+     * Reads a published token limit as {@link #tokenCount} does.
      *
      * @param model listed model
      * @param key limit field
      * @return the limit, or {@code null} when not published
      */
     static @Nullable Long publishedLimit(JsonValue.JsonObject model, String key) {
-        return tokenCount(model, key).filter(limit -> limit > 0L).orElse(null);
+        return tokenCount(model, key).orElse(null);
     }
 }

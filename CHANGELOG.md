@@ -13,10 +13,9 @@ All notable changes to `descoped/llm-client` are documented here.
     it returns the same set `capabilities_for` did.
   - New optional fields: `input_modalities` and `output_modalities` (`text`, `image`, `audio`, `video`, `document`, the
     names of the OpenTelemetry GenAI conventions, or the provider's own name for anything else), `reasoning_efforts`,
-    `tool_use` and `structured_outputs`. Anthropic and OpenRouter publish them; Gemini publishes limits, and OpenAI
-    only the id.
-  - Anthropic's `context_window` and `max_output` and OpenRouter's `max_output` are filled in. A published limit of `0`,
-    which OpenRouter sends for a model without one, counts as not published.
+    `tool_use` and `structured_outputs`. Anthropic and OpenRouter publish them, each a different part; Gemini publishes
+    limits, and OpenAI only the id.
+  - Anthropic's `context_window` and `max_output` and OpenRouter's `max_output` are filled in.
   - An absent field means the provider does not publish it, never that the model lacks it, and no call is refused because
     of a published fact.
   - Java's `ModelInfo` has a new canonical constructor, and `new ModelInfo(id)` for an entry with only an id.

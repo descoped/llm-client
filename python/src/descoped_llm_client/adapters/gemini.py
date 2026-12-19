@@ -7,13 +7,13 @@ from urllib.parse import quote
 
 from descoped_llm_client.adapters._common import (
     as_token_count,
+    as_token_count_or_none,
     classify_generic_status,
     encode_path_segment,
     extract_single_system_text,
     is_well_formed,
     json_body,
     json_in_string,
-    published_limit,
     sum_token_counts,
 )
 from descoped_llm_client.credential import (
@@ -326,8 +326,8 @@ class GeminiProvider(LlmProvider):
                     ModelInfo(
                         id=model_id,
                         display_name=display_name,
-                        context_window=published_limit(item.get("inputTokenLimit")),
-                        max_output=published_limit(item.get("outputTokenLimit")),
+                        context_window=as_token_count_or_none(item.get("inputTokenLimit")),
+                        max_output=as_token_count_or_none(item.get("outputTokenLimit")),
                     )
                 )
 

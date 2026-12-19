@@ -1,5 +1,5 @@
 use crate::adapters::{
-    encode_path_segment, encode_query_value, extract_single_system_text, published_limit,
+    encode_path_segment, encode_query_value, extract_single_system_text, token_count,
 };
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::egress::{
@@ -290,8 +290,8 @@ impl LlmProvider for GeminiProvider {
                 models.push(ModelInfo {
                     id: id.to_string(),
                     display_name,
-                    context_window: published_limit(obj.get("inputTokenLimit")),
-                    max_output: published_limit(obj.get("outputTokenLimit")),
+                    context_window: obj.get("inputTokenLimit").and_then(token_count),
+                    max_output: obj.get("outputTokenLimit").and_then(token_count),
                     ..ModelInfo::default()
                 });
             }

@@ -45,7 +45,6 @@ import {
   jsonInString,
   nonNegIntField,
   publishedFacts,
-  publishedLimit,
   sumTokenCounts,
 } from "./shared.js";
 
@@ -259,8 +258,8 @@ export class GeminiProvider implements LlmProvider {
           id,
           ...publishedFacts({
             display_name: displayName,
-            context_window: publishedLimit(obj, "inputTokenLimit"),
-            max_output: publishedLimit(obj, "outputTokenLimit"),
+            context_window: nonNegIntField(obj, "inputTokenLimit"),
+            max_output: nonNegIntField(obj, "outputTokenLimit"),
           }),
         });
       }

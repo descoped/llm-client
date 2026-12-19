@@ -42,7 +42,6 @@ import {
   jsonBody,
   nonNegIntField,
   publishedFacts,
-  publishedLimit,
   rateLimitReason,
   sumTokenCounts,
 } from "./shared.js";
@@ -249,8 +248,8 @@ export class AnthropicProvider implements LlmProvider {
           id,
           ...publishedFacts({
             display_name: displayName,
-            context_window: publishedLimit(obj, "max_input_tokens"),
-            max_output: publishedLimit(obj, "max_tokens"),
+            context_window: nonNegIntField(obj, "max_input_tokens"),
+            max_output: nonNegIntField(obj, "max_tokens"),
             ...capabilityFacts(asRecord(obj["capabilities"])),
           }),
         });

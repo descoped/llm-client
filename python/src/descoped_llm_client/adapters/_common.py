@@ -275,11 +275,6 @@ def parse_openai_models_list(
     return models
 
 
-def published_limit(val: Any) -> int | None:
-    """A published token limit: 0 and anything but an integer count as not published (§7.1)."""
-    return as_token_count_or_none(val) or None
-
-
 def _openrouter_model(model_id: str, item: Mapping[str, Any]) -> ModelInfo:
     """The facts OpenRouter publishes about a model (spec/v0.1.md §7.1)."""
 
@@ -293,8 +288,8 @@ def _openrouter_model(model_id: str, item: Mapping[str, Any]) -> ModelInfo:
     return ModelInfo(
         id=model_id,
         display_name=name if isinstance(name, str) and name else None,
-        context_window=published_limit(item.get("context_length")),
-        max_output=published_limit(part("top_provider").get("max_completion_tokens")),
+        context_window=as_token_count_or_none(item.get("context_length")),
+        max_output=as_token_count_or_none(part("top_provider").get("max_completion_tokens")),
         input_modalities=_openrouter_modalities(part("architecture").get("input_modalities")),
         output_modalities=_openrouter_modalities(part("architecture").get("output_modalities")),
         reasoning_efforts=tuple(
@@ -312,17 +307,10 @@ def _openrouter_model(model_id: str, item: Mapping[str, Any]) -> ModelInfo:
 
 
 _REASONING_EFFORTS = frozenset(effort.value for effort in ReasoningEffort)
-_OPENROUTER_MODALITY_NAMES = {"file": "document", "speech": "audio"}
 
 
 def _openrouter_modalities(names: Any) -> tuple[str, ...] | None:
-    """OpenRouter's kinds of data under their standard names, each once and in its order."""
+    """OpenRouter's kinds of data under their standard names, in its order."""
     if not isinstance(names, list):
         return None
-    return tuple(
-        dict.fromkeys(
-            _OPENROUTER_MODALITY_NAMES.get(name, name)
-            for name in names
-            if isinstance(name, str) and name
-        )
-    )
+    return tuple("document" if n == "file" else n for n in names if isinstance(n, str))

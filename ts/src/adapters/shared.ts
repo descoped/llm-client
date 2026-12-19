@@ -169,8 +169,8 @@ function openRouterFacts(obj: Record<string, unknown>): Omit<ModelInfo, "id"> {
   const parameters = obj["supported_parameters"];
   return publishedFacts({
     display_name: asNonEmptyString(obj["name"]),
-    context_window: publishedLimit(obj, "context_length"),
-    max_output: publishedLimit(asRecord(obj["top_provider"]), "max_completion_tokens"),
+    context_window: nonNegIntField(obj, "context_length"),
+    max_output: nonNegIntField(asRecord(obj["top_provider"]), "max_completion_tokens"),
     input_modalities: openRouterModalities(architecture?.["input_modalities"]),
     output_modalities: openRouterModalities(architecture?.["output_modalities"]),
     reasoning_efforts: Array.isArray(levels) ? levels.filter(isReasoningEffort) : undefined,
@@ -181,23 +181,11 @@ function openRouterFacts(obj: Record<string, unknown>): Omit<ModelInfo, "id"> {
   });
 }
 
-/** OpenRouter's kinds of data under their standard names, each once and in its order. */
+/** OpenRouter's kinds of data under their standard names, in its order. */
 function openRouterModalities(value: unknown): string[] | undefined {
-  if (!Array.isArray(value)) {
-    return undefined;
-  }
-  const names = value.filter((name) => asNonEmptyString(name) !== undefined) as string[];
-  return [
-    ...new Set(
-      names.map((name) => (name === "file" ? "document" : name === "speech" ? "audio" : name)),
-    ),
-  ];
-}
-
-/** A published token limit: `0` and anything but an integer count as not published (spec §7.1). */
-export function publishedLimit(obj: object | undefined, key: string): number | undefined {
-  const limit = nonNegIntField(obj, key);
-  return limit === 0 ? undefined : limit;
+  return Array.isArray(value)
+    ? value.filter((v) => typeof v === "string").map((v) => (v === "file" ? "document" : v))
+    : undefined;
 }
 
 /** The facts that are published: a field without a value is left out, not set to `undefined`. */

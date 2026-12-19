@@ -1,5 +1,5 @@
 use crate::adapters::{
-    encode_query_value, extract_single_system_text, published_limit, rate_limit_reason,
+    encode_query_value, extract_single_system_text, rate_limit_reason, token_count,
 };
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::egress::{
@@ -276,8 +276,8 @@ impl LlmProvider for AnthropicProvider {
                 models.push(ModelInfo {
                     id: id.to_string(),
                     display_name,
-                    context_window: published_limit(obj.get("max_input_tokens")),
-                    max_output: published_limit(obj.get("max_tokens")),
+                    context_window: obj.get("max_input_tokens").and_then(token_count),
+                    max_output: obj.get("max_tokens").and_then(token_count),
                     input_modalities: published_input(item),
                     output_modalities: None,
                     reasoning_efforts: published_efforts(item),

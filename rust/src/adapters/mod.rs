@@ -288,8 +288,10 @@ pub(crate) fn parse_openai_models_list(
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
                 .map(ToOwned::to_owned);
-            info.context_window = published_limit(obj.get("context_length"));
-            info.max_output = published_limit(item.pointer("/top_provider/max_completion_tokens"));
+            info.context_window = obj.get("context_length").and_then(token_count);
+            info.max_output = item
+                .pointer("/top_provider/max_completion_tokens")
+                .and_then(token_count);
             info.input_modalities =
                 openrouter_modalities(item.pointer("/architecture/input_modalities"));
             info.output_modalities =
@@ -311,25 +313,14 @@ pub(crate) fn parse_openai_models_list(
     Ok(models)
 }
 
-/// A published token limit (spec §7.1): `0` and anything but an integer count as not published.
-pub(crate) fn published_limit(value: Option<&Value>) -> Option<u64> {
-    value.and_then(token_count).filter(|limit| *limit > 0)
-}
-
-/// OpenRouter's kinds of data under their standard names (spec §7.1), each once and in its order.
+/// OpenRouter's kinds of data under their standard names (spec §7.1), in its order.
 fn openrouter_modalities(value: Option<&Value>) -> Option<Vec<String>> {
-    let mut names = Vec::new();
-    for published in value?.as_array()?.iter().filter_map(Value::as_str) {
-        let name = match published {
-            "file" => "document",
-            "speech" => "audio",
-            other => other,
-        };
-        if !name.is_empty() && !names.iter().any(|known| known == name) {
-            names.push(name.to_string());
-        }
-    }
-    Some(names)
+    let names = value?.as_array()?.iter().filter_map(Value::as_str);
+    Some(
+        names
+            .map(|name| if name == "file" { "document" } else { name }.to_string())
+            .collect(),
+    )
 }
 
 /// Extracts at most one text-only `Role::System` message (`spec/v0.1.md` §7).

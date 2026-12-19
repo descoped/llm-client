@@ -12,7 +12,6 @@ from descoped_llm_client.adapters._common import (
     extract_single_system_text,
     is_well_formed,
     json_body,
-    published_limit,
     rate_limit_reason,
     sum_token_counts,
 )
@@ -298,8 +297,8 @@ class AnthropicProvider(LlmProvider):
                     ModelInfo(
                         id=raw_id,
                         display_name=display_name,
-                        context_window=published_limit(item.get("max_input_tokens")),
-                        max_output=published_limit(item.get("max_tokens")),
+                        context_window=as_token_count_or_none(item.get("max_input_tokens")),
+                        max_output=as_token_count_or_none(item.get("max_tokens")),
                         input_modalities=_published_input(item),
                         reasoning_efforts=_published_efforts(item),
                         structured_outputs=_supported(item, "structured_outputs"),

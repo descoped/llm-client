@@ -2173,7 +2173,7 @@
     },
     {
       "id": "wire/list-models/openrouter-published-facts",
-      "description": "OpenRouter's limits, kinds of data, reasoning levels, tools and structured output are read under the standard names; levels it does not list are absent, 0 is no limit, and an operation keeps OpenRouter's name",
+      "description": "OpenRouter's limits, kinds of data, reasoning levels, tools and structured output are read under the standard names; levels and limits it does not publish are absent",
       "mode": "list_models",
       "profile": { "id": "openrouter-facts", "kind": "openrouter" },
       "credential": { "kind": "api_key", "key": "sk-or-tck" },
@@ -2280,31 +2280,35 @@
                   "supported_parameters": ["max_tokens", "stop", "temperature", "top_k", "top_p"]
                 },
                 {
-                  "id": "stepfun/stepaudio-3-tts",
-                  "name": "StepFun: StepAudio 3 TTS",
-                  "context_length": 0,
+                  "id": "google/lyria-4",
+                  "name": "Google: Lyria 4",
+                  "context_length": 1048576,
                   "architecture": {
-                    "modality": "text->speech",
-                    "input_modalities": ["text"],
-                    "output_modalities": ["speech"],
+                    "modality": "text+audio->text+audio",
+                    "input_modalities": ["text", "audio"],
+                    "output_modalities": ["text", "audio"],
                     "tokenizer": "Other",
                     "instruct_type": null
                   },
-                  "top_provider": { "context_length": 0, "max_completion_tokens": 0, "is_moderated": false },
-                  "supported_parameters": []
+                  "top_provider": {
+                    "context_length": 1048576,
+                    "max_completion_tokens": 65536,
+                    "is_moderated": false
+                  },
+                  "supported_parameters": ["max_tokens", "response_format", "seed", "temperature", "top_p"]
                 },
                 {
-                  "id": "perplexity/pplx-embed-v2-context-0.6b",
-                  "name": "Perplexity: Embed V2 Context 0.6B",
-                  "context_length": 32000,
+                  "id": "openrouter/fusion",
+                  "name": "OpenRouter: Fusion",
+                  "context_length": 1000000,
                   "architecture": {
-                    "modality": "text+image->embeddings",
-                    "input_modalities": ["text", "image"],
-                    "output_modalities": ["embeddings"],
-                    "tokenizer": "Other",
+                    "modality": "text->text",
+                    "input_modalities": ["text"],
+                    "output_modalities": ["text"],
+                    "tokenizer": "Router",
                     "instruct_type": null
                   },
-                  "top_provider": { "context_length": 32000, "max_completion_tokens": 28800, "is_moderated": false },
+                  "top_provider": { "context_length": null, "max_completion_tokens": null, "is_moderated": false },
                   "supported_parameters": []
                 }
               ]
@@ -2347,20 +2351,21 @@
             "structured_outputs": false
           },
           {
-            "id": "stepfun/stepaudio-3-tts",
-            "display_name": "StepFun: StepAudio 3 TTS",
-            "input_modalities": ["text"],
-            "output_modalities": ["audio"],
+            "id": "google/lyria-4",
+            "display_name": "Google: Lyria 4",
+            "context_window": 1048576,
+            "max_output": 65536,
+            "input_modalities": ["text", "audio"],
+            "output_modalities": ["text", "audio"],
             "tool_use": false,
             "structured_outputs": false
           },
           {
-            "id": "perplexity/pplx-embed-v2-context-0.6b",
-            "display_name": "Perplexity: Embed V2 Context 0.6B",
-            "context_window": 32000,
-            "max_output": 28800,
-            "input_modalities": ["text", "image"],
-            "output_modalities": ["embeddings"],
+            "id": "openrouter/fusion",
+            "display_name": "OpenRouter: Fusion",
+            "context_window": 1000000,
+            "input_modalities": ["text"],
+            "output_modalities": ["text"],
             "tool_use": false,
             "structured_outputs": false
           }

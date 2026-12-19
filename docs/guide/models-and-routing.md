@@ -41,14 +41,14 @@ A field the platform does not publish is absent (`None`), which is not the same 
 about a model but its id, so nothing is known about its tools. llm-client never fills a field from the model's name.
 
 `input_modalities` and `output_modalities` use the names `text`, `image`, `audio`, `video` and `document` (a PDF is a
-`document`). A platform's value outside these keeps its own name, such as OpenRouter's `embeddings`, so a model that does
-not give `text` is easy to leave out of a chat picker. `reasoning_efforts` lists the levels `LlmRequest.reasoning` can
-set on the model; `none` means its reasoning can be turned off.
+`document`). A platform's value outside these keeps its own name. `reasoning_efforts` lists the levels
+`LlmRequest.reasoning` can set on the model; `none` means its reasoning can be turned off.
 
 These facts describe the model and not your request. llm-client refuses no call because of them, and it sends only what
 its [request types](requests.md) hold: a model that takes `image` does not make an image sendable.
-OpenRouter's values are those of all hosts behind a model together, so the host that answers can still refuse one of
-them.
+
+OpenRouter lists only models that give text. Its values are those of all hosts behind a model together, so the host that
+answers can still refuse one of them.
 
 Anthropic (`GET /v1/models?limit=1000`) follows `has_more` and `last_id` via `after_id`. Gemini Developer API
 (`GET /v1beta/models?pageSize=1000`) follows `nextPageToken` via `pageToken`. Both cap pagination at

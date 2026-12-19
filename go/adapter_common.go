@@ -313,8 +313,8 @@ func addOpenRouterFacts(info *ModelInfo, obj map[string]any) {
 	}
 }
 
-// openRouterModalities gives OpenRouter's kinds of data their standard names, each once and in its
-// order (spec §7.1). It is nil when the list is not published.
+// openRouterModalities gives OpenRouter's kinds of data their standard names, in its order (spec
+// §7.1). It is nil when the list is not published.
 func openRouterModalities(architecture map[string]any, key string) []string {
 	items, ok := jsonSlice(architecture, key)
 	if !ok {
@@ -322,28 +322,22 @@ func openRouterModalities(architecture map[string]any, key string) []string {
 	}
 	names := []string{}
 	for _, item := range items {
-		name, _ := item.(string)
-		switch name {
-		case "file":
-			name = "document"
-		case "speech":
-			name = "audio"
-		}
-		if name != "" && !slices.Contains(names, name) {
+		if name, ok := item.(string); ok {
+			if name == "file" {
+				name = "document"
+			}
 			names = append(names, name)
 		}
 	}
 	return names
 }
 
-// publishedLimit reads a published token limit: 0 and anything but an integer count as not
-// published (spec §7.1).
+// publishedLimit reads a published token limit as jsonTokenCount does, nil when not published.
 func publishedLimit(obj map[string]any, key string) *uint64 {
-	limit, ok := jsonTokenCount(obj, key)
-	if !ok || limit == 0 {
-		return nil
+	if limit, ok := jsonTokenCount(obj, key); ok {
+		return &limit
 	}
-	return &limit
+	return nil
 }
 
 // extractSingleSystemText extracts at most one text-only RoleSystem message (spec §7).
