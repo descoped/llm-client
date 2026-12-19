@@ -644,7 +644,9 @@
         "wire/openai-responses/reasoning-max",
         "wire/openai-responses/request-required-tool",
         "wire/openai-responses/request-named-tool-after-tool-results",
-        "wire/openai-responses/request-no-tool-json-schema"
+        "wire/openai-responses/request-no-tool-json-schema",
+        "wire/openai-responses/null-tool-arguments-unary",
+        "wire/openai-responses/null-tool-arguments-stream"
       ]
     },
     {

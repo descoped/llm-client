@@ -549,13 +549,13 @@ function parseResponsesBody(val: unknown, fallbackModel: string): LlmResponse {
   };
 }
 
-/** Tool arguments parsed as the aggregator parses them: empty is `{}`; undefined if not a JSON object. */
+/** Tool arguments parsed as the aggregator parses them: empty or `null` is `{}`; undefined if not a JSON object. */
 function toolArgsObject(raw: string): JsonObject | undefined {
   if (raw === "") {
     return {};
   }
   try {
-    const parsed = parseJson(raw);
+    const parsed = parseJson(raw) ?? {};
     return isPlainObject(parsed) ? (parsed as JsonObject) : undefined;
   } catch {
     return undefined;

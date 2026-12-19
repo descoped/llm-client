@@ -6060,6 +6060,139 @@
           "model_id": "gpt-6.2-sol"
         }
       }
+    },
+    {
+      "id": "wire/openai-responses/null-tool-arguments-unary",
+      "description": "A host that writes null for the arguments of a tool that takes none (captured from Groq)",
+      "mode": "unary",
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "meta-llama/llama-3.3-70b-instruct",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "What time is it on the server? Use the tool." }] }
+        ],
+        "max_tokens": 128,
+        "tools": [
+          {
+            "name": "server_time",
+            "description": "The current time. Takes no arguments.",
+            "input_schema": { "type": "object", "properties": {} }
+          }
+        ],
+        "tool_choice": { "kind": "auto" },
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "gen-1",
+              "model": "meta-llama/llama-3.3-70b-instruct",
+              "status": "completed",
+              "output": [
+                {
+                  "id": "fc_1",
+                  "type": "function_call",
+                  "status": "completed",
+                  "call_id": "call_null",
+                  "name": "server_time",
+                  "arguments": "null"
+                }
+              ],
+              "usage": { "input_tokens": 222, "output_tokens": 9 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "tool_use", "id": "call_null", "name": "server_time", "input": {} }],
+          "finish_reason": { "kind": "tool_use" },
+          "usage": { "input_tokens": 222, "output_tokens": 9, "cached_tokens": 0 },
+          "model_id": "meta-llama/llama-3.3-70b-instruct"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/null-tool-arguments-stream",
+      "description": "The same host in a stream",
+      "mode": "stream",
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "meta-llama/llama-3.3-70b-instruct",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "What time is it on the server? Use the tool." }] }
+        ],
+        "max_tokens": 128,
+        "tools": [
+          {
+            "name": "server_time",
+            "description": "The current time. Takes no arguments.",
+            "input_schema": { "type": "object", "properties": {} }
+          }
+        ],
+        "tool_choice": { "kind": "auto" },
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"type\":\"response.created\",\"response\":{\"id\":\"gen-1\",\"model\":\"meta-llama/llama-3.3-70b-instruct\",\"status\":\"in_progress\",\"output\":[]}}\n\n"
+              },
+              {
+                "data": "data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"fc_1\",\"type\":\"function_call\",\"status\":\"in_progress\",\"call_id\":\"call_null\",\"name\":\"server_time\",\"arguments\":\"\"}}\n\n"
+              },
+              {
+                "data": "data: {\"type\":\"response.function_call_arguments.delta\",\"output_index\":0,\"item_id\":\"fc_1\",\"delta\":\"null\"}\n\n"
+              },
+              {
+                "data": "data: {\"type\":\"response.function_call_arguments.done\",\"output_index\":0,\"item_id\":\"fc_1\",\"name\":\"server_time\",\"arguments\":\"null\"}\n\n"
+              },
+              {
+                "data": "data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"fc_1\",\"type\":\"function_call\",\"status\":\"completed\",\"call_id\":\"call_null\",\"name\":\"server_time\",\"arguments\":\"null\"}}\n\n"
+              },
+              {
+                "data": "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"gen-1\",\"model\":\"meta-llama/llama-3.3-70b-instruct\",\"status\":\"completed\",\"output\":[{\"id\":\"fc_1\",\"type\":\"function_call\",\"status\":\"completed\",\"call_id\":\"call_null\",\"name\":\"server_time\",\"arguments\":\"null\"}],\"usage\":{\"input_tokens\":222,\"output_tokens\":9}}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "tool_use", "id": "call_null", "name": "server_time", "input": {} }],
+          "finish_reason": { "kind": "tool_use" },
+          "usage": { "input_tokens": 222, "output_tokens": 9, "cached_tokens": 0 },
+          "model_id": "meta-llama/llama-3.3-70b-instruct"
+        },
+        "chunks": [
+          { "kind": "model_id", "model": "meta-llama/llama-3.3-70b-instruct" },
+          { "kind": "model_id", "model": "meta-llama/llama-3.3-70b-instruct" },
+          { "kind": "tool_use_start", "id": "call_null", "name": "server_time" },
+          { "kind": "tool_use_delta", "partial_args": "null" },
+          { "kind": "tool_use_stop" },
+          { "kind": "model_id", "model": "meta-llama/llama-3.3-70b-instruct" },
+          {
+            "kind": "message_delta",
+            "finish_reason": { "kind": "tool_use" },
+            "usage": { "input_tokens": 222, "output_tokens": 9, "cached_tokens": 0 }
+          }
+        ]
+      }
     }
   ]
 }

@@ -522,7 +522,7 @@ def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
 def _tool_args_object(args: str) -> dict[str, Any] | None:
     """Tool arguments parsed as the aggregator parses them.
 
-    Empty arguments are ``{}``; None means they are not a JSON object.
+    Empty arguments and ``null`` are ``{}``; None means they are not a JSON object.
     """
     if not args:
         return {}
@@ -530,6 +530,8 @@ def _tool_args_object(args: str) -> dict[str, Any] | None:
         parsed = _loads_strict_json(args)
     except (ValueError, RecursionError):
         return None
+    if parsed is None:
+        return {}
     return parsed if isinstance(parsed, dict) else None
 
 

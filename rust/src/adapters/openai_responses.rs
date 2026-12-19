@@ -487,10 +487,8 @@ fn parse_responses_body(
                     let input = if item.get("status").and_then(Value::as_str) == Some("incomplete")
                     {
                         None
-                    } else if args_str.is_empty() {
-                        Some(Map::new())
                     } else {
-                        serde_json::from_str::<Map<String, Value>>(args_str).ok()
+                        tool_args_object(args_str)
                     };
                     let Some(input) = input else {
                         saw_cut_call = true;
@@ -591,9 +589,17 @@ struct ResponsesStreamTranslator {
     saw_tool_call: bool,
 }
 
-/// Whether tool arguments are empty or a JSON object, judged as the aggregator parses them.
-fn tool_args_complete(args: &str) -> bool {
-    args.is_empty() || serde_json::from_str::<Map<String, Value>>(args).is_ok()
+/// Tool arguments parsed as the aggregator parses them: empty or `null` is an empty object, and
+/// `None` means they are not a JSON object.
+fn tool_args_object(args: &str) -> Option<Map<String, Value>> {
+    if args.is_empty() {
+        return Some(Map::new());
+    }
+    match serde_json::from_str(args) {
+        Ok(Value::Object(map)) => Some(map),
+        Ok(Value::Null) => Some(Map::new()),
+        _ => None,
+    }
 }
 
 impl ResponsesStreamTranslator {
@@ -660,7 +666,7 @@ impl ResponsesStreamTranslator {
                         let args = self.call_args.remove(&idx).unwrap_or_default();
                         // An incomplete or cut-off call stays open: the aggregator discards it
                         // under max_tokens or filtered and fails closed otherwise (spec §7).
-                        if item_status != Some("incomplete") && tool_args_complete(&args) {
+                        if item_status != Some("incomplete") && tool_args_object(&args).is_some() {
                             self.saw_tool_call = true;
                             chunks.push(StreamingChunk::ToolUseStop);
                         }
