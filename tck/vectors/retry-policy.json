@@ -227,8 +227,8 @@
       "expected": "rate"
     },
     {
-      "id": "vectors/retry/reason-gemini-always-rate",
-      "description": "Gemini RESOURCE_EXHAUSTED is rate, even when its message says quota",
+      "id": "vectors/retry/reason-gemini-no-details-rate",
+      "description": "A Gemini RESOURCE_EXHAUSTED without QuotaFailure details is rate, even when its message says quota",
       "operation": "rate_limit_reason",
       "provider_kind": "gemini",
       "body": "{\"error\": {\"code\": 429, \"message\": \"Quota exceeded for metric\", \"status\": \"RESOURCE_EXHAUSTED\"}}",
@@ -1655,6 +1655,198 @@
         "budget_success_credit": 0
       },
       "expected": "ok"
+    },
+    {
+      "id": "vectors/retry/reason-gemini-per-day-quota",
+      "description": "A QuotaFailure violation whose quotaId contains PerDay is the daily quota",
+      "operation": "rate_limit_reason",
+      "provider_kind": "gemini",
+      "body": "{\"error\": {\"code\": 429, \"message\": \"You exceeded your current quota, please check your plan and billing details.\", \"status\": \"RESOURCE_EXHAUSTED\", \"details\": [{\"@type\": \"type.googleapis.com/google.rpc.QuotaFailure\", \"violations\": [{\"quotaMetric\": \"generativelanguage.googleapis.com/generate_content_free_tier_requests\", \"quotaId\": \"GenerateRequestsPerDayPerProjectPerModel-FreeTier\", \"quotaDimensions\": {\"location\": \"global\", \"model\": \"gemini-3.8-flash\"}, \"quotaValue\": \"250\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.Help\", \"links\": [{\"description\": \"Learn more about Gemini API quotas\", \"url\": \"https://ai.google.dev/gemini-api/docs/rate-limits\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.RetryInfo\", \"retryDelay\": \"1s\"}]}}",
+      "expected": "quota"
+    },
+    {
+      "id": "vectors/retry/reason-gemini-limit-zero-quota",
+      "description": "A violation with quotaValue \"0\" means no quota for the model on this tier",
+      "operation": "rate_limit_reason",
+      "provider_kind": "gemini",
+      "body": "{\"error\": {\"code\": 429, \"message\": \"You exceeded your current quota, please check your plan and billing details.\", \"status\": \"RESOURCE_EXHAUSTED\", \"details\": [{\"@type\": \"type.googleapis.com/google.rpc.QuotaFailure\", \"violations\": [{\"quotaMetric\": \"generativelanguage.googleapis.com/generate_content_free_tier_requests\", \"quotaId\": \"GenerateRequestsPerMinutePerProjectPerModel-FreeTier\", \"quotaDimensions\": {\"location\": \"global\", \"model\": \"gemini-3.8-flash\"}, \"quotaValue\": \"0\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.Help\", \"links\": [{\"description\": \"Learn more about Gemini API quotas\", \"url\": \"https://ai.google.dev/gemini-api/docs/rate-limits\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.RetryInfo\", \"retryDelay\": \"30s\"}]}}",
+      "expected": "quota"
+    },
+    {
+      "id": "vectors/retry/reason-gemini-per-minute-rate",
+      "description": "A per-minute violation is a rate limit",
+      "operation": "rate_limit_reason",
+      "provider_kind": "gemini",
+      "body": "{\"error\": {\"code\": 429, \"message\": \"You exceeded your current quota, please check your plan and billing details.\", \"status\": \"RESOURCE_EXHAUSTED\", \"details\": [{\"@type\": \"type.googleapis.com/google.rpc.QuotaFailure\", \"violations\": [{\"quotaMetric\": \"generativelanguage.googleapis.com/generate_content_free_tier_requests\", \"quotaId\": \"GenerateRequestsPerMinutePerProjectPerModel-FreeTier\", \"quotaDimensions\": {\"location\": \"global\", \"model\": \"gemini-3.8-flash\"}, \"quotaValue\": \"15\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.Help\", \"links\": [{\"description\": \"Learn more about Gemini API quotas\", \"url\": \"https://ai.google.dev/gemini-api/docs/rate-limits\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.RetryInfo\", \"retryDelay\": \"39s\"}]}}",
+      "expected": "rate"
+    },
+    {
+      "id": "vectors/retry/reason-gemini-any-violation-quota",
+      "description": "One daily violation among per-minute ones makes the 429 a quota",
+      "operation": "rate_limit_reason",
+      "provider_kind": "gemini",
+      "body": "{\"error\": {\"code\": 429, \"message\": \"You exceeded your current quota, please check your plan and billing details.\", \"status\": \"RESOURCE_EXHAUSTED\", \"details\": [{\"@type\": \"type.googleapis.com/google.rpc.QuotaFailure\", \"violations\": [{\"quotaMetric\": \"generativelanguage.googleapis.com/generate_content_free_tier_requests\", \"quotaId\": \"GenerateRequestsPerMinutePerProjectPerModel-FreeTier\", \"quotaDimensions\": {\"location\": \"global\", \"model\": \"gemini-3.8-flash\"}, \"quotaValue\": \"15\"}, {\"quotaMetric\": \"generativelanguage.googleapis.com/generate_content_free_tier_requests\", \"quotaId\": \"GenerateRequestsPerDayPerProjectPerModel-FreeTier\", \"quotaDimensions\": {\"location\": \"global\", \"model\": \"gemini-3.8-flash\"}, \"quotaValue\": \"250\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.Help\", \"links\": [{\"description\": \"Learn more about Gemini API quotas\", \"url\": \"https://ai.google.dev/gemini-api/docs/rate-limits\"}]}]}}",
+      "expected": "quota"
+    },
+    {
+      "id": "vectors/retry/reason-gemini-quota-fields-other-type-ignored",
+      "description": "quotaId under another @type is not read",
+      "operation": "rate_limit_reason",
+      "provider_kind": "gemini",
+      "body": "{\"error\": {\"code\": 429, \"message\": \"m\", \"status\": \"RESOURCE_EXHAUSTED\", \"details\": [{\"@type\": \"type.googleapis.com/google.rpc.ErrorInfo\", \"violations\": [{\"quotaId\": \"GenerateRequestsPerDayPerProjectPerModel\", \"quotaValue\": \"0\"}]}]}}",
+      "expected": "rate"
+    },
+    {
+      "id": "vectors/retry/reason-gemini-quota-value-number-ignored",
+      "description": "quotaValue is a string in the wire format; the number 0 is not matched",
+      "operation": "rate_limit_reason",
+      "provider_kind": "gemini",
+      "body": "{\"error\": {\"code\": 429, \"message\": \"You exceeded your current quota, please check your plan and billing details.\", \"status\": \"RESOURCE_EXHAUSTED\", \"details\": [{\"@type\": \"type.googleapis.com/google.rpc.QuotaFailure\", \"violations\": [{\"quotaMetric\": \"generativelanguage.googleapis.com/generate_content_free_tier_requests\", \"quotaId\": \"GenerateRequestsPerMinutePerProjectPerModel-FreeTier\", \"quotaDimensions\": {\"location\": \"global\", \"model\": \"gemini-3.8-flash\"}, \"quotaValue\": 0}]}, {\"@type\": \"type.googleapis.com/google.rpc.Help\", \"links\": [{\"description\": \"Learn more about Gemini API quotas\", \"url\": \"https://ai.google.dev/gemini-api/docs/rate-limits\"}]}]}}",
+      "expected": "rate"
+    },
+    {
+      "id": "vectors/retry/hint-gemini-retry-info-seconds",
+      "description": "RetryInfo retryDelay in whole seconds",
+      "operation": "body_delay_hint",
+      "provider_kind": "gemini",
+      "body": "{\"error\": {\"code\": 429, \"message\": \"You exceeded your current quota, please check your plan and billing details.\", \"status\": \"RESOURCE_EXHAUSTED\", \"details\": [{\"@type\": \"type.googleapis.com/google.rpc.QuotaFailure\", \"violations\": [{\"quotaMetric\": \"generativelanguage.googleapis.com/generate_content_free_tier_requests\", \"quotaId\": \"GenerateRequestsPerMinutePerProjectPerModel-FreeTier\", \"quotaDimensions\": {\"location\": \"global\", \"model\": \"gemini-3.8-flash\"}, \"quotaValue\": \"15\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.Help\", \"links\": [{\"description\": \"Learn more about Gemini API quotas\", \"url\": \"https://ai.google.dev/gemini-api/docs/rate-limits\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.RetryInfo\", \"retryDelay\": \"39s\"}]}}",
+      "expected_ms": 39000
+    },
+    {
+      "id": "vectors/retry/hint-gemini-retry-info-fraction-rounds-up",
+      "description": "Nine fractional digits round up to whole milliseconds",
+      "operation": "body_delay_hint",
+      "provider_kind": "gemini",
+      "body": "{\"error\": {\"code\": 429, \"message\": \"You exceeded your current quota, please check your plan and billing details.\", \"status\": \"RESOURCE_EXHAUSTED\", \"details\": [{\"@type\": \"type.googleapis.com/google.rpc.QuotaFailure\", \"violations\": [{\"quotaMetric\": \"generativelanguage.googleapis.com/generate_content_free_tier_requests\", \"quotaId\": \"GenerateRequestsPerMinutePerProjectPerModel-FreeTier\", \"quotaDimensions\": {\"location\": \"global\", \"model\": \"gemini-3.8-flash\"}, \"quotaValue\": \"15\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.Help\", \"links\": [{\"description\": \"Learn more about Gemini API quotas\", \"url\": \"https://ai.google.dev/gemini-api/docs/rate-limits\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.RetryInfo\", \"retryDelay\": \"39.844676573s\"}]}}",
+      "expected_ms": 39845
+    },
+    {
+      "id": "vectors/retry/hint-gemini-retry-info-exact-ms",
+      "description": "A delay of whole milliseconds stays exact",
+      "operation": "body_delay_hint",
+      "provider_kind": "gemini",
+      "body": "{\"error\": {\"code\": 429, \"message\": \"You exceeded your current quota, please check your plan and billing details.\", \"status\": \"RESOURCE_EXHAUSTED\", \"details\": [{\"@type\": \"type.googleapis.com/google.rpc.QuotaFailure\", \"violations\": [{\"quotaMetric\": \"generativelanguage.googleapis.com/generate_content_free_tier_requests\", \"quotaId\": \"GenerateRequestsPerMinutePerProjectPerModel-FreeTier\", \"quotaDimensions\": {\"location\": \"global\", \"model\": \"gemini-3.8-flash\"}, \"quotaValue\": \"15\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.Help\", \"links\": [{\"description\": \"Learn more about Gemini API quotas\", \"url\": \"https://ai.google.dev/gemini-api/docs/rate-limits\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.RetryInfo\", \"retryDelay\": \"0.250s\"}]}}",
+      "expected_ms": 250
+    },
+    {
+      "id": "vectors/retry/hint-gemini-retry-info-zero",
+      "description": "\"0s\" is a 0 ms hint",
+      "operation": "body_delay_hint",
+      "provider_kind": "gemini",
+      "body": "{\"error\": {\"code\": 429, \"message\": \"You exceeded your current quota, please check your plan and billing details.\", \"status\": \"RESOURCE_EXHAUSTED\", \"details\": [{\"@type\": \"type.googleapis.com/google.rpc.QuotaFailure\", \"violations\": [{\"quotaMetric\": \"generativelanguage.googleapis.com/generate_content_free_tier_requests\", \"quotaId\": \"GenerateRequestsPerMinutePerProjectPerModel-FreeTier\", \"quotaDimensions\": {\"location\": \"global\", \"model\": \"gemini-3.8-flash\"}, \"quotaValue\": \"15\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.Help\", \"links\": [{\"description\": \"Learn more about Gemini API quotas\", \"url\": \"https://ai.google.dev/gemini-api/docs/rate-limits\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.RetryInfo\", \"retryDelay\": \"0s\"}]}}",
+      "expected_ms": 0
+    },
+    {
+      "id": "vectors/retry/hint-gemini-retry-info-without-quota-failure",
+      "description": "A bare RetryInfo still gives the hint",
+      "operation": "body_delay_hint",
+      "provider_kind": "gemini",
+      "body": "{\"error\": {\"code\": 429, \"message\": \"You exceeded your current quota, please check your plan and billing details.\", \"status\": \"RESOURCE_EXHAUSTED\", \"details\": [{\"@type\": \"type.googleapis.com/google.rpc.Help\", \"links\": [{\"description\": \"Learn more about Gemini API quotas\", \"url\": \"https://ai.google.dev/gemini-api/docs/rate-limits\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.RetryInfo\", \"retryDelay\": \"7s\"}]}}",
+      "expected_ms": 7000
+    },
+    {
+      "id": "vectors/retry/hint-gemini-retry-info-first-wins",
+      "description": "The first RetryInfo entry wins",
+      "operation": "body_delay_hint",
+      "provider_kind": "gemini",
+      "body": "{\"error\": {\"code\": 429, \"message\": \"You exceeded your current quota, please check your plan and billing details.\", \"status\": \"RESOURCE_EXHAUSTED\", \"details\": [{\"@type\": \"type.googleapis.com/google.rpc.QuotaFailure\", \"violations\": [{\"quotaMetric\": \"generativelanguage.googleapis.com/generate_content_free_tier_requests\", \"quotaId\": \"GenerateRequestsPerMinutePerProjectPerModel-FreeTier\", \"quotaDimensions\": {\"location\": \"global\", \"model\": \"gemini-3.8-flash\"}, \"quotaValue\": \"15\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.Help\", \"links\": [{\"description\": \"Learn more about Gemini API quotas\", \"url\": \"https://ai.google.dev/gemini-api/docs/rate-limits\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.RetryInfo\", \"retryDelay\": \"2s\"}, {\"@type\": \"type.googleapis.com/google.rpc.RetryInfo\", \"retryDelay\": \"9s\"}]}}",
+      "expected_ms": 2000
+    },
+    {
+      "id": "vectors/retry/hint-gemini-retry-info-max",
+      "description": "315576000000 s is the largest duration",
+      "operation": "body_delay_hint",
+      "provider_kind": "gemini",
+      "body": "{\"error\": {\"code\": 429, \"message\": \"You exceeded your current quota, please check your plan and billing details.\", \"status\": \"RESOURCE_EXHAUSTED\", \"details\": [{\"@type\": \"type.googleapis.com/google.rpc.QuotaFailure\", \"violations\": [{\"quotaMetric\": \"generativelanguage.googleapis.com/generate_content_free_tier_requests\", \"quotaId\": \"GenerateRequestsPerMinutePerProjectPerModel-FreeTier\", \"quotaDimensions\": {\"location\": \"global\", \"model\": \"gemini-3.8-flash\"}, \"quotaValue\": \"15\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.Help\", \"links\": [{\"description\": \"Learn more about Gemini API quotas\", \"url\": \"https://ai.google.dev/gemini-api/docs/rate-limits\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.RetryInfo\", \"retryDelay\": \"315576000000s\"}]}}",
+      "expected_ms": 315576000000000
+    },
+    {
+      "id": "vectors/retry/hint-gemini-retry-info-too-large-none",
+      "description": "Beyond the protobuf duration range is no hint",
+      "operation": "body_delay_hint",
+      "provider_kind": "gemini",
+      "body": "{\"error\": {\"code\": 429, \"message\": \"You exceeded your current quota, please check your plan and billing details.\", \"status\": \"RESOURCE_EXHAUSTED\", \"details\": [{\"@type\": \"type.googleapis.com/google.rpc.QuotaFailure\", \"violations\": [{\"quotaMetric\": \"generativelanguage.googleapis.com/generate_content_free_tier_requests\", \"quotaId\": \"GenerateRequestsPerMinutePerProjectPerModel-FreeTier\", \"quotaDimensions\": {\"location\": \"global\", \"model\": \"gemini-3.8-flash\"}, \"quotaValue\": \"15\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.Help\", \"links\": [{\"description\": \"Learn more about Gemini API quotas\", \"url\": \"https://ai.google.dev/gemini-api/docs/rate-limits\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.RetryInfo\", \"retryDelay\": \"315576000001s\"}]}}",
+      "expected_ms": null
+    },
+    {
+      "id": "vectors/retry/hint-gemini-retry-info-negative-none",
+      "description": "A negative delay is no hint",
+      "operation": "body_delay_hint",
+      "provider_kind": "gemini",
+      "body": "{\"error\": {\"code\": 429, \"message\": \"You exceeded your current quota, please check your plan and billing details.\", \"status\": \"RESOURCE_EXHAUSTED\", \"details\": [{\"@type\": \"type.googleapis.com/google.rpc.QuotaFailure\", \"violations\": [{\"quotaMetric\": \"generativelanguage.googleapis.com/generate_content_free_tier_requests\", \"quotaId\": \"GenerateRequestsPerMinutePerProjectPerModel-FreeTier\", \"quotaDimensions\": {\"location\": \"global\", \"model\": \"gemini-3.8-flash\"}, \"quotaValue\": \"15\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.Help\", \"links\": [{\"description\": \"Learn more about Gemini API quotas\", \"url\": \"https://ai.google.dev/gemini-api/docs/rate-limits\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.RetryInfo\", \"retryDelay\": \"-1s\"}]}}",
+      "expected_ms": null
+    },
+    {
+      "id": "vectors/retry/hint-gemini-retry-info-no-unit-none",
+      "description": "Without the s unit it is no hint",
+      "operation": "body_delay_hint",
+      "provider_kind": "gemini",
+      "body": "{\"error\": {\"code\": 429, \"message\": \"You exceeded your current quota, please check your plan and billing details.\", \"status\": \"RESOURCE_EXHAUSTED\", \"details\": [{\"@type\": \"type.googleapis.com/google.rpc.QuotaFailure\", \"violations\": [{\"quotaMetric\": \"generativelanguage.googleapis.com/generate_content_free_tier_requests\", \"quotaId\": \"GenerateRequestsPerMinutePerProjectPerModel-FreeTier\", \"quotaDimensions\": {\"location\": \"global\", \"model\": \"gemini-3.8-flash\"}, \"quotaValue\": \"15\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.Help\", \"links\": [{\"description\": \"Learn more about Gemini API quotas\", \"url\": \"https://ai.google.dev/gemini-api/docs/rate-limits\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.RetryInfo\", \"retryDelay\": \"39\"}]}}",
+      "expected_ms": null
+    },
+    {
+      "id": "vectors/retry/hint-gemini-retry-info-ten-digits-none",
+      "description": "More than nine fractional digits is no hint",
+      "operation": "body_delay_hint",
+      "provider_kind": "gemini",
+      "body": "{\"error\": {\"code\": 429, \"message\": \"You exceeded your current quota, please check your plan and billing details.\", \"status\": \"RESOURCE_EXHAUSTED\", \"details\": [{\"@type\": \"type.googleapis.com/google.rpc.QuotaFailure\", \"violations\": [{\"quotaMetric\": \"generativelanguage.googleapis.com/generate_content_free_tier_requests\", \"quotaId\": \"GenerateRequestsPerMinutePerProjectPerModel-FreeTier\", \"quotaDimensions\": {\"location\": \"global\", \"model\": \"gemini-3.8-flash\"}, \"quotaValue\": \"15\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.Help\", \"links\": [{\"description\": \"Learn more about Gemini API quotas\", \"url\": \"https://ai.google.dev/gemini-api/docs/rate-limits\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.RetryInfo\", \"retryDelay\": \"1.0000000001s\"}]}}",
+      "expected_ms": null
+    },
+    {
+      "id": "vectors/retry/hint-gemini-retry-info-empty-fraction-none",
+      "description": "A point without fractional digits is no hint",
+      "operation": "body_delay_hint",
+      "provider_kind": "gemini",
+      "body": "{\"error\": {\"code\": 429, \"message\": \"You exceeded your current quota, please check your plan and billing details.\", \"status\": \"RESOURCE_EXHAUSTED\", \"details\": [{\"@type\": \"type.googleapis.com/google.rpc.QuotaFailure\", \"violations\": [{\"quotaMetric\": \"generativelanguage.googleapis.com/generate_content_free_tier_requests\", \"quotaId\": \"GenerateRequestsPerMinutePerProjectPerModel-FreeTier\", \"quotaDimensions\": {\"location\": \"global\", \"model\": \"gemini-3.8-flash\"}, \"quotaValue\": \"15\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.Help\", \"links\": [{\"description\": \"Learn more about Gemini API quotas\", \"url\": \"https://ai.google.dev/gemini-api/docs/rate-limits\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.RetryInfo\", \"retryDelay\": \"1.s\"}]}}",
+      "expected_ms": null
+    },
+    {
+      "id": "vectors/retry/hint-gemini-retry-info-exponent-none",
+      "description": "An exponent is no hint",
+      "operation": "body_delay_hint",
+      "provider_kind": "gemini",
+      "body": "{\"error\": {\"code\": 429, \"message\": \"You exceeded your current quota, please check your plan and billing details.\", \"status\": \"RESOURCE_EXHAUSTED\", \"details\": [{\"@type\": \"type.googleapis.com/google.rpc.QuotaFailure\", \"violations\": [{\"quotaMetric\": \"generativelanguage.googleapis.com/generate_content_free_tier_requests\", \"quotaId\": \"GenerateRequestsPerMinutePerProjectPerModel-FreeTier\", \"quotaDimensions\": {\"location\": \"global\", \"model\": \"gemini-3.8-flash\"}, \"quotaValue\": \"15\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.Help\", \"links\": [{\"description\": \"Learn more about Gemini API quotas\", \"url\": \"https://ai.google.dev/gemini-api/docs/rate-limits\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.RetryInfo\", \"retryDelay\": \"1e2s\"}]}}",
+      "expected_ms": null
+    },
+    {
+      "id": "vectors/retry/hint-gemini-retry-info-spaces-none",
+      "description": "Surrounding spaces are no hint",
+      "operation": "body_delay_hint",
+      "provider_kind": "gemini",
+      "body": "{\"error\": {\"code\": 429, \"message\": \"You exceeded your current quota, please check your plan and billing details.\", \"status\": \"RESOURCE_EXHAUSTED\", \"details\": [{\"@type\": \"type.googleapis.com/google.rpc.QuotaFailure\", \"violations\": [{\"quotaMetric\": \"generativelanguage.googleapis.com/generate_content_free_tier_requests\", \"quotaId\": \"GenerateRequestsPerMinutePerProjectPerModel-FreeTier\", \"quotaDimensions\": {\"location\": \"global\", \"model\": \"gemini-3.8-flash\"}, \"quotaValue\": \"15\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.Help\", \"links\": [{\"description\": \"Learn more about Gemini API quotas\", \"url\": \"https://ai.google.dev/gemini-api/docs/rate-limits\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.RetryInfo\", \"retryDelay\": \" 5s\"}]}}",
+      "expected_ms": null
+    },
+    {
+      "id": "vectors/retry/hint-gemini-retry-info-number-none",
+      "description": "A number instead of a string is no hint",
+      "operation": "body_delay_hint",
+      "provider_kind": "gemini",
+      "body": "{\"error\": {\"code\": 429, \"message\": \"You exceeded your current quota, please check your plan and billing details.\", \"status\": \"RESOURCE_EXHAUSTED\", \"details\": [{\"@type\": \"type.googleapis.com/google.rpc.QuotaFailure\", \"violations\": [{\"quotaMetric\": \"generativelanguage.googleapis.com/generate_content_free_tier_requests\", \"quotaId\": \"GenerateRequestsPerMinutePerProjectPerModel-FreeTier\", \"quotaDimensions\": {\"location\": \"global\", \"model\": \"gemini-3.8-flash\"}, \"quotaValue\": \"15\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.Help\", \"links\": [{\"description\": \"Learn more about Gemini API quotas\", \"url\": \"https://ai.google.dev/gemini-api/docs/rate-limits\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.RetryInfo\", \"retryDelay\": 39}]}}",
+      "expected_ms": null
+    },
+    {
+      "id": "vectors/retry/hint-gemini-daily-quota-no-body-hint",
+      "description": "A daily-quota 429 takes no hint from its body, whose \"1s\" no wait cures",
+      "operation": "body_delay_hint",
+      "provider_kind": "gemini",
+      "body": "{\"error\": {\"code\": 429, \"message\": \"You exceeded your current quota, please check your plan and billing details.\", \"status\": \"RESOURCE_EXHAUSTED\", \"details\": [{\"@type\": \"type.googleapis.com/google.rpc.QuotaFailure\", \"violations\": [{\"quotaMetric\": \"generativelanguage.googleapis.com/generate_content_free_tier_requests\", \"quotaId\": \"GenerateRequestsPerDayPerProjectPerModel-FreeTier\", \"quotaDimensions\": {\"location\": \"global\", \"model\": \"gemini-3.8-flash\"}, \"quotaValue\": \"250\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.Help\", \"links\": [{\"description\": \"Learn more about Gemini API quotas\", \"url\": \"https://ai.google.dev/gemini-api/docs/rate-limits\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.RetryInfo\", \"retryDelay\": \"1s\"}]}}",
+      "expected_ms": null
+    },
+    {
+      "id": "vectors/retry/hint-gemini-not-json-none",
+      "description": "A body that is not JSON gives no hint",
+      "operation": "body_delay_hint",
+      "provider_kind": "gemini",
+      "body": "Resource has been exhausted (e.g. check quota).",
+      "expected_ms": null
+    },
+    {
+      "id": "vectors/retry/hint-openai-body-none",
+      "description": "Only the gemini adapter reads a hint from the body",
+      "operation": "body_delay_hint",
+      "provider_kind": "openai",
+      "body": "{\"error\": {\"code\": 429, \"message\": \"You exceeded your current quota, please check your plan and billing details.\", \"status\": \"RESOURCE_EXHAUSTED\", \"details\": [{\"@type\": \"type.googleapis.com/google.rpc.QuotaFailure\", \"violations\": [{\"quotaMetric\": \"generativelanguage.googleapis.com/generate_content_free_tier_requests\", \"quotaId\": \"GenerateRequestsPerMinutePerProjectPerModel-FreeTier\", \"quotaDimensions\": {\"location\": \"global\", \"model\": \"gemini-3.8-flash\"}, \"quotaValue\": \"15\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.Help\", \"links\": [{\"description\": \"Learn more about Gemini API quotas\", \"url\": \"https://ai.google.dev/gemini-api/docs/rate-limits\"}]}, {\"@type\": \"type.googleapis.com/google.rpc.RetryInfo\", \"retryDelay\": \"39s\"}]}}",
+      "expected_ms": null
     }
   ]
 }

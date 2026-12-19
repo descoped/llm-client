@@ -216,9 +216,12 @@ impl LlmProvider for GeminiProvider {
         let initial = vec![StreamingChunk::ModelId {
             model: request.model.clone(),
         }];
+        let model = request.model.clone();
         Ok(self
             .egress
-            .spawn_sse_stream(head, initial, cancel.clone(), translate_gemini_sse))
+            .spawn_sse_stream(head, initial, cancel.clone(), move |ev| {
+                translate_gemini_sse(ev, &model)
+            }))
     }
 
     async fn list_models(
@@ -669,13 +672,36 @@ fn parse_gemini_body(val: &Value, fallback_model: &str) -> Result<LlmResponse, L
     })
 }
 
-fn translate_gemini_sse(ev: SseEvent) -> Result<Vec<StreamingChunk>, LlmProviderError> {
+fn translate_gemini_sse(
+    ev: SseEvent,
+    model: &str,
+) -> Result<Vec<StreamingChunk>, LlmProviderError> {
     let data = ev.data.trim();
     if data.is_empty() {
         return Ok(Vec::new());
     }
     let val: Value = serde_json::from_str(data)
         .map_err(|e| LlmProviderError::parse(format!("invalid Gemini SSE JSON: {e}")))?;
+
+    // An error after the 2xx head ends the stream as that body would end a non-2xx response
+    // whose status is its code (spec §7), without a delay hint; nothing is retried.
+    if let Some(err) = val.get("error").and_then(Value::as_object) {
+        let status = err
+            .get("code")
+            .and_then(Value::as_u64)
+            .and_then(|code| u16::try_from(code).ok())
+            .filter(|code| (400..=599).contains(code))
+            .unwrap_or(500);
+        return Err(classify_gemini_error(
+            &ErrorResponse {
+                status,
+                body: data.as_bytes(),
+                retry_after: None,
+                kind: ProviderKind::Gemini,
+            },
+            model,
+        ));
+    }
 
     let mut chunks = Vec::new();
     if let Some(mv) = val.get("modelVersion").and_then(Value::as_str)
