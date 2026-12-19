@@ -325,6 +325,7 @@
         "vectors/retry/reason-compatible-org-usage",
         "vectors/retry/reason-openai-slow-down-rate",
         "vectors/retry/hint-openrouter-free-model-reset",
+        "vectors/retry/hint-openrouter-new-account-reset",
         "vectors/retry/hint-openrouter-reset-passed-none",
         "vectors/retry/hint-openrouter-no-reset-none"
       ]

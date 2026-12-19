@@ -81,8 +81,8 @@ public interface RetryPolicy {
      * error.details[]}. It is a protobuf JSON duration (ASCII digits for whole seconds, optionally
      * {@code .} and one to nine digits, then {@code s}; at most {@code 315576000000} seconds),
      * rounded up to whole milliseconds; any other form is no hint. For OpenRouter it is the time
-     * until its per-minute limit on free models resets. Every other vendor, and a Gemini quota
-     * ({@link #rateLimitReason} {@link RateLimitReason#QUOTA}), gives none.
+     * until its per-minute limit resets (free models, new accounts). Every other vendor, and a
+     * Gemini quota ({@link #rateLimitReason} {@link RateLimitReason#QUOTA}), gives none.
      *
      * @param kind the provider's wire kind
      * @param body the {@code 429}'s error body

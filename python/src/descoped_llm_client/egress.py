@@ -195,8 +195,8 @@ def parse_delay_hint(headers: httpx.Headers | Mapping[str, str], now_epoch_s: fl
 
 _GEMINI_QUOTA_FAILURE = "type.googleapis.com/google.rpc.QuotaFailure"
 _GEMINI_RETRY_INFO = "type.googleapis.com/google.rpc.RetryInfo"
-# The `limit_source` of an OpenRouter 429 whose limit resets at the next full minute.
-_OPENROUTER_FREE_MODEL_LIMIT = "openrouter_free_tier_per_minute"
+# The `limit_source`s of an OpenRouter 429 whose limit resets at the next full minute.
+_OPENROUTER_MINUTE_LIMITS = ("openrouter_free_tier_per_minute", "openrouter_new_account")
 # The largest protobuf `Duration`, in seconds.
 _MAX_PROTO_DURATION_SECONDS = 315_576_000_000
 _ASCII_DIGITS = frozenset("0123456789")
@@ -256,7 +256,7 @@ def _parse_proto_duration_ms(text: str) -> int | None:
 def body_delay_hint(kind: ProviderKind, body: bytes, now_epoch_s: float) -> int | None:
     """The delay hint a ``429``'s body gives when its headers give none, in whole milliseconds
     (spec/v0.1.md §6.2.4): a Gemini ``RetryInfo.retryDelay`` on a rate limit, rounded up, or the
-    time until OpenRouter's free-model limit resets. Everything else gives None."""
+    time until a per-minute limit of OpenRouter resets. Everything else gives None."""
     match kind:
         case ProviderKind.GEMINI:
             try:
@@ -281,7 +281,7 @@ def body_delay_hint(kind: ProviderKind, body: bytes, now_epoch_s: float) -> int 
                 return None
             headers = value.get("headers")
             reset = headers.get("X-RateLimit-Reset") if isinstance(headers, dict) else None
-            if value.get("limit_source") != _OPENROUTER_FREE_MODEL_LIMIT or not isinstance(
+            if value.get("limit_source") not in _OPENROUTER_MINUTE_LIMITS or not isinstance(
                 reset, str
             ):
                 return None

@@ -137,9 +137,9 @@ The adapter reads both from the attempt's response.
   `Retry-After` (unsigned delta-seconds, or an RFC 9110 HTTP-date where a past date is `0`). Values are trimmed of
   ASCII space and tab; a negative, decimal, non-ASCII or unparseable value is no hint. A Gemini `429` rate limit
   without such a header takes its hint from the body: the `retryDelay` of its `google.rpc.RetryInfo` detail (`"39s"`,
-  `"39.844676573s"`), rounded up to whole milliseconds. OpenRouter's per-minute limit on free models has no such header
-  either: its hint is the time until the reset the error body states, at most a minute away. A reset your clock has
-  already passed is no hint.
+  `"39.844676573s"`), rounded up to whole milliseconds. OpenRouter's per-minute limits, on free models
+  and on new accounts, have no such header either: the hint is the time until the reset the error body states, at most a
+  minute away. A reset your clock has already passed is no hint.
 - **Reason of a `429`.** `quota` when the error body says the account's credit, spend or billing limit is reached,
   else `rate`. For `openai` and `openai_compatible` that is `error.code` `insufficient_quota`,
   `credit_balance_exhausted`, `project_spend_limit_exceeded`, `organization_spend_limit_exceeded`,

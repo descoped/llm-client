@@ -130,9 +130,9 @@ func RateLimitReasonFor(kind ProviderKind, body []byte) RateLimitReason {
 const (
 	geminiQuotaFailureType = "type.googleapis.com/google.rpc.QuotaFailure"
 	geminiRetryInfoType    = "type.googleapis.com/google.rpc.RetryInfo"
-	// openRouterFreeModelLimit is the limit_source of an OpenRouter 429 whose limit resets at the next
-	// full minute.
-	openRouterFreeModelLimit = "openrouter_free_tier_per_minute"
+	// The limit_source values of an OpenRouter 429 whose limit resets at the next full minute.
+	openRouterFreeModelLimit  = "openrouter_free_tier_per_minute"
+	openRouterNewAccountLimit = "openrouter_new_account"
 	// maxProtoDurationSeconds is the largest protobuf Duration, in seconds.
 	maxProtoDurationSeconds = 315_576_000_000
 )
@@ -179,7 +179,7 @@ func geminiQuota(body map[string]any) bool {
 
 // BodyDelayHint reads the delay hint a 429's body gives when its headers give none (spec §6.2.4), in
 // whole milliseconds: a Gemini RetryInfo.retryDelay on a rate limit, rounded up, or the time from now
-// until OpenRouter's free-model limit resets. Everything else gives no hint (ok false). The hint is in
+// until a per-minute limit of OpenRouter resets. Everything else gives no hint (ok false). The hint is in
 // milliseconds because the protobuf range (about 10,000 years) exceeds a time.Duration.
 func BodyDelayHint(kind ProviderKind, body []byte, now time.Time) (millis int64, ok bool) {
 	switch kind {
@@ -204,7 +204,7 @@ func BodyDelayHint(kind ProviderKind, body []byte, now time.Time) (millis int64,
 		}
 		errObj, _ := jsonMap(val, "error")
 		metadata, _ := jsonMap(errObj, "metadata")
-		if source, _ := jsonString(metadata, "limit_source"); source != openRouterFreeModelLimit {
+		if source, _ := jsonString(metadata, "limit_source"); source != openRouterFreeModelLimit && source != openRouterNewAccountLimit {
 			return 0, false
 		}
 		headers, _ := jsonMap(metadata, "headers")

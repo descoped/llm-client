@@ -145,9 +145,10 @@ All notable changes to `descoped/llm-client` are documented here.
   up to whole milliseconds) when no `Retry-After` header gives one; the daily quota's `"1s"` is ignored. The hint
   reaches the retry policy, the limiter and `retry_after_seconds` as a header's does. Neither rule reads the message
   text.
-- **All five languages:** a call refused by OpenRouter's limit of 20 requests a minute on free models waits until the
-  limit resets, at the next full minute. OpenRouter states the reset in the error body and sends no `Retry-After`, so
-  the retries ended after at most 24 seconds and the call failed. `body_delay_hint` takes the current time for this.
+- **All five languages:** a call refused by one of OpenRouter's per-minute limits (free models, and new accounts on some
+  paid models) waits until the limit resets, at the next full minute. OpenRouter states the reset in the error body and
+  sends no `Retry-After`, so the retries ended after at most 24 seconds and the call usually failed. `body_delay_hint`
+  takes the current time for this.
 - **All five languages:** OpenAI's `429` codes `api_key_spend_limit_exceeded` and `organization_usage_limit_exceeded`
   are `rate_limited` with `reason: "quota"` and are not retried: waiting a few seconds does not raise a limit.
 - **All five languages:** an attempt that waits in `AimdLimiter` when another answer pauses the key is admitted when the

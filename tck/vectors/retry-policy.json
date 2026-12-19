@@ -1802,6 +1802,15 @@
       "expected_ms": 57000
     },
     {
+      "id": "vectors/retry/hint-openrouter-new-account-reset",
+      "description": "OpenRouter's limit on new accounts, which covers paid models, gives its reset the same way",
+      "operation": "body_delay_hint",
+      "provider_kind": "openrouter",
+      "now_epoch_s": 1797713944,
+      "body": "{\"error\": {\"message\": \"Rate limit exceeded: new-account-rpm/openai/gpt-6-luna-20260922. Rate limit reached: new accounts are limited to 20 requests per minute for this model. Please retry shortly.\", \"code\": 429, \"metadata\": {\"headers\": {\"X-RateLimit-Limit\": \"20\", \"X-RateLimit-Remaining\": \"0\", \"X-RateLimit-Reset\": \"1797714000000\"}, \"limit_source\": \"openrouter_new_account\", \"remedy_hint\": \"New accounts are temporarily limited for this model. Please retry shortly.\", \"provider_name\": null}}}",
+      "expected_ms": 56000
+    },
+    {
       "id": "vectors/retry/hint-openrouter-reset-passed-none",
       "description": "A reset the local clock has already passed is no hint, so the backoff applies",
       "operation": "body_delay_hint",
@@ -1812,7 +1821,7 @@
     },
     {
       "id": "vectors/retry/hint-openrouter-no-reset-none",
-      "description": "An OpenRouter 429 that names no free-model limit gives no hint",
+      "description": "An OpenRouter 429 that names no per-minute limit gives no hint",
       "operation": "body_delay_hint",
       "provider_kind": "openrouter",
       "now_epoch_s": 1797712923,

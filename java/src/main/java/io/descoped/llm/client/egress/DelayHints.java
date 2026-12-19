@@ -98,7 +98,7 @@ final class DelayHints {
             case OPENROUTER ->
                     errorObject(body)
                             .flatMap(error -> error.getObject("metadata"))
-                            .filter(DelayHints::isFreeModelLimit)
+                            .filter(DelayHints::isMinuteLimit)
                             .flatMap(metadata -> metadata.getObject("headers"))
                             .flatMap(headers -> headers.getString("X-RateLimit-Reset"))
                             .map(DelayHints::parseUnsigned)
@@ -108,10 +108,13 @@ final class DelayHints {
         };
     }
 
-    /** Whether an OpenRouter {@code 429} is the limit that resets at the next full minute. */
-    private static boolean isFreeModelLimit(JsonValue.JsonObject metadata) {
+    /** Whether an OpenRouter {@code 429} is a limit that resets at the next full minute. */
+    private static boolean isMinuteLimit(JsonValue.JsonObject metadata) {
         return metadata.getString("limit_source")
-                .filter("openrouter_free_tier_per_minute"::equals)
+                .filter(
+                        source ->
+                                source.equals("openrouter_free_tier_per_minute")
+                                        || source.equals("openrouter_new_account"))
                 .isPresent();
     }
 

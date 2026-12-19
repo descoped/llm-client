@@ -420,8 +420,9 @@ pub fn rate_limit_reason(kind: ProviderKind, body: &[u8]) -> RateLimitReason {
 
 const GEMINI_QUOTA_FAILURE: &str = "type.googleapis.com/google.rpc.QuotaFailure";
 const GEMINI_RETRY_INFO: &str = "type.googleapis.com/google.rpc.RetryInfo";
-/// The `limit_source` of an OpenRouter `429` whose limit resets at the next full minute.
-const OPENROUTER_FREE_MODEL_LIMIT: &str = "openrouter_free_tier_per_minute";
+/// The `limit_source`s of an OpenRouter `429` whose limit resets at the next full minute.
+const OPENROUTER_MINUTE_LIMITS: [&str; 2] =
+    ["openrouter_free_tier_per_minute", "openrouter_new_account"];
 /// The largest protobuf `Duration`, in seconds.
 const MAX_PROTO_DURATION_SECONDS: u64 = 315_576_000_000;
 
@@ -450,7 +451,7 @@ fn gemini_quota(body: &Value) -> bool {
 
 /// The delay hint a `429`'s body gives when its headers give none (spec §6.2.4): a Gemini
 /// `RetryInfo.retryDelay` on a rate limit, rounded up to whole milliseconds, or the time from `now`
-/// until OpenRouter's free-model limit resets. Everything else gives none.
+/// until a per-minute limit of OpenRouter resets. Everything else gives none.
 pub fn body_delay_hint(kind: ProviderKind, body: &[u8], now: SystemTime) -> Option<Duration> {
     match kind {
         ProviderKind::Gemini => {
@@ -467,7 +468,7 @@ pub fn body_delay_hint(kind: ProviderKind, body: &[u8], now: SystemTime) -> Opti
         ProviderKind::Openrouter => {
             let body = serde_json::from_slice::<Value>(body).ok()?;
             let metadata = body.pointer("/error/metadata")?;
-            if metadata.get("limit_source")?.as_str()? != OPENROUTER_FREE_MODEL_LIMIT {
+            if !OPENROUTER_MINUTE_LIMITS.contains(&metadata.get("limit_source")?.as_str()?) {
                 return None;
             }
             let reset = metadata.pointer("/headers/X-RateLimit-Reset")?.as_str()?;

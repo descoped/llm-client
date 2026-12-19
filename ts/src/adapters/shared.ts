@@ -359,7 +359,7 @@ function geminiQuota(body: unknown): boolean {
 /**
  * The delay hint, in milliseconds, a `429`'s body gives when its headers give none (spec §6.2.4): a
  * Gemini `RetryInfo.retryDelay` on a rate limit, rounded up to whole milliseconds, or the time until
- * OpenRouter's free-model limit resets. Everything else gives none.
+ * a per-minute limit of OpenRouter resets. Everything else gives none.
  */
 export function bodyDelayHint(
   kind: ProviderKind,
@@ -389,7 +389,7 @@ export function bodyDelayHint(
       }
       const metadata = asRecord(asRecord(asRecord(root)?.["error"])?.["metadata"]);
       const reset = asRecord(metadata?.["headers"])?.["X-RateLimit-Reset"];
-      if (metadata?.["limit_source"] !== OPENROUTER_FREE_MODEL_LIMIT || typeof reset !== "string") {
+      if (!OPENROUTER_MINUTE_LIMITS.has(metadata?.["limit_source"]) || typeof reset !== "string") {
         return undefined;
       }
       const wait = (parseUnsignedMs(reset, 1n) ?? 0) - nowEpochMs;
@@ -404,8 +404,11 @@ export function bodyDelayHint(
   }
 }
 
-/** The `limit_source` of an OpenRouter `429` whose limit resets at the next full minute. */
-const OPENROUTER_FREE_MODEL_LIMIT = "openrouter_free_tier_per_minute";
+/** The `limit_source`s of an OpenRouter `429` whose limit resets at the next full minute. */
+const OPENROUTER_MINUTE_LIMITS: ReadonlySet<unknown> = new Set([
+  "openrouter_free_tier_per_minute",
+  "openrouter_new_account",
+]);
 
 /**
  * A protobuf JSON duration (`"39s"`, `"39.844676573s"`) in whole milliseconds, rounded up; at most
