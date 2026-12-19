@@ -906,7 +906,7 @@ mod tests {
         let sid = sess_val.get("session_id").unwrap().as_str().unwrap();
 
         // 3. Execute matching vendor request (no Authorization header)
-        let req_body = r#"{"model":"qwen3-coder","max_tokens":64,"temperature":0.2,"stream":false,"messages":[]}"#;
+        let req_body = r#"{"model":"qwen3-coder","messages":[{"role":"user","content":"Hello local"}],"max_tokens":64,"stream":false,"temperature":0.2}"#;
         let vendor = raw_http(
             addr,
             &format!(

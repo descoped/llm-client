@@ -1612,6 +1612,479 @@
           "model_id": "claude-opus-4-8-202610"
         }
       }
+    },
+    {
+      "id": "wire/anthropic/request-required-tool",
+      "description": "A required tool call, with a system text, a strict and a non-strict tool schema, and temperature",
+      "mode": "unary",
+      "profile": { "id": "anthropic-tck", "kind": "anthropic" },
+      "credential": { "kind": "api_key", "key": "sk-ant-tck" },
+      "request": {
+        "model": "claude-haiku-4-5",
+        "messages": [
+          { "role": "system", "content": [{ "kind": "text", "text": "Be brief." }] },
+          { "role": "user", "content": [{ "kind": "text", "text": "Weather in Oslo and Bergen?" }] }
+        ],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "properties": { "city": { "type": "string" } },
+              "required": ["city"],
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "find_places",
+            "description": "Find places near a city",
+            "input_schema": {
+              "type": "object",
+              "properties": { "near": { "type": "string" }, "limit": { "type": "integer" } },
+              "required": ["near"]
+            }
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": { "temperature": 0.5 },
+        "tool_choice": { "kind": "required" }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-haiku-4-5",
+              "max_tokens": 1024,
+              "messages": [
+                { "role": "user", "content": [{ "type": "text", "text": "Weather in Oslo and Bergen?" }] }
+              ],
+              "tools": [
+                {
+                  "name": "get_weather",
+                  "description": "Get the weather in a city",
+                  "input_schema": {
+                    "type": "object",
+                    "properties": { "city": { "type": "string" } },
+                    "required": ["city"],
+                    "additionalProperties": false
+                  }
+                },
+                {
+                  "name": "find_places",
+                  "description": "Find places near a city",
+                  "input_schema": {
+                    "type": "object",
+                    "properties": { "near": { "type": "string" }, "limit": { "type": "integer" } },
+                    "required": ["near"]
+                  }
+                }
+              ],
+              "system": "Be brief.",
+              "tool_choice": { "type": "any" },
+              "temperature": 0.5
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "msg_req",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-haiku-4-5",
+              "content": [{ "type": "tool_use", "id": "call_1", "name": "get_weather", "input": { "city": "Oslo" } }],
+              "stop_reason": "tool_use",
+              "usage": { "input_tokens": 50, "output_tokens": 9 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "tool_use", "id": "call_1", "name": "get_weather", "input": { "city": "Oslo" } }],
+          "finish_reason": { "kind": "tool_use" },
+          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "model_id": "claude-haiku-4-5"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/request-named-tool-after-tool-results",
+      "description": "One named tool is forced after two tool results, one of them an error, with top_p",
+      "mode": "unary",
+      "profile": { "id": "anthropic-tck", "kind": "anthropic" },
+      "credential": { "kind": "api_key", "key": "sk-ant-tck" },
+      "request": {
+        "model": "claude-haiku-4-5",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Weather in Oslo and Bergen?" }] },
+          {
+            "role": "assistant",
+            "content": [
+              { "kind": "text", "text": "I will check both." },
+              { "kind": "tool_use", "id": "call_a", "name": "get_weather", "input": { "city": "Oslo" } },
+              { "kind": "tool_use", "id": "call_b", "name": "get_weather", "input": { "city": "Bergen" } }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              { "kind": "tool_result", "tool_use_id": "call_a", "output": "Sunny", "is_error": false },
+              { "kind": "tool_result", "tool_use_id": "call_b", "output": "timed out", "is_error": true }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "properties": { "city": { "type": "string" } },
+              "required": ["city"],
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "find_places",
+            "description": "Find places near a city",
+            "input_schema": {
+              "type": "object",
+              "properties": { "near": { "type": "string" }, "limit": { "type": "integer" } },
+              "required": ["near"]
+            }
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": { "top_p": 0.9 },
+        "tool_choice": { "kind": "tool", "name": "find_places" }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-haiku-4-5",
+              "max_tokens": 1024,
+              "messages": [
+                { "role": "user", "content": [{ "type": "text", "text": "Weather in Oslo and Bergen?" }] },
+                {
+                  "role": "assistant",
+                  "content": [
+                    { "type": "text", "text": "I will check both." },
+                    { "type": "tool_use", "id": "call_a", "name": "get_weather", "input": { "city": "Oslo" } },
+                    { "type": "tool_use", "id": "call_b", "name": "get_weather", "input": { "city": "Bergen" } }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "content": [
+                    { "type": "tool_result", "tool_use_id": "call_a", "content": "Sunny", "is_error": false },
+                    { "type": "tool_result", "tool_use_id": "call_b", "content": "timed out", "is_error": true }
+                  ]
+                }
+              ],
+              "tools": [
+                {
+                  "name": "get_weather",
+                  "description": "Get the weather in a city",
+                  "input_schema": {
+                    "type": "object",
+                    "properties": { "city": { "type": "string" } },
+                    "required": ["city"],
+                    "additionalProperties": false
+                  }
+                },
+                {
+                  "name": "find_places",
+                  "description": "Find places near a city",
+                  "input_schema": {
+                    "type": "object",
+                    "properties": { "near": { "type": "string" }, "limit": { "type": "integer" } },
+                    "required": ["near"]
+                  }
+                }
+              ],
+              "tool_choice": { "type": "tool", "name": "find_places" },
+              "top_p": 0.9
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "msg_req",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-haiku-4-5",
+              "content": [{ "type": "tool_use", "id": "call_1", "name": "find_places", "input": { "near": "Oslo" } }],
+              "stop_reason": "tool_use",
+              "usage": { "input_tokens": 50, "output_tokens": 9 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "tool_use", "id": "call_1", "name": "find_places", "input": { "near": "Oslo" } }],
+          "finish_reason": { "kind": "tool_use" },
+          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "model_id": "claude-haiku-4-5"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/request-no-tool-json-schema",
+      "description": "Tools that may not be called, with a JSON schema for the answer, and top_k",
+      "mode": "unary",
+      "profile": { "id": "anthropic-tck", "kind": "anthropic" },
+      "credential": { "kind": "api_key", "key": "sk-ant-tck" },
+      "request": {
+        "model": "claude-haiku-4-5",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Weather in Oslo and Bergen?" }] }],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "properties": { "city": { "type": "string" } },
+              "required": ["city"],
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "find_places",
+            "description": "Find places near a city",
+            "input_schema": {
+              "type": "object",
+              "properties": { "near": { "type": "string" }, "limit": { "type": "integer" } },
+              "required": ["near"]
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "json_schema",
+          "name": "answer",
+          "schema": {
+            "type": "object",
+            "properties": { "answer": { "type": "string" } },
+            "required": ["answer"],
+            "additionalProperties": false
+          }
+        },
+        "sampling": { "top_k": 40 },
+        "tool_choice": { "kind": "none" }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-haiku-4-5",
+              "max_tokens": 1024,
+              "messages": [
+                { "role": "user", "content": [{ "type": "text", "text": "Weather in Oslo and Bergen?" }] }
+              ],
+              "tools": [
+                {
+                  "name": "get_weather",
+                  "description": "Get the weather in a city",
+                  "input_schema": {
+                    "type": "object",
+                    "properties": { "city": { "type": "string" } },
+                    "required": ["city"],
+                    "additionalProperties": false
+                  }
+                },
+                {
+                  "name": "find_places",
+                  "description": "Find places near a city",
+                  "input_schema": {
+                    "type": "object",
+                    "properties": { "near": { "type": "string" }, "limit": { "type": "integer" } },
+                    "required": ["near"]
+                  }
+                }
+              ],
+              "tool_choice": { "type": "none" },
+              "output_config": {
+                "format": {
+                  "type": "json_schema",
+                  "schema": {
+                    "type": "object",
+                    "properties": { "answer": { "type": "string" } },
+                    "required": ["answer"],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "top_k": 40
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "msg_req",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-haiku-4-5",
+              "content": [{ "type": "text", "text": "{\"answer\":\"Sunny\"}" }],
+              "stop_reason": "end_turn",
+              "usage": { "input_tokens": 50, "output_tokens": 9 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "{\"answer\":\"Sunny\"}" }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "model_id": "claude-haiku-4-5"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/request-thinking-replayed",
+      "description": "Signed and redacted thinking go back unchanged and in order, before the text and the tool calls",
+      "mode": "unary",
+      "profile": { "id": "anthropic-tck", "kind": "anthropic" },
+      "credential": { "kind": "api_key", "key": "sk-ant-tck" },
+      "request": {
+        "model": "claude-haiku-4-5",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Weather in Oslo and Bergen?" }] },
+          {
+            "role": "assistant",
+            "content": [
+              { "kind": "thinking", "text": "Two cities, two calls.", "signature": "EqQBsig==" },
+              { "kind": "redacted_thinking", "data": "EmwKredacted==" },
+              { "kind": "text", "text": "I will check both." },
+              { "kind": "tool_use", "id": "call_a", "name": "get_weather", "input": { "city": "Oslo" } },
+              { "kind": "tool_use", "id": "call_b", "name": "get_weather", "input": { "city": "Bergen" } }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              { "kind": "tool_result", "tool_use_id": "call_a", "output": "Sunny", "is_error": false },
+              { "kind": "tool_result", "tool_use_id": "call_b", "output": "timed out", "is_error": true }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "properties": { "city": { "type": "string" } },
+              "required": ["city"],
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "find_places",
+            "description": "Find places near a city",
+            "input_schema": {
+              "type": "object",
+              "properties": { "near": { "type": "string" }, "limit": { "type": "integer" } },
+              "required": ["near"]
+            }
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-haiku-4-5",
+              "max_tokens": 1024,
+              "messages": [
+                { "role": "user", "content": [{ "type": "text", "text": "Weather in Oslo and Bergen?" }] },
+                {
+                  "role": "assistant",
+                  "content": [
+                    { "type": "thinking", "thinking": "Two cities, two calls.", "signature": "EqQBsig==" },
+                    { "type": "redacted_thinking", "data": "EmwKredacted==" },
+                    { "type": "text", "text": "I will check both." },
+                    { "type": "tool_use", "id": "call_a", "name": "get_weather", "input": { "city": "Oslo" } },
+                    { "type": "tool_use", "id": "call_b", "name": "get_weather", "input": { "city": "Bergen" } }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "content": [
+                    { "type": "tool_result", "tool_use_id": "call_a", "content": "Sunny", "is_error": false },
+                    { "type": "tool_result", "tool_use_id": "call_b", "content": "timed out", "is_error": true }
+                  ]
+                }
+              ],
+              "tools": [
+                {
+                  "name": "get_weather",
+                  "description": "Get the weather in a city",
+                  "input_schema": {
+                    "type": "object",
+                    "properties": { "city": { "type": "string" } },
+                    "required": ["city"],
+                    "additionalProperties": false
+                  }
+                },
+                {
+                  "name": "find_places",
+                  "description": "Find places near a city",
+                  "input_schema": {
+                    "type": "object",
+                    "properties": { "near": { "type": "string" }, "limit": { "type": "integer" } },
+                    "required": ["near"]
+                  }
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "msg_req",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-haiku-4-5",
+              "content": [{ "type": "text", "text": "Sunny in Oslo; Bergen timed out." }],
+              "stop_reason": "end_turn",
+              "usage": { "input_tokens": 50, "output_tokens": 9 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "Sunny in Oslo; Bergen timed out." }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "model_id": "claude-haiku-4-5"
+        }
+      }
     }
   ]
 }

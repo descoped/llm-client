@@ -443,7 +443,11 @@
         "wire/anthropic/streaming-error-event-rate-limit",
         "wire/anthropic/streaming-error-event-spend-limit-quota",
         "wire/anthropic/err-redirect-308-not-followed",
-        "wire/anthropic/reasoning-xhigh-sends-adaptive-effort"
+        "wire/anthropic/reasoning-xhigh-sends-adaptive-effort",
+        "wire/anthropic/request-required-tool",
+        "wire/anthropic/request-named-tool-after-tool-results",
+        "wire/anthropic/request-no-tool-json-schema",
+        "wire/anthropic/request-thinking-replayed"
       ]
     },
     {
@@ -493,7 +497,10 @@
         "wire/gemini/streaming-error-event-429-daily-quota",
         "wire/gemini/streaming-error-event-400-context-exceeded",
         "wire/gemini/reasoning-xhigh",
-        "wire/gemini/reasoning-max"
+        "wire/gemini/reasoning-max",
+        "wire/gemini/request-required-tool",
+        "wire/gemini/request-named-tool-after-tool-results",
+        "wire/gemini/request-no-tool-json-schema"
       ]
     },
     {
@@ -555,7 +562,11 @@
         "wire/openai-chat/length-cut-after-tool-name-unary",
         "wire/openai-chat/length-cut-after-tool-name-stream",
         "wire/openai-chat/length-cut-between-tool-calls-unary",
-        "wire/openai-chat/length-cut-between-tool-calls-stream"
+        "wire/openai-chat/length-cut-between-tool-calls-stream",
+        "wire/openai-chat/request-required-tool",
+        "wire/openai-chat/request-named-tool-after-tool-results",
+        "wire/openai-chat/request-no-tool-json-schema",
+        "wire/openai-chat/azure-request-named-tool-after-tool-results"
       ]
     },
     {
@@ -629,7 +640,10 @@
         "wire/openai-responses/err-stream-error-event-insufficient-quota",
         "wire/openai-responses/err-redirect-307-stream-not-followed",
         "wire/openai-responses/err-closed-while-waiting-for-admission",
-        "wire/openai-responses/reasoning-max"
+        "wire/openai-responses/reasoning-max",
+        "wire/openai-responses/request-required-tool",
+        "wire/openai-responses/request-named-tool-after-tool-results",
+        "wire/openai-responses/request-no-tool-json-schema"
       ]
     },
     {
@@ -662,7 +676,9 @@
         "wire/openrouter/err-200-choice-error",
         "wire/openrouter/err-stream-502-without-metadata",
         "wire/openrouter/err-stream-429-typed",
-        "wire/openrouter/err-200-error-body-context-exceeded"
+        "wire/openrouter/err-200-error-body-context-exceeded",
+        "wire/openrouter/request-named-tool-after-tool-results",
+        "wire/openrouter/request-no-tool-json-schema"
       ]
     },
     {
