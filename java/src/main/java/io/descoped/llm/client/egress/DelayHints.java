@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
 /** The delay hint and rate-limit reason of a failed attempt ({@code spec/v0.1.md} §6.2.4). */
@@ -36,6 +37,12 @@ final class DelayHints {
                     "credit_balance_exhausted",
                     "project_spend_limit_exceeded",
                     "organization_spend_limit_exceeded");
+
+    private static final String GEMINI_QUOTA_FAILURE = "type.googleapis.com/google.rpc.QuotaFailure";
+    private static final String GEMINI_RETRY_INFO = "type.googleapis.com/google.rpc.RetryInfo";
+
+    /** The largest protobuf {@code Duration}, in seconds. */
+    private static final long MAX_PROTO_DURATION_SECONDS = 315_576_000_000L;
 
     private DelayHints() {}
 
@@ -79,9 +86,24 @@ final class DelayHints {
                                     .flatMap(details -> details.getString("error_code"))
                                     .filter("enforced_spend_limit_reached"::equals)
                                     .isPresent();
-                    case GEMINI, OPENROUTER -> false;
+                    case GEMINI -> errorObject(body).filter(DelayHints::geminiQuota).isPresent();
+                    case OPENROUTER -> false;
                 };
         return quota ? RateLimitReason.QUOTA : RateLimitReason.RATE;
+    }
+
+    static Optional<Duration> bodyDelayHint(ProviderKind kind, byte[] body) {
+        Objects.requireNonNull(kind, "kind");
+        Objects.requireNonNull(body, "body");
+        return switch (kind) {
+            case GEMINI ->
+                    errorObject(body)
+                            .filter(error -> !geminiQuota(error))
+                            .flatMap(error -> googleDetails(error, GEMINI_RETRY_INFO).findFirst())
+                            .flatMap(retryInfo -> retryInfo.getString("retryDelay"))
+                            .flatMap(DelayHints::parseProtoDuration);
+            case OPENAI, OPENAI_COMPATIBLE, ANTHROPIC, OPENROUTER -> Optional.empty();
+        };
     }
 
     private static Optional<JsonValue.JsonObject> errorObject(byte[] body) {
@@ -90,6 +112,81 @@ final class DelayHints {
         } catch (IllegalArgumentException notJson) {
             return Optional.empty();
         }
+    }
+
+    /** The entries of a Google error's {@code details[]} whose {@code @type} is {@code typeUrl}. */
+    private static Stream<JsonValue.JsonObject> googleDetails(
+            JsonValue.JsonObject error, String typeUrl) {
+        return error.getArray("details").stream()
+                .flatMap(details -> details.elements().stream())
+                .flatMap(detail -> detail.asObject().stream())
+                .filter(detail -> detail.getString("@type").filter(typeUrl::equals).isPresent());
+    }
+
+    /**
+     * A Gemini {@code 429} is a quota when a {@code QuotaFailure} violation names the daily quota
+     * ({@code quotaId} containing {@code PerDay}) or a quota of {@code "0"} for the model on the
+     * caller's tier ({@code spec/v0.1.md} §6.2.4). The message text is never matched.
+     */
+    private static boolean geminiQuota(JsonValue.JsonObject error) {
+        return googleDetails(error, GEMINI_QUOTA_FAILURE)
+                .flatMap(failure -> failure.getArray("violations").stream())
+                .flatMap(violations -> violations.elements().stream())
+                .flatMap(violation -> violation.asObject().stream())
+                .anyMatch(
+                        violation ->
+                                violation.getString("quotaId")
+                                                .filter(id -> id.contains("PerDay"))
+                                                .isPresent()
+                                        || violation
+                                                .getString("quotaValue")
+                                                .filter("0"::equals)
+                                                .isPresent());
+    }
+
+    /**
+     * A protobuf JSON duration ({@code "39s"}, {@code "39.844676573s"}): whole seconds in ASCII
+     * digits, an optional {@code .} and one to nine digits, then {@code s}; at most the protobuf
+     * range. Rounded up to whole milliseconds.
+     */
+    private static Optional<Duration> parseProtoDuration(String text) {
+        if (!text.endsWith("s")) {
+            return Optional.empty();
+        }
+        String number = text.substring(0, text.length() - 1);
+        int dot = number.indexOf('.');
+        String whole = dot < 0 ? number : number.substring(0, dot);
+        String fraction = dot < 0 ? null : number.substring(dot + 1);
+        if (whole.isEmpty() || !asciiDigits(whole)) {
+            return Optional.empty();
+        }
+        long seconds;
+        try {
+            seconds = Long.parseLong(whole);
+        } catch (NumberFormatException overflow) {
+            return Optional.empty();
+        }
+        if (seconds > MAX_PROTO_DURATION_SECONDS) {
+            return Optional.empty();
+        }
+        long nanos = 0;
+        if (fraction != null) {
+            if (fraction.isEmpty() || fraction.length() > 9 || !asciiDigits(fraction)) {
+                return Optional.empty();
+            }
+            nanos = Long.parseLong(fraction + "0".repeat(9 - fraction.length()));
+        }
+        return Optional.of(Duration.ofMillis(seconds * 1000 + Math.ceilDiv(nanos, 1_000_000L)));
+    }
+
+    private static boolean asciiDigits(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c < '0' || c > '9') {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** The first value of the header named {@code lowerName}, matched case-insensitively. */

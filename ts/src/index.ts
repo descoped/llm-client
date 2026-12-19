@@ -35,7 +35,7 @@ export {
   type ProviderAuthMode,
   type ProviderCredentialKind,
 } from "./credential.js";
-export { rateLimitReason } from "./adapters/shared.js";
+export { bodyDelayHint, rateLimitReason } from "./adapters/shared.js";
 export {
   captureSafeHeaders,
   MAX_ERROR_BODY_BYTES,

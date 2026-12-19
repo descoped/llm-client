@@ -16,6 +16,7 @@ import {
   anthropic,
   assertNever,
   azureOpenai,
+  bodyDelayHint,
   captureSafeHeaders,
   coerceViaToolUse,
   collectStream,
@@ -654,6 +655,14 @@ function runRetryVectors(passed: string[], failed: string[]): void {
         const hint = parseDelayHint(headers, (c["now_epoch_s"] as number) * 1000);
         const got = hint === undefined ? null : Math.min(hint, c["cap_ms"] as number);
         ok = got === c["expected_ms"];
+        break;
+      }
+      case "body_delay_hint": {
+        const hint = bodyDelayHint(
+          c["provider_kind"] as ProviderKind,
+          new TextEncoder().encode(c["body"] as string),
+        );
+        ok = (hint ?? null) === c["expected_ms"];
         break;
       }
       case "rate_limit_reason":

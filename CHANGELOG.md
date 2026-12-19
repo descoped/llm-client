@@ -50,6 +50,17 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **All five languages:** a Gemini `429` for a spent daily quota (a `google.rpc.QuotaFailure` violation whose `quotaId`
+  contains `PerDay`) or for a model without quota on the caller's tier (`quotaValue` `"0"`) is `rate_limited` with
+  `reason: "quota"` and returns after one attempt, instead of being retried six times as a rate limit. A Gemini
+  per-minute rate limit is retried after the delay Gemini gives in the body's `google.rpc.RetryInfo.retryDelay`
+  (rounded up to whole milliseconds) when no `Retry-After` header gives one; the daily quota's `"1s"` is ignored. The
+  hint reaches the retry policy, the limiter and `retry_after_seconds` as a header's does. Neither rule reads the
+  message text (spec §6.2.4).
+- **All five languages:** an error event Gemini sends inside a stream after its `2xx` head
+  (`{"error": {"code": 503, "status": "UNAVAILABLE", …}}`) ends the stream with the typed error that body gives, such
+  as `transient` `503` with detail `UNAVAILABLE: …`, instead of a `parse` error about a missing finish reason. It is
+  not retried (spec §7).
 - **All five languages:** a `transient` error's `detail` no longer repeats the HTTP status, which is a field of
   its own: a Gemini `503` read `transient upstream error (503): 503: 503: The model is overloaded…` and now reads
   `transient upstream error (503): UNAVAILABLE: The model is overloaded…`. A Gemini error names its status

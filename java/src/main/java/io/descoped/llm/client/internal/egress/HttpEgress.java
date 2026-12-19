@@ -528,7 +528,11 @@ public final class HttpEgress implements AutoCloseable {
         }
     }
 
-    /** Reads a non-{@code 2xx} response's bounded error body and classifies it. */
+    /**
+     * Reads a non-{@code 2xx} response's bounded error body and classifies it. The delay hint is the
+     * headers', else, for a {@code 429}, the body's ({@code spec/v0.1.md} §6.2.4); it reaches the
+     * error, the retry policy and the limiter alike.
+     */
     private Failure readFailure(
             HttpResponse<RawByteStream> resp,
             Duration duration,
@@ -546,6 +550,10 @@ public final class HttpEgress implements AutoCloseable {
             byte[] body =
                     drainStream(
                             resp.body(), cancel, bodyDeadline, bounds.phase(), MAX_ERROR_BODY_BYTES);
+            // A header hint wins; a 429's body may give one (spec §6.2.4).
+            if (retryAfter == null && status == 429) {
+                retryAfter = RetryPolicy.bodyDelayHint(kind, body).orElse(null);
+            }
             error = classify.classify(new ErrorResponse(status, headers, body, retryAfter, kind));
         } catch (LlmProviderException ex) {
             error = ex.error();

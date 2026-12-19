@@ -127,6 +127,7 @@ from descoped_llm_client import (
     UpstreamTimeoutPhase,
     anthropic,
     azure_openai,
+    body_delay_hint,
     capture_safe_headers,
     coerce_via_tool_use,
     collect_stream,
@@ -541,6 +542,9 @@ def _run_retry_vectors(root: pathlib.Path, passed: list[str], failed: list[str])
             headers = httpx.Headers(list(case["headers"].items()), encoding="utf-8")
             hint = parse_delay_hint(headers, float(case["now_epoch_s"]))
             got = None if hint is None else min(hint, case["cap_ms"])
+            ok = got == case["expected_ms"]
+        elif op == "body_delay_hint":
+            got = body_delay_hint(ProviderKind(case["provider_kind"]), case["body"].encode("utf-8"))
             ok = got == case["expected_ms"]
         elif op == "rate_limit_reason":
             reason = rate_limit_reason(

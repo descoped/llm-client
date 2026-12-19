@@ -82,6 +82,27 @@ deployments configured with `deployment` and `api_version`. Setting both Azure f
 deployment URL, sends `api-key` and `max_completion_tokens`, and requires a credential even on loopback. The Chat
 Completions adapter ignores `reasoning` and `reasoning_content` fields in responses and streams.
 
+## Gemini under load
+
+Google's Gemini Developer API answers a share of requests with `503 UNAVAILABLE` when its shared capacity for a model
+runs short, also while it serves most requests and whatever your own quota. Google states that these are unrelated to
+your quota and asks callers to retry with backoff.
+
+- **Retry the `503`s with `ResilientRetry`.** The default `RateLimitRetry` retries only `429` rate limits, the same for
+  every vendor, so a Gemini `503` returns as `transient` after one attempt. Pass `ResilientRetry` to retry it with
+  backoff; its retry budget makes calls fail at once in a real outage. See
+  [Retries and timeouts](retries-and-timeouts.md#retry-policies).
+- **A `429` says which limit it is.** A per-minute rate limit is `rate_limited` with reason `rate` and is retried
+  after the delay Gemini gives in its body. A spent daily quota, or a model without quota on your tier, is reason
+  `quota` and returns at once: waiting minutes does not cure it.
+- **A limiter does not prevent `503`s.** Your concurrency does not cause them, so `AimdLimiter` does not count them; it
+  lowers its limit only on a `429` rate limit. See [Limiters](limiters.md).
+- **Thinking takes time.** A model that thinks before it writes may take minutes over one answer. The default
+  `unary_deadline` is `600 s`; a stream is bounded by `stream_idle` between bytes instead, and Gemini may stay silent
+  while it thinks unless you ask for thought summaries (`reasoning`).
+- **An error can arrive mid-stream.** Gemini may end a stream it has started with an error event, such as a `503`.
+  The stream fails with that typed error, and nothing is retried after the `2xx` head.
+
 ## Example
 
 The Python example below validates an Azure OpenAI profile, constructs a provider with `create_provider`, closes the

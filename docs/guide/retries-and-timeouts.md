@@ -135,13 +135,18 @@ The adapter reads both from the attempt's response.
 
 - **Delay hint.** On any non-`2xx` response, `retry-after-ms` (an unsigned integer of milliseconds) wins over
   `Retry-After` (unsigned delta-seconds, or an RFC 9110 HTTP-date where a past date is `0`). Values are trimmed of
-  ASCII space and tab; a negative, decimal, non-ASCII or unparseable value is no hint.
+  ASCII space and tab; a negative, decimal, non-ASCII or unparseable value is no hint. A Gemini `429` rate limit
+  without such a header takes its hint from the body: the `retryDelay` of its `google.rpc.RetryInfo` detail (`"39s"`,
+  `"39.844676573s"`), rounded up to whole milliseconds.
 - **Reason of a `429`.** `quota` when the error body says the account's credit, spend or billing limit is reached,
   else `rate`. For `openai` and `openai_compatible` that is `error.code` `insufficient_quota`,
   `credit_balance_exhausted`, `project_spend_limit_exceeded` or `organization_spend_limit_exceeded`; for `anthropic`,
-  `error.details.error_code` `enforced_spend_limit_reached`. `gemini` and `openrouter` always give `rate`.
+  `error.details.error_code` `enforced_spend_limit_reached`; for `gemini`, a `google.rpc.QuotaFailure` detail with a
+  violation whose `quotaId` contains `PerDay` (the daily quota) or whose `quotaValue` is `"0"` (no quota for the model
+  on your tier). A Gemini quota takes no hint from its body: Google states `1s` on a spent daily quota, which no
+  short wait cures. `openrouter` always gives `rate`. The message text is never matched.
 - **Mid-stream rate limit.** A rate limit a vendor reports inside a stream after its `2xx` head is `rate_limited` with
-  reason `rate` and no hint, and is never retried.
+  no hint, its reason read from the event as from a body, and is never retried.
 
 `rate_limited` carries the reason and `retry_after_seconds`, the hint rounded up to whole seconds; see
 [Errors](errors.md).

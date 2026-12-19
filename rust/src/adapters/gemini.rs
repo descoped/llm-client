@@ -688,10 +688,9 @@ fn translate_gemini_sse(
     if let Some(err) = val.get("error").and_then(Value::as_object) {
         let status = err
             .get("code")
-            .and_then(Value::as_u64)
-            .and_then(|code| u16::try_from(code).ok())
-            .filter(|code| (400..=599).contains(code))
-            .unwrap_or(500);
+            .and_then(Value::as_f64)
+            .filter(|code| code.fract() == 0.0 && (400.0..=599.0).contains(code))
+            .map_or(500, |code| code as u16);
         return Err(classify_gemini_error(
             &ErrorResponse {
                 status,

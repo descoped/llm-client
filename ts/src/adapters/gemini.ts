@@ -47,6 +47,8 @@ import {
   sumTokenCounts,
 } from "./shared.js";
 
+const utf8Encoder = new TextEncoder();
+
 export const GEMINI_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com";
 
 const DEFAULT_GEMINI_CAPABILITIES: readonly ProviderCapability[] = [
@@ -190,7 +192,9 @@ export class GeminiProvider implements LlmProvider {
     );
 
     const initial: StreamingChunk[] = [{ kind: "model_id", model: request.model }];
-    return this.#egress.createSseStream(head, initial, signal, translateGeminiSse);
+    return this.#egress.createSseStream(head, initial, signal, (ev) =>
+      translateGeminiSse(ev, request.model),
+    );
   }
 
   async listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]> {
@@ -681,7 +685,7 @@ function parseGeminiBody(val: unknown, fallbackModel: string): LlmResponse {
   };
 }
 
-function translateGeminiSse(ev: SseEvent): StreamingChunk[] {
+function translateGeminiSse(ev: SseEvent, model: string): StreamingChunk[] {
   const data = ev.data.trim();
   if (data.length === 0) {
     return [];
@@ -697,6 +701,19 @@ function translateGeminiSse(ev: SseEvent): StreamingChunk[] {
   const root = asRecord(val);
   if (root === undefined) {
     return [];
+  }
+
+  // An error after the 2xx head ends the stream as that body would end a non-2xx response whose
+  // status is its code (spec §7), without a delay hint; nothing is retried.
+  const err = asRecord(root["error"]);
+  if (err !== undefined) {
+    const code = err["code"];
+    const status =
+      typeof code === "number" && Number.isInteger(code) && code >= 400 && code <= 599 ? code : 500;
+    throw classifyGeminiError(
+      { status, body: utf8Encoder.encode(data), retryAfterMs: undefined, kind: "gemini" },
+      model,
+    );
   }
 
   const chunks: StreamingChunk[] = [];

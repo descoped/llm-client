@@ -234,6 +234,7 @@ seconds.
 | Reason on the error | `RateLimited { reason, .. }` | `reason` | `RateLimitedErrorDetail.reason` | `RateLimited.reason()` | `RateLimitReason` field |
 | Read the delay hint | `parse_delay_hint` | `parseDelayHint` | `parse_delay_hint` | `RetryPolicy.parseDelayHint` | `ParseDelayHint` |
 | Read the `429` reason | `rate_limit_reason` | `rateLimitReason` | `rate_limit_reason` | `RetryPolicy.rateLimitReason` | `RateLimitReasonFor` |
+| Read a `429` body's delay hint | `body_delay_hint` | `bodyDelayHint` (milliseconds) | `body_delay_hint` (milliseconds) | `RetryPolicy.bodyDelayHint` | `BodyDelayHint` (milliseconds) |
 
 ## Cassettes
 

@@ -62,8 +62,10 @@ public interface RetryPolicy {
     /**
      * The {@code reason} of a {@code 429} ({@code spec/v0.1.md} §6.2.4): {@link
      * RateLimitReason#QUOTA} when the error body says the account's credit, spend or billing limit
-     * is reached, else {@link RateLimitReason#RATE}. A body that is not JSON, or lacks the vendor's
-     * field, gives {@code RATE}.
+     * is reached, else {@link RateLimitReason#RATE}. For Gemini that is a {@code QuotaFailure}
+     * violation whose {@code quotaId} contains {@code PerDay} or whose {@code quotaValue} is the
+     * string {@code "0"}. A body that is not JSON, or lacks the vendor's field, gives {@code RATE};
+     * the message text is never matched.
      *
      * @param kind the provider's wire kind
      * @param body the {@code 429}'s error body
@@ -71,5 +73,21 @@ public interface RetryPolicy {
      */
     static RateLimitReason rateLimitReason(ProviderKind kind, byte[] body) {
         return DelayHints.rateLimitReason(kind, body);
+    }
+
+    /**
+     * The delay hint a {@code 429}'s body gives when its headers give none ({@code spec/v0.1.md}
+     * §6.2.4): a Gemini {@code RetryInfo.retryDelay} on a rate limit, the first such entry of {@code
+     * error.details[]}. It is a protobuf JSON duration (ASCII digits for whole seconds, optionally
+     * {@code .} and one to nine digits, then {@code s}; at most {@code 315576000000} seconds),
+     * rounded up to whole milliseconds; any other form is no hint. Every other vendor, and a Gemini
+     * quota ({@link #rateLimitReason} {@link RateLimitReason#QUOTA}), gives none.
+     *
+     * @param kind the provider's wire kind
+     * @param body the {@code 429}'s error body
+     * @return the hint, or empty when there is none
+     */
+    static Optional<Duration> bodyDelayHint(ProviderKind kind, byte[] body) {
+        return DelayHints.bodyDelayHint(kind, body);
     }
 }

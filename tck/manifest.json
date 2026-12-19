@@ -478,7 +478,9 @@
         "wire/gemini/streaming-error-event-503",
         "wire/gemini/streaming-error-event-429",
         "wire/gemini/streaming-error-event-400",
-        "wire/gemini/streaming-error-event-without-code-is-500"
+        "wire/gemini/streaming-error-event-without-code-is-500",
+        "wire/gemini/streaming-error-event-code-whole-number",
+        "wire/gemini/streaming-error-event-code-fraction-is-500"
       ]
     },
     {
