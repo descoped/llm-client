@@ -37,9 +37,10 @@ from descoped_llm_client.types import ProviderKind, TokenUsage
 if TYPE_CHECKING:
     from descoped_llm_client.provider import CancellationToken
 
-DEFAULT_INITIAL_LIMIT: int = 4
 DEFAULT_MIN_LIMIT: int = 1
 DEFAULT_MAX_LIMIT: int = 64
+#: The limit stays open until a vendor says it is busy.
+DEFAULT_INITIAL_LIMIT: int = DEFAULT_MAX_LIMIT
 DEFAULT_DECREASE_FACTOR: float = 0.7
 DEFAULT_HINTED_DECREASE_FACTOR: float = 0.5
 DEFAULT_MAX_PAUSE: float = 60.0
@@ -246,7 +247,9 @@ def _ceil_seconds(ms: int) -> int:
 
 
 def _is_busy(error: LlmProviderError) -> bool:
-    """A busy answer is `rate_limited` with reason `rate`, or `transient`."""
+    """A busy answer is `rate_limited` with reason `rate`; anything else, `transient` included,
+    only frees the place (spec §6.2.6): a `5xx` or overload answer reports the vendor's shared
+    capacity, which this caller's concurrency does not move."""
     detail = error.detail
     match detail:
         case RateLimitedErrorDetail(reason=reason):
@@ -257,10 +260,9 @@ def _is_busy(error: LlmProviderError) -> bool:
                     return False
                 case _:
                     assert_never(reason)
-        case TransientErrorDetail():
-            return True
         case (
-            CancelledErrorDetail()
+            TransientErrorDetail()
+            | CancelledErrorDetail()
             | ConfigurationErrorDetail()
             | CapabilityUnsupportedErrorDetail()
             | ContextExceededErrorDetail()

@@ -4,6 +4,7 @@
 
 import { LlmClientError, type LlmProviderError, type RateLimitReason } from "./error.js";
 import { assertNever } from "./exhaustive.js";
+import type { CallInfo } from "./limiter.js";
 import type { Operation } from "./observer.js";
 import type { ProviderKind } from "./profile.js";
 
@@ -12,6 +13,9 @@ export const DEFAULT_BACKOFF_BASE_MS = 500;
 export const DEFAULT_BACKOFF_CEILING_MS = 8_000;
 export const DEFAULT_MAX_RETRY_AFTER_MS = 60_000;
 export const DEFAULT_MAX_ELAPSED_MS = 120_000;
+export const DEFAULT_BUDGET_CAPACITY = 500;
+export const DEFAULT_BUDGET_RETRY_COST = 5;
+export const DEFAULT_BUDGET_SUCCESS_CREDIT = 1;
 
 /** What a policy sees of one failed attempt. */
 export interface RetryContext {
@@ -43,11 +47,17 @@ export type RetryDecision =
   | { readonly kind: "retry"; readonly delay_ms: number; readonly source: RetrySource };
 
 /**
- * Decides whether a failed attempt is retried. `decide` is synchronous, must not block, and is called
- * concurrently from many calls. A throw (or a returned promise) is contained and counts as `stop`.
+ * Decides whether a failed attempt is retried. `decide` and `onSuccess` are synchronous, must not block,
+ * and are called concurrently from many calls. A throw (or a returned promise) inside `decide` is
+ * contained and counts as `stop`; one inside `onSuccess` is contained and ignored.
  */
 export interface RetryPolicy {
   decide(context: RetryContext): RetryDecision;
+  /**
+   * Called once for each attempt that gets a `2xx` response head, whatever follows it, so a policy can
+   * keep state across calls (spec §6.2.2). Optional: leaving it out does nothing.
+   */
+  onSuccess?(info: CallInfo): void;
 }
 
 /** The parameters both shipped retrying policies share (§6.2.3); every field is optional. */
@@ -62,9 +72,19 @@ export interface RetryParams {
   readonly random?: () => number;
 }
 
-/** `ResilientRetry`'s parameters: the shared ones and the bound on a call's elapsed time. */
+/**
+ * `ResilientRetry`'s parameters: the shared ones, the bound on a call's elapsed time, and the retry
+ * budget (§6.2.3), a count of tokens that each retry of `transient` or `http` spends and each success
+ * refills. The budget parameters are integers `>= 0`.
+ */
 export interface ResilientRetryParams extends RetryParams {
   readonly maxElapsedMs?: number;
+  /** The tokens the budget starts with and never exceeds. */
+  readonly budgetCapacity?: number;
+  /** The tokens a retry of `transient` or `http` takes; `0` turns the budget off. */
+  readonly budgetRetryCost?: number;
+  /** The tokens each `onSuccess` adds. */
+  readonly budgetSuccessCredit?: number;
 }
 
 const STOP: RetryDecision = { kind: "stop" };
@@ -77,7 +97,13 @@ const RETRY_PARAM_KEYS: ReadonlySet<string> = new Set([
   "random",
 ]);
 
-const RESILIENT_PARAM_KEYS: ReadonlySet<string> = new Set([...RETRY_PARAM_KEYS, "maxElapsedMs"]);
+const RESILIENT_PARAM_KEYS: ReadonlySet<string> = new Set([
+  ...RETRY_PARAM_KEYS,
+  "maxElapsedMs",
+  "budgetCapacity",
+  "budgetRetryCost",
+  "budgetSuccessCredit",
+]);
 
 /** Refuses anything but a plain object whose keys are all known. */
 export function requireParamsObject(
@@ -114,6 +140,15 @@ export function durationMsParam(
   return value;
 }
 
+/** A count parameter: an integer `>= 0`. */
+function countParam(value: unknown, defaultValue: number, owner: string, field: string): number {
+  const count = value ?? defaultValue;
+  if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) {
+    throw LlmClientError.configuration(`${owner}.${field} must be an integer >= 0`);
+  }
+  return count;
+}
+
 class SharedParams {
   readonly maxRetries: number;
   readonly backoffBaseMs: number;
@@ -122,11 +157,7 @@ class SharedParams {
   readonly random: () => number;
 
   constructor(params: Record<string, unknown>, owner: string) {
-    const maxRetries = params["maxRetries"] ?? DEFAULT_MAX_RETRIES;
-    if (typeof maxRetries !== "number" || !Number.isSafeInteger(maxRetries) || maxRetries < 0) {
-      throw LlmClientError.configuration(`${owner}.maxRetries must be an integer >= 0`);
-    }
-    this.maxRetries = maxRetries;
+    this.maxRetries = countParam(params["maxRetries"], DEFAULT_MAX_RETRIES, owner, "maxRetries");
     this.backoffBaseMs = durationMsParam(
       params["backoffBaseMs"],
       DEFAULT_BACKOFF_BASE_MS,
@@ -207,20 +238,53 @@ export class RateLimitRetry implements RetryPolicy {
   }
 }
 
-/** Retries `rate_limited` with reason `rate`, `transient` and `http`, within `maxElapsedMs`. */
+/**
+ * Retries `rate_limited` with reason `rate`, `transient` and `http`, within `maxElapsedMs`; the retries
+ * of `transient` and `http` are paid from a retry budget that successes refill. The budget belongs to
+ * the instance and is shared by every call that uses it.
+ */
 export class ResilientRetry implements RetryPolicy {
   readonly #params: SharedParams;
   readonly #maxElapsedMs: number;
+  readonly #budgetCapacity: number;
+  readonly #budgetRetryCost: number;
+  readonly #budgetSuccessCredit: number;
+  #budgetTokens: number;
 
   constructor(params: ResilientRetryParams = {}) {
-    const checked = requireParamsObject(params, RESILIENT_PARAM_KEYS, "ResilientRetry");
-    this.#params = new SharedParams(checked, "ResilientRetry");
+    const owner = "ResilientRetry";
+    const checked = requireParamsObject(params, RESILIENT_PARAM_KEYS, owner);
+    this.#params = new SharedParams(checked, owner);
     this.#maxElapsedMs = durationMsParam(
       checked["maxElapsedMs"],
       DEFAULT_MAX_ELAPSED_MS,
-      "ResilientRetry",
+      owner,
       "maxElapsedMs",
     );
+    this.#budgetCapacity = countParam(
+      checked["budgetCapacity"],
+      DEFAULT_BUDGET_CAPACITY,
+      owner,
+      "budgetCapacity",
+    );
+    this.#budgetRetryCost = countParam(
+      checked["budgetRetryCost"],
+      DEFAULT_BUDGET_RETRY_COST,
+      owner,
+      "budgetRetryCost",
+    );
+    this.#budgetSuccessCredit = countParam(
+      checked["budgetSuccessCredit"],
+      DEFAULT_BUDGET_SUCCESS_CREDIT,
+      owner,
+      "budgetSuccessCredit",
+    );
+    this.#budgetTokens = this.#budgetCapacity;
+  }
+
+  /** The tokens the retry budget holds now. */
+  get budgetTokens(): number {
+    return this.#budgetTokens;
   }
 
   decide(context: RetryContext): RetryDecision {
@@ -231,7 +295,33 @@ export class ResilientRetry implements RetryPolicy {
     if (next === undefined || context.elapsed_ms + next.delayMs > this.#maxElapsedMs) {
       return STOP;
     }
+    if (budgeted(context.error) && !this.#takeBudget()) {
+      return STOP;
+    }
     return { kind: "retry", delay_ms: next.delayMs, source: next.source };
+  }
+
+  onSuccess(_info: CallInfo): void {
+    this.#budgetTokens = Math.min(
+      this.#budgetTokens + this.#budgetSuccessCredit,
+      this.#budgetCapacity,
+    );
+  }
+
+  /**
+   * Takes `budgetRetryCost` tokens if there are that many. JavaScript runs `decide` to completion on
+   * one thread, so concurrent calls never take more than the budget holds.
+   */
+  #takeBudget(): boolean {
+    const cost = this.#budgetRetryCost;
+    if (cost === 0) {
+      return true;
+    }
+    if (this.#budgetTokens < cost) {
+      return false;
+    }
+    this.#budgetTokens -= cost;
+    return true;
   }
 }
 
@@ -239,6 +329,28 @@ export class ResilientRetry implements RetryPolicy {
 export class NoRetry implements RetryPolicy {
   decide(_context: RetryContext): RetryDecision {
     return STOP;
+  }
+}
+
+/** Whether a retry of this error is paid from `ResilientRetry`'s budget: `transient` and `http` only. */
+function budgeted(error: LlmProviderError): boolean {
+  switch (error.kind) {
+    case "transient":
+    case "http":
+      return true;
+    case "rate_limited":
+    case "cancelled":
+    case "configuration":
+    case "capability_unsupported":
+    case "context_exceeded":
+    case "filtered":
+    case "upstream_timeout":
+    case "status":
+    case "parse":
+    case "internal":
+      return false;
+    default:
+      return assertNever(error, "unhandled LlmProviderError");
   }
 }
 

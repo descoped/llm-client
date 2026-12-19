@@ -1,11 +1,13 @@
 package io.descoped.llm.client;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import io.descoped.llm.client.egress.RateLimitRetry;
 import io.descoped.llm.client.egress.ResilientRetry;
+import io.descoped.llm.client.egress.RetryBudgetParams;
 import io.descoped.llm.client.egress.RetryParams;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
@@ -65,8 +67,29 @@ class ClientOptionsTest {
         LlmProviderException ex =
                 assertThrows(
                         LlmProviderException.class,
-                        () -> new ResilientRetry(RetryParams.DEFAULTS, Duration.ofMillis(-1)));
+                        () ->
+                                new ResilientRetry(
+                                        RetryParams.DEFAULTS,
+                                        Duration.ofMillis(-1),
+                                        RetryBudgetParams.DEFAULTS));
         assertInstanceOf(LlmProviderError.Configuration.class, ex.error());
+        List<Supplier<RetryBudgetParams>> invalidBudgets =
+                List.of(
+                        () -> new RetryBudgetParams(-1, 5, 1),
+                        () -> new RetryBudgetParams(500, -1, 1),
+                        () -> new RetryBudgetParams(500, 5, -1));
+        for (Supplier<RetryBudgetParams> budget : invalidBudgets) {
+            LlmProviderException refused = assertThrows(LlmProviderException.class, budget::get);
+            assertInstanceOf(LlmProviderError.Configuration.class, refused.error());
+        }
+    }
+
+    @Test
+    void theDefaultsMatchTheSpec() {
+        assertEquals(Duration.ofSeconds(600), ClientOptions.DEFAULTS.unaryDeadline());
+        assertEquals(64, AimdParams.DEFAULTS.initialLimit());
+        assertEquals(new RetryBudgetParams(500, 5, 1), new ResilientRetry().budget());
+        assertEquals(500, new ResilientRetry().budgetTokens());
     }
 
     @Test

@@ -41,8 +41,8 @@ pub use provider::{
     ChunkStream, ClientOptions, LlmProvider, MAX_MODEL_LIST_PAGES, collect_stream, preflight_check,
 };
 pub use retry::{
-    NoRetry, RandomSource, RateLimitRetry, ResilientRetry, RetryContext, RetryDecision,
-    RetryParams, RetryPolicy, RetrySource, default_random,
+    NoRetry, RandomSource, RateLimitRetry, ResilientRetry, RetryBudgetParams, RetryContext,
+    RetryDecision, RetryParams, RetryPolicy, RetrySource, default_random,
 };
 pub use routing::{
     CatalogReconciliation, ResolvedModelRoute, reconcile_catalog, refuse_ambiguous_routes,

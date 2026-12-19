@@ -87,7 +87,6 @@ from descoped_llm_client import (
     RetryDecision,
     RetryDecisionRetry,
     RetryDecisionStop,
-    RetryPolicy,
     RetrySource,
     Role,
     SafetyCategory,
@@ -552,6 +551,8 @@ def _run_retry_vectors(root: pathlib.Path, passed: list[str], failed: list[str])
             policy = _build_shipped_policy(case["policy"])
             decision = policy.decide(_retry_context_from(case["context"]))
             ok = _decision_projection(decision) == case["expected"]
+        elif op == "decide_sequence":
+            ok = _run_decide_sequence(cid, case)
         elif op == "construct_policy":
             try:
                 _build_shipped_policy(case["policy"])
@@ -569,14 +570,32 @@ def _run_retry_vectors(root: pathlib.Path, passed: list[str], failed: list[str])
             failed.append(cid)
 
 
+def _run_decide_sequence(cid: str, case: dict[str, Any]) -> bool:
+    """Runs `decide` and `on_success` steps in order on one policy instance (spec §8.1); a step
+    with `repeat: N` runs N times with the same expectation."""
+    policy = _build_shipped_policy(case["policy"])
+    ok = True
+    for n, step in enumerate(case["steps"]):
+        for _ in range(step.get("repeat", 1)):
+            if "success" in step:
+                policy.on_success(_call_info_from(step["success"]))
+                continue
+            decision = policy.decide(_retry_context_from(step["decide"]))
+            if _decision_projection(decision) != step["expected"]:
+                print(f"{cid}: step {n} decided otherwise", file=sys.stderr)
+                ok = False
+    return ok
+
+
 def _seconds_from_ms(params: dict[str, Any], name: str) -> dict[str, float]:
     """A TCK `<name>_ms` duration as the keyword argument `<name>` in seconds, when present."""
     key = f"{name}_ms"
     return {name: params[key] / 1000.0} if key in params else {}
 
 
-def _build_shipped_policy(params: dict[str, Any]) -> RetryPolicy:
-    """A shipped policy from its TCK form: `kind`, durations in `_ms`, and `random` fixing `r`."""
+def _build_shipped_policy(params: dict[str, Any]) -> RateLimitRetry | ResilientRetry | NoRetry:
+    """A shipped policy from its TCK form: `kind`, durations in `_ms`, `random` fixing `r`, and
+    the retry budget's integers for `resilient`."""
     kwargs: dict[str, Any] = {}
     if "max_retries" in params:
         kwargs["max_retries"] = params["max_retries"]
@@ -589,6 +608,9 @@ def _build_shipped_policy(params: dict[str, Any]) -> RetryPolicy:
     if kind == "rate_limit":
         return RateLimitRetry(**kwargs)
     if kind == "resilient":
+        for name in ("budget_capacity", "budget_retry_cost", "budget_success_credit"):
+            if name in params:
+                kwargs[name] = params[name]
         return ResilientRetry(**kwargs, **_seconds_from_ms(params, "max_elapsed"))
     if kind == "none":
         return NoRetry()
@@ -1013,11 +1035,15 @@ class _Recorder:
 
 class _ScriptedPolicy:
     """A caller's own policy (spec §8.2): returns the scripted decisions in order, then a stop,
-    and records every context it receives."""
+    and records every context it receives and every `on_success` call."""
 
     def __init__(self, decisions: list[RetryDecision]) -> None:
         self.decisions: deque[RetryDecision] = deque(decisions)
         self.contexts: list[dict[str, Any]] = []
+        self.successes: list[dict[str, Any]] = []
+
+    def on_success(self, info: CallInfo) -> None:
+        self.successes.append(_call_info_projection(info))
 
     def decide(self, context: RetryContext) -> RetryDecision:
         recorded: dict[str, Any] = {
@@ -1070,11 +1096,18 @@ def _check_retry_parts(
     policy: _ScriptedPolicy | None,
     limiter: _RecordingLimiter | None,
 ) -> None:
-    """`expected.policy_contexts` and `expected.limiter_events` (spec §8.2), compared exactly."""
+    """`expected.policy_contexts`, `expected.policy_successes` and `expected.limiter_events`
+    (spec §8.2), compared exactly."""
     if "policy_contexts" in expected:
         assert policy is not None, "policy_contexts without a scripted policy"
         assert policy.contexts == expected["policy_contexts"], (
             f"policy_contexts mismatch\ngot: {policy.contexts}\nexp: {expected['policy_contexts']}"
+        )
+    if "policy_successes" in expected:
+        assert policy is not None, "policy_successes without a scripted policy"
+        assert policy.successes == expected["policy_successes"], (
+            f"policy_successes mismatch\ngot: {policy.successes}\n"
+            f"exp: {expected['policy_successes']}"
         )
     if "limiter_events" in expected:
         assert limiter is not None, "limiter_events without a recording limiter"

@@ -82,7 +82,7 @@ disagrees with a TCK case, fix the language, not the fixture, unless `spec/v0.1.
 - **Streaming & SSE:** bounded WHATWG-subset SSE parser (`MAX_SSE_LINE_BYTES = 1 MiB`) + one normative `StreamAggregator`
   producing the exact same `LlmResponse` (including `FinishReason`) as `dispatch()`. Every `AggregatorError` maps to
   `LlmProviderError.parse`.
-- **Egress & errors:** configurable timeouts (`connect = 30 s`, `unary_deadline = 120 s`, `awaiting_response = 600 s`,
+- **Egress & errors:** configurable timeouts (`connect = 30 s`, `unary_deadline = 600 s`, `awaiting_response = 600 s`,
   `stream_idle = 600 s` on raw wire bytes). Retries follow the pluggable `RetryPolicy` (spec §6.2): the default
   `RateLimitRetry` retries only a `429` rate limit (`reason: rate`; max 6 retries, a `retry-after-ms` or `Retry-After`
   delay hint capped at `60 s`, else equal-jitter `0.5 s`..`8 s` backoff with an injectable random source, re-invoking

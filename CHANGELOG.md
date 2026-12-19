@@ -6,6 +6,10 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Changed
 
+- **All five languages:** the default `unary_deadline` is `600 s`, as long as `awaiting_response`, instead of `120 s`.
+  A model that thinks before it writes can take minutes over one healthy answer; at `120 s` such calls ended as
+  `upstream_timeout` while the vendor was still working. `ResilientRetry`'s `max_elapsed` stays `120 s`, so retries stop
+  being started after two minutes while one long attempt may finish. Callers that set `unary_deadline` see no change.
 - **Breaking, all five languages:** `ClientOptions.retry_policy` replaces `max_rate_limit_retries`,
   `retry_backoff_base`, `retry_backoff_ceiling` and `max_retry_after`. The values are now parameters of the shipped
   `RateLimitRetry`, which stays the default with today's semantics: only a `429` rate limit is retried, at most 6
@@ -24,9 +28,13 @@ All notable changes to `descoped/llm-client` are documented here.
   attempt is tried again; an optional `ClientOptions.limiter` admits each attempt. Both are vendor- and model-neutral:
   each adapter reads its vendor's delay hint and the reason of a `429` into the typed error first. Shipped:
   `RateLimitRetry` (the default), `ResilientRetry` (opt-in: also `5xx`, overload and transport errors before a `2xx`
-  head, bounded by `max_elapsed`), `NoRetry`, and `AimdLimiter`, an additive-increase, multiplicative-decrease
-  concurrency limit per profile and model that pauses for a vendor's delay hint. Its rules are the public, clock-driven
-  `AimdCore`. A caller may pass its own policy or limiter; nothing is retried after a `2xx` head, and `cancelled`,
+  head, bounded by `max_elapsed` and by a retry budget shared by every call that uses the policy: 500 tokens, 5 per
+  retry of a `5xx` or transport error, 1 back for each success, so a vendor's background rate of overload answers is
+  retried indefinitely while an outage fails calls at once after 100 retries), `NoRetry`, and `AimdLimiter`, an
+  additive-increase, multiplicative-decrease concurrency limit per profile and model that starts open at 64, is cut
+  only by a `429` rate limit (a `5xx` reports the vendor's shared capacity, which the caller's concurrency does not
+  move) and pauses for a vendor's delay hint. Its rules are the public, clock-driven `AimdCore`. A policy may keep
+  state across calls through `on_success`, called once for each attempt that gets a `2xx` head. A caller may pass its own policy or limiter; nothing is retried after a `2xx` head, and `cancelled`,
   `3xx` and pre-flight refusals are never retried. The TCK pins the plug-in points too: a scripted policy and a
   recording limiter check the exact `RetryContext`, `acquire` and `release` sequence in every language.
 - **All five languages:** `rate_limited` carries `reason`: `rate`, `quota` (the account's credit or spend limit) or

@@ -4758,6 +4758,226 @@
           "status": 400
         }
       }
+    },
+    {
+      "id": "wire/openai-responses/scripted-policy-on-success",
+      "description": "The egress calls the policy's on_success once for the attempt that got a 2xx head, with its CallInfo, and never for a failed one",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "retry_policy": {
+          "kind": "scripted",
+          "decisions": [
+            {
+              "retry": {
+                "delay_ms": 0,
+                "source": "backoff"
+              }
+            }
+          ]
+        }
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 503,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "The server is overloaded",
+                "type": "service_unavailable_error",
+                "code": "server_is_overloaded"
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "model": "gpt-6.2-sol",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "Pong"
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 3,
+                "output_tokens": 2
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Pong"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 3,
+            "output_tokens": 2,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
+        },
+        "policy_contexts": [
+          {
+            "operation": "dispatch",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "attempt": 1,
+            "error": {
+              "kind": "transient",
+              "status": 503
+            }
+          }
+        ],
+        "policy_successes": [
+          {
+            "operation": "dispatch",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/openai-responses/scripted-policy-on-success-stream-head",
+      "description": "A stream's attempt is a success at its 2xx head: on_success is called once even when the stream then fails, and the policy is not consulted after the head",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "retry_policy": {
+          "kind": "scripted",
+          "decisions": []
+        }
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: response.created\ndata: {\"response\":{\"id\":\"resp_s1\",\"model\":\"gpt-6.2-sol\"}}\n\n"
+              },
+              {
+                "data": "event: response.output_text.delta\ndata: {\"output_index\":0,\"delta\":\"Po\"}\n\n"
+              },
+              {
+                "data": "event: error\ndata: {\"type\":\"error\",\"code\":\"server_error\",\"message\":\"boom\"}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "transient",
+          "status": 500
+        },
+        "policy_contexts": [],
+        "policy_successes": [
+          {
+            "operation": "dispatch_stream",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol"
+          }
+        ]
+      }
     }
   ]
 }

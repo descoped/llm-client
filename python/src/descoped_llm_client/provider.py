@@ -31,7 +31,7 @@ from descoped_llm_client.types import (
 )
 
 DEFAULT_CONNECT_TIMEOUT: float = 30.0
-DEFAULT_UNARY_DEADLINE: float = 120.0
+DEFAULT_UNARY_DEADLINE: float = 600.0
 DEFAULT_AWAITING_RESPONSE: float = 600.0
 DEFAULT_STREAM_IDLE: float = 600.0
 MAX_MODEL_LIST_PAGES: int = 20
@@ -112,6 +112,13 @@ class ClientOptions:
                 raise LlmProviderError.configuration(f"ClientOptions.{name} must be positive")
         if not isinstance(self.retry_policy, RetryPolicy):
             raise LlmProviderError.configuration("ClientOptions.retry_policy must implement decide")
+        if hasattr(self.retry_policy, "on_success") and (
+            not callable(on_success := self.retry_policy.on_success)
+            or inspect.iscoroutinefunction(on_success)
+        ):
+            raise LlmProviderError.configuration(
+                "ClientOptions.retry_policy.on_success must be a plain (not async) method"
+            )
         if self.limiter is not None and not isinstance(self.limiter, Limiter):
             raise LlmProviderError.configuration("ClientOptions.limiter must implement acquire")
         if self.observer is not None and not isinstance(self.observer, LlmObserver):

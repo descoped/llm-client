@@ -1641,6 +1641,120 @@
           }
         }
       }
+    },
+    {
+      "id": "wire/gemini/resilient-retry-budget-stops",
+      "description": "ResilientRetry's retry budget pays for one retry of a 503 here; the second 503 finds it empty and the call returns the attempt's own error at once",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "client_options": {
+        "retry_policy": {
+          "kind": "resilient",
+          "backoff_base_ms": 0,
+          "budget_capacity": 5,
+          "budget_retry_cost": 5,
+          "budget_success_credit": 1
+        }
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent"
+          },
+          "response": {
+            "status": 503,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "code": 503,
+                "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+                "status": "UNAVAILABLE"
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent"
+          },
+          "response": {
+            "status": 503,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "code": 503,
+                "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+                "status": "UNAVAILABLE"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "transient",
+          "status": 503,
+          "detail": "UNAVAILABLE: This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later."
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 503,
+              "retry": {
+                "delay_ms": 0,
+                "source": "backoff"
+              }
+            },
+            {
+              "operation": "dispatch",
+              "attempt": 2,
+              "http_status": 503
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "outcome": "error",
+            "attempts": 2,
+            "error_kind": "transient"
+          }
+        }
+      }
     }
   ]
 }

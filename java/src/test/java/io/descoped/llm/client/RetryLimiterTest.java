@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.descoped.llm.client.egress.ResilientRetry;
+import io.descoped.llm.client.egress.RetryBudgetParams;
+import io.descoped.llm.client.egress.RetryContext;
 import io.descoped.llm.client.egress.RetryDecision;
 import io.descoped.llm.client.egress.RetryParams;
 import io.descoped.llm.client.egress.RetryPolicy;
@@ -176,13 +178,69 @@ final class RetryLimiterTest {
                                 .backoffBase(Duration.ZERO)
                                 .backoffCeiling(Duration.ZERO)
                                 .build(),
-                        Duration.ofSeconds(120));
+                        Duration.ofSeconds(120),
+                        RetryBudgetParams.DEFAULTS);
         Observed observed = dispatchObserved(ClientOptions.builder().retryPolicy(policy));
         assertInstanceOf(LlmProviderError.Http.class, observed.error());
         assertEquals(3, observed.attempts().size());
         assertNotNull(observed.attempts().get(0).retry());
         assertNotNull(observed.attempts().get(1).retry());
         assertNull(observed.attempts().get(2).retry());
+    }
+
+    @Test
+    void theRetryBudgetIsSharedByEveryCallAndNeverOverspent() throws Exception {
+        ResilientRetry policy =
+                new ResilientRetry(
+                        RetryParams.builder()
+                                .backoffBase(Duration.ZERO)
+                                .backoffCeiling(Duration.ZERO)
+                                .build(),
+                        ResilientRetry.DEFAULT_MAX_ELAPSED,
+                        new RetryBudgetParams(50, 5, 1));
+        RetryContext context =
+                new RetryContext(
+                        Operation.DISPATCH,
+                        "p",
+                        ProviderKind.GEMINI,
+                        "m",
+                        1,
+                        Duration.ZERO,
+                        new LlmProviderError.Transient(503, ""),
+                        null);
+        int threads = 8;
+        int decisionsEach = 20;
+        try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Future<Integer>> retried = new java.util.ArrayList<>();
+            for (int t = 0; t < threads; t++) {
+                retried.add(
+                        pool.submit(
+                                () -> {
+                                    int n = 0;
+                                    for (int i = 0; i < decisionsEach; i++) {
+                                        if (policy.decide(context) instanceof RetryDecision.Retry) {
+                                            n++;
+                                        }
+                                    }
+                                    return n;
+                                }));
+            }
+            int total = 0;
+            for (Future<Integer> f : retried) {
+                total += f.get(5, TimeUnit.SECONDS);
+            }
+            assertEquals(10, total);
+        }
+        assertEquals(0, policy.budgetTokens());
+        for (int i = 0; i < 100; i++) {
+            policy.onSuccess(call("m"));
+        }
+        assertEquals(50, policy.budgetTokens());
+    }
+
+    @Test
+    void theDefaultLimiterStartsAtMaxLimit() {
+        assertEquals(64.0, new AimdLimiter().snapshot(call("m")).limit());
     }
 
     @Test

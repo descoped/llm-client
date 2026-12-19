@@ -72,7 +72,8 @@ to `tool_use` when the response contains tool calls. See [Responses](guide/respo
 
 The optional `ClientOptions.limiter` that admits each HTTP attempt before it is sent and is told how it ended. It may
 make an attempt wait or refuse it as `rate_limited` with reason `limiter`. The shipped `AimdLimiter` keeps an
-additive-increase, multiplicative-decrease concurrency limit per profile and model. See
+additive-increase, multiplicative-decrease concurrency limit per profile and model, cut only by a `429` rate limit.
+See
 [Limiters](guide/limiters.md).
 
 ## Loopback exemption
@@ -133,7 +134,7 @@ and number formatting make `request_digest` match cassettes across all six langu
 
 The `ClientOptions.retry_policy` that decides whether an attempt that failed before any `2xx` response head is tried
 again, and after how long. The default `RateLimitRetry` retries `429` rate limits; `ResilientRetry` also retries
-`5xx`, overload and transport errors; `NoRetry` retries nothing. See
+`5xx`, overload and transport errors, within a retry budget that successes refill; `NoRetry` retries nothing. See
 [Retries and timeouts](guide/retries-and-timeouts.md#retry-policies).
 
 ## Safe header

@@ -158,6 +158,21 @@
             "error": { "type": "object" },
             "min_chunks": { "type": "integer", "minimum": 0 },
             "max_chunks": { "type": "integer", "minimum": 0, "description": "Streaming only: the stream delivered at most this many chunks to the caller." },
+            "policy_successes": {
+              "type": "array",
+              "description": "Spec §6.2.2 and §8.2: with a scripted retry_policy, the exact CallInfo of each call to on_success, in order.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["operation", "provider", "provider_kind"],
+                "properties": {
+                  "operation": { "enum": ["dispatch", "dispatch_stream", "list_models"] },
+                  "provider": { "type": "string" },
+                  "provider_kind": { "type": "string" },
+                  "model": { "type": "string" }
+                }
+              }
+            },
             "policy_contexts": {
               "type": "array",
               "description": "Spec §6.2.2 and §8.2: with a scripted retry_policy, the exact RetryContext of each call to decide, in order; elapsed_ms is never compared.",
@@ -328,6 +343,18 @@
               "const": "resilient"
             },
             "max_elapsed_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "budget_capacity": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "budget_retry_cost": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "budget_success_credit": {
               "type": "integer",
               "minimum": 0
             },

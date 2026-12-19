@@ -57,6 +57,16 @@ func optDurationMs(m map[string]any, key string) *time.Duration {
 	return nil
 }
 
+// jsonInt is a signed integer field, so that a negative parameter reaches the constructor's validation.
+func jsonInt(m map[string]any, key string) (int, bool) {
+	n, ok := m[key].(json.Number)
+	if !ok {
+		return 0, false
+	}
+	v, err := n.Int64()
+	return int(v), err == nil
+}
+
 // buildShippedPolicy is a shipped policy from its TCK form: kind, durations in _ms, and random fixing r.
 func buildShippedPolicy(params map[string]any) (RetryPolicy, error) {
 	retry := DefaultRetryParams()
@@ -84,7 +94,17 @@ func buildShippedPolicy(params map[string]any) (RetryPolicy, error) {
 		if d, ok := durationMsField(params, "max_elapsed_ms"); ok {
 			maxElapsed = d
 		}
-		return NewResilientRetry(retry, maxElapsed)
+		budget := DefaultRetryBudgetParams()
+		for name, field := range map[string]*int{
+			"budget_capacity":       &budget.Capacity,
+			"budget_retry_cost":     &budget.RetryCost,
+			"budget_success_credit": &budget.SuccessCredit,
+		} {
+			if n, ok := jsonInt(params, name); ok {
+				*field = n
+			}
+		}
+		return NewResilientRetry(retry, maxElapsed, budget)
 	case "none":
 		return NoRetry{}, nil
 	}
@@ -255,6 +275,14 @@ func runRetryVectors(t *testing.T, root string, passed, failed *[]string) {
 			if !jsonEqual(got, c["expected"]) {
 				failure = fmt.Sprintf("got %v, exp %v", got, c["expected"])
 			}
+		case "decide_sequence":
+			params, _ := jsonMap(c, "policy")
+			policy, err := buildShippedPolicy(params)
+			if err != nil {
+				failure = fmt.Sprintf("construct: %v", err)
+				break
+			}
+			failure = runDecideSequence(policy, c)
 		case "construct_policy":
 			params, _ := jsonMap(c, "policy")
 			_, err := buildShippedPolicy(params)
@@ -273,6 +301,34 @@ func runRetryVectors(t *testing.T, root string, passed, failed *[]string) {
 			*failed = append(*failed, id)
 		}
 	}
+}
+
+// runDecideSequence runs the steps of a decide_sequence case in order on one policy (spec §8.1): a decide
+// step compares its decision, a success step calls OnSuccess when the policy implements SuccessRecorder,
+// and repeat runs a step that many times. It returns the first mismatch, or "".
+func runDecideSequence(policy RetryPolicy, c map[string]any) string {
+	steps, _ := jsonSlice(c, "steps")
+	for n, rawStep := range steps {
+		step := rawStep.(map[string]any)
+		repeat := uint64(1)
+		if r, ok := jsonUint64(step, "repeat"); ok {
+			repeat = r
+		}
+		for i := range repeat {
+			if info, ok := jsonMap(step, "success"); ok {
+				if recorder, ok := policy.(SuccessRecorder); ok {
+					recorder.OnSuccess(tckCallInfo(info))
+				}
+				continue
+			}
+			ctxMap, _ := jsonMap(step, "decide")
+			got := decisionJSON(policy.Decide(tckRetryContext(ctxMap)))
+			if !jsonEqual(got, step["expected"]) {
+				return fmt.Sprintf("step %d (repeat %d): got %v, exp %v", n, i+1, got, step["expected"])
+			}
+		}
+	}
+	return ""
 }
 
 func tckAimdParams(v map[string]any) AimdParams {
@@ -441,11 +497,18 @@ func runAimdSequence(c, params map[string]any) error {
 }
 
 // scriptedPolicy is a caller's own policy (spec §8.2): it returns the scripted decisions in order, then
-// stop, and records every context it receives.
+// stop, and records every context it receives and the CallInfo of every success.
 type scriptedPolicy struct {
 	mu        sync.Mutex
 	decisions []RetryDecision
 	contexts  []any
+	successes []any
+}
+
+func (p *scriptedPolicy) OnSuccess(info CallInfo) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.successes = append(p.successes, callInfoJSON(info))
 }
 
 func (p *scriptedPolicy) Decide(c RetryContext) RetryDecision {
@@ -555,7 +618,8 @@ func applyRetryOptions(co map[string]any, opts *ClientOptions) (retryParts, erro
 	return parts, nil
 }
 
-// check compares expected.policy_contexts and expected.limiter_events exactly (spec §8.2).
+// check compares expected.policy_contexts, expected.policy_successes and expected.limiter_events exactly
+// (spec §8.2).
 func (parts retryParts) check(exp map[string]any) error {
 	if expected, ok := exp["policy_contexts"]; ok {
 		if parts.policy == nil {
@@ -566,6 +630,17 @@ func (parts retryParts) check(exp map[string]any) error {
 		parts.policy.mu.Unlock()
 		if !jsonEqual(got, expected) {
 			return fmt.Errorf("policy_contexts mismatch\ngot: %v\nexp: %v", normalizeJSON(got), normalizeJSON(expected))
+		}
+	}
+	if expected, ok := exp["policy_successes"]; ok {
+		if parts.policy == nil {
+			return fmt.Errorf("policy_successes without a scripted policy")
+		}
+		parts.policy.mu.Lock()
+		got := append([]any{}, parts.policy.successes...)
+		parts.policy.mu.Unlock()
+		if !jsonEqual(got, expected) {
+			return fmt.Errorf("policy_successes mismatch\ngot: %v\nexp: %v", normalizeJSON(got), normalizeJSON(expected))
 		}
 	}
 	if expected, ok := exp["limiter_events"]; ok {

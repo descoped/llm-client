@@ -93,7 +93,7 @@ defaults, and a nil `Limiter` means no admission step.
 ```go
 params := llmclient.DefaultRetryParams()
 params.MaxRetries = 3
-policy, err := llmclient.NewResilientRetry(params, 30*time.Second)
+policy, err := llmclient.NewResilientRetry(params, 30*time.Second, llmclient.DefaultRetryBudgetParams())
 if err != nil {
     return err
 }

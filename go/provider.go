@@ -16,7 +16,7 @@ import (
 
 const (
 	DefaultConnectTimeout   = 30 * time.Second
-	DefaultUnaryDeadline    = 120 * time.Second
+	DefaultUnaryDeadline    = 600 * time.Second
 	DefaultAwaitingResponse = 600 * time.Second
 	DefaultStreamIdle       = 600 * time.Second
 	MaxModelListPages       = 20
@@ -29,7 +29,8 @@ type ClientOptions struct {
 	AwaitingResponse time.Duration
 	StreamIdle       time.Duration
 	// RetryPolicy decides whether a failed attempt is retried (spec §6.2); nil selects RateLimitRetry
-	// with its defaults.
+	// with its defaults. A policy that also implements SuccessRecorder is told of every attempt that
+	// gets a 2xx head.
 	RetryPolicy RetryPolicy
 	// Limiter, when set, admits each attempt (spec §6.2.5); nil means no admission step.
 	Limiter                       Limiter

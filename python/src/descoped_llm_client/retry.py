@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import math
 import random as _random
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal, Protocol, TypeAlias, assert_never, runtime_checkable
@@ -26,6 +27,7 @@ from descoped_llm_client.error import (
     TransientErrorDetail,
     UpstreamTimeoutErrorDetail,
 )
+from descoped_llm_client.limiter import CallInfo
 from descoped_llm_client.observer import Operation, RetrySource
 from descoped_llm_client.types import ProviderKind
 
@@ -34,6 +36,9 @@ DEFAULT_BACKOFF_BASE: float = 0.5
 DEFAULT_BACKOFF_CEILING: float = 8.0
 DEFAULT_MAX_RETRY_AFTER: float = 60.0
 DEFAULT_MAX_ELAPSED: float = 120.0
+DEFAULT_BUDGET_CAPACITY: int = 500
+DEFAULT_BUDGET_RETRY_COST: int = 5
+DEFAULT_BUDGET_SUCCESS_CREDIT: int = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,11 +85,27 @@ RetryDecision: TypeAlias = RetryDecisionStop | RetryDecisionRetry
 class RetryPolicy(Protocol):
     """Decides whether a failed attempt is retried. `decide` is synchronous, must not block, and
     may be called concurrently from many calls. An exception inside it is contained and counts as
-    a stop."""
+    a stop.
+
+    A policy may also define ``on_success(self, info: CallInfo) -> None`` (spec §6.2.2): the
+    egress calls it once for each attempt that gets a `2xx` response head, whatever follows it,
+    so a policy can keep state across calls, such as `ResilientRetry`'s retry budget. It is
+    synchronous, must not block, and may be called concurrently; an exception inside it is
+    contained and ignored. It is not a member of this protocol, so a policy that keeps no such
+    state leaves it out and is still a `RetryPolicy`; leaving it out is the same as defining one
+    that does nothing.
+    """
 
     def decide(self, context: RetryContext) -> RetryDecision:
         """The decision for one failed attempt."""
         ...
+
+
+def _count(policy: str, name: str, value: object) -> int:
+    """An integer `>= 0`; a bool is not one."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise LlmProviderError.configuration(f"{policy}.{name} must be an integer >= 0")
+    return value
 
 
 def _duration(policy: str, name: str, value: object) -> int:
@@ -116,9 +137,7 @@ class _RetryParams:
         max_retry_after: float,
         random: Callable[[], float],
     ) -> None:
-        if isinstance(max_retries, bool) or not isinstance(max_retries, int) or max_retries < 0:
-            raise LlmProviderError.configuration(f"{policy}.max_retries must be an integer >= 0")
-        self.max_retries = max_retries
+        self.max_retries = _count(policy, "max_retries", max_retries)
         self.backoff_base_ms = _duration(policy, "backoff_base", backoff_base)
         self.backoff_ceiling_ms = _duration(policy, "backoff_ceiling", backoff_ceiling)
         self.max_retry_after_ms = _duration(policy, "max_retry_after", max_retry_after)
@@ -150,6 +169,30 @@ class _RetryParams:
         if not (isinstance(r, (int, float)) and 0.0 <= r < 1.0):
             r = 0.0
         return math.floor(cap / 2.0 + r * cap / 2.0)
+
+
+def _budgeted(error: LlmProviderError) -> bool:
+    """Whether a `ResilientRetry` retry of this error takes from the retry budget: `transient`
+    and `http` do; a `429` rate limit does not."""
+    detail = error.detail
+    match detail:
+        case TransientErrorDetail() | HttpErrorDetail():
+            return True
+        case (
+            RateLimitedErrorDetail()
+            | CancelledErrorDetail()
+            | ConfigurationErrorDetail()
+            | CapabilityUnsupportedErrorDetail()
+            | ContextExceededErrorDetail()
+            | FilteredErrorDetail()
+            | UpstreamTimeoutErrorDetail()
+            | StatusErrorDetail()
+            | ParseErrorDetail()
+            | InternalErrorDetail()
+        ):
+            return False
+        case _:
+            assert_never(detail)
 
 
 def _retried_by(error: LlmProviderError, *, resilient: bool) -> bool:
@@ -211,11 +254,58 @@ class RateLimitRetry:
         decision = self._params.delay(context)
         return RetryDecisionStop() if decision is None else decision
 
+    def on_success(self, info: CallInfo) -> None:
+        """Keeps no state across calls: does nothing."""
+        del info
+
+
+class _RetryBudget:
+    """The tokens of `ResilientRetry`'s retry budget (spec §6.2.3), shared by every call that uses
+    one policy instance. A lock makes take and credit atomic, also across threads and event
+    loops, so concurrent decisions never take more than the budget holds."""
+
+    __slots__ = ("_lock", "_tokens", "capacity", "retry_cost", "success_credit")
+
+    def __init__(self, capacity: int, retry_cost: int, success_credit: int) -> None:
+        self.capacity = _count("ResilientRetry", "budget_capacity", capacity)
+        self.retry_cost = _count("ResilientRetry", "budget_retry_cost", retry_cost)
+        self.success_credit = _count("ResilientRetry", "budget_success_credit", success_credit)
+        self._tokens = self.capacity
+        self._lock = threading.Lock()
+
+    @property
+    def tokens(self) -> int:
+        with self._lock:
+            return self._tokens
+
+    def try_take(self) -> bool:
+        """Takes `retry_cost` tokens if there are that many; a cost of 0 turns the budget off."""
+        if self.retry_cost == 0:
+            return True
+        with self._lock:
+            if self._tokens < self.retry_cost:
+                return False
+            self._tokens -= self.retry_cost
+            return True
+
+    def credit(self) -> None:
+        """Adds `success_credit` tokens, up to `capacity`."""
+        with self._lock:
+            self._tokens = min(self._tokens + self.success_credit, self.capacity)
+
 
 class ResilientRetry:
-    """Retries `rate_limited` with reason `rate`, `transient` and `http`, within `max_elapsed`."""
+    """Retries `rate_limited` with reason `rate`, `transient` and `http`, within `max_elapsed`.
 
-    __slots__ = ("_max_elapsed_ms", "_params")
+    The retries of `transient` and `http` are paid from a retry budget (spec §6.2.3): it starts
+    at ``budget_capacity`` tokens, each such retry takes ``budget_retry_cost`` (the decision stops
+    when fewer remain), and each `on_success` adds ``budget_success_credit`` up to
+    ``budget_capacity``; a `429` rate retry takes nothing, and ``budget_retry_cost = 0`` turns the
+    budget off. The budget belongs to the instance and is shared by every call and provider that
+    uses it. The three are integers ``>= 0``; otherwise construction fails with `configuration`.
+    """
+
+    __slots__ = ("_budget", "_max_elapsed_ms", "_params")
 
     def __init__(
         self,
@@ -226,11 +316,20 @@ class ResilientRetry:
         max_retry_after: float = DEFAULT_MAX_RETRY_AFTER,
         max_elapsed: float = DEFAULT_MAX_ELAPSED,
         random: Callable[[], float] = _random.random,
+        budget_capacity: int = DEFAULT_BUDGET_CAPACITY,
+        budget_retry_cost: int = DEFAULT_BUDGET_RETRY_COST,
+        budget_success_credit: int = DEFAULT_BUDGET_SUCCESS_CREDIT,
     ) -> None:
         self._params = _RetryParams(
             "ResilientRetry", max_retries, backoff_base, backoff_ceiling, max_retry_after, random
         )
         self._max_elapsed_ms = _duration("ResilientRetry", "max_elapsed", max_elapsed)
+        self._budget = _RetryBudget(budget_capacity, budget_retry_cost, budget_success_credit)
+
+    @property
+    def budget_tokens(self) -> int:
+        """The tokens the retry budget holds now."""
+        return self._budget.tokens
 
     def decide(self, context: RetryContext) -> RetryDecision:
         if not _retried_by(context.error, resilient=True):
@@ -238,7 +337,14 @@ class ResilientRetry:
         decision = self._params.delay(context)
         if decision is None or context.elapsed_ms + decision.delay_ms > self._max_elapsed_ms:
             return RetryDecisionStop()
+        if _budgeted(context.error) and not self._budget.try_take():
+            return RetryDecisionStop()
         return decision
+
+    def on_success(self, info: CallInfo) -> None:
+        """Adds `budget_success_credit` tokens to the retry budget, up to `budget_capacity`."""
+        del info
+        self._budget.credit()
 
 
 class NoRetry:
@@ -249,3 +355,7 @@ class NoRetry:
     def decide(self, context: RetryContext) -> RetryDecision:
         del context
         return RetryDecisionStop()
+
+    def on_success(self, info: CallInfo) -> None:
+        """Keeps no state across calls: does nothing."""
+        del info

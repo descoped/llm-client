@@ -6,8 +6,8 @@ use descoped_llm_client::{
     AimdCore, AimdLimiter, AimdParams, AttemptEndEvent, AttemptOutcome, CallEndEvent, CallInfo,
     CancellationToken, ClientOptions, Limiter, LlmObserver, LlmProvider, LlmProviderError,
     LlmRequest, Message, Operation, Permit, ProviderKind, ProviderProfile, ProviderProfileParams,
-    RateLimitReason, ResilientRetry, RetryContext, RetryDecision, RetryParams, RetryPolicy,
-    RetrySource, create_provider,
+    RateLimitReason, ResilientRetry, RetryBudgetParams, RetryContext, RetryDecision, RetryParams,
+    RetryPolicy, RetrySource, create_provider,
 };
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -112,6 +112,7 @@ async fn resilient_retry_retries_a_transport_error_before_any_head() {
             ..RetryParams::default()
         },
         Duration::from_secs(120),
+        RetryBudgetParams::default(),
     )
     .unwrap();
     let (result, attempts) = dispatch_observed(ClientOptions {
@@ -309,5 +310,5 @@ async fn the_default_limiter_and_core_use_the_default_parameters() {
         core.snapshot(&call("m"))
     );
     let limiter = AimdLimiter::default();
-    assert_eq!(limiter.snapshot(&call("m")).limit, 4.0);
+    assert_eq!(limiter.snapshot(&call("m")).limit, 64.0);
 }

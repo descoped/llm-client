@@ -669,6 +669,30 @@ function runRetryVectors(passed: string[], failed: string[]): void {
         ok = deepEqual(decisionProjection(decision), c["expected"]);
         break;
       }
+      case "decide_sequence": {
+        // Every step runs in order on one policy instance, so the retry budget carries across them.
+        const policy = buildShippedPolicy(c["policy"] as Record<string, unknown>);
+        ok = true;
+        const steps = c["steps"] as Array<Record<string, unknown>>;
+        for (const [n, step] of steps.entries()) {
+          const repeat = typeof step["repeat"] === "number" ? step["repeat"] : 1;
+          for (let i = 0; i < repeat; i++) {
+            const success = step["success"];
+            if (success !== undefined) {
+              policy.onSuccess?.(callInfoFrom(success as Record<string, unknown>));
+              continue;
+            }
+            const decision = policy.decide(
+              retryContextFrom(step["decide"] as Record<string, unknown>),
+            );
+            if (!deepEqual(decisionProjection(decision), step["expected"])) {
+              console.error(`${c.id}: step ${n} decided otherwise`);
+              ok = false;
+            }
+          }
+        }
+        break;
+      }
       case "construct_policy": {
         let got: string;
         try {
@@ -692,7 +716,10 @@ function runRetryVectors(passed: string[], failed: string[]): void {
   }
 }
 
-/** A shipped policy from its TCK form: `kind`, durations in `_ms`, and `random` fixing `r`. */
+/**
+ * A shipped policy from its TCK form: `kind`, durations in `_ms`, `random` fixing `r`, and the budget
+ * parameters of `resilient`, passed as given so that construction refuses an invalid one.
+ */
 function buildShippedPolicy(params: Record<string, unknown>): RetryPolicy {
   const random = params["random"];
   const shared: RetryParams = {
@@ -716,6 +743,15 @@ function buildShippedPolicy(params: Record<string, unknown>): RetryPolicy {
         ...shared,
         ...(typeof params["max_elapsed_ms"] === "number"
           ? { maxElapsedMs: params["max_elapsed_ms"] }
+          : {}),
+        ...(params["budget_capacity"] !== undefined
+          ? { budgetCapacity: params["budget_capacity"] as number }
+          : {}),
+        ...(params["budget_retry_cost"] !== undefined
+          ? { budgetRetryCost: params["budget_retry_cost"] as number }
+          : {}),
+        ...(params["budget_success_credit"] !== undefined
+          ? { budgetSuccessCredit: params["budget_success_credit"] as number }
           : {}),
       });
     case "none":
@@ -1372,10 +1408,11 @@ function checkObserver(
 
 /**
  * A caller's own policy (spec §8.2): returns the scripted decisions in order, then `stop`, and records
- * every context it receives.
+ * every context it receives and the call of every `onSuccess`.
  */
 class ScriptedPolicy implements RetryPolicy {
   readonly contexts: unknown[] = [];
+  readonly successes: unknown[] = [];
   readonly #decisions: RetryDecision[];
 
   constructor(decisions: RetryDecision[]) {
@@ -1393,6 +1430,15 @@ class ScriptedPolicy implements RetryPolicy {
       ...(context.retry_after_ms !== undefined ? { retry_after_ms: context.retry_after_ms } : {}),
     });
     return this.#decisions.shift() ?? { kind: "stop" };
+  }
+
+  onSuccess(info: CallInfo): void {
+    this.successes.push({
+      operation: info.operation,
+      provider: info.provider,
+      provider_kind: info.provider_kind,
+      ...(info.model !== undefined ? { model: info.model } : {}),
+    });
   }
 }
 
@@ -1433,7 +1479,10 @@ class RecordingLimiter implements Limiter {
   }
 }
 
-/** `expected.policy_contexts` and `expected.limiter_events` (spec §8.2), each compared exactly. */
+/**
+ * `expected.policy_contexts`, `expected.policy_successes` and `expected.limiter_events` (spec §8.2), each
+ * compared exactly.
+ */
 function checkRetryParts(
   expected: Record<string, unknown>,
   policy: ScriptedPolicy | undefined,
@@ -1447,6 +1496,17 @@ function checkRetryParts(
     if (!deepEqual(policy.contexts, expContexts)) {
       throw new Error(
         `policy_contexts mismatch\ngot: ${JSON.stringify(policy.contexts)}\nexp: ${JSON.stringify(expContexts)}`,
+      );
+    }
+  }
+  const expSuccesses = expected["policy_successes"];
+  if (expSuccesses !== undefined) {
+    if (policy === undefined) {
+      throw new Error("policy_successes without a scripted policy");
+    }
+    if (!deepEqual(policy.successes, expSuccesses)) {
+      throw new Error(
+        `policy_successes mismatch\ngot: ${JSON.stringify(policy.successes)}\nexp: ${JSON.stringify(expSuccesses)}`,
       );
     }
   }

@@ -205,12 +205,14 @@ seconds.
 | --- | --- | --- | --- | --- | --- |
 | Retry policy interface | `RetryPolicy` (trait) | `RetryPolicy` | `RetryPolicy` (Protocol) | `RetryPolicy` | `RetryPolicy` |
 | Decide method | `decide` | `decide` | `decide` | `decide` | `Decide` |
+| Success hook (optional) | `on_success` (default method) | `onSuccess?` | `on_success` (looked up when present) | `onSuccess` (default method) | `OnSuccess` (optional `SuccessRecorder` interface) |
 | Failed attempt context | `RetryContext` | `RetryContext` | `RetryContext` | `RetryContext` | `RetryContext` |
 | Elapsed time and delay hint | `elapsed`, `retry_after` | `elapsed_ms`, `retry_after_ms` | `elapsed_ms`, `retry_after_ms` | `elapsed()`, `retryAfter()` | `Elapsed`, `RetryAfter` |
 | Stop decision | `RetryDecision::Stop` | `{ kind: "stop" }` | `RetryDecisionStop()` | `RetryDecision.stop()` | `RetryDecisionStop{}` |
 | Retry decision | `RetryDecision::Retry { delay, source }` | `{ kind: "retry", delay_ms, source }` | `RetryDecisionRetry(delay_ms, source)` | `RetryDecision.retry(delay, source)` | `RetryDecisionRetry{Delay, Source}` |
 | Default policy | `RateLimitRetry::default()`, `RateLimitRetry::new(params)` | `new RateLimitRetry(params?)` | `RateLimitRetry(...)` | `new RateLimitRetry()`, `new RateLimitRetry(params)` | `NewRateLimitRetry(params)` |
-| Resilient policy | `ResilientRetry::new(params, max_elapsed)` | `new ResilientRetry({ ..., maxElapsedMs })` | `ResilientRetry(..., max_elapsed=...)` | `new ResilientRetry(params, maxElapsed)` | `NewResilientRetry(params, maxElapsed)` |
+| Resilient policy | `ResilientRetry::new(params, max_elapsed, budget)` | `new ResilientRetry({ ..., maxElapsedMs })` | `ResilientRetry(..., max_elapsed=...)` | `new ResilientRetry(params, maxElapsed, budget)` | `NewResilientRetry(params, maxElapsed, budget)` |
+| Retry budget parameters | `RetryBudgetParams` (`capacity`, `retry_cost`, `success_credit`; `RetryBudgetParams::default()`) | `budgetCapacity`, `budgetRetryCost`, `budgetSuccessCredit` | `budget_capacity`, `budget_retry_cost`, `budget_success_credit` | `RetryBudgetParams` (`capacity`, `retryCost`, `successCredit`; `RetryBudgetParams.DEFAULTS`) | `RetryBudgetParams` (`Capacity`, `RetryCost`, `SuccessCredit`; `DefaultRetryBudgetParams()`) |
 | No retries | `NoRetry` | `new NoRetry()` | `NoRetry()` | `NoRetry.INSTANCE` | `NoRetry{}` |
 | Shared policy parameters | `RetryParams` (`RetryParams::default()`) | `RetryParams` | keyword arguments | `RetryParams` (`RetryParams.DEFAULTS`, `RetryParams.builder()`) | `RetryParams` (`DefaultRetryParams()`) |
 | Parameter names | `max_retries`, `backoff_base`, `backoff_ceiling`, `max_retry_after`, `random` | `maxRetries`, `backoffBaseMs`, `backoffCeilingMs`, `maxRetryAfterMs`, `random` | `max_retries`, `backoff_base`, `backoff_ceiling`, `max_retry_after`, `random` | `maxRetries`, `backoffBase`, `backoffCeiling`, `maxRetryAfter`, `random` | `MaxRetries`, `BackoffBase`, `BackoffCeiling`, `MaxRetryAfter`, `Random` |

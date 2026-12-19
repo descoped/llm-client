@@ -94,7 +94,7 @@ produces the same `LlmResponse` and `FinishReason` that `dispatch` returns, and 
 
 ## Production egress and caller-owned telemetry
 
-Every concrete provider shares one egress layer with explicit bounds. Default timeouts are 30 s for connect, 120 s for
+Every concrete provider shares one egress layer with explicit bounds. Default timeouts are 30 s for connect, 600 s for
 a unary deadline, 600 s awaiting response headers, and 600 s for raw-byte stream idle. Each attempt passes through an
 optional limiter and a replaceable retry policy, and only an attempt that failed before any `2xx` head can be retried.
 The default `RateLimitRetry` retries a `429` rate limit up to 6 times, waiting the vendor's delay hint capped at 60 s or

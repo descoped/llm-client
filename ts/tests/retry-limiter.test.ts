@@ -131,6 +131,9 @@ describe("shipped policy parameters", () => {
     { maxRetryAfterMs: -1 },
     { maxElapsedMs: Number.NaN },
     { random: 0.5 },
+    { budgetCapacity: -1 },
+    { budgetRetryCost: 1.5 },
+    { budgetSuccessCredit: "1" },
     { bogus: 1 },
   ])("ResilientRetry refuses %j", (params) => {
     expect(() => new ResilientRetry(params as never)).toThrow(LlmClientError);
@@ -280,6 +283,51 @@ async function withSseServer(fn: (baseUrl: string) => Promise<void>): Promise<vo
 function call(model: string): CallInfo {
   return { operation: "dispatch", provider: "p", provider_kind: "openai", model };
 }
+
+describe("retry policy onSuccess", () => {
+  it("is called once at a stream's 2xx head, and a throw inside it is contained", async () => {
+    const successes: CallInfo[] = [];
+    const retryPolicy: RetryPolicy = {
+      decide: () => ({ kind: "stop" }),
+      onSuccess: (info) => {
+        successes.push(info);
+        throw new Error("onSuccess throws");
+      },
+    };
+    await withSseServer(async (baseUrl) => {
+      const profile = ProviderProfile.create({ id: "sse", kind: "openai_compatible", base_url: baseUrl });
+      using provider = createProvider(profile, null, { retryPolicy });
+      const stream = await provider.dispatchStream(REQUEST);
+      const iterator = stream[Symbol.asyncIterator]();
+      expect((await iterator.next()).done).toBe(false);
+      await iterator.return?.();
+    });
+    expect(successes).toEqual([
+      { operation: "dispatch_stream", provider: "sse", provider_kind: "openai_compatible", model: "m" },
+    ]);
+  });
+
+  it("ResilientRetry's budget is shared by every call on one instance and refilled by successes", () => {
+    const policy = new ResilientRetry({ budgetCapacity: 10, budgetRetryCost: 5, random: () => 0 });
+    const context = {
+      operation: "dispatch",
+      provider: "p",
+      provider_kind: "openai",
+      model: "m",
+      attempt: 1,
+      elapsed_ms: 0,
+      error: { kind: "http", detail: "" },
+    } as const;
+    expect(policy.decide(context).kind).toBe("retry");
+    expect(policy.decide(context).kind).toBe("retry");
+    expect(policy.budgetTokens).toBe(0);
+    expect(policy.decide(context).kind).toBe("stop");
+    for (let i = 0; i < 20; i++) {
+      policy.onSuccess(call("m"));
+    }
+    expect(policy.budgetTokens).toBe(10);
+  });
+});
 
 describe("AimdLimiter queue", () => {
   it("a waiting attempt is admitted when a place is released", async () => {

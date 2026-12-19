@@ -1022,6 +1022,7 @@ export class HttpEgress {
             undefined,
             queuedMs,
           );
+          this.#onSuccess(call);
           return { response, controller, permit };
         }
         const retryAfterMs = parseDelayHint(response.headers, Date.now());
@@ -1102,24 +1103,35 @@ export class HttpEgress {
     if (limiter === undefined) {
       return { permit: new PermitGuard(undefined), queuedMs: undefined };
     }
-    const info: CallInfo = {
-      operation: call.operation,
-      provider: this.#provider,
-      provider_kind: this.#kind,
-      ...(call.model !== undefined ? { model: call.model } : {}),
-    };
+    const info = this.#callInfo(call);
     const startedMs = performance.now();
     const permit = await acquirePermit(limiter, info, signal, bounds);
     return { permit: new PermitGuard(permit), queuedMs: performance.now() - startedMs };
   }
 
-  /** Calls the retry policy; a throw or a returned promise inside it counts as `stop` (spec §6.2.2). */
-  #decide(call: CallSpec, attempt: number, failure: Failure): Decided {
-    const context: RetryContext = {
+  #callInfo(call: CallSpec): CallInfo {
+    return {
       operation: call.operation,
       provider: this.#provider,
       provider_kind: this.#kind,
       ...(call.model !== undefined ? { model: call.model } : {}),
+    };
+  }
+
+  /**
+   * Tells the retry policy an attempt got a `2xx` head; a throw or a rejected promise inside it is
+   * contained and ignored (spec §6.2.2).
+   */
+  #onSuccess(call: CallSpec): void {
+    const policy = this.#options.retryPolicy;
+    const info = this.#callInfo(call);
+    contain(() => policy.onSuccess?.(info));
+  }
+
+  /** Calls the retry policy; a throw or a returned promise inside it counts as `stop` (spec §6.2.2). */
+  #decide(call: CallSpec, attempt: number, failure: Failure): Decided {
+    const context: RetryContext = {
+      ...this.#callInfo(call),
       attempt,
       elapsed_ms: Math.floor(performance.now() - call.startedMs),
       error: failure.error.error,

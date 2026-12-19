@@ -12,7 +12,8 @@ import (
 
 // The parameters of AimdCore and AimdLimiter (spec §6.2.6).
 const (
-	DefaultInitialLimit         = 4
+	// DefaultInitialLimit is DefaultMaxLimit: the limit stays open until a vendor says it is busy.
+	DefaultInitialLimit         = DefaultMaxLimit
 	DefaultMinLimit             = 1
 	DefaultMaxLimit             = 64
 	DefaultDecreaseFactor       = 0.7
@@ -325,7 +326,8 @@ const (
 )
 
 // classifyAimdOutcome: a good answer is a 2xx head and no error; a busy answer is rate_limited with
-// reason rate, or transient; anything else only frees the place.
+// reason rate; anything else, transient included, only frees the place (spec §6.2.6): a 5xx or
+// overload answer reports the vendor's shared capacity, which this caller's concurrency does not move.
 func classifyAimdOutcome(o AttemptOutcome) aimdAnswer {
 	if o.Error == nil {
 		if o.HTTPStatus != nil && *o.HTTPStatus >= 200 && *o.HTTPStatus < 300 {
@@ -342,9 +344,7 @@ func classifyAimdOutcome(o AttemptOutcome) aimdAnswer {
 			return aimdNeutral
 		}
 		return aimdNeutral
-	case ErrKindTransient:
-		return aimdBusy
-	case ErrKindCancelled, ErrKindConfiguration, ErrKindCapabilityUnsupported, ErrKindContextExceeded,
+	case ErrKindTransient, ErrKindCancelled, ErrKindConfiguration, ErrKindCapabilityUnsupported, ErrKindContextExceeded,
 		ErrKindFiltered, ErrKindUpstreamTimeout, ErrKindStatus, ErrKindParse, ErrKindHTTP, ErrKindInternal:
 		return aimdNeutral
 	}

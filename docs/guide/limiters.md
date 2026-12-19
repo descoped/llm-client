@@ -47,7 +47,7 @@ the model (`provider_model`, the default; `list_models` uses the profile id), or
 
 | Parameter | Default | Rule |
 | --- | --- | --- |
-| `initial_limit` | `4` | Between `min_limit` and `max_limit` |
+| `initial_limit` | `64` | Between `min_limit` and `max_limit`; the default starts open, at `max_limit` |
 | `min_limit` | `1` | At least `1` |
 | `max_limit` | `64` | At least `min_limit` |
 | `decrease_factor` | `0.7` | In `(0, 1)`; cuts the limit on a busy answer without a delay hint |
@@ -61,10 +61,12 @@ the model (`provider_model`, the default; `list_models` uses the profile id), or
   `retry_after_seconds`.
 - **Good answer** (a `2xx` head and no error): when the key has counted `floor(limit)` of them, the limit grows by one,
   up to `max_limit`.
-- **Busy answer** (`rate_limited` reason `rate`, or `transient`): the limit is cut once per overload, so a burst of
-  answers to one overload cuts it once, down to `min_limit`. A delay hint also pauses the key for the hint, capped at
-  `max_pause`.
-- **Any other outcome** (reason `quota`, other errors, a stream closed early) only frees the place.
+- **Busy answer** (`rate_limited` reason `rate`): the limit is cut once per overload, so a burst of answers to one
+  overload cuts it once, down to `min_limit`. A delay hint also pauses the key for the hint, capped at `max_pause`.
+- **Any other outcome** (`transient`, reason `quota`, other errors, a stream closed early) only frees the place. A
+  `5xx` or overload answer is not busy: it reports the vendor's shared capacity, which your concurrency does not
+  change, and some vendors send them at a background rate while serving every call. Retrying them is the retry
+  policy's job, and `ResilientRetry`'s retry budget bounds it; see [Retries and timeouts](retries-and-timeouts.md).
 
 ## AimdCore
 
@@ -140,14 +142,14 @@ asyncio.run(main())
 
 Running it against the local loopback test server (`tck/server`) with scenario
 `wire/openai-responses/retry-429-then-ok` (`429` with `Retry-After: 0`, then `200`) prints this output. The `429`
-came with a delay hint, so the key's limit was cut from `4` by `hinted_decrease_factor` to `2`.
+came with a delay hint, so the key's limit was cut from `64` by `hinted_decrease_factor` to `32`.
 
 ```text
 acquire operation=dispatch model=gpt-6.2-sol
 release status=429 error=rate_limited retry_after_ms=0 output_tokens=None
 acquire operation=dispatch model=gpt-6.2-sol
 release status=200 error=None retry_after_ms=None output_tokens=2
-text=Pong AimdSnapshot(limit=2.0, in_flight=0, waiting=0, paused_until_ms=None)
+text=Pong AimdSnapshot(limit=32.0, in_flight=0, waiting=0, paused_until_ms=None)
 ```
 
 ## Next

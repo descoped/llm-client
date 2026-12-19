@@ -28,8 +28,8 @@ use descoped_llm_client::types::{
 use descoped_llm_client::{
     Admission, AimdCore, AimdKey, AimdLimiter, AimdParams, AttemptEndEvent, AttemptOutcome,
     CallEndEvent, CallInfo, Limiter, LlmObserver, NoRetry, Operation, Permit, RateLimitReason,
-    RateLimitRetry, ResilientRetry, RetryContext, RetryDecision, RetryParams, RetryPolicy,
-    RetrySource, TokenUsage,
+    RateLimitRetry, ResilientRetry, RetryBudgetParams, RetryContext, RetryDecision, RetryParams,
+    RetryPolicy, RetrySource, TokenUsage,
 };
 use descoped_llm_client::{capture_safe_headers, parse_delay_hint, rate_limit_reason};
 use serde_json::{Value, json};
@@ -625,6 +625,25 @@ fn run_retry_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<Str
                 let context = retry_context_from(&case["context"]);
                 decision_matches(policy.decide(&context), &case["expected"])
             }
+            "decide_sequence" => {
+                let policy = build_shipped_policy(&case["policy"]).expect("valid policy");
+                let mut ok = true;
+                for (n, step) in case["steps"].as_array().unwrap().iter().enumerate() {
+                    let repeat = step.get("repeat").and_then(Value::as_u64).unwrap_or(1);
+                    for _ in 0..repeat {
+                        if let Some(info) = step.get("success") {
+                            policy.on_success(&call_info_from(info));
+                        } else {
+                            let context = retry_context_from(&step["decide"]);
+                            if !decision_matches(policy.decide(&context), &step["expected"]) {
+                                eprintln!("{id}: step {n} decided otherwise");
+                                ok = false;
+                            }
+                        }
+                    }
+                }
+                ok
+            }
             "construct_policy" => {
                 let got = match build_shipped_policy(&case["policy"]) {
                     Ok(_) => "ok",
@@ -674,10 +693,36 @@ fn build_shipped_policy(params: &Value) -> Result<Arc<dyn RetryPolicy>, LlmProvi
         "resilient" => {
             let max_elapsed =
                 duration_ms(params, "max_elapsed_ms").unwrap_or(Duration::from_secs(120));
-            Ok(Arc::new(ResilientRetry::new(retry, max_elapsed)?))
+            let defaults = RetryBudgetParams::default();
+            let budget = RetryBudgetParams {
+                capacity: budget_param(params, "budget_capacity", defaults.capacity)?,
+                retry_cost: budget_param(params, "budget_retry_cost", defaults.retry_cost)?,
+                success_credit: budget_param(
+                    params,
+                    "budget_success_credit",
+                    defaults.success_credit,
+                )?,
+            };
+            Ok(Arc::new(ResilientRetry::new(retry, max_elapsed, budget)?))
         }
         "none" => Ok(Arc::new(NoRetry)),
         other => panic!("unknown policy kind {other}"),
+    }
+}
+
+/// A budget parameter from its TCK form: an integer `>= 0`. Rust's `u32` cannot hold a negative
+/// one, so the runner refuses it as construction would.
+fn budget_param(params: &Value, name: &str, default: u32) -> Result<u32, LlmProviderError> {
+    match params.get(name) {
+        None => Ok(default),
+        Some(v) => v
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or_else(|| {
+                LlmProviderError::configuration(format!(
+                    "ResilientRetry.{name} must be an integer >= 0"
+                ))
+            }),
     }
 }
 
@@ -1173,6 +1218,7 @@ impl LlmObserver for FaultyObserver {
 struct ScriptedPolicy {
     decisions: Mutex<VecDeque<RetryDecision>>,
     contexts: Mutex<Vec<Value>>,
+    successes: Mutex<Vec<Value>>,
 }
 
 impl RetryPolicy for ScriptedPolicy {
@@ -1196,6 +1242,18 @@ impl RetryPolicy for ScriptedPolicy {
             .unwrap()
             .pop_front()
             .unwrap_or(RetryDecision::Stop)
+    }
+
+    fn on_success(&self, info: &CallInfo) {
+        let mut recorded = json!({
+            "operation": info.operation,
+            "provider": info.provider,
+            "provider_kind": info.provider_kind,
+        });
+        if let Some(model) = &info.model {
+            recorded["model"] = json!(model);
+        }
+        self.successes.lock().unwrap().push(recorded);
     }
 }
 
@@ -1420,6 +1478,7 @@ async fn execute_wire_scenario(
                                 .collect(),
                         ),
                         contexts: Mutex::new(Vec::new()),
+                        successes: Mutex::new(Vec::new()),
                     });
                     scripted_policy = Some(Arc::clone(&scripted));
                     scripted
@@ -1731,6 +1790,19 @@ fn check_retry_parts(
         );
         if &got != exp {
             return Err(format!("policy_contexts mismatch\ngot: {got}\nexp: {exp}"));
+        }
+    }
+    if let Some(exp) = expected.get("policy_successes") {
+        let got = Value::Array(
+            policy
+                .ok_or("policy_successes without a scripted policy")?
+                .successes
+                .lock()
+                .unwrap()
+                .clone(),
+        );
+        if &got != exp {
+            return Err(format!("policy_successes mismatch\ngot: {got}\nexp: {exp}"));
         }
     }
     if let Some(exp) = expected.get("limiter_events") {

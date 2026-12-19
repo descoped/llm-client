@@ -23,8 +23,9 @@ import org.jspecify.annotations.Nullable;
  * in flight, a count of good answers, a pause end, and an epoch. An attempt is admitted when the key
  * is not paused and {@code inFlight < floor(limit)}; waiting attempts are admitted in arrival order.
  * A good answer (a {@code 2xx} head and no error) counts towards growing the limit by one; a busy
- * answer ({@code rate_limited} with reason {@code rate}, or {@code transient}) cuts it once per
- * epoch and, with a delay hint, pauses the key. Any other outcome only frees the attempt's place.
+ * answer ({@code rate_limited} with reason {@code rate}) cuts it once per epoch and, with a delay
+ * hint, pauses the key. Any other outcome, {@code transient} included, only frees the attempt's
+ * place.
  *
  * <p>Not thread-safe: a caller that shares one core between threads serializes every call.
  */
@@ -241,7 +242,9 @@ public final class AimdCore {
 
     /**
      * A good answer is a {@code 2xx} head and no error; a busy answer is {@code rate_limited} with
-     * reason {@code rate}, or {@code transient}; anything else only frees the place.
+     * reason {@code rate}; anything else, {@code transient} included, only frees the place ({@code
+     * spec/v0.1.md} §6.2.6): a {@code 5xx} or overload answer reports the vendor's shared capacity,
+     * which this caller's concurrency does not move.
      */
     private static Answer classify(AttemptOutcome outcome) {
         LlmProviderError error = outcome.error();
@@ -255,8 +258,8 @@ public final class AimdCore {
                         case RATE -> Answer.BUSY;
                         case QUOTA, LIMITER -> Answer.NEUTRAL;
                     };
-            case LlmProviderError.Transient _ -> Answer.BUSY;
-            case LlmProviderError.Cancelled _,
+            case LlmProviderError.Transient _,
+                    LlmProviderError.Cancelled _,
                     LlmProviderError.Configuration _,
                     LlmProviderError.CapabilityUnsupported _,
                     LlmProviderError.ContextExceeded _,

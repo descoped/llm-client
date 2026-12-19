@@ -39,6 +39,7 @@ describe("resolveClientOptions", () => {
     { streamIdleMs: Number.NaN },
     { retryPolicy: {} } as unknown as ClientOptions,
     { retryPolicy: null } as unknown as ClientOptions,
+    { retryPolicy: { decide: () => ({ kind: "stop" }), onSuccess: 1 } } as unknown as ClientOptions,
     { limiter: { acquire: 1 } } as unknown as ClientOptions,
     // The four retry fields the retry policy replaced are unknown keys now.
     { maxRateLimitRetries: 0 } as unknown as ClientOptions,
@@ -54,6 +55,9 @@ describe("resolveClientOptions", () => {
   it("accepts defaults, a retry policy and a limiter", () => {
     expect(resolveClientOptions({}).retryPolicy).toBeInstanceOf(RateLimitRetry);
     expect(resolveClientOptions({}).limiter).toBeUndefined();
+    expect(resolveClientOptions({}).unaryDeadlineMs).toBe(600_000);
+    const call = { operation: "dispatch", provider: "p", provider_kind: "openai", model: "m" } as const;
+    expect(new AimdLimiter().snapshot(call).limit).toBe(64);
     const limiter = new AimdLimiter();
     const resolved = resolveClientOptions({
       retryPolicy: new NoRetry(),

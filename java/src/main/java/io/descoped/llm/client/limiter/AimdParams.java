@@ -27,12 +27,15 @@ public record AimdParams(
         Duration maxPause,
         Duration maxQueueWait) {
 
-    /** Default starting limit (4). */
-    public static final int DEFAULT_INITIAL_LIMIT = 4;
     /** Default lowest limit (1). */
     public static final int DEFAULT_MIN_LIMIT = 1;
     /** Default highest limit (64). */
     public static final int DEFAULT_MAX_LIMIT = 64;
+    /**
+     * Default starting limit ({@link #DEFAULT_MAX_LIMIT}, 64): the limit stays open until a vendor
+     * says it is busy.
+     */
+    public static final int DEFAULT_INITIAL_LIMIT = DEFAULT_MAX_LIMIT;
     /** Default factor for a busy answer without a delay hint (0.7). */
     public static final double DEFAULT_DECREASE_FACTOR = 0.7;
     /** Default factor for a busy answer with a delay hint (0.5). */

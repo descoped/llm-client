@@ -69,6 +69,67 @@ func TestPanickingPolicyStopsWithTheAttemptsError(t *testing.T) {
 	}
 }
 
+// panickingRecorder retries nothing and panics on every success.
+type panickingRecorder struct{ NoRetry }
+
+func (panickingRecorder) OnSuccess(CallInfo) { panic("on_success panics") }
+
+// A panic inside OnSuccess is recovered and ignored: the call succeeds (spec §6.2.2).
+func TestPanickingOnSuccessIsIgnored(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"pong"},"finish_reason":"stop"}]}`))
+	}))
+	defer server.Close()
+	opts := DefaultClientOptions()
+	opts.RetryPolicy = panickingRecorder{}
+	resp, err := loopbackProvider(t, server.URL, opts).Dispatch(context.Background(), pingRequest())
+	if err != nil {
+		t.Fatalf("want the call to succeed, got %v", err)
+	}
+	if resp.Text() != "pong" {
+		t.Fatalf("want pong, got %q", resp.Text())
+	}
+}
+
+// Concurrent decisions never take more than the budget holds, and a copy of the policy value shares the
+// budget rather than splitting it (spec §6.2.3).
+func TestResilientRetryBudgetIsSharedAndAtomic(t *testing.T) {
+	params := DefaultRetryParams()
+	params.Random = func() float64 { return 0 }
+	budget := RetryBudgetParams{Capacity: 50, RetryCost: 5, SuccessCredit: 1}
+	policy, err := NewResilientRetry(params, DefaultMaxElapsed, budget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transient := RetryContext{Attempt: 1, Error: NewTransientError(503, "")}
+	var retries sync.WaitGroup
+	var mu sync.Mutex
+	granted := 0
+	for range 64 {
+		retries.Add(1)
+		go func() {
+			defer retries.Done()
+			if _, ok := policy.Decide(transient).(RetryDecisionRetry); ok {
+				mu.Lock()
+				granted++
+				mu.Unlock()
+			}
+		}()
+	}
+	retries.Wait()
+	if granted != 10 || policy.BudgetTokens() != 0 {
+		t.Fatalf("want 10 retries and an empty budget, got %d retries and %d tokens", granted, policy.BudgetTokens())
+	}
+	copied := *policy
+	for range 5 {
+		copied.OnSuccess(CallInfo{})
+	}
+	if policy.BudgetTokens() != 5 {
+		t.Fatalf("a copy must share the budget: want 5 tokens, got %d", policy.BudgetTokens())
+	}
+}
+
 type fixedPolicy struct{ decision RetryDecision }
 
 func (p fixedPolicy) Decide(RetryContext) RetryDecision { return p.decision }
@@ -106,7 +167,7 @@ func TestResilientRetryRetriesATransportErrorBeforeAnyHead(t *testing.T) {
 	params.MaxRetries = 2
 	params.BackoffBase = 0
 	params.BackoffCeiling = 0
-	policy, err := NewResilientRetry(params, DefaultMaxElapsed)
+	policy, err := NewResilientRetry(params, DefaultMaxElapsed, DefaultRetryBudgetParams())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,8 +213,19 @@ func TestShippedPoliciesRefuseNegativeParameters(t *testing.T) {
 			t.Errorf("%s: want configuration, got %v", name, err)
 		}
 	}
-	if _, err := NewResilientRetry(DefaultRetryParams(), -time.Second); constructionOutcome(err) != "configuration" {
+	if _, err := NewResilientRetry(DefaultRetryParams(), -time.Second, DefaultRetryBudgetParams()); constructionOutcome(err) != "configuration" {
 		t.Errorf("negative max elapsed: want configuration, got %v", err)
+	}
+	for name, mutate := range map[string]func(*RetryBudgetParams){
+		"negative capacity":       func(b *RetryBudgetParams) { b.Capacity = -1 },
+		"negative retry cost":     func(b *RetryBudgetParams) { b.RetryCost = -1 },
+		"negative success credit": func(b *RetryBudgetParams) { b.SuccessCredit = -1 },
+	} {
+		budget := DefaultRetryBudgetParams()
+		mutate(&budget)
+		if _, err := NewResilientRetry(DefaultRetryParams(), DefaultMaxElapsed, budget); constructionOutcome(err) != "configuration" {
+			t.Errorf("%s: want configuration, got %v", name, err)
+		}
 	}
 	params := DefaultAimdParams()
 	params.MaxQueueWait = -time.Second

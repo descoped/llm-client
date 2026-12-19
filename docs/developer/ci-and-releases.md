@@ -172,8 +172,8 @@ observer that prints one line per HTTP attempt and one per call:
 
 An attempt's `status` is `none` when no response head arrived; `delay_ms` and `source` appear only on an attempt the
 policy retried. The summary gives each target's median and slowest call, the statuses of its attempts, and how often
-it was retried and for how long it waited. A call that ends at the `unary_deadline` (120 s) shows up as a slowest call
-of about 120 s and an attempt with status `none`.
+it was retried and for how long it waited. A call that ends at the `unary_deadline` (600 s) shows up as a slowest call
+of about 600 s and an attempt with status `none`.
 
 Every passing target leaves a cassette of its unary replies in `target/live-smoke/<language>-<target>.json`, recorded
 by wrapping the provider in a `RecordingProvider`, so it costs no extra call. A cassette holds request digests and

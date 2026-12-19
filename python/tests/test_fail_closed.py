@@ -88,7 +88,9 @@ async def _loopback(respond: Responder) -> AsyncGenerator[tuple[str, list[int]]]
         finally:
             writer.close()
 
-    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    # Above asyncio's default backlog of 100: a test opens 101 connections at once, and a full
+    # listen queue refuses the rest while the accept loop catches up.
+    server = await asyncio.start_server(handle, "127.0.0.1", 0, backlog=256)
     port = server.sockets[0].getsockname()[1]
     try:
         yield f"http://127.0.0.1:{port}", seen
