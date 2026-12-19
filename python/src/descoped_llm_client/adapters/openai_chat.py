@@ -639,25 +639,28 @@ def _details_json(value: Any) -> str:
 
 
 class _ReasoningDetails:
-    """Collects OpenRouter's ``reasoning_details`` (spec §7): the pieces of one streamed item are
-    joined, every other item and field is kept as it came."""
+    """OpenRouter's ``reasoning_details`` (spec §7): a message's items as they came, or the items
+    of a stream's deltas with the pieces of one item joined."""
 
     _TEXT_KEYS: ClassVar[dict[str, str]] = {
         "reasoning.text": "text",
         "reasoning.summary": "summary",
     }
 
-    def __init__(self) -> None:
-        self._items: list[dict[str, Any]] = []
+    def __init__(self, items: list[dict[str, Any]] | None = None) -> None:
+        self._items: list[dict[str, Any]] = [] if items is None else items
 
-    def add(self, obj: dict[str, Any]) -> None:
-        """Take the items of one message or delta."""
+    @classmethod
+    def from_message(cls, msg: dict[str, Any]) -> _ReasoningDetails:
+        return cls(cls._items_of(msg))
+
+    @staticmethod
+    def _items_of(obj: dict[str, Any]) -> list[dict[str, Any]]:
         items = obj.get("reasoning_details")
-        if not isinstance(items, list):
-            return
-        for item in items:
-            if not isinstance(item, dict):
-                continue
+        return [i for i in items if isinstance(i, dict)] if isinstance(items, list) else []
+
+    def add_delta(self, delta: dict[str, Any]) -> None:
+        for item in self._items_of(delta):
             item_type = item.get("type")
             text_key = self._TEXT_KEYS.get(item_type) if isinstance(item_type, str) else None
             last = self._items[-1] if self._items else None
@@ -747,7 +750,6 @@ def _parse_chat_body(
     content: list[ContentBlock] = []
     saw_refusal = False
     saw_tool_call = False
-    saw_cut_call = False  # a call cut by max_tokens, which the response leaves out
 
     choices = val.get("choices")
     choice = (
@@ -787,7 +789,6 @@ def _parse_chat_body(
                         args_str = raw_args if isinstance(raw_args, str) else ""
                         if not args_str:
                             if is_length:
-                                saw_cut_call = True
                                 continue
                             inp: dict[str, Any] = {}
                         else:
@@ -795,14 +796,12 @@ def _parse_chat_body(
                                 parsed = _loads_strict_json(args_str)
                             except (ValueError, RecursionError) as exc:
                                 if is_length:
-                                    saw_cut_call = True
                                     continue
                                 raise LlmProviderError.parse(
                                     "Chat Completions tool arguments must be a JSON object"
                                 ) from exc
                             if not isinstance(parsed, dict):
                                 if is_length:
-                                    saw_cut_call = True
                                     continue
                                 raise LlmProviderError.parse(
                                     "Chat Completions tool arguments must be a JSON object"
@@ -811,13 +810,13 @@ def _parse_chat_body(
                         saw_tool_call = True
                         content.append(ToolUseBlock(id=tc_id, name=name, input=inp, signature=None))
             if is_openrouter:
-                details = _ReasoningDetails()
-                details.add(msg)
-                encrypted = details.take()
+                encrypted = _ReasoningDetails.from_message(msg).take()
                 if encrypted is not None:
-                    # As the aggregator does: the value joins the thinking block it follows, unless
-                    # a call came between them, also one that was cut.
-                    last = content[-1] if content and not saw_cut_call else None
+                    # As the aggregator does: the value joins the thinking block it follows, and a
+                    # tool call ends that block even when it is dropped as truncated.
+                    tcs = msg.get("tool_calls")
+                    called = isinstance(tcs, list) and bool(tcs)
+                    last = content[-1] if content and not called else None
                     if isinstance(last, ThinkingBlock):
                         content[-1] = replace(last, encrypted=encrypted)
                     else:
@@ -955,8 +954,8 @@ class _ChatStreamTranslator:
                 reasoning = _reasoning_text(delta)
                 if reasoning is not None:
                     chunks.append(ThinkingDeltaChunk(text=reasoning))
-                if self._is_openrouter:
-                    self._reasoning_details.add(delta)
+                if self._is_openrouter and not self._finish_emitted:
+                    self._reasoning_details.add_delta(delta)
                 refusal = delta.get("refusal")
                 if isinstance(refusal, str) and refusal:
                     self._saw_refusal = True
