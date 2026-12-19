@@ -5,9 +5,13 @@ import type { ProviderKind } from "../profile.js";
 import {
   isReasoningEffort,
   isPlainObject,
+  type Citation,
+  type JsonObject,
   type Message,
   type ModelInfo,
   parseWireJson,
+  type StreamingChunk,
+  type UserLocation,
   writtenAsInteger,
   type MediaSource,
 } from "../types.js";
@@ -212,6 +216,126 @@ export function mediaUrl(source: MediaSource): string {
   }
 }
 
+/** The options that are set, under the provider's names for them. */
+export function setOptions(options: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined));
+}
+
+/** A location as Anthropic, OpenAI and OpenRouter take it. */
+export function wireLocation(
+  location: UserLocation | undefined,
+): Record<string, unknown> | undefined {
+  return location === undefined
+    ? undefined
+    : setOptions({
+        type: "approximate",
+        city: location.city,
+        region: location.region,
+        country: location.country,
+        timezone: location.timezone,
+      });
+}
+
+/** The citation with the fields that have a value, or `undefined` without a URL (spec §7). */
+export function citation(
+  fields: { [K in keyof Citation]-?: Citation[K] | undefined },
+): Citation | undefined {
+  const { url, title, cited_text, start, end, encrypted } = fields;
+  if (url === undefined) {
+    return undefined;
+  }
+  return {
+    url,
+    ...(title !== undefined ? { title } : {}),
+    ...(cited_text !== undefined ? { cited_text } : {}),
+    ...(start !== undefined && end !== undefined && start < end ? { start, end } : {}),
+    ...(encrypted !== undefined ? { encrypted } : {}),
+  };
+}
+
+/** A `url_citation` object of the OpenAI wires (spec §7). */
+export function urlCitation(obj: Record<string, unknown>): Citation | undefined {
+  return citation({
+    url: asNonEmptyString(obj["url"]),
+    title: asNonEmptyString(obj["title"]),
+    cited_text: asNonEmptyString(obj["content"]),
+    start: nonNegIntField(obj, "start_index"),
+    end: nonNegIntField(obj, "end_index"),
+    encrypted: undefined,
+  });
+}
+
+/** Every item of `list` that `read` finds a citation in; `list` may be anything. */
+export function citationsIn(
+  list: unknown,
+  read: (item: Record<string, unknown>) => Citation | undefined,
+): Citation[] {
+  return Array.isArray(list)
+    ? list.flatMap((raw) => {
+        const item = asRecord(raw);
+        const found = item === undefined ? undefined : read(item);
+        return found === undefined ? [] : [found];
+      })
+    : [];
+}
+
+/** A `provider_tool` chunk or block: the two have the same form. */
+export function providerToolBlock(
+  provider: ProviderKind,
+  data: Record<string, unknown>,
+): { readonly kind: "provider_tool"; readonly provider: ProviderKind; readonly data: JsonObject } {
+  return { kind: "provider_tool", provider, data: data as JsonObject };
+}
+
+/**
+ * Keeps apart the text blocks of a stream that follow each other directly: it knows which block
+ * the last text came from, until a block of another kind ends it (spec §7).
+ */
+export class TextBlocks {
+  #open: string | undefined;
+
+  /** Adds text of the block `key`, after a `text_stop` when another text block is still open. */
+  push(chunks: StreamingChunk[], key: string, text: string): void {
+    if (this.#open !== undefined && this.#open !== key) {
+      chunks.push({ kind: "text_stop" });
+    }
+    this.#open = key;
+    chunks.push({ kind: "text_delta", text });
+  }
+
+  isOpen(key: string): boolean {
+    return this.#open === key;
+  }
+
+  /** Looks at the chunks of one event: one that closes the text leaves no block open. */
+  after(chunks: readonly StreamingChunk[]): void {
+    for (const chunk of chunks) {
+      switch (chunk.kind) {
+        case "thinking_delta":
+        case "thinking_signature":
+        case "thinking_encrypted":
+        case "redacted_thinking":
+        case "provider_tool":
+        case "tool_use_start":
+          this.#open = undefined;
+          break;
+        case "text_delta":
+        case "text_stop":
+        case "citation":
+        case "tool_use_delta":
+        case "tool_use_signature":
+        case "tool_use_stop":
+        case "message_delta":
+        case "model_id":
+        case "upstream_route":
+          break;
+        default:
+          assertNever(chunk, "unhandled StreamingChunk");
+      }
+    }
+  }
+}
+
 /** Extracts at most one text-only `system` message (`spec/v0.1.md` §7). */
 export function extractSingleSystemText(messages: readonly Message[]): string | undefined {
   let found: string | undefined;
@@ -234,6 +358,7 @@ export function extractSingleSystemText(messages: readonly Message[]): string | 
         case "tool_result":
         case "thinking":
         case "redacted_thinking":
+        case "provider_tool":
           throw LlmClientError.internal("system message may contain only text content blocks");
         default:
           assertNever(block, "unhandled ContentBlock");

@@ -16,6 +16,23 @@
     {
       "type": "object",
       "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "const": "text_stop" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "citation"],
+      "properties": {
+        "kind": { "const": "citation" },
+        "citation": { "$ref": "#/$defs/Citation" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
       "required": ["kind", "text"],
       "properties": {
         "kind": { "const": "thinking_delta" },
@@ -47,6 +64,16 @@
       "properties": {
         "kind": { "const": "redacted_thinking" },
         "data": { "type": "string" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "provider", "data"],
+      "properties": {
+        "kind": { "const": "provider_tool" },
+        "provider": { "enum": ["openai", "openai_compatible", "gemini", "anthropic", "openrouter"] },
+        "data": { "type": "object" }
       }
     },
     {
@@ -115,6 +142,19 @@
     }
   ],
   "$defs": {
+    "Citation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url"],
+      "properties": {
+        "url": { "type": "string", "minLength": 1 },
+        "title": { "type": "string" },
+        "cited_text": { "type": "string" },
+        "start": { "type": "integer", "minimum": 0 },
+        "end": { "type": "integer", "minimum": 1 },
+        "encrypted": { "type": "string" }
+      }
+    },
     "SafetyCategory": {
       "oneOf": [
         {
@@ -157,7 +197,7 @@
           "required": ["kind"],
           "properties": {
             "kind": {
-              "enum": ["end_turn", "max_tokens", "stop_sequence", "tool_use"]
+              "enum": ["end_turn", "max_tokens", "stop_sequence", "tool_use", "paused"]
             }
           }
         },
@@ -179,7 +219,8 @@
       "properties": {
         "input_tokens": { "type": "integer", "minimum": 0 },
         "output_tokens": { "type": "integer", "minimum": 0 },
-        "cached_tokens": { "type": "integer", "minimum": 0 }
+        "cached_tokens": { "type": "integer", "minimum": 0 },
+        "web_search_requests": { "type": "integer", "minimum": 0 }
       }
     },
     "UpstreamRoute": {

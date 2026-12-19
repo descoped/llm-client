@@ -1,3 +1,4 @@
+import { citeLastText } from "../aggregator.js";
 import { randomUUID } from "node:crypto";
 import {
   cloneCredential,
@@ -21,6 +22,7 @@ import {
 import type { SseEvent } from "../sse.js";
 import {
   isPlainObject,
+  type Citation,
   type ContentBlock,
   type FinishReason,
   type JsonObject,
@@ -28,6 +30,7 @@ import {
   type LlmResponse,
   type ModelInfo,
   type ProviderCapability,
+  type ProviderTool,
   type StreamingChunk,
   type TokenUsage,
   parseWireJson,
@@ -47,6 +50,9 @@ import {
   nonNegIntField,
   publishedFacts,
   sumTokenCounts,
+  citation,
+  citationsIn,
+  providerToolBlock,
 } from "./shared.js";
 
 const utf8Encoder = new TextEncoder();
@@ -60,6 +66,8 @@ const DEFAULT_GEMINI_CAPABILITIES: readonly ProviderCapability[] = [
   "structured_outputs",
   "multi_turn_reasoning",
   "prompt_caching",
+  "web_search",
+  "web_fetch",
 ];
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -190,9 +198,8 @@ export class GeminiProvider implements LlmProvider {
     );
 
     const initial: StreamingChunk[] = [{ kind: "model_id", model: request.model }];
-    return this.#egress.createSseStream(head, initial, signal, (ev) =>
-      translateGeminiSse(ev, request.model),
-    );
+    const translator = new GeminiStreamTranslator(request.model);
+    return this.#egress.createSseStream(head, initial, signal, (ev) => translator.translate(ev));
   }
 
   async listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]> {
@@ -480,6 +487,12 @@ function buildGeminiBody(request: LlmRequest): Record<string, unknown> {
         }
         case "redacted_thinking":
           break;
+        case "provider_tool":
+          // The metadata of an answer is not a part, so it is not sent (spec §7).
+          if (block.provider === "gemini" && isProviderToolPart(block.data)) {
+            parts.push(block.data);
+          }
+          break;
         default:
           assertNever(block, "unhandled ContentBlock");
       }
@@ -547,16 +560,24 @@ function buildGeminiBody(request: LlmRequest): Record<string, unknown> {
   if (systemText !== undefined) {
     body["systemInstruction"] = { parts: [{ text: systemText }] };
   }
+  const providerTools = request.provider_tools ?? [];
+  const tools: unknown[] = providerTools.map(wireProviderTool);
+  const toolConfig: Record<string, unknown> = {};
   if (request.tools.length > 0) {
-    body["tools"] = [
-      {
-        functionDeclarations: request.tools.map((t) => ({
-          name: t.name,
-          description: t.description,
-          parametersJsonSchema: t.input_schema,
-        })),
-      },
-    ];
+    tools.unshift({
+      functionDeclarations: request.tools.map((t) => ({
+        name: t.name,
+        description: t.description,
+        parametersJsonSchema: t.input_schema,
+      })),
+    });
+    if (providerTools.length > 0) {
+      // Without it Gemini answers 400 to its own tools beside the caller's.
+      toolConfig["includeServerSideToolInvocations"] = true;
+    }
+  }
+  if (tools.length > 0) {
+    body["tools"] = tools;
   }
   if (request.tool_choice !== undefined) {
     const tc = request.tool_choice;
@@ -577,10 +598,148 @@ function buildGeminiBody(request: LlmRequest): Record<string, unknown> {
       default:
         assertNever(tc, "unhandled ToolChoice");
     }
-    body["toolConfig"] = { functionCallingConfig: cfg };
+    toolConfig["functionCallingConfig"] = cfg;
+  }
+  if (Object.keys(toolConfig).length > 0) {
+    body["toolConfig"] = toolConfig;
   }
 
   return body;
+}
+
+function wireProviderTool(tool: ProviderTool): Record<string, unknown> {
+  switch (tool.kind) {
+    case "web_search":
+      return { googleSearch: {} };
+    case "web_fetch":
+      return { urlContext: {} };
+    default:
+      return assertNever(tool, "unhandled ProviderTool");
+  }
+}
+
+/** A part in which Gemini reports a call of its own tools, or the answer to one. */
+function isProviderToolPart(part: object): boolean {
+  return "toolCall" in part || "toolResponse" in part;
+}
+
+const byteDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+/** The number of code points in `bytes`, or `undefined` when they cut a character. */
+function codePoints(bytes: Uint8Array): { count: number; text: string } | undefined {
+  try {
+    const text = byteDecoder.decode(bytes);
+    return { count: Array.from(text).length, text };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * What a candidate says about its sources (spec §7), collected over the events of a stream, and
+ * the answer's text, which the places in it refer to.
+ */
+class Grounding {
+  #metadata: Record<string, Record<string, unknown>> = {};
+  #text = "";
+  /** Where the last text block begins in `#text`. */
+  #blockStart = 0;
+  #blockOpen = false;
+
+  addText(text: string): void {
+    if (!this.#blockOpen) {
+      this.#blockStart = this.#text.length;
+      this.#blockOpen = true;
+    }
+    this.#text += text;
+  }
+
+  closeText(): void {
+    this.#blockOpen = false;
+  }
+
+  /** Joins the lists and lets any other later value replace the earlier one. */
+  add(candidate: Record<string, unknown>): void {
+    for (const name of ["groundingMetadata", "urlContextMetadata"]) {
+      const later = asRecord(candidate[name]);
+      if (later === undefined) {
+        continue;
+      }
+      const held = (this.#metadata[name] ??= {});
+      for (const [key, value] of Object.entries(later)) {
+        const list = held[key];
+        held[key] = Array.isArray(list) && Array.isArray(value) ? [...list, ...value] : value;
+      }
+    }
+  }
+
+  /** The metadata collected so far, which is then forgotten. */
+  takeMetadata(): Record<string, unknown> | undefined {
+    const metadata = this.#metadata;
+    this.#metadata = {};
+    return Object.keys(metadata).length > 0 ? metadata : undefined;
+  }
+
+  citations(): Citation[] {
+    const metadata = this.#metadata["groundingMetadata"];
+    const supports = metadata?.["groundingSupports"];
+    const chunks = metadata?.["groundingChunks"];
+    if (!Array.isArray(supports) || !Array.isArray(chunks)) {
+      return [];
+    }
+    const answer = utf8Encoder.encode(this.#text);
+    const blockStart = utf8Encoder.encode(this.#text.slice(0, this.#blockStart)).length;
+    return supports.flatMap((raw) => {
+      const support = asRecord(raw);
+      const indices = support?.["groundingChunkIndices"];
+      if (!Array.isArray(indices)) {
+        return [];
+      }
+      const segment = asRecord(support?.["segment"]);
+      const span = segment && segmentSpan(segment, answer, blockStart);
+      const sources = indices.map((i) => (typeof i === "number" ? chunks[i] : undefined));
+      return citationsIn(sources, (chunk) => {
+        const web = asRecord(chunk["web"]);
+        return citation({
+          url: asNonEmptyString(web?.["uri"]),
+          title: asNonEmptyString(web?.["title"]),
+          cited_text: undefined,
+          start: span?.start,
+          end: span?.end,
+          encrypted: undefined,
+        });
+      });
+    });
+  }
+}
+
+/** A segment's bytes of the answer as code points of the last text block. */
+function segmentSpan(
+  segment: Record<string, unknown>,
+  answer: Uint8Array,
+  blockStart: number,
+): { start: number; end: number } | undefined {
+  const rawStart = segment["startIndex"];
+  const start =
+    rawStart === undefined || rawStart === null ? 0 : nonNegIntField(segment, "startIndex");
+  const end = nonNegIntField(segment, "endIndex");
+  if (start === undefined || end === undefined) {
+    return undefined;
+  }
+  if (start < blockStart || end <= start || end > answer.length) {
+    return undefined;
+  }
+  const before = codePoints(answer.subarray(blockStart, start));
+  const cited = codePoints(answer.subarray(start, end));
+  const stated = segment["text"];
+  if (
+    before === undefined ||
+    cited === undefined ||
+    (typeof stated === "string" && stated !== cited.text)
+  ) {
+    return undefined;
+  }
+  return { start: before.count, end: before.count + cited.count };
 }
 
 function mapGeminiFinishReason(raw: string | undefined): FinishReason {
@@ -612,12 +771,13 @@ function parseGeminiUsage(usageVal: unknown): TokenUsage {
   if (u === undefined) {
     return { input_tokens: 0, output_tokens: 0, cached_tokens: 0 };
   }
-  const input_tokens = nonNegIntField(u, "promptTokenCount") ?? 0;
+  const prompt = nonNegIntField(u, "promptTokenCount") ?? 0;
+  const toolUsePrompt = nonNegIntField(u, "toolUsePromptTokenCount") ?? 0;
   const cand = nonNegIntField(u, "candidatesTokenCount") ?? 0;
   const thoughts = nonNegIntField(u, "thoughtsTokenCount") ?? 0;
   const cached_tokens = nonNegIntField(u, "cachedContentTokenCount") ?? 0;
   return {
-    input_tokens,
+    input_tokens: sumTokenCounts(prompt, toolUsePrompt),
     output_tokens: sumTokenCounts(cand, thoughts),
     cached_tokens,
   };
@@ -647,6 +807,7 @@ function parseGeminiBody(val: unknown, fallbackModel: string): LlmResponse {
   }
 
   const content: ContentBlock[] = [];
+  const grounding = new Grounding();
   let sawToolCall = false;
 
   const parts = asRecord(cand["content"])?.["parts"];
@@ -691,11 +852,23 @@ function parseGeminiBody(val: unknown, fallbackModel: string): LlmResponse {
         } else {
           const text = asNonEmptyString(p["text"]);
           if (text !== undefined) {
+            grounding.closeText();
+            grounding.addText(text);
             content.push({ kind: "text", text });
+          } else if (isProviderToolPart(p)) {
+            content.push(providerToolBlock("gemini", p));
           }
         }
       }
     }
+  }
+  grounding.add(cand);
+  for (const found of grounding.citations()) {
+    citeLastText(content, found);
+  }
+  const metadata = grounding.takeMetadata();
+  if (metadata !== undefined) {
+    content.push(providerToolBlock("gemini", metadata));
   }
 
   let finishReason = mapGeminiFinishReason(asString(cand["finishReason"]));
@@ -711,110 +884,134 @@ function parseGeminiBody(val: unknown, fallbackModel: string): LlmResponse {
   };
 }
 
-function translateGeminiSse(ev: SseEvent, model: string): StreamingChunk[] {
-  const data = ev.data.trim();
-  if (data.length === 0) {
-    return [];
-  }
-  let val: unknown;
-  try {
-    val = parseWireJson(data);
-  } catch (err) {
-    throw LlmClientError.parse(
-      `invalid Gemini SSE JSON: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
-  const root = asRecord(val);
-  if (root === undefined) {
-    return [];
+class GeminiStreamTranslator {
+  readonly #model: string;
+  readonly #grounding = new Grounding();
+
+  constructor(model: string) {
+    this.#model = model;
   }
 
-  // An error after the 2xx head ends the stream as that body would end a non-2xx response whose
-  // status is its code (spec §7), without a delay hint; nothing is retried.
-  const err = asRecord(root["error"]);
-  if (err !== undefined) {
-    const code = nonNegIntField(err, "code");
-    const status = code !== undefined && code >= 400 && code <= 599 ? code : 500;
-    throw classifyGeminiError(
-      { status, body: utf8Encoder.encode(data), retryAfterMs: undefined, kind: "gemini" },
-      model,
-    );
-  }
+  translate(ev: SseEvent): StreamingChunk[] {
+    const data = ev.data.trim();
+    if (data.length === 0) {
+      return [];
+    }
+    let val: unknown;
+    try {
+      val = parseWireJson(data);
+    } catch (err) {
+      throw LlmClientError.parse(
+        `invalid Gemini SSE JSON: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    const root = asRecord(val);
+    if (root === undefined) {
+      return [];
+    }
 
-  const chunks: StreamingChunk[] = [];
-  const mv = asNonEmptyString(root["modelVersion"]);
-  if (mv !== undefined) {
-    chunks.push({ kind: "model_id", model: mv });
-  }
+    // An error after the 2xx head ends the stream as that body would end a non-2xx response whose
+    // status is its code (spec §7), without a delay hint; nothing is retried.
+    const err = asRecord(root["error"]);
+    if (err !== undefined) {
+      const code = nonNegIntField(err, "code");
+      const status = code !== undefined && code >= 400 && code <= 599 ? code : 500;
+      throw classifyGeminiError(
+        { status, body: utf8Encoder.encode(data), retryAfterMs: undefined, kind: "gemini" },
+        this.#model,
+      );
+    }
 
-  let finishReason: FinishReason | undefined;
-  const candidates = root["candidates"];
-  const cand = Array.isArray(candidates) ? asRecord(candidates[0]) : undefined;
-  if (cand !== undefined) {
-    const parts = asRecord(cand["content"])?.["parts"];
-    if (Array.isArray(parts)) {
-      for (const rawPart of parts) {
-        const p = asRecord(rawPart);
-        if (p === undefined) {
-          continue;
-        }
-        const sig = asNonEmptyString(p["thoughtSignature"]);
-        if (p["thought"] === true) {
-          const text = asNonEmptyString(p["text"]);
-          if (text !== undefined) {
-            chunks.push({ kind: "thinking_delta", text });
+    const chunks: StreamingChunk[] = [];
+    const mv = asNonEmptyString(root["modelVersion"]);
+    if (mv !== undefined) {
+      chunks.push({ kind: "model_id", model: mv });
+    }
+
+    let finishReason: FinishReason | undefined;
+    const candidates = root["candidates"];
+    const cand = Array.isArray(candidates) ? asRecord(candidates[0]) : undefined;
+    if (cand !== undefined) {
+      const parts = asRecord(cand["content"])?.["parts"];
+      if (Array.isArray(parts)) {
+        for (const rawPart of parts) {
+          const p = asRecord(rawPart);
+          if (p === undefined) {
+            continue;
           }
-          if (sig !== undefined) {
-            chunks.push({ kind: "thinking_signature", signature: sig });
-          }
-        } else {
-          const fc = asRecord(p["functionCall"]);
-          if (fc !== undefined) {
-            const name = asString(fc["name"]) ?? "";
-            const id = asNonEmptyString(fc["id"]) ?? `gemini:${name}:${randomUUID()}`;
-            const rawArgs = fc["args"];
-            const argsStr =
-              rawArgs === undefined || rawArgs === null ? "{}" : jsonInString(rawArgs);
-            chunks.push({ kind: "tool_use_start", id, name });
-            chunks.push({ kind: "tool_use_delta", partial_args: argsStr });
-            if (sig !== undefined) {
-              chunks.push({ kind: "tool_use_signature", signature: sig });
-            }
-            chunks.push({ kind: "tool_use_stop" });
-          } else {
+          const sig = asNonEmptyString(p["thoughtSignature"]);
+          if (p["thought"] === true) {
             const text = asNonEmptyString(p["text"]);
             if (text !== undefined) {
-              chunks.push({ kind: "text_delta", text });
+              this.#grounding.closeText();
+              chunks.push({ kind: "thinking_delta", text });
+            }
+            if (sig !== undefined) {
+              this.#grounding.closeText();
+              chunks.push({ kind: "thinking_signature", signature: sig });
+            }
+          } else {
+            const fc = asRecord(p["functionCall"]);
+            if (fc !== undefined) {
+              const name = asString(fc["name"]) ?? "";
+              const id = asNonEmptyString(fc["id"]) ?? `gemini:${name}:${randomUUID()}`;
+              const rawArgs = fc["args"];
+              const argsStr =
+                rawArgs === undefined || rawArgs === null ? "{}" : jsonInString(rawArgs);
+              this.#grounding.closeText();
+              chunks.push({ kind: "tool_use_start", id, name });
+              chunks.push({ kind: "tool_use_delta", partial_args: argsStr });
+              if (sig !== undefined) {
+                chunks.push({ kind: "tool_use_signature", signature: sig });
+              }
+              chunks.push({ kind: "tool_use_stop" });
+            } else {
+              const text = asNonEmptyString(p["text"]);
+              if (text !== undefined) {
+                this.#grounding.addText(text);
+                chunks.push({ kind: "text_delta", text });
+              } else if (isProviderToolPart(p)) {
+                this.#grounding.closeText();
+                chunks.push(providerToolBlock("gemini", p));
+              }
             }
           }
         }
       }
+      this.#grounding.add(cand);
+      const fr = asString(cand["finishReason"]);
+      if (fr !== undefined) {
+        for (const found of this.#grounding.citations()) {
+          chunks.push({ kind: "citation", citation: found });
+        }
+        const metadata = this.#grounding.takeMetadata();
+        if (metadata !== undefined) {
+          chunks.push(providerToolBlock("gemini", metadata));
+        }
+        finishReason = mapGeminiFinishReason(fr);
+      }
+    } else {
+      const blockReason = asString(asRecord(root["promptFeedback"])?.["blockReason"]);
+      if (blockReason !== undefined) {
+        finishReason = mapGeminiFinishReason(blockReason);
+      }
     }
-    const fr = asString(cand["finishReason"]);
-    if (fr !== undefined) {
-      finishReason = mapGeminiFinishReason(fr);
+
+    const usage =
+      root["usageMetadata"] !== undefined && root["usageMetadata"] !== null
+        ? parseGeminiUsage(root["usageMetadata"])
+        : undefined;
+
+    if (finishReason !== undefined || usage !== undefined) {
+      chunks.push({
+        kind: "message_delta",
+        ...(finishReason !== undefined ? { finish_reason: finishReason } : {}),
+        ...(usage !== undefined ? { usage } : {}),
+      });
     }
-  } else {
-    const blockReason = asString(asRecord(root["promptFeedback"])?.["blockReason"]);
-    if (blockReason !== undefined) {
-      finishReason = mapGeminiFinishReason(blockReason);
-    }
+
+    return chunks;
   }
-
-  const usage =
-    root["usageMetadata"] !== undefined && root["usageMetadata"] !== null
-      ? parseGeminiUsage(root["usageMetadata"])
-      : undefined;
-
-  if (finishReason !== undefined || usage !== undefined) {
-    chunks.push({
-      kind: "message_delta",
-      ...(finishReason !== undefined ? { finish_reason: finishReason } : {}),
-      ...(usage !== undefined ? { usage } : {}),
-    });
-  }
-
-  return chunks;
 }
 
 function classifyGeminiError(resp: ErrorResponse, model: string): LlmClientError {

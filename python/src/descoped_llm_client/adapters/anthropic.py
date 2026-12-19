@@ -5,15 +5,21 @@ from typing import Any, assert_never
 from urllib.parse import quote
 
 from descoped_llm_client.adapters._common import (
+    TextBlocks,
     as_nonneg_int,
     as_token_count,
     as_token_count_or_none,
+    citations_in,
     classify_generic_status,
     extract_single_system_text,
     is_well_formed,
     json_body,
+    non_empty_str,
     rate_limit_reason,
+    set_options,
     sum_token_counts,
+    wire_domains,
+    wire_location,
 )
 from descoped_llm_client.credential import (
     ApiKeyCredential,
@@ -36,24 +42,31 @@ from descoped_llm_client.provider import (
 from descoped_llm_client.sse import SseEvent
 from descoped_llm_client.types import (
     Base64Source,
+    Citation,
+    CitationChunk,
     ContentBlock,
     DocumentBlock,
     FinishReason,
     FinishReasonEndTurn,
     FinishReasonFiltered,
     FinishReasonMaxTokens,
+    FinishReasonPaused,
     FinishReasonStopSequence,
     FinishReasonToolUse,
     ImageBlock,
     LlmRequest,
     LlmResponse,
     MediaSource,
+    Message,
     MessageDeltaChunk,
     ModelIdChunk,
     ModelInfo,
     ProviderAuthMode,
     ProviderCapability,
     ProviderKind,
+    ProviderTool,
+    ProviderToolBlock,
+    ProviderToolChunk,
     ReasoningEffort,
     RedactedThinkingBlock,
     RedactedThinkingChunk,
@@ -69,7 +82,6 @@ from descoped_llm_client.types import (
     SafetyCategorySafety,
     StreamingChunk,
     TextBlock,
-    TextDeltaChunk,
     ThinkingBlock,
     ThinkingDeltaChunk,
     ThinkingSignatureChunk,
@@ -84,6 +96,8 @@ from descoped_llm_client.types import (
     ToolUseStartChunk,
     ToolUseStopChunk,
     UrlSource,
+    WebFetch,
+    WebSearch,
     _loads_strict_json,
 )
 
@@ -99,6 +113,8 @@ _DEFAULT_CAPABILITIES: frozenset[ProviderCapability] = frozenset(
         ProviderCapability.STRUCTURED_OUTPUTS,
         ProviderCapability.MULTI_TURN_REASONING,
         ProviderCapability.PROMPT_CACHING,
+        ProviderCapability.WEB_SEARCH,
+        ProviderCapability.WEB_FETCH,
     }
 )
 
@@ -307,6 +323,7 @@ class AnthropicProvider(LlmProvider):
                         input_modalities=_published_input(item),
                         reasoning_efforts=_published_efforts(item),
                         structured_outputs=_supported(item, "structured_outputs"),
+                        web_search=_supported(item, "server_tools", "web_search"),
                     )
                 )
 
@@ -354,11 +371,62 @@ def _media_source(source: MediaSource) -> dict[str, Any]:
             assert_never(source)
 
 
+def _continues_paused_answer(message: Message) -> bool:
+    """An answer with a provider tool can be the last message: Anthropic goes on with it (§7)."""
+    return message.role is Role.ASSISTANT and any(
+        isinstance(block, ProviderToolBlock) and block.provider is ProviderKind.ANTHROPIC
+        for block in message.content
+    )
+
+
+def _wire_citations(citations: tuple[Citation, ...]) -> list[dict[str, Any]]:
+    """The citations Anthropic gave, which it wants back with their text."""
+    return [
+        {
+            "type": "web_search_result_location",
+            "cited_text": c.cited_text or "",
+            "url": c.url,
+            "title": c.title,
+            "encrypted_index": c.encrypted,
+        }
+        for c in citations
+        if c.encrypted is not None
+    ]
+
+
+def _wire_provider_tool(tool: ProviderTool) -> dict[str, Any]:
+    match tool:
+        case WebSearch():
+            return set_options(
+                type="web_search_20250305",
+                name="web_search",
+                max_uses=tool.max_uses,
+                allowed_domains=wire_domains(tool.allowed_domains),
+                blocked_domains=wire_domains(tool.blocked_domains),
+                user_location=wire_location(tool.user_location),
+            )
+        case WebFetch():
+            return set_options(
+                type="web_fetch_20250910",
+                name="web_fetch",
+                max_uses=tool.max_uses,
+                allowed_domains=wire_domains(tool.allowed_domains),
+                blocked_domains=wire_domains(tool.blocked_domains),
+                max_content_tokens=tool.max_content_tokens,
+            )
+        case _:
+            assert_never(tool)
+
+
 def _build_anthropic_body(request: LlmRequest, *, stream: bool) -> dict[str, Any]:
     system_text = extract_single_system_text(request.messages)
     non_system = [m for m in request.messages if m.role is not Role.SYSTEM]
-    if not non_system or non_system[-1].role is not Role.USER:
-        raise LlmProviderError.internal("Anthropic conversation must end on a user turn")
+    if not non_system or not (
+        non_system[-1].role is Role.USER or _continues_paused_answer(non_system[-1])
+    ):
+        raise LlmProviderError.internal(
+            "Anthropic conversation must end on a user turn or a paused answer"
+        )
 
     messages: list[dict[str, Any]] = []
     for msg in non_system:
@@ -375,8 +443,14 @@ def _build_anthropic_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
         blocks: list[dict[str, Any]] = []
         for block in msg.content:
             match block:
-                case TextBlock(text=text):
-                    blocks.append({"type": "text", "text": text})
+                case TextBlock(text=text, citations=citations):
+                    text_block: dict[str, Any] = {"type": "text", "text": text}
+                    if wire_citations := _wire_citations(citations):
+                        text_block["citations"] = wire_citations
+                    blocks.append(text_block)
+                case ProviderToolBlock(provider=provider, data=tool_data):
+                    if provider is ProviderKind.ANTHROPIC:
+                        blocks.append(tool_data)
                 case ImageBlock(source=source):
                     blocks.append({"type": "image", "source": _media_source(source)})
                 case DocumentBlock(source=source, filename=filename):
@@ -434,14 +508,17 @@ def _build_anthropic_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
         body["stream"] = True
     if request.prompt_caching:
         body["cache_control"] = {"type": "ephemeral"}
-    if request.tools:
+    if request.tools or request.provider_tools:
         body["tools"] = [
-            {
-                "name": t.name,
-                "description": t.description,
-                "input_schema": t.input_schema,
-            }
-            for t in request.tools
+            *(
+                {
+                    "name": t.name,
+                    "description": t.description,
+                    "input_schema": t.input_schema,
+                }
+                for t in request.tools
+            ),
+            *(_wire_provider_tool(t) for t in request.provider_tools),
         ]
     if request.tool_choice is not None:
         tc = request.tool_choice
@@ -510,7 +587,34 @@ def _parse_anthropic_usage(usage_val: Any) -> TokenUsage:
         input_tokens=sum_token_counts(base_in, cache_create, cache_read),
         output_tokens=output_tokens,
         cached_tokens=cache_read,
+        web_search_requests=_web_searches(usage_val),
     )
+
+
+def _web_searches(usage: Mapping[str, Any]) -> int | None:
+    calls = usage.get("server_tool_use")
+    return (
+        as_token_count_or_none(calls.get("web_search_requests"))
+        if isinstance(calls, dict)
+        else None
+    )
+
+
+def _parse_citation(location: dict[str, Any]) -> Citation | None:
+    """A search result that backs a text; other kinds of location have no URL."""
+    url = non_empty_str(location.get("url"))
+    if location.get("type") != "web_search_result_location" or url is None:
+        return None
+    return Citation(
+        url=url,
+        title=non_empty_str(location.get("title")),
+        cited_text=non_empty_str(location.get("cited_text")),
+        encrypted=non_empty_str(location.get("encrypted_index")),
+    )
+
+
+# Blocks of the tools Anthropic runs itself, kept whole.
+_PROVIDER_TOOL_BLOCKS = ("server_tool_use", "web_search_tool_result", "web_fetch_tool_result")
 
 
 def _map_anthropic_stop_reason(stop_reason: Any, stop_details: Any) -> FinishReason:
@@ -522,6 +626,8 @@ def _map_anthropic_stop_reason(stop_reason: Any, stop_details: Any) -> FinishRea
         return FinishReasonStopSequence()
     if stop_reason == "tool_use":
         return FinishReasonToolUse()
+    if stop_reason == "pause_turn":
+        return FinishReasonPaused()
     if stop_reason == "refusal":
         raw_cat = stop_details.get("category") if isinstance(stop_details, dict) else None
         category: SafetyCategory
@@ -554,7 +660,11 @@ def _parse_anthropic_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
             if btype == "text":
                 t = b.get("text")
                 if isinstance(t, str) and t:
-                    content.append(TextBlock(text=t))
+                    content.append(
+                        TextBlock(
+                            text=t, citations=citations_in(b.get("citations"), _parse_citation)
+                        )
+                    )
             elif btype == "thinking":
                 raw_t = b.get("thinking")
                 text = raw_t if isinstance(raw_t, str) else ""
@@ -578,8 +688,15 @@ def _parse_anthropic_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
                 else:
                     raise LlmProviderError.parse("Anthropic tool_use.input must be a JSON object")
                 content.append(ToolUseBlock(id=tid, name=name, input=inp, signature=None))
+            elif btype in _PROVIDER_TOOL_BLOCKS:
+                content.append(ProviderToolBlock(provider=ProviderKind.ANTHROPIC, data=b))
 
     finish_reason = _map_anthropic_stop_reason(val.get("stop_reason"), val.get("stop_details"))
+    # A call cut off by the token limit: a stream never closes its block (spec §7).
+    if isinstance(finish_reason, FinishReasonMaxTokens) and content:
+        last = content[-1]
+        if isinstance(last, ProviderToolBlock) and last.data.get("type") == "server_tool_use":
+            content.pop()
     raw_model = val.get("model")
     model_id = raw_model if isinstance(raw_model, str) and raw_model else fallback_model
 
@@ -603,8 +720,40 @@ def _is_anthropic_context_overflow(lower: str) -> bool:
 class _AnthropicStreamTranslator:
     def __init__(self, *, model: str) -> None:
         self._model = model
-        self._base_usage: TokenUsage = TokenUsage()
+        # The `usage` object so far: counts of `message_delta` replace those of `message_start`.
+        self._usage: dict[str, Any] = {}
         self._block_kinds: dict[int, str] = {}
+        self._text = TextBlocks()
+        # The citations of the open text block, which arrive before its text.
+        self._citations: list[Citation] = []
+        # The open provider tool block and the fragments of its input.
+        self._provider_tool: tuple[dict[str, Any], list[str]] | None = None
+
+    def _add_usage(self, usage: Any) -> None:
+        """Take over the counts ``usage`` reports; one that is no token count is unreported."""
+        if not isinstance(usage, dict):
+            return
+        for name, value in usage.items():
+            reported = _web_searches(usage) if name == "server_tool_use" else value
+            if as_token_count_or_none(reported) is not None:
+                self._usage[name] = value
+
+    def _close_provider_tool(self, chunks: list[StreamingChunk]) -> None:
+        if self._provider_tool is None:
+            return
+        data, fragments = self._provider_tool
+        self._provider_tool = None
+        if fragments:
+            try:
+                tool_input = _loads_strict_json("".join(fragments))
+            except (ValueError, RecursionError):
+                tool_input = None
+            if not isinstance(tool_input, dict):
+                raise LlmProviderError.parse(
+                    "Anthropic server_tool_use.input must be a JSON object"
+                )
+            data = {**data, "input": tool_input}
+        chunks.append(ProviderToolChunk(provider=ProviderKind.ANTHROPIC, data=data))
 
     def translate(self, ev: SseEvent) -> list[StreamingChunk]:
         data = ev.data.strip()
@@ -627,7 +776,7 @@ class _AnthropicStreamTranslator:
                 m = msg.get("model")
                 if isinstance(m, str) and m:
                     chunks.append(ModelIdChunk(model=m))
-                self._base_usage = _parse_anthropic_usage(msg.get("usage"))
+                self._add_usage(msg.get("usage"))
         elif ty == "content_block_start":
             idx = as_nonneg_int(val.get("index"))
             cb = val.get("content_block")
@@ -645,6 +794,8 @@ class _AnthropicStreamTranslator:
                     d = cb.get("data")
                     if isinstance(d, str):
                         chunks.append(RedactedThinkingChunk(data=d))
+                elif kind in _PROVIDER_TOOL_BLOCKS:
+                    self._provider_tool = (cb, [])
         elif ty == "content_block_delta":
             delta = val.get("delta")
             if isinstance(delta, dict):
@@ -652,7 +803,9 @@ class _AnthropicStreamTranslator:
                 if dtype == "text_delta":
                     t = delta.get("text")
                     if isinstance(t, str) and t:
-                        chunks.append(TextDeltaChunk(text=t))
+                        self._text.push(chunks, as_nonneg_int(val.get("index")), t)
+                elif dtype == "citations_delta":
+                    self._citations += citations_in([delta.get("citation")], _parse_citation)
                 elif dtype == "thinking_delta":
                     t = delta.get("thinking")
                     if isinstance(t, str) and t:
@@ -664,11 +817,18 @@ class _AnthropicStreamTranslator:
                 elif dtype == "input_json_delta":
                     p = delta.get("partial_json")
                     if isinstance(p, str) and p:
-                        chunks.append(ToolUseDeltaChunk(partial_args=p))
+                        if self._provider_tool is not None:
+                            self._provider_tool[1].append(p)
+                        else:
+                            chunks.append(ToolUseDeltaChunk(partial_args=p))
         elif ty == "content_block_stop":
             idx = as_nonneg_int(val.get("index"))
             if self._block_kinds.pop(idx, None) == "tool_use":
                 chunks.append(ToolUseStopChunk())
+            if self._text.is_open(idx):
+                chunks.extend(CitationChunk(citation=c) for c in self._citations)
+            self._citations = []
+            self._close_provider_tool(chunks)
         elif ty == "message_delta":
             delta = val.get("delta")
             stop_reason = delta.get("stop_reason") if isinstance(delta, dict) else None
@@ -681,13 +841,8 @@ class _AnthropicStreamTranslator:
             usage_val = val.get("usage")
             usage: TokenUsage | None = None
             if isinstance(usage_val, dict):
-                out_tok = as_token_count_or_none(usage_val.get("output_tokens"))
-                output_tokens = out_tok if out_tok is not None else self._base_usage.output_tokens
-                usage = TokenUsage(
-                    input_tokens=self._base_usage.input_tokens,
-                    output_tokens=output_tokens,
-                    cached_tokens=self._base_usage.cached_tokens,
-                )
+                self._add_usage(usage_val)
+                usage = _parse_anthropic_usage(self._usage)
             chunks.append(MessageDeltaChunk(finish_reason=finish_reason, usage=usage))
         elif ty == "error":
             err_obj = val.get("error")
@@ -708,6 +863,7 @@ class _AnthropicStreamTranslator:
                 raise LlmProviderError.context_exceeded(model=self._model)
             formatted = f"{err_ty}: {msg}" if err_ty else msg
             raise LlmProviderError.status_error(status=400, message=formatted)
+        self._text.after(chunks)
         return chunks
 
 

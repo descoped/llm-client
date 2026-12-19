@@ -82,6 +82,9 @@ final class LiveSmokeTest {
      * @param badKeyStatus the status the vendor answers a refused key with
      * @param unknownModelStatus the status the vendor answers a model it does not have with
      * @param promptCache the adapter offers prompt caching (OpenRouter: no)
+     * @param webFetch the provider has a web fetch of its own (OpenAI: no)
+     * @param providerToolBlocks the provider says what its tools did in blocks of their own
+     *     (OpenRouter: no)
      * @param cacheGuaranteed the prompt is cached on request (Anthropic), so a second call that
      *     reads nothing from the cache fails; OpenAI and Gemini cache on their own as best effort,
      *     so it is reported as {@code not_cached}
@@ -104,6 +107,8 @@ final class LiveSmokeTest {
             int badKeyStatus,
             int unknownModelStatus,
             boolean promptCache,
+            boolean webFetch,
+            boolean providerToolBlocks,
             boolean cacheGuaranteed,
             boolean reasoningOptional) {}
 
@@ -135,6 +140,8 @@ final class LiveSmokeTest {
                     404,
                     true,
                     true,
+                    true,
+                    true,
                     false);
 
     private static final EdgeVendor OPENAI_EDGES =
@@ -150,6 +157,8 @@ final class LiveSmokeTest {
                     ThinkingProof.ENCRYPTED,
                     401,
                     404,
+                    true,
+                    false,
                     true,
                     false,
                     true);
@@ -169,6 +178,8 @@ final class LiveSmokeTest {
                     400,
                     404,
                     true,
+                    true,
+                    true,
                     false,
                     false);
 
@@ -186,6 +197,8 @@ final class LiveSmokeTest {
                     401,
                     // OpenRouter answers a model id it does not know with 400, not 404.
                     400,
+                    false,
+                    true,
                     false,
                     false,
                     true);
@@ -326,7 +339,10 @@ final class LiveSmokeTest {
                 StreamingChunk chunk = item.get();
                 switch (chunk) {
                     case StreamingChunk.TextDelta _ -> textDeltaCount++;
-                    case StreamingChunk.ThinkingDelta _,
+                    case StreamingChunk.TextStop _,
+                            StreamingChunk.CitationChunk _,
+                            StreamingChunk.ProviderTool _,
+                            StreamingChunk.ThinkingDelta _,
                             StreamingChunk.ThinkingSignature _,
                             StreamingChunk.ThinkingEncrypted _,
                             StreamingChunk.RedactedThinking _,
@@ -799,6 +815,136 @@ final class LiveSmokeTest {
         reportOk(targetName, model, "media_input", resp.usage());
     }
 
+    private static boolean hasProviderTool(LlmResponse resp) {
+        return resp.content().stream().anyMatch(ContentBlock.ProviderTool.class::isInstance);
+    }
+
+    /** Whether the answer names a source; one without a web address or outside its text fails. */
+    private static boolean checkCitations(LlmResponse resp, String targetName) {
+        boolean cited = false;
+        for (ContentBlock block : resp.content()) {
+            if (!(block instanceof ContentBlock.Text(var text, var citations))) {
+                continue;
+            }
+            long length = text.codePoints().count();
+            for (Citation citation : citations) {
+                cited = true;
+                Long end = citation.end();
+                if (!citation.url().startsWith("http") || (end != null && end > length)) {
+                    throw edgeFailure(
+                            targetName,
+                            "web_search",
+                            citation + " does not fit a text of " + length);
+                }
+            }
+        }
+        return cited;
+    }
+
+    /**
+     * The provider searches by itself, with a tool of the caller in the same request; the streamed
+     * answer then goes back whole, so the vendor checks its own blocks.
+     */
+    private static void webSearch(
+            EdgeVendor vendor,
+            LlmProvider direct,
+            String targetName,
+            String model,
+            CancellationToken cancel) {
+        Message question =
+                Message.user(
+                        "Search the web for the newest stable version of the Rust programming"
+                                + " language. Answer in one sentence.");
+        LlmResponse turn1;
+        try {
+            turn1 =
+                    streamCollect(direct, searchRequest(model, List.of(question)), cancel)
+                            .response();
+        } catch (LlmProviderException e) {
+            if (!refusedByModel(e.error())) {
+                throw edgeFailure(
+                        targetName, "web_search", "turn 1 stream failed: " + e.getMessage(), e);
+            }
+            reportRefused(targetName, model, "web_search", e);
+            return;
+        }
+        boolean cited = checkCitations(turn1, targetName);
+        if (cited && vendor.providerToolBlocks() && !hasProviderTool(turn1)) {
+            throw edgeFailure(targetName, "web_search", "sources without a provider_tool block");
+        }
+        if (turn1.text().isBlank()) {
+            throw edgeFailure(targetName, "web_search", "turn 1 returned empty text");
+        }
+        List<Message> again =
+                List.of(
+                        question,
+                        turn1.toAssistantMessage(),
+                        Message.user("Say that again in Norwegian."));
+        LlmResponse turn2;
+        try {
+            turn2 = direct.dispatch(searchRequest(model, again), cancel);
+        } catch (LlmProviderException e) {
+            throw edgeFailure(
+                    targetName, "web_search", "turn 2 dispatch failed: " + e.getMessage(), e);
+        }
+        if (turn2.text().isBlank()) {
+            throw edgeFailure(targetName, "web_search", "turn 2 returned empty text");
+        }
+        if (cited) {
+            reportOk(targetName, model, "web_search", turn1.usage(), turn2.usage());
+        } else {
+            reportParams(
+                    targetName,
+                    model,
+                    "web_search",
+                    List.of(turn1.usage(), turn2.usage()),
+                    List.of("not_cited"));
+        }
+    }
+
+    private static LlmRequest searchRequest(String model, List<Message> messages) {
+        return LlmRequest.builder(model, messages, 4096)
+                .tools(List.of(GET_WEATHER_TOOL))
+                .providerTools(List.of(ProviderTool.webSearch()))
+                .build();
+    }
+
+    /** The provider reads a page by its address. */
+    private static void webFetch(
+            EdgeVendor vendor,
+            LlmProvider direct,
+            String targetName,
+            String model,
+            CancellationToken cancel) {
+        LlmRequest request =
+                LlmRequest.builder(
+                                model,
+                                List.of(
+                                        Message.user(
+                                                "Fetch https://example.com and quote the heading of"
+                                                        + " the page.")),
+                                4096)
+                        .providerTools(List.of(ProviderTool.webFetch()))
+                        .build();
+        LlmResponse resp;
+        try {
+            resp = direct.dispatch(request, cancel);
+        } catch (LlmProviderException e) {
+            if (!refusedByModel(e.error())) {
+                throw edgeFailure(targetName, "web_fetch", "dispatch failed: " + e.getMessage(), e);
+            }
+            reportRefused(targetName, model, "web_fetch", e);
+            return;
+        }
+        if (!resp.text().toLowerCase(Locale.ROOT).contains("example domain")) {
+            throw edgeFailure(targetName, "web_fetch", "unexpected answer " + resp.text());
+        }
+        if (vendor.providerToolBlocks() && !hasProviderTool(resp)) {
+            throw edgeFailure(targetName, "web_fetch", "no provider_tool block");
+        }
+        reportOk(targetName, model, "web_fetch", resp.usage());
+    }
+
     private static List<JsonValue.JsonObject> objects(JsonValue.JsonObject doc, String key) {
         return doc.getArray(key).orElseThrow().elements().stream()
                 .map(item -> item.asObject().orElseThrow())
@@ -865,6 +1011,9 @@ final class LiveSmokeTest {
                             case StreamingChunk.ToolUseDelta _ -> "tool_use_delta";
                             case StreamingChunk.ToolUseSignature _ -> "tool_use_signature";
                             case StreamingChunk.TextDelta _,
+                                    StreamingChunk.TextStop _,
+                                    StreamingChunk.CitationChunk _,
+                                    StreamingChunk.ProviderTool _,
                                     StreamingChunk.RedactedThinking _,
                                     StreamingChunk.ToolUseStop _,
                                     StreamingChunk.MessageDelta _,
@@ -1419,6 +1568,11 @@ final class LiveSmokeTest {
         // model that takes no images refuses it.
         mediaInput(direct, targetName, model, cancel);
 
+        webSearch(vendor, direct, targetName, model, cancel);
+        if (vendor.webFetch()) {
+            webFetch(vendor, direct, targetName, model, cancel);
+        }
+
         // thinking_replay: streamed reasoning with its signature (Anthropic) or encrypted content
         // (OpenAI, OpenRouter), then the reply replayed verbatim with the tool result; the vendor
         // checks it. A model without reasoning refuses the level.
@@ -1945,13 +2099,14 @@ final class LiveSmokeTest {
         StringBuilder sb = new StringBuilder();
         for (ContentBlock block : blocks) {
             switch (block) {
-                case ContentBlock.Text(var text) -> sb.append(text);
+                case ContentBlock.Text(var text, _) -> sb.append(text);
                 case ContentBlock.Image _,
                         ContentBlock.Document _,
                         ContentBlock.ToolUse _,
                         ContentBlock.ToolResult _,
                         ContentBlock.Thinking _,
-                        ContentBlock.RedactedThinking _ -> {}
+                        ContentBlock.RedactedThinking _,
+                        ContentBlock.ProviderTool _ -> {}
             }
         }
         return sb.toString();
@@ -1967,7 +2122,8 @@ final class LiveSmokeTest {
                         ContentBlock.Document _,
                         ContentBlock.ToolResult _,
                         ContentBlock.Thinking _,
-                        ContentBlock.RedactedThinking _ -> {}
+                        ContentBlock.RedactedThinking _,
+                        ContentBlock.ProviderTool _ -> {}
             }
         }
         return out;
@@ -1977,7 +2133,7 @@ final class LiveSmokeTest {
         return switch (reason) {
             case FinishReason.EndTurn _, FinishReason.MaxTokens _, FinishReason.StopSequence _ ->
                     true;
-            case FinishReason.ToolUse _, FinishReason.Filtered _ -> false;
+            case FinishReason.ToolUse _, FinishReason.Paused _, FinishReason.Filtered _ -> false;
         };
     }
 

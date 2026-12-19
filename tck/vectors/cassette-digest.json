@@ -1180,6 +1180,52 @@
         ]
       },
       "expected_refused": true
+    },
+    {
+      "id": "vectors/cassette/jcs-provider-tools-request",
+      "description": "Provider tools, a provider_tool block and citations are part of the digest",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "What is the newest stable Rust?" }] },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "provider_tool",
+                "provider": "anthropic",
+                "data": {
+                  "type": "server_tool_use",
+                  "id": "srvtoolu_01",
+                  "name": "web_search",
+                  "input": { "query": "latest stable Rust release" },
+                  "caller": { "type": "direct" }
+                }
+              },
+              {
+                "kind": "text",
+                "text": "1.100.1",
+                "citations": [
+                  {
+                    "url": "https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/",
+                    "title": "Announcing Rust 1.100.1",
+                    "cited_text": "The Rust team has published a new point release",
+                    "encrypted": "Eo8BCioIFxgC=="
+                  }
+                ]
+              }
+            ]
+          },
+          { "role": "user", "content": [{ "kind": "text", "text": "Thanks" }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "provider_tools": [{ "kind": "web_search", "max_uses": 2 }],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "expected_canonical_json": "{\"max_tokens\":64,\"messages\":[{\"content\":[{\"kind\":\"text\",\"text\":\"What is the newest stable Rust?\"}],\"role\":\"user\"},{\"content\":[{\"data\":{\"caller\":{\"type\":\"direct\"},\"id\":\"srvtoolu_01\",\"input\":{\"query\":\"latest stable Rust release\"},\"name\":\"web_search\",\"type\":\"server_tool_use\"},\"kind\":\"provider_tool\",\"provider\":\"anthropic\"},{\"citations\":[{\"cited_text\":\"The Rust team has published a new point release\",\"encrypted\":\"Eo8BCioIFxgC==\",\"title\":\"Announcing Rust 1.100.1\",\"url\":\"https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/\"}],\"kind\":\"text\",\"text\":\"1.100.1\"}],\"role\":\"assistant\"},{\"content\":[{\"kind\":\"text\",\"text\":\"Thanks\"}],\"role\":\"user\"}],\"model\":\"claude-haiku-5-5\",\"provider_tools\":[{\"kind\":\"web_search\",\"max_uses\":2}],\"response_format\":{\"kind\":\"auto\"},\"sampling\":{},\"tools\":[]}",
+      "expected_sha256_hex": "20ef784d03ee13e070ae3ddddfc16191a467f476fd714191424e1926d628a071"
     }
   ]
 }

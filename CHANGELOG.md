@@ -37,6 +37,28 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Added
 
+- **All five languages:** the provider's own web search and web fetch. `provider_tools` on a request takes `web_search`
+  and `web_fetch`, and the provider runs them inside the call, also beside the caller's own tools. Search works on
+  `anthropic`, `openai`, `gemini` and `openrouter`, and fetch on all of these but `openai`. Any other combination is
+  refused before the network.
+  - Both take a limit on uses and a list of allowed or blocked domains; search takes a user location and fetch a limit
+    on content tokens. Gemini's tools take no options, so one that is set is refused there.
+  - A `text` block carries `citations`: the address, title and cited text of each source, and the part of the text it
+    belongs to, counted in Unicode code points in every language.
+  - What the provider did is a `provider_tool` block with the provider's own JSON. `to_assistant_message` sends it and
+    Anthropic's citations back to that provider, and another provider gets the text alone.
+  - `usage.web_search_requests` is the number of searches, where the provider reports it, and `web_search` in
+    `list_models` says which Anthropic models can search.
+  - **Breaking for exhaustive matches:** `ContentBlock` has the variant `provider_tool`, `FinishReason` has `paused`,
+    `ProviderCapability` has `web_search` and `web_fetch`, and `StreamingChunk` has `text_stop`, `citation` and
+    `provider_tool`.
+  - **Breaking in Rust, Java and Go:** a `text` block has the new field `citations`. A Rust literal of it names the
+    field, and a pattern names it or ends in `..`; a Java record pattern takes it as `Text(var text, _)`; Go's
+    `TextBlock` can no longer be compared with `==`. Rust literals of `LlmRequest` and `TokenUsage` name their new
+    fields, and Java's canonical `LlmRequest` constructor takes `providerTools` last; its builder, `new Text(text)`
+    and the `TokenUsage` constructor with three counts stay as they are.
+- **Live tests:** `anthropic`, `openai`, `gemini` and `openrouter` search the web and send the answer back for a second
+  turn, and all but `openai` fetch a page.
 - **All five languages:** images and PDFs as input. A user message takes the new content blocks `image` and `document`
   beside its text, each with the bytes as base64 or a public address (`MediaSource`). They work on every provider kind.
   - Two forms a provider does not take are refused before the network: a PDF by address on `openai_compatible`, and an
@@ -116,6 +138,15 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **All five languages:** an Anthropic answer that stopped in the middle of the provider's own tool calls (`stop_reason:
+  "pause_turn"`) has the finish reason `paused` instead of `filtered`, and can be sent back as the last message, which
+  continues it.
+- **All five languages:** an Anthropic stream reports the input tokens of its last usage report. It kept the count from
+  the start of the answer, which leaves out what the provider's own tools read during it.
+- **All five languages:** Gemini's `input_tokens` include the tokens its own tools put into the prompt
+  (`toolUsePromptTokenCount`).
+- **All five languages:** text blocks that follow each other directly in an Anthropic or OpenAI Responses stream stay
+  separate blocks, as they are from `dispatch`. They were joined into one.
 - **All five languages:** an OpenAI response that failed is an error. It was returned as a successful answer with the
   finish reason `filtered`, so a server fault looked like a content filter. It now fails with the error OpenAI names:
   `server_error` is `transient`, `rate_limit_exceeded` is `rate_limited`, any other code is `status` with the code and

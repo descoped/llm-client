@@ -48,6 +48,7 @@ from descoped_llm_client import (
     FinishReasonEndTurn,
     FinishReasonFiltered,
     FinishReasonMaxTokens,
+    FinishReasonPaused,
     FinishReasonStopSequence,
     FinishReasonToolUse,
     GcpAdcCredential,
@@ -76,6 +77,8 @@ from descoped_llm_client import (
     ProviderKind,
     ProviderProfile,
     ProviderProfileParams,
+    ProviderTool,
+    ProviderToolBlock,
     RateLimitedErrorDetail,
     RateLimitReason,
     RateLimitRetry,
@@ -131,6 +134,8 @@ from descoped_llm_client import (
     UpstreamTimeoutErrorDetail,
     UpstreamTimeoutPhase,
     UrlSource,
+    WebFetch,
+    WebSearch,
     anthropic,
     azure_openai,
     body_delay_hint,
@@ -1359,6 +1364,7 @@ async def _execute_wire_scenario(
                     "reasoning_efforts",
                     "tool_use",
                     "structured_outputs",
+                    "web_search",
                 ):
                     value = getattr(actual, field)
                     got = list(value) if isinstance(value, tuple) else value
@@ -1728,6 +1734,7 @@ def test_closed_vocabulary_exhaustive_canaries() -> None:
         ToolResultBlock(tool_use_id="1", output="ok", is_error=False),
         ThinkingBlock(text="t"),
         RedactedThinkingBlock(data="d"),
+        ProviderToolBlock(provider=ProviderKind.ANTHROPIC, data={}),
     ]
     for cb in cb_cases:
         match cb:
@@ -1739,6 +1746,7 @@ def test_closed_vocabulary_exhaustive_canaries() -> None:
                 | ToolResultBlock()
                 | ThinkingBlock()
                 | RedactedThinkingBlock()
+                | ProviderToolBlock()
             ):
                 pass
             case _:
@@ -1757,11 +1765,20 @@ def test_closed_vocabulary_exhaustive_canaries() -> None:
             case _:
                 assert_never(tc)
 
+    pt_cases: list[ProviderTool] = [WebSearch(), WebFetch()]
+    for pt in pt_cases:
+        match pt:
+            case WebSearch() | WebFetch():
+                pass
+            case _:
+                assert_never(pt)
+
     fr_cases: list[FinishReason] = [
         FinishReasonEndTurn(),
         FinishReasonMaxTokens(),
         FinishReasonStopSequence(),
         FinishReasonToolUse(),
+        FinishReasonPaused(),
         FinishReasonFiltered(reason=SafetyCategorySafety()),
     ]
     for fr in fr_cases:
@@ -1771,6 +1788,7 @@ def test_closed_vocabulary_exhaustive_canaries() -> None:
                 | FinishReasonMaxTokens()
                 | FinishReasonStopSequence()
                 | FinishReasonToolUse()
+                | FinishReasonPaused()
                 | FinishReasonFiltered()
             ):
                 pass

@@ -226,9 +226,9 @@ func (w *streamWatch) finish(outcome CallOutcome, err error) {
 // stream starts with is not output.
 func isOutputChunk(chunk StreamingChunk) bool {
 	switch chunk.(type) {
-	case TextDeltaChunk, ThinkingDeltaChunk, ToolUseStartChunk, RedactedThinkingChunk:
+	case TextDeltaChunk, ThinkingDeltaChunk, ToolUseStartChunk, RedactedThinkingChunk, ProviderToolChunk:
 		return true
-	case ThinkingSignatureChunk, ThinkingEncryptedChunk, ToolUseDeltaChunk, ToolUseSignatureChunk,
+	case TextStopChunk, CitationChunk, ThinkingSignatureChunk, ThinkingEncryptedChunk, ToolUseDeltaChunk, ToolUseSignatureChunk,
 		ToolUseStopChunk, MessageDeltaChunk, ModelIDChunk, UpstreamRouteChunk:
 		return false
 	}

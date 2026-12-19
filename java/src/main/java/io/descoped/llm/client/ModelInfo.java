@@ -19,6 +19,7 @@ import org.jspecify.annotations.Nullable;
  * @param reasoningEfforts published levels that {@link LlmRequest#reasoning()} can set on this model
  * @param toolUse whether the model takes tools
  * @param structuredOutputs whether the model takes a JSON schema for its answer
+ * @param webSearch whether the model can use the provider's web search
  */
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record ModelInfo(
@@ -30,7 +31,8 @@ public record ModelInfo(
         @Nullable List<String> outputModalities,
         @Nullable List<ReasoningEffort> reasoningEfforts,
         @Nullable Boolean toolUse,
-        @Nullable Boolean structuredOutputs) {
+        @Nullable Boolean structuredOutputs,
+        @Nullable Boolean webSearch) {
 
     /** Compact constructor checking non-null id and copying the lists defensively. */
     public ModelInfo {
@@ -46,6 +48,6 @@ public record ModelInfo(
      * @param id model identifier
      */
     public ModelInfo(String id) {
-        this(id, null, null, null, null, null, null, null, null);
+        this(id, null, null, null, null, null, null, null, null, null);
     }
 }

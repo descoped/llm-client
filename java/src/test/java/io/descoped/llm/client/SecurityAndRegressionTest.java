@@ -786,6 +786,7 @@ final class SecurityAndRegressionTest {
                         FinishReason.MAX_TOKENS,
                         FinishReason.STOP_SEQUENCE,
                         FinishReason.TOOL_USE,
+                        FinishReason.PAUSED,
                         FinishReason.filtered(SafetyCategory.SAFETY));
         for (FinishReason fr : reasons) {
             int tag =
@@ -795,6 +796,7 @@ final class SecurityAndRegressionTest {
                         case FinishReason.StopSequence _ -> 3;
                         case FinishReason.ToolUse _ -> 4;
                         case FinishReason.Filtered _ -> 5;
+                        case FinishReason.Paused _ -> 6;
                     };
             assertTrue(tag > 0);
         }
@@ -806,7 +808,9 @@ final class SecurityAndRegressionTest {
                         new ContentBlock.ToolUse("1", "n", JsonValue.emptyObject(), null),
                         new ContentBlock.ToolResult("1", "ok", false),
                         new ContentBlock.Thinking("t", null, null),
-                        new ContentBlock.RedactedThinking("d"));
+                        new ContentBlock.RedactedThinking("d"),
+                        new ContentBlock.ProviderTool(
+                                ProviderKind.ANTHROPIC, JsonValue.emptyObject()));
         for (ContentBlock b : blocks) {
             int tag =
                     switch (b) {
@@ -817,6 +821,15 @@ final class SecurityAndRegressionTest {
                         case ContentBlock.RedactedThinking _ -> 5;
                         case ContentBlock.Image _ -> 6;
                         case ContentBlock.Document _ -> 7;
+                        case ContentBlock.ProviderTool _ -> 8;
+                    };
+            assertTrue(tag > 0);
+        }
+        for (ProviderTool tool : List.of(ProviderTool.webSearch(), ProviderTool.webFetch())) {
+            int tag =
+                    switch (tool) {
+                        case ProviderTool.WebSearch _ -> 1;
+                        case ProviderTool.WebFetch _ -> 2;
                     };
             assertTrue(tag > 0);
         }
@@ -842,6 +855,11 @@ final class SecurityAndRegressionTest {
         List<StreamingChunk> chunks =
                 List.of(
                         new StreamingChunk.TextDelta("a"),
+                        StreamingChunk.TEXT_STOP,
+                        new StreamingChunk.CitationChunk(
+                                new Citation("https://example.com", null, null, null, null, null)),
+                        new StreamingChunk.ProviderTool(
+                                ProviderKind.OPENAI, JsonValue.emptyObject()),
                         new StreamingChunk.ThinkingDelta("b"),
                         new StreamingChunk.ThinkingSignature("s"),
                         new StreamingChunk.ThinkingEncrypted("e"),
@@ -853,7 +871,7 @@ final class SecurityAndRegressionTest {
                         new StreamingChunk.MessageDelta(FinishReason.END_TURN, TokenUsage.ZERO),
                         new StreamingChunk.ModelId("m"),
                         new StreamingChunk.UpstreamRouteChunk(new UpstreamRoute("0.01", "id")));
-        assertEquals(12, chunks.size());
+        assertEquals(15, chunks.size());
     }
 
     @Test

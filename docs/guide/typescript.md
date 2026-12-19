@@ -1,7 +1,7 @@
 ---
 title: TypeScript
 description: TypeScript and Node 24 idioms and runnable examples for providers, requests, streaming, errors, cancellation and observers.
-order: 20
+order: 21
 section: Languages
 ---
 

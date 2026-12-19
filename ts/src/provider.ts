@@ -13,6 +13,8 @@ import type {
   LlmResponse,
   ModelInfo,
   ProviderCapability,
+  ProviderTool,
+  ToolChoice,
   StreamingChunk,
   ContentBlock,
   Role,
@@ -255,6 +257,10 @@ export function preflightCheck(
     }
     seenTools.add(tool.name);
   }
+  const providerTools = request.provider_tools ?? [];
+  if (new Set(providerTools.map((tool) => tool.kind)).size < providerTools.length) {
+    throw LlmClientError.configuration("each kind of provider tool may be given once");
+  }
   const caps = provider.capabilities();
   if (request.tools.length > 0 && !caps.has("tool_use")) {
     throw LlmClientError.capabilityUnsupported("tool_use");
@@ -267,6 +273,11 @@ export function preflightCheck(
   }
   if (request.prompt_caching === true && !caps.has("prompt_caching")) {
     throw LlmClientError.capabilityUnsupported("prompt_caching");
+  }
+  for (const tool of providerTools) {
+    if (!caps.has(tool.kind) || !hasWireForm(provider.kind(), tool)) {
+      throw LlmClientError.capabilityUnsupported(tool.kind);
+    }
   }
   if (request.response_format.kind === "json_schema") {
     try {
@@ -312,6 +323,86 @@ export function preflightCheck(
       checkMedia(provider, message.role, block);
     }
   }
+  for (const tool of providerTools) {
+    checkProviderTool(kind, request.tool_choice, tool);
+  }
+}
+
+/** Whether the provider's wire has a form for the tool (§7), whatever the caller's capabilities say. */
+function hasWireForm(kind: ProviderKind, tool: ProviderTool): boolean {
+  switch (tool.kind) {
+    case "web_search":
+      switch (kind) {
+        case "openai":
+        case "gemini":
+        case "anthropic":
+        case "openrouter":
+          return true;
+        case "openai_compatible":
+          return false;
+        default:
+          return assertNever(kind, "unhandled ProviderKind");
+      }
+    case "web_fetch":
+      switch (kind) {
+        case "gemini":
+        case "anthropic":
+        case "openrouter":
+          return true;
+        case "openai":
+        case "openai_compatible":
+          return false;
+        default:
+          return assertNever(kind, "unhandled ProviderKind");
+      }
+    default:
+      return assertNever(tool, "unhandled ProviderTool");
+  }
+}
+
+/** Refuses a provider tool whose options this provider cannot be sent (§2.5, step 10). */
+function checkProviderTool(
+  kind: ProviderKind,
+  toolChoice: ToolChoice | undefined,
+  tool: ProviderTool,
+): void {
+  if (tool.allowed_domains !== undefined && tool.blocked_domains !== undefined) {
+    throw LlmClientError.configuration(
+      "a provider tool takes allowed_domains or blocked_domains, not both",
+    );
+  }
+  if (tool.allowed_domains?.length === 0 || tool.blocked_domains?.length === 0) {
+    throw LlmClientError.configuration("a provider tool's domain list must not be empty");
+  }
+  const options = Object.entries(tool).filter(
+    ([name, value]) => name !== "kind" && value !== undefined,
+  );
+  if (
+    tool.kind === "web_search" &&
+    tool.user_location !== undefined &&
+    Object.values(tool.user_location).every((value) => value === undefined)
+  ) {
+    throw LlmClientError.configuration("user_location needs at least one field");
+  }
+  switch (kind) {
+    case "gemini":
+      if (options.length > 0) {
+        throw LlmClientError.configuration("Gemini's web search and fetch take no options");
+      }
+      if (toolChoice?.kind === "none") {
+        throw LlmClientError.configuration(
+          "Gemini uses a provider tool even when tool_choice is none; leave the tool out",
+        );
+      }
+      break;
+    case "openai":
+    case "openai_compatible":
+    case "openrouter":
+    case "anthropic":
+      break;
+    default:
+      assertNever(kind, "unhandled ProviderKind");
+  }
 }
 
 /** Refuses an image or a document that no provider of this kind can be sent (§2.5, step 9). */
@@ -325,6 +416,7 @@ function checkMedia(provider: LlmProvider, role: Role, block: ContentBlock): voi
     case "tool_result":
     case "thinking":
     case "redacted_thinking":
+    case "provider_tool":
       return;
     default:
       assertNever(block, "unhandled ContentBlock");

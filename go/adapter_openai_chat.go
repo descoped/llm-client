@@ -140,6 +140,8 @@ func NewOpenRouterProvider(
 			CapabilityToolUse,
 			CapabilityStructuredOutputs,
 			CapabilityMultiTurnReasoning,
+			CapabilityWebSearch,
+			CapabilityWebFetch,
 		)
 	}
 
@@ -555,6 +557,34 @@ func chatFilePart(b DocumentBlock, dialect chatDialect) (map[string]any, error) 
 
 // buildChatBody builds the wire request. reasoningField is the profile's: the message field that takes
 // reasoning text back, or nil to send none. OpenRouter's is its own.
+// openRouterTool is a tool OpenRouter runs; no other Chat Completions provider advertises one
+// (spec §7). OpenRouter ignores a parameter it does not know, and names the blocked domains of its
+// search differently.
+func openRouterTool(tool ProviderTool) map[string]any {
+	blockedName := "blocked_domains"
+	switch tool.(type) {
+	case WebSearchTool:
+		blockedName = "excluded_domains"
+	case WebFetchTool:
+	}
+	parameters := map[string]any{}
+	setToolOptions(parameters, tool, blockedName)
+	wire := map[string]any{"type": "openrouter:" + tool.ProviderToolKind()}
+	if len(parameters) > 0 {
+		wire["parameters"] = parameters
+	}
+	return wire
+}
+
+// parseChatAnnotation reads one of the annotations of a message or a delta.
+func parseChatAnnotation(annotation map[string]any) (Citation, bool) {
+	if ty, _ := jsonString(annotation, "type"); ty != "url_citation" {
+		return Citation{}, false
+	}
+	source, _ := jsonMap(annotation, "url_citation")
+	return urlCitation(source)
+}
+
 func buildChatBody(
 	req LlmRequest,
 	stream bool,
@@ -572,7 +602,7 @@ func buildChatBody(
 				case TextBlock:
 					text.WriteString(b.Text)
 					continue
-				case ImageBlock, DocumentBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock:
+				case ImageBlock, DocumentBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock, ProviderToolBlock:
 					return nil, NewInternalError("system message may contain only text content blocks")
 				}
 				return nil, NewInternalError(fmt.Sprintf("unreachable content block %T", block))
@@ -624,7 +654,7 @@ func buildChatBody(
 					hasMedia = true
 					parts = append(parts, part)
 					continue
-				case ToolUseBlock, ThinkingBlock, RedactedThinkingBlock:
+				case ToolUseBlock, ThinkingBlock, RedactedThinkingBlock, ProviderToolBlock:
 					return nil, NewInternalError("user message may contain only text, image, document or tool_result blocks")
 				}
 				if _, ok := block.(ToolResultBlock); !ok {
@@ -680,7 +710,8 @@ func buildChatBody(
 						reasoning.WriteString(b.Text)
 					}
 					continue
-				case RedactedThinkingBlock:
+				case RedactedThinkingBlock, ProviderToolBlock:
+					// Chat Completions has no block of its own for a provider's tools.
 					continue
 				case ImageBlock, DocumentBlock, ToolResultBlock:
 					return nil, NewInternalError("assistant message cannot contain image, document or tool_result blocks")
@@ -724,8 +755,8 @@ func buildChatBody(
 	if stream {
 		body["stream_options"] = map[string]any{"include_usage": true}
 	}
-	if len(req.Tools) > 0 {
-		tools := make([]any, 0, len(req.Tools))
+	if len(req.Tools) > 0 || len(req.ProviderTools) > 0 {
+		tools := make([]any, 0, len(req.Tools)+len(req.ProviderTools))
 		for _, t := range req.Tools {
 			tools = append(tools, map[string]any{
 				"type": "function",
@@ -736,6 +767,9 @@ func buildChatBody(
 					"strict":      IsStrictConformant(t.InputSchema),
 				},
 			})
+		}
+		for _, t := range req.ProviderTools {
+			tools = append(tools, openRouterTool(t))
 		}
 		body["tools"] = tools
 	}
@@ -924,10 +958,15 @@ func parseChatUsage(usageVal map[string]any) TokenUsage {
 	if details, ok := jsonMap(usageVal, "prompt_tokens_details"); ok {
 		cachedTokens, _ = jsonTokenCount(details, "cached_tokens")
 	}
+	var webSearches *uint64
+	if calls, ok := jsonMap(usageVal, "server_tool_use_details"); ok {
+		webSearches = publishedLimit(calls, "web_search_requests")
+	}
 	return TokenUsage{
-		InputTokens:  inputTokens,
-		OutputTokens: outputTokens,
-		CachedTokens: cachedTokens,
+		InputTokens:       inputTokens,
+		OutputTokens:      outputTokens,
+		CachedTokens:      cachedTokens,
+		WebSearchRequests: webSearches,
 	}
 }
 
@@ -1005,7 +1044,10 @@ func parseChatBody(val map[string]any, fallbackModel string, isOpenRouter bool) 
 				content = append(content, TextBlock{Text: refusal})
 			} else {
 				if text, ok := jsonString(msg, "content"); ok && text != "" {
-					content = append(content, TextBlock{Text: text})
+					content = append(content, TextBlock{
+						Text:      text,
+						Citations: citationsIn(msg, "annotations", parseChatAnnotation),
+					})
 				}
 				if tcs, ok := jsonSlice(msg, "tool_calls"); ok {
 					for i, rawTC := range tcs {
@@ -1237,6 +1279,9 @@ func (t *chatStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) 
 				}
 				if text, ok := jsonString(delta, "content"); ok && text != "" {
 					chunks = append(chunks, TextDeltaChunk{Text: text})
+				}
+				for _, citation := range citationsIn(delta, "annotations", parseChatAnnotation) {
+					chunks = append(chunks, CitationChunk{Citation: citation})
 				}
 				if tcs, ok := jsonSlice(delta, "tool_calls"); ok {
 					for _, rawTC := range tcs {

@@ -60,6 +60,7 @@ func NewOpenAIResponsesProvider(
 			CapabilityStructuredOutputs,
 			CapabilityMultiTurnReasoning,
 			CapabilityPromptCaching,
+			CapabilityWebSearch,
 		)
 	}
 
@@ -288,6 +289,29 @@ func classifyOpenAIError(r errorResponse, model string) *LlmProviderError {
 	}
 }
 
+func responsesWebSearch(tool WebSearchTool) map[string]any {
+	wire := map[string]any{"type": "web_search"}
+	filters := map[string]any{}
+	if tool.AllowedDomains != nil {
+		filters["allowed_domains"] = tool.AllowedDomains
+	}
+	if tool.BlockedDomains != nil {
+		filters["blocked_domains"] = tool.BlockedDomains
+	}
+	if len(filters) > 0 {
+		wire["filters"] = filters
+	}
+	setWireLocation(wire, tool.UserLocation)
+	return wire
+}
+
+func parseResponsesAnnotation(annotation map[string]any) (Citation, bool) {
+	if ty, _ := jsonString(annotation, "type"); ty != "url_citation" {
+		return Citation{}, false
+	}
+	return urlCitation(annotation)
+}
+
 func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
 	instructions, err := extractSingleSystemText(req.Messages)
 	if err != nil {
@@ -399,6 +423,11 @@ func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
 					item["encrypted_content"] = *b.Encrypted
 				}
 				inputItems = append(inputItems, item)
+			case ProviderToolBlock:
+				if b.Provider == ProviderKindOpenAI {
+					flushParts()
+					inputItems = append(inputItems, b.Data)
+				}
 			case RedactedThinkingBlock:
 			}
 		}
@@ -415,8 +444,8 @@ func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
 	if instructions != nil {
 		body["instructions"] = *instructions
 	}
-	if len(req.Tools) > 0 {
-		tools := make([]any, 0, len(req.Tools))
+	if len(req.Tools) > 0 || len(req.ProviderTools) > 0 {
+		tools := make([]any, 0, len(req.Tools)+len(req.ProviderTools))
 		for _, t := range req.Tools {
 			tools = append(tools, map[string]any{
 				"type":        "function",
@@ -425,6 +454,19 @@ func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
 				"parameters":  t.InputSchema,
 				"strict":      IsStrictConformant(t.InputSchema),
 			})
+		}
+		for _, t := range req.ProviderTools {
+			switch tool := t.(type) {
+			case WebSearchTool:
+				tools = append(tools, responsesWebSearch(tool))
+				// OpenAI limits the calls of all its tools together, and search is the only one sent.
+				if tool.MaxUses != nil {
+					body["max_tool_calls"] = *tool.MaxUses
+				}
+			case WebFetchTool:
+				// Refused pre-flight (spec §2.5 step 5): OpenAI has no such tool.
+				return nil, NewCapabilityUnsupportedError(CapabilityWebFetch)
+			}
 		}
 		body["tools"] = tools
 	}
@@ -512,7 +554,10 @@ func parseResponsesBody(val map[string]any, fallbackModel string) (*LlmResponse,
 						switch pt {
 						case "output_text":
 							if t, ok := jsonString(p, "text"); ok && t != "" {
-								content = append(content, TextBlock{Text: t})
+								content = append(content, TextBlock{
+									Text:      t,
+									Citations: citationsIn(p, "annotations", parseResponsesAnnotation),
+								})
 							}
 						case "refusal":
 							sawRefusal = true
@@ -568,6 +613,8 @@ func parseResponsesBody(val map[string]any, fallbackModel string) (*LlmResponse,
 					Name:  name,
 					Input: input,
 				})
+			case "web_search_call":
+				content = append(content, ProviderToolBlock{Provider: ProviderKindOpenAI, Data: item})
 			case "refusal":
 				sawRefusal = true
 				if t, ok := jsonString(item, "refusal"); ok && t != "" {
@@ -597,7 +644,7 @@ func parseResponsesBody(val map[string]any, fallbackModel string) (*LlmResponse,
 	if sawCutCall {
 		switch finishReason.(type) {
 		case FinishReasonMaxTokens, FinishReasonFiltered:
-		case FinishReasonEndTurn, FinishReasonToolUse, FinishReasonStopSequence:
+		case FinishReasonEndTurn, FinishReasonToolUse, FinishReasonStopSequence, FinishReasonPaused:
 			return nil, NewParseError("OpenAI function_call cut off in a completed response")
 		}
 	}
@@ -683,6 +730,14 @@ type responsesStreamTranslator struct {
 	callArgs    map[uint64]*strings.Builder
 	sawRefusal  bool
 	sawToolCall bool
+	text        textBlocks
+}
+
+// responsesPart names the part an event is about.
+func responsesPart(event map[string]any) textBlockKey {
+	output, _ := jsonUint64(event, "output_index")
+	content, _ := jsonUint64(event, "content_index")
+	return textBlockKey{output, content}
 }
 
 // toolArgsObject parses tool arguments as the aggregator does: empty arguments and null are an
@@ -696,6 +751,12 @@ func toolArgsObject(args string) (map[string]any, bool) {
 }
 
 func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) {
+	chunks, err := t.translateEvent(ev)
+	t.text.after(chunks)
+	return chunks, err
+}
+
+func (t *responsesStreamTranslator) translateEvent(ev SSEEvent) ([]StreamingChunk, error) {
 	if strings.TrimSpace(ev.Data) == "" {
 		return nil, nil
 	}
@@ -771,16 +832,26 @@ func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 						chunks = append(chunks, ThinkingEncryptedChunk{Encrypted: enc})
 					}
 				}
+			} else if item, ok := jsonMap(val, "item"); ok {
+				if ty, _ := jsonString(item, "type"); ty == "web_search_call" {
+					chunks = append(chunks, ProviderToolChunk{Provider: ProviderKindOpenAI, Data: item})
+				}
 			}
 		}
 	case "response.output_text.delta":
 		if delta, ok := jsonString(val, "delta"); ok && delta != "" {
-			chunks = append(chunks, TextDeltaChunk{Text: delta})
+			chunks = t.text.push(chunks, responsesPart(val), delta)
+		}
+	case "response.output_text.annotation.added":
+		if annotation, ok := jsonMap(val, "annotation"); ok && t.text.isOpen(responsesPart(val)) {
+			if citation, ok := parseResponsesAnnotation(annotation); ok {
+				chunks = append(chunks, CitationChunk{Citation: citation})
+			}
 		}
 	case "response.refusal.delta":
 		t.sawRefusal = true
 		if delta, ok := jsonString(val, "delta"); ok && delta != "" {
-			chunks = append(chunks, TextDeltaChunk{Text: delta})
+			chunks = t.text.push(chunks, responsesPart(val), delta)
 		}
 	case "response.function_call_arguments.delta":
 		if delta, ok := jsonString(val, "delta"); ok && delta != "" {

@@ -1,4 +1,5 @@
 use crate::error::LlmProviderError;
+use crate::profile::ProviderKind;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
@@ -77,7 +78,8 @@ impl Message {
                 | ContentBlock::Document { .. }
                 | ContentBlock::ToolUse { .. }
                 | ContentBlock::Thinking { .. }
-                | ContentBlock::RedactedThinking { .. } => {
+                | ContentBlock::RedactedThinking { .. }
+                | ContentBlock::ProviderTool { .. } => {
                     return Err(LlmProviderError::configuration(
                         "tool_results accepts only ToolResult blocks",
                     ));
@@ -119,6 +121,9 @@ impl MediaSource {
 pub enum ContentBlock {
     Text {
         text: String,
+        /// The sources a provider gives for this text.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        citations: Vec<Citation>,
     },
     /// An image for the model to read, in a `user` message.
     Image {
@@ -152,11 +157,41 @@ pub enum ContentBlock {
     RedactedThinking {
         data: String,
     },
+    /// What a provider did with a tool it runs itself, as its own JSON object. Send it back
+    /// unchanged; only the same provider reads it.
+    ProviderTool {
+        provider: ProviderKind,
+        data: Map<String, Value>,
+    },
+}
+
+/// One source of a [`ContentBlock::Text`] in a response (`spec/v0.1.md` §2.4).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Citation {
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Text of the source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cited_text: Option<String>,
+    /// Where the cited part of the block's text begins, counted in `char`s.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<u64>,
+    /// Where it ends, exclusive. `None`, as `start`, when the provider names no part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<u64>,
+    /// Anthropic's opaque reference to the source, sent back with the block.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encrypted: Option<String>,
 }
 
 impl ContentBlock {
     pub fn text(text: impl Into<String>) -> Self {
-        Self::Text { text: text.into() }
+        Self::Text {
+            text: text.into(),
+            citations: Vec::new(),
+        }
     }
 
     pub fn image(source: MediaSource) -> Self {
@@ -221,6 +256,83 @@ pub struct ToolDefinition {
     pub name: String,
     pub description: String,
     pub input_schema: Value,
+}
+
+/// A tool the provider runs itself (`spec/v0.1.md` §2.4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ProviderTool {
+    /// The model searches the web.
+    WebSearch(WebSearch),
+    /// The model reads pages by their address.
+    WebFetch(WebFetch),
+}
+
+impl ProviderTool {
+    /// A web search without options.
+    pub fn web_search() -> Self {
+        Self::WebSearch(WebSearch::default())
+    }
+
+    /// A web fetch without options.
+    pub fn web_fetch() -> Self {
+        Self::WebFetch(WebFetch::default())
+    }
+
+    /// The capability a provider must advertise to take this tool.
+    pub fn capability(&self) -> ProviderCapability {
+        match self {
+            Self::WebSearch(_) => ProviderCapability::WebSearch,
+            Self::WebFetch(_) => ProviderCapability::WebFetch,
+        }
+    }
+}
+
+/// Options of [`ProviderTool::WebSearch`]. A provider refuses one it has no field for.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WebSearch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_uses: Option<u32>,
+    /// Only these domains. Not together with `blocked_domains`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed_domains: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked_domains: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_location: Option<UserLocation>,
+}
+
+/// Options of [`ProviderTool::WebFetch`]. A provider refuses one it has no field for.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WebFetch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_uses: Option<u32>,
+    /// Only these domains. Not together with `blocked_domains`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed_domains: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked_domains: Option<Vec<String>>,
+    /// Most tokens of a page the model gets to read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_content_tokens: Option<u32>,
+}
+
+/// An approximate place to search from.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UserLocation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub city: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<String>,
+    /// ISO 3166-1 alpha-2 code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
+    /// IANA time zone name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timezone: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -294,6 +406,9 @@ pub struct LlmRequest {
     pub max_tokens: u32,
     #[serde(default)]
     pub tools: Vec<ToolDefinition>,
+    /// Tools the provider runs itself; omitted from the JSON form when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub provider_tools: Vec<ProviderTool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_choice: Option<ToolChoice>,
     #[serde(default)]
@@ -314,6 +429,7 @@ impl LlmRequest {
             messages,
             max_tokens,
             tools: Vec::new(),
+            provider_tools: Vec::new(),
             tool_choice: None,
             response_format: ResponseFormat::Auto,
             sampling: Sampling::default(),
@@ -324,6 +440,11 @@ impl LlmRequest {
 
     pub fn with_tools(mut self, tools: Vec<ToolDefinition>) -> Self {
         self.tools = tools;
+        self
+    }
+
+    pub fn with_provider_tools(mut self, provider_tools: Vec<ProviderTool>) -> Self {
+        self.provider_tools = provider_tools;
         self
     }
 
@@ -392,6 +513,10 @@ pub enum FinishReason {
     StopSequence,
     #[serde(deserialize_with = "no_fields")]
     ToolUse,
+    /// The provider stopped in the middle of its own tool calls. Send the answer back as the last
+    /// message to continue it.
+    #[serde(deserialize_with = "no_fields")]
+    Paused,
     Filtered {
         reason: SafetyCategory,
     },
@@ -403,6 +528,9 @@ pub struct TokenUsage {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cached_tokens: u64,
+    /// Searches the provider reports; `None` when it reports no count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_search_requests: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -431,13 +559,14 @@ impl LlmResponse {
         let mut out = String::new();
         for block in &self.content {
             match block {
-                ContentBlock::Text { text } => out.push_str(text),
+                ContentBlock::Text { text, .. } => out.push_str(text),
                 ContentBlock::Image { .. }
                 | ContentBlock::Document { .. }
                 | ContentBlock::ToolUse { .. }
                 | ContentBlock::ToolResult { .. }
                 | ContentBlock::Thinking { .. }
-                | ContentBlock::RedactedThinking { .. } => {}
+                | ContentBlock::RedactedThinking { .. }
+                | ContentBlock::ProviderTool { .. } => {}
             }
         }
         out
@@ -455,7 +584,8 @@ impl LlmResponse {
                 | ContentBlock::Document { .. }
                 | ContentBlock::ToolUse { .. }
                 | ContentBlock::ToolResult { .. }
-                | ContentBlock::RedactedThinking { .. } => {}
+                | ContentBlock::RedactedThinking { .. }
+                | ContentBlock::ProviderTool { .. } => {}
             }
         }
         out
@@ -482,14 +612,15 @@ impl LlmResponse {
                 | ContentBlock::Document { .. }
                 | ContentBlock::ToolResult { .. }
                 | ContentBlock::Thinking { .. }
-                | ContentBlock::RedactedThinking { .. } => {}
+                | ContentBlock::RedactedThinking { .. }
+                | ContentBlock::ProviderTool { .. } => {}
             }
         }
         out
     }
 
     /// Wraps `self.content` verbatim as an assistant [`Message`], preserving `Thinking`,
-    /// `RedactedThinking`, and `ToolUse.signature` for multi-turn replay.
+    /// `RedactedThinking`, `ProviderTool`, citations, and `ToolUse.signature` for multi-turn replay.
     pub fn to_assistant_message(&self) -> Message {
         Message {
             role: Role::Assistant,
@@ -515,6 +646,8 @@ pub enum ProviderCapability {
     StructuredOutputs,
     MultiTurnReasoning,
     PromptCaching,
+    WebSearch,
+    WebFetch,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -552,6 +685,8 @@ pub struct ModelInfo {
     pub reasoning_efforts: Option<Vec<ReasoningEffort>>,
     pub tool_use: Option<bool>,
     pub structured_outputs: Option<bool>,
+    /// Whether the model takes [`ProviderTool::WebSearch`].
+    pub web_search: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -559,6 +694,13 @@ pub struct ModelInfo {
 pub enum StreamingChunk {
     TextDelta {
         text: String,
+    },
+    /// Closes the current text block; sent only when another one follows directly.
+    #[serde(deserialize_with = "no_fields")]
+    TextStop,
+    /// A source of the current text block, or of the last one when none is open.
+    Citation {
+        citation: Citation,
     },
     ThinkingDelta {
         text: String,
@@ -571,6 +713,11 @@ pub enum StreamingChunk {
     },
     RedactedThinking {
         data: String,
+    },
+    /// A whole [`ContentBlock::ProviderTool`].
+    ProviderTool {
+        provider: ProviderKind,
+        data: Map<String, Value>,
     },
     ToolUseStart {
         id: String,

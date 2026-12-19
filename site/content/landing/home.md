@@ -128,7 +128,7 @@ replay blocks: 2
 
 ## Streaming ends in the same response as a plain call
 
-`dispatch_stream` yields twelve closed chunk kinds parsed through a bounded server-sent-events parser with a 1 MiB line
+`dispatch_stream` yields fifteen closed chunk kinds parsed through a bounded server-sent-events parser with a 1 MiB line
 limit. One normative [aggregator](/docs/glossary/#aggregator) folds those chunks into the exact `LlmResponse` that
 `dispatch` returns, including finish reason normalization and truncated tool-call handling.
 

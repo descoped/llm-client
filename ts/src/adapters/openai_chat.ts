@@ -22,6 +22,8 @@ import { isStrictConformant } from "../schema.js";
 import type { SseEvent } from "../sse.js";
 import {
   isPlainObject,
+  citedText,
+  type Citation,
   type ContentBlock,
   type FinishReason,
   type JsonObject,
@@ -30,6 +32,7 @@ import {
   type LlmResponse,
   type ModelInfo,
   type ProviderCapability,
+  type ProviderTool,
   type StreamingChunk,
   type TokenUsage,
   type UpstreamRoute,
@@ -51,6 +54,10 @@ import {
   parseOpenAiModelsList,
   DEFAULT_DOCUMENT_NAME,
   mediaUrl,
+  citationsIn,
+  setOptions,
+  urlCitation,
+  wireLocation,
 } from "./shared.js";
 
 export const OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
@@ -63,6 +70,12 @@ const DEFAULT_CHAT_CAPABILITIES: readonly ProviderCapability[] = [
   "tool_use",
   "structured_outputs",
   "multi_turn_reasoning",
+];
+
+const OPENROUTER_CAPABILITIES: readonly ProviderCapability[] = [
+  ...DEFAULT_CHAT_CAPABILITIES,
+  "web_search",
+  "web_fetch",
 ];
 
 export class OpenAiChatProvider implements LlmProvider {
@@ -90,7 +103,7 @@ export class OpenAiChatProvider implements LlmProvider {
     this.#capabilities =
       options.capabilitiesOverride !== undefined
         ? new Set(options.capabilitiesOverride)
-        : new Set(DEFAULT_CHAT_CAPABILITIES);
+        : new Set(dialect === "openrouter" ? OPENROUTER_CAPABILITIES : DEFAULT_CHAT_CAPABILITIES);
   }
 
   static newCompatible(
@@ -470,6 +483,46 @@ function classifyOpenRouterErrorObject(
   }
 }
 
+/** A tool OpenRouter runs; no other Chat Completions provider advertises one (spec §7). */
+function openRouterTool(tool: ProviderTool): Record<string, unknown> {
+  let parameters: Record<string, unknown>;
+  switch (tool.kind) {
+    case "web_search":
+      parameters = setOptions({
+        max_uses: tool.max_uses,
+        allowed_domains: tool.allowed_domains,
+        // OpenRouter ignores a parameter it does not know, and this is its name for search.
+        excluded_domains: tool.blocked_domains,
+        user_location: wireLocation(tool.user_location),
+      });
+      break;
+    case "web_fetch":
+      parameters = setOptions({
+        max_uses: tool.max_uses,
+        allowed_domains: tool.allowed_domains,
+        blocked_domains: tool.blocked_domains,
+        max_content_tokens: tool.max_content_tokens,
+      });
+      break;
+    default:
+      return assertNever(tool, "unhandled ProviderTool");
+  }
+  return {
+    type: `openrouter:${tool.kind}`,
+    ...(Object.keys(parameters).length > 0 ? { parameters } : {}),
+  };
+}
+
+/** The URL citations in a message's or a delta's `annotations`. */
+function annotationCitations(obj: Record<string, unknown>): Citation[] {
+  return citationsIn(obj["annotations"], (annotation) => {
+    const cited = asRecord(annotation["url_citation"]);
+    return annotation["type"] === "url_citation" && cited !== undefined
+      ? urlCitation(cited)
+      : undefined;
+  });
+}
+
 function buildChatBody(
   request: LlmRequest,
   stream: boolean,
@@ -494,6 +547,7 @@ function buildChatBody(
             case "tool_result":
             case "thinking":
             case "redacted_thinking":
+            case "provider_tool":
               throw LlmClientError.internal("system message may contain only text content blocks");
             default:
               assertNever(block, "unhandled ContentBlock");
@@ -543,6 +597,7 @@ function buildChatBody(
             case "tool_use":
             case "thinking":
             case "redacted_thinking":
+            case "provider_tool":
               throw LlmClientError.internal(
                 "user message may contain only text, image, document or tool_result blocks",
               );
@@ -584,6 +639,9 @@ function buildChatBody(
               }
               break;
             case "redacted_thinking":
+              break;
+            // Chat Completions has no block of its own for a provider's tools.
+            case "provider_tool":
               break;
             case "image":
             case "document":
@@ -650,8 +708,8 @@ function buildChatBody(
     body["stream_options"] = { include_usage: true };
   }
 
-  if (request.tools.length > 0) {
-    body["tools"] = request.tools.map((t) => ({
+  const tools = [
+    ...request.tools.map((t) => ({
       type: "function",
       function: {
         name: t.name,
@@ -659,7 +717,11 @@ function buildChatBody(
         parameters: t.input_schema,
         strict: isStrictConformant(t.input_schema),
       },
-    }));
+    })),
+    ...(request.provider_tools ?? []).map(openRouterTool),
+  ];
+  if (tools.length > 0) {
+    body["tools"] = tools;
   }
 
   if (request.tool_choice !== undefined) {
@@ -823,7 +885,13 @@ function parseChatUsage(usageVal: unknown): TokenUsage {
   const output_tokens = nonNegIntField(u, "completion_tokens") ?? 0;
   const details = asRecord(u["prompt_tokens_details"]);
   const cached_tokens = nonNegIntField(details, "cached_tokens") ?? 0;
-  return { input_tokens, output_tokens, cached_tokens };
+  const searches = nonNegIntField(asRecord(u["server_tool_use_details"]), "web_search_requests");
+  return {
+    input_tokens,
+    output_tokens,
+    cached_tokens,
+    ...(searches !== undefined ? { web_search_requests: searches } : {}),
+  };
 }
 
 /**
@@ -923,7 +991,7 @@ function parseChatBody(val: unknown, fallbackModel: string, isOpenRouter: boolea
     } else {
       const text = asNonEmptyString(msg["content"]);
       if (text !== undefined) {
-        content.push({ kind: "text", text });
+        content.push(citedText(text, annotationCitations(msg)));
       }
       const tcs = msg["tool_calls"];
       if (Array.isArray(tcs)) {
@@ -1159,6 +1227,9 @@ class ChatStreamTranslator {
         const text = asNonEmptyString(delta["content"]);
         if (text !== undefined) {
           chunks.push({ kind: "text_delta", text });
+        }
+        for (const found of annotationCitations(delta)) {
+          chunks.push({ kind: "citation", citation: found });
         }
         const tcs = delta["tool_calls"];
         if (Array.isArray(tcs)) {

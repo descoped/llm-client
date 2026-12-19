@@ -1,6 +1,6 @@
 use crate::adapters::{
     DEFAULT_DOCUMENT_NAME, encode_path_segment, encode_query_value, is_openai_quota_code,
-    media_url, parse_openai_error, parse_openai_models_list,
+    media_url, parse_openai_error, parse_openai_models_list, put, url_citation, wire_location,
 };
 use crate::cassette::jcs_canonicalize;
 use crate::credential::{ProviderAuthMode, ProviderCredential};
@@ -13,8 +13,9 @@ use crate::provider::{ChunkStream, ClientOptions, LlmProvider, preflight_check};
 use crate::schema::is_strict_conformant;
 use crate::sse::SseEvent;
 use crate::types::{
-    ContentBlock, FinishReason, LlmRequest, LlmResponse, ModelInfo, ProviderCapability,
-    ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice, UpstreamRoute,
+    Citation, ContentBlock, FinishReason, LlmRequest, LlmResponse, ModelInfo, ProviderCapability,
+    ProviderTool, ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice,
+    UpstreamRoute,
 };
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
@@ -103,6 +104,8 @@ impl OpenAiChatProvider {
                 ProviderCapability::ToolUse,
                 ProviderCapability::StructuredOutputs,
                 ProviderCapability::MultiTurnReasoning,
+                ProviderCapability::WebSearch,
+                ProviderCapability::WebFetch,
             ])
         });
         let egress = HttpEgress::new(options, &profile)?;
@@ -470,6 +473,47 @@ fn classify_openrouter_error(
     }
 }
 
+/// A tool OpenRouter runs; no other Chat Completions provider advertises one (spec §7).
+fn openrouter_tool(tool: &ProviderTool) -> Value {
+    let mut parameters = Map::new();
+    let name = match tool {
+        ProviderTool::WebSearch(search) => {
+            put(&mut parameters, "max_uses", search.max_uses.as_ref());
+            let (allowed, blocked) = (&search.allowed_domains, &search.blocked_domains);
+            put(&mut parameters, "allowed_domains", allowed.as_ref());
+            // OpenRouter ignores a parameter it does not know, and this is its name for search.
+            put(&mut parameters, "excluded_domains", blocked.as_ref());
+            let location = search.user_location.as_ref().map(wire_location);
+            put(&mut parameters, "user_location", location.as_ref());
+            "openrouter:web_search"
+        }
+        ProviderTool::WebFetch(fetch) => {
+            put(&mut parameters, "max_uses", fetch.max_uses.as_ref());
+            let (allowed, blocked) = (&fetch.allowed_domains, &fetch.blocked_domains);
+            put(&mut parameters, "allowed_domains", allowed.as_ref());
+            put(&mut parameters, "blocked_domains", blocked.as_ref());
+            let limit = fetch.max_content_tokens.as_ref();
+            put(&mut parameters, "max_content_tokens", limit);
+            "openrouter:web_fetch"
+        }
+    };
+    let mut wire = json!({ "type": name });
+    if !parameters.is_empty() {
+        wire["parameters"] = Value::Object(parameters);
+    }
+    wire
+}
+
+/// The URL citations in a message's or a delta's `annotations`.
+fn annotations(obj: &Value) -> impl Iterator<Item = Citation> {
+    obj.get("annotations")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|a| a.get("type").and_then(Value::as_str) == Some("url_citation"))
+        .filter_map(|a| a.get("url_citation").and_then(url_citation))
+}
+
 fn build_chat_body(
     request: &LlmRequest,
     stream: bool,
@@ -484,13 +528,14 @@ fn build_chat_body(
                 let mut text = String::new();
                 for block in &msg.content {
                     match block {
-                        ContentBlock::Text { text: t } => text.push_str(t),
+                        ContentBlock::Text { text: t, .. } => text.push_str(t),
                         ContentBlock::Image { .. }
                         | ContentBlock::Document { .. }
                         | ContentBlock::ToolUse { .. }
                         | ContentBlock::ToolResult { .. }
                         | ContentBlock::Thinking { .. }
-                        | ContentBlock::RedactedThinking { .. } => {
+                        | ContentBlock::RedactedThinking { .. }
+                        | ContentBlock::ProviderTool { .. } => {
                             return Err(LlmProviderError::internal(
                                 "system message may contain only text content blocks",
                             ));
@@ -521,7 +566,7 @@ fn build_chat_body(
                                 "content": content,
                             }));
                         }
-                        ContentBlock::Text { text } => {
+                        ContentBlock::Text { text, .. } => {
                             text_parts.push_str(text);
                             parts.push(json!({ "type": "text", "text": text }));
                         }
@@ -548,7 +593,8 @@ fn build_chat_body(
                         }
                         ContentBlock::ToolUse { .. }
                         | ContentBlock::Thinking { .. }
-                        | ContentBlock::RedactedThinking { .. } => {
+                        | ContentBlock::RedactedThinking { .. }
+                        | ContentBlock::ProviderTool { .. } => {
                             return Err(LlmProviderError::internal(
                                 "user message may contain only text, image, document or tool_result blocks",
                             ));
@@ -568,7 +614,7 @@ fn build_chat_body(
                 let mut reasoning_details: Vec<Value> = Vec::new();
                 for block in &msg.content {
                     match block {
-                        ContentBlock::Text { text } => {
+                        ContentBlock::Text { text, .. } => {
                             text_parts.push_str(text);
                         }
                         ContentBlock::ToolUse {
@@ -598,7 +644,10 @@ fn build_chat_body(
                                 reasoning_details.extend(details);
                             }
                         }
-                        ContentBlock::Thinking { .. } | ContentBlock::RedactedThinking { .. } => {}
+                        // Chat Completions has no block of its own for a provider's tools.
+                        ContentBlock::Thinking { .. }
+                        | ContentBlock::RedactedThinking { .. }
+                        | ContentBlock::ProviderTool { .. } => {}
                         ContentBlock::Image { .. }
                         | ContentBlock::Document { .. }
                         | ContentBlock::ToolResult { .. } => {
@@ -648,7 +697,7 @@ fn build_chat_body(
         body.insert("stream_options".into(), json!({ "include_usage": true }));
     }
 
-    if !request.tools.is_empty() {
+    if !request.tools.is_empty() || !request.provider_tools.is_empty() {
         let tools: Vec<Value> = request
             .tools
             .iter()
@@ -663,6 +712,7 @@ fn build_chat_body(
                     }
                 })
             })
+            .chain(request.provider_tools.iter().map(openrouter_tool))
             .collect();
         body.insert("tools".into(), Value::Array(tools));
     }
@@ -816,6 +866,10 @@ fn parse_chat_usage(usage_val: Option<&Value>) -> TokenUsage {
         input_tokens,
         output_tokens,
         cached_tokens,
+        web_search_requests: u
+            .get("server_tool_use_details")
+            .and_then(|d| d.get("web_search_requests"))
+            .and_then(super::token_count),
     }
 }
 
@@ -895,7 +949,10 @@ fn parse_chat_body(
             if let Some(text) = msg.get("content").and_then(Value::as_str)
                 && !text.is_empty()
             {
-                content.push(ContentBlock::text(text));
+                content.push(ContentBlock::Text {
+                    text: text.to_string(),
+                    citations: annotations(msg).collect(),
+                });
             }
             if let Some(tcs) = msg.get("tool_calls").and_then(Value::as_array) {
                 for (i, tc) in tcs.iter().enumerate() {
@@ -1170,6 +1227,9 @@ impl ChatStreamTranslator {
                         text: text.to_string(),
                     });
                 }
+                chunks.extend(
+                    annotations(delta).map(|citation| StreamingChunk::Citation { citation }),
+                );
                 if let Some(tcs) = delta.get("tool_calls").and_then(Value::as_array) {
                     for tc in tcs {
                         let idx = tc.get("index").and_then(Value::as_u64).unwrap_or(0);

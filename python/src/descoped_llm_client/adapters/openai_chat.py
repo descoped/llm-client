@@ -14,6 +14,8 @@ from descoped_llm_client.adapters._common import (
     DEFAULT_DOCUMENT_NAME,
     as_nonneg_int,
     as_token_count,
+    as_token_count_or_none,
+    citations_in,
     classify_generic_status,
     encode_path_segment,
     is_openai_context_overflow,
@@ -24,6 +26,10 @@ from descoped_llm_client.adapters._common import (
     parse_openai_error,
     parse_openai_models_list,
     require_well_formed,
+    set_options,
+    url_citation,
+    wire_domains,
+    wire_location,
 )
 from descoped_llm_client.cassette import jcs_canonicalize
 from descoped_llm_client.credential import (
@@ -46,6 +52,8 @@ from descoped_llm_client.provider import (
 from descoped_llm_client.schema import is_strict_conformant
 from descoped_llm_client.sse import SseEvent
 from descoped_llm_client.types import (
+    Citation,
+    CitationChunk,
     ContentBlock,
     DocumentBlock,
     FinishReason,
@@ -62,6 +70,8 @@ from descoped_llm_client.types import (
     ProviderAuthMode,
     ProviderCapability,
     ProviderKind,
+    ProviderTool,
+    ProviderToolBlock,
     ReasoningField,
     RedactedThinkingBlock,
     ResponseFormatAuto,
@@ -87,6 +97,8 @@ from descoped_llm_client.types import (
     ToolUseStopChunk,
     UpstreamRoute,
     UpstreamRouteChunk,
+    WebFetch,
+    WebSearch,
     _loads_strict_json,
 )
 
@@ -101,6 +113,10 @@ _DEFAULT_CAPABILITIES: frozenset[ProviderCapability] = frozenset(
         ProviderCapability.MULTI_TURN_REASONING,
     }
 )
+_OPENROUTER_CAPABILITIES = _DEFAULT_CAPABILITIES | {
+    ProviderCapability.WEB_SEARCH,
+    ProviderCapability.WEB_FETCH,
+}
 
 
 class _ChatDialect(StrEnum):
@@ -164,6 +180,8 @@ class OpenAiChatProvider(LlmProvider):
         self._capabilities = (
             opts.capabilities_override
             if opts.capabilities_override is not None
+            else _OPENROUTER_CAPABILITIES
+            if dialect is _ChatDialect.OPENROUTER
             else _DEFAULT_CAPABILITIES
         )
         try:
@@ -491,6 +509,41 @@ def _classify_openrouter_error_object(
     return None
 
 
+def _openrouter_tool(tool: ProviderTool) -> dict[str, Any]:
+    """A tool OpenRouter runs; no other Chat Completions provider advertises one (spec §7)."""
+    match tool:
+        case WebSearch():
+            parameters = set_options(
+                max_uses=tool.max_uses,
+                allowed_domains=wire_domains(tool.allowed_domains),
+                # OpenRouter ignores a parameter it does not know, and this is its name for search.
+                excluded_domains=wire_domains(tool.blocked_domains),
+                user_location=wire_location(tool.user_location),
+            )
+        case WebFetch():
+            parameters = set_options(
+                max_uses=tool.max_uses,
+                allowed_domains=wire_domains(tool.allowed_domains),
+                blocked_domains=wire_domains(tool.blocked_domains),
+                max_content_tokens=tool.max_content_tokens,
+            )
+        case _:
+            assert_never(tool)
+    return set_options(type=f"openrouter:{tool.kind}", parameters=parameters or None)
+
+
+def _annotation_citations(obj: Mapping[str, Any]) -> tuple[Citation, ...]:
+    """The URL citations in a message's or a delta's ``annotations``."""
+
+    def read(annotation: dict[str, Any]) -> Citation | None:
+        cited = annotation.get("url_citation")
+        if annotation.get("type") != "url_citation" or not isinstance(cited, dict):
+            return None
+        return url_citation(cited)
+
+    return citations_in(obj.get("annotations"), read)
+
+
 def _build_chat_body(
     request: LlmRequest,
     *,
@@ -515,6 +568,7 @@ def _build_chat_body(
                             | ToolResultBlock()
                             | ThinkingBlock()
                             | RedactedThinkingBlock()
+                            | ProviderToolBlock()
                         ):
                             raise LlmProviderError.internal(
                                 "system message may contain only text content blocks"
@@ -553,7 +607,12 @@ def _build_chat_body(
                             if filename is not None:
                                 file["filename"] = filename
                             media_parts.append({"type": "file", "file": file})
-                        case ToolUseBlock() | ThinkingBlock() | RedactedThinkingBlock():
+                        case (
+                            ToolUseBlock()
+                            | ThinkingBlock()
+                            | RedactedThinkingBlock()
+                            | ProviderToolBlock()
+                        ):
                             raise LlmProviderError.internal(
                                 "user message may contain only text, image, document "
                                 "or tool_result blocks"
@@ -591,7 +650,8 @@ def _build_chat_body(
                             reasoning_parts.append(text)
                         case ThinkingBlock(encrypted=str(encrypted)):
                             reasoning_details.extend(_parse_reasoning_details(encrypted))
-                        case ThinkingBlock() | RedactedThinkingBlock():
+                        # Chat Completions has no block of its own for a provider's tools.
+                        case ThinkingBlock() | RedactedThinkingBlock() | ProviderToolBlock():
                             pass
                         case ImageBlock() | DocumentBlock() | ToolResultBlock():
                             raise LlmProviderError.internal(
@@ -640,18 +700,21 @@ def _build_chat_body(
     if stream:
         body["stream_options"] = {"include_usage": True}
 
-    if request.tools:
+    if request.tools or request.provider_tools:
         body["tools"] = [
-            {
-                "type": "function",
-                "function": {
-                    "name": t.name,
-                    "description": t.description,
-                    "parameters": t.input_schema,
-                    "strict": is_strict_conformant(t.input_schema),
-                },
-            }
-            for t in request.tools
+            *(
+                {
+                    "type": "function",
+                    "function": {
+                        "name": t.name,
+                        "description": t.description,
+                        "parameters": t.input_schema,
+                        "strict": is_strict_conformant(t.input_schema),
+                    },
+                }
+                for t in request.tools
+            ),
+            *(_openrouter_tool(t) for t in request.provider_tools),
         ]
     if request.tool_choice is not None:
         tc = request.tool_choice
@@ -791,6 +854,11 @@ def _parse_chat_usage(usage_val: Any) -> TokenUsage:
         input_tokens=input_tokens,
         output_tokens=output_tokens,
         cached_tokens=cached_tokens,
+        web_search_requests=(
+            as_token_count_or_none(calls.get("web_search_requests"))
+            if isinstance(calls := usage_val.get("server_tool_use_details"), dict)
+            else None
+        ),
     )
 
 
@@ -870,7 +938,7 @@ def _parse_chat_body(
             else:
                 text = msg.get("content")
                 if isinstance(text, str) and text:
-                    content.append(TextBlock(text=text))
+                    content.append(TextBlock(text=text, citations=_annotation_citations(msg)))
                 tcs = msg.get("tool_calls")
                 if isinstance(tcs, list):
                     for i, tc in enumerate(tcs):
@@ -1067,6 +1135,7 @@ class _ChatStreamTranslator:
                 text = delta.get("content")
                 if isinstance(text, str) and text:
                     chunks.append(TextDeltaChunk(text=text))
+                chunks.extend(CitationChunk(citation=c) for c in _annotation_citations(delta))
                 tcs = delta.get("tool_calls")
                 if isinstance(tcs, list):
                     for tc in tcs:

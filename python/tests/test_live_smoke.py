@@ -8,7 +8,7 @@ import pathlib
 import subprocess
 import sys
 from collections.abc import AsyncGenerator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Any, assert_never
 
@@ -36,6 +36,7 @@ from descoped_llm_client import (
     ProviderKind,
     ProviderProfile,
     ProviderProfileParams,
+    ProviderToolBlock,
     ReasoningEffort,
     RecordingProvider,
     ResilientRetry,
@@ -62,6 +63,8 @@ from descoped_llm_client import (
     ToolUseDeltaChunk,
     ToolUseSignatureChunk,
     ToolUseStartChunk,
+    WebFetch,
+    WebSearch,
     create_provider,
 )
 
@@ -120,6 +123,10 @@ class _EdgeVendor:
     unknown_model_status: int
     # The adapter offers prompt caching (OpenRouter: no).
     prompt_cache: bool
+    # The provider has a web fetch of its own (OpenAI: no).
+    web_fetch: bool
+    # The provider says what its tools did in blocks of their own (OpenRouter: no).
+    provider_tool_blocks: bool
     # The prompt is cached on request (Anthropic), so a second call that reads nothing from the
     # cache fails; OpenAI and Gemini cache on their own as best effort, so it is reported as
     # `not_cached`.
@@ -144,6 +151,8 @@ _ANTHROPIC_EDGES = _EdgeVendor(
     bad_key_status=401,
     unknown_model_status=404,
     prompt_cache=True,
+    web_fetch=True,
+    provider_tool_blocks=True,
     cache_guaranteed=True,
     reasoning_optional=False,
 )
@@ -161,6 +170,8 @@ _OPENAI_EDGES = _EdgeVendor(
     bad_key_status=401,
     unknown_model_status=404,
     prompt_cache=True,
+    web_fetch=False,
+    provider_tool_blocks=True,
     cache_guaranteed=False,
     reasoning_optional=True,
 )
@@ -179,6 +190,8 @@ _GEMINI_EDGES = _EdgeVendor(
     bad_key_status=400,
     unknown_model_status=404,
     prompt_cache=True,
+    web_fetch=True,
+    provider_tool_blocks=True,
     cache_guaranteed=False,
     reasoning_optional=False,
 )
@@ -197,6 +210,8 @@ _OPENROUTER_EDGES = _EdgeVendor(
     # OpenRouter answers a model id it does not know with 400, not 404.
     unknown_model_status=400,
     prompt_cache=False,
+    web_fetch=True,
+    provider_tool_blocks=False,
     cache_guaranteed=False,
     reasoning_optional=True,
 )
@@ -772,6 +787,23 @@ async def _stream_collect(
     return agg.finalize(), seen
 
 
+def _has_provider_tool(resp: LlmResponse) -> bool:
+    return any(isinstance(block, ProviderToolBlock) for block in resp.content)
+
+
+def _check_citations(resp: LlmResponse) -> tuple[bool, str | None]:
+    """Whether the answer names a source, and one without a web address or outside its text."""
+    cited = False
+    for block in resp.content:
+        if not isinstance(block, TextBlock):
+            continue
+        for citation in block.citations:
+            cited = True
+            if not citation.url.startswith("http") or (citation.end or 0) > len(block.text):
+                return cited, f"{citation!r} does not fit a text of {len(block.text)}"
+    return cited, None
+
+
 async def run_edges(
     vendor: _EdgeVendor,
     recorded: LlmProvider,
@@ -1090,6 +1122,79 @@ async def run_edges(
         if not all(word in resp.text.lower() for word in media["answer_contains"]):
             raise fail("media_input", f"unexpected answer {resp.text!r}")
         _report_ok(target_name, model, "media_input", resp.usage)
+
+    # web_search: the provider searches by itself, with a tool of the caller in the same request;
+    # the streamed answer then goes back whole, so the vendor checks its own blocks.
+    question = Message.user(
+        "Search the web for the newest stable version of the Rust programming language. "
+        "Answer in one sentence."
+    )
+    search = LlmRequest(
+        model=model,
+        messages=(question,),
+        max_tokens=4096,
+        tools=(_WEATHER_TOOL,),
+        provider_tools=(WebSearch(),),
+    )
+    try:
+        found, _ = await _stream_collect(direct, search, cancel)
+    except LlmProviderError as exc:
+        if not _refused_by_model(exc):
+            raise fail("web_search", f"turn 1 stream failed: {exc}") from exc
+        _report_refused(target_name, model, "web_search", exc)
+    except AggregatorError as exc:
+        raise fail("web_search", f"turn 1 stream failed: {exc}") from exc
+    else:
+        cited, misfit = _check_citations(found)
+        if misfit is not None:
+            raise fail("web_search", misfit)
+        if cited and vendor.provider_tool_blocks and not _has_provider_tool(found):
+            raise fail("web_search", "sources without a provider_tool block")
+        if not found.text.strip():
+            raise fail("web_search", "turn 1 returned empty text")
+        again = replace(
+            search,
+            messages=(
+                question,
+                found.to_assistant_message(),
+                Message.user("Say that again in Norwegian."),
+            ),
+        )
+        try:
+            resp = await direct.dispatch(again, cancel)
+        except LlmProviderError as exc:
+            raise fail("web_search", f"turn 2 dispatch failed: {exc}") from exc
+        if not resp.text.strip():
+            raise fail("web_search", "turn 2 returned empty text")
+        if cited:
+            _report_ok(target_name, model, "web_search", found.usage, resp.usage)
+        else:
+            _report_params(
+                target_name, model, "web_search", [found.usage, resp.usage], ["not_cited"]
+            )
+
+    # web_fetch: the provider reads a page by its address.
+    if vendor.web_fetch:
+        req = LlmRequest(
+            model=model,
+            messages=(
+                Message.user("Fetch https://example.com and quote the heading of the page."),
+            ),
+            max_tokens=4096,
+            provider_tools=(WebFetch(),),
+        )
+        try:
+            resp = await direct.dispatch(req, cancel)
+        except LlmProviderError as exc:
+            if not _refused_by_model(exc):
+                raise fail("web_fetch", f"dispatch failed: {exc}") from exc
+            _report_refused(target_name, model, "web_fetch", exc)
+        else:
+            if "example domain" not in resp.text.lower():
+                raise fail("web_fetch", f"unexpected answer {resp.text!r}")
+            if vendor.provider_tool_blocks and not _has_provider_tool(resp):
+                raise fail("web_fetch", "no provider_tool block")
+            _report_ok(target_name, model, "web_fetch", resp.usage)
 
     # thinking_replay: streamed reasoning with its signature (Anthropic), encrypted content
     # (OpenAI, OpenRouter) or tool call signature (Gemini), then the reply replayed verbatim with

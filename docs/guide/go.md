@@ -1,7 +1,7 @@
 ---
 title: Go
 description: Go 1.26 idioms and runnable examples for providers, requests, streaming, errors, cancellation and observers.
-order: 23
+order: 24
 section: Languages
 ---
 

@@ -2,8 +2,8 @@ use descoped_llm_client::{
     AttemptEndEvent, CallEndEvent, CallOutcome, CancellationToken, ClientOptions, ContentBlock,
     FinishReason, LlmObserver, LlmProvider, LlmProviderError, LlmRequest, LlmResponse, MediaSource,
     Message, Operation, ProviderCredential, ProviderKind, ProviderProfile, ProviderProfileParams,
-    ReasoningEffort, RecordingProvider, ResilientRetry, ResponseFormat, RetrySource, Role,
-    Sampling, StreamAggregator, StreamingChunk, TokenUsage, ToolChoice, ToolDefinition,
+    ProviderTool, ReasoningEffort, RecordingProvider, ResilientRetry, ResponseFormat, RetrySource,
+    Role, Sampling, StreamAggregator, StreamingChunk, TokenUsage, ToolChoice, ToolDefinition,
     create_provider,
 };
 use serde_json::{Value, json};
@@ -43,6 +43,10 @@ struct EdgeVendor {
     unknown_model_status: u16,
     /// The adapter offers prompt caching (OpenRouter: no).
     prompt_cache: bool,
+    /// The provider has a web fetch of its own (OpenAI: no).
+    web_fetch: bool,
+    /// The provider says what its tools did in blocks of their own (OpenRouter: no).
+    provider_tool_blocks: bool,
     /// The prompt is cached on request (Anthropic), so a second call that reads nothing from the
     /// cache fails; OpenAI and Gemini cache on their own as best effort, so it is reported as
     /// `not_cached`.
@@ -78,6 +82,8 @@ const ANTHROPIC_EDGES: EdgeVendor = EdgeVendor {
     bad_key_status: 401,
     unknown_model_status: 404,
     prompt_cache: true,
+    web_fetch: true,
+    provider_tool_blocks: true,
     cache_guaranteed: true,
     reasoning_optional: false,
 };
@@ -95,6 +101,8 @@ const OPENAI_EDGES: EdgeVendor = EdgeVendor {
     bad_key_status: 401,
     unknown_model_status: 404,
     prompt_cache: true,
+    web_fetch: false,
+    provider_tool_blocks: true,
     cache_guaranteed: false,
     reasoning_optional: true,
 };
@@ -113,6 +121,8 @@ const GEMINI_EDGES: EdgeVendor = EdgeVendor {
     bad_key_status: 400,
     unknown_model_status: 404,
     prompt_cache: true,
+    web_fetch: true,
+    provider_tool_blocks: true,
     cache_guaranteed: false,
     reasoning_optional: false,
 };
@@ -131,6 +141,8 @@ const OPENROUTER_EDGES: EdgeVendor = EdgeVendor {
     // OpenRouter answers a model id it does not know with 400, not 404.
     unknown_model_status: 400,
     prompt_cache: false,
+    web_fetch: true,
+    provider_tool_blocks: false,
     cache_guaranteed: false,
     reasoning_optional: true,
 };
@@ -239,7 +251,7 @@ impl Drop for SmokeTckServerGuard {
 fn is_text_finish_reason(reason: &FinishReason) -> bool {
     match reason {
         FinishReason::EndTurn | FinishReason::MaxTokens | FinishReason::StopSequence => true,
-        FinishReason::ToolUse | FinishReason::Filtered { .. } => false,
+        FinishReason::ToolUse | FinishReason::Paused | FinishReason::Filtered { .. } => false,
     }
 }
 
@@ -247,13 +259,14 @@ fn collect_text(blocks: &[ContentBlock]) -> String {
     let mut out = String::new();
     for block in blocks {
         match block {
-            ContentBlock::Text { text } => out.push_str(text),
+            ContentBlock::Text { text, .. } => out.push_str(text),
             ContentBlock::ToolUse { .. }
             | ContentBlock::ToolResult { .. }
             | ContentBlock::Thinking { .. }
             | ContentBlock::Image { .. }
             | ContentBlock::Document { .. }
-            | ContentBlock::RedactedThinking { .. } => {}
+            | ContentBlock::RedactedThinking { .. }
+            | ContentBlock::ProviderTool { .. } => {}
         }
     }
     out
@@ -354,7 +367,10 @@ async fn run_smoke_target(
         let chunk = item.map_err(|e| format!("{target_name}/stream_text chunk error: {e}"))?;
         match &chunk {
             StreamingChunk::TextDelta { .. } => text_delta_chunks += 1,
-            StreamingChunk::ThinkingDelta { .. }
+            StreamingChunk::TextStop
+            | StreamingChunk::Citation { .. }
+            | StreamingChunk::ProviderTool { .. }
+            | StreamingChunk::ThinkingDelta { .. }
             | StreamingChunk::ThinkingSignature { .. }
             | StreamingChunk::ThinkingEncrypted { .. }
             | StreamingChunk::RedactedThinking { .. }
@@ -449,7 +465,8 @@ async fn run_smoke_target(
             | ContentBlock::Thinking { .. }
             | ContentBlock::Image { .. }
             | ContentBlock::Document { .. }
-            | ContentBlock::RedactedThinking { .. } => {}
+            | ContentBlock::RedactedThinking { .. }
+            | ContentBlock::ProviderTool { .. } => {}
         }
     }
     if !matched_weather_call {
@@ -725,6 +742,31 @@ fn report_refused(target_name: &str, model: &str, check: &str, err: &LlmProvider
     );
 }
 
+fn has_provider_tool(resp: &LlmResponse) -> bool {
+    resp.content
+        .iter()
+        .any(|block| matches!(block, ContentBlock::ProviderTool { .. }))
+}
+
+/// Whether the answer names a source; every source must have a web address and a place inside
+/// its text.
+fn check_citations(resp: &LlmResponse) -> Result<bool, String> {
+    let mut cited = false;
+    for block in &resp.content {
+        if let ContentBlock::Text { text, citations } = block {
+            for citation in citations {
+                cited = true;
+                let length = text.chars().count() as u64;
+                if !citation.url.starts_with("http") || citation.end.is_some_and(|end| end > length)
+                {
+                    return Err(format!("{citation:?} does not fit a text of {length}"));
+                }
+            }
+        }
+    }
+    Ok(cited)
+}
+
 fn tool_uses(resp: &LlmResponse) -> Vec<(String, String, serde_json::Map<String, Value>)> {
     resp.content
         .iter()
@@ -812,6 +854,9 @@ async fn stream_collect(
             StreamingChunk::ToolUseDelta { .. } => "tool_use_delta",
             StreamingChunk::ToolUseSignature { .. } => "tool_use_signature",
             StreamingChunk::TextDelta { .. }
+            | StreamingChunk::TextStop
+            | StreamingChunk::Citation { .. }
+            | StreamingChunk::ProviderTool { .. }
             | StreamingChunk::RedactedThinking { .. }
             | StreamingChunk::ToolUseStop
             | StreamingChunk::MessageDelta { .. }
@@ -1295,6 +1340,80 @@ async fn run_edges(
                 return Err(fail("media_input", format!("unexpected answer {text:?}")));
             }
             report(target_name, model, "media_input", &[&resp.usage]);
+        }
+    }
+
+    // web_search: the provider searches by itself, with a tool of the caller in the same request;
+    // the streamed answer then goes back whole, so the vendor checks its own blocks.
+    let mut messages = vec![Message::user(
+        "Search the web for the newest stable version of the Rust programming language. Answer in one sentence.",
+    )];
+    let search_request = |messages: &[Message]| {
+        LlmRequest::new(model, messages.to_vec(), 4096)
+            .with_tools(vec![weather_tool_definition()])
+            .with_provider_tools(vec![ProviderTool::web_search()])
+    };
+    match stream_collect(direct, search_request(&messages), &cancel).await {
+        Err(e) if refused_by_model(&e) => report_refused(target_name, model, "web_search", &e),
+        Err(e) => return Err(fail("web_search", format!("turn 1 stream failed: {e}"))),
+        Ok((turn1, _)) => {
+            let cited = check_citations(&turn1).map_err(|e| fail("web_search", e))?;
+            if cited && vendor.provider_tool_blocks && !has_provider_tool(&turn1) {
+                return Err(fail(
+                    "web_search",
+                    "sources without a provider_tool block".into(),
+                ));
+            }
+            if collect_text(&turn1.content).trim().is_empty() {
+                return Err(fail("web_search", "turn 1 returned empty text".into()));
+            }
+            messages.push(turn1.to_assistant_message());
+            messages.push(Message::user("Say that again in Norwegian."));
+            let turn2 = direct
+                .dispatch(search_request(&messages), &cancel)
+                .await
+                .map_err(|e| fail("web_search", format!("turn 2 dispatch failed: {e}")))?;
+            if collect_text(&turn2.content).trim().is_empty() {
+                return Err(fail("web_search", "turn 2 returned empty text".into()));
+            }
+            let usage = [turn1.usage, turn2.usage];
+            if cited {
+                report(target_name, model, "web_search", &[&usage[0], &usage[1]]);
+            } else {
+                report_params(
+                    target_name,
+                    model,
+                    "web_search",
+                    &usage,
+                    &["not_cited".into()],
+                );
+            }
+        }
+    }
+
+    // web_fetch: the provider reads a page by its address.
+    if vendor.web_fetch {
+        let req = LlmRequest::new(
+            model,
+            vec![Message::user(
+                "Fetch https://example.com and quote the heading of the page.",
+            )],
+            4096,
+        )
+        .with_provider_tools(vec![ProviderTool::web_fetch()]);
+        match direct.dispatch(req, &cancel).await {
+            Err(e) if refused_by_model(&e) => report_refused(target_name, model, "web_fetch", &e),
+            Err(e) => return Err(fail("web_fetch", format!("dispatch failed: {e}"))),
+            Ok(resp) => {
+                let text = collect_text(&resp.content);
+                if !text.to_lowercase().contains("example domain") {
+                    return Err(fail("web_fetch", format!("unexpected answer {text:?}")));
+                }
+                if vendor.provider_tool_blocks && !has_provider_tool(&resp) {
+                    return Err(fail("web_fetch", "no provider_tool block".into()));
+                }
+                report(target_name, model, "web_fetch", &[&resp.usage]);
+            }
         }
     }
 

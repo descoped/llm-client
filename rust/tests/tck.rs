@@ -1658,6 +1658,7 @@ async fn execute_wire_scenario(
                         ("reasoning_efforts", json!(actual.reasoning_efforts)),
                         ("tool_use", json!(actual.tool_use)),
                         ("structured_outputs", json!(actual.structured_outputs)),
+                        ("web_search", json!(actual.web_search)),
                     ];
                     for (field, got) in facts {
                         let exp = expected.get(field).cloned().unwrap_or(Value::Null);
@@ -2472,7 +2473,8 @@ fn closed_vocabulary_exhaustive_canaries() {
             | ContentBlock::ToolUse { .. }
             | ContentBlock::ToolResult { .. }
             | ContentBlock::Thinking { .. }
-            | ContentBlock::RedactedThinking { .. } => {}
+            | ContentBlock::RedactedThinking { .. }
+            | ContentBlock::ProviderTool { .. } => {}
         }
     }
 }

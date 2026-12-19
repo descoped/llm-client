@@ -30,6 +30,8 @@ from descoped_llm_client.types import (
     ProviderAuthMode,
     ProviderCapability,
     ProviderKind,
+    ProviderTool,
+    ProviderToolBlock,
     ReasoningEffort,
     RedactedThinkingBlock,
     ResponseFormatJsonSchema,
@@ -37,9 +39,14 @@ from descoped_llm_client.types import (
     StreamingChunk,
     TextBlock,
     ThinkingBlock,
+    ToolChoice,
+    ToolChoiceNone,
     ToolResultBlock,
     ToolUseBlock,
     UrlSource,
+    UserLocation,
+    WebFetch,
+    WebSearch,
 )
 
 DEFAULT_CONNECT_TIMEOUT: float = 30.0
@@ -243,6 +250,12 @@ def preflight_check(
             raise LlmProviderError.configuration(f"duplicate tool name '{tool.name}'")
         seen_tools.add(tool.name)
 
+    seen_kinds: set[str] = set()
+    for provider_tool in request.provider_tools:
+        if provider_tool.kind in seen_kinds:
+            raise LlmProviderError.configuration("each kind of provider tool may be given once")
+        seen_kinds.add(provider_tool.kind)
+
     caps = provider.capabilities()
     if request.tools and ProviderCapability.TOOL_USE not in caps:
         raise LlmProviderError.capability_unsupported(ProviderCapability.TOOL_USE)
@@ -258,6 +271,11 @@ def preflight_check(
 
     if request.prompt_caching and ProviderCapability.PROMPT_CACHING not in caps:
         raise LlmProviderError.capability_unsupported(ProviderCapability.PROMPT_CACHING)
+
+    for provider_tool in request.provider_tools:
+        capability = ProviderCapability(provider_tool.kind)
+        if capability not in caps or not _has_wire_form(provider.kind(), provider_tool):
+            raise LlmProviderError.capability_unsupported(capability)
 
     if isinstance(request.response_format, ResponseFormatJsonSchema):
         try:
@@ -294,6 +312,71 @@ def preflight_check(
     for message in request.messages:
         for block in message.content:
             _check_media(provider, message.role, block)
+    for provider_tool in request.provider_tools:
+        _check_provider_tool(kind, request.tool_choice, provider_tool)
+
+
+def _has_wire_form(kind: ProviderKind, tool: ProviderTool) -> bool:
+    """Whether the provider's wire has a form for the tool (§7), whatever the caller's
+    capabilities say."""
+    match tool:
+        case WebSearch():
+            match kind:
+                case (
+                    ProviderKind.OPENAI
+                    | ProviderKind.GEMINI
+                    | ProviderKind.ANTHROPIC
+                    | ProviderKind.OPENROUTER
+                ):
+                    return True
+                case ProviderKind.OPENAI_COMPATIBLE:
+                    return False
+                case _:
+                    assert_never(kind)
+        case WebFetch():
+            match kind:
+                case ProviderKind.GEMINI | ProviderKind.ANTHROPIC | ProviderKind.OPENROUTER:
+                    return True
+                case ProviderKind.OPENAI | ProviderKind.OPENAI_COMPATIBLE:
+                    return False
+                case _:
+                    assert_never(kind)
+        case _:
+            assert_never(tool)
+
+
+def _check_provider_tool(
+    kind: ProviderKind, tool_choice: ToolChoice | None, tool: ProviderTool
+) -> None:
+    """Refuse a provider tool whose options this provider cannot be sent (§2.5, step 10)."""
+    allowed, blocked = tool.allowed_domains, tool.blocked_domains
+    if allowed is not None and blocked is not None:
+        raise LlmProviderError.configuration(
+            "a provider tool takes allowed_domains or blocked_domains, not both"
+        )
+    if any(domains is not None and not domains for domains in (allowed, blocked)):
+        raise LlmProviderError.configuration("a provider tool's domain list must not be empty")
+    if isinstance(tool, WebSearch) and tool.user_location == UserLocation():
+        raise LlmProviderError.configuration("user_location needs at least one field")
+    match kind:
+        case ProviderKind.GEMINI:
+            if tool not in (WebSearch(), WebFetch()):
+                raise LlmProviderError.configuration(
+                    "Gemini's web search and fetch take no options"
+                )
+            if isinstance(tool_choice, ToolChoiceNone):
+                raise LlmProviderError.configuration(
+                    "Gemini uses a provider tool even when tool_choice is none; leave the tool out"
+                )
+        case (
+            ProviderKind.OPENAI
+            | ProviderKind.OPENAI_COMPATIBLE
+            | ProviderKind.OPENROUTER
+            | ProviderKind.ANTHROPIC
+        ):
+            pass
+        case _:
+            assert_never(kind)
 
 
 _IMAGE_MEDIA_TYPE = re.compile(r"image/[A-Za-z0-9!#$&^_.+-]+")
@@ -310,6 +393,7 @@ def _check_media(provider: LlmProvider, role: Role, block: ContentBlock) -> None
             | ToolResultBlock()
             | ThinkingBlock()
             | RedactedThinkingBlock()
+            | ProviderToolBlock()
         ):
             return
         case _:

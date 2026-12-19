@@ -1,8 +1,10 @@
 import { StreamAggregatorError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
 import {
+  citedText,
   isPlainObject,
   parseJson,
+  type Citation,
   type ContentBlock,
   type FinishReason,
   type JsonObject,
@@ -19,10 +21,20 @@ interface ToolUseInFlight {
   signature: string | undefined;
 }
 
+/** Adds `citation` to the last text block; without one it is dropped (spec §4.2). */
+export function citeLastText(content: ContentBlock[], citation: Citation): void {
+  const at = content.findLastIndex((block) => block.kind === "text");
+  const block = content[at];
+  if (block?.kind === "text") {
+    content[at] = citedText(block.text, [...(block.citations ?? []), citation]);
+  }
+}
+
 /** Normative `StreamAggregator` state machine (`spec/v0.1.md` §4.2). */
 export class StreamAggregator {
   #content: ContentBlock[] = [];
   #textBuf: string | undefined;
+  #citationsBuf: Citation[] = [];
   #thinkingBuf: string | undefined;
   #thinkingSignatureBuf: string | undefined;
   #thinkingEncryptedBuf: string | undefined;
@@ -38,6 +50,17 @@ export class StreamAggregator {
       case "text_delta":
         this.#flushThinking();
         this.#textBuf = (this.#textBuf ?? "") + chunk.text;
+        break;
+      case "text_stop":
+        this.#flushText();
+        break;
+      case "citation":
+        // Of the open text block, or else of the last one in `content`.
+        if (this.#textBuf !== undefined && this.#textBuf.length > 0) {
+          this.#citationsBuf.push(chunk.citation);
+        } else {
+          citeLastText(this.#content, chunk.citation);
+        }
         break;
       case "thinking_delta":
         this.#flushText();
@@ -61,6 +84,15 @@ export class StreamAggregator {
         this.#flushText();
         this.#flushThinking();
         this.#content.push({ kind: "redacted_thinking", data: chunk.data });
+        break;
+      case "provider_tool":
+        this.#flushText();
+        this.#flushThinking();
+        this.#content.push({
+          kind: "provider_tool",
+          provider: chunk.provider,
+          data: chunk.data,
+        });
         break;
       case "tool_use_start":
         this.#flushText();
@@ -163,6 +195,7 @@ export class StreamAggregator {
           break;
         case "end_turn":
         case "tool_use":
+        case "paused":
           throw new StreamAggregatorError({ kind: "unterminated_tool_use" });
         default:
           assertNever(finishReason, "unhandled FinishReason");
@@ -184,9 +217,11 @@ export class StreamAggregator {
 
   #flushText(): void {
     const text = this.#textBuf;
+    const citations = this.#citationsBuf;
     this.#textBuf = undefined;
+    this.#citationsBuf = [];
     if (text !== undefined && text.length > 0) {
-      this.#content.push({ kind: "text", text });
+      this.#content.push(citedText(text, citations));
     }
   }
 

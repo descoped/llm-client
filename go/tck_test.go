@@ -1234,6 +1234,7 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 					{"reasoning_efforts", actual.ReasoningEfforts},
 					{"tool_use", actual.ToolUse},
 					{"structured_outputs", actual.StructuredOutputs},
+					{"web_search", actual.WebSearch},
 				} {
 					got, _ := json.Marshal(f.got)
 					want, _ := json.Marshal(em[f.name])
@@ -1736,7 +1737,8 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 	}
 	for _, c := range AllProviderCapabilities() {
 		switch c {
-		case CapabilityBasicCompletion, CapabilityStreaming, CapabilityToolUse, CapabilityStructuredOutputs, CapabilityMultiTurnReasoning, CapabilityPromptCaching:
+		case CapabilityBasicCompletion, CapabilityStreaming, CapabilityToolUse, CapabilityStructuredOutputs, CapabilityMultiTurnReasoning, CapabilityPromptCaching,
+			CapabilityWebSearch, CapabilityWebFetch:
 		default:
 			t.Fatalf("unhandled ProviderCapability: %v", c)
 		}
@@ -1841,12 +1843,13 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 		FinishReasonMaxTokens{},
 		FinishReasonStopSequence{},
 		FinishReasonToolUse{},
+		FinishReasonPaused{},
 		FinishReasonFiltered{Reason: SafetyCategorySafety{}},
 	}
 	for _, fr := range finishReasons {
 		switch fr.(type) {
 		case FinishReasonEndTurn, FinishReasonMaxTokens, FinishReasonStopSequence,
-			FinishReasonToolUse, FinishReasonFiltered:
+			FinishReasonToolUse, FinishReasonPaused, FinishReasonFiltered:
 		default:
 			t.Fatalf("unhandled FinishReason: %T", fr)
 		}
@@ -1884,14 +1887,24 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 		ToolResultBlock{ToolUseID: "1", Output: "ok", IsError: false},
 		ThinkingBlock{Text: "t"},
 		RedactedThinkingBlock{Data: "d"},
+		ProviderToolBlock{Provider: ProviderKindAnthropic, Data: map[string]any{}},
 		ImageBlock{Source: URLSource{URL: "https://example.com/a.png"}},
 		DocumentBlock{Source: Base64Source{MediaType: "application/pdf", Data: "JVBERg=="}},
 	}
 	for _, b := range blocks {
 		switch b.(type) {
-		case TextBlock, ImageBlock, DocumentBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock:
+		case TextBlock, ImageBlock, DocumentBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock, ProviderToolBlock:
 		default:
 			t.Fatalf("unhandled ContentBlock: %T", b)
+		}
+	}
+
+	providerTools := []ProviderTool{WebSearchTool{}, WebFetchTool{}}
+	for _, tool := range providerTools {
+		switch tool.(type) {
+		case WebSearchTool, WebFetchTool:
+		default:
+			t.Fatalf("unhandled ProviderTool: %T", tool)
 		}
 	}
 
@@ -1909,6 +1922,9 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 
 	chunks := []StreamingChunk{
 		TextDeltaChunk{Text: "a"},
+		TextStopChunk{},
+		CitationChunk{Citation: Citation{URL: "https://example.com"}},
+		ProviderToolChunk{Provider: ProviderKindOpenAI, Data: map[string]any{}},
 		ThinkingDeltaChunk{Text: "t"},
 		ThinkingSignatureChunk{Signature: "s"},
 		ThinkingEncryptedChunk{Encrypted: "e"},
@@ -1923,7 +1939,8 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 	}
 	for _, ch := range chunks {
 		switch ch.(type) {
-		case TextDeltaChunk, ThinkingDeltaChunk, ThinkingSignatureChunk, ThinkingEncryptedChunk,
+		case TextDeltaChunk, TextStopChunk, CitationChunk, ProviderToolChunk,
+			ThinkingDeltaChunk, ThinkingSignatureChunk, ThinkingEncryptedChunk,
 			RedactedThinkingChunk, ToolUseStartChunk, ToolUseDeltaChunk, ToolUseSignatureChunk,
 			ToolUseStopChunk, MessageDeltaChunk, ModelIDChunk, UpstreamRouteChunk:
 		default:

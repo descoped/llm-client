@@ -1,6 +1,7 @@
 package io.descoped.llm.client.internal.adapters;
 
 import io.descoped.llm.client.CancellationToken;
+import io.descoped.llm.client.Citation;
 import io.descoped.llm.client.ClientOptions;
 import io.descoped.llm.client.ContentBlock;
 import io.descoped.llm.client.FinishReason;
@@ -15,6 +16,7 @@ import io.descoped.llm.client.ProviderAuthMode;
 import io.descoped.llm.client.ProviderCapability;
 import io.descoped.llm.client.ProviderKind;
 import io.descoped.llm.client.ProviderProfile;
+import io.descoped.llm.client.ProviderTool;
 import io.descoped.llm.client.ResponseFormat;
 import io.descoped.llm.client.Role;
 import io.descoped.llm.client.SafetyCategory;
@@ -58,7 +60,8 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                             ProviderCapability.TOOL_USE,
                             ProviderCapability.STRUCTURED_OUTPUTS,
                             ProviderCapability.MULTI_TURN_REASONING,
-                            ProviderCapability.PROMPT_CACHING));
+                            ProviderCapability.PROMPT_CACHING,
+                            ProviderCapability.WEB_SEARCH));
 
     private final ProviderProfile profile;
     private final ProviderAuthMode authMode;
@@ -238,6 +241,34 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         }
     }
 
+    private static JsonValue.JsonObject wireProviderTool(ProviderTool tool) {
+        return switch (tool) {
+            case ProviderTool.WebSearch(_, var allowed, var blocked, var location) -> {
+                JsonValue.JsonObject.Builder wire =
+                        JsonValue.objectBuilder().put("type", "web_search");
+                JsonValue.JsonObject.Builder domains = JsonValue.objectBuilder();
+                AdapterSupport.putDomains(domains, "allowed_domains", allowed);
+                AdapterSupport.putDomains(domains, "blocked_domains", blocked);
+                JsonValue.JsonObject filters = domains.build();
+                if (!filters.isEmpty()) {
+                    wire.put("filters", filters);
+                }
+                AdapterSupport.putLocation(wire, location);
+                yield wire.build();
+            }
+            // Refused pre-flight (spec §2.5 step 5): OpenAI has no such tool.
+            case ProviderTool.WebFetch _ ->
+                    throw new LlmProviderError.CapabilityUnsupported(ProviderCapability.WEB_FETCH)
+                            .toException();
+        };
+    }
+
+    private static Optional<Citation> parseAnnotation(JsonValue.JsonObject annotation) {
+        return "url_citation".equals(annotation.getString("type").orElse(""))
+                ? AdapterSupport.urlCitation(annotation)
+                : Optional.empty();
+    }
+
     private static JsonValue.JsonObject buildBody(LlmRequest request, boolean stream) {
         Optional<String> instructions = AdapterSupport.extractSingleSystemText(request.messages());
         List<JsonValue> inputItems = new ArrayList<>();
@@ -257,7 +288,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
 
             for (ContentBlock block : msg.content()) {
                 switch (block) {
-                    case ContentBlock.Text(var text) ->
+                    case ContentBlock.Text(var text, _) ->
                             pendingParts.add(
                                     JsonValue.objectBuilder()
                                             .put("type", textPartType)
@@ -335,6 +366,12 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                         inputItems.add(item.build());
                     }
                     case ContentBlock.RedactedThinking _ -> {}
+                    case ContentBlock.ProviderTool(var provider, var data) -> {
+                        if (provider == ProviderKind.OPENAI) {
+                            flushParts(roleStr, pendingParts, inputItems);
+                            inputItems.add(data);
+                        }
+                    }
                 }
             }
             flushParts(roleStr, pendingParts, inputItems);
@@ -350,8 +387,8 @@ public final class OpenAiResponsesProvider implements LlmProvider {
 
         instructions.ifPresent(inst -> body.put("instructions", inst));
 
-        if (!request.tools().isEmpty()) {
-            List<JsonValue> tools = new ArrayList<>(request.tools().size());
+        if (!request.tools().isEmpty() || !request.providerTools().isEmpty()) {
+            List<JsonValue> tools = new ArrayList<>();
             for (ToolDefinition t : request.tools()) {
                 tools.add(
                         JsonValue.objectBuilder()
@@ -361,6 +398,15 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                 .put("parameters", t.inputSchema())
                                 .put("strict", SchemaValidator.isStrictConformant(t.inputSchema()))
                                 .build());
+            }
+            for (ProviderTool tool : request.providerTools()) {
+                tools.add(wireProviderTool(tool));
+                // OpenAI limits the calls of all its tools together, and search is the only one
+                // sent.
+                Integer maxUses = tool.maxUses();
+                if (maxUses != null) {
+                    body.put("max_tool_calls", maxUses.longValue());
+                }
             }
             body.put("tools", JsonValue.array(tools));
         }
@@ -486,7 +532,14 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                 if ("output_text".equals(pty)) {
                                     String t = p.getString("text").orElse("");
                                     if (!t.isEmpty()) {
-                                        content.add(ContentBlock.text(t));
+                                        content.add(
+                                                new ContentBlock.Text(
+                                                        t,
+                                                        AdapterSupport.citations(
+                                                                p,
+                                                                "annotations",
+                                                                OpenAiResponsesProvider
+                                                                        ::parseAnnotation)));
                                     }
                                 } else if ("refusal".equals(pty)) {
                                     sawRefusal = true;
@@ -543,6 +596,8 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                         sawToolCall = true;
                         content.add(new ContentBlock.ToolUse(id, name, input, null));
                     }
+                    case "web_search_call" ->
+                            content.add(new ContentBlock.ProviderTool(ProviderKind.OPENAI, item));
                     case "refusal" -> {
                         sawRefusal = true;
                         String t = item.getString("refusal").orElse("");
@@ -575,7 +630,10 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         if (sawCutCall) {
             switch (finishReason) {
                 case FinishReason.MaxTokens _, FinishReason.Filtered _ -> {}
-                case FinishReason.EndTurn _, FinishReason.ToolUse _, FinishReason.StopSequence _ ->
+                case FinishReason.EndTurn _,
+                        FinishReason.ToolUse _,
+                        FinishReason.StopSequence _,
+                        FinishReason.Paused _ ->
                         throw new LlmProviderError.Parse(
                                         "OpenAI function_call cut off in a completed response")
                                 .toException();
@@ -671,12 +729,28 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         private final Map<Long, StringBuilder> callArgs = new HashMap<>();
         private boolean sawRefusal;
         private boolean sawToolCall;
+        private final TextBlocks<Part> text = new TextBlocks<>();
+
+        /** The part an event is about. */
+        private record Part(long outputIndex, long contentIndex) {
+            static Part of(JsonValue.JsonObject event) {
+                return new Part(
+                        event.getLong("output_index").orElse(0L),
+                        event.getLong("content_index").orElse(0L));
+            }
+        }
 
         ResponsesStreamTranslator(String requestedModel) {
             this.requestedModel = requestedModel;
         }
 
         List<StreamingChunk> translate(SseEvent ev) {
+            List<StreamingChunk> chunks = translateEvent(ev);
+            text.after(chunks);
+            return chunks;
+        }
+
+        private List<StreamingChunk> translateEvent(SseEvent ev) {
             String data = ev.data().trim();
             if (data.isEmpty()) {
                 return List.of();
@@ -762,17 +836,34 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                         enc ->
                                                 chunks.add(
                                                         new StreamingChunk.ThinkingEncrypted(enc)));
+                    } else {
+                        itemOpt.filter(
+                                        item ->
+                                                "web_search_call"
+                                                        .equals(item.getString("type").orElse("")))
+                                .ifPresent(
+                                        item ->
+                                                chunks.add(
+                                                        new StreamingChunk.ProviderTool(
+                                                                ProviderKind.OPENAI, item)));
                     }
                 }
                 case "response.output_text.delta" ->
                         val.getString("delta")
                                 .filter(s -> !s.isEmpty())
-                                .ifPresent(d -> chunks.add(new StreamingChunk.TextDelta(d)));
+                                .ifPresent(d -> text.push(chunks, Part.of(val), d));
+                case "response.output_text.annotation.added" -> {
+                    if (text.isOpen(Part.of(val))) {
+                        val.getObject("annotation")
+                                .flatMap(OpenAiResponsesProvider::parseAnnotation)
+                                .ifPresent(c -> chunks.add(new StreamingChunk.CitationChunk(c)));
+                    }
+                }
                 case "response.refusal.delta" -> {
                     sawRefusal = true;
                     val.getString("delta")
                             .filter(s -> !s.isEmpty())
-                            .ifPresent(d -> chunks.add(new StreamingChunk.TextDelta(d)));
+                            .ifPresent(d -> text.push(chunks, Part.of(val), d));
                 }
                 case "response.function_call_arguments.delta" -> {
                     long idx = val.getLong("output_index").orElse(0L);

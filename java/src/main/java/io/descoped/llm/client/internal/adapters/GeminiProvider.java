@@ -1,6 +1,7 @@
 package io.descoped.llm.client.internal.adapters;
 
 import io.descoped.llm.client.CancellationToken;
+import io.descoped.llm.client.Citation;
 import io.descoped.llm.client.ClientOptions;
 import io.descoped.llm.client.ContentBlock;
 import io.descoped.llm.client.FinishReason;
@@ -15,6 +16,7 @@ import io.descoped.llm.client.ProviderAuthMode;
 import io.descoped.llm.client.ProviderCapability;
 import io.descoped.llm.client.ProviderKind;
 import io.descoped.llm.client.ProviderProfile;
+import io.descoped.llm.client.ProviderTool;
 import io.descoped.llm.client.ResponseFormat;
 import io.descoped.llm.client.Role;
 import io.descoped.llm.client.SafetyCategory;
@@ -65,7 +67,9 @@ public final class GeminiProvider implements LlmProvider {
                             ProviderCapability.TOOL_USE,
                             ProviderCapability.STRUCTURED_OUTPUTS,
                             ProviderCapability.MULTI_TURN_REASONING,
-                            ProviderCapability.PROMPT_CACHING));
+                            ProviderCapability.PROMPT_CACHING,
+                            ProviderCapability.WEB_SEARCH,
+                            ProviderCapability.WEB_FETCH));
 
     /** Optional Vertex AI coordinates when using {@code gcp_adc}. */
     public record VertexTarget(String project, String location) {
@@ -236,8 +240,8 @@ public final class GeminiProvider implements LlmProvider {
                         resp -> classifyError(resp, request.model()));
 
         List<StreamingChunk> initial = List.of(new StreamingChunk.ModelId(request.model()));
-        String model = request.model();
-        return egress.openSseStream(head, initial, cancel, ev -> translateSse(ev, model));
+        GeminiStreamTranslator translator = new GeminiStreamTranslator(request.model());
+        return egress.openSseStream(head, initial, cancel, translator::translate);
     }
 
     @Override
@@ -323,6 +327,7 @@ public final class GeminiProvider implements LlmProvider {
                                 displayName,
                                 AdapterSupport.publishedLimit(obj, "inputTokenLimit"),
                                 AdapterSupport.publishedLimit(obj, "outputTokenLimit"),
+                                null,
                                 null,
                                 null,
                                 null,
@@ -449,7 +454,7 @@ public final class GeminiProvider implements LlmProvider {
             List<JsonValue> parts = new ArrayList<>();
             for (ContentBlock block : msg.content()) {
                 switch (block) {
-                    case ContentBlock.Text(var text) ->
+                    case ContentBlock.Text(var text, _) ->
                             parts.add(JsonValue.objectBuilder().put("text", text).build());
                     case ContentBlock.Image(var source) -> parts.add(mediaPart(source, null));
                     case ContentBlock.Document(var source, _) ->
@@ -510,6 +515,12 @@ public final class GeminiProvider implements LlmProvider {
                                         .build());
                     }
                     case ContentBlock.RedactedThinking _ -> {}
+                    case ContentBlock.ProviderTool(var provider, var data) -> {
+                        // The metadata of an answer is not a part, so it is not sent (spec §7).
+                        if (provider == ProviderKind.GEMINI && isProviderToolPart(data)) {
+                            parts.add(data);
+                        }
+                    }
                 }
             }
             contents.add(
@@ -596,6 +607,8 @@ public final class GeminiProvider implements LlmProvider {
                                                                 .build()))
                                         .build()));
 
+        List<JsonValue> tools = new ArrayList<>();
+        JsonValue.JsonObject.Builder toolConfig = JsonValue.objectBuilder();
         if (!request.tools().isEmpty()) {
             List<JsonValue> decls = new ArrayList<>(request.tools().size());
             for (ToolDefinition t : request.tools()) {
@@ -606,12 +619,25 @@ public final class GeminiProvider implements LlmProvider {
                                 .put("parametersJsonSchema", t.inputSchema())
                                 .build());
             }
-            body.put(
-                    "tools",
-                    JsonValue.array(
-                            JsonValue.objectBuilder()
-                                    .put("functionDeclarations", JsonValue.array(decls))
-                                    .build()));
+            tools.add(
+                    JsonValue.objectBuilder()
+                            .put("functionDeclarations", JsonValue.array(decls))
+                            .build());
+            if (!request.providerTools().isEmpty()) {
+                // Without it Gemini answers 400 to its own tools beside the caller's.
+                toolConfig.put("includeServerSideToolInvocations", true);
+            }
+        }
+        for (ProviderTool tool : request.providerTools()) {
+            String name =
+                    switch (tool) {
+                        case ProviderTool.WebSearch _ -> "googleSearch";
+                        case ProviderTool.WebFetch _ -> "urlContext";
+                    };
+            tools.add(JsonValue.objectBuilder().put(name, JsonValue.emptyObject()).build());
+        }
+        if (!tools.isEmpty()) {
+            body.put("tools", JsonValue.array(tools));
         }
 
         if (request.toolChoice() != null) {
@@ -629,9 +655,11 @@ public final class GeminiProvider implements LlmProvider {
                                         .put("allowedFunctionNames", JsonValue.array(JsonValue.of(name)))
                                         .build();
                     };
-            body.put(
-                    "toolConfig",
-                    JsonValue.objectBuilder().put("functionCallingConfig", cfg).build());
+            toolConfig.put("functionCallingConfig", cfg);
+        }
+        JsonValue.JsonObject config = toolConfig.build();
+        if (!config.isEmpty()) {
+            body.put("toolConfig", config);
         }
 
         return body.build();
@@ -660,12 +688,19 @@ public final class GeminiProvider implements LlmProvider {
             return TokenUsage.ZERO;
         }
         JsonValue.JsonObject u = uOpt.get();
-        long inputTokens = AdapterSupport.tokenCount(u, "promptTokenCount").orElse(0L);
+        long prompt = AdapterSupport.tokenCount(u, "promptTokenCount").orElse(0L);
+        long toolUsePrompt = AdapterSupport.tokenCount(u, "toolUsePromptTokenCount").orElse(0L);
+        long inputTokens = AdapterSupport.sumTokenCounts(prompt, toolUsePrompt);
         long cand = AdapterSupport.tokenCount(u, "candidatesTokenCount").orElse(0L);
         long thoughts = AdapterSupport.tokenCount(u, "thoughtsTokenCount").orElse(0L);
         long cachedTokens = AdapterSupport.tokenCount(u, "cachedContentTokenCount").orElse(0L);
         long outputTokens = AdapterSupport.sumTokenCounts(cand, thoughts);
         return new TokenUsage(inputTokens, outputTokens, cachedTokens);
+    }
+
+    /** A part in which Gemini reports a call of its own tools, or the answer to one. */
+    private static boolean isProviderToolPart(JsonValue.JsonObject part) {
+        return part.containsKey("toolCall") || part.containsKey("toolResponse");
     }
 
     private static LlmResponse parseBody(JsonValue val, String fallbackModel) {
@@ -695,6 +730,7 @@ public final class GeminiProvider implements LlmProvider {
 
         JsonValue.JsonObject cand = candOpt.get();
         List<ContentBlock> content = new ArrayList<>();
+        GeminiGrounding grounding = new GeminiGrounding();
         boolean sawToolCall = false;
 
         Optional<JsonValue.JsonArray> partsOpt =
@@ -735,11 +771,25 @@ public final class GeminiProvider implements LlmProvider {
                 } else {
                     String text = p.getString("text").orElse("");
                     if (!text.isEmpty()) {
+                        grounding.closeText();
+                        grounding.addText(text);
                         content.add(ContentBlock.text(text));
+                    } else if (isProviderToolPart(p)) {
+                        content.add(new ContentBlock.ProviderTool(ProviderKind.GEMINI, p));
                     }
                 }
             }
         }
+        grounding.add(cand);
+        for (Citation citation : grounding.citations()) {
+            AdapterSupport.citeLastText(content, citation);
+        }
+        grounding
+                .takeMetadata()
+                .ifPresent(
+                        data ->
+                                content.add(
+                                        new ContentBlock.ProviderTool(ProviderKind.GEMINI, data)));
 
         FinishReason finishReason =
                 mapFinishReason(cand.getString("finishReason").orElse(null));
@@ -749,127 +799,154 @@ public final class GeminiProvider implements LlmProvider {
         return new LlmResponse(content, finishReason, usage, modelId, null);
     }
 
-    private static List<StreamingChunk> translateSse(SseEvent ev, String model) {
-        String data = ev.data().trim();
-        if (data.isEmpty()) {
-            return List.of();
-        }
-        JsonValue.JsonObject val;
-        try {
-            val =
-                    JsonCodec.parse(data)
-                            .asObject()
-                            .orElseThrow(
-                                    () ->
-                                            new LlmProviderError.Parse(
-                                                            "Gemini SSE frame must be a JSON object")
-                                                    .toException());
-        } catch (IllegalArgumentException ex) {
-            throw new LlmProviderError.Parse("invalid Gemini SSE JSON: " + ex.getMessage())
-                    .toException();
+    private static final class GeminiStreamTranslator {
+        private final String model;
+        private final GeminiGrounding grounding = new GeminiGrounding();
+
+        GeminiStreamTranslator(String model) {
+            this.model = model;
         }
 
-        // An error after the 2xx head ends the stream as that body would end a non-2xx response
-        // whose status is its code (spec §7), without a delay hint; nothing is retried.
-        Optional<JsonValue.JsonObject> streamError = val.getObject("error");
-        if (streamError.isPresent()) {
-            int status =
-                    streamError
-                            .get()
-                            .getLong("code")
-                            .filter(code -> code >= 400 && code <= 599)
-                            .map(Long::intValue)
-                            .orElse(500);
-            throw classifyError(
-                            new HttpEgress.ErrorResponse(
-                                    status,
-                                    NO_HEADERS,
-                                    data.getBytes(StandardCharsets.UTF_8),
-                                    null,
-                                    ProviderKind.GEMINI),
-                            model)
-                    .toException();
-        }
+        List<StreamingChunk> translate(SseEvent ev) {
+            String data = ev.data().trim();
+            if (data.isEmpty()) {
+                return List.of();
+            }
+            JsonValue.JsonObject val;
+            try {
+                val =
+                        JsonCodec.parse(data)
+                                .asObject()
+                                .orElseThrow(
+                                        () ->
+                                                new LlmProviderError.Parse(
+                                                                "Gemini SSE frame must be a JSON object")
+                                                        .toException());
+            } catch (IllegalArgumentException ex) {
+                throw new LlmProviderError.Parse("invalid Gemini SSE JSON: " + ex.getMessage())
+                        .toException();
+            }
 
-        List<StreamingChunk> chunks = new ArrayList<>();
-        val.getString("modelVersion")
-                .filter(mv -> !mv.isEmpty())
-                .ifPresent(mv -> chunks.add(new StreamingChunk.ModelId(mv)));
+            // An error after the 2xx head ends the stream as that body would end a non-2xx response
+            // whose status is its code (spec §7), without a delay hint; nothing is retried.
+            Optional<JsonValue.JsonObject> streamError = val.getObject("error");
+            if (streamError.isPresent()) {
+                int status =
+                        streamError
+                                .get()
+                                .getLong("code")
+                                .filter(code -> code >= 400 && code <= 599)
+                                .map(Long::intValue)
+                                .orElse(500);
+                throw classifyError(
+                                new HttpEgress.ErrorResponse(
+                                        status,
+                                        NO_HEADERS,
+                                        data.getBytes(StandardCharsets.UTF_8),
+                                        null,
+                                        ProviderKind.GEMINI),
+                                model)
+                        .toException();
+            }
 
-        FinishReason finishReason = null;
-        Optional<JsonValue.JsonObject> candOpt =
-                val.getArray("candidates")
-                        .filter(arr -> !arr.isEmpty())
-                        .flatMap(arr -> arr.get(0).asObject());
-        if (candOpt.isPresent()) {
-            JsonValue.JsonObject cand = candOpt.get();
-            Optional<JsonValue.JsonArray> partsOpt =
-                    cand.getObject("content").flatMap(c -> c.getArray("parts"));
-            if (partsOpt.isPresent()) {
-                for (JsonValue pVal : partsOpt.get().elements()) {
-                    Optional<JsonValue.JsonObject> pOpt = pVal.asObject();
-                    if (pOpt.isEmpty()) {
-                        continue;
-                    }
-                    JsonValue.JsonObject p = pOpt.get();
-                    String sig =
-                            p.getString("thoughtSignature").filter(s -> !s.isEmpty()).orElse(null);
-                    if (Boolean.TRUE.equals(p.getBoolean("thought").orElse(null))) {
-                        String t = p.getString("text").orElse("");
-                        if (!t.isEmpty()) {
-                            chunks.add(new StreamingChunk.ThinkingDelta(t));
+            List<StreamingChunk> chunks = new ArrayList<>();
+            val.getString("modelVersion")
+                    .filter(mv -> !mv.isEmpty())
+                    .ifPresent(mv -> chunks.add(new StreamingChunk.ModelId(mv)));
+
+            FinishReason finishReason = null;
+            Optional<JsonValue.JsonObject> candOpt =
+                    val.getArray("candidates")
+                            .filter(arr -> !arr.isEmpty())
+                            .flatMap(arr -> arr.get(0).asObject());
+            if (candOpt.isPresent()) {
+                JsonValue.JsonObject cand = candOpt.get();
+                Optional<JsonValue.JsonArray> partsOpt =
+                        cand.getObject("content").flatMap(c -> c.getArray("parts"));
+                if (partsOpt.isPresent()) {
+                    for (JsonValue pVal : partsOpt.get().elements()) {
+                        Optional<JsonValue.JsonObject> pOpt = pVal.asObject();
+                        if (pOpt.isEmpty()) {
+                            continue;
                         }
-                        if (sig != null) {
-                            chunks.add(new StreamingChunk.ThinkingSignature(sig));
-                        }
-                    } else if (p.getObject("functionCall").isPresent()) {
-                        JsonValue.JsonObject fc = p.getObject("functionCall").get();
-                        String name = fc.getString("name").orElse("");
-                        String id =
-                                fc.getString("id")
-                                        .filter(s -> !s.isEmpty())
-                                        .orElseGet(
-                                                () -> "gemini:" + name + ":" + UUID.randomUUID());
-                        JsonValue argsVal = fc.get("args");
-                        String argsStr =
-                                (argsVal == null || argsVal.isNull())
-                                        ? "{}"
-                                        : AdapterSupport.jsonInString(argsVal);
-                        chunks.add(new StreamingChunk.ToolUseStart(id, name));
-                        chunks.add(new StreamingChunk.ToolUseDelta(argsStr));
-                        if (sig != null) {
-                            chunks.add(new StreamingChunk.ToolUseSignature(sig));
-                        }
-                        chunks.add(StreamingChunk.TOOL_USE_STOP);
-                    } else {
-                        String text = p.getString("text").orElse("");
-                        if (!text.isEmpty()) {
-                            chunks.add(new StreamingChunk.TextDelta(text));
+                        JsonValue.JsonObject p = pOpt.get();
+                        String sig =
+                                p.getString("thoughtSignature").filter(s -> !s.isEmpty()).orElse(null);
+                        if (Boolean.TRUE.equals(p.getBoolean("thought").orElse(null))) {
+                            String t = p.getString("text").orElse("");
+                            if (!t.isEmpty()) {
+                                grounding.closeText();
+                                chunks.add(new StreamingChunk.ThinkingDelta(t));
+                            }
+                            if (sig != null) {
+                                grounding.closeText();
+                                chunks.add(new StreamingChunk.ThinkingSignature(sig));
+                            }
+                        } else if (p.getObject("functionCall").isPresent()) {
+                            JsonValue.JsonObject fc = p.getObject("functionCall").get();
+                            String name = fc.getString("name").orElse("");
+                            String id =
+                                    fc.getString("id")
+                                            .filter(s -> !s.isEmpty())
+                                            .orElseGet(
+                                                    () -> "gemini:" + name + ":" + UUID.randomUUID());
+                            JsonValue argsVal = fc.get("args");
+                            String argsStr =
+                                    (argsVal == null || argsVal.isNull())
+                                            ? "{}"
+                                            : AdapterSupport.jsonInString(argsVal);
+                            grounding.closeText();
+                            chunks.add(new StreamingChunk.ToolUseStart(id, name));
+                            chunks.add(new StreamingChunk.ToolUseDelta(argsStr));
+                            if (sig != null) {
+                                chunks.add(new StreamingChunk.ToolUseSignature(sig));
+                            }
+                            chunks.add(StreamingChunk.TOOL_USE_STOP);
+                        } else {
+                            String text = p.getString("text").orElse("");
+                            if (!text.isEmpty()) {
+                                grounding.addText(text);
+                                chunks.add(new StreamingChunk.TextDelta(text));
+                            } else if (isProviderToolPart(p)) {
+                                grounding.closeText();
+                                chunks.add(new StreamingChunk.ProviderTool(ProviderKind.GEMINI, p));
+                            }
                         }
                     }
                 }
+                grounding.add(cand);
+                Optional<String> frOpt = cand.getString("finishReason");
+                if (frOpt.isPresent()) {
+                    for (Citation citation : grounding.citations()) {
+                        chunks.add(new StreamingChunk.CitationChunk(citation));
+                    }
+                    grounding
+                            .takeMetadata()
+                            .ifPresent(
+                                    metadata ->
+                                            chunks.add(
+                                                    new StreamingChunk.ProviderTool(
+                                                            ProviderKind.GEMINI, metadata)));
+                    finishReason = mapFinishReason(frOpt.get());
+                }
+            } else {
+                finishReason =
+                        val.getObject("promptFeedback")
+                                .flatMap(p -> p.getString("blockReason"))
+                                .map(GeminiProvider::mapFinishReason)
+                                .orElse(null);
             }
-            Optional<String> frOpt = cand.getString("finishReason");
-            if (frOpt.isPresent()) {
-                finishReason = mapFinishReason(frOpt.get());
+
+            TokenUsage usage =
+                    val.optional("usageMetadata").isPresent()
+                            ? parseUsage(val.optional("usageMetadata"))
+                            : null;
+            if (finishReason != null || usage != null) {
+                chunks.add(new StreamingChunk.MessageDelta(finishReason, usage));
             }
-        } else {
-            finishReason =
-                    val.getObject("promptFeedback")
-                            .flatMap(p -> p.getString("blockReason"))
-                            .map(GeminiProvider::mapFinishReason)
-                            .orElse(null);
-        }
 
-        TokenUsage usage =
-                val.optional("usageMetadata").isPresent()
-                        ? parseUsage(val.optional("usageMetadata"))
-                        : null;
-        if (finishReason != null || usage != null) {
-            chunks.add(new StreamingChunk.MessageDelta(finishReason, usage));
+            return chunks;
         }
-
-        return chunks;
     }
 
     private static LlmProviderError classifyError(HttpEgress.ErrorResponse resp, String model) {

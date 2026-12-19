@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -55,6 +56,11 @@ type smokeEdgeVendor struct {
 	unknownModelStatus uint16
 	// promptCache: the adapter offers prompt caching (OpenRouter: no).
 	promptCache bool
+	// webFetch: the provider has a web fetch of its own (OpenAI: no).
+	webFetch bool
+	// providerToolBlocks: the provider says what its tools did in blocks of their own
+	// (OpenRouter: no).
+	providerToolBlocks bool
 	// cacheGuaranteed: the prompt is cached on request (Anthropic), so a second call that reads
 	// nothing from the cache fails; OpenAI and Gemini cache on their own as best effort, so it is
 	// reported as not_cached.
@@ -94,6 +100,8 @@ var smokeAnthropicEdges = smokeEdgeVendor{
 	badKeyStatus:       401,
 	unknownModelStatus: 404,
 	promptCache:        true,
+	webFetch:           true,
+	providerToolBlocks: true,
 	cacheGuaranteed:    true,
 	reasoningOptional:  false,
 }
@@ -111,6 +119,8 @@ var smokeOpenAIEdges = smokeEdgeVendor{
 	badKeyStatus:       401,
 	unknownModelStatus: 404,
 	promptCache:        true,
+	webFetch:           false,
+	providerToolBlocks: true,
 	cacheGuaranteed:    false,
 	reasoningOptional:  true,
 }
@@ -129,6 +139,8 @@ var smokeGeminiEdges = smokeEdgeVendor{
 	badKeyStatus:       400,
 	unknownModelStatus: 404,
 	promptCache:        true,
+	webFetch:           true,
+	providerToolBlocks: true,
 	cacheGuaranteed:    false,
 	reasoningOptional:  false,
 }
@@ -147,6 +159,8 @@ var smokeOpenRouterEdges = smokeEdgeVendor{
 	// OpenRouter answers a model id it does not know with 400, not 404.
 	unknownModelStatus: 400,
 	promptCache:        false,
+	webFetch:           true,
+	providerToolBlocks: false,
 	cacheGuaranteed:    false,
 	reasoningOptional:  true,
 }
@@ -223,7 +237,7 @@ func assertTextFinishReason(t *testing.T, targetName, check string, fr FinishRea
 	switch v := fr.(type) {
 	case FinishReasonEndTurn, FinishReasonMaxTokens, FinishReasonStopSequence:
 		return
-	case FinishReasonToolUse:
+	case FinishReasonToolUse, FinishReasonPaused:
 		t.Fatalf("%s/%s: unexpected finish_reason %q", targetName, check, v.FinishReasonKind())
 	case FinishReasonFiltered:
 		reason := "<nil>"
@@ -780,7 +794,7 @@ func smokeStreamCollect(ctx context.Context, provider LlmProvider, req LlmReques
 			seen = append(seen, "tool_use_delta")
 		case ToolUseSignatureChunk:
 			seen = append(seen, "tool_use_signature")
-		case TextDeltaChunk, RedactedThinkingChunk,
+		case TextDeltaChunk, TextStopChunk, CitationChunk, ProviderToolChunk, RedactedThinkingChunk,
 			ToolUseStopChunk, MessageDeltaChunk, ModelIDChunk, UpstreamRouteChunk:
 		default:
 			return nil, nil, NewParseError(fmt.Sprintf("unknown streaming chunk %#v", c))
@@ -1156,6 +1170,75 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 			}
 			logSmokeOK(t, targetName, model, "media_input", resp.Usage)
 		}},
+		// web_search: the provider searches by itself, with a tool of the caller in the same
+		// request; the streamed answer then goes back whole, so the vendor checks its own blocks.
+		{"web_search", func(t *testing.T) {
+			req := LlmRequest{
+				Model: model,
+				Messages: []Message{UserMessage("Search the web for the newest stable version of the Rust" +
+					" programming language. Answer in one sentence.")},
+				MaxTokens:     4096,
+				Tools:         []ToolDefinition{smokeWeatherTool()},
+				ProviderTools: []ProviderTool{WebSearchTool{}},
+			}
+			turn1, _, err := smokeStreamCollect(ctx, direct, req)
+			if smokeRefusedByModel(err) {
+				logSmokeRefused(t, targetName, model, "web_search", err)
+				return
+			}
+			if err != nil {
+				t.Fatalf("%s/web_search: turn 1 stream failed: %v", targetName, err)
+			}
+			cited, err := smokeCheckCitations(turn1)
+			if err != nil {
+				t.Fatalf("%s/web_search: %v", targetName, err)
+			}
+			if cited && vendor.providerToolBlocks && !smokeHasProviderTool(turn1) {
+				t.Fatalf("%s/web_search: sources without a provider_tool block", targetName)
+			}
+			if strings.TrimSpace(turn1.Text()) == "" {
+				t.Fatalf("%s/web_search: turn 1 returned empty text", targetName)
+			}
+			req.Messages = append(req.Messages, turn1.ToAssistantMessage(), UserMessage("Say that again in Norwegian."))
+			turn2, err := direct.Dispatch(ctx, req)
+			if err != nil {
+				t.Fatalf("%s/web_search: turn 2 dispatch failed: %v", targetName, err)
+			}
+			if strings.TrimSpace(turn2.Text()) == "" {
+				t.Fatalf("%s/web_search: turn 2 returned empty text", targetName)
+			}
+			if !cited {
+				logSmokeParams(t, targetName, model, "web_search", []TokenUsage{turn1.Usage, turn2.Usage}, []string{"not_cited"})
+				return
+			}
+			logSmokeOK(t, targetName, model, "web_search", turn1.Usage, turn2.Usage)
+		}},
+		// web_fetch: the provider reads a page by its address.
+		{"web_fetch", func(t *testing.T) {
+			if !vendor.webFetch {
+				return
+			}
+			resp, err := direct.Dispatch(ctx, LlmRequest{
+				Model:         model,
+				Messages:      []Message{UserMessage("Fetch https://example.com and quote the heading of the page.")},
+				MaxTokens:     4096,
+				ProviderTools: []ProviderTool{WebFetchTool{}},
+			})
+			if smokeRefusedByModel(err) {
+				logSmokeRefused(t, targetName, model, "web_fetch", err)
+				return
+			}
+			if err != nil {
+				t.Fatalf("%s/web_fetch: dispatch failed: %v", targetName, err)
+			}
+			if !strings.Contains(strings.ToLower(resp.Text()), "example domain") {
+				t.Fatalf("%s/web_fetch: unexpected answer %q", targetName, resp.Text())
+			}
+			if vendor.providerToolBlocks && !smokeHasProviderTool(resp) {
+				t.Fatalf("%s/web_fetch: no provider_tool block", targetName)
+			}
+			logSmokeOK(t, targetName, model, "web_fetch", resp.Usage)
+		}},
 		// thinking_replay: streamed reasoning with its signature (Anthropic), encrypted content
 		// (OpenAI, OpenRouter) or tool call signature (Gemini), then the reply replayed verbatim with
 		// the tool result; the vendor checks it. A model without reasoning refuses the level.
@@ -1304,12 +1387,39 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 	}
 }
 
+func smokeHasProviderTool(resp *LlmResponse) bool {
+	return slices.ContainsFunc(resp.Content, func(block ContentBlock) bool {
+		_, ok := block.(ProviderToolBlock)
+		return ok
+	})
+}
+
+// smokeCheckCitations reports whether the answer names a source; one without a web address or
+// outside its text is an error.
+func smokeCheckCitations(resp *LlmResponse) (cited bool, err error) {
+	for _, block := range resp.Content {
+		text, ok := block.(TextBlock)
+		if !ok {
+			continue
+		}
+		length := uint64(utf8.RuneCountInString(text.Text))
+		for _, c := range text.Citations {
+			cited = true
+			if !strings.HasPrefix(c.URL, "http") || (c.End != nil && *c.End > length) {
+				raw, _ := json.Marshal(c)
+				return cited, fmt.Errorf("citation %s does not fit a text of %d", raw, length)
+			}
+		}
+	}
+	return cited, nil
+}
+
 func smokeHasThinking(blocks []ContentBlock) bool {
 	for _, block := range blocks {
 		switch block.(type) {
 		case ThinkingBlock:
 			return true
-		case TextBlock, ImageBlock, DocumentBlock, ToolUseBlock, ToolResultBlock, RedactedThinkingBlock:
+		case TextBlock, ImageBlock, DocumentBlock, ToolUseBlock, ToolResultBlock, RedactedThinkingBlock, ProviderToolBlock:
 		}
 	}
 	return false
@@ -1322,7 +1432,7 @@ func smokeHasSignedThinking(blocks []ContentBlock) bool {
 			if b.Signature != nil && *b.Signature != "" {
 				return true
 			}
-		case TextBlock, ImageBlock, DocumentBlock, ToolUseBlock, ToolResultBlock, RedactedThinkingBlock:
+		case TextBlock, ImageBlock, DocumentBlock, ToolUseBlock, ToolResultBlock, RedactedThinkingBlock, ProviderToolBlock:
 		}
 	}
 	return false
@@ -1335,7 +1445,7 @@ func smokeHasEncryptedThinking(blocks []ContentBlock) bool {
 			if b.Encrypted != nil && *b.Encrypted != "" {
 				return true
 			}
-		case TextBlock, ImageBlock, DocumentBlock, ToolUseBlock, ToolResultBlock, RedactedThinkingBlock:
+		case TextBlock, ImageBlock, DocumentBlock, ToolUseBlock, ToolResultBlock, RedactedThinkingBlock, ProviderToolBlock:
 		}
 	}
 	return false
@@ -1348,7 +1458,7 @@ func smokeHasSignedToolUse(blocks []ContentBlock) bool {
 			if b.Signature != nil && *b.Signature != "" {
 				return true
 			}
-		case TextBlock, ImageBlock, DocumentBlock, ThinkingBlock, ToolResultBlock, RedactedThinkingBlock:
+		case TextBlock, ImageBlock, DocumentBlock, ThinkingBlock, ToolResultBlock, RedactedThinkingBlock, ProviderToolBlock:
 		}
 	}
 	return false

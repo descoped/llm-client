@@ -22,7 +22,8 @@
         "vectors/cassette/err-unknown-key-in-response",
         "vectors/cassette/err-unknown-finish-reason",
         "vectors/cassette/err-negative-usage",
-        "vectors/cassette/err-unknown-capability"
+        "vectors/cassette/err-unknown-capability",
+        "vectors/cassette/jcs-provider-tools-request"
       ]
     },
     {
@@ -185,7 +186,9 @@
         "vectors/request/err-unknown-key-on-response-format-auto",
         "vectors/request/err-unknown-key-on-tool-choice-tool",
         "vectors/request/ok-document-source-base64",
-        "vectors/request/err-unknown-key-on-source-url"
+        "vectors/request/err-unknown-key-on-source-url",
+        "vectors/request/ok-provider-tools-and-replayed-search",
+        "vectors/request/err-unknown-key-on-provider-tool"
       ]
     },
     {
@@ -426,7 +429,9 @@
         "vectors/aggregator/err-unterminated-tool-use-on-end-turn",
         "vectors/aggregator/err-missing-finish-reason",
         "vectors/aggregator/err-invalid-tool-args-number-overflows-double",
-        "vectors/aggregator/err-invalid-tool-args-integer-overflows-double"
+        "vectors/aggregator/err-invalid-tool-args-integer-overflows-double",
+        "vectors/aggregator/text-stop-citation-and-provider-tool",
+        "vectors/aggregator/citation-without-text-dropped"
       ]
     },
     {
@@ -465,7 +470,15 @@
         "wire/anthropic/refusal-other-category",
         "wire/anthropic/refusal-null-category",
         "wire/anthropic/err-stream-cut-off-after-its-last-event",
-        "wire/anthropic/image-and-document-input"
+        "wire/anthropic/image-and-document-input",
+        "wire/anthropic/web-search-unary",
+        "wire/anthropic/web-search-stream",
+        "wire/anthropic/web-search-replayed",
+        "wire/anthropic/web-search-beside-own-tool",
+        "wire/anthropic/pause-turn-continued",
+        "wire/anthropic/web-fetch-failed-page",
+        "wire/anthropic/web-search-cut-off-unary",
+        "wire/anthropic/web-search-cut-off-stream"
       ]
     },
     {
@@ -526,7 +539,13 @@
         "wire/gemini/finish-reason-spii",
         "wire/gemini/finish-reason-other",
         "wire/gemini/err-stream-cut-off-after-its-last-event",
-        "wire/gemini/image-and-document-input"
+        "wire/gemini/image-and-document-input",
+        "wire/gemini/web-search-unary",
+        "wire/gemini/web-search-stream-grounding-in-parts",
+        "wire/gemini/web-fetch-unary",
+        "wire/gemini/web-search-beside-own-tool",
+        "wire/gemini/web-search-beside-own-tool-stream",
+        "wire/gemini/web-search-replayed"
       ]
     },
     {
@@ -562,6 +581,7 @@
         "wire/openai-chat/azure-deployment-url-and-headers",
         "wire/openai-chat/streaming-usage-and-done",
         "wire/openai-chat/streaming-repeated-tool-name",
+        "wire/openai-chat/unary-url-citation",
         "wire/openai-chat/unary-content-filter-with-tool-call",
         "wire/openai-chat/streaming-content-filter-with-tool-call",
         "wire/openai-chat/streaming-refusal-parity",
@@ -684,7 +704,10 @@
         "wire/openai-responses/err-body-cut-off",
         "wire/openai-responses/aimd-admits-when-the-pause-ends",
         "wire/openai-responses/err-stream-cut-off-after-its-last-event",
-        "wire/openai-responses/image-and-document-input"
+        "wire/openai-responses/image-and-document-input",
+        "wire/openai-responses/web-search-unary",
+        "wire/openai-responses/web-search-stream",
+        "wire/openai-responses/web-search-replayed"
       ]
     },
     {
@@ -726,7 +749,9 @@
         "wire/openrouter/null-tool-arguments-unary",
         "wire/openrouter/null-tool-arguments-stream",
         "wire/openrouter/err-stream-cut-off-after-its-last-event",
-        "wire/openrouter/image-and-document-input"
+        "wire/openrouter/image-and-document-input",
+        "wire/openrouter/web-search-and-fetch-unary",
+        "wire/openrouter/web-search-stream"
       ]
     },
     {
@@ -763,7 +788,16 @@
         "wire/preflight/err-document-not-a-pdf",
         "wire/preflight/err-image-media-type-not-an-image",
         "wire/preflight/err-compat-document-by-url",
-        "wire/preflight/err-gcp-adc-image-by-url"
+        "wire/preflight/err-gcp-adc-image-by-url",
+        "wire/preflight/err-duplicate-provider-tools",
+        "wire/preflight/err-capability-unsupported-web-search",
+        "wire/preflight/err-capability-unsupported-web-fetch",
+        "wire/preflight/err-provider-tool-both-domain-lists",
+        "wire/preflight/err-provider-tool-empty-domain-list",
+        "wire/preflight/err-provider-tool-empty-location",
+        "wire/preflight/err-gemini-provider-tool-option",
+        "wire/preflight/err-gemini-provider-tool-with-tool-choice-none",
+        "wire/preflight/err-web-fetch-without-wire-form-despite-override"
       ]
     }
   ],

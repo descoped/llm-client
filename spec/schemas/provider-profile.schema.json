@@ -77,7 +77,9 @@
         "tool_use",
         "structured_outputs",
         "multi_turn_reasoning",
-        "prompt_caching"
+        "prompt_caching",
+        "web_search",
+        "web_fetch"
       ]
     },
     "ModelSpec": {

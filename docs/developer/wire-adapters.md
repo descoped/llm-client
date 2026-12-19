@@ -20,7 +20,7 @@ Each adapter owns protocol-specific wire translation while sharing pre-flight ch
 
 | Responsibility | What each concrete adapter implements |
 |---|---|
-| Request construction | Extracts system text and maps messages, images and PDFs, tools, JSON Schema format, reasoning controls, and sampling fields into vendor JSON and endpoint URLs. |
+| Request construction | Extracts system text and maps messages, images and PDFs, tools, provider tools, JSON Schema format, reasoning controls, and sampling fields into vendor JSON and endpoint URLs. |
 | Auth injection | Checks credential compatibility eagerly, owns a secret copy wiped on close, and injects auth headers per request (`Authorization: Bearer`, `api-key`, `x-goog-api-key`, or `x-api-key` plus `anthropic-version` and OAuth `anthropic-beta`). |
 | Unary and stream translation | Parses unary JSON into `LlmResponse`, emits an initial `ModelId` chunk on streams, and maps vendor SSE frames into `StreamingChunk` events without double-counting reasoning tokens. `OpenAiChatProvider` also extracts OpenRouter `UpstreamRoute`. |
 | Error mapping | Maps vendor HTTP error bodies and mid-stream SSE errors before falling back to generic status handling (`429` to `RateLimited` with its reason, `5xx` to `Transient`, others to `Status`), and reads each non-`2xx` response's delay hint. |
@@ -58,9 +58,10 @@ implementations.
 - **Minimum output tokens**: `openai` enforces `min_output_tokens` of `16`, while `openai_compatible`, `openrouter`,
   `gemini`, and `anthropic` enforce `1`. Pre-flight checks compare `request.max_tokens` against this floor before any
   HTTP request.
-- **Default capability sets**: `openai`, `gemini`, and `anthropic` advertise all six capabilities, including
-  `prompt_caching`. Chat Completions dialects (`openai_compatible` and `openrouter`) advertise five capabilities and
-  omit `prompt_caching`. Callers can replace defaults through `ClientOptions.capabilities_override`.
+- **Default capability sets**: every kind advertises `basic_completion`, `streaming`, `tool_use`, `structured_outputs`
+  and `multi_turn_reasoning`. `openai`, `gemini` and `anthropic` add `prompt_caching`; those three and `openrouter` add
+  `web_search`; `gemini`, `anthropic` and `openrouter` add `web_fetch`. Callers can replace defaults through
+  `ClientOptions.capabilities_override`, but a provider tool without a form on the kind's wire stays refused.
 - **Capabilities are the adapter's, not a model's**: `capabilities()` says what the adapter can send, and
   `preflight_check` reads it. Facts about a model come only from the vendor's list, through `list_models`.
 - **Delegation to `HttpEgress`**: concrete adapters delegate HTTP transport, no-redirect policy, all four timeouts, and

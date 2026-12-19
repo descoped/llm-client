@@ -1,6 +1,8 @@
 package io.descoped.llm.client.streaming;
 
+import io.descoped.llm.client.Citation;
 import io.descoped.llm.client.FinishReason;
+import io.descoped.llm.client.ProviderKind;
 import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.UpstreamRoute;
 import io.descoped.llm.client.error.LlmProviderError;
@@ -10,14 +12,17 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Closed 12-variant streaming chunk sum type ({@code spec/v0.1.md} §4.1).
+ * Closed 15-variant streaming chunk sum type ({@code spec/v0.1.md} §4.1).
  */
 public sealed interface StreamingChunk
         permits StreamingChunk.TextDelta,
+                StreamingChunk.TextStop,
+                StreamingChunk.CitationChunk,
                 StreamingChunk.ThinkingDelta,
                 StreamingChunk.ThinkingSignature,
                 StreamingChunk.ThinkingEncrypted,
                 StreamingChunk.RedactedThinking,
+                StreamingChunk.ProviderTool,
                 StreamingChunk.ToolUseStart,
                 StreamingChunk.ToolUseDelta,
                 StreamingChunk.ToolUseSignature,
@@ -25,6 +30,9 @@ public sealed interface StreamingChunk
                 StreamingChunk.MessageDelta,
                 StreamingChunk.ModelId,
                 StreamingChunk.UpstreamRouteChunk {
+
+    /** Singleton text stop marker. */
+    TextStop TEXT_STOP = new TextStop();
 
     /** Singleton tool-use stop marker. */
     ToolUseStop TOOL_USE_STOP = new ToolUseStop();
@@ -55,6 +63,14 @@ public sealed interface StreamingChunk
                 rejectUnknown(obj, Set.of("kind", "text"), kind);
                 yield new TextDelta(reqString(obj, "text", kind));
             }
+            case "text_stop" -> {
+                rejectUnknown(obj, Set.of("kind"), kind);
+                yield TEXT_STOP;
+            }
+            case "citation" -> {
+                rejectUnknown(obj, Set.of("kind", "citation"), kind);
+                yield new CitationChunk(Citation.fromJson(reqObject(obj, "citation", kind)));
+            }
             case "thinking_delta" -> {
                 rejectUnknown(obj, Set.of("kind", "text"), kind);
                 yield new ThinkingDelta(reqString(obj, "text", kind));
@@ -70,6 +86,16 @@ public sealed interface StreamingChunk
             case "redacted_thinking" -> {
                 rejectUnknown(obj, Set.of("kind", "data"), kind);
                 yield new RedactedThinking(reqString(obj, "data", kind));
+            }
+            case "provider_tool" -> {
+                rejectUnknown(obj, Set.of("kind", "provider", "data"), kind);
+                ProviderKind provider;
+                try {
+                    provider = ProviderKind.fromWireValue(reqString(obj, "provider", kind));
+                } catch (IllegalArgumentException ex) {
+                    throw new LlmProviderError.Configuration(ex.getMessage()).toException();
+                }
+                yield new ProviderTool(provider, reqObject(obj, "data", kind));
             }
             case "tool_use_start" -> {
                 rejectUnknown(obj, Set.of("kind", "id", "name"), kind);
@@ -133,6 +159,20 @@ public sealed interface StreamingChunk
         }
     }
 
+    private static JsonValue.JsonObject reqObject(
+            JsonValue.JsonObject obj, String field, String ctx) {
+        return obj.getObject(field)
+                .orElseThrow(
+                        () ->
+                                new LlmProviderError.Configuration(
+                                                "StreamingChunk."
+                                                        + ctx
+                                                        + " missing object '"
+                                                        + field
+                                                        + "'")
+                                        .toException());
+    }
+
     private static String reqString(JsonValue.JsonObject obj, String field, String ctx) {
         return obj.getString(field)
                 .orElseThrow(
@@ -155,6 +195,21 @@ public sealed interface StreamingChunk
         /** Compact constructor checking non-null text. */
         public TextDelta {
             Objects.requireNonNull(text, "text");
+        }
+    }
+
+    /** Closes the current text block; sent only when another one follows directly. */
+    record TextStop() implements StreamingChunk {}
+
+    /**
+     * A source of the current text block, or of the last one when none is open.
+     *
+     * @param citation the source
+     */
+    record CitationChunk(Citation citation) implements StreamingChunk {
+        /** Compact constructor checking non-null citation. */
+        public CitationChunk {
+            Objects.requireNonNull(citation, "citation");
         }
     }
 
@@ -202,6 +257,21 @@ public sealed interface StreamingChunk
     record RedactedThinking(String data) implements StreamingChunk {
         /** Compact constructor checking non-null data. */
         public RedactedThinking {
+            Objects.requireNonNull(data, "data");
+        }
+    }
+
+    /**
+     * A whole {@link io.descoped.llm.client.ContentBlock.ProviderTool} block.
+     *
+     * @param provider provider that ran the tool
+     * @param data the provider's own object
+     */
+    record ProviderTool(ProviderKind provider, JsonValue.JsonObject data)
+            implements StreamingChunk {
+        /** Compact constructor checking required fields. */
+        public ProviderTool {
+            Objects.requireNonNull(provider, "provider");
             Objects.requireNonNull(data, "data");
         }
     }

@@ -2,12 +2,13 @@ package io.descoped.llm.client;
 
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.json.JsonValue;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Closed 7-variant conversation content block sum type ({@code spec/v0.1.md} §2.4).
+ * Closed 8-variant conversation content block sum type ({@code spec/v0.1.md} §2.4).
  */
 public sealed interface ContentBlock
         permits ContentBlock.Text,
@@ -16,7 +17,8 @@ public sealed interface ContentBlock
                 ContentBlock.ToolUse,
                 ContentBlock.ToolResult,
                 ContentBlock.Thinking,
-                ContentBlock.RedactedThinking {
+                ContentBlock.RedactedThinking,
+                ContentBlock.ProviderTool {
 
     /**
      * Creates a {@link Text} block.
@@ -112,8 +114,16 @@ public sealed interface ContentBlock
      */
     default JsonValue.JsonObject toJson() {
         return switch (this) {
-            case Text(var text) ->
-                    JsonValue.objectBuilder().put("kind", "text").put("text", text).build();
+            case Text(var text, var citations) -> {
+                var b = JsonValue.objectBuilder().put("kind", "text").put("text", text);
+                if (!citations.isEmpty()) {
+                    b.put(
+                            "citations",
+                            JsonValue.array(
+                                    citations.stream().<JsonValue>map(Citation::toJson).toList()));
+                }
+                yield b.build();
+            }
             case Image(var source) ->
                     JsonValue.objectBuilder()
                             .put("kind", "image")
@@ -163,6 +173,12 @@ public sealed interface ContentBlock
                             .put("kind", "redacted_thinking")
                             .put("data", data)
                             .build();
+            case ProviderTool(var provider, var data) ->
+                    JsonValue.objectBuilder()
+                            .put("kind", "provider_tool")
+                            .put("provider", provider.wireValue())
+                            .put("data", data)
+                            .build();
         };
     }
 
@@ -189,7 +205,8 @@ public sealed interface ContentBlock
                                                 .toException());
         return switch (kind) {
             case "text" -> {
-                rejectUnknownFields(obj, Set.of("kind", "text"), "ContentBlock.text");
+                rejectUnknownFields(
+                        obj, Set.of("kind", "text", "citations"), "ContentBlock.text");
                 String text =
                         obj.getString("text")
                                 .orElseThrow(
@@ -197,7 +214,10 @@ public sealed interface ContentBlock
                                                 new LlmProviderError.Configuration(
                                                                 "ContentBlock.text missing 'text'")
                                                         .toException());
-                yield new Text(text);
+                yield new Text(
+                        text,
+                        new JsonFields(obj, "ContentBlock.text")
+                                .optionalList("citations", Citation::fromJson));
             }
             case "image" -> {
                 rejectUnknownFields(obj, Set.of("kind", "source"), "ContentBlock.image");
@@ -295,6 +315,14 @@ public sealed interface ContentBlock
                                                         .toException());
                 yield new RedactedThinking(data);
             }
+            case "provider_tool" -> {
+                JsonFields fields =
+                        JsonFields.of(
+                                obj,
+                                "ContentBlock.provider_tool",
+                                Set.of("kind", "provider", "data"));
+                yield new ProviderTool(fields.provider(), fields.object("data"));
+            }
             default ->
                     throw new LlmProviderError.Configuration(
                                     "unknown ContentBlock kind '" + kind + "'")
@@ -334,14 +362,25 @@ public sealed interface ContentBlock
     }
 
     /**
-     * Plain text block.
+     * Text block.
      *
      * @param text text content
+     * @param citations sources the provider gives for this text
      */
-    record Text(String text) implements ContentBlock {
-        /** Compact constructor checking non-null text. */
+    record Text(String text, List<Citation> citations) implements ContentBlock {
+        /** Compact constructor checking non-null text and copying the citations defensively. */
         public Text {
             Objects.requireNonNull(text, "text");
+            citations = citations == null ? List.of() : List.copyOf(citations);
+        }
+
+        /**
+         * Creates a text block without citations.
+         *
+         * @param text text content
+         */
+        public Text(String text) {
+            this(text, List.of());
         }
     }
 
@@ -430,6 +469,21 @@ public sealed interface ContentBlock
     record RedactedThinking(String data) implements ContentBlock {
         /** Compact constructor checking non-null data. */
         public RedactedThinking {
+            Objects.requireNonNull(data, "data");
+        }
+    }
+
+    /**
+     * What a provider did with a tool it runs itself, as its own JSON object. Send it back
+     * unchanged; only the same provider reads it.
+     *
+     * @param provider provider that ran the tool
+     * @param data the provider's own object
+     */
+    record ProviderTool(ProviderKind provider, JsonValue.JsonObject data) implements ContentBlock {
+        /** Compact constructor checking required fields. */
+        public ProviderTool {
+            Objects.requireNonNull(provider, "provider");
             Objects.requireNonNull(data, "data");
         }
     }

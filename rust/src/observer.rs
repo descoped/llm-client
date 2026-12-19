@@ -338,8 +338,11 @@ fn is_output(chunk: &StreamingChunk) -> bool {
         StreamingChunk::TextDelta { .. }
         | StreamingChunk::ThinkingDelta { .. }
         | StreamingChunk::ToolUseStart { .. }
-        | StreamingChunk::RedactedThinking { .. } => true,
-        StreamingChunk::ThinkingSignature { .. }
+        | StreamingChunk::RedactedThinking { .. }
+        | StreamingChunk::ProviderTool { .. } => true,
+        StreamingChunk::TextStop
+        | StreamingChunk::Citation { .. }
+        | StreamingChunk::ThinkingSignature { .. }
         | StreamingChunk::ThinkingEncrypted { .. }
         | StreamingChunk::ToolUseDelta { .. }
         | StreamingChunk::ToolUseSignature { .. }

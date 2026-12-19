@@ -4608,6 +4608,832 @@
           "model_id": "gemini-3.8-flash"
         }
       }
+    },
+    {
+      "id": "wire/gemini/web-search-unary",
+      "description": "Grounding becomes citations, with byte places counted as code points, and one provider_tool block with the whole metadata",
+      "mode": "unary",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.5-flash-lite",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Newest stable Rust and Go?" }] }],
+        "max_tokens": 1024,
+        "tools": [],
+        "provider_tools": [{ "kind": "web_search" }],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+            "body": {
+              "contents": [{ "role": "user", "parts": [{ "text": "Newest stable Rust and Go?" }] }],
+              "generationConfig": { "maxOutputTokens": 1024 },
+              "tools": [{ "googleSearch": {} }]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "modelVersion": "gemini-3.5-flash-lite",
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [{ "text": "Blåbær 🫐: Rust 1.100.1. Go 1.26.", "thoughtSignature": "sig-t" }]
+                  },
+                  "finishReason": "STOP",
+                  "groundingMetadata": {
+                    "searchEntryPoint": { "renderedContent": "<div class=\"container\"></div>" },
+                    "groundingChunks": [
+                      { "web": { "uri": "https://example.com/r1", "title": "rust-lang.org" } },
+                      { "web": { "uri": "https://example.com/r2", "title": "phoronix.com" } },
+                      { "web": { "uri": "https://example.com/r3", "title": "go.dev" } }
+                    ],
+                    "groundingSupports": [
+                      {
+                        "segment": { "endIndex": 27, "text": "Blåbær 🫐: Rust 1.100.1" },
+                        "groundingChunkIndices": [0, 1]
+                      },
+                      {
+                        "segment": { "startIndex": 29, "endIndex": 36, "text": "Go 1.26" },
+                        "groundingChunkIndices": [2]
+                      }
+                    ],
+                    "webSearchQueries": ["latest stable Rust", "latest stable Go"]
+                  }
+                }
+              ],
+              "usageMetadata": { "promptTokenCount": 20, "candidatesTokenCount": 25, "totalTokenCount": 45 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Blåbær 🫐: Rust 1.100.1. Go 1.26.",
+              "citations": [
+                { "url": "https://example.com/r1", "title": "rust-lang.org", "start": 0, "end": 22 },
+                { "url": "https://example.com/r2", "title": "phoronix.com", "start": 0, "end": 22 },
+                { "url": "https://example.com/r3", "title": "go.dev", "start": 24, "end": 31 }
+              ]
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "gemini",
+              "data": {
+                "groundingMetadata": {
+                  "searchEntryPoint": { "renderedContent": "<div class=\"container\"></div>" },
+                  "groundingChunks": [
+                    { "web": { "uri": "https://example.com/r1", "title": "rust-lang.org" } },
+                    { "web": { "uri": "https://example.com/r2", "title": "phoronix.com" } },
+                    { "web": { "uri": "https://example.com/r3", "title": "go.dev" } }
+                  ],
+                  "groundingSupports": [
+                    {
+                      "segment": { "endIndex": 27, "text": "Blåbær 🫐: Rust 1.100.1" },
+                      "groundingChunkIndices": [0, 1]
+                    },
+                    {
+                      "segment": { "startIndex": 29, "endIndex": 36, "text": "Go 1.26" },
+                      "groundingChunkIndices": [2]
+                    }
+                  ],
+                  "webSearchQueries": ["latest stable Rust", "latest stable Go"]
+                }
+              }
+            }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 20, "output_tokens": 25, "cached_tokens": 0 },
+          "model_id": "gemini-3.5-flash-lite"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/web-search-stream-grounding-in-parts",
+      "description": "Grounding split over stream events: the lists are joined, and an index counts over all events",
+      "mode": "stream",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.5-flash-lite",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Newest stable Rust and Go?" }] }],
+        "max_tokens": 1024,
+        "tools": [],
+        "provider_tools": [{ "kind": "web_search" }],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent",
+            "query": { "alt": "sse" },
+            "body": {
+              "contents": [{ "role": "user", "parts": [{ "text": "Newest stable Rust and Go?" }] }],
+              "generationConfig": { "maxOutputTokens": 1024 },
+              "tools": [{ "googleSearch": {} }]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Blåbær 🫐: Rust 1.100.1. \"}]},\"groundingMetadata\":{\"groundingChunks\":[{\"web\":{\"uri\":\"https://example.com/r1\",\"title\":\"rust-lang.org\"}},{\"web\":{\"uri\":\"https://example.com/r2\",\"title\":\"phoronix.com\"}}],\"groundingSupports\":[{\"segment\":{\"endIndex\":27,\"text\":\"Blåbær 🫐: Rust 1.100.1\"},\"groundingChunkIndices\":[0,1]}],\"webSearchQueries\":[\"latest stable Rust\"]}}],\"modelVersion\":\"gemini-3.5-flash-lite\"}\n\n"
+              },
+              {
+                "data": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Go 1.26.\"},{\"text\":\"\",\"thoughtSignature\":\"sig-t\"}]},\"finishReason\":\"STOP\",\"groundingMetadata\":{\"searchEntryPoint\":{\"renderedContent\":\"<div class=\\\"container\\\"></div>\"},\"groundingChunks\":[{\"web\":{\"uri\":\"https://example.com/r3\",\"title\":\"go.dev\"}}],\"groundingSupports\":[{\"segment\":{\"startIndex\":29,\"endIndex\":36,\"text\":\"Go 1.26\"},\"groundingChunkIndices\":[2]}],\"webSearchQueries\":[\"latest stable Go\"]}}],\"modelVersion\":\"gemini-3.5-flash-lite\",\"usageMetadata\":{\"promptTokenCount\":20,\"candidatesTokenCount\":25,\"totalTokenCount\":45}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          { "kind": "model_id", "model": "gemini-3.5-flash-lite" },
+          { "kind": "model_id", "model": "gemini-3.5-flash-lite" },
+          { "kind": "text_delta", "text": "Blåbær 🫐: Rust 1.100.1. " },
+          { "kind": "model_id", "model": "gemini-3.5-flash-lite" },
+          { "kind": "text_delta", "text": "Go 1.26." },
+          {
+            "kind": "citation",
+            "citation": { "url": "https://example.com/r1", "title": "rust-lang.org", "start": 0, "end": 22 }
+          },
+          {
+            "kind": "citation",
+            "citation": { "url": "https://example.com/r2", "title": "phoronix.com", "start": 0, "end": 22 }
+          },
+          {
+            "kind": "citation",
+            "citation": { "url": "https://example.com/r3", "title": "go.dev", "start": 24, "end": 31 }
+          },
+          {
+            "kind": "provider_tool",
+            "provider": "gemini",
+            "data": {
+              "groundingMetadata": {
+                "groundingChunks": [
+                  { "web": { "uri": "https://example.com/r1", "title": "rust-lang.org" } },
+                  { "web": { "uri": "https://example.com/r2", "title": "phoronix.com" } },
+                  { "web": { "uri": "https://example.com/r3", "title": "go.dev" } }
+                ],
+                "groundingSupports": [
+                  {
+                    "segment": { "endIndex": 27, "text": "Blåbær 🫐: Rust 1.100.1" },
+                    "groundingChunkIndices": [0, 1]
+                  },
+                  {
+                    "segment": { "startIndex": 29, "endIndex": 36, "text": "Go 1.26" },
+                    "groundingChunkIndices": [2]
+                  }
+                ],
+                "webSearchQueries": ["latest stable Rust", "latest stable Go"],
+                "searchEntryPoint": { "renderedContent": "<div class=\"container\"></div>" }
+              }
+            }
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": { "kind": "end_turn" },
+            "usage": { "input_tokens": 20, "output_tokens": 25, "cached_tokens": 0 }
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Blåbær 🫐: Rust 1.100.1. Go 1.26.",
+              "citations": [
+                { "url": "https://example.com/r1", "title": "rust-lang.org", "start": 0, "end": 22 },
+                { "url": "https://example.com/r2", "title": "phoronix.com", "start": 0, "end": 22 },
+                { "url": "https://example.com/r3", "title": "go.dev", "start": 24, "end": 31 }
+              ]
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "gemini",
+              "data": {
+                "groundingMetadata": {
+                  "groundingChunks": [
+                    { "web": { "uri": "https://example.com/r1", "title": "rust-lang.org" } },
+                    { "web": { "uri": "https://example.com/r2", "title": "phoronix.com" } },
+                    { "web": { "uri": "https://example.com/r3", "title": "go.dev" } }
+                  ],
+                  "groundingSupports": [
+                    {
+                      "segment": { "endIndex": 27, "text": "Blåbær 🫐: Rust 1.100.1" },
+                      "groundingChunkIndices": [0, 1]
+                    },
+                    {
+                      "segment": { "startIndex": 29, "endIndex": 36, "text": "Go 1.26" },
+                      "groundingChunkIndices": [2]
+                    }
+                  ],
+                  "webSearchQueries": ["latest stable Rust", "latest stable Go"],
+                  "searchEntryPoint": { "renderedContent": "<div class=\"container\"></div>" }
+                }
+              }
+            }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 20, "output_tokens": 25, "cached_tokens": 0 },
+          "model_id": "gemini-3.5-flash-lite"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/web-fetch-unary",
+      "description": "A fetched page: its tokens count as input, both metadata objects are kept, and a place that does not fit the text is left out",
+      "mode": "unary",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.5-flash-lite",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Read https://example.com/r1" }] }],
+        "max_tokens": 1024,
+        "tools": [],
+        "provider_tools": [{ "kind": "web_fetch" }],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+            "body": {
+              "contents": [{ "role": "user", "parts": [{ "text": "Read https://example.com/r1" }] }],
+              "generationConfig": { "maxOutputTokens": 1024 },
+              "tools": [{ "urlContext": {} }]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "modelVersion": "gemini-3.5-flash-lite",
+              "candidates": [
+                {
+                  "content": { "role": "model", "parts": [{ "text": "Blåbær" }] },
+                  "finishReason": "STOP",
+                  "groundingMetadata": {
+                    "groundingChunks": [{ "web": { "uri": "https://example.com/r1", "title": "rust-lang.org" } }],
+                    "groundingSupports": [
+                      { "segment": { "startIndex": 1, "endIndex": 3, "text": "lå" }, "groundingChunkIndices": [0] },
+                      { "segment": { "startIndex": 0, "endIndex": 3, "text": "Blå" }, "groundingChunkIndices": [0] },
+                      {
+                        "segment": { "startIndex": 0, "endIndex": 99, "text": "Blåbær og mer" },
+                        "groundingChunkIndices": [0]
+                      }
+                    ]
+                  },
+                  "urlContextMetadata": {
+                    "urlMetadata": [
+                      {
+                        "retrievedUrl": "https://example.com/r1",
+                        "urlRetrievalStatus": "URL_RETRIEVAL_STATUS_SUCCESS"
+                      }
+                    ]
+                  }
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 26,
+                "candidatesTokenCount": 56,
+                "toolUsePromptTokenCount": 426,
+                "totalTokenCount": 508
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Blåbær",
+              "citations": [
+                { "url": "https://example.com/r1", "title": "rust-lang.org" },
+                { "url": "https://example.com/r1", "title": "rust-lang.org" },
+                { "url": "https://example.com/r1", "title": "rust-lang.org" }
+              ]
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "gemini",
+              "data": {
+                "groundingMetadata": {
+                  "groundingChunks": [{ "web": { "uri": "https://example.com/r1", "title": "rust-lang.org" } }],
+                  "groundingSupports": [
+                    { "segment": { "startIndex": 1, "endIndex": 3, "text": "lå" }, "groundingChunkIndices": [0] },
+                    { "segment": { "startIndex": 0, "endIndex": 3, "text": "Blå" }, "groundingChunkIndices": [0] },
+                    {
+                      "segment": { "startIndex": 0, "endIndex": 99, "text": "Blåbær og mer" },
+                      "groundingChunkIndices": [0]
+                    }
+                  ]
+                },
+                "urlContextMetadata": {
+                  "urlMetadata": [
+                    {
+                      "retrievedUrl": "https://example.com/r1",
+                      "urlRetrievalStatus": "URL_RETRIEVAL_STATUS_SUCCESS"
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 452, "output_tokens": 56, "cached_tokens": 0 },
+          "model_id": "gemini-3.5-flash-lite"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/web-search-beside-own-tool",
+      "description": "With the caller's tool in the request Gemini must be asked to return its own calls, and they come as parts, kept whole",
+      "mode": "unary",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.5-flash-lite",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Weather in Oslo, and the newest stable Rust?" }] }
+        ],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Weather in a city",
+            "input_schema": { "type": "object", "properties": { "city": { "type": "string" } } }
+          }
+        ],
+        "tool_choice": { "kind": "auto" },
+        "provider_tools": [{ "kind": "web_search" }],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+            "body": {
+              "contents": [{ "role": "user", "parts": [{ "text": "Weather in Oslo, and the newest stable Rust?" }] }],
+              "generationConfig": { "maxOutputTokens": 1024 },
+              "tools": [
+                {
+                  "functionDeclarations": [
+                    {
+                      "name": "get_weather",
+                      "description": "Weather in a city",
+                      "parametersJsonSchema": { "type": "object", "properties": { "city": { "type": "string" } } }
+                    }
+                  ]
+                },
+                { "googleSearch": {} }
+              ],
+              "toolConfig": { "functionCallingConfig": { "mode": "AUTO" }, "includeServerSideToolInvocations": true }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "modelVersion": "gemini-3.5-flash-lite",
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "functionCall": { "name": "get_weather", "args": { "city": "Oslo" }, "id": "call_w" },
+                        "thoughtSignature": "sig-w"
+                      },
+                      {
+                        "toolCall": {
+                          "toolType": "GOOGLE_SEARCH_WEB",
+                          "args": { "queries": ["latest stable Rust version"] },
+                          "id": "call_s"
+                        },
+                        "thoughtSignature": "sig-c"
+                      },
+                      {
+                        "toolResponse": {
+                          "toolType": "GOOGLE_SEARCH_WEB",
+                          "response": { "search_suggestions": "<div></div>" },
+                          "id": "call_s"
+                        },
+                        "thoughtSignature": "sig-r"
+                      }
+                    ]
+                  },
+                  "finishReason": "STOP"
+                }
+              ],
+              "usageMetadata": { "promptTokenCount": 72, "candidatesTokenCount": 32 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "tool_use",
+              "id": "call_w",
+              "name": "get_weather",
+              "input": { "city": "Oslo" },
+              "signature": "sig-w"
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "gemini",
+              "data": {
+                "toolCall": {
+                  "toolType": "GOOGLE_SEARCH_WEB",
+                  "args": { "queries": ["latest stable Rust version"] },
+                  "id": "call_s"
+                },
+                "thoughtSignature": "sig-c"
+              }
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "gemini",
+              "data": {
+                "toolResponse": {
+                  "toolType": "GOOGLE_SEARCH_WEB",
+                  "response": { "search_suggestions": "<div></div>" },
+                  "id": "call_s"
+                },
+                "thoughtSignature": "sig-r"
+              }
+            }
+          ],
+          "finish_reason": { "kind": "tool_use" },
+          "usage": { "input_tokens": 72, "output_tokens": 32, "cached_tokens": 0 },
+          "model_id": "gemini-3.5-flash-lite"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/web-search-beside-own-tool-stream",
+      "description": "The same parts as a stream",
+      "mode": "stream",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.5-flash-lite",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Weather in Oslo, and the newest stable Rust?" }] }
+        ],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Weather in a city",
+            "input_schema": { "type": "object", "properties": { "city": { "type": "string" } } }
+          }
+        ],
+        "provider_tools": [{ "kind": "web_search" }],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent",
+            "query": { "alt": "sse" },
+            "body": {
+              "contents": [{ "role": "user", "parts": [{ "text": "Weather in Oslo, and the newest stable Rust?" }] }],
+              "generationConfig": { "maxOutputTokens": 1024 },
+              "tools": [
+                {
+                  "functionDeclarations": [
+                    {
+                      "name": "get_weather",
+                      "description": "Weather in a city",
+                      "parametersJsonSchema": { "type": "object", "properties": { "city": { "type": "string" } } }
+                    }
+                  ]
+                },
+                { "googleSearch": {} }
+              ],
+              "toolConfig": { "includeServerSideToolInvocations": true }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"get_weather\",\"args\":{\"city\":\"Oslo\"},\"id\":\"call_w\"},\"thoughtSignature\":\"sig-w\"},{\"toolCall\":{\"toolType\":\"GOOGLE_SEARCH_WEB\",\"args\":{\"queries\":[\"latest stable Rust version\"]},\"id\":\"call_s\"},\"thoughtSignature\":\"sig-c\"}]}}],\"modelVersion\":\"gemini-3.5-flash-lite\"}\n\n"
+              },
+              {
+                "data": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"toolResponse\":{\"toolType\":\"GOOGLE_SEARCH_WEB\",\"response\":{\"search_suggestions\":\"<div></div>\"},\"id\":\"call_s\"},\"thoughtSignature\":\"sig-r\"}]},\"finishReason\":\"STOP\"}],\"modelVersion\":\"gemini-3.5-flash-lite\",\"usageMetadata\":{\"promptTokenCount\":72,\"candidatesTokenCount\":32}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          { "kind": "model_id", "model": "gemini-3.5-flash-lite" },
+          { "kind": "model_id", "model": "gemini-3.5-flash-lite" },
+          { "kind": "tool_use_start", "id": "call_w", "name": "get_weather" },
+          { "kind": "tool_use_delta", "partial_args": "{\"city\":\"Oslo\"}" },
+          { "kind": "tool_use_signature", "signature": "sig-w" },
+          { "kind": "tool_use_stop" },
+          {
+            "kind": "provider_tool",
+            "provider": "gemini",
+            "data": {
+              "toolCall": {
+                "toolType": "GOOGLE_SEARCH_WEB",
+                "args": { "queries": ["latest stable Rust version"] },
+                "id": "call_s"
+              },
+              "thoughtSignature": "sig-c"
+            }
+          },
+          { "kind": "model_id", "model": "gemini-3.5-flash-lite" },
+          {
+            "kind": "provider_tool",
+            "provider": "gemini",
+            "data": {
+              "toolResponse": {
+                "toolType": "GOOGLE_SEARCH_WEB",
+                "response": { "search_suggestions": "<div></div>" },
+                "id": "call_s"
+              },
+              "thoughtSignature": "sig-r"
+            }
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": { "kind": "end_turn" },
+            "usage": { "input_tokens": 72, "output_tokens": 32, "cached_tokens": 0 }
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "tool_use",
+              "id": "call_w",
+              "name": "get_weather",
+              "input": { "city": "Oslo" },
+              "signature": "sig-w"
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "gemini",
+              "data": {
+                "toolCall": {
+                  "toolType": "GOOGLE_SEARCH_WEB",
+                  "args": { "queries": ["latest stable Rust version"] },
+                  "id": "call_s"
+                },
+                "thoughtSignature": "sig-c"
+              }
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "gemini",
+              "data": {
+                "toolResponse": {
+                  "toolType": "GOOGLE_SEARCH_WEB",
+                  "response": { "search_suggestions": "<div></div>" },
+                  "id": "call_s"
+                },
+                "thoughtSignature": "sig-r"
+              }
+            }
+          ],
+          "finish_reason": { "kind": "tool_use" },
+          "usage": { "input_tokens": 72, "output_tokens": 32, "cached_tokens": 0 },
+          "model_id": "gemini-3.5-flash-lite"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/web-search-replayed",
+      "description": "Gemini's own parts go back as they came; metadata and another provider's block are left out",
+      "mode": "unary",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.5-flash-lite",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Weather in Oslo, and the newest stable Rust?" }] },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "call_w",
+                "name": "get_weather",
+                "input": { "city": "Oslo" },
+                "signature": "sig-w"
+              },
+              {
+                "kind": "provider_tool",
+                "provider": "gemini",
+                "data": {
+                  "toolCall": {
+                    "toolType": "GOOGLE_SEARCH_WEB",
+                    "args": { "queries": ["latest stable Rust version"] },
+                    "id": "call_s"
+                  },
+                  "thoughtSignature": "sig-c"
+                }
+              },
+              {
+                "kind": "provider_tool",
+                "provider": "gemini",
+                "data": {
+                  "toolResponse": {
+                    "toolType": "GOOGLE_SEARCH_WEB",
+                    "response": { "search_suggestions": "<div></div>" },
+                    "id": "call_s"
+                  },
+                  "thoughtSignature": "sig-r"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [{ "kind": "tool_result", "tool_use_id": "call_w", "output": "4 C, rain", "is_error": false }]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Blåbær 🫐: Rust 1.100.1. Go 1.26.",
+                "citations": [
+                  { "url": "https://example.com/r1", "title": "rust-lang.org", "start": 0, "end": 22 },
+                  { "url": "https://example.com/r2", "title": "phoronix.com", "start": 0, "end": 22 },
+                  { "url": "https://example.com/r3", "title": "go.dev", "start": 24, "end": 31 }
+                ]
+              },
+              {
+                "kind": "provider_tool",
+                "provider": "gemini",
+                "data": {
+                  "groundingMetadata": {
+                    "searchEntryPoint": { "renderedContent": "<div class=\"container\"></div>" },
+                    "groundingChunks": [
+                      { "web": { "uri": "https://example.com/r1", "title": "rust-lang.org" } },
+                      { "web": { "uri": "https://example.com/r2", "title": "phoronix.com" } },
+                      { "web": { "uri": "https://example.com/r3", "title": "go.dev" } }
+                    ],
+                    "groundingSupports": [
+                      {
+                        "segment": { "endIndex": 27, "text": "Blåbær 🫐: Rust 1.100.1" },
+                        "groundingChunkIndices": [0, 1]
+                      },
+                      {
+                        "segment": { "startIndex": 29, "endIndex": 36, "text": "Go 1.26" },
+                        "groundingChunkIndices": [2]
+                      }
+                    ],
+                    "webSearchQueries": ["latest stable Rust", "latest stable Go"]
+                  }
+                }
+              },
+              {
+                "kind": "provider_tool",
+                "provider": "anthropic",
+                "data": {
+                  "type": "server_tool_use",
+                  "id": "srvtoolu_01",
+                  "name": "web_search",
+                  "input": { "query": "latest stable Rust release" },
+                  "caller": { "type": "direct" }
+                }
+              }
+            ]
+          },
+          { "role": "user", "content": [{ "kind": "text", "text": "Thanks" }] }
+        ],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Weather in a city",
+            "input_schema": { "type": "object", "properties": { "city": { "type": "string" } } }
+          }
+        ],
+        "provider_tools": [{ "kind": "web_search" }],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+            "body": {
+              "contents": [
+                { "role": "user", "parts": [{ "text": "Weather in Oslo, and the newest stable Rust?" }] },
+                {
+                  "role": "model",
+                  "parts": [
+                    {
+                      "functionCall": { "name": "get_weather", "args": { "city": "Oslo" }, "id": "call_w" },
+                      "thoughtSignature": "sig-w"
+                    },
+                    {
+                      "toolCall": {
+                        "toolType": "GOOGLE_SEARCH_WEB",
+                        "args": { "queries": ["latest stable Rust version"] },
+                        "id": "call_s"
+                      },
+                      "thoughtSignature": "sig-c"
+                    },
+                    {
+                      "toolResponse": {
+                        "toolType": "GOOGLE_SEARCH_WEB",
+                        "response": { "search_suggestions": "<div></div>" },
+                        "id": "call_s"
+                      },
+                      "thoughtSignature": "sig-r"
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "functionResponse": {
+                        "id": "call_w",
+                        "name": "get_weather",
+                        "response": { "name": "get_weather", "content": "4 C, rain" }
+                      }
+                    }
+                  ]
+                },
+                { "role": "model", "parts": [{ "text": "Blåbær 🫐: Rust 1.100.1. Go 1.26." }] },
+                { "role": "user", "parts": [{ "text": "Thanks" }] }
+              ],
+              "generationConfig": { "maxOutputTokens": 1024 },
+              "tools": [
+                {
+                  "functionDeclarations": [
+                    {
+                      "name": "get_weather",
+                      "description": "Weather in a city",
+                      "parametersJsonSchema": { "type": "object", "properties": { "city": { "type": "string" } } }
+                    }
+                  ]
+                },
+                { "googleSearch": {} }
+              ],
+              "toolConfig": { "includeServerSideToolInvocations": true }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "modelVersion": "gemini-3.5-flash-lite",
+              "candidates": [
+                { "content": { "role": "model", "parts": [{ "text": "Any time." }] }, "finishReason": "STOP" }
+              ],
+              "usageMetadata": { "promptTokenCount": 200, "candidatesTokenCount": 3 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "Any time." }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 200, "output_tokens": 3, "cached_tokens": 0 },
+          "model_id": "gemini-3.5-flash-lite"
+        }
+      }
     }
   ]
 }

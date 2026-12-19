@@ -3,6 +3,7 @@ package io.descoped.llm.client;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.json.JsonValue;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Normalized token usage accounting ({@code spec/v0.1.md} §2.4).
@@ -10,13 +11,30 @@ import java.util.Set;
  * @param inputTokens total input tokens including cached tokens
  * @param outputTokens total output tokens including billed reasoning tokens (never double-counted)
  * @param cachedTokens cached input tokens (0 if unreported)
+ * @param webSearchRequests searches the provider reports; {@code null} when it reports no count
  */
-public record TokenUsage(long inputTokens, long outputTokens, long cachedTokens) {
+@SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+public record TokenUsage(
+        long inputTokens,
+        long outputTokens,
+        long cachedTokens,
+        @Nullable Long webSearchRequests) {
     /** Zero token usage constant. */
     public static final TokenUsage ZERO = new TokenUsage(0L, 0L, 0L);
 
     private static final Set<String> KNOWN_FIELDS =
-            Set.of("input_tokens", "output_tokens", "cached_tokens");
+            Set.of("input_tokens", "output_tokens", "cached_tokens", "web_search_requests");
+
+    /**
+     * Creates usage without a search count.
+     *
+     * @param inputTokens total input tokens including cached tokens
+     * @param outputTokens total output tokens including billed reasoning tokens
+     * @param cachedTokens cached input tokens
+     */
+    public TokenUsage(long inputTokens, long outputTokens, long cachedTokens) {
+        this(inputTokens, outputTokens, cachedTokens, null);
+    }
 
     /**
      * Serializes this usage record to JSON.
@@ -24,11 +42,15 @@ public record TokenUsage(long inputTokens, long outputTokens, long cachedTokens)
      * @return JSON object
      */
     public JsonValue.JsonObject toJson() {
-        return JsonValue.objectBuilder()
-                .put("input_tokens", inputTokens)
-                .put("output_tokens", outputTokens)
-                .put("cached_tokens", cachedTokens)
-                .build();
+        JsonValue.JsonObject.Builder b =
+                JsonValue.objectBuilder()
+                        .put("input_tokens", inputTokens)
+                        .put("output_tokens", outputTokens)
+                        .put("cached_tokens", cachedTokens);
+        if (webSearchRequests != null) {
+            b.put("web_search_requests", webSearchRequests.longValue());
+        }
+        return b.build();
     }
 
     /**
@@ -77,6 +99,9 @@ public record TokenUsage(long inputTokens, long outputTokens, long cachedTokens)
             throw new LlmProviderError.Configuration("TokenUsage counts must be non-negative")
                     .toException();
         }
-        return new TokenUsage(in, out, cached);
+        Long searches =
+                new JsonFields(obj, "TokenUsage")
+                        .optionalCount("web_search_requests", Long.MAX_VALUE);
+        return new TokenUsage(in, out, cached, searches);
     }
 }

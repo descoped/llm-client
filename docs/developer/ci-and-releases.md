@@ -147,6 +147,8 @@ map (`openrouter` has no `prompt_cache`):
 | `stream_tool` | A tool call whose arguments arrive as streamed deltas. |
 | `tool_loop` | Streamed rounds over the tools in `tck/smoke-tools.json` until the model answers: schemas with `$ref`, a nullable object, an enum and an array, a hyphenated name, a tool without arguments, a failed result. |
 | `media_input` | One message with a PNG and a PDF as data (`tck/smoke-media.json`): the answer names the color of the one and the code word in the other. |
+| `web_search` | The provider's web search beside a tool of the caller, streamed: every source has an address and lies inside its text. The answer then goes back whole for a second turn. |
+| `web_fetch` | The provider reads `https://example.com` and quotes its heading (`openai` has no such tool). |
 | `thinking_replay` | Streamed reasoning (signed, encrypted on `openai` and `openrouter`, a signed tool call on `gemini`) replayed verbatim with a tool result. |
 | `cancel_stream` | Cancelling after the first text delta ends the stream as `cancelled`. |
 | `error_unknown_model`, `error_bad_key` | The vendor's refusals surface as `status` `404` (`400` on `openrouter`) and `401` (`400` for a key on `gemini`). |
@@ -158,12 +160,14 @@ the sampling parameters and some reasoning levels, and its models without reason
 the model takes none. The check then reports `refused_by_model`, or names the refused value in the `reasoning` and
 `sampling` lines, instead of failing: the client sent what the spec says, and the vendor decided. An OpenAI model also
 decides for itself whether to reason: a `thinking_replay` turn 1 that comes back without reasoning is reported as
-`not_reasoned` and replayed without it, as a reply that reads nothing from the cache is reported as `not_cached`. The
-summary lists the refused checks and values and what a model left out.
+`not_reasoned` and replayed without it, as a reply that reads nothing from the cache is reported as `not_cached` and a
+`web_search` answer without a source as `not_cited`. The summary lists the refused checks and values and what a model
+left out.
 
-Each target makes at most five paid calls per language (33 for `anthropic`, `openai` and `gemini`, 31 for `openrouter`;
-refusals and the error checks are not billed), and a target stops at its first failed check. A target that fails in one
-language is skipped in the languages after it, so a wrong key or a retired model costs one call (`--keep-going` runs it
+Each target makes at most five paid calls per language (36 for `anthropic` and `gemini`, 35 for `openai`, 34 for
+`openrouter`). Refusals and the error checks are not billed, and the vendors bill searches on top of tokens. A target
+stops at its first failed check. A target that fails in one language is skipped in the languages after it, so a wrong
+key or a retired model costs one call (`--keep-going` runs it
 in every language). The run ends with a summary of each language and target, the tokens they used, and whether the
 cassettes agree.
 

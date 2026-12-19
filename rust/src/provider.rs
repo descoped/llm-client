@@ -8,7 +8,7 @@ use crate::retry::{RateLimitRetry, RetryPolicy};
 use crate::schema::validate_dialect;
 use crate::types::{
     ContentBlock, LlmRequest, LlmResponse, MediaSource, ModelInfo, ProviderCapability,
-    ReasoningEffort, ResponseFormat, Role, StreamingChunk,
+    ProviderTool, ReasoningEffort, ResponseFormat, Role, StreamingChunk, ToolChoice, UserLocation,
 };
 use futures_core::Stream;
 use serde_json::Value;
@@ -166,6 +166,14 @@ pub fn preflight_check(
             )));
         }
     }
+    let mut seen_kinds = BTreeSet::new();
+    for tool in &request.provider_tools {
+        if !seen_kinds.insert(tool.capability()) {
+            return Err(LlmProviderError::configuration(
+                "each kind of provider tool may be given once",
+            ));
+        }
+    }
     let caps = provider.capabilities();
     if !request.tools.is_empty() && !caps.contains(&ProviderCapability::ToolUse) {
         return Err(LlmProviderError::CapabilityUnsupported {
@@ -188,6 +196,12 @@ pub fn preflight_check(
         return Err(LlmProviderError::CapabilityUnsupported {
             capability: ProviderCapability::PromptCaching,
         });
+    }
+    for tool in &request.provider_tools {
+        let capability = tool.capability();
+        if !caps.contains(&capability) || !has_wire_form(provider.kind(), tool) {
+            return Err(LlmProviderError::CapabilityUnsupported { capability });
+        }
     }
     if let ResponseFormat::JsonSchema { schema, .. } = &request.response_format {
         validate_dialect(schema).map_err(|v| {
@@ -235,6 +249,92 @@ pub fn preflight_check(
             check_media(provider, message.role, block)?;
         }
     }
+    for tool in &request.provider_tools {
+        check_provider_tool(provider.kind(), request.tool_choice.as_ref(), tool)?;
+    }
+    Ok(())
+}
+
+/// Whether the provider's wire has a form for the tool (§7), whatever the caller's capabilities say.
+fn has_wire_form(kind: ProviderKind, tool: &ProviderTool) -> bool {
+    match tool {
+        ProviderTool::WebSearch(_) => match kind {
+            ProviderKind::Openai
+            | ProviderKind::Gemini
+            | ProviderKind::Anthropic
+            | ProviderKind::Openrouter => true,
+            ProviderKind::OpenaiCompatible => false,
+        },
+        ProviderTool::WebFetch(_) => match kind {
+            ProviderKind::Gemini | ProviderKind::Anthropic | ProviderKind::Openrouter => true,
+            ProviderKind::Openai | ProviderKind::OpenaiCompatible => false,
+        },
+    }
+}
+
+/// Refuses a provider tool whose options this provider cannot be sent (§2.5, step 10).
+fn check_provider_tool(
+    kind: ProviderKind,
+    tool_choice: Option<&ToolChoice>,
+    tool: &ProviderTool,
+) -> Result<(), LlmProviderError> {
+    let (max_uses, allowed, blocked, location, max_content_tokens) = match tool {
+        ProviderTool::WebSearch(s) => (
+            s.max_uses,
+            &s.allowed_domains,
+            &s.blocked_domains,
+            s.user_location.as_ref(),
+            None,
+        ),
+        ProviderTool::WebFetch(f) => (
+            f.max_uses,
+            &f.allowed_domains,
+            &f.blocked_domains,
+            None,
+            f.max_content_tokens,
+        ),
+    };
+    if allowed.is_some() && blocked.is_some() {
+        return Err(LlmProviderError::configuration(
+            "a provider tool takes allowed_domains or blocked_domains, not both",
+        ));
+    }
+    if [allowed, blocked]
+        .into_iter()
+        .any(|list| list.as_ref().is_some_and(Vec::is_empty))
+    {
+        return Err(LlmProviderError::configuration(
+            "a provider tool's domain list must not be empty",
+        ));
+    }
+    if location == Some(&UserLocation::default()) {
+        return Err(LlmProviderError::configuration(
+            "user_location needs at least one field",
+        ));
+    }
+    match kind {
+        ProviderKind::Gemini => {
+            if max_uses.is_some()
+                || allowed.is_some()
+                || blocked.is_some()
+                || location.is_some()
+                || max_content_tokens.is_some()
+            {
+                return Err(LlmProviderError::configuration(
+                    "Gemini's web search and fetch take no options",
+                ));
+            }
+            if tool_choice == Some(&ToolChoice::None) {
+                return Err(LlmProviderError::configuration(
+                    "Gemini uses a provider tool even when tool_choice is none; leave the tool out",
+                ));
+            }
+        }
+        ProviderKind::Openai
+        | ProviderKind::OpenaiCompatible
+        | ProviderKind::Openrouter
+        | ProviderKind::Anthropic => {}
+    }
     Ok(())
 }
 
@@ -251,7 +351,8 @@ fn check_media(
         | ContentBlock::ToolUse { .. }
         | ContentBlock::ToolResult { .. }
         | ContentBlock::Thinking { .. }
-        | ContentBlock::RedactedThinking { .. } => return Ok(()),
+        | ContentBlock::RedactedThinking { .. }
+        | ContentBlock::ProviderTool { .. } => return Ok(()),
     };
     if role != Role::User {
         return Err(LlmProviderError::configuration(

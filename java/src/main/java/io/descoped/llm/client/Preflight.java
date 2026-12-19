@@ -3,11 +3,14 @@ package io.descoped.llm.client;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.schema.DialectViolation;
 import io.descoped.llm.client.schema.SchemaValidator;
+import java.util.EnumSet;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Normative pre-flight guards executed before any outbound HTTP call ({@code spec/v0.1.md} §2.5).
@@ -29,7 +32,7 @@ public final class Preflight {
      * Runs all normative pre-flight guards in exact §2.5 order:
      * cancel -> model -> min_output_tokens -> duplicate tools -> tool_use capability ->
      * structured_outputs capability -> streaming capability -> dialect validation -> top_k check ->
-     * image and document blocks.
+     * image and document blocks -> provider tool options.
      *
      * @param provider target provider
      * @param request completion request
@@ -79,6 +82,15 @@ public final class Preflight {
             }
         }
 
+        Set<ProviderCapability> seenKinds = EnumSet.noneOf(ProviderCapability.class);
+        for (ProviderTool tool : request.providerTools()) {
+            if (!seenKinds.add(tool.capability())) {
+                throw new LlmProviderError.Configuration(
+                                "each kind of provider tool may be given once")
+                        .toException();
+            }
+        }
+
         Set<ProviderCapability> caps = provider.capabilities();
         if (!request.tools().isEmpty() && !caps.contains(ProviderCapability.TOOL_USE)) {
             throw new LlmProviderError.CapabilityUnsupported(ProviderCapability.TOOL_USE)
@@ -97,6 +109,11 @@ public final class Preflight {
         if (request.promptCaching() && !caps.contains(ProviderCapability.PROMPT_CACHING)) {
             throw new LlmProviderError.CapabilityUnsupported(ProviderCapability.PROMPT_CACHING)
                     .toException();
+        }
+        for (ProviderTool tool : request.providerTools()) {
+            if (!caps.contains(tool.capability()) || !hasWireForm(provider.kind(), tool)) {
+                throw new LlmProviderError.CapabilityUnsupported(tool.capability()).toException();
+            }
         }
         if (request.responseFormat() instanceof ResponseFormat.JsonSchema(_, var schema)) {
             Optional<DialectViolation> violation = SchemaValidator.validateDialect(schema);
@@ -131,6 +148,66 @@ public final class Preflight {
             for (ContentBlock block : message.content()) {
                 checkMedia(provider, message.role(), block);
             }
+        }
+        for (ProviderTool tool : request.providerTools()) {
+            checkProviderTool(provider.kind(), request.toolChoice(), tool);
+        }
+    }
+
+    /**
+     * Whether the provider's wire has a form for the tool (spec §7), whatever the caller's
+     * capabilities say.
+     */
+    private static boolean hasWireForm(ProviderKind kind, ProviderTool tool) {
+        return switch (tool) {
+            case ProviderTool.WebSearch _ ->
+                    switch (kind) {
+                        case OPENAI, GEMINI, ANTHROPIC, OPENROUTER -> true;
+                        case OPENAI_COMPATIBLE -> false;
+                    };
+            case ProviderTool.WebFetch _ ->
+                    switch (kind) {
+                        case GEMINI, ANTHROPIC, OPENROUTER -> true;
+                        case OPENAI, OPENAI_COMPATIBLE -> false;
+                    };
+        };
+    }
+
+    /** Refuses a provider tool whose options this provider cannot be sent (spec §2.5, step 10). */
+    private static void checkProviderTool(
+            ProviderKind kind, @Nullable ToolChoice toolChoice, ProviderTool tool) {
+        List<String> allowed = tool.allowedDomains();
+        List<String> blocked = tool.blockedDomains();
+        if (allowed != null && blocked != null) {
+            throw new LlmProviderError.Configuration(
+                            "a provider tool takes allowed_domains or blocked_domains, not both")
+                    .toException();
+        }
+        if ((allowed != null && allowed.isEmpty()) || (blocked != null && blocked.isEmpty())) {
+            throw new LlmProviderError.Configuration(
+                            "a provider tool's domain list must not be empty")
+                    .toException();
+        }
+        if (tool instanceof ProviderTool.WebSearch(_, _, _, var location)
+                && new UserLocation(null, null, null, null).equals(location)) {
+            throw new LlmProviderError.Configuration("user_location needs at least one field")
+                    .toException();
+        }
+        switch (kind) {
+            case GEMINI -> {
+                if (!tool.equals(ProviderTool.webSearch())
+                        && !tool.equals(ProviderTool.webFetch())) {
+                    throw new LlmProviderError.Configuration(
+                                    "Gemini's web search and fetch take no options")
+                            .toException();
+                }
+                if (toolChoice instanceof ToolChoice.None) {
+                    throw new LlmProviderError.Configuration(
+                                    "Gemini uses a provider tool even when tool_choice is none; leave the tool out")
+                            .toException();
+                }
+            }
+            case OPENAI, OPENAI_COMPATIBLE, OPENROUTER, ANTHROPIC -> {}
         }
     }
 
@@ -179,7 +256,8 @@ public final class Preflight {
                     ContentBlock.ToolUse _,
                     ContentBlock.ToolResult _,
                     ContentBlock.Thinking _,
-                    ContentBlock.RedactedThinking _ -> {}
+                    ContentBlock.RedactedThinking _,
+                    ContentBlock.ProviderTool _ -> {}
         }
     }
 

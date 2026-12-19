@@ -1823,6 +1823,7 @@ async function executeWireScenario(
           "reasoning_efforts",
           "tool_use",
           "structured_outputs",
+          "web_search",
         ] as const) {
           if (!deepEqual(actual[field], expected[field])) {
             throw new Error(
@@ -2389,6 +2390,8 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
         case "structured_outputs":
         case "multi_turn_reasoning":
         case "prompt_caching":
+        case "web_search":
+        case "web_fetch":
           break;
         default:
           assertNever(cap);
@@ -2475,6 +2478,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
         case "max_tokens":
         case "stop_sequence":
         case "tool_use":
+        case "paused":
         case "filtered":
           break;
         default:
@@ -2497,6 +2501,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
         case "tool_result":
         case "thinking":
         case "redacted_thinking":
+        case "provider_tool":
           break;
         default:
           assertNever(c);

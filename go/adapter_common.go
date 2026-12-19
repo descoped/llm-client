@@ -371,7 +371,7 @@ func extractSingleSystemText(messages []Message) (*string, error) {
 			case TextBlock:
 				buf.WriteString(b.Text)
 				continue
-			case ImageBlock, DocumentBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock:
+			case ImageBlock, DocumentBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock, ProviderToolBlock:
 				return nil, NewInternalError("system message may contain only text content blocks")
 			}
 			return nil, NewInternalError(fmt.Sprintf("unreachable content block %T", block))
@@ -380,6 +380,117 @@ func extractSingleSystemText(messages []Message) (*string, error) {
 		found = &s
 	}
 	return found, nil
+}
+
+// citeLastText adds citation to the last text block; without one it is dropped (spec §4.2).
+func citeLastText(content []ContentBlock, citation Citation) {
+	for i := len(content) - 1; i >= 0; i-- {
+		if text, ok := content[i].(TextBlock); ok {
+			text.Citations = append(text.Citations, citation)
+			content[i] = text
+			return
+		}
+	}
+}
+
+// urlCitation reads a url_citation object of the OpenAI wires; ok is false without a URL (spec §7).
+func urlCitation(obj map[string]any) (citation Citation, ok bool) {
+	url := nonEmptyString(obj, "url")
+	if url == nil {
+		return Citation{}, false
+	}
+	citation = Citation{URL: *url, Title: nonEmptyString(obj, "title"), CitedText: nonEmptyString(obj, "content")}
+	start, hasStart := jsonTokenCount(obj, "start_index")
+	end, hasEnd := jsonTokenCount(obj, "end_index")
+	if hasStart && hasEnd && start < end {
+		citation.Start, citation.End = &start, &end
+	}
+	return citation, true
+}
+
+// citationsIn returns every item of the array key that read finds a citation in.
+func citationsIn(obj map[string]any, key string, read func(map[string]any) (Citation, bool)) []Citation {
+	items, _ := jsonSlice(obj, key)
+	var found []Citation
+	for _, raw := range items {
+		if item, ok := raw.(map[string]any); ok {
+			if citation, ok := read(item); ok {
+				found = append(found, citation)
+			}
+		}
+	}
+	return found
+}
+
+// setToolOptions adds the options of tool that are set to wire, as Anthropic and OpenRouter name
+// them, with the blocked domains under blockedName.
+func setToolOptions(wire map[string]any, tool ProviderTool, blockedName string) {
+	var maxUses *uint32
+	var allowed, blocked []string
+	switch t := tool.(type) {
+	case WebSearchTool:
+		maxUses, allowed, blocked = t.MaxUses, t.AllowedDomains, t.BlockedDomains
+		setWireLocation(wire, t.UserLocation)
+	case WebFetchTool:
+		maxUses, allowed, blocked = t.MaxUses, t.AllowedDomains, t.BlockedDomains
+		if t.MaxContentTokens != nil {
+			wire["max_content_tokens"] = *t.MaxContentTokens
+		}
+	}
+	if maxUses != nil {
+		wire["max_uses"] = *maxUses
+	}
+	if allowed != nil {
+		wire["allowed_domains"] = allowed
+	}
+	if blocked != nil {
+		wire[blockedName] = blocked
+	}
+}
+
+// setWireLocation adds a location as Anthropic, OpenAI and OpenRouter take it.
+func setWireLocation(wire map[string]any, location *UserLocation) {
+	if location != nil {
+		wire["user_location"] = struct {
+			Type string `json:"type"`
+			UserLocation
+		}{"approximate", *location}
+	}
+}
+
+// textBlockKey is what a vendor names a text block by: one index, or two.
+type textBlockKey [2]uint64
+
+// textBlocks keeps apart the text blocks of a stream that follow each other directly: it knows which
+// block the last text came from, until a block of another kind ends it (spec §7).
+type textBlocks struct {
+	open *textBlockKey
+}
+
+// push appends text of the block key, after a text_stop when another one is open.
+func (b *textBlocks) push(chunks []StreamingChunk, key textBlockKey, text string) []StreamingChunk {
+	if b.open != nil && *b.open != key {
+		chunks = append(chunks, TextStopChunk{})
+	}
+	b.open = &key
+	return append(chunks, TextDeltaChunk{Text: text})
+}
+
+func (b *textBlocks) isOpen(key textBlockKey) bool {
+	return b.open != nil && *b.open == key
+}
+
+// after looks at the chunks of one event: one that closes the text leaves no block open.
+func (b *textBlocks) after(chunks []StreamingChunk) {
+	for _, chunk := range chunks {
+		switch chunk.(type) {
+		case ThinkingDeltaChunk, ThinkingSignatureChunk, ThinkingEncryptedChunk, RedactedThinkingChunk,
+			ProviderToolChunk, ToolUseStartChunk:
+			b.open = nil
+		case TextDeltaChunk, TextStopChunk, CitationChunk, ToolUseDeltaChunk, ToolUseSignatureChunk,
+			ToolUseStopChunk, MessageDeltaChunk, ModelIDChunk, UpstreamRouteChunk:
+		}
+	}
 }
 
 func formatProviderSummary(profile *ProviderProfile, kind ProviderKind, authMode ProviderAuthMode) string {
@@ -636,6 +747,14 @@ func jsonString(m map[string]any, key string) (string, bool) {
 	}
 	s, ok := v.(string)
 	return s, ok
+}
+
+// nonEmptyString reads a string field, nil when it is missing, empty or no string.
+func nonEmptyString(m map[string]any, key string) *string {
+	if s, ok := jsonString(m, key); ok && s != "" {
+		return &s
+	}
+	return nil
 }
 
 func jsonMap(m map[string]any, key string) (map[string]any, bool) {

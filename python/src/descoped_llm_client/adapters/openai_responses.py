@@ -6,8 +6,10 @@ from typing import Any, assert_never
 
 from descoped_llm_client.adapters._common import (
     DEFAULT_DOCUMENT_NAME,
+    TextBlocks,
     as_nonneg_int,
     as_token_count,
+    citations_in,
     classify_generic_status,
     extract_single_system_text,
     is_openai_context_overflow,
@@ -17,6 +19,10 @@ from descoped_llm_client.adapters._common import (
     media_url,
     parse_openai_error,
     parse_openai_models_list,
+    set_options,
+    url_citation,
+    wire_domains,
+    wire_location,
 )
 from descoped_llm_client.credential import (
     ApiKeyCredential,
@@ -38,12 +44,15 @@ from descoped_llm_client.provider import (
 from descoped_llm_client.schema import is_strict_conformant
 from descoped_llm_client.sse import SseEvent
 from descoped_llm_client.types import (
+    Citation,
+    CitationChunk,
     ContentBlock,
     DocumentBlock,
     FinishReason,
     FinishReasonEndTurn,
     FinishReasonFiltered,
     FinishReasonMaxTokens,
+    FinishReasonPaused,
     FinishReasonStopSequence,
     FinishReasonToolUse,
     ImageBlock,
@@ -55,6 +64,9 @@ from descoped_llm_client.types import (
     ProviderAuthMode,
     ProviderCapability,
     ProviderKind,
+    ProviderTool,
+    ProviderToolBlock,
+    ProviderToolChunk,
     RedactedThinkingBlock,
     ResponseFormatAuto,
     ResponseFormatJsonSchema,
@@ -63,7 +75,6 @@ from descoped_llm_client.types import (
     SafetyCategorySafety,
     StreamingChunk,
     TextBlock,
-    TextDeltaChunk,
     ThinkingBlock,
     ThinkingDeltaChunk,
     ThinkingEncryptedChunk,
@@ -78,6 +89,8 @@ from descoped_llm_client.types import (
     ToolUseStartChunk,
     ToolUseStopChunk,
     UrlSource,
+    WebFetch,
+    WebSearch,
     _loads_strict_json,
 )
 
@@ -91,6 +104,7 @@ _DEFAULT_CAPABILITIES: frozenset[ProviderCapability] = frozenset(
         ProviderCapability.STRUCTURED_OUTPUTS,
         ProviderCapability.MULTI_TURN_REASONING,
         ProviderCapability.PROMPT_CACHING,
+        ProviderCapability.WEB_SEARCH,
     }
 )
 
@@ -259,6 +273,29 @@ class OpenAiResponsesProvider(LlmProvider):
             await self._egress.aclose()
 
 
+def _wire_provider_tool(tool: ProviderTool) -> dict[str, Any]:
+    match tool:
+        case WebSearch():
+            filters = set_options(
+                allowed_domains=wire_domains(tool.allowed_domains),
+                blocked_domains=wire_domains(tool.blocked_domains),
+            )
+            return set_options(
+                type="web_search",
+                filters=filters or None,
+                user_location=wire_location(tool.user_location),
+            )
+        case WebFetch():
+            # Refused pre-flight (spec §2.5 step 5): OpenAI has no such tool.
+            raise LlmProviderError.capability_unsupported(ProviderCapability.WEB_FETCH)
+        case _:
+            assert_never(tool)
+
+
+def _parse_annotation(annotation: dict[str, Any]) -> Citation | None:
+    return url_citation(annotation) if annotation.get("type") == "url_citation" else None
+
+
 def _build_responses_body(request: LlmRequest, *, stream: bool) -> dict[str, Any]:
     instructions = extract_single_system_text(request.messages)
     input_items: list[dict[str, Any]] = []
@@ -336,6 +373,10 @@ def _build_responses_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
                     input_items.append(item)
                 case RedactedThinkingBlock():
                     pass
+                case ProviderToolBlock(provider=provider, data=tool_data):
+                    if provider is ProviderKind.OPENAI:
+                        _flush_parts()
+                        input_items.append(tool_data)
                 case _:
                     assert_never(block)
         _flush_parts()
@@ -349,17 +390,24 @@ def _build_responses_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
     }
     if instructions is not None:
         body["instructions"] = instructions
-    if request.tools:
+    if request.tools or request.provider_tools:
         body["tools"] = [
-            {
-                "type": "function",
-                "name": t.name,
-                "description": t.description,
-                "parameters": t.input_schema,
-                "strict": is_strict_conformant(t.input_schema),
-            }
-            for t in request.tools
+            *(
+                {
+                    "type": "function",
+                    "name": t.name,
+                    "description": t.description,
+                    "parameters": t.input_schema,
+                    "strict": is_strict_conformant(t.input_schema),
+                }
+                for t in request.tools
+            ),
+            *(_wire_provider_tool(t) for t in request.provider_tools),
         ]
+    for provider_tool in request.provider_tools:
+        # OpenAI limits the calls of all its tools together, and search is the only one sent.
+        if provider_tool.max_uses is not None:
+            body["max_tool_calls"] = provider_tool.max_uses
     if request.tool_choice is not None:
         tc = request.tool_choice
         match tc:
@@ -489,7 +537,8 @@ def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
                         if pty == "output_text":
                             t = p.get("text")
                             if isinstance(t, str) and t:
-                                content.append(TextBlock(text=t))
+                                citations = citations_in(p.get("annotations"), _parse_annotation)
+                                content.append(TextBlock(text=t, citations=citations))
                         elif pty == "refusal":
                             saw_refusal = True
                             t = p.get("refusal")
@@ -535,6 +584,8 @@ def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
                     continue
                 saw_tool_call = True
                 content.append(ToolUseBlock(id=call_id, name=name, input=inp, signature=None))
+            elif ty == "web_search_call":
+                content.append(ProviderToolBlock(provider=ProviderKind.OPENAI, data=item))
             elif ty == "refusal":
                 saw_refusal = True
                 t = item.get("refusal")
@@ -558,7 +609,12 @@ def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
         match finish_reason:
             case FinishReasonMaxTokens() | FinishReasonFiltered():
                 pass
-            case FinishReasonEndTurn() | FinishReasonToolUse() | FinishReasonStopSequence():
+            case (
+                FinishReasonEndTurn()
+                | FinishReasonToolUse()
+                | FinishReasonStopSequence()
+                | FinishReasonPaused()
+            ):
                 raise LlmProviderError.parse("OpenAI function_call cut off in a completed response")
             case _:
                 assert_never(finish_reason)
@@ -591,6 +647,11 @@ def _tool_args_object(args: str) -> dict[str, Any] | None:
     return parsed if isinstance(parsed, dict) else None
 
 
+def _part_key(event: Mapping[str, Any]) -> tuple[int, int]:
+    """The output and content index of the part an event is about."""
+    return as_nonneg_int(event.get("output_index")), as_nonneg_int(event.get("content_index"))
+
+
 class _ResponsesStreamTranslator:
     def __init__(self, *, model: str) -> None:
         self._model = model
@@ -599,6 +660,7 @@ class _ResponsesStreamTranslator:
         self._call_args: dict[int, list[str]] = {}
         self._saw_refusal: bool = False
         self._saw_tool_call: bool = False
+        self._text = TextBlocks()
 
     def translate(self, ev: SseEvent) -> list[StreamingChunk]:
         data = ev.data.strip()
@@ -662,15 +724,23 @@ class _ResponsesStreamTranslator:
                 enc = item.get("encrypted_content")
                 if isinstance(enc, str) and enc:
                     chunks.append(ThinkingEncryptedChunk(encrypted=enc))
+            elif isinstance(item, dict) and item.get("type") == "web_search_call":
+                chunks.append(ProviderToolChunk(provider=ProviderKind.OPENAI, data=item))
         elif event_name == "response.output_text.delta":
             delta = val.get("delta")
             if isinstance(delta, str) and delta:
-                chunks.append(TextDeltaChunk(text=delta))
+                self._text.push(chunks, _part_key(val), delta)
+        elif event_name == "response.output_text.annotation.added":
+            if self._text.is_open(_part_key(val)):
+                chunks.extend(
+                    CitationChunk(citation=c)
+                    for c in citations_in([val.get("annotation")], _parse_annotation)
+                )
         elif event_name == "response.refusal.delta":
             self._saw_refusal = True
             delta = val.get("delta")
             if isinstance(delta, str) and delta:
-                chunks.append(TextDeltaChunk(text=delta))
+                self._text.push(chunks, _part_key(val), delta)
         elif event_name == "response.function_call_arguments.delta":
             delta = val.get("delta")
             if isinstance(delta, str) and delta:
@@ -706,6 +776,7 @@ class _ResponsesStreamTranslator:
             usage_val = resp.get("usage")
             usage = _parse_responses_usage(usage_val) if usage_val is not None else None
             chunks.append(MessageDeltaChunk(finish_reason=finish_reason, usage=usage))
+        self._text.after(chunks)
         return chunks
 
 

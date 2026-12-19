@@ -1054,6 +1054,118 @@
             "body_contains": {
               "model": "gpt-6-luna",
               "max_output_tokens": 4096,
+              "stream": true,
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Search the web for the newest stable version of the Rust programming language. Answer in one sentence."
+                    }
+                  ]
+                }
+              ],
+              "tools": [{ "type": "function", "name": "get_weather" }, { "type": "web_search" }]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: response.created\ndata: {\"type\": \"response.created\", \"response\": {\"id\": \"resp_edge_search\", \"model\": \"gpt-6-luna\"}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\": \"response.output_item.added\", \"output_index\": 0, \"item\": {\"id\": \"ws_smoke\", \"type\": \"web_search_call\", \"status\": \"in_progress\"}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\": \"response.output_item.done\", \"output_index\": 0, \"item\": {\"id\": \"ws_smoke\", \"type\": \"web_search_call\", \"status\": \"completed\", \"action\": {\"type\": \"search\", \"query\": \"newest stable Rust version\"}}}\n\n"
+              },
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\": \"response.output_text.delta\", \"output_index\": 1, \"content_index\": 0, \"delta\": \"The newest stable version of Rust is 1.98.\"}\n\n"
+              },
+              {
+                "data": "event: response.output_text.annotation.added\ndata: {\"type\": \"response.output_text.annotation.added\", \"output_index\": 1, \"content_index\": 0, \"annotation_index\": 0, \"annotation\": {\"type\": \"url_citation\", \"start_index\": 0, \"end_index\": 42, \"title\": \"Rust releases\", \"url\": \"https://blog.rust-lang.org/releases/\"}}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"type\": \"response.completed\", \"response\": {\"id\": \"resp_edge_search\", \"model\": \"gpt-6-luna\", \"status\": \"completed\", \"usage\": {\"input_tokens\": 5200, \"output_tokens\": 48}}}\n\n"
+              }
+            ]
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": { "authorization": "Bearer sk-smoke-openai", "content-type": "application/json" },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": {
+              "model": "gpt-6-luna",
+              "max_output_tokens": 4096,
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Search the web for the newest stable version of the Rust programming language. Answer in one sentence."
+                    }
+                  ]
+                },
+                {
+                  "id": "ws_smoke",
+                  "type": "web_search_call",
+                  "status": "completed",
+                  "action": { "type": "search", "query": "newest stable Rust version" }
+                },
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [{ "type": "output_text", "text": "The newest stable version of Rust is 1.98." }]
+                },
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [{ "type": "input_text", "text": "Say that again in Norwegian." }]
+                }
+              ],
+              "tools": [{ "type": "function", "name": "get_weather" }, { "type": "web_search" }]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_edge_search_2",
+              "model": "gpt-6-luna",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [{ "type": "output_text", "text": "Den nyeste stabile versjonen av Rust er 1.98." }]
+                }
+              ],
+              "usage": { "input_tokens": 5300, "output_tokens": 20 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json",
+              "accept": "text/event-stream"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": {
+              "model": "gpt-6-luna",
+              "max_output_tokens": 4096,
               "tool_choice": "auto",
               "reasoning": { "effort": "high" },
               "stream": true
@@ -2404,6 +2516,144 @@
                 { "content": { "role": "model", "parts": [{ "text": "Red, PELICAN" }] }, "finishReason": "STOP" }
               ],
               "usageMetadata": { "promptTokenCount": 43, "candidatesTokenCount": 30 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent",
+            "query": { "alt": "sse" },
+            "required_headers": {
+              "x-goog-api-key": "AIza-smoke-gemini",
+              "content-type": "application/json",
+              "accept": "text/event-stream"
+            },
+            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+            "body_contains": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Search the web for the newest stable version of the Rust programming language. Answer in one sentence."
+                    }
+                  ]
+                }
+              ],
+              "tools": [{ "functionDeclarations": [{ "name": "get_weather" }] }, { "googleSearch": {} }],
+              "toolConfig": { "includeServerSideToolInvocations": true }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"modelVersion\": \"gemini-3.5-flash-lite\", \"candidates\": [{\"content\": {\"role\": \"model\", \"parts\": [{\"toolCall\": {\"toolType\": \"GOOGLE_SEARCH_WEB\", \"args\": {\"queries\": [\"newest stable Rust version\"]}, \"id\": \"gem_search\"}, \"thoughtSignature\": \"smoke-gemini-sig-search\"}, {\"toolResponse\": {\"toolType\": \"GOOGLE_SEARCH_WEB\", \"response\": {\"search_suggestions\": \"<div></div>\"}, \"id\": \"gem_search\"}, \"thoughtSignature\": \"smoke-gemini-sig-result\"}]}}], \"usageMetadata\": {\"promptTokenCount\": 60}}\n\n"
+              },
+              {
+                "data": "data: {\"modelVersion\": \"gemini-3.5-flash-lite\", \"candidates\": [{\"content\": {\"role\": \"model\", \"parts\": [{\"text\": \"The newest stable version of Rust is 1.98.\"}]}, \"groundingMetadata\": {\"webSearchQueries\": [\"newest stable Rust version\"], \"groundingChunks\": [{\"web\": {\"uri\": \"https://blog.rust-lang.org/releases/\", \"title\": \"rust-lang.org\"}}], \"groundingSupports\": [{\"segment\": {\"startIndex\": 0, \"endIndex\": 42, \"text\": \"The newest stable version of Rust is 1.98.\"}, \"groundingChunkIndices\": [0]}]}, \"finishReason\": \"STOP\"}], \"usageMetadata\": {\"promptTokenCount\": 60, \"toolUsePromptTokenCount\": 300, \"candidatesTokenCount\": 16}}\n\n"
+              }
+            ]
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+            "required_headers": { "x-goog-api-key": "AIza-smoke-gemini", "content-type": "application/json" },
+            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+            "body_contains": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Search the web for the newest stable version of the Rust programming language. Answer in one sentence."
+                    }
+                  ]
+                },
+                {
+                  "role": "model",
+                  "parts": [
+                    {
+                      "toolCall": {
+                        "toolType": "GOOGLE_SEARCH_WEB",
+                        "args": { "queries": ["newest stable Rust version"] },
+                        "id": "gem_search"
+                      },
+                      "thoughtSignature": "smoke-gemini-sig-search"
+                    },
+                    {
+                      "toolResponse": {
+                        "toolType": "GOOGLE_SEARCH_WEB",
+                        "response": { "search_suggestions": "<div></div>" },
+                        "id": "gem_search"
+                      },
+                      "thoughtSignature": "smoke-gemini-sig-result"
+                    },
+                    { "text": "The newest stable version of Rust is 1.98." }
+                  ]
+                },
+                { "role": "user", "parts": [{ "text": "Say that again in Norwegian." }] }
+              ],
+              "tools": [{ "functionDeclarations": [{ "name": "get_weather" }] }, { "googleSearch": {} }],
+              "toolConfig": { "includeServerSideToolInvocations": true }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "modelVersion": "gemini-3.5-flash-lite",
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [{ "text": "Den nyeste stabile versjonen av Rust er 1.98." }]
+                  },
+                  "finishReason": "STOP"
+                }
+              ],
+              "usageMetadata": { "promptTokenCount": 420, "candidatesTokenCount": 20 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+            "required_headers": { "x-goog-api-key": "AIza-smoke-gemini", "content-type": "application/json" },
+            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+            "body_contains": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [{ "text": "Fetch https://example.com and quote the heading of the page." }]
+                }
+              ],
+              "tools": [{ "urlContext": {} }]
+            },
+            "body_absent_keys": ["toolConfig"]
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "modelVersion": "gemini-3.5-flash-lite",
+              "candidates": [
+                {
+                  "content": { "role": "model", "parts": [{ "text": "The heading is \"Example Domain\"." }] },
+                  "finishReason": "STOP",
+                  "urlContextMetadata": {
+                    "urlMetadata": [
+                      { "retrievedUrl": "https://example.com", "urlRetrievalStatus": "URL_RETRIEVAL_STATUS_SUCCESS" }
+                    ]
+                  }
+                }
+              ],
+              "usageMetadata": { "promptTokenCount": 900, "candidatesTokenCount": 12 }
             }
           }
         },
@@ -3861,6 +4111,211 @@
               "content": [{ "type": "text", "text": "Red, PELICAN" }],
               "stop_reason": "end_turn",
               "usage": { "input_tokens": 12, "output_tokens": 2 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json",
+              "accept": "text/event-stream"
+            },
+            "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 4096,
+              "stream": true,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Search the web for the newest stable version of the Rust programming language. Answer in one sentence."
+                    }
+                  ]
+                }
+              ],
+              "tools": [{ "name": "get_weather" }, { "type": "web_search_20250305", "name": "web_search" }]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\": \"message_start\", \"message\": {\"id\": \"msg_edge_search\", \"model\": \"claude-sonnet-4-6\", \"usage\": {\"input_tokens\": 900, \"output_tokens\": 1}}}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"server_tool_use\", \"id\": \"srvtoolu_smoke\", \"name\": \"web_search\", \"input\": {}}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"input_json_delta\", \"partial_json\": \"{\\\"query\\\": \\\"newest stable Rust version\\\"}\"}}\n\n"
+              },
+              { "data": "event: content_block_stop\ndata: {\"type\": \"content_block_stop\", \"index\": 0}\n\n" },
+              {
+                "data": "event: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 1, \"content_block\": {\"type\": \"web_search_tool_result\", \"tool_use_id\": \"srvtoolu_smoke\", \"content\": [{\"type\": \"web_search_result\", \"title\": \"Rust releases\", \"url\": \"https://blog.rust-lang.org/releases/\", \"encrypted_content\": \"smoke-encrypted-content\", \"page_age\": null}]}}\n\n"
+              },
+              { "data": "event: content_block_stop\ndata: {\"type\": \"content_block_stop\", \"index\": 1}\n\n" },
+              {
+                "data": "event: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 2, \"content_block\": {\"type\": \"text\", \"text\": \"\", \"citations\": []}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 2, \"delta\": {\"type\": \"citations_delta\", \"citation\": {\"type\": \"web_search_result_location\", \"cited_text\": \"Announcing Rust 1.98\", \"url\": \"https://blog.rust-lang.org/releases/\", \"title\": \"Rust releases\", \"encrypted_index\": \"smoke-encrypted-index\"}}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 2, \"delta\": {\"type\": \"text_delta\", \"text\": \"The newest stable version of Rust is 1.98.\"}}\n\n"
+              },
+              { "data": "event: content_block_stop\ndata: {\"type\": \"content_block_stop\", \"index\": 2}\n\n" },
+              {
+                "data": "event: message_delta\ndata: {\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"end_turn\"}, \"usage\": {\"input_tokens\": 4200, \"output_tokens\": 60, \"server_tool_use\": {\"web_search_requests\": 1}}}\n\n"
+              },
+              { "data": "event: message_stop\ndata: {\"type\": \"message_stop\"}\n\n" }
+            ]
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 4096,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Search the web for the newest stable version of the Rust programming language. Answer in one sentence."
+                    }
+                  ]
+                },
+                {
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "server_tool_use",
+                      "id": "srvtoolu_smoke",
+                      "name": "web_search",
+                      "input": { "query": "newest stable Rust version" }
+                    },
+                    {
+                      "type": "web_search_tool_result",
+                      "tool_use_id": "srvtoolu_smoke",
+                      "content": [
+                        {
+                          "type": "web_search_result",
+                          "title": "Rust releases",
+                          "url": "https://blog.rust-lang.org/releases/",
+                          "encrypted_content": "smoke-encrypted-content",
+                          "page_age": null
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "text": "The newest stable version of Rust is 1.98.",
+                      "citations": [
+                        {
+                          "type": "web_search_result_location",
+                          "cited_text": "Announcing Rust 1.98",
+                          "url": "https://blog.rust-lang.org/releases/",
+                          "title": "Rust releases",
+                          "encrypted_index": "smoke-encrypted-index"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                { "role": "user", "content": [{ "type": "text", "text": "Say that again in Norwegian." }] }
+              ],
+              "tools": [{ "name": "get_weather" }, { "type": "web_search_20250305", "name": "web_search" }]
+            },
+            "body_absent_keys": ["stream"]
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "msg_edge_search_2",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-6",
+              "content": [{ "type": "text", "text": "Den nyeste stabile versjonen av Rust er 1.98." }],
+              "stop_reason": "end_turn",
+              "usage": { "input_tokens": 4300, "output_tokens": 20 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 4096,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    { "type": "text", "text": "Fetch https://example.com and quote the heading of the page." }
+                  ]
+                }
+              ],
+              "tools": [{ "type": "web_fetch_20250910", "name": "web_fetch" }]
+            },
+            "body_absent_keys": ["stream"]
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "msg_edge_fetch",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-6",
+              "content": [
+                {
+                  "type": "server_tool_use",
+                  "id": "srvtoolu_smoke_f",
+                  "name": "web_fetch",
+                  "input": { "url": "https://example.com" }
+                },
+                {
+                  "type": "web_fetch_tool_result",
+                  "tool_use_id": "srvtoolu_smoke_f",
+                  "content": {
+                    "type": "web_fetch_result",
+                    "url": "https://example.com",
+                    "retrieved_at": null,
+                    "content": {
+                      "type": "document",
+                      "source": { "type": "text", "media_type": "text/plain", "data": "Example Domain" },
+                      "title": "Example Domain"
+                    }
+                  }
+                },
+                { "type": "text", "text": "The heading is \"Example Domain\"." }
+              ],
+              "stop_reason": "end_turn",
+              "usage": { "input_tokens": 1500, "output_tokens": 30 }
             }
           }
         },

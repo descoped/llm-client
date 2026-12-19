@@ -240,7 +240,7 @@ func (e *ReasoningEffort) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// ProviderCapability is the closed capability vocabulary (6 variants).
+// ProviderCapability is the closed capability vocabulary (8 variants).
 type ProviderCapability string
 
 const (
@@ -250,6 +250,8 @@ const (
 	CapabilityStructuredOutputs  ProviderCapability = "structured_outputs"
 	CapabilityMultiTurnReasoning ProviderCapability = "multi_turn_reasoning"
 	CapabilityPromptCaching      ProviderCapability = "prompt_caching"
+	CapabilityWebSearch          ProviderCapability = "web_search"
+	CapabilityWebFetch           ProviderCapability = "web_fetch"
 )
 
 func AllProviderCapabilities() []ProviderCapability {
@@ -260,6 +262,8 @@ func AllProviderCapabilities() []ProviderCapability {
 		CapabilityStructuredOutputs,
 		CapabilityMultiTurnReasoning,
 		CapabilityPromptCaching,
+		CapabilityWebSearch,
+		CapabilityWebFetch,
 	}
 }
 
@@ -270,7 +274,9 @@ func (c ProviderCapability) IsValid() bool {
 		CapabilityToolUse,
 		CapabilityStructuredOutputs,
 		CapabilityMultiTurnReasoning,
-		CapabilityPromptCaching:
+		CapabilityPromptCaching,
+		CapabilityWebSearch,
+		CapabilityWebFetch:
 		return true
 	}
 	return false
@@ -348,7 +354,7 @@ func (s *CapabilitySet) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// ContentBlock is a closed sum type (7 variants) sealed by an unexported marker method.
+// ContentBlock is a closed sum type (8 variants) sealed by an unexported marker method.
 type ContentBlock interface {
 	isContentBlock()
 	ContentBlockKind() string
@@ -356,6 +362,8 @@ type ContentBlock interface {
 
 type TextBlock struct {
 	Text string
+	// Citations are the sources the provider gives for this text; omitted from the JSON form when empty.
+	Citations []Citation
 }
 
 func (TextBlock) isContentBlock()          {}
@@ -363,9 +371,10 @@ func (TextBlock) ContentBlockKind() string { return "text" }
 
 func (b TextBlock) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
-		Kind string `json:"kind"`
-		Text string `json:"text"`
-	}{Kind: "text", Text: b.Text})
+		Kind      string     `json:"kind"`
+		Text      string     `json:"text"`
+		Citations []Citation `json:"citations,omitempty"`
+	}{Kind: "text", Text: b.Text, Citations: b.Citations})
 }
 
 // MediaSource is where the bytes of an ImageBlock or a DocumentBlock come from: a closed sum type
@@ -571,6 +580,20 @@ func (b RedactedThinkingBlock) MarshalJSON() ([]byte, error) {
 	}{Kind: "redacted_thinking", Data: b.Data})
 }
 
+// ProviderToolBlock is what a provider did with a tool it runs itself, as its own JSON object. Send
+// it back unchanged; only the same provider reads it.
+type ProviderToolBlock struct {
+	Provider ProviderKind
+	Data     map[string]any
+}
+
+func (ProviderToolBlock) isContentBlock()          {}
+func (ProviderToolBlock) ContentBlockKind() string { return "provider_tool" }
+
+func (b ProviderToolBlock) MarshalJSON() ([]byte, error) {
+	return marshalProviderToolData(b.Provider, b.Data)
+}
+
 // UnmarshalContentBlock strictly decodes a tagged ContentBlock JSON object.
 func UnmarshalContentBlock(data []byte) (ContentBlock, error) {
 	kind, raw, err := decodeTaggedObject(data)
@@ -579,7 +602,7 @@ func UnmarshalContentBlock(data []byte) (ContentBlock, error) {
 	}
 	switch kind {
 	case "text":
-		if err := checkAllowedKeys(raw, allowedKeys("kind", "text")); err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "text", "citations")); err != nil {
 			return nil, err
 		}
 		textRaw, ok := raw["text"]
@@ -590,7 +613,14 @@ func UnmarshalContentBlock(data []byte) (ContentBlock, error) {
 		if err != nil {
 			return nil, err
 		}
-		return TextBlock{Text: text}, nil
+		citations, err := decodeOptional[[]Citation](raw, "citations")
+		if err != nil {
+			return nil, err
+		}
+		if citations == nil || len(*citations) == 0 {
+			return TextBlock{Text: text}, nil
+		}
+		return TextBlock{Text: text, Citations: *citations}, nil
 	case "image":
 		if err := checkAllowedKeys(raw, allowedKeys("kind", "source")); err != nil {
 			return nil, err
@@ -732,6 +762,12 @@ func UnmarshalContentBlock(data []byte) (ContentBlock, error) {
 			return nil, err
 		}
 		return RedactedThinkingBlock{Data: d}, nil
+	case "provider_tool":
+		provider, data, err := decodeProviderToolData(raw)
+		if err != nil {
+			return nil, err
+		}
+		return ProviderToolBlock{Provider: provider, Data: data}, nil
 	default:
 		return nil, fmt.Errorf("unknown content block kind %q", kind)
 	}
@@ -1102,6 +1138,9 @@ type LlmRequest struct {
 	Reasoning      *ReasoningEffort
 	// PromptCaching asks the provider to cache the prompt (spec §7); omitted from the JSON form when false.
 	PromptCaching bool
+	// ProviderTools are tools the provider runs itself, each kind at most once; omitted from the
+	// JSON form when empty.
+	ProviderTools []ProviderTool
 }
 
 func (r LlmRequest) MarshalJSON() ([]byte, error) {
@@ -1127,6 +1166,7 @@ func (r LlmRequest) MarshalJSON() ([]byte, error) {
 		Sampling       Sampling         `json:"sampling"`
 		Reasoning      *ReasoningEffort `json:"reasoning,omitempty"`
 		PromptCaching  bool             `json:"prompt_caching,omitempty"`
+		ProviderTools  []ProviderTool   `json:"provider_tools,omitempty"`
 	}{
 		Model:          r.Model,
 		Messages:       msgs,
@@ -1137,6 +1177,7 @@ func (r LlmRequest) MarshalJSON() ([]byte, error) {
 		Sampling:       r.Sampling,
 		Reasoning:      r.Reasoning,
 		PromptCaching:  r.PromptCaching,
+		ProviderTools:  r.ProviderTools,
 	})
 }
 
@@ -1151,6 +1192,7 @@ func (r *LlmRequest) UnmarshalJSON(data []byte) error {
 		"sampling",
 		"reasoning",
 		"prompt_caching",
+		"provider_tools",
 	))
 	if err != nil {
 		return err
@@ -1222,6 +1264,20 @@ func (r *LlmRequest) UnmarshalJSON(data []byte) error {
 			return err
 		}
 	}
+	rawProviderTools, err := decodeOptional[[]json.RawMessage](raw, "provider_tools")
+	if err != nil {
+		return err
+	}
+	var providerTools []ProviderTool
+	if rawProviderTools != nil {
+		for _, item := range *rawProviderTools {
+			tool, err := UnmarshalProviderTool(item)
+			if err != nil {
+				return err
+			}
+			providerTools = append(providerTools, tool)
+		}
+	}
 	*r = LlmRequest{
 		Model:          model,
 		Messages:       msgs,
@@ -1232,6 +1288,7 @@ func (r *LlmRequest) UnmarshalJSON(data []byte) error {
 		Sampling:       sampling,
 		Reasoning:      reasoning,
 		PromptCaching:  promptCaching,
+		ProviderTools:  providerTools,
 	}
 	return nil
 }
@@ -1385,7 +1442,7 @@ func UnmarshalSafetyCategory(data []byte) (SafetyCategory, error) {
 	}
 }
 
-// FinishReason is a closed sum type (5 variants) sealed by an unexported marker method.
+// FinishReason is a closed sum type (6 variants) sealed by an unexported marker method.
 type FinishReason interface {
 	isFinishReason()
 	FinishReasonKind() string
@@ -1395,6 +1452,10 @@ type FinishReasonEndTurn struct{}
 type FinishReasonMaxTokens struct{}
 type FinishReasonStopSequence struct{}
 type FinishReasonToolUse struct{}
+
+// FinishReasonPaused means the provider stopped in the middle of its own tool calls. Send the answer
+// back as the last message to continue it.
+type FinishReasonPaused struct{}
 type FinishReasonFiltered struct {
 	Reason SafetyCategory
 }
@@ -1403,12 +1464,14 @@ func (FinishReasonEndTurn) isFinishReason()      {}
 func (FinishReasonMaxTokens) isFinishReason()    {}
 func (FinishReasonStopSequence) isFinishReason() {}
 func (FinishReasonToolUse) isFinishReason()      {}
+func (FinishReasonPaused) isFinishReason()       {}
 func (FinishReasonFiltered) isFinishReason()     {}
 
 func (FinishReasonEndTurn) FinishReasonKind() string      { return "end_turn" }
 func (FinishReasonMaxTokens) FinishReasonKind() string    { return "max_tokens" }
 func (FinishReasonStopSequence) FinishReasonKind() string { return "stop_sequence" }
 func (FinishReasonToolUse) FinishReasonKind() string      { return "tool_use" }
+func (FinishReasonPaused) FinishReasonKind() string       { return "paused" }
 func (FinishReasonFiltered) FinishReasonKind() string     { return "filtered" }
 
 func (FinishReasonEndTurn) MarshalJSON() ([]byte, error) { return []byte(`{"kind":"end_turn"}`), nil }
@@ -1419,6 +1482,7 @@ func (FinishReasonStopSequence) MarshalJSON() ([]byte, error) {
 	return []byte(`{"kind":"stop_sequence"}`), nil
 }
 func (FinishReasonToolUse) MarshalJSON() ([]byte, error) { return []byte(`{"kind":"tool_use"}`), nil }
+func (FinishReasonPaused) MarshalJSON() ([]byte, error)  { return []byte(`{"kind":"paused"}`), nil }
 func (f FinishReasonFiltered) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
 		Kind   string         `json:"kind"`
@@ -1452,6 +1516,11 @@ func UnmarshalFinishReason(data []byte) (FinishReason, error) {
 			return nil, err
 		}
 		return FinishReasonToolUse{}, nil
+	case "paused":
+		if err := checkAllowedKeys(raw, allowedKeys("kind")); err != nil {
+			return nil, err
+		}
+		return FinishReasonPaused{}, nil
 	case "filtered":
 		if err := checkAllowedKeys(raw, allowedKeys("kind", "reason")); err != nil {
 			return nil, err
@@ -1475,22 +1544,26 @@ type TokenUsage struct {
 	InputTokens  uint64
 	OutputTokens uint64
 	CachedTokens uint64
+	// WebSearchRequests is the number of searches the provider reports, nil when it reports none.
+	WebSearchRequests *uint64
 }
 
 func (u TokenUsage) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
-		InputTokens  uint64 `json:"input_tokens"`
-		OutputTokens uint64 `json:"output_tokens"`
-		CachedTokens uint64 `json:"cached_tokens"`
+		InputTokens       uint64  `json:"input_tokens"`
+		OutputTokens      uint64  `json:"output_tokens"`
+		CachedTokens      uint64  `json:"cached_tokens"`
+		WebSearchRequests *uint64 `json:"web_search_requests,omitempty"`
 	}{
-		InputTokens:  u.InputTokens,
-		OutputTokens: u.OutputTokens,
-		CachedTokens: u.CachedTokens,
+		InputTokens:       u.InputTokens,
+		OutputTokens:      u.OutputTokens,
+		CachedTokens:      u.CachedTokens,
+		WebSearchRequests: u.WebSearchRequests,
 	})
 }
 
 func (u *TokenUsage) UnmarshalJSON(data []byte) error {
-	raw, err := decodeStrictObject(data, allowedKeys("input_tokens", "output_tokens", "cached_tokens"))
+	raw, err := decodeStrictObject(data, allowedKeys("input_tokens", "output_tokens", "cached_tokens", "web_search_requests"))
 	if err != nil {
 		return err
 	}
@@ -1514,6 +1587,9 @@ func (u *TokenUsage) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("token usage missing required field \"cached_tokens\"")
 	}
 	if err := json.Unmarshal(cachedRaw, &out.CachedTokens); err != nil {
+		return err
+	}
+	if out.WebSearchRequests, err = decodeOptional[uint64](raw, "web_search_requests"); err != nil {
 		return err
 	}
 	*u = out
@@ -1576,7 +1652,7 @@ func (r LlmResponse) Text() string {
 		switch b := block.(type) {
 		case TextBlock:
 			out.WriteString(b.Text)
-		case ImageBlock, DocumentBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock:
+		case ImageBlock, DocumentBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock, ProviderToolBlock:
 		}
 	}
 	return out.String()
@@ -1590,7 +1666,7 @@ func (r LlmResponse) Thinking() string {
 		switch b := block.(type) {
 		case ThinkingBlock:
 			out.WriteString(b.Text)
-		case TextBlock, ImageBlock, DocumentBlock, ToolUseBlock, ToolResultBlock, RedactedThinkingBlock:
+		case TextBlock, ImageBlock, DocumentBlock, ToolUseBlock, ToolResultBlock, RedactedThinkingBlock, ProviderToolBlock:
 		}
 	}
 	return out.String()
@@ -1603,7 +1679,7 @@ func (r LlmResponse) ToolUses() []ToolUseBlock {
 		switch b := block.(type) {
 		case ToolUseBlock:
 			out = append(out, b)
-		case TextBlock, ImageBlock, DocumentBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock:
+		case TextBlock, ImageBlock, DocumentBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock, ProviderToolBlock:
 		}
 	}
 	return out
@@ -1842,9 +1918,11 @@ type ModelInfo struct {
 	ReasoningEfforts  []ReasoningEffort
 	ToolUse           *bool
 	StructuredOutputs *bool
+	// WebSearch is whether the model can use the provider's web search.
+	WebSearch *bool
 }
 
-// StreamingChunk is a closed sum type (12 variants) sealed by an unexported marker method.
+// StreamingChunk is a closed sum type (15 variants) sealed by an unexported marker method.
 type StreamingChunk interface {
 	isStreamingChunk()
 	StreamingChunkKind() string
@@ -1852,6 +1930,20 @@ type StreamingChunk interface {
 
 type TextDeltaChunk struct {
 	Text string
+}
+
+// TextStopChunk closes the current text block; sent only when another one follows directly.
+type TextStopChunk struct{}
+
+// CitationChunk is a source of the current text block, or of the last one when none is open.
+type CitationChunk struct {
+	Citation Citation
+}
+
+// ProviderToolChunk is a whole ProviderToolBlock.
+type ProviderToolChunk struct {
+	Provider ProviderKind
+	Data     map[string]any
 }
 type ThinkingDeltaChunk struct {
 	Text string
@@ -1888,6 +1980,9 @@ type UpstreamRouteChunk struct {
 }
 
 func (TextDeltaChunk) isStreamingChunk()         {}
+func (TextStopChunk) isStreamingChunk()          {}
+func (CitationChunk) isStreamingChunk()          {}
+func (ProviderToolChunk) isStreamingChunk()      {}
 func (ThinkingDeltaChunk) isStreamingChunk()     {}
 func (ThinkingSignatureChunk) isStreamingChunk() {}
 func (ThinkingEncryptedChunk) isStreamingChunk() {}
@@ -1901,6 +1996,9 @@ func (ModelIDChunk) isStreamingChunk()           {}
 func (UpstreamRouteChunk) isStreamingChunk()     {}
 
 func (TextDeltaChunk) StreamingChunkKind() string         { return "text_delta" }
+func (TextStopChunk) StreamingChunkKind() string          { return "text_stop" }
+func (CitationChunk) StreamingChunkKind() string          { return "citation" }
+func (ProviderToolChunk) StreamingChunkKind() string      { return "provider_tool" }
 func (ThinkingDeltaChunk) StreamingChunkKind() string     { return "thinking_delta" }
 func (ThinkingSignatureChunk) StreamingChunkKind() string { return "thinking_signature" }
 func (ThinkingEncryptedChunk) StreamingChunkKind() string { return "thinking_encrypted" }
@@ -1918,6 +2016,19 @@ func (c TextDeltaChunk) MarshalJSON() ([]byte, error) {
 		Kind string `json:"kind"`
 		Text string `json:"text"`
 	}{Kind: "text_delta", Text: c.Text})
+}
+
+func (TextStopChunk) MarshalJSON() ([]byte, error) { return []byte(`{"kind":"text_stop"}`), nil }
+
+func (c CitationChunk) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Kind     string   `json:"kind"`
+		Citation Citation `json:"citation"`
+	}{Kind: "citation", Citation: c.Citation})
+}
+
+func (c ProviderToolChunk) MarshalJSON() ([]byte, error) {
+	return marshalProviderToolData(c.Provider, c.Data)
 }
 
 func (c ThinkingDeltaChunk) MarshalJSON() ([]byte, error) {
@@ -1996,7 +2107,7 @@ func (c UpstreamRouteChunk) MarshalJSON() ([]byte, error) {
 	}{Kind: "upstream_route", Route: c.Route})
 }
 
-// UnmarshalStreamingChunk strictly decodes any of the 12 StreamingChunk variants.
+// UnmarshalStreamingChunk strictly decodes any of the 15 StreamingChunk variants.
 func UnmarshalStreamingChunk(data []byte) (StreamingChunk, error) {
 	kind, raw, err := decodeTaggedObject(data)
 	if err != nil {
@@ -2016,6 +2127,30 @@ func UnmarshalStreamingChunk(data []byte) (StreamingChunk, error) {
 			return nil, err
 		}
 		return TextDeltaChunk{Text: s}, nil
+	case "text_stop":
+		if err := checkAllowedKeys(raw, allowedKeys("kind")); err != nil {
+			return nil, err
+		}
+		return TextStopChunk{}, nil
+	case "citation":
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "citation")); err != nil {
+			return nil, err
+		}
+		v, ok := raw["citation"]
+		if !ok {
+			return nil, fmt.Errorf("citation missing \"citation\"")
+		}
+		var citation Citation
+		if err := json.Unmarshal(v, &citation); err != nil {
+			return nil, err
+		}
+		return CitationChunk{Citation: citation}, nil
+	case "provider_tool":
+		provider, data, err := decodeProviderToolData(raw)
+		if err != nil {
+			return nil, err
+		}
+		return ProviderToolChunk{Provider: provider, Data: data}, nil
 	case "thinking_delta":
 		if err := checkAllowedKeys(raw, allowedKeys("kind", "text")); err != nil {
 			return nil, err

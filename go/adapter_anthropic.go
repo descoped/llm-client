@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -79,6 +80,8 @@ func NewAnthropicProvider(
 			CapabilityStructuredOutputs,
 			CapabilityMultiTurnReasoning,
 			CapabilityPromptCaching,
+			CapabilityWebSearch,
+			CapabilityWebFetch,
 		)
 	}
 
@@ -282,6 +285,7 @@ func (p *AnthropicProvider) DispatchStream(ctx context.Context, req LlmRequest) 
 	initial := []StreamingChunk{ModelIDChunk{Model: req.Model}}
 	translator := &anthropicStreamTranslator{
 		model:      req.Model,
+		usage:      make(map[string]any),
 		blockKinds: make(map[uint64]string),
 	}
 	return p.egress.spawnSSEStream(ctx, head, initial, translator.translate), nil
@@ -341,6 +345,7 @@ func (p *AnthropicProvider) ListModels(ctx context.Context) ([]ModelInfo, error)
 				displayName = &d
 			}
 			capabilities, _ := jsonMap(obj, "capabilities")
+			serverTools, _ := jsonMap(capabilities, "server_tools")
 			models = append(models, ModelInfo{
 				ID:                id,
 				DisplayName:       displayName,
@@ -349,6 +354,7 @@ func (p *AnthropicProvider) ListModels(ctx context.Context) ([]ModelInfo, error)
 				InputModalities:   publishedInput(capabilities),
 				ReasoningEfforts:  publishedEfforts(capabilities),
 				StructuredOutputs: capabilitySupported(capabilities, "structured_outputs"),
+				WebSearch:         capabilitySupported(serverTools, "web_search"),
 			})
 		}
 
@@ -387,6 +393,49 @@ func anthropicMediaSource(source MediaSource) (map[string]any, error) {
 	return nil, NewInternalError(fmt.Sprintf("unreachable media source %T", source))
 }
 
+// continuesPausedAnswer reports whether an answer can be the last message: with a provider tool in
+// it, Anthropic goes on with it (spec §7).
+func continuesPausedAnswer(msg Message) bool {
+	return msg.Role == RoleAssistant && slices.ContainsFunc(msg.Content, func(block ContentBlock) bool {
+		tool, ok := block.(ProviderToolBlock)
+		return ok && tool.Provider == ProviderKindAnthropic
+	})
+}
+
+// anthropicCitations gives back the citations Anthropic gave, which it wants with their text.
+func anthropicCitations(citations []Citation) []any {
+	var wire []any
+	for _, c := range citations {
+		if c.Encrypted == nil {
+			continue
+		}
+		citedText := ""
+		if c.CitedText != nil {
+			citedText = *c.CitedText
+		}
+		wire = append(wire, map[string]any{
+			"type":            "web_search_result_location",
+			"cited_text":      citedText,
+			"url":             c.URL,
+			"title":           c.Title,
+			"encrypted_index": *c.Encrypted,
+		})
+	}
+	return wire
+}
+
+func anthropicProviderTool(tool ProviderTool) map[string]any {
+	wire := map[string]any{}
+	switch tool.(type) {
+	case WebSearchTool:
+		wire["type"], wire["name"] = "web_search_20250305", "web_search"
+	case WebFetchTool:
+		wire["type"], wire["name"] = "web_fetch_20250910", "web_fetch"
+	}
+	setToolOptions(wire, tool, "blocked_domains")
+	return wire
+}
+
 func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
 	systemText, err := extractSingleSystemText(req.Messages)
 	if err != nil {
@@ -398,8 +447,9 @@ func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
 			nonSystem = append(nonSystem, m)
 		}
 	}
-	if len(nonSystem) == 0 || nonSystem[len(nonSystem)-1].Role != RoleUser {
-		return nil, NewInternalError("Anthropic conversation must end on a user turn")
+	if len(nonSystem) == 0 ||
+		(nonSystem[len(nonSystem)-1].Role != RoleUser && !continuesPausedAnswer(nonSystem[len(nonSystem)-1])) {
+		return nil, NewInternalError("Anthropic conversation must end on a user turn or a paused answer")
 	}
 
 	messages := make([]any, 0, len(nonSystem))
@@ -412,7 +462,15 @@ func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
 		for _, block := range msg.Content {
 			switch b := block.(type) {
 			case TextBlock:
-				blocks = append(blocks, map[string]any{"type": "text", "text": b.Text})
+				wire := map[string]any{"type": "text", "text": b.Text}
+				if citations := anthropicCitations(b.Citations); len(citations) > 0 {
+					wire["citations"] = citations
+				}
+				blocks = append(blocks, wire)
+			case ProviderToolBlock:
+				if b.Provider == ProviderKindAnthropic {
+					blocks = append(blocks, b.Data)
+				}
 			case ImageBlock:
 				source, err := anthropicMediaSource(b.Source)
 				if err != nil {
@@ -480,14 +538,17 @@ func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
 	if req.PromptCaching {
 		body["cache_control"] = map[string]any{"type": "ephemeral"}
 	}
-	if len(req.Tools) > 0 {
-		tools := make([]any, 0, len(req.Tools))
+	if len(req.Tools) > 0 || len(req.ProviderTools) > 0 {
+		tools := make([]any, 0, len(req.Tools)+len(req.ProviderTools))
 		for _, t := range req.Tools {
 			tools = append(tools, map[string]any{
 				"name":         t.Name,
 				"description":  t.Description,
 				"input_schema": t.InputSchema,
 			})
+		}
+		for _, t := range req.ProviderTools {
+			tools = append(tools, anthropicProviderTool(t))
 		}
 		body["tools"] = tools
 	}
@@ -558,10 +619,43 @@ func parseAnthropicUsage(usageVal map[string]any) TokenUsage {
 	cacheRead, _ := jsonTokenCount(usageVal, "cache_read_input_tokens")
 	outputTokens, _ := jsonTokenCount(usageVal, "output_tokens")
 	return TokenUsage{
-		InputTokens:  sumTokenCounts(baseIn, cacheCreate, cacheRead),
-		OutputTokens: outputTokens,
-		CachedTokens: cacheRead,
+		InputTokens:       sumTokenCounts(baseIn, cacheCreate, cacheRead),
+		OutputTokens:      outputTokens,
+		CachedTokens:      cacheRead,
+		WebSearchRequests: anthropicWebSearches(usageVal),
 	}
+}
+
+func anthropicWebSearches(usageVal map[string]any) *uint64 {
+	calls, _ := jsonMap(usageVal, "server_tool_use")
+	if n, ok := jsonTokenCount(calls, "web_search_requests"); ok {
+		return &n
+	}
+	return nil
+}
+
+// parseAnthropicCitation reads a search result that backs a text; other kinds of location have no URL.
+func parseAnthropicCitation(location map[string]any) (Citation, bool) {
+	url := nonEmptyString(location, "url")
+	if ty, _ := jsonString(location, "type"); ty != "web_search_result_location" || url == nil {
+		return Citation{}, false
+	}
+	return Citation{
+		URL:       *url,
+		Title:     nonEmptyString(location, "title"),
+		CitedText: nonEmptyString(location, "cited_text"),
+		Encrypted: nonEmptyString(location, "encrypted_index"),
+	}, true
+}
+
+// isAnthropicProviderTool reports whether a block is of a tool Anthropic runs itself, which is kept
+// whole.
+func isAnthropicProviderTool(blockType string) bool {
+	switch blockType {
+	case "server_tool_use", "web_search_tool_result", "web_fetch_tool_result":
+		return true
+	}
+	return false
 }
 
 func mapAnthropicStopReason(stopReason string, hasReason bool, stopDetails map[string]any) FinishReason {
@@ -575,6 +669,8 @@ func mapAnthropicStopReason(stopReason string, hasReason bool, stopDetails map[s
 		return FinishReasonStopSequence{}
 	case "tool_use":
 		return FinishReasonToolUse{}
+	case "pause_turn":
+		return FinishReasonPaused{}
 	case "refusal":
 		cat, named := jsonString(stopDetails, "category")
 		var reason SafetyCategory
@@ -611,7 +707,10 @@ func parseAnthropicBody(val map[string]any, fallbackModel string) (*LlmResponse,
 			switch ty {
 			case "text":
 				if t, ok := jsonString(b, "text"); ok && t != "" {
-					content = append(content, TextBlock{Text: t})
+					content = append(content, TextBlock{
+						Text:      t,
+						Citations: citationsIn(b, "citations", parseAnthropicCitation),
+					})
 				}
 			case "thinking":
 				text, _ := jsonString(b, "thinking")
@@ -644,6 +743,10 @@ func parseAnthropicBody(val map[string]any, fallbackModel string) (*LlmResponse,
 					Name:  name,
 					Input: input,
 				})
+			default:
+				if isAnthropicProviderTool(ty) {
+					content = append(content, ProviderToolBlock{Provider: ProviderKindAnthropic, Data: b})
+				}
 			}
 		}
 	}
@@ -651,6 +754,13 @@ func parseAnthropicBody(val map[string]any, fallbackModel string) (*LlmResponse,
 	stopReason, hasSR := jsonString(val, "stop_reason")
 	stopDetails, _ := jsonMap(val, "stop_details")
 	finishReason := mapAnthropicStopReason(stopReason, hasSR, stopDetails)
+
+	// A call cut off by the token limit: a stream never closes its block (spec §7).
+	if _, cut := finishReason.(FinishReasonMaxTokens); cut && len(content) > 0 {
+		if last, ok := content[len(content)-1].(ProviderToolBlock); ok && last.Data["type"] == "server_tool_use" {
+			content = content[:len(content)-1]
+		}
+	}
 
 	modelID, ok := jsonString(val, "model")
 	if !ok || modelID == "" {
@@ -667,12 +777,54 @@ func parseAnthropicBody(val map[string]any, fallbackModel string) (*LlmResponse,
 }
 
 type anthropicStreamTranslator struct {
-	model      string
-	baseUsage  TokenUsage
+	model string
+	// usage holds the counts so far: those of message_delta replace those before them.
+	usage      map[string]any
 	blockKinds map[uint64]string
+	text       textBlocks
+	// citations are those of the open text block, which arrive before its text.
+	citations []Citation
+	// providerTool is the open provider tool block, and providerToolInput the fragments of its input.
+	providerTool      map[string]any
+	providerToolInput strings.Builder
+}
+
+// addUsage takes over the counts next reports; one that is no token count is unreported.
+func (t *anthropicStreamTranslator) addUsage(next map[string]any) {
+	for name, value := range next {
+		_, reported := jsonTokenCount(next, name)
+		if name == "server_tool_use" {
+			reported = anthropicWebSearches(next) != nil
+		}
+		if reported {
+			t.usage[name] = value
+		}
+	}
+}
+
+func (t *anthropicStreamTranslator) closeProviderTool(chunks []StreamingChunk) ([]StreamingChunk, error) {
+	data := t.providerTool
+	if data == nil {
+		return chunks, nil
+	}
+	t.providerTool = nil
+	if t.providerToolInput.Len() > 0 {
+		input, err := decodeJSONMap([]byte(t.providerToolInput.String()))
+		if err != nil {
+			return nil, NewParseError("Anthropic server_tool_use.input must be a JSON object")
+		}
+		data["input"] = input
+	}
+	return append(chunks, ProviderToolChunk{Provider: ProviderKindAnthropic, Data: data}), nil
 }
 
 func (t *anthropicStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) {
+	chunks, err := t.translateEvent(ev)
+	t.text.after(chunks)
+	return chunks, err
+}
+
+func (t *anthropicStreamTranslator) translateEvent(ev SSEEvent) ([]StreamingChunk, error) {
 	data := strings.TrimSpace(ev.Data)
 	if data == "" {
 		return nil, nil
@@ -694,7 +846,7 @@ func (t *anthropicStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 				chunks = append(chunks, ModelIDChunk{Model: m})
 			}
 			usageMap, _ := jsonMap(msg, "usage")
-			t.baseUsage = parseAnthropicUsage(usageMap)
+			t.addUsage(usageMap)
 		}
 	case "content_block_start":
 		idx, _ := jsonUint64(val, "index")
@@ -710,6 +862,11 @@ func (t *anthropicStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 				if d, ok := jsonString(cb, "data"); ok {
 					chunks = append(chunks, RedactedThinkingChunk{Data: d})
 				}
+			default:
+				if isAnthropicProviderTool(kind) {
+					t.providerTool = cb
+					t.providerToolInput.Reset()
+				}
 			}
 		}
 	case "content_block_delta":
@@ -718,7 +875,13 @@ func (t *anthropicStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 			switch dt {
 			case "text_delta":
 				if text, ok := jsonString(delta, "text"); ok && text != "" {
-					chunks = append(chunks, TextDeltaChunk{Text: text})
+					idx, _ := jsonUint64(val, "index")
+					chunks = t.text.push(chunks, textBlockKey{idx}, text)
+				}
+			case "citations_delta":
+				location, _ := jsonMap(delta, "citation")
+				if citation, ok := parseAnthropicCitation(location); ok {
+					t.citations = append(t.citations, citation)
 				}
 			case "thinking_delta":
 				if text, ok := jsonString(delta, "thinking"); ok && text != "" {
@@ -730,7 +893,11 @@ func (t *anthropicStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 				}
 			case "input_json_delta":
 				if partial, ok := jsonString(delta, "partial_json"); ok && partial != "" {
-					chunks = append(chunks, ToolUseDeltaChunk{PartialArgs: partial})
+					if t.providerTool != nil {
+						t.providerToolInput.WriteString(partial)
+					} else {
+						chunks = append(chunks, ToolUseDeltaChunk{PartialArgs: partial})
+					}
 				}
 			}
 		}
@@ -742,6 +909,13 @@ func (t *anthropicStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 				chunks = append(chunks, ToolUseStopChunk{})
 			}
 		}
+		if t.text.isOpen(textBlockKey{idx}) {
+			for _, citation := range t.citations {
+				chunks = append(chunks, CitationChunk{Citation: citation})
+			}
+		}
+		t.citations = nil
+		return t.closeProviderTool(chunks)
 	case "message_delta":
 		delta, _ := jsonMap(val, "delta")
 		var finishReason FinishReason
@@ -751,10 +925,8 @@ func (t *anthropicStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 		}
 		var usage *TokenUsage
 		if uMap, ok := jsonMap(val, "usage"); ok {
-			combined := t.baseUsage
-			if out, ok := jsonTokenCount(uMap, "output_tokens"); ok {
-				combined.OutputTokens = out
-			}
+			t.addUsage(uMap)
+			combined := parseAnthropicUsage(t.usage)
 			usage = &combined
 		}
 		chunks = append(chunks, MessageDeltaChunk{
