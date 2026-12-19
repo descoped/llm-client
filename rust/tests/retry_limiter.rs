@@ -9,7 +9,7 @@ use descoped_llm_client::{
     RateLimitReason, ResilientRetry, RetryBudgetParams, RetryContext, RetryDecision, RetryParams,
     RetryPolicy, RetrySource, create_provider,
 };
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -97,13 +97,21 @@ async fn a_panicking_on_success_is_ignored() {
     let base_url = format!("http://{}", listener.local_addr().unwrap());
     let server = std::thread::spawn(move || {
         let (mut conn, _) = listener.accept().unwrap();
-        let mut request = Vec::new();
-        let mut buf = [0u8; 4096];
-        while !request.ends_with(b"}") {
-            let n = conn.read(&mut buf).unwrap();
-            assert_ne!(n, 0, "the request ended early");
-            request.extend_from_slice(&buf[..n]);
+        let mut reader = BufReader::new(conn.try_clone().unwrap());
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            if line.trim_end().is_empty() {
+                break;
+            }
+            if let Some((name, value)) = line.split_once(':')
+                && name.eq_ignore_ascii_case("content-length")
+            {
+                length = value.trim().parse().unwrap();
+            }
         }
+        reader.read_exact(&mut vec![0; length]).unwrap();
         let body = r#"{"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"pong"},"finish_reason":"stop"}]}"#;
         write!(
             conn,

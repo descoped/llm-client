@@ -71,6 +71,8 @@ All notable changes to `descoped/llm-client` are documented here.
   `configuration` error now says so as well.
 - **TypeScript:** `null` for a count, `random` or a decrease factor of the shipped policies and limiter is refused with
   `configuration` instead of read as the default.
+- **TypeScript:** a Gemini `retryDelay` with more digits than a protobuf duration can have is refused before it is parsed
+  as a number, so a hostile body costs no large-integer work. The result is the same.
 - **Go:** refilling a `ResilientRetry` budget whose capacity is near the largest `int` no longer overflows to a negative
   count, and the methods of a zero `ResilientRetry` no longer panic: it never retries.
 - **Python:** a cancellation raised inside a policy's `on_success` closes the response and reports the attempt once.

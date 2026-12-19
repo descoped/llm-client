@@ -292,17 +292,24 @@ final class RetryLimiterTest {
         }
     }
 
-    /** Reads one request to the end of its JSON body and answers it with {@code 200} and {@code body}. */
+    /** Reads one request, its body included, and answers it with {@code 200} and {@code body}. */
     private static void answerOnce(ServerSocket listener, byte[] body) throws Exception {
         try (Socket conn = listener.accept()) {
             InputStream in = conn.getInputStream();
-            StringBuilder request = new StringBuilder();
-            byte[] buf = new byte[4096];
-            while (request.isEmpty() || request.charAt(request.length() - 1) != '}') {
-                int n = in.read(buf);
-                assertTrue(n > 0, "the request ended early");
-                request.append(new String(buf, 0, n, StandardCharsets.ISO_8859_1));
+            StringBuilder head = new StringBuilder();
+            while (head.indexOf("\r\n\r\n") < 0) {
+                int b = in.read();
+                assertTrue(b >= 0, "the request ended early");
+                head.append((char) b);
             }
+            int length =
+                    head.toString()
+                            .lines()
+                            .filter(l -> l.regionMatches(true, 0, "content-length:", 0, 15))
+                            .mapToInt(l -> Integer.parseInt(l.substring(15).trim()))
+                            .findFirst()
+                            .orElseThrow();
+            assertEquals(length, in.readNBytes(length).length);
             OutputStream out = conn.getOutputStream();
             out.write(
                     ("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\n"
