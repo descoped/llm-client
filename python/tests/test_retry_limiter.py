@@ -6,6 +6,7 @@ timers."""
 from __future__ import annotations
 
 import asyncio
+import gc
 import time
 from typing import Any, cast
 
@@ -101,6 +102,20 @@ async def test_a_raising_policy_stops_with_the_attempts_error() -> None:
     assert err is not None and err.kind == "http", err
     assert len(attempts) == 1
     assert attempts[0].retry is None
+
+
+class _Async:
+    async def decide(self, context: RetryContext) -> RetryDecision:
+        return RetryDecisionRetry(delay_ms=0, source=RetrySource.BACKOFF)
+
+
+async def test_an_async_policy_ends_as_internal() -> None:
+    # Python's own warning names the mistake, so the client does not silence it.
+    with pytest.warns(RuntimeWarning, match="never awaited"):
+        err, attempts = await _dispatch_observed(retry_policy=cast("Any", _Async()))
+        gc.collect()
+    assert err is not None and err.kind == "internal", err
+    assert len(attempts) == 1
 
 
 @pytest.mark.parametrize(

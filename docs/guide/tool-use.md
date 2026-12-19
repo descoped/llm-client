@@ -72,7 +72,8 @@ non-`tool_result` block to `Message.tool_results` fails with `configuration`.
   `functionResponse.name` from prior `tool_use` blocks and fails with `internal` if a `tool_use_id` is unknown.
 - **Truncated tool calls and finish reasons.** A tool call cut off by `max_tokens`, or by a content filter on
   the OpenAI-family kinds, is dropped, and the response keeps that finish reason. A stream drops an unfinished call
-  under `stop_sequence` and `filtered` on every kind. Calls that were complete before the cut are
+  under `stop_sequence` and `filtered` on every kind. On `anthropic`, `dispatch` cannot tell a cut-off call from one
+  completed exactly at `max_tokens`, so it drops both. Calls that were complete before the cut are
   kept, so check `finish_reason` before running the tools: a later call may be missing. Unterminated streaming tool
   calls under any other finish reason fail aggregation with `parse`; see [Streaming](streaming.md). Completed tool calls
   normalize `end_turn` to `tool_use`.
