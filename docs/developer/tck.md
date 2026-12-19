@@ -32,7 +32,7 @@ Files under `tck/vectors/` hold deterministic test cases that each language exec
 | `retry-policy.json` | Shipped policy construction and `decide` (budgets, equal-jitter backoff with a fixed `random`, hint caps, `max_elapsed`), `retry-after-ms` and `Retry-After` delay hints, and the `429` reason per provider kind. |
 | `safe-headers.json` | `capture_safe_headers` allowlist matching, secret omission, duplicate value joining, and `<non-ascii>` rendering. |
 | `schema-dialect.json` | `validate_dialect` (each refused keyword, format, `$ref` rule and limit, at its JSON pointer), OpenAI `is_strict_conformant`, and `coerce_via_tool_use` / `extract_coerced_response` round-trips. |
-| `sse-parser.json` | LF and CRLF framing, split chunks, multi-line `data:`, comments, BOM handling, EOF flush, `>1 MiB` line refusal (also for a line that never ends), and the 32 MiB event cap. |
+| `sse-parser.json` | LF and CRLF framing, split chunks and split characters, multi-line `data:`, comments, BOM handling, EOF flush, `>1 MiB` line refusal (also for a line that never ends), and the 32 MiB event cap. |
 | `stream-aggregator.json` | `StreamAggregator` state machine, split deltas, signed thinking, tool-use promotion, and `AggregatorError` variants. |
 
 ## Layer 2 wire scenarios and loopback server
@@ -45,9 +45,9 @@ Files under `tck/wire/` script real HTTP and SSE exchanges against a standalone 
 | `gemini.json` | `generateContent` unary and `?alt=sse` streaming, `thoughtSignature` echo, tool-name recovery, safety filtering, encoded path segments, and `ResilientRetry` backoff on a `503`. |
 | `list-models.json` | `list_models` across all five adapters, pagination, Vertex refusal, `429` retry, `302` refusal, and pagination cycle or page-cap errors. |
 | `openai-chat.json` | Chat Completions over loopback and Azure deployment URLs, streaming usage, tool-name deduplication, refusal parity, body size caps, and Azure's `retry-after-ms`. |
-| `openai-responses.json` | Responses API unary and SSE calls, `429` retry and exhaustion, the shipped and scripted retry policies, quota `429`s, recording and AIMD limiters, timeouts, keep-alives, cancellation, `302` refusal, observer events, and stream abandonment. |
+| `openai-responses.json` | Responses API unary and SSE calls, `429` retry and exhaustion, the shipped and scripted retry policies, quota `429`s, recording and AIMD limiters, timeouts, keep-alives, cancellation, broken connections, `302` refusal, observer events, and stream abandonment. |
 | `openrouter.json` | Attribution headers, provider preferences, `upstream_route` cost and receipt projection, `402` configuration errors, and `502` transient errors. |
-| `preflight.json` | Zero-network (`exchanges: []`) preflight refusals for cancellation, empty models, `min_output_tokens`, blank and duplicate tool names, schema dialect, `top_k` on each OpenAI-family kind, and capabilities. |
+| `preflight.json` | Zero-network (`exchanges: []`) preflight refusals for cancellation, empty models, `min_output_tokens`, blank and duplicate tool names, schema dialect, `top_k` on each OpenAI-family kind, and capabilities, and the order of the checks. |
 
 Each language runner starts `llm-client-tck-server --wire-dir tck/wire --port 0`, reads `TCK_SERVER_URL` from stdout,
 and runs every scenario through an isolated HTTP session.
@@ -59,11 +59,26 @@ and runs every scenario through an isolated HTTP session.
    The method matches case-sensitively; a header or query key sent twice or a malformed query escape fails; when a
    scenario checks the body, it must be UTF-8 JSON in the RFC 8259 grammar with no duplicate keys, and numbers compare
    exactly (`64` does not match `64.0`). It
-   then replies with scripted statuses, header delays, bodies, or timed chunked SSE frames.
+   then replies with scripted statuses, header delays, bodies, or timed chunked SSE frames, or closes the connection
+   before the answer or its body is complete.
 3. The runner calls `POST /__tck/session/<session_id>/verify` to assert that the completed exchange count matches the
    scenario and that the server recorded zero request mismatches.
 4. The runner checks client-side assertions on the typed response, model list, error variant, and observer
    `attempts` and `call_end` events. A stream must deliver exactly the chunks in `expected.chunks`, before an error too.
+
+## What the suite does not prove
+
+Some rules cannot be shown by a request, a response or a return value, or not the same way on every run. Each language
+proves these in its own tests:
+
+- Secret bytes are wiped when a provider or credential is closed.
+- A plain `http://` request never goes through a proxy.
+- A request holding text that is not well-formed Unicode is refused; a fixture cannot carry such text.
+- The limiter's timers work, and threads that wait for it are served in order.
+- Calls on several threads share one retry budget.
+- A caller's own limiter or retry policy that throws is contained as the specification says.
+
+How real vendors answer is checked by the live runs (see [CI and releases](ci-and-releases.md)).
 
 ## Manifest and parity gate
 

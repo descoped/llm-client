@@ -433,6 +433,9 @@ def _run_sse_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -
                 ]
             else:
                 pushes = [chunk.encode("utf-8") for chunk in case["chunks"]]
+                if "push_bytes" in case:
+                    data, size = b"".join(pushes), int(case["push_bytes"])
+                    pushes = [data[i : i + size] for i in range(0, len(data), size)]
             events: list[SseEvent] = []
             for push in pushes:
                 events.extend(parser.push_bytes(push))

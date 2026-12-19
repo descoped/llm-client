@@ -55,6 +55,7 @@ import io.descoped.llm.client.streaming.SseEvent;
 import io.descoped.llm.client.streaming.SseParser;
 import io.descoped.llm.client.streaming.StreamAggregator;
 import io.descoped.llm.client.streaming.StreamingChunk;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -504,10 +505,24 @@ final class TckConformanceTest {
                         events.addAll(parser.finish());
                     }
                 } else {
+                    List<byte[]> pushes = new ArrayList<>();
                     for (JsonValue ch : c.getArray("chunks").orElseThrow().elements()) {
-                        events.addAll(
-                                parser.pushBytes(
-                                        ch.asString().orElseThrow().getBytes(StandardCharsets.UTF_8)));
+                        pushes.add(ch.asString().orElseThrow().getBytes(StandardCharsets.UTF_8));
+                    }
+                    Optional<JsonValue.JsonNumber> pushBytes = c.getNumber("push_bytes");
+                    if (pushBytes.isPresent()) {
+                        int size = Math.toIntExact(pushBytes.get().exactLong().orElseThrow());
+                        ByteArrayOutputStream joined = new ByteArrayOutputStream();
+                        pushes.forEach(joined::writeBytes);
+                        byte[] input = joined.toByteArray();
+                        for (int start = 0; start < input.length; start += size) {
+                            int length = Math.min(size, input.length - start);
+                            events.addAll(parser.pushBytes(input, start, length));
+                        }
+                    } else {
+                        for (byte[] push : pushes) {
+                            events.addAll(parser.pushBytes(push));
+                        }
                     }
                     events.addAll(parser.finish());
                 }

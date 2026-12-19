@@ -110,6 +110,13 @@
         "ok": true,
         "events": [{ "event": null, "data": "a" }]
       }
+    },
+    {
+      "id": "vectors/sse/split-into-single-bytes",
+      "description": "Input fed one byte at a time, so that characters of 2, 3 and 4 bytes and CRLF are split between pushes, parses as it does whole",
+      "push_bytes": 1,
+      "chunks": ["event: note\r\ndata: pæ – 🎈\r\n\r\ndata: b\n\n"],
+      "expected": { "ok": true, "events": [{ "event": "note", "data": "pæ – 🎈" }, { "event": null, "data": "b" }] }
     }
   ]
 }

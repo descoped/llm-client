@@ -183,7 +183,10 @@ def validate_wire_suite(path: pathlib.Path, doc: Any) -> list[str]:
                 rs = ex.get("response")
                 if not isinstance(er, dict) or not er.get("method") or not er.get("path"):
                     errors.append(f"{path} ({sid}) exchange[{idx}]: missing method/path")
-                if not isinstance(rs, dict) or not isinstance(rs.get("status"), int):
+                if not isinstance(rs, dict) or (
+                    rs.get("break_connection") != "before_head"
+                    and not isinstance(rs.get("status"), int)
+                ):
                     errors.append(f"{path} ({sid}) exchange[{idx}]: missing integer status")
         expected = sc.get("expected")
         if not isinstance(expected, dict) or expected.get("outcome") not in VALID_OUTCOMES:

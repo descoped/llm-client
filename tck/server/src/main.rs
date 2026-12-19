@@ -33,11 +33,22 @@ struct StreamChunkSpec {
 
 #[derive(Debug, Clone)]
 struct ResponseSpec {
+    /// `0` when the connection breaks before the head.
     status: u16,
     delay_headers_ms: u64,
     headers: BTreeMap<String, String>,
     body_bytes: Option<Vec<u8>>,
     stream_chunks: Option<Vec<StreamChunkSpec>>,
+    break_connection: Option<BreakConnection>,
+}
+
+/// Where the server closes the connection before the response is complete (RFC 9112 section 8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BreakConnection {
+    /// The request is read and nothing is answered.
+    BeforeHead,
+    /// The last byte of a `Content-Length` body, or the last chunk of a chunked one, is missing.
+    InBody,
 }
 
 #[derive(Debug, Clone)]
@@ -145,14 +156,28 @@ fn parse_scenario(val: &JsonValue) -> Result<Scenario, String> {
         let resp_v = ex
             .get("response")
             .ok_or_else(|| format!("scenario {id} exchange missing response"))?;
-        let status_raw = resp_v
-            .get("status")
-            .and_then(JsonValue::as_u64)
-            .ok_or("response missing status")?;
-        let status = u16::try_from(status_raw)
-            .ok()
-            .filter(|code| (100..=599).contains(code))
-            .ok_or_else(|| format!("response status out of HTTP range: {status_raw}"))?;
+        let break_connection = match resp_v.get("break_connection").map(JsonValue::as_str) {
+            None => None,
+            Some(Some("before_head")) => Some(BreakConnection::BeforeHead),
+            Some(Some("in_body")) => Some(BreakConnection::InBody),
+            Some(_) => {
+                return Err(format!(
+                    "scenario {id}: break_connection must be before_head or in_body"
+                ));
+            }
+        };
+        let status = if break_connection == Some(BreakConnection::BeforeHead) {
+            0
+        } else {
+            let status_raw = resp_v
+                .get("status")
+                .and_then(JsonValue::as_u64)
+                .ok_or("response missing status")?;
+            u16::try_from(status_raw)
+                .ok()
+                .filter(|code| (100..=599).contains(code))
+                .ok_or_else(|| format!("response status out of HTTP range: {status_raw}"))?
+        };
         let delay_headers_ms = optional_u64(resp_v, "delay_headers_ms")?;
         let headers = string_map(resp_v.get("headers"), true)?;
         let mut body_bytes = if let Some(bj) = resp_v.get("body_json") {
@@ -209,6 +234,7 @@ fn parse_scenario(val: &JsonValue) -> Result<Scenario, String> {
                 headers,
                 body_bytes,
                 stream_chunks,
+                break_connection,
             },
         });
     }
@@ -710,6 +736,11 @@ fn handle_connection(mut stream: TcpStream, state: Arc<ServerState>) {
             thread::sleep(Duration::from_millis(response_spec.delay_headers_ms));
         }
 
+        if response_spec.break_connection == Some(BreakConnection::BeforeHead) {
+            return;
+        }
+        let cut = response_spec.break_connection == Some(BreakConnection::InBody);
+
         if let Some(chunks) = response_spec.stream_chunks {
             let mut head = format!(
                 "HTTP/1.1 {} {}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n",
@@ -744,8 +775,10 @@ fn handle_connection(mut stream: TcpStream, state: Arc<ServerState>) {
                     return;
                 }
             }
-            let _ = stream.write_all(b"0\r\n\r\n");
-            let _ = stream.flush();
+            if !cut {
+                let _ = stream.write_all(b"0\r\n\r\n");
+                let _ = stream.flush();
+            }
         } else {
             let body = response_spec.body_bytes.unwrap_or_default();
             let mut head = format!(
@@ -759,7 +792,8 @@ fn handle_connection(mut stream: TcpStream, state: Arc<ServerState>) {
             }
             head.push_str("\r\n");
             let _ = stream.write_all(head.as_bytes());
-            let _ = stream.write_all(&body);
+            let sent = body.len().saturating_sub(usize::from(cut));
+            let _ = stream.write_all(&body[..sent]);
             let _ = stream.flush();
         }
         return;
@@ -1104,6 +1138,41 @@ mod tests {
         .unwrap();
         let err = parse_scenario(&scenario).unwrap_err();
         assert!(err.contains("stream_chunk data must not be empty"), "{err}");
+    }
+
+    #[test]
+    fn scenario_that_breaks_the_connection_is_parsed() {
+        let parse = |response: &str| {
+            let scenario = json::parse(&format!(
+                r#"{{"id":"s","exchanges":[{{"expect_request":{{"method":"POST","path":"/p"}},
+                "response":{response}}}]}}"#
+            ))
+            .unwrap();
+            parse_scenario(&scenario).map(|s| {
+                (
+                    s.exchanges[0].response.status,
+                    s.exchanges[0].response.break_connection,
+                )
+            })
+        };
+        assert_eq!(
+            parse(r#"{"break_connection":"before_head"}"#),
+            Ok((0, Some(BreakConnection::BeforeHead)))
+        );
+        assert_eq!(
+            parse(r#"{"status":200,"break_connection":"in_body"}"#),
+            Ok((200, Some(BreakConnection::InBody)))
+        );
+        assert!(
+            parse(r#"{"break_connection":"in_body"}"#)
+                .unwrap_err()
+                .contains("status")
+        );
+        assert!(
+            parse(r#"{"status":200,"break_connection":"later"}"#)
+                .unwrap_err()
+                .contains("break_connection")
+        );
     }
 
     #[test]

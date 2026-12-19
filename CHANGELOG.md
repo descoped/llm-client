@@ -40,6 +40,10 @@ All notable changes to `descoped/llm-client` are documented here.
   OpenAI, Anthropic and OpenRouter document (Gemini documents `xhigh`). The level goes to the vendor as it is, and a
   level the model does not have surfaces as the vendor's `400`.
 - **Live tests:** `openrouter` runs the extra checks the direct vendors run, prompt caching apart.
+- **TCK and spec:** the test server can close a connection before the answer or before its body is complete
+  (`break_connection`). The spec now says what all five languages do: an answer cut off on the wire is an `http` error,
+  also when its last event had arrived, and a `POST` is sent once per attempt. New cases also pin the order of the pre-flight
+  checks, SSE input split inside a character, and an `AimdLimiter` pause that ends.
 - **TCK:** a scenario that checks the request states the whole JSON body (`expect_request.body`), so a field that is
   missing, different or not expected fails. It replaces `body_contains` and `body_absent_keys`, which missed a field
   nobody had listed. New cases cover each form of `tool_choice`, strict and non-strict tools, replayed tool calls with a

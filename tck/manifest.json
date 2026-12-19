@@ -391,7 +391,8 @@
         "vectors/sse/event-of-32-full-lines-accepted",
         "vectors/sse/err-event-exceeds-32mib",
         "vectors/sse/leading-bom-discarded",
-        "vectors/sse/bom-only-at-stream-start"
+        "vectors/sse/bom-only-at-stream-start",
+        "vectors/sse/split-into-single-bytes"
       ]
     },
     {
@@ -453,7 +454,8 @@
         "wire/anthropic/context-window-exceeded-unary",
         "wire/anthropic/context-window-exceeded-stream",
         "wire/anthropic/refusal-other-category",
-        "wire/anthropic/refusal-null-category"
+        "wire/anthropic/refusal-null-category",
+        "wire/anthropic/err-stream-cut-off-after-its-last-event"
       ]
     },
     {
@@ -512,7 +514,8 @@
         "wire/gemini/finish-reason-blocklist",
         "wire/gemini/finish-reason-prohibited-content",
         "wire/gemini/finish-reason-spii",
-        "wire/gemini/finish-reason-other"
+        "wire/gemini/finish-reason-other",
+        "wire/gemini/err-stream-cut-off-after-its-last-event"
       ]
     },
     {
@@ -660,7 +663,12 @@
         "wire/openai-responses/request-named-tool-after-tool-results",
         "wire/openai-responses/request-no-tool-json-schema",
         "wire/openai-responses/null-tool-arguments-unary",
-        "wire/openai-responses/null-tool-arguments-stream"
+        "wire/openai-responses/null-tool-arguments-stream",
+        "wire/openai-responses/err-connection-closed-before-head",
+        "wire/openai-responses/resilient-retries-connection-closed-before-head",
+        "wire/openai-responses/err-body-cut-off",
+        "wire/openai-responses/aimd-admits-when-the-pause-ends",
+        "wire/openai-responses/err-stream-cut-off-after-its-last-event"
       ]
     },
     {
@@ -700,7 +708,8 @@
         "wire/openrouter/err-400-provider-message-top-level",
         "wire/openrouter/err-400-provider-message-not-json",
         "wire/openrouter/null-tool-arguments-unary",
-        "wire/openrouter/null-tool-arguments-stream"
+        "wire/openrouter/null-tool-arguments-stream",
+        "wire/openrouter/err-stream-cut-off-after-its-last-event"
       ]
     },
     {
@@ -728,7 +737,10 @@
         "wire/preflight/err-blank-model-next-line",
         "wire/preflight/tool-name-zero-width-no-break-space-not-blank",
         "wire/preflight/tool-name-unit-separator-not-blank",
-        "wire/preflight/err-closed-provider"
+        "wire/preflight/err-closed-provider",
+        "wire/preflight/order-cancelled-before-model",
+        "wire/preflight/order-tool-names-before-capability",
+        "wire/preflight/order-capability-before-schema"
       ]
     }
   ],
