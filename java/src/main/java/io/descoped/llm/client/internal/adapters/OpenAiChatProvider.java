@@ -279,7 +279,8 @@ public final class OpenAiChatProvider implements LlmProvider {
         checkNotClosed();
         Preflight.check(this, request, false, cancel);
         byte[] payload =
-                AdapterSupport.jsonBody(buildBody(request, false, dialect, egress.options()));
+                AdapterSupport.jsonBody(
+                        buildBody(request, false, dialect, profile, egress.options()));
         URI uri = endpointUri();
 
         String model = request.model();
@@ -317,7 +318,8 @@ public final class OpenAiChatProvider implements LlmProvider {
         checkNotClosed();
         Preflight.check(this, request, true, cancel);
         byte[] payload =
-                AdapterSupport.jsonBody(buildBody(request, true, dialect, egress.options()));
+                AdapterSupport.jsonBody(
+                        buildBody(request, true, dialect, profile, egress.options()));
         URI uri = endpointUri();
 
         HttpEgress.StreamHead head =
@@ -398,7 +400,11 @@ public final class OpenAiChatProvider implements LlmProvider {
     }
 
     private static JsonValue.JsonObject buildBody(
-            LlmRequest request, boolean stream, ChatDialect dialect, ClientOptions options) {
+            LlmRequest request,
+            boolean stream,
+            ChatDialect dialect,
+            ProviderProfile profile,
+            ClientOptions options) {
         List<JsonValue> wireMessages = new ArrayList<>();
         for (Message msg : request.messages()) {
             switch (msg.role()) {
@@ -514,13 +520,15 @@ public final class OpenAiChatProvider implements LlmProvider {
                                 obj.put("reasoning", reasoning.toString());
                             }
                         }
-                        case GENERIC_COMPAT -> {
+                        // Servers differ in the field they take, and some refuse an unknown one:
+                        // only the field the profile names (never set on Azure) is sent.
+                        case GENERIC_COMPAT, AZURE -> {
                             if (!reasoning.isEmpty()) {
-                                obj.put("reasoning_content", reasoning.toString());
+                                profile.reasoningField()
+                                        .ifPresent(
+                                                f -> obj.put(f.wireValue(), reasoning.toString()));
                             }
                         }
-                        // Azure returns no reasoning text and is sent none.
-                        case AZURE -> {}
                     }
                     wireMessages.add(obj.build());
                 }
