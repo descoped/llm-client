@@ -102,6 +102,63 @@ async fn a_delay_that_is_not_whole_milliseconds_ends_as_internal() {
     assert_eq!(attempts.len(), 1);
 }
 
+#[test]
+fn the_retry_budget_is_shared_and_never_overdrawn_across_threads() {
+    // 64 threads decide a `transient` retry at once on clones of one policy: the budget of 50
+    // pays for exactly 10 retries at a cost of 5 (spec §6.2.3, "Taking tokens is atomic").
+    let policy = ResilientRetry::new(
+        RetryParams {
+            random: Arc::new(|| 0.0),
+            ..RetryParams::default()
+        },
+        Duration::from_secs(120),
+        RetryBudgetParams {
+            capacity: 50,
+            retry_cost: 5,
+            success_credit: 1,
+        },
+    )
+    .unwrap();
+    let context = RetryContext {
+        operation: Operation::Dispatch,
+        provider: "p".to_string(),
+        provider_kind: ProviderKind::Gemini,
+        model: Some("m".to_string()),
+        attempt: 1,
+        elapsed: Duration::ZERO,
+        error: LlmProviderError::Transient {
+            status: 503,
+            detail: String::new(),
+        },
+        retry_after: None,
+    };
+    let barrier = std::sync::Barrier::new(64);
+    let granted = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..64)
+            .map(|_| {
+                let policy = policy.clone();
+                let (barrier, context) = (&barrier, &context);
+                scope.spawn(move || {
+                    barrier.wait();
+                    matches!(policy.decide(context), RetryDecision::Retry { .. })
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap())
+            .filter(|&retried| retried)
+            .count()
+    });
+    assert_eq!(granted, 10);
+    assert_eq!(policy.budget_tokens(), 0);
+    let copy = policy.clone();
+    for _ in 0..5 {
+        copy.on_success(&call("m"));
+    }
+    assert_eq!(policy.budget_tokens(), 5, "a clone shares the budget");
+}
+
 #[tokio::test]
 async fn resilient_retry_retries_a_transport_error_before_any_head() {
     let policy = ResilientRetry::new(
