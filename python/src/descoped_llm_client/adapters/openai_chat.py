@@ -15,6 +15,7 @@ from descoped_llm_client.adapters._common import (
     as_token_count,
     classify_generic_status,
     encode_path_segment,
+    is_openai_context_overflow,
     is_openai_quota_code,
     json_body,
     json_in_string,
@@ -319,15 +320,18 @@ class OpenAiChatProvider(LlmProvider):
             if not isinstance(val, dict):
                 raise LlmProviderError.parse("invalid Chat Completions JSON: root must be object")
             err_obj = val.get("error")
+            raw_error = raw_body.decode("utf-8", errors="replace")
             if not isinstance(err_obj, dict) and is_openrouter:
                 # A provider that failed after part of the answer: the error is on the choice.
                 choices = val.get("choices")
                 choice = choices[0] if isinstance(choices, list) and choices else None
                 err_obj = choice.get("error") if isinstance(choice, dict) else None
+                # The detail of an error without a message: never the partial answer beside it.
+                raw_error = json.dumps({"error": err_obj})
             if isinstance(err_obj, dict):
                 raise _classify_chat_error_object(
                     err_obj,
-                    raw_body.decode("utf-8", errors="replace"),
+                    raw_error,
                     model=model,
                     is_openrouter=is_openrouter,
                 )
@@ -896,10 +900,8 @@ def _classify_chat_error_object(
         or_err = _classify_openrouter_error_object(status, err_obj, raw, model)
         if or_err is not None:
             return or_err
-    if status is None or status == 400:
-        classified = parse_openai_error(400, json.dumps({"error": err_obj}).encode(), model)
-        if isinstance(classified, LlmProviderError):
-            return classified
+    if (status is None or status == 400) and is_openai_context_overflow(code, err_ty, msg):
+        return LlmProviderError.context_exceeded(model=model)
     quota = not is_openrouter and is_openai_quota_code(code)
     if quota or status == 429 or err_ty == "rate_limit_error" or code == "rate_limit_exceeded":
         return LlmProviderError.rate_limited(

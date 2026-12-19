@@ -212,9 +212,14 @@ export class OpenAiChatProvider implements LlmProvider {
         // A provider that failed after part of the answer: OpenRouter puts the error on the choice.
         const choiceErr =
           isOpenRouter && Array.isArray(choices) ? asRecord(asRecord(choices[0])?.["error"]) : undefined;
-        const errObj = asRecord(root?.["error"]) ?? choiceErr;
-        if (errObj !== undefined) {
-          throw classifyChatErrorObject(errObj, raw, request.model, isOpenRouter);
+        const bodyErr = asRecord(root?.["error"]);
+        if (bodyErr !== undefined) {
+          throw classifyChatErrorObject(bodyErr, raw, request.model, isOpenRouter);
+        }
+        if (choiceErr !== undefined) {
+          // Only the error, never the partial answer beside it, can end up in the detail.
+          const error = new TextEncoder().encode(JSON.stringify({ error: choiceErr }));
+          throw classifyChatErrorObject(choiceErr, error, request.model, isOpenRouter);
         }
         return parseChatBody(val, request.model, isOpenRouter);
       },
