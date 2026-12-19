@@ -161,68 +161,6 @@
       }
     },
     {
-      "id": "wire/openrouter/err-502-null-provider-name-configuration",
-      "description": "OpenRouter 502 whose provider_name is JSON null counts as without provider_name: configuration",
-      "mode": "unary",
-      "profile": {
-        "id": "openrouter-tck",
-        "kind": "openrouter",
-        "base_url_suffix": "/api/v1"
-      },
-      "credential": {
-        "kind": "api_key",
-        "key": "sk-or-tck"
-      },
-      "request": {
-        "model": "openai/gpt-6.2-sol",
-        "messages": [
-          {
-            "role": "user",
-            "content": [
-              {
-                "kind": "text",
-                "text": "Upstream down"
-              }
-            ]
-          }
-        ],
-        "max_tokens": 32,
-        "tools": [],
-        "response_format": {
-          "kind": "auto"
-        },
-        "sampling": {}
-      },
-      "exchanges": [
-        {
-          "expect_request": {
-            "method": "POST",
-            "path": "/api/v1/chat/completions"
-          },
-          "response": {
-            "status": 502,
-            "headers": {
-              "content-type": "application/json"
-            },
-            "body_json": {
-              "error": {
-                "message": "Upstream error",
-                "metadata": {
-                  "provider_name": null
-                }
-              }
-            }
-          }
-        }
-      ],
-      "expected": {
-        "outcome": "error",
-        "error": {
-          "kind": "configuration"
-        }
-      }
-    },
-    {
       "id": "wire/openrouter/err-403-null-reasons-status",
       "description": "OpenRouter 403 whose moderation reasons is JSON null is not moderation: status",
       "mode": "unary",
@@ -288,7 +226,7 @@
     },
     {
       "id": "wire/openrouter/err-200-error-body-upstream-transient",
-      "description": "A 200 OK whose body holds only an error object (the upstream provider failed after headers) is an upstream failure, classified like the stream's error chunk: 502 with provider_name is transient",
+      "description": "A 200 OK whose body holds only an error object (the upstream provider failed after headers) is an upstream failure, classified like the stream's error chunk",
       "mode": "unary",
       "profile": {
         "id": "openrouter-tck",
@@ -1690,6 +1628,562 @@
           "upstream_route": {
             "provider_receipt": "gen-or-t"
           }
+        }
+      }
+    },
+    {
+      "id": "wire/openrouter/err-502-provider-unavailable",
+      "description": "OpenRouter's typed 502: the model is down or answered invalidly. No provider_name is documented for it",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions"
+          },
+          "response": {
+            "status": 502,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "code": 502,
+                "message": "Provider returned error",
+                "metadata": {
+                  "error_type": "provider_unavailable"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "transient",
+          "status": 502,
+          "detail": "Provider returned error"
+        }
+      }
+    },
+    {
+      "id": "wire/openrouter/err-400-typed-context-length-exceeded",
+      "description": "OpenRouter's typed context_length_exceeded, whose message has none of the known phrases",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions"
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "code": 400,
+                "message": "Provider returned error",
+                "metadata": {
+                  "error_type": "context_length_exceeded"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "context_exceeded",
+          "model": "openai/gpt-6.2-sol"
+        }
+      }
+    },
+    {
+      "id": "wire/openrouter/err-403-typed-content-policy-violation",
+      "description": "OpenRouter's typed 403 for content flagged by a filter: filtered, also without moderation reasons",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions"
+          },
+          "response": {
+            "status": 403,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "code": 403,
+                "message": "Provider returned error",
+                "metadata": {
+                  "error_type": "content_policy_violation",
+                  "provider_name": "Google"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "filtered"
+        }
+      }
+    },
+    {
+      "id": "wire/openrouter/err-403-typed-refusal",
+      "description": "OpenRouter's typed 403 for a model refusal the provider reports as an error: filtered",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions"
+          },
+          "response": {
+            "status": 403,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "code": 403,
+                "message": "The model declined to answer",
+                "metadata": {
+                  "error_type": "refusal"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "filtered"
+        }
+      }
+    },
+    {
+      "id": "wire/openrouter/err-200-choice-error",
+      "description": "A provider fails after part of the answer: the 200 body carries the error on its choice, beside the partial text. It is a failure, as it is on a stream",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "choices": [
+                {
+                  "message": {
+                    "role": "assistant",
+                    "content": "partial output"
+                  },
+                  "finish_reason": "error",
+                  "error": {
+                    "code": 502,
+                    "message": "Provider disconnected mid-stream",
+                    "metadata": {
+                      "error_type": "provider_unavailable"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "transient",
+          "status": 502,
+          "detail": "Provider disconnected mid-stream"
+        }
+      }
+    },
+    {
+      "id": "wire/openrouter/err-stream-502-without-metadata",
+      "description": "The error chunk of a provider that disconnects mid-answer: the text before it, then transient",
+      "mode": "stream",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\":\"gen-1\",\"object\":\"chat.completion.chunk\",\"created\":1765000000,\"model\":\"openai/gpt-6.2-sol\",\"provider\":\"OpenAI\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Hel\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"gen-1\",\"object\":\"chat.completion.chunk\",\"created\":1765000000,\"model\":\"openai/gpt-6.2-sol\",\"provider\":\"OpenAI\",\"error\":{\"code\":502,\"message\":\"Provider disconnected unexpectedly\"},\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\"},\"finish_reason\":\"error\"}]}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "openai/gpt-6.2-sol"
+          },
+          {
+            "kind": "model_id",
+            "model": "openai/gpt-6.2-sol"
+          },
+          {
+            "kind": "upstream_route",
+            "route": {
+              "provider_receipt": "gen-1"
+            }
+          },
+          {
+            "kind": "text_delta",
+            "text": "Hel"
+          }
+        ],
+        "error": {
+          "kind": "transient",
+          "status": 502,
+          "detail": "Provider disconnected unexpectedly"
+        }
+      }
+    },
+    {
+      "id": "wire/openrouter/err-stream-429-typed",
+      "description": "The error chunk of a provider's rate limit: the text before it, then rate_limited",
+      "mode": "stream",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\":\"gen-1\",\"object\":\"chat.completion.chunk\",\"created\":1765000000,\"model\":\"openai/gpt-6.2-sol\",\"provider\":\"OpenAI\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Hel\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"gen-1\",\"object\":\"chat.completion.chunk\",\"created\":1765000000,\"model\":\"openai/gpt-6.2-sol\",\"provider\":\"OpenAI\",\"error\":{\"code\":429,\"message\":\"Rate limit exceeded\",\"metadata\":{\"error_type\":\"rate_limit_exceeded\"}},\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\"},\"finish_reason\":\"error\"}]}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "openai/gpt-6.2-sol"
+          },
+          {
+            "kind": "model_id",
+            "model": "openai/gpt-6.2-sol"
+          },
+          {
+            "kind": "upstream_route",
+            "route": {
+              "provider_receipt": "gen-1"
+            }
+          },
+          {
+            "kind": "text_delta",
+            "text": "Hel"
+          }
+        ],
+        "error": {
+          "kind": "rate_limited",
+          "reason": "rate"
+        }
+      }
+    },
+    {
+      "id": "wire/openrouter/err-200-error-body-context-exceeded",
+      "description": "A prompt that is too long, in the 200 body OpenRouter sends once the headers are out: classified by its message as the 400 response with the same body is",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Summarise this"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "gen-or-failed",
+              "error": {
+                "code": 400,
+                "message": "This endpoint's maximum context length is 128000 tokens. However, you requested about 200032 tokens (200000 of text input, 32 in the output). Please reduce the length of either one.",
+                "metadata": {
+                  "provider_name": null
+                }
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "context_exceeded",
+          "model": "openai/gpt-6.2-sol"
         }
       }
     }

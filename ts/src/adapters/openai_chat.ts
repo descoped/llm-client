@@ -207,9 +207,19 @@ export class OpenAiChatProvider implements LlmProvider {
             `invalid Chat Completions JSON: ${err instanceof Error ? err.message : String(err)}`,
           );
         }
-        const errObj = asRecord(asRecord(val)?.["error"]);
-        if (errObj !== undefined) {
-          throw classifyChatErrorObject(errObj, raw, request.model, isOpenRouter);
+        const root = asRecord(val);
+        const choices = root?.["choices"];
+        // A provider that failed after part of the answer: OpenRouter puts the error on the choice.
+        const choiceErr =
+          isOpenRouter && Array.isArray(choices) ? asRecord(asRecord(choices[0])?.["error"]) : undefined;
+        const bodyErr = asRecord(root?.["error"]);
+        if (bodyErr !== undefined) {
+          throw classifyChatErrorObject(bodyErr, raw, request.model, isOpenRouter);
+        }
+        if (choiceErr !== undefined) {
+          // Only the error, never the partial answer beside it, can end up in the detail.
+          const error = new TextEncoder().encode(JSON.stringify({ error: choiceErr }));
+          throw classifyChatErrorObject(choiceErr, error, request.model, isOpenRouter);
         }
         return parseChatBody(val, request.model, isOpenRouter);
       },
@@ -387,7 +397,7 @@ export class OpenAiChatProvider implements LlmProvider {
 
   #classifyError(resp: ErrorResponse, model: string): LlmClientError {
     if (this.#dialect === "openrouter") {
-      const orErr = classifyOpenRouterError(resp.status, resp.body);
+      const orErr = classifyOpenRouterError(resp.status, resp.body, model);
       if (orErr !== undefined) {
         return orErr;
       }
@@ -400,7 +410,11 @@ export class OpenAiChatProvider implements LlmProvider {
   }
 }
 
-function classifyOpenRouterError(status: number, rawBody: Uint8Array): LlmClientError | undefined {
+function classifyOpenRouterError(
+  status: number,
+  rawBody: Uint8Array,
+  model: string,
+): LlmClientError | undefined {
   const raw = decodeUtf8Lossy(rawBody);
   let val: unknown;
   try {
@@ -408,29 +422,36 @@ function classifyOpenRouterError(status: number, rawBody: Uint8Array): LlmClient
   } catch {
     val = undefined;
   }
-  const errObj = asRecord(asRecord(val)?.["error"]);
+  return classifyOpenRouterErrorObject(status, asRecord(asRecord(val)?.["error"]), raw, model);
+}
+
+function classifyOpenRouterErrorObject(
+  status: number,
+  errObj: Record<string, unknown> | undefined,
+  raw: string,
+  model: string,
+): LlmClientError | undefined {
   const msg = asString(errObj?.["message"]) ?? raw;
   const meta = asRecord(errObj?.["metadata"]);
+  const errorType = asString(meta?.["error_type"]);
+  if (errorType === "context_length_exceeded") {
+    return LlmClientError.contextExceeded(model);
+  }
 
   switch (status) {
     case 402:
       return LlmClientError.configuration(msg);
     case 403:
-      if (meta !== undefined && meta["reasons"] !== undefined && meta["reasons"] !== null) {
+      if (
+        (meta?.["reasons"] !== undefined && meta["reasons"] !== null) ||
+        errorType === "content_policy_violation" ||
+        errorType === "refusal"
+      ) {
         return LlmClientError.filtered({ kind: "safety" });
       }
       return undefined;
     case 408:
       return LlmClientError.transient(status, msg);
-    case 502:
-      if (
-        meta !== undefined &&
-        meta["provider_name"] !== undefined &&
-        meta["provider_name"] !== null
-      ) {
-        return LlmClientError.transient(status, msg);
-      }
-      return LlmClientError.configuration(msg);
     default:
       return undefined;
   }
@@ -957,21 +978,27 @@ function classifyChatErrorObject(
   // A numeric code is the status; a `status` field is not read.
   const statusNum = nonNegIntField(errObj, "code");
   if (isOpenRouter && statusNum !== undefined) {
-    const orErr = classifyOpenRouterError(statusNum, rawBody);
+    const orErr = classifyOpenRouterErrorObject(
+      statusNum,
+      errObj,
+      decodeUtf8Lossy(rawBody),
+      model,
+    );
     if (orErr !== undefined) {
       return orErr;
     }
   }
   const lower = msg.toLowerCase();
   if (
-    code === "context_length_exceeded" ||
-    ty === "exceed_context_size_error" ||
-    (code === undefined &&
-      ty === undefined &&
-      (lower.includes("exceeds the available context size") ||
-        lower.includes("maximum context length") ||
-        lower.includes("context window") ||
-        lower.includes("n_ctx")))
+    (statusNum ?? 400) === 400 &&
+    (code === "context_length_exceeded" ||
+      ty === "exceed_context_size_error" ||
+      (code === undefined &&
+        ty === undefined &&
+        (lower.includes("exceeds the available context size") ||
+          lower.includes("maximum context length") ||
+          lower.includes("context window") ||
+          lower.includes("n_ctx"))))
   ) {
     return LlmClientError.contextExceeded(model);
   }

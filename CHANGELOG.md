@@ -80,6 +80,14 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **All five languages:** OpenRouter errors follow its documentation (spec §7). A `502` is `transient`, also without
+  `metadata.provider_name`; it was `configuration`, so `ResilientRetry` did not retry a provider that was down. A
+  `metadata.error_type` of `context_length_exceeded` is `context_exceeded`, and a `403` with `content_policy_violation`
+  or `refusal` is `filtered`; all three were `status`. A `200` answer whose choice carries an `error`, sent when the
+  provider fails after part of the answer, fails with that error; `dispatch` returned the partial answer as a response.
+- **Python:** a Chat Completions error object in a `200` body or a stream that reports a too long prompt only in its
+  message is `context_exceeded`, as a `400` response is. **Rust and TypeScript** no longer read that message when the
+  error's `code` is another status.
 - **All five languages:** a Chat Completions or OpenRouter answer cut off by `max_tokens` keeps its last tool call when
   the call's arguments are a complete JSON object, and drops it otherwise, the same for `dispatch` and a stream. Rust,
   Python and Java dropped a complete call from a stream; Rust, TypeScript and Java returned a call with empty

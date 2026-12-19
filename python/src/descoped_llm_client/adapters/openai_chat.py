@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import math
 import uuid
 from collections.abc import Mapping
@@ -14,6 +15,7 @@ from descoped_llm_client.adapters._common import (
     as_token_count,
     classify_generic_status,
     encode_path_segment,
+    is_openai_context_overflow,
     is_openai_quota_code,
     json_body,
     json_in_string,
@@ -264,7 +266,7 @@ class OpenAiChatProvider(LlmProvider):
 
     def _classify_error(self, resp: ErrorResponse, model: str) -> LlmProviderError:
         if self._dialect is _ChatDialect.OPENROUTER:
-            or_err = _classify_openrouter_error(resp.status, resp.body)
+            or_err = _classify_openrouter_error(resp.status, resp.body, model)
             if or_err is not None:
                 return or_err
         classified = parse_openai_error(resp.status, resp.body, model)
@@ -318,10 +320,18 @@ class OpenAiChatProvider(LlmProvider):
             if not isinstance(val, dict):
                 raise LlmProviderError.parse("invalid Chat Completions JSON: root must be object")
             err_obj = val.get("error")
+            raw_error = raw_body.decode("utf-8", errors="replace")
+            if not isinstance(err_obj, dict) and is_openrouter:
+                # A provider that failed after part of the answer: the error is on the choice.
+                choices = val.get("choices")
+                choice = choices[0] if isinstance(choices, list) and choices else None
+                err_obj = choice.get("error") if isinstance(choice, dict) else None
+                # The detail of an error without a message: never the partial answer beside it.
+                raw_error = json.dumps({"error": err_obj})
             if isinstance(err_obj, dict):
                 raise _classify_chat_error_object(
                     err_obj,
-                    raw_body.decode("utf-8", errors="replace"),
+                    raw_error,
                     model=model,
                     is_openrouter=is_openrouter,
                 )
@@ -405,7 +415,7 @@ class OpenAiChatProvider(LlmProvider):
             await self._egress.aclose()
 
 
-def _classify_openrouter_error(status: int, raw_body: bytes) -> LlmProviderError | None:
+def _classify_openrouter_error(status: int, raw_body: bytes, model: str) -> LlmProviderError | None:
     raw = raw_body.decode("utf-8", errors="replace")
     try:
         val = _loads_strict_json(raw)
@@ -413,23 +423,31 @@ def _classify_openrouter_error(status: int, raw_body: bytes) -> LlmProviderError
         val = None
     err_obj = val.get("error") if isinstance(val, dict) else None
     err_dict = err_obj if isinstance(err_obj, dict) else {}
+    return _classify_openrouter_error_object(status, err_dict, raw, model)
+
+
+def _classify_openrouter_error_object(
+    status: int, err_dict: dict[str, Any], raw: str, model: str
+) -> LlmProviderError | None:
     raw_msg = err_dict.get("message")
     msg = raw_msg if isinstance(raw_msg, str) else raw
     meta_obj = err_dict.get("metadata")
     meta = meta_obj if isinstance(meta_obj, dict) else {}
+    error_type = meta.get("error_type")
+    if error_type == "context_length_exceeded":
+        return LlmProviderError.context_exceeded(model=model)
 
     if status == 402:
         return LlmProviderError.configuration(msg)
     if status == 403:
-        if "reasons" in meta and meta["reasons"] is not None:
+        if meta.get("reasons") is not None or error_type in (
+            "content_policy_violation",
+            "refusal",
+        ):
             return LlmProviderError.filtered(SafetyCategorySafety())
         return None
     if status == 408:
         return LlmProviderError.transient(status=408, detail=msg)
-    if status == 502:
-        if "provider_name" in meta and meta["provider_name"] is not None:
-            return LlmProviderError.transient(status=502, detail=msg)
-        return LlmProviderError.configuration(msg)
     return None
 
 
@@ -879,10 +897,10 @@ def _classify_chat_error_object(
     raw_msg = err_obj.get("message")
     msg = raw_msg if isinstance(raw_msg, str) else raw
     if is_openrouter and status is not None:
-        or_err = _classify_openrouter_error(status, raw.encode("utf-8"))
+        or_err = _classify_openrouter_error_object(status, err_obj, raw, model)
         if or_err is not None:
             return or_err
-    if code == "context_length_exceeded" or err_ty == "exceed_context_size_error":
+    if (status is None or status == 400) and is_openai_context_overflow(code, err_ty, msg):
         return LlmProviderError.context_exceeded(model=model)
     quota = not is_openrouter and is_openai_quota_code(code)
     if quota or status == 429 or err_ty == "rate_limit_error" or code == "rate_limit_exceeded":
