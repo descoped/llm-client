@@ -157,7 +157,7 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "transient", "status": 502 }
+        "error": { "kind": "transient", "status": 502, "detail": "Upstream error" }
       }
     },
     {
@@ -322,7 +322,7 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "transient", "status": 502 }
+        "error": { "kind": "transient", "status": 502, "detail": "Provider disconnected unexpectedly" }
       }
     },
     {
@@ -492,6 +492,68 @@
       "expected": {
         "outcome": "error",
         "error": { "kind": "parse" }
+      }
+    },
+    {
+      "id": "wire/openrouter/err-408-request-timeout-transient",
+      "description": "OpenRouter 408 is transient; the detail is the message, without the status",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Upstream down"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions"
+          },
+          "response": {
+            "status": 408,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "code": 408,
+                "message": "Request timed out"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "transient",
+          "status": 408,
+          "detail": "Request timed out"
+        }
       }
     }
   ]

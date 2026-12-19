@@ -542,7 +542,8 @@
         "wire/openai-responses/aimd-refuses-while-paused",
         "wire/openai-responses/scripted-invalid-decision-is-internal",
         "wire/openai-responses/recording-limiter-stream-drained",
-        "wire/openai-responses/recording-limiter-stream-abandoned"
+        "wire/openai-responses/recording-limiter-stream-abandoned",
+        "wire/openai-responses/err-stream-error-event-server-error"
       ]
     },
     {
@@ -559,7 +560,8 @@
         "wire/openrouter/err-200-error-body-402-configuration",
         "wire/openrouter/settled-cost-plain-decimal-unary",
         "wire/openrouter/settled-cost-plain-decimal-stream",
-        "wire/openrouter/err-cost-not-finite-parse"
+        "wire/openrouter/err-cost-not-finite-parse",
+        "wire/openrouter/err-408-request-timeout-transient"
       ]
     },
     {

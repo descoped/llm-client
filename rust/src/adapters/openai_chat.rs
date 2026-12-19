@@ -407,7 +407,7 @@ fn classify_openrouter_error(status: u16, raw_body: &[u8]) -> Option<LlmProvider
         }
         408 => Some(LlmProviderError::Transient {
             status,
-            detail: format!("408: {msg}"),
+            detail: msg,
         }),
         502 => {
             if meta
@@ -416,7 +416,7 @@ fn classify_openrouter_error(status: u16, raw_body: &[u8]) -> Option<LlmProvider
             {
                 Some(LlmProviderError::Transient {
                     status,
-                    detail: format!("502: {msg}"),
+                    detail: msg,
                 })
             } else {
                 Some(LlmProviderError::configuration(msg))
@@ -827,17 +827,18 @@ fn classify_chat_error_body(
             {
                 LlmProviderError::Transient {
                     status: s,
-                    detail: format!("{s}: {msg}"),
+                    detail: match ty {
+                        Some(t) if !t.is_empty() => format!("{t}: {msg}"),
+                        _ => msg,
+                    },
                 }
-            } else if matches!(ty, Some("server_error" | "api_error" | "overloaded_error")) {
-                let s = if ty == Some("overloaded_error") {
-                    529
-                } else {
-                    500
-                };
+            } else if let Some(t) = ty
+                && matches!(t, "server_error" | "api_error" | "overloaded_error")
+            {
+                let s = if t == "overloaded_error" { 529 } else { 500 };
                 LlmProviderError::Transient {
                     status: s,
-                    detail: format!("{s}: {msg}"),
+                    detail: format!("{t}: {msg}"),
                 }
             } else {
                 LlmProviderError::Status {

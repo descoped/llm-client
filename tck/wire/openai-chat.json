@@ -673,7 +673,7 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "transient", "status": 500 }
+        "error": { "kind": "transient", "status": 500, "detail": "server_error: The server had an error while processing your request" }
       }
     },
     {

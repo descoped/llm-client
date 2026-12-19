@@ -764,11 +764,11 @@ impl AnthropicStreamTranslator {
                 return Err(match err_ty {
                     "overloaded_error" => LlmProviderError::Transient {
                         status: 529,
-                        detail: format!("529: {err_ty}: {msg}"),
+                        detail: format!("{err_ty}: {msg}"),
                     },
                     "api_error" => LlmProviderError::Transient {
                         status: 500,
-                        detail: format!("500: {err_ty}: {msg}"),
+                        detail: format!("{err_ty}: {msg}"),
                     },
                     "rate_limit_error" => LlmProviderError::RateLimited {
                         reason: RateLimitReason::Rate,
