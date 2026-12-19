@@ -32,6 +32,11 @@ All notable changes to `descoped/llm-client` are documented here.
 - **All five languages:** `rate_limited` carries `reason`: `rate`, `quota` (the account's credit or spend limit) or
   `limiter` (the caller's limiter refused). It is a field, not a new error kind, so code that switches on the kind
   keeps working. `AttemptEndEvent` gains `queued_ms` when a limiter is set.
+- **Live smoke tests, all five languages:** every target calls with `ResilientRetry` and prints one line per HTTP
+  attempt (status, time, and the wait of a retried one) and one per call; the summary gives each target's median and
+  slowest call, its attempt statuses and its retries. A live load probe (`tck/live_load.py`, `just load`, Rust only)
+  runs pools of callers that share one provider, without and with an `AimdLimiter`, and reports outcomes, statuses,
+  retries, latency percentiles, limiter queue times and the limit it ended on.
 
 ### Fixed
 

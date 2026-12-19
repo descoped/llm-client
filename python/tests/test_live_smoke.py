@@ -605,24 +605,28 @@ class _RetryReporter:
         self._target = target
 
     def on_attempt_end(self, event: AttemptEndEvent) -> None:
-        retry = event.retry
-        if retry is None:
-            return
         status = "none" if event.http_status is None else str(event.http_status)
-        match retry.source:
-            case RetrySource.RETRY_AFTER:
-                source = "retry_after"
-            case RetrySource.BACKOFF:
-                source = "backoff"
-            case _:
-                assert_never(retry.source)
+        retry_text = ""
+        retry = event.retry
+        if retry is not None:
+            match retry.source:
+                case RetrySource.RETRY_AFTER:
+                    source = "retry_after"
+                case RetrySource.BACKOFF:
+                    source = "backoff"
+                case _:
+                    assert_never(retry.source)
+            retry_text = f" delay_ms={retry.delay_ms} source={source}"
         print(
-            f"[smoke] retry target={self._target} attempt={event.attempt} status={status} "
-            f"delay_ms={retry.delay_ms} source={source}"
+            f"[smoke] attempt target={self._target} attempt={event.attempt} status={status} "
+            f"duration_ms={event.duration_ms}{retry_text}"
         )
 
     def on_call_end(self, event: CallEndEvent) -> None:
-        pass
+        print(
+            f"[smoke] call target={self._target} operation={event.operation} "
+            f"outcome={event.outcome} attempts={event.attempts} duration_ms={event.duration_ms}"
+        )
 
 
 def _smoke_options(target: str) -> ClientOptions:

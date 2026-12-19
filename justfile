@@ -89,6 +89,10 @@ smoke-java *args:
 smoke-go *args:
     python3 tck/live_smoke.py --lang go {{args}}
 
+# Live load probe, local only: many callers share one provider (Rust). `just load gemini --model M --callers 10,20,50`.
+load *args:
+    python3 tck/live_load.py {{args}}
+
 # Run the documentation site (site/, krantho static, docs/ as pages) on http://localhost:3000.
 site-dev:
     pnpm --dir site install --frozen-lockfile

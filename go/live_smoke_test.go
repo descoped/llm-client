@@ -509,19 +509,23 @@ type smokeRetryReporter struct {
 }
 
 func (r smokeRetryReporter) OnAttemptEnd(event AttemptEndEvent) {
-	if event.Retry == nil {
-		return
-	}
 	status := "none"
 	if event.HTTPStatus != nil {
 		status = fmt.Sprint(*event.HTTPStatus)
 	}
-	// RetrySource's values are the wire names retry_after and backoff.
-	r.t.Logf("[smoke] retry target=%s attempt=%d status=%s delay_ms=%d source=%s",
-		r.target, event.Attempt, status, event.Retry.DelayMs, event.Retry.Source)
+	retry := ""
+	if event.Retry != nil {
+		// RetrySource's values are the wire names retry_after and backoff.
+		retry = fmt.Sprintf(" delay_ms=%d source=%s", event.Retry.DelayMs, event.Retry.Source)
+	}
+	r.t.Logf("[smoke] attempt target=%s attempt=%d status=%s duration_ms=%d%s",
+		r.target, event.Attempt, status, event.DurationMs, retry)
 }
 
-func (smokeRetryReporter) OnCallEnd(CallEndEvent) {}
+func (r smokeRetryReporter) OnCallEnd(event CallEndEvent) {
+	r.t.Logf("[smoke] call target=%s operation=%s outcome=%s attempts=%d duration_ms=%d",
+		r.target, event.Operation, event.Outcome, event.Attempts, event.DurationMs)
+}
 
 // smokeClientOptions is what a smoke target runs with: ResilientRetry with its defaults, as a caller
 // that wants to ride out a busy vendor would choose, and an observer that reports each retry.

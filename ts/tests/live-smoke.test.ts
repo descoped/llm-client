@@ -18,6 +18,7 @@ import {
   toolResultsMessage,
   userMessage,
   type AttemptEndEvent,
+  type CallEndEvent,
   type ClientOptions,
   type ContentBlock,
   type FinishReason,
@@ -400,16 +401,18 @@ type ToolUseBlock = Extract<ContentBlock, { kind: "tool_use" }>;
 function retryReporter(targetName: string): LlmObserver {
   return {
     onAttemptEnd(event: AttemptEndEvent): void {
-      const retry = event.retry;
-      if (retry === undefined) {
-        return;
-      }
       const status = event.http_status === undefined ? "none" : String(event.http_status);
+      const retry =
+        event.retry === undefined ? "" : ` delay_ms=${event.retry.delay_ms} source=${event.retry.source}`;
       console.info(
-        `[smoke] retry target=${targetName} attempt=${event.attempt} status=${status} delay_ms=${retry.delay_ms} source=${retry.source}`,
+        `[smoke] attempt target=${targetName} attempt=${event.attempt} status=${status} duration_ms=${event.duration_ms}${retry}`,
       );
     },
-    onCallEnd(): void {},
+    onCallEnd(event: CallEndEvent): void {
+      console.info(
+        `[smoke] call target=${targetName} operation=${event.operation} outcome=${event.outcome} attempts=${event.attempts} duration_ms=${event.duration_ms}`,
+      );
+    },
   };
 }
 

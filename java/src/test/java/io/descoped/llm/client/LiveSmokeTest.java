@@ -14,6 +14,7 @@ import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
 import io.descoped.llm.client.observer.AttemptEndEvent;
+import io.descoped.llm.client.observer.CallEndEvent;
 import io.descoped.llm.client.observer.LlmObserver;
 import io.descoped.llm.client.observer.RetryWait;
 import io.descoped.llm.client.streaming.ChunkStream;
@@ -515,20 +516,34 @@ final class LiveSmokeTest {
         @Override
         public void onAttemptEnd(AttemptEndEvent event) {
             RetryWait retry = event.retry();
-            if (retry != null) {
-                Integer status = event.httpStatus();
-                System.out.println(
-                        "[smoke] retry target="
-                                + target
-                                + " attempt="
-                                + event.attempt()
-                                + " status="
-                                + (status == null ? "none" : status.toString())
-                                + " delay_ms="
-                                + retry.delayMs()
-                                + " source="
-                                + retry.source().wireValue());
-            }
+            Integer status = event.httpStatus();
+            System.out.println(
+                    "[smoke] attempt target="
+                            + target
+                            + " attempt="
+                            + event.attempt()
+                            + " status="
+                            + (status == null ? "none" : status.toString())
+                            + " duration_ms="
+                            + event.durationMs()
+                            + (retry == null
+                                    ? ""
+                                    : " delay_ms=" + retry.delayMs() + " source=" + retry.source().wireValue()));
+        }
+
+        @Override
+        public void onCallEnd(CallEndEvent event) {
+            System.out.println(
+                    "[smoke] call target="
+                            + target
+                            + " operation="
+                            + event.operation().wireValue()
+                            + " outcome="
+                            + event.outcome().wireValue()
+                            + " attempts="
+                            + event.attempts()
+                            + " duration_ms="
+                            + event.durationMs());
         }
     }
 
