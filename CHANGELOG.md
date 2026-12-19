@@ -66,9 +66,9 @@ All notable changes to `descoped/llm-client` are documented here.
   does. An Anthropic `rate_limit_error` with `details.error_code` `enforced_spend_limit_reached` is `quota` instead of
   `rate`, and an OpenAI Responses `error` event or a Chat Completions error object with a quota code such as
   `insufficient_quota` is `rate_limited` with `reason: "quota"` instead of `status` `400` (spec §6.2.4, §7).
-- **Spec and guide:** `AimdLimiter`'s default `initial_limit` is `64` and does not follow a `max_limit` the caller sets: a
-  `max_limit` below `64` needs an `initial_limit` too. The text said it starts at `max_limit`; the `configuration` error
-  now says so as well.
+- **Spec, guide and Python README:** `AimdLimiter`'s default `initial_limit` is `64` and does not follow a `max_limit`
+  the caller sets: a `max_limit` below `64` needs an `initial_limit` too. The text said it starts at `max_limit`; the
+  `configuration` error now says so as well.
 - **TypeScript:** `null` for a count, `random` or a decrease factor of the shipped policies and limiter is refused with
   `configuration` instead of read as the default.
 - **Go:** refilling a `ResilientRetry` budget whose capacity is near the largest `int` no longer overflows to a negative
