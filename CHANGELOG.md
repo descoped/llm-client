@@ -447,8 +447,8 @@ All notable changes to `descoped/llm-client` are documented here.
   cases take an `operation` (default `resolve_model_route`), with two `refuse_ambiguous_routes` cases, as the spec
   already said the file covers.
 - **Spec:** the list of what is refused before a request names whitespace-only tool names and `prompt_caching`. A
-  non-finite `temperature` or `top_p` is refused, and the walk order of `validate_dialect` is stated (code-point order
-  of property and `$defs` names).
+  non-finite `temperature` or `top_p` is refused before any request, and the walk order of `validate_dialect` is stated
+  (code-point order of property and `$defs` names).
 - **TCK:** `sse-parser.json` cases built by a `generated` field (fed in 64 KiB pushes, with an expected error required
   to come from a push): an oversized line that never ends, so the 1 MiB line cap must hold while a line is read and not
   only at its terminator or EOF, and the 32 MiB event cap from both sides.
