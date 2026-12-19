@@ -1303,7 +1303,8 @@
         "outcome": "error",
         "error": {
           "kind": "status",
-          "status": 400
+          "status": 400,
+          "message": "{\"error\":{\"code\":400,\"status\":\"INVALID_ARGUMENT\",\"message\":\"The input token count (1100000) exceeds the maximum number of tokens allowed (1048576).\",\"limit\":1e400}}"
         }
       }
     },

@@ -150,7 +150,7 @@ final class TckConformanceTest {
                         .put("language", "java")
                         .put("passed", JsonValue.array(passedJson))
                         .put("failed", JsonValue.array(failedJson))
-                        .put("skipped", JsonValue.array())
+                        .put("not_applicable", JsonValue.array())
                         .build();
         Path reportPath = root.resolve("tck-report-java.json");
         Files.writeString(
@@ -1207,7 +1207,9 @@ final class TckConformanceTest {
             try {
                 LlmCassette.fromJson(c.get("cassette"));
             } catch (LlmProviderException ex) {
-                verifyExpectedError(ex.error(), c.getObject("expected_error").orElseThrow());
+                if (!(ex.error() instanceof LlmProviderError.Configuration)) {
+                    throw new AssertionError("expected configuration, got " + ex.error());
+                }
                 return;
             }
             throw new AssertionError("cassette loaded, expected a refusal");
@@ -1549,8 +1551,6 @@ final class TckConformanceTest {
         Optional<JsonValue.JsonObject> coOpt = sc.getObject("client_options");
         if (coOpt.isPresent()) {
             JsonValue.JsonObject co = coOpt.get();
-            co.getLong("connect_timeout_ms")
-                    .ifPresent(v -> optsBuilder.connectTimeout(Duration.ofMillis(v)));
             co.getLong("unary_deadline_ms")
                     .ifPresent(v -> optsBuilder.unaryDeadline(Duration.ofMillis(v)));
             co.getLong("awaiting_response_ms")
@@ -1813,19 +1813,24 @@ final class TckConformanceTest {
         if (!received.equals(expChunks)) {
             throw new AssertionError("chunks mismatch\ngot: " + received + "\nexp: " + expChunks);
         }
-        if ("ok".equals(outcome)) {
+        if ((abandonAfterChunks != null) != "abandoned".equals(outcome)) {
+            throw new AssertionError("expected outcome " + outcome + " for this scenario");
+        }
+        if ("abandoned".equals(outcome)) {
+            if (actualErr != null) {
+                throw new AssertionError("expected an abandoned stream, got error: " + actualErr);
+            }
+        } else if ("ok".equals(outcome)) {
             if (actualErr != null) {
                 throw new AssertionError("expected ok, got error: " + actualErr);
             }
-            if (abandonAfterChunks == null) {
-                LlmResponse expResp = LlmResponse.fromJson(exp.get("response"));
-                if (!expResp.equals(actualResp)) {
-                    throw new AssertionError(
-                            "response mismatch\ngot: "
-                                    + JsonCodec.stringifyPretty(actualResp.toJson())
-                                    + "\nexp: "
-                                    + JsonCodec.stringifyPretty(expResp.toJson()));
-                }
+            LlmResponse expResp = LlmResponse.fromJson(exp.get("response"));
+            if (!expResp.equals(actualResp)) {
+                throw new AssertionError(
+                        "response mismatch\ngot: "
+                                + JsonCodec.stringifyPretty(actualResp.toJson())
+                                + "\nexp: "
+                                + JsonCodec.stringifyPretty(expResp.toJson()));
             }
         } else if ("error".equals(outcome)) {
             if (actualErr == null) {

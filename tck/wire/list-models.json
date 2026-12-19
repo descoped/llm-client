@@ -1446,7 +1446,8 @@
         "outcome": "error",
         "error": {
           "kind": "status",
-          "status": 302
+          "status": 302,
+          "message": ""
         }
       }
     },

@@ -281,7 +281,8 @@
         "outcome": "error",
         "error": {
           "kind": "status",
-          "status": 403
+          "status": 403,
+          "message": "Forbidden"
         }
       }
     },

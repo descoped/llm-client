@@ -41,6 +41,10 @@ All notable changes to `descoped/llm-client` are documented here.
   OpenAI, Anthropic and OpenRouter document (Gemini documents `xhigh`). The level goes to the vendor as it is, and a
   level the model does not have surfaces as the vendor's `400`.
 - **Live tests:** `openrouter` runs the extra checks the direct vendors run, prompt caching apart.
+- **TCK:** a report lists the cases a language cannot express under `not_applicable`, and the gate compares that list
+  with the one in `tck/manifest.json`, which states the reasons. Rust and TypeScript reported such cases as passed.
+  `not_applicable` replaces `skipped`, which was always empty. An expected error states every field a caller reads, and
+  an abandoned stream expects the outcome `abandoned` (spec §8.2, §8.3).
 - **TCK:** a streaming scenario lists exactly the chunks the caller receives, before an error too (`expected.chunks`).
   It replaces `min_chunks` and `max_chunks`, which only bounded their number. Spec §4.1 states the sequence.
 - **TCK:** scenarios can close the provider during a call (`client_options.close_after_ms`); a `307` on a stream and a

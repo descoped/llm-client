@@ -1088,9 +1088,6 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 	var cancelAfterMs *uint64
 	var parts retryParts
 	if co, ok := jsonMap(sc, "client_options"); ok {
-		if v, ok := jsonUint64(co, "connect_timeout_ms"); ok {
-			opts.ConnectTimeout = time.Duration(v) * time.Millisecond
-		}
 		if v, ok := jsonUint64(co, "unary_deadline_ms"); ok {
 			opts.UnaryDeadline = time.Duration(v) * time.Millisecond
 		}
@@ -1320,8 +1317,8 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 		want, _ := marshalJSONNoEscape(expChunks)
 		return fmt.Errorf("chunks mismatch\ngot: %s\nexp: %s", got, want)
 	}
-	if abandoned {
-		outcome = "abandoned"
+	if abandoned != (outcome == "abandoned") {
+		return fmt.Errorf("expected outcome %q, abandoned: %v", outcome, abandoned)
 	}
 	switch outcome {
 	case "abandoned":
@@ -1562,11 +1559,11 @@ func TestTCKConformance100Percent(t *testing.T) {
 	runWireSuites(t, root, serverURL, &passed, &failed)
 
 	report := map[string]any{
-		"spec_version": "0.1",
-		"language":     "go",
-		"passed":       passed,
-		"failed":       failed,
-		"skipped":      []string{},
+		"spec_version":   "0.1",
+		"language":       "go",
+		"passed":         passed,
+		"failed":         failed,
+		"not_applicable": []string{},
 	}
 	reportBytes, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {

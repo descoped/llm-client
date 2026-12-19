@@ -686,5 +686,37 @@
         "wire/preflight/err-closed-provider"
       ]
     }
+  ],
+  "not_applicable": [
+    {
+      "case": "vectors/retry/construct-resilient-budget-negative",
+      "languages": ["rust"],
+      "reason": "The budget parameters are unsigned integers, so a negative one does not compile"
+    },
+    {
+      "case": "vectors/safe-headers/del-and-control-rendered",
+      "languages": ["rust"],
+      "reason": "The HTTP library refuses to build a header with such a value"
+    },
+    {
+      "case": "vectors/safe-headers/crlf-injection-rendered",
+      "languages": ["rust", "ts"],
+      "reason": "The HTTP library or runtime refuses to build a header with such a value"
+    },
+    {
+      "case": "vectors/cassette/replay-closed-configuration",
+      "languages": ["rust"],
+      "reason": "Rust has no close (spec §2.5): the provider is dropped, and ownership makes a later call a compile error"
+    },
+    {
+      "case": "wire/openai-responses/err-closed-while-waiting-for-admission",
+      "languages": ["rust"],
+      "reason": "Rust has no close (spec §2.5): the provider is dropped, and ownership makes a later call a compile error"
+    },
+    {
+      "case": "wire/preflight/err-closed-provider",
+      "languages": ["rust"],
+      "reason": "Rust has no close (spec §2.5): the provider is dropped, and ownership makes a later call a compile error"
+    }
   ]
 }

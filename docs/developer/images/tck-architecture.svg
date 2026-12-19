@@ -94,7 +94,7 @@
   <text class="title" x="558" y="180">Parity gate</text>
   <text class="mono" x="558" y="199">tck/verify_parity.py</text>
   <text class="small" x="558" y="217">all manifest IDs</text>
-  <text class="small" x="558" y="233">zero failed or skipped</text>
+  <text class="small" x="558" y="233">zero failed or missing</text>
 
   <!-- Bottom rail from Manifest to Parity gate -->
   <path class="edge dash" d="M83 180 V272 H628 V244" marker-end="url(#tck-arrow)"/>

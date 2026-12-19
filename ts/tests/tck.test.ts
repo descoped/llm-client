@@ -609,7 +609,11 @@ function runSchemaVectors(passed: string[], failed: string[]): void {
   }
 }
 
-function runSafeHeaderVectors(passed: string[], failed: string[]): void {
+function runSafeHeaderVectors(
+  passed: string[],
+  failed: string[],
+  notApplicable: string[],
+): void {
   const doc = loadJson(join(REPO_ROOT, "tck/vectors/safe-headers.json")) as {
     cases: Array<{
       id: string;
@@ -620,20 +624,20 @@ function runSafeHeaderVectors(passed: string[], failed: string[]): void {
 
   for (const c of doc.cases) {
     const headers = new Headers();
-    // A value `Headers` refuses (CR, LF, NUL) never reaches the function in this language, so the
-    // vector counts it as satisfied (spec §6.3).
-    const refused = new Set<string>();
+    // `Headers` refuses CR, LF and NUL, so such a value never reaches the function in this language.
+    let refused = false;
     for (const [name, value] of c.headers) {
       try {
         headers.append(name, value);
       } catch {
-        refused.add(name.toLowerCase());
+        refused = true;
       }
     }
-    const expected = Object.fromEntries(
-      Object.entries(c.expected).filter(([name]) => !refused.has(name)),
-    );
-    if (deepEqual(captureSafeHeaders(headers), expected)) {
+    if (refused) {
+      notApplicable.push(c.id);
+      continue;
+    }
+    if (deepEqual(captureSafeHeaders(headers), c.expected)) {
       passed.push(c.id);
     } else {
       failed.push(c.id);
@@ -1093,7 +1097,6 @@ async function runCassetteReplayVectors(passed: string[], failed: string[]): Pro
       provider_kind?: ProviderKind;
       cassette?: unknown;
       expected_refused?: boolean;
-      expected_error?: Record<string, unknown>;
       steps?: CassetteReplayStep[];
     }>;
   };
@@ -1105,7 +1108,7 @@ async function runCassetteReplayVectors(passed: string[], failed: string[]): Pro
       await runCassetteReplayCase(
         c.provider_kind!,
         c.cassette,
-        c.expected_refused === true ? c.expected_error : undefined,
+        c.expected_refused === true,
         c.steps,
       );
       passed.push(c.id);
@@ -1119,14 +1122,14 @@ async function runCassetteReplayVectors(passed: string[], failed: string[]): Pro
 async function runCassetteReplayCase(
   kind: ProviderKind,
   cassette: unknown,
-  refusal: Record<string, unknown> | undefined,
+  refused: boolean,
   steps: CassetteReplayStep[] | undefined,
 ): Promise<void> {
-  if (refusal !== undefined) {
+  if (refused) {
     try {
       ReplayProvider.fromCassette(kind, cassette as LlmCassette);
     } catch (err) {
-      if (err instanceof LlmClientError && err.kind === refusal["kind"]) {
+      if (err instanceof LlmClientError && err.kind === "configuration") {
         return;
       }
       throw err;
@@ -1612,9 +1615,6 @@ async function executeWireScenario(
   }
   const opts: ClientOptions = {
     ...(capabilitiesOverride !== undefined ? { capabilitiesOverride } : {}),
-    ...(typeof co?.["connect_timeout_ms"] === "number"
-      ? { connectTimeoutMs: co["connect_timeout_ms"] }
-      : {}),
     ...(typeof co?.["unary_deadline_ms"] === "number"
       ? { unaryDeadlineMs: co["unary_deadline_ms"] }
       : {}),
@@ -1751,7 +1751,10 @@ async function executeWireScenario(
       `chunks mismatch\ngot: ${JSON.stringify(received)}\nexp: ${JSON.stringify(expChunks)}`,
     );
   }
-  const outcome = abandoned ? "abandoned" : String(exp["outcome"]);
+  const outcome = String(exp["outcome"]);
+  if (abandoned !== (outcome === "abandoned")) {
+    throw new Error(`expected outcome ${outcome}, abandoned: ${abandoned}`);
+  }
   if (outcome === "abandoned") {
     // The stream was closed on purpose; there is no response to compare.
   } else if (outcome === "ok") {
@@ -1946,6 +1949,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
     const server = await TckServerGuard.start(REPO_ROOT, join(REPO_ROOT, "tck/wire"));
     const passed: string[] = [];
     const failed: string[] = [];
+    const notApplicable: string[] = [];
 
     try {
       runProfileVectors(passed, failed);
@@ -1957,7 +1961,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
       runSchemaVectors(passed, failed);
       runRetryVectors(passed, failed);
       runLimiterVectors(passed, failed);
-      runSafeHeaderVectors(passed, failed);
+      runSafeHeaderVectors(passed, failed, notApplicable);
       runCassetteVectors(passed, failed);
       runRequestDecodingVectors(passed, failed);
       await runCassetteReplayVectors(passed, failed);
@@ -1974,12 +1978,12 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
       language: "ts",
       passed,
       failed,
-      skipped: [],
+      not_applicable: notApplicable,
     };
     writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
 
     expect(failed).toEqual([]);
-    expect(passed.length).toBe(expectedTotal);
+    expect(passed.length + notApplicable.length).toBe(expectedTotal);
 
     const out = execFileSync(
       "python3",

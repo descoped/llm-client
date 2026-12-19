@@ -590,7 +590,12 @@ fn run_schema_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<St
     }
 }
 
-fn run_retry_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<String>) {
+fn run_retry_vectors(
+    root: &Path,
+    passed: &mut Vec<String>,
+    failed: &mut Vec<String>,
+    not_applicable: &mut Vec<String>,
+) {
     let doc = load_json(&root.join("tck/vectors/retry-policy.json"));
     for case in doc["cases"].as_array().unwrap() {
         let id = case["id"].as_str().unwrap().to_string();
@@ -655,6 +660,14 @@ fn run_retry_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<Str
                 ok
             }
             "construct_policy" => {
+                // The parameter is a `u32`: a negative one cannot be written.
+                if case["policy"]["budget_capacity"]
+                    .as_i64()
+                    .is_some_and(|n| n < 0)
+                {
+                    not_applicable.push(id);
+                    continue;
+                }
                 let got = match build_shipped_policy(&case["policy"]) {
                     Ok(_) => "ok",
                     Err(LlmProviderError::Configuration { .. }) => "configuration",
@@ -705,13 +718,13 @@ fn build_shipped_policy(params: &Value) -> Result<Arc<dyn RetryPolicy>, LlmProvi
                 duration_ms(params, "max_elapsed_ms").unwrap_or(Duration::from_secs(120));
             let defaults = RetryBudgetParams::default();
             let budget = RetryBudgetParams {
-                capacity: budget_param(params, "budget_capacity", defaults.capacity)?,
-                retry_cost: budget_param(params, "budget_retry_cost", defaults.retry_cost)?,
+                capacity: budget_param(params, "budget_capacity", defaults.capacity),
+                retry_cost: budget_param(params, "budget_retry_cost", defaults.retry_cost),
                 success_credit: budget_param(
                     params,
                     "budget_success_credit",
                     defaults.success_credit,
-                )?,
+                ),
             };
             Ok(Arc::new(ResilientRetry::new(retry, max_elapsed, budget)?))
         }
@@ -720,20 +733,15 @@ fn build_shipped_policy(params: &Value) -> Result<Arc<dyn RetryPolicy>, LlmProvi
     }
 }
 
-/// A budget parameter from its TCK form: an integer `>= 0`. Rust's `u32` cannot hold a negative
-/// one, so the runner refuses it as construction would.
-fn budget_param(params: &Value, name: &str, default: u32) -> Result<u32, LlmProviderError> {
-    match params.get(name) {
-        None => Ok(default),
-        Some(v) => v
-            .as_u64()
-            .and_then(|n| u32::try_from(n).ok())
-            .ok_or_else(|| {
-                LlmProviderError::configuration(format!(
-                    "ResilientRetry.{name} must be an integer >= 0"
-                ))
-            }),
-    }
+/// A budget parameter from its TCK form.
+fn budget_param(params: &Value, name: &str, default: u32) -> u32 {
+    params.get(name).map_or(default, |v| {
+        u32::try_from(
+            v.as_u64()
+                .expect("a budget parameter is an unsigned integer"),
+        )
+        .unwrap()
+    })
 }
 
 /// An `LlmProviderError` from its TCK form `{kind, reason?, retry_after_seconds?, status?, phase?}`.
@@ -1008,32 +1016,37 @@ fn run_aimd_sequence(case: &Value) -> Result<(), String> {
     Ok(())
 }
 
-fn run_safe_header_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<String>) {
+fn run_safe_header_vectors(
+    root: &Path,
+    passed: &mut Vec<String>,
+    failed: &mut Vec<String>,
+    not_applicable: &mut Vec<String>,
+) {
     let doc = load_json(&root.join("tck/vectors/safe-headers.json"));
     for case in doc["cases"].as_array().unwrap() {
         let id = case["id"].as_str().unwrap().to_string();
         let mut headers = reqwest::header::HeaderMap::new();
-        // A value `HeaderValue` refuses (CR, LF, NUL, DEL, other controls) never reaches the
-        // function in this language, so the vector counts it as satisfied (spec §6.3).
-        let mut refused = BTreeSet::new();
+        // `HeaderValue` refuses CR, LF, NUL, DEL and other controls, so such a value never reaches
+        // the function in this language.
+        let mut refused = false;
         for pair in case["headers"].as_array().unwrap() {
             let name = pair[0].as_str().unwrap();
-            let value = pair[1].as_str().unwrap();
-            match reqwest::header::HeaderValue::from_bytes(value.as_bytes()) {
+            match reqwest::header::HeaderValue::from_bytes(pair[1].as_str().unwrap().as_bytes()) {
                 Ok(v) => {
                     headers.append(
                         reqwest::header::HeaderName::from_bytes(name.as_bytes()).unwrap(),
                         v,
                     );
                 }
-                Err(_) => {
-                    refused.insert(name.to_ascii_lowercase());
-                }
+                Err(_) => refused = true,
             }
         }
-        let mut expected: std::collections::BTreeMap<String, String> =
+        if refused {
+            not_applicable.push(id);
+            continue;
+        }
+        let expected: std::collections::BTreeMap<String, String> =
             serde_json::from_value(case["expected"].clone()).unwrap();
-        expected.retain(|name, _| !refused.contains(name));
         if capture_safe_headers(&headers) == expected {
             passed.push(id);
         } else {
@@ -1090,6 +1103,7 @@ async fn run_cassette_replay_vectors(
     root: &Path,
     passed: &mut Vec<String>,
     failed: &mut Vec<String>,
+    not_applicable: &mut Vec<String>,
 ) {
     let doc = load_json(&root.join("tck/vectors/cassette-digest.json"));
     for case in doc["cases"].as_array().unwrap() {
@@ -1097,6 +1111,15 @@ async fn run_cassette_replay_vectors(
             continue;
         }
         let id = case["id"].as_str().unwrap().to_string();
+        // Rust has no close (spec §2.5): the provider is dropped, and ownership makes a later call
+        // a compile error.
+        if case["steps"]
+            .as_array()
+            .is_some_and(|steps| steps.iter().any(|step| step["op"] == "close"))
+        {
+            not_applicable.push(id);
+            continue;
+        }
         match run_cassette_replay_case(case).await {
             Ok(()) => passed.push(id),
             Err(msg) => {
@@ -1133,13 +1156,6 @@ async fn run_cassette_replay_case(case: &Value) -> Result<(), String> {
                     .await
                     .map(|_| None),
                 "list_models" => replayer.list_models(&cancel).await.map(|_| None),
-                // Rust has no explicit close (spec §2.5): the provider is dropped, and ownership
-                // makes any later call a compile error, so the steps after close hold by
-                // construction and the case ends here (its description says so).
-                "close" => {
-                    drop(replayer);
-                    return Ok(());
-                }
                 other => return Err(format!("step {i}: unknown op {other}")),
             };
         match (
@@ -1168,6 +1184,7 @@ async fn run_wire_suites(
     server_url: &str,
     passed: &mut Vec<String>,
     failed: &mut Vec<String>,
+    not_applicable: &mut Vec<String>,
 ) {
     let http = reqwest::Client::new();
     let mut wire_files: Vec<PathBuf> = std::fs::read_dir(root.join("tck/wire"))
@@ -1181,6 +1198,12 @@ async fn run_wire_suites(
         let doc = load_json(&wf);
         for sc in doc["scenarios"].as_array().unwrap() {
             let id = sc["id"].as_str().unwrap().to_string();
+            // Rust has no close (spec §2.5): a running call borrows its provider, and ownership
+            // makes a later call a compile error.
+            if !sc["client_options"]["close_after_ms"].is_null() {
+                not_applicable.push(id);
+                continue;
+            }
             let result = execute_wire_scenario(&http, server_url, sc).await;
             match result {
                 Ok(()) => passed.push(id),
@@ -1468,9 +1491,6 @@ async fn execute_wire_scenario(
     let mut scripted_policy: Option<Arc<ScriptedPolicy>> = None;
     let mut limiter_events: Option<Arc<Mutex<Vec<Value>>>> = None;
     if let Some(co) = sc.get("client_options").and_then(Value::as_object) {
-        if let Some(v) = co.get("connect_timeout_ms").and_then(Value::as_u64) {
-            opts.connect_timeout = Duration::from_millis(v);
-        }
         if let Some(v) = co.get("unary_deadline_ms").and_then(Value::as_u64) {
             opts.unary_deadline = Duration::from_millis(v);
         }
@@ -1514,18 +1534,6 @@ async fn execute_wire_scenario(
                 ),
                 other => return Err(format!("unknown limiter kind {other}")),
             });
-        }
-        // Rust has no explicit close, and a running call borrows its provider (spec §8.2).
-        // Only a scenario that expects nothing but that refusal holds by construction.
-        if co.contains_key("close_after_ms") {
-            let refusal = serde_json::json!({
-                "outcome": "error",
-                "error": { "kind": "configuration" }
-            });
-            if sc["expected"] != refusal {
-                return Err("close_after_ms with more than a configuration error expected".into());
-            }
-            return Ok(());
         }
         if let Some(v) = co.get("cancel_after_ms").and_then(Value::as_u64) {
             cancel_after_ms = Some(v);
@@ -1746,12 +1754,8 @@ async fn execute_wire_scenario(
         ));
     }
 
-    match if abandoned {
-        "abandoned"
-    } else {
-        exp["outcome"].as_str().unwrap()
-    } {
-        "abandoned" => {}
+    match exp["outcome"].as_str().unwrap() {
+        "abandoned" if abandoned => {}
         "ok" => {
             let resp = call_outcome.map_err(|e| format!("expected ok, got error: {e:?}"))?;
             // `expected.response` is optional: a case may pin only the outcome and its events.
@@ -2046,6 +2050,7 @@ async fn tck_conformance_100_percent() {
 
     let mut passed = Vec::new();
     let mut failed = Vec::new();
+    let mut not_applicable = Vec::new();
 
     run_profile_vectors(&root, &mut passed, &mut failed);
     run_credential_vectors(&root, &mut passed, &mut failed);
@@ -2054,22 +2059,29 @@ async fn tck_conformance_100_percent() {
     run_sse_vectors(&root, &mut passed, &mut failed);
     run_aggregator_vectors(&root, &mut passed, &mut failed);
     run_schema_vectors(&root, &mut passed, &mut failed);
-    run_retry_vectors(&root, &mut passed, &mut failed);
+    run_retry_vectors(&root, &mut passed, &mut failed, &mut not_applicable);
     run_limiter_vectors(&root, &mut passed, &mut failed);
-    run_safe_header_vectors(&root, &mut passed, &mut failed);
+    run_safe_header_vectors(&root, &mut passed, &mut failed, &mut not_applicable);
     run_cassette_vectors(&root, &mut passed, &mut failed);
     run_request_decoding_vectors(&root, &mut passed, &mut failed);
-    run_cassette_replay_vectors(&root, &mut passed, &mut failed).await;
+    run_cassette_replay_vectors(&root, &mut passed, &mut failed, &mut not_applicable).await;
     run_response_helper_vectors(&root, &mut passed, &mut failed);
     run_message_helper_vectors(&root, &mut passed, &mut failed);
-    run_wire_suites(&root, &server.base_url, &mut passed, &mut failed).await;
+    run_wire_suites(
+        &root,
+        &server.base_url,
+        &mut passed,
+        &mut failed,
+        &mut not_applicable,
+    )
+    .await;
 
     let report = json!({
         "spec_version": "0.1",
         "language": "rust",
         "passed": passed,
         "failed": failed,
-        "skipped": [],
+        "not_applicable": not_applicable,
     });
     let report_path = root.join("tck-report-rust.json");
     std::fs::write(
@@ -2092,10 +2104,11 @@ async fn tck_conformance_100_percent() {
         .map(|s| s["cases"].as_array().expect("suite cases array").len())
         .sum();
     assert_eq!(
-        passed.len(),
+        passed.len() + not_applicable.len(),
         expected_total,
-        "passed case count ({}) must equal manifest case count ({expected_total})",
-        passed.len()
+        "passed ({}) and not applicable ({}) must add up to the manifest's {expected_total}",
+        passed.len(),
+        not_applicable.len()
     );
 
     // Run the canonical parity verifier against tck/manifest.json.
