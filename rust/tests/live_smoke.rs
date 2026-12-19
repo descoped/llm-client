@@ -1,8 +1,9 @@
 use descoped_llm_client::{
-    CancellationToken, ClientOptions, ContentBlock, FinishReason, LlmProvider, LlmProviderError,
-    LlmRequest, LlmResponse, Message, ProviderCredential, ProviderKind, ProviderProfile,
-    ProviderProfileParams, ReasoningEffort, RecordingProvider, ResponseFormat, Role, Sampling,
-    StreamAggregator, StreamingChunk, TokenUsage, ToolChoice, ToolDefinition, create_provider,
+    AttemptEndEvent, CancellationToken, ClientOptions, ContentBlock, FinishReason, LlmObserver,
+    LlmProvider, LlmProviderError, LlmRequest, LlmResponse, Message, ProviderCredential,
+    ProviderKind, ProviderProfile, ProviderProfileParams, ReasoningEffort, RecordingProvider,
+    ResilientRetry, ResponseFormat, RetrySource, Role, Sampling, StreamAggregator, StreamingChunk,
+    TokenUsage, ToolChoice, ToolDefinition, create_provider,
 };
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
@@ -592,6 +593,42 @@ fn refused_by_model(err: &LlmProviderError) -> bool {
                 || m.contains("deprecated")
         }
         _ => false,
+    }
+}
+
+/// Prints one line per attempt the retry policy retried, so a run shows how it rode out a busy vendor.
+#[derive(Debug)]
+struct RetryReporter {
+    target: String,
+}
+
+impl LlmObserver for RetryReporter {
+    fn on_attempt_end(&self, event: &AttemptEndEvent) {
+        if let Some(retry) = &event.retry {
+            let status = event
+                .http_status
+                .map_or_else(|| "none".to_string(), |s| s.to_string());
+            let source = match retry.source {
+                RetrySource::RetryAfter => "retry_after",
+                RetrySource::Backoff => "backoff",
+            };
+            println!(
+                "[smoke] retry target={} attempt={} status={status} delay_ms={} source={source}",
+                self.target, event.attempt, retry.delay_ms
+            );
+        }
+    }
+}
+
+/// The options a smoke target runs with: `ResilientRetry`, as a caller that wants to ride out a
+/// busy vendor would choose, and an observer that reports each retry.
+fn smoke_options(target: &str) -> ClientOptions {
+    ClientOptions {
+        retry_policy: Arc::new(ResilientRetry::default()),
+        observer: Some(Arc::new(RetryReporter {
+            target: target.to_string(),
+        })),
+        ..ClientOptions::default()
     }
 }
 
@@ -1284,7 +1321,7 @@ async fn smoke_harness_loopback_selftest() {
 
         let profile = ProviderProfile::new(params)
             .unwrap_or_else(|e| panic!("{}: ProviderProfile::new failed: {e}", sc.scenario_id));
-        let provider = create_provider(profile, credential, ClientOptions::default())
+        let provider = create_provider(profile, credential, smoke_options(sc.scenario_id))
             .unwrap_or_else(|e| panic!("{}: create_provider failed: {e}", sc.scenario_id));
 
         let edges = edge_vendor(sc.kind);
@@ -1374,7 +1411,7 @@ fn build_provider_target(
         };
         let profile =
             ProviderProfile::new(params).map_err(|e| format!("{name}: profile error: {e}"))?;
-        create_provider(profile, credential, ClientOptions::default())
+        create_provider(profile, credential, smoke_options(name))
             .map_err(|e| format!("{name}: create_provider error: {e}"))
     })();
     LiveTarget {

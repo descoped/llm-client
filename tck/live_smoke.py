@@ -131,6 +131,9 @@ REFUSED_PARAM = re.compile(r"\b(\w+):refused\b")
 # What the vendor chose not to do, reported on an ok line: not a failure of the client.
 VENDOR_NOTE = re.compile(r"\b(not_cached|not_reasoned)\b")
 FAIL = re.compile(r"\[smoke\] FAIL (\w+)")
+# A runner retries with ResilientRetry and reports each retried attempt: its status ("none" when no
+# response head arrived) and the wait the policy chose.
+RETRY = re.compile(r"\[smoke\] retry target=(\w+) attempt=\d+ status=(\w+) delay_ms=(\d+)")
 # The order every runner checks a target in: a failure is at the first check not reported ok.
 # anthropic, openai and gemini add prompt_cache (anthropic's wire changes with the flag, openai and
 # gemini cache a long prompt on their own) and the edge checks: every request feature their
@@ -234,6 +237,8 @@ class Outcome:
     cached_tokens: int = 0
     refused: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    retries: list[str] = field(default_factory=list)
+    retry_wait_ms: int = 0
     failed_at: str | None = None
 
     @property
@@ -269,6 +274,11 @@ def run_language(
                     outcome.refused.append(m.group(2))
                 outcome.refused.extend(f"{m.group(2)}:{p}" for p in REFUSED_PARAM.findall(line))
                 outcome.notes.extend(f"{m.group(2)}:{n}" for n in VENDOR_NOTE.findall(line))
+        elif m := RETRY.search(line):
+            outcome = outcomes.get(m.group(1))
+            if outcome is not None:
+                outcome.retries.append(m.group(2))
+                outcome.retry_wait_ms += int(m.group(3))
         elif m := FAIL.search(line):
             outcome = outcomes.get(m.group(1))
             if outcome is not None and outcome.failed_at is None:
@@ -433,6 +443,11 @@ def run_round(
                 print(f"{'':<7} {'':<11} refused by the model: {', '.join(o.refused)}")
             if o.notes:
                 print(f"{'':<7} {'':<11} left out by the model: {', '.join(o.notes)}")
+            if o.retries:
+                counts = {s: o.retries.count(s) for s in dict.fromkeys(o.retries)}
+                seen = ", ".join(f"{s} x{n}" for s, n in counts.items())
+                waited = o.retry_wait_ms / 1000
+                print(f"{'':<7} {'':<11} retried {len(o.retries)}: {seen}, waited {waited:.1f} s")
         if exits[lang] != 0 and all(o.failed_at is None for o in outcomes.values()):
             print(f"{lang:<7} exited {exits[lang]} without a smoke failure: see its output above")
             ok = False
