@@ -836,7 +836,9 @@ fn parse_chat_body(
                 content.push(ContentBlock::text(text));
             }
             if let Some(tcs) = msg.get("tool_calls").and_then(Value::as_array) {
-                for tc in tcs {
+                for (i, tc) in tcs.iter().enumerate() {
+                    // Only the last call can be cut off (spec §7).
+                    let cut_off = is_length_truncated && i + 1 == tcs.len();
                     let id = tc
                         .get("id")
                         .and_then(Value::as_str)
@@ -852,12 +854,12 @@ fn parse_chat_body(
                         .and_then(|f| f.get("arguments"))
                         .and_then(Value::as_str)
                         .unwrap_or("");
-                    let input = if args_str.is_empty() {
+                    let input = if args_str.is_empty() && !cut_off {
                         Map::new()
                     } else {
                         match serde_json::from_str::<Value>(args_str) {
                             Ok(Value::Object(m)) => m,
-                            _ if is_length_truncated => continue,
+                            _ if cut_off => continue,
                             _ => {
                                 return Err(LlmProviderError::parse(
                                     "Chat Completions tool arguments must be a JSON object",
@@ -1005,7 +1007,8 @@ fn classify_chat_error_body(
 struct ChatStreamTranslator {
     is_openrouter: bool,
     model: String,
-    open_tool: Option<(u64, String)>,
+    /// The index, id and arguments so far of the tool call being streamed.
+    open_tool: Option<(u64, String, String)>,
     saw_refusal: bool,
     finish_emitted: bool,
     reasoning_details: ReasoningDetails,
@@ -1117,7 +1120,7 @@ impl ChatStreamTranslator {
                             && !name.is_empty()
                         {
                             let same_open = match &self.open_tool {
-                                Some((open_idx, open_id)) if *open_idx == idx => {
+                                Some((open_idx, open_id, _)) if *open_idx == idx => {
                                     tc_id.is_none() || tc_id == Some(open_id.as_str())
                                 }
                                 _ => false,
@@ -1129,19 +1132,21 @@ impl ChatStreamTranslator {
                                 let id = tc_id.map(ToOwned::to_owned).unwrap_or_else(|| {
                                     format!("chat-call:{}", uuid::Uuid::now_v7())
                                 });
-                                self.open_tool = Some((idx, id.clone()));
+                                self.open_tool = Some((idx, id.clone(), String::new()));
                                 chunks.push(StreamingChunk::ToolUseStart {
                                     id,
                                     name: name.to_string(),
                                 });
                             }
                         }
-                        if matches!(&self.open_tool, Some((open_idx, _)) if *open_idx == idx)
+                        if let Some((open_idx, _, open_args)) = &mut self.open_tool
+                            && *open_idx == idx
                             && let Some(args) = func
                                 .and_then(|f| f.get("arguments"))
                                 .and_then(Value::as_str)
                             && !args.is_empty()
                         {
+                            open_args.push_str(args);
                             chunks.push(StreamingChunk::ToolUseDelta {
                                 partial_args: args.to_string(),
                             });
@@ -1151,9 +1156,10 @@ impl ChatStreamTranslator {
             }
 
             if let Some(fr_str) = choice.get("finish_reason").and_then(Value::as_str) {
-                if fr_str == "length" {
-                    self.open_tool = None;
-                } else if self.open_tool.take().is_some() {
+                if let Some((_, _, args)) = self.open_tool.take()
+                    && (fr_str != "length"
+                        || serde_json::from_str::<Map<String, Value>>(&args).is_ok())
+                {
                     chunks.push(StreamingChunk::ToolUseStop);
                 }
                 self.push_reasoning_details(&mut chunks)?;

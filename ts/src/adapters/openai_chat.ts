@@ -827,9 +827,6 @@ function mapChatFinishReason(raw: string | undefined): FinishReason {
 }
 
 function isCompleteJsonObject(raw: string): boolean {
-  if (raw === "") {
-    return true;
-  }
   try {
     return isPlainObject(parseJson(raw));
   } catch {
@@ -868,30 +865,32 @@ function parseChatBody(val: unknown, fallbackModel: string, isOpenRouter: boolea
       }
       const tcs = msg["tool_calls"];
       if (Array.isArray(tcs)) {
-        for (const rawTc of tcs) {
+        for (const [i, rawTc] of tcs.entries()) {
           const tc = asRecord(rawTc);
           if (tc === undefined) {
             continue;
           }
+          // Only the last call can be cut off (spec §7).
+          const cutOff = rawFinishReason === "length" && i === tcs.length - 1;
           const id = asString(tc["id"]) ?? "";
           const func = asRecord(tc["function"]);
           const name = asString(func?.["name"]) ?? "";
           const argsStr = asString(func?.["arguments"]) ?? "";
           let input: JsonObject;
-          if (argsStr === "") {
+          if (argsStr === "" && !cutOff) {
             input = {};
           } else {
             let parsed: unknown;
             try {
               parsed = parseJson(argsStr);
             } catch {
-              if (rawFinishReason === "length") {
+              if (cutOff) {
                 continue;
               }
               throw LlmClientError.parse("Chat Completions tool arguments must be a JSON object");
             }
             if (!isPlainObject(parsed)) {
-              if (rawFinishReason === "length") {
+              if (cutOff) {
                 continue;
               }
               throw LlmClientError.parse("Chat Completions tool arguments must be a JSON object");

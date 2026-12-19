@@ -928,25 +928,27 @@ func parseChatBody(val map[string]any, fallbackModel string, isOpenRouter bool) 
 					content = append(content, TextBlock{Text: text})
 				}
 				if tcs, ok := jsonSlice(msg, "tool_calls"); ok {
-					for _, rawTC := range tcs {
+					for i, rawTC := range tcs {
 						tc, ok := rawTC.(map[string]any)
 						if !ok {
 							continue
 						}
+						// Only the last call can be cut off (spec §7).
+						cutOff := frRaw == "length" && i == len(tcs)-1
 						id, _ := jsonString(tc, "id")
 						fn, _ := jsonMap(tc, "function")
 						name, _ := jsonString(fn, "name")
 						argsStr, _ := jsonString(fn, "arguments")
 						var input map[string]any
 						if argsStr == "" {
-							if frRaw == "length" {
+							if cutOff {
 								continue
 							}
 							input = map[string]any{}
 						} else {
 							m, err := decodeJSONMap([]byte(argsStr))
 							if err != nil {
-								if frRaw == "length" {
+								if cutOff {
 									continue
 								}
 								return nil, NewParseError("Chat Completions tool arguments must be a JSON object")

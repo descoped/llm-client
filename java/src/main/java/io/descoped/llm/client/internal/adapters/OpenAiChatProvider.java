@@ -742,25 +742,28 @@ public final class OpenAiChatProvider implements LlmProvider {
                     }
                     Optional<JsonValue.JsonArray> tcsOpt = msg.getArray("tool_calls");
                     if (tcsOpt.isPresent()) {
-                        for (JsonValue tcVal : tcsOpt.get().elements()) {
-                            Optional<JsonValue.JsonObject> tcOpt = tcVal.asObject();
+                        List<JsonValue> tcs = tcsOpt.get().elements();
+                        for (int i = 0; i < tcs.size(); i++) {
+                            Optional<JsonValue.JsonObject> tcOpt = tcs.get(i).asObject();
                             if (tcOpt.isEmpty()) {
                                 continue;
                             }
+                            // Only the last call can be cut off (spec §7).
+                            boolean cutOff = isLength && i == tcs.size() - 1;
                             JsonValue.JsonObject tc = tcOpt.get();
                             String id = tc.getString("id").orElse("");
                             Optional<JsonValue.JsonObject> func = tc.getObject("function");
                             String name = func.flatMap(f -> f.getString("name")).orElse("");
                             String argsStr = func.flatMap(f -> f.getString("arguments")).orElse("");
                             JsonValue.JsonObject input;
-                            if (argsStr.isEmpty()) {
+                            if (argsStr.isEmpty() && !cutOff) {
                                 input = JsonValue.emptyObject();
                             } else {
                                 JsonValue parsed;
                                 try {
                                     parsed = JsonCodec.parse(argsStr);
                                 } catch (IllegalArgumentException ex) {
-                                    if (isLength) {
+                                    if (cutOff) {
                                         continue;
                                     }
                                     throw new LlmProviderError.Parse(
@@ -768,7 +771,7 @@ public final class OpenAiChatProvider implements LlmProvider {
                                             .toException();
                                 }
                                 if (!(parsed instanceof JsonValue.JsonObject m)) {
-                                    if (isLength) {
+                                    if (cutOff) {
                                         continue;
                                     }
                                     throw new LlmProviderError.Parse(
@@ -971,12 +974,21 @@ public final class OpenAiChatProvider implements LlmProvider {
         }
     }
 
+    private static boolean isJsonObject(String raw) {
+        try {
+            return JsonCodec.parse(raw) instanceof JsonValue.JsonObject;
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
+    }
+
     private static final class ChatStreamTranslator {
         private final boolean isOpenRouter;
         private final String requestedModel;
         private final ReasoningDetails reasoningDetails = new ReasoningDetails();
         private Long openToolIndex;
         private String openToolId;
+        private final StringBuilder openToolArgs = new StringBuilder();
         private boolean sawRefusal;
         private boolean finishEmitted;
 
@@ -1105,6 +1117,7 @@ public final class OpenAiChatProvider implements LlmProvider {
                                                     : "chat-call:" + UUID.randomUUID();
                                     openToolIndex = idx;
                                     openToolId = id;
+                                    openToolArgs.setLength(0);
                                     chunks.add(new StreamingChunk.ToolUseStart(id, name));
                                 }
                             }
@@ -1112,10 +1125,10 @@ public final class OpenAiChatProvider implements LlmProvider {
                                 func.flatMap(f -> f.getString("arguments"))
                                         .filter(a -> !a.isEmpty())
                                         .ifPresent(
-                                                a ->
-                                                        chunks.add(
-                                                                new StreamingChunk.ToolUseDelta(
-                                                                        a)));
+                                                a -> {
+                                                    openToolArgs.append(a);
+                                                    chunks.add(new StreamingChunk.ToolUseDelta(a));
+                                                });
                             }
                         }
                     }
@@ -1130,7 +1143,8 @@ public final class OpenAiChatProvider implements LlmProvider {
                     if (openToolIndex != null) {
                         openToolIndex = null;
                         openToolId = null;
-                        if (!(fr instanceof FinishReason.MaxTokens)) {
+                        if (!"length".equals(frOpt.get())
+                                || isJsonObject(openToolArgs.toString())) {
                             chunks.add(StreamingChunk.TOOL_USE_STOP);
                         }
                     }
