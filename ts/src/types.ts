@@ -415,12 +415,26 @@ export interface ModelSpec {
   readonly supported_reasoning: readonly ReasoningEffort[];
 }
 
+/**
+ * One model as its provider publishes it in the model list (`spec/v0.1.md` §2.5). An absent field
+ * means the provider does not publish the fact, never that the model lacks it.
+ */
 export interface ModelInfo {
   readonly id: string;
   readonly display_name?: string;
   readonly context_window?: number;
   readonly max_output?: number;
-  readonly capabilities: ReadonlySet<ProviderCapability>;
+  /**
+   * Kinds of data the model takes: `text`, `image`, `audio`, `video`, `document`, or the provider's
+   * own name for anything else.
+   */
+  readonly input_modalities?: readonly string[];
+  /** Kinds of data the model gives, named as in `input_modalities`. */
+  readonly output_modalities?: readonly string[];
+  /** Published levels that `LlmRequest.reasoning` can set on this model. */
+  readonly reasoning_efforts?: readonly ReasoningEffort[];
+  readonly tool_use?: boolean;
+  readonly structured_outputs?: boolean;
 }
 
 export type StreamingChunk =

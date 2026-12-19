@@ -4,6 +4,7 @@ import io.descoped.llm.client.ContentBlock;
 import io.descoped.llm.client.LlmProvider;
 import io.descoped.llm.client.Message;
 import io.descoped.llm.client.ModelInfo;
+import io.descoped.llm.client.ReasoningEffort;
 import io.descoped.llm.client.Role;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.json.JsonCodec;
@@ -11,10 +12,13 @@ import io.descoped.llm.client.json.JsonValue;
 import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Stream;
+import org.jspecify.annotations.Nullable;
 
 /** Shared internal utilities for wire protocol adapters. */
 public final class AdapterSupport {
@@ -359,14 +363,12 @@ public final class AdapterSupport {
      * Parses an OpenAI-family {@code { data: [{ id, ... }] }} models list response
      * ({@code spec/v0.1.md} §7.1).
      *
-     * @param provider provider supplying {@link LlmProvider#capabilitiesFor(String)}
      * @param rawBody raw JSON response bytes
-     * @param includeOpenRouterFields whether to project OpenRouter {@code name} and
-     *     {@code context_length} fields
+     * @param includeOpenRouterFields whether to read the facts OpenRouter publishes
      * @return immutable list of discovered models preserving wire order
      */
     public static List<ModelInfo> parseOpenAiModelsList(
-            LlmProvider provider, byte[] rawBody, boolean includeOpenRouterFields) {
+            byte[] rawBody, boolean includeOpenRouterFields) {
         JsonValue parsed;
         try {
             parsed = JsonCodec.parse(rawBody);
@@ -405,20 +407,68 @@ public final class AdapterSupport {
                                             new LlmProviderError.Parse(
                                                             "models list entry missing non-empty 'id'")
                                                     .toException());
-            String displayName = null;
-            Long contextWindow = null;
-            if (includeOpenRouterFields) {
-                displayName = obj.getString("name").filter(s -> !s.isEmpty()).orElse(null);
-                contextWindow = obj.getLong("context_length").filter(v -> v >= 0L).orElse(null);
-            }
-            models.add(
-                    new ModelInfo(
-                            id,
-                            displayName,
-                            contextWindow,
-                            null,
-                            provider.capabilitiesFor(id)));
+            models.add(includeOpenRouterFields ? openRouterModel(id, obj) : new ModelInfo(id));
         }
         return List.copyOf(models);
+    }
+
+    /** The facts OpenRouter publishes about a model ({@code spec/v0.1.md} §7.1). */
+    private static ModelInfo openRouterModel(String id, JsonValue.JsonObject model) {
+        Optional<JsonValue.JsonObject> architecture = model.getObject("architecture");
+        Optional<List<String>> parameters =
+                model.getArray("supported_parameters").map(AdapterSupport::strings);
+        return new ModelInfo(
+                id,
+                model.getString("name").filter(s -> !s.isEmpty()).orElse(null),
+                publishedLimit(model, "context_length"),
+                model.getObject("top_provider")
+                        .map(top -> publishedLimit(top, "max_completion_tokens"))
+                        .orElse(null),
+                architecture.map(a -> openRouterModalities(a, "input_modalities")).orElse(null),
+                architecture.map(a -> openRouterModalities(a, "output_modalities")).orElse(null),
+                model.getObject("reasoning")
+                        .flatMap(reasoning -> reasoning.getArray("supported_efforts"))
+                        .map(
+                                levels ->
+                                        strings(levels).stream()
+                                                .flatMap(AdapterSupport::reasoningEffort)
+                                                .toList())
+                        .orElse(null),
+                parameters.map(p -> p.contains("tools")).orElse(null),
+                parameters.map(p -> p.contains("structured_outputs")).orElse(null));
+    }
+
+    /** OpenRouter's kinds of data under their standard names, in its order. */
+    private static @Nullable List<String> openRouterModalities(
+            JsonValue.JsonObject architecture, String key) {
+        return architecture
+                .getArray(key)
+                .map(
+                        names ->
+                                strings(names).stream()
+                                        .map(name -> name.equals("file") ? "document" : name)
+                                        .toList())
+                .orElse(null);
+    }
+
+    private static List<String> strings(JsonValue.JsonArray array) {
+        return array.elements().stream()
+                .flatMap(value -> value.asString().stream())
+                .toList();
+    }
+
+    private static Stream<ReasoningEffort> reasoningEffort(String name) {
+        return Arrays.stream(ReasoningEffort.values()).filter(e -> e.wireValue().equals(name));
+    }
+
+    /**
+     * Reads a published token limit as {@link #tokenCount} does.
+     *
+     * @param model listed model
+     * @param key limit field
+     * @return the limit, or {@code null} when not published
+     */
+    static @Nullable Long publishedLimit(JsonValue.JsonObject model, String key) {
+        return tokenCount(model, key).orElse(null);
     }
 }

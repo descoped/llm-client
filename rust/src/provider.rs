@@ -102,10 +102,6 @@ pub trait LlmProvider: Send + Sync {
     fn auth_mode(&self) -> ProviderAuthMode;
     fn capabilities(&self) -> BTreeSet<ProviderCapability>;
 
-    fn capabilities_for(&self, _model: &str) -> BTreeSet<ProviderCapability> {
-        self.capabilities()
-    }
-
     fn min_output_tokens(&self) -> u32 {
         1
     }
@@ -170,7 +166,7 @@ pub fn preflight_check(
             )));
         }
     }
-    let caps = provider.capabilities_for(&request.model);
+    let caps = provider.capabilities();
     if !request.tools.is_empty() && !caps.contains(&ProviderCapability::ToolUse) {
         return Err(LlmProviderError::CapabilityUnsupported {
             capability: ProviderCapability::ToolUse,

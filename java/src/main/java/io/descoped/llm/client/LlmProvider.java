@@ -45,17 +45,6 @@ public interface LlmProvider extends AutoCloseable {
     Set<ProviderCapability> capabilities();
 
     /**
-     * Returns the capabilities advertised for a specific {@code model} (defaults to
-     * {@link #capabilities()}).
-     *
-     * @param model model identifier
-     * @return capabilities for model
-     */
-    default Set<ProviderCapability> capabilitiesFor(String model) {
-        return capabilities();
-    }
-
-    /**
      * Returns the minimum allowed {@code max_tokens} for this provider (16 for OpenAI Responses,
      * 1 for all other adapters).
      *

@@ -1816,15 +1816,18 @@ async function executeWireScenario(
             `models[${i}].max_output mismatch: got ${String(actual.max_output)}, exp ${String(expMo)}`,
           );
         }
-        const expectedCaps = Array.isArray(expected["capabilities"])
-          ? new Set((expected["capabilities"] as unknown[]).map(parseProviderCapability))
-          : provider.capabilitiesFor(actual.id);
-        const gotCaps = [...actual.capabilities].sort();
-        const wantCaps = [...expectedCaps].sort();
-        if (!deepEqual(gotCaps, wantCaps)) {
-          throw new Error(
-            `models[${i}].capabilities mismatch: got ${JSON.stringify(gotCaps)}, exp ${JSON.stringify(wantCaps)}`,
-          );
+        for (const field of [
+          "input_modalities",
+          "output_modalities",
+          "reasoning_efforts",
+          "tool_use",
+          "structured_outputs",
+        ] as const) {
+          if (!deepEqual(actual[field], expected[field])) {
+            throw new Error(
+              `models[${i}].${field} mismatch: got ${JSON.stringify(actual[field])}, exp ${JSON.stringify(expected[field])}`,
+            );
+          }
         }
       }
     } else {

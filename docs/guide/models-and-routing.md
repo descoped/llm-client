@@ -24,9 +24,31 @@ route `anthropic/...`, `openai/...`, and `google/...` models.
 
 ## Live model discovery
 
-`provider.list_models(cancel)` queries the platform's models endpoint and returns `ModelInfo` records with `id`,
-`display_name`, `context_window`, `max_output`, and `capabilities` (from `capabilities_for(id)`). Gemini strips the
-leading `models/` prefix from `id`. Fields the platform omits remain `None`.
+`provider.list_models(cancel)` queries the platform's models endpoint and returns `ModelInfo` records: the `id` and what
+the platform publishes about the model. Gemini's leading `models/` is stripped from `id`.
+
+| Field | Anthropic | Gemini | OpenRouter | OpenAI and compatible |
+|---|---|---|---|---|
+| `display_name` | yes | yes | yes | — |
+| `context_window`, `max_output` | yes | yes | yes | — |
+| `input_modalities` | yes | — | yes | — |
+| `output_modalities` | — | — | yes | — |
+| `reasoning_efforts` | yes | — | yes | — |
+| `tool_use` | — | — | yes | — |
+| `structured_outputs` | yes | — | yes | — |
+
+A field the platform does not publish is absent (`None`), which is not the same as `false`: OpenAI's list says nothing
+about a model but its id, so nothing is known about its tools. llm-client never fills a field from the model's name.
+
+`input_modalities` and `output_modalities` use the names `text`, `image`, `audio`, `video` and `document` (a PDF is a
+`document`). A platform's value outside these keeps its own name. `reasoning_efforts` lists the levels
+`LlmRequest.reasoning` can set on the model; `none` means its reasoning can be turned off.
+
+These facts describe the model and not your request. llm-client refuses no call because of them, and it sends only what
+its [request types](requests.md) hold: a model that takes `image` does not make an image sendable.
+
+OpenRouter lists only models that give text. Its values are those of all hosts behind a model together, so the host that
+answers can still refuse one of them.
 
 Anthropic (`GET /v1/models?limit=1000`) follows `has_more` and `last_id` via `after_id`. Gemini Developer API
 (`GET /v1beta/models?pageSize=1000`) follows `nextPageToken` via `pageToken`. Both cap pagination at
@@ -127,9 +149,9 @@ for requested in ("anthropic/claude-sonnet-4-6", "default"):
     print(f"{requested} -> {route.profile_id} ({route.canonical_model})")
 
 listed = [
-    ModelInfo(id="anthropic/claude-sonnet-4-6", capabilities=caps),
-    ModelInfo(id="openai/gpt-5", capabilities=caps),
-    ModelInfo(id="meta-llama/llama-4-scout", capabilities=caps),
+    ModelInfo(id="anthropic/claude-sonnet-4-6"),
+    ModelInfo(id="openai/gpt-5"),
+    ModelInfo(id="meta-llama/llama-4-scout"),
 ]
 diff = reconcile_catalog(ProviderKind.OPENROUTER, catalog, listed)
 print(f"uncataloged={diff.uncataloged}")

@@ -297,9 +297,11 @@ class AnthropicProvider(LlmProvider):
                     ModelInfo(
                         id=raw_id,
                         display_name=display_name,
-                        context_window=None,
-                        max_output=None,
-                        capabilities=self.capabilities_for(raw_id),
+                        context_window=as_token_count_or_none(item.get("max_input_tokens")),
+                        max_output=as_token_count_or_none(item.get("max_tokens")),
+                        input_modalities=_published_input(item),
+                        reasoning_efforts=_published_efforts(item),
+                        structured_outputs=_supported(item, "structured_outputs"),
                     )
                 )
 
@@ -713,3 +715,48 @@ def _classify_anthropic_error(resp: ErrorResponse, model: str) -> LlmProviderErr
         formatted = f"{ty}: {msg}" if ty else msg
         return classify_generic_status(resp, formatted)
     return classify_generic_status(resp, raw)
+
+
+def _published(model: Mapping[str, Any], *path: str) -> Any:
+    """The value at ``capabilities.{path}`` of a listed model, or None."""
+    value: Any = model.get("capabilities")
+    for key in path:
+        value = value.get(key) if isinstance(value, dict) else None
+    return value
+
+
+def _supported(model: Mapping[str, Any], *path: str) -> bool | None:
+    value = _published(model, *path, "supported")
+    return value if isinstance(value, bool) else None
+
+
+def _published_input(model: Mapping[str, Any]) -> tuple[str, ...] | None:
+    """The input kinds Anthropic publishes (§7.1): text, which every model takes, and two flags."""
+    image, document = _supported(model, "image_input"), _supported(model, "pdf_input")
+    if image is None or document is None:
+        return None
+    return ("text", *(("image",) if image else ()), *(("document",) if document else ()))
+
+
+def _published_efforts(model: Mapping[str, Any]) -> tuple[ReasoningEffort, ...] | None:
+    """The levels a request can set (§7.1). A level goes out together with adaptive thinking."""
+    if not isinstance(_published(model, "effort"), dict) or not isinstance(
+        _published(model, "thinking", "types"), dict
+    ):
+        return None
+    efforts: list[ReasoningEffort] = []
+    if _supported(model, "thinking", "types", "disabled"):
+        efforts.append(ReasoningEffort.NONE)
+    if _supported(model, "thinking", "types", "adaptive"):
+        efforts += [
+            level
+            for level in (
+                ReasoningEffort.LOW,
+                ReasoningEffort.MEDIUM,
+                ReasoningEffort.HIGH,
+                ReasoningEffort.XHIGH,
+                ReasoningEffort.MAX,
+            )
+            if _supported(model, "effort", level.value)
+        ]
+    return tuple(efforts)

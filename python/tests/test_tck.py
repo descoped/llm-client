@@ -1345,14 +1345,18 @@ async def _execute_wire_scenario(
                     f"models[{i}].max_output mismatch: got {actual.max_output!r}, "
                     f"exp {expected.get('max_output')!r}"
                 )
-                if "capabilities" in expected:
-                    exp_caps = frozenset(ProviderCapability(c) for c in expected["capabilities"])
-                else:
-                    exp_caps = provider.capabilities_for(actual.id)
-                assert actual.capabilities == exp_caps, (
-                    f"models[{i}].capabilities mismatch: got {actual.capabilities!r}, "
-                    f"exp {exp_caps!r}"
-                )
+                for field in (
+                    "input_modalities",
+                    "output_modalities",
+                    "reasoning_efforts",
+                    "tool_use",
+                    "structured_outputs",
+                ):
+                    value = getattr(actual, field)
+                    got = list(value) if isinstance(value, tuple) else value
+                    assert got == expected.get(field), (
+                        f"models[{i}].{field} mismatch: got {got!r}, exp {expected.get(field)!r}"
+                    )
         elif exp["outcome"] == "error":
             assert list_err is not None, f"expected error, got ok model list: {list_res!r}"
             _verify_expected_error(list_err, exp["error"])

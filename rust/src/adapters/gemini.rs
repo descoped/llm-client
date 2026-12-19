@@ -1,4 +1,6 @@
-use crate::adapters::{encode_path_segment, encode_query_value, extract_single_system_text};
+use crate::adapters::{
+    encode_path_segment, encode_query_value, extract_single_system_text, token_count,
+};
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::egress::{
     CallSpec, ErrorResponse, HttpEgress, classify_generic_status, sensitive_header_value,
@@ -285,14 +287,12 @@ impl LlmProvider for GeminiProvider {
                     .and_then(Value::as_str)
                     .filter(|s| !s.is_empty())
                     .map(ToOwned::to_owned);
-                let context_window = obj.get("inputTokenLimit").and_then(Value::as_u64);
-                let max_output = obj.get("outputTokenLimit").and_then(Value::as_u64);
                 models.push(ModelInfo {
-                    capabilities: self.capabilities_for(id),
                     id: id.to_string(),
                     display_name,
-                    context_window,
-                    max_output,
+                    context_window: obj.get("inputTokenLimit").and_then(token_count),
+                    max_output: obj.get("outputTokenLimit").and_then(token_count),
+                    ..ModelInfo::default()
                 });
             }
 

@@ -1094,11 +1094,23 @@ class ModelSpec:
 
 @dataclass(frozen=True, slots=True)
 class ModelInfo:
+    """One model as its provider publishes it in the model list (spec/v0.1.md §2.5).
+
+    ``None`` means the provider does not publish the fact, never that the model lacks it.
+    ``input_modalities`` and ``output_modalities`` name the kinds of data the model takes and gives:
+    ``text``, ``image``, ``audio``, ``video``, ``document``, or the provider's own name for anything
+    else. ``reasoning_efforts`` holds the published levels that ``LlmRequest.reasoning`` can set.
+    """
+
     id: str
     display_name: str | None = None
     context_window: int | None = None
     max_output: int | None = None
-    capabilities: frozenset[ProviderCapability] = frozenset()
+    input_modalities: tuple[str, ...] | None = None
+    output_modalities: tuple[str, ...] | None = None
+    reasoning_efforts: tuple[ReasoningEffort, ...] | None = None
+    tool_use: bool | None = None
+    structured_outputs: bool | None = None
 
 
 # --- StreamingChunk (closed 12-variant union) ---

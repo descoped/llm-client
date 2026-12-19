@@ -449,7 +449,12 @@ export async function runSmokeTarget(
   expect(models.length, `${targetName} list_models: at least one model`).toBeGreaterThan(0);
   for (const info of models) {
     expect(info.id.trim().length, `${targetName} list_models: non-empty id`).toBeGreaterThan(0);
-    expect(info.capabilities.size, `${targetName} list_models: ${info.id} has capabilities`).toBeGreaterThan(0);
+  }
+  if (["anthropic", "gemini", "openrouter"].includes(targetName)) {
+    expect(
+      models.some((info) => info.context_window !== undefined),
+      `${targetName} list_models: a published context window`,
+    ).toBe(true);
   }
   console.info(`[smoke] target=${targetName} model=${model} check=list_models ok models=${models.length}`);
 }

@@ -242,7 +242,6 @@ type LlmProvider interface {
 	Kind() ProviderKind
 	AuthMode() ProviderAuthMode
 	Capabilities() CapabilitySet
-	CapabilitiesFor(model string) CapabilitySet
 	MinOutputTokens() uint32
 	Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error)
 	DispatchStream(ctx context.Context, req LlmRequest) (*ChunkStream, error)
@@ -274,7 +273,7 @@ func PreflightCheck(ctx context.Context, provider LlmProvider, req LlmRequest, s
 		}
 		seenTools[tool.Name] = struct{}{}
 	}
-	caps := provider.CapabilitiesFor(req.Model)
+	caps := provider.Capabilities()
 	if len(req.Tools) > 0 && !caps.Has(CapabilityToolUse) {
 		return NewCapabilityUnsupportedError(CapabilityToolUse)
 	}

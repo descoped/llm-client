@@ -540,7 +540,9 @@
         "wire/list-models/err-anthropic-pagination-cap",
         "wire/list-models/retry-429-then-ok",
         "wire/list-models/err-redirect-302-not-followed",
-        "wire/list-models/err-gemini-pagination-cap"
+        "wire/list-models/err-gemini-pagination-cap",
+        "wire/list-models/anthropic-published-facts",
+        "wire/list-models/openrouter-published-facts"
       ]
     },
     {

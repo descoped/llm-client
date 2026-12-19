@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -253,7 +254,6 @@ func AzureOpenAI(endpoint, deployment, apiVersion, apiKey string, opts ...Direct
 }
 
 func parseOpenAIModelsList(
-	provider LlmProvider,
 	rawBody []byte,
 	includeOpenRouterFields bool,
 ) ([]ModelInfo, error) {
@@ -275,27 +275,69 @@ func parseOpenAIModelsList(
 		if !ok || id == "" {
 			return nil, NewParseError("models list entry missing non-empty 'id'")
 		}
-		var displayName *string
-		var contextWindow *uint64
+		info := ModelInfo{ID: id}
 		if includeOpenRouterFields {
-			if name, ok := jsonString(obj, "name"); ok && name != "" {
-				n := name
-				displayName = &n
-			}
-			if cw, ok := jsonUint64(obj, "context_length"); ok {
-				c := cw
-				contextWindow = &c
-			}
+			addOpenRouterFacts(&info, obj)
 		}
-		models = append(models, ModelInfo{
-			ID:            id,
-			DisplayName:   displayName,
-			ContextWindow: contextWindow,
-			MaxOutput:     nil,
-			Capabilities:  provider.CapabilitiesFor(id),
-		})
+		models = append(models, info)
 	}
 	return models, nil
+}
+
+// addOpenRouterFacts fills in the facts OpenRouter publishes about a model (spec §7.1).
+func addOpenRouterFacts(info *ModelInfo, obj map[string]any) {
+	if name, ok := jsonString(obj, "name"); ok && name != "" {
+		info.DisplayName = &name
+	}
+	topProvider, _ := jsonMap(obj, "top_provider")
+	architecture, _ := jsonMap(obj, "architecture")
+	reasoning, _ := jsonMap(obj, "reasoning")
+	info.ContextWindow = publishedLimit(obj, "context_length")
+	info.MaxOutput = publishedLimit(topProvider, "max_completion_tokens")
+	info.InputModalities = openRouterModalities(architecture, "input_modalities")
+	info.OutputModalities = openRouterModalities(architecture, "output_modalities")
+	if levels, ok := jsonSlice(reasoning, "supported_efforts"); ok {
+		info.ReasoningEfforts = []ReasoningEffort{}
+		for _, item := range levels {
+			name, _ := item.(string)
+			level := ReasoningEffort(name)
+			if slices.Contains(AllReasoningEfforts(), level) {
+				info.ReasoningEfforts = append(info.ReasoningEfforts, level)
+			}
+		}
+	}
+	if parameters, ok := jsonSlice(obj, "supported_parameters"); ok {
+		tools := slices.Contains(parameters, any("tools"))
+		structured := slices.Contains(parameters, any("structured_outputs"))
+		info.ToolUse, info.StructuredOutputs = &tools, &structured
+	}
+}
+
+// openRouterModalities gives OpenRouter's kinds of data their standard names, in its order (spec
+// §7.1). It is nil when the list is not published.
+func openRouterModalities(architecture map[string]any, key string) []string {
+	items, ok := jsonSlice(architecture, key)
+	if !ok {
+		return nil
+	}
+	names := []string{}
+	for _, item := range items {
+		if name, ok := item.(string); ok {
+			if name == "file" {
+				name = "document"
+			}
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// publishedLimit reads a published token limit as jsonTokenCount does, nil when not published.
+func publishedLimit(obj map[string]any, key string) *uint64 {
+	if limit, ok := jsonTokenCount(obj, key); ok {
+		return &limit
+	}
+	return nil
 }
 
 // extractSingleSystemText extracts at most one text-only RoleSystem message (spec §7).

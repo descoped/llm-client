@@ -364,7 +364,7 @@ public final class OpenAiChatProvider implements LlmProvider {
                 resp -> classifyError(resp, ""),
                 body ->
                         AdapterSupport.parseOpenAiModelsList(
-                                this, body, dialect == ChatDialect.OPENROUTER),
+                                body, dialect == ChatDialect.OPENROUTER),
                 _ -> null);
     }
 

@@ -69,7 +69,6 @@ closing methods and scoped resource syntax.
 | Wire protocol kind | `kind()` | `kind()` | `kind()` | `kind()` | `Kind()` |
 | Auth mode | `auth_mode()` | `authMode()` | `auth_mode()` | `authMode()` | `AuthMode()` |
 | Capabilities | `capabilities()` | `capabilities()` | `capabilities()` | `capabilities()` | `Capabilities()` |
-| Model capabilities | `capabilities_for(model)` | `capabilitiesFor(model)` | `capabilities_for(model)` | `capabilitiesFor(model)` | `CapabilitiesFor(model)` |
 | Minimum output tokens | `min_output_tokens()` | `minOutputTokens()` | `min_output_tokens()` | `minOutputTokens()` | `MinOutputTokens()` |
 | Unary call | `dispatch` | `dispatch` | `dispatch` | `dispatch` | `Dispatch` |
 | Streaming call | `dispatch_stream` | `dispatchStream` | `dispatch_stream` | `dispatchStream` | `DispatchStream` |

@@ -201,9 +201,6 @@ class RecordingProvider(LlmProvider):
     def capabilities(self) -> frozenset[ProviderCapability]:
         return self._inner.capabilities()
 
-    def capabilities_for(self, model: str) -> frozenset[ProviderCapability]:
-        return self._inner.capabilities_for(model)
-
     def min_output_tokens(self) -> int:
         return self._inner.min_output_tokens()
 

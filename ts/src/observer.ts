@@ -228,10 +228,6 @@ class ObservedProvider implements LlmProvider {
     return this.#inner.capabilities();
   }
 
-  capabilitiesFor(model: string): ReadonlySet<ProviderCapability> {
-    return this.#inner.capabilitiesFor(model);
-  }
-
   minOutputTokens(): number {
     return this.#inner.minOutputTokens();
   }

@@ -162,10 +162,6 @@ class LlmProvider(ABC):
     def capabilities(self) -> frozenset[ProviderCapability]:
         """Advertised provider capabilities."""
 
-    def capabilities_for(self, model: str) -> frozenset[ProviderCapability]:
-        del model
-        return self.capabilities()
-
     def min_output_tokens(self) -> int:
         return 1
 
@@ -235,7 +231,7 @@ def preflight_check(
             raise LlmProviderError.configuration(f"duplicate tool name '{tool.name}'")
         seen_tools.add(tool.name)
 
-    caps = provider.capabilities_for(request.model)
+    caps = provider.capabilities()
     if request.tools and ProviderCapability.TOOL_USE not in caps:
         raise LlmProviderError.capability_unsupported(ProviderCapability.TOOL_USE)
 

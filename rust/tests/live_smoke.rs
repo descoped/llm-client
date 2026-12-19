@@ -578,12 +578,14 @@ async fn run_smoke_target(
     if models.is_empty() {
         return Err(format!("{target_name}/list_models returned no models"));
     }
-    if let Some(bad) = models
-        .iter()
-        .find(|m| m.id.trim().is_empty() || m.capabilities.is_empty())
+    if models.iter().any(|m| m.id.trim().is_empty()) {
+        return Err(format!("{target_name}/list_models returned an empty id"));
+    }
+    if matches!(target_name, "anthropic" | "gemini" | "openrouter")
+        && !models.iter().any(|m| m.context_window.is_some())
     {
         return Err(format!(
-            "{target_name}/list_models returned an incomplete entry: {bad:?}"
+            "{target_name}/list_models returned no published context window"
         ));
     }
     println!(

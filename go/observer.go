@@ -263,13 +263,12 @@ func (p *observedProvider) begin(ctx context.Context, op Operation, model string
 	return context.WithValue(ctx, observedCallKey{}, call), call
 }
 
-func (p *observedProvider) Close() error                           { return p.inner.Close() }
-func (p *observedProvider) Name() string                           { return p.inner.Name() }
-func (p *observedProvider) Kind() ProviderKind                     { return p.inner.Kind() }
-func (p *observedProvider) AuthMode() ProviderAuthMode             { return p.inner.AuthMode() }
-func (p *observedProvider) Capabilities() CapabilitySet            { return p.inner.Capabilities() }
-func (p *observedProvider) MinOutputTokens() uint32                { return p.inner.MinOutputTokens() }
-func (p *observedProvider) CapabilitiesFor(m string) CapabilitySet { return p.inner.CapabilitiesFor(m) }
+func (p *observedProvider) Close() error                { return p.inner.Close() }
+func (p *observedProvider) Name() string                { return p.inner.Name() }
+func (p *observedProvider) Kind() ProviderKind          { return p.inner.Kind() }
+func (p *observedProvider) AuthMode() ProviderAuthMode  { return p.inner.AuthMode() }
+func (p *observedProvider) Capabilities() CapabilitySet { return p.inner.Capabilities() }
+func (p *observedProvider) MinOutputTokens() uint32     { return p.inner.MinOutputTokens() }
 
 func (p *observedProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
 	ctx, call := p.begin(ctx, OperationDispatch, req.Model)

@@ -24,7 +24,7 @@ Each adapter owns protocol-specific wire translation while sharing pre-flight ch
 | Auth injection | Checks credential compatibility eagerly, owns a secret copy wiped on close, and injects auth headers per request (`Authorization: Bearer`, `api-key`, `x-goog-api-key`, or `x-api-key` plus `anthropic-version` and OAuth `anthropic-beta`). |
 | Unary and stream translation | Parses unary JSON into `LlmResponse`, emits an initial `ModelId` chunk on streams, and maps vendor SSE frames into `StreamingChunk` events without double-counting reasoning tokens. `OpenAiChatProvider` also extracts OpenRouter `UpstreamRoute`. |
 | Error mapping | Maps vendor HTTP error bodies and mid-stream SSE errors before falling back to generic status handling (`429` to `RateLimited` with its reason, `5xx` to `Transient`, others to `Status`), and reads each non-`2xx` response's delay hint. |
-| Model listing | Implements `list_models` and fills each `ModelInfo` entry using `capabilities_for(id)`. |
+| Model listing | Implements `list_models` and fills each `ModelInfo` entry from the facts the vendor publishes, and from nothing else. |
 
 Error translation covers four vendor-specific failure classes across unary and streaming paths.
 
@@ -61,8 +61,8 @@ implementations.
 - **Default capability sets**: `openai`, `gemini`, and `anthropic` advertise all six capabilities, including
   `prompt_caching`. Chat Completions dialects (`openai_compatible` and `openrouter`) advertise five capabilities and
   omit `prompt_caching`. Callers can replace defaults through `ClientOptions.capabilities_override`.
-- **Adapter-level `capabilities_for`**: `capabilities_for(model)` currently returns the adapter-level `capabilities()`
-  set for every model. Both `preflight_check` and `list_models` read from this method.
+- **Capabilities are the adapter's, not a model's**: `capabilities()` says what the adapter can send, and
+  `preflight_check` reads it. Facts about a model come only from the vendor's list, through `list_models`.
 - **Delegation to `HttpEgress`**: concrete adapters delegate HTTP transport, no-redirect policy, all four timeouts, and
   the attempt loop with its retry policy and limiter to shared `HttpEgress`. `HttpEgress` also enforces body caps
   (32 MiB unary response, 1 MiB error body), streaming `Accept-Encoding: identity`, safe diagnostic header capture,
