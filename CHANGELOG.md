@@ -85,6 +85,9 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **All five languages:** a tool call whose arguments are the JSON value `null` has the input `{}`, in `dispatch` and in
+  a stream (spec §4.2, §7). Some hosts send `null` for a tool that takes no arguments. Over Chat Completions the
+  whole response failed with `parse`; over Responses the call was dropped without an error.
 - **All five languages:** an error from the provider behind OpenRouter says what the provider said. OpenRouter's own
   message is only `Provider returned error`; the provider's text, in `error.metadata.raw`, now follows it (spec §7).
   Before, a refused `tool_choice` and an invalid tool schema read the same.

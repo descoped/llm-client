@@ -894,6 +894,8 @@ fn parse_chat_body(
                         match serde_json::from_str::<Value>(args_str) {
                             Ok(Value::Object(m)) => m,
                             _ if cut_off => continue,
+                            // A tool without arguments (spec §7).
+                            Ok(Value::Null) => Map::new(),
                             _ => {
                                 return Err(LlmProviderError::parse(
                                     "Chat Completions tool arguments must be a JSON object",

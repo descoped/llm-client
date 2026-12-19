@@ -106,6 +106,8 @@ impl StreamAggregator {
                         .map_err(|e| AggregatorError::InvalidToolArgs(e.to_string()))?;
                     match parsed {
                         Value::Object(map) => map,
+                        // A tool without arguments (spec §4.2).
+                        Value::Null => serde_json::Map::new(),
                         other => {
                             return Err(AggregatorError::InvalidToolArgs(format!(
                                 "tool input must be a JSON object, got {other}"

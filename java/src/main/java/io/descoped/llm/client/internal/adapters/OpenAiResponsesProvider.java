@@ -572,15 +572,16 @@ public final class OpenAiResponsesProvider implements LlmProvider {
     }
 
     /**
-     * Tool arguments parsed as the aggregator parses them: empty arguments are an empty object,
-     * and empty means they are not a JSON object.
+     * Tool arguments parsed as the aggregator parses them: empty arguments and {@code null} are an
+     * empty object, and empty means they are not a JSON object.
      */
     private static Optional<JsonValue.JsonObject> toolArgsObject(String args) {
         if (args.isEmpty()) {
             return Optional.of(JsonValue.emptyObject());
         }
         try {
-            return JsonCodec.parse(args).asObject();
+            JsonValue parsed = JsonCodec.parse(args);
+            return parsed.isNull() ? Optional.of(JsonValue.emptyObject()) : parsed.asObject();
         } catch (IllegalArgumentException ex) {
             return Optional.empty();
         }

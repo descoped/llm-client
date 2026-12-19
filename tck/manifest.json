@@ -404,6 +404,7 @@
         "vectors/aggregator/signature-splits-subsequent-thinking",
         "vectors/aggregator/tool-use-with-signature-and-end-turn-parity",
         "vectors/aggregator/tool-use-empty-args-object",
+        "vectors/aggregator/tool-use-null-args-object",
         "vectors/aggregator/truncated-tool-use-dropped-on-max-tokens",
         "vectors/aggregator/truncated-tool-use-dropped-on-filtered",
         "vectors/aggregator/err-overlapping-tool-use-start",
@@ -643,7 +644,9 @@
         "wire/openai-responses/reasoning-max",
         "wire/openai-responses/request-required-tool",
         "wire/openai-responses/request-named-tool-after-tool-results",
-        "wire/openai-responses/request-no-tool-json-schema"
+        "wire/openai-responses/request-no-tool-json-schema",
+        "wire/openai-responses/null-tool-arguments-unary",
+        "wire/openai-responses/null-tool-arguments-stream"
       ]
     },
     {
@@ -681,7 +684,9 @@
         "wire/openrouter/request-no-tool-json-schema",
         "wire/openrouter/err-400-provider-message",
         "wire/openrouter/err-400-provider-message-top-level",
-        "wire/openrouter/err-400-provider-message-not-json"
+        "wire/openrouter/err-400-provider-message-not-json",
+        "wire/openrouter/null-tool-arguments-unary",
+        "wire/openrouter/null-tool-arguments-stream"
       ]
     },
     {

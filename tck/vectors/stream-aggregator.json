@@ -121,6 +121,28 @@
       }
     },
     {
+      "id": "vectors/aggregator/tool-use-null-args-object",
+      "description": "JSON null as the arguments of a tool that takes none parses to the empty object {}",
+      "chunks": [
+        { "kind": "model_id", "model": "meta-llama/llama-3.3-70b-instruct" },
+        { "kind": "tool_use_start", "id": "call_null", "name": "server_time" },
+        { "kind": "tool_use_delta", "partial_args": "null" },
+        { "kind": "tool_use_stop" },
+        { "kind": "message_delta", "finish_reason": { "kind": "tool_use" } }
+      ],
+      "expected": {
+        "ok": true,
+        "response": {
+          "content": [
+            { "kind": "tool_use", "id": "call_null", "name": "server_time", "input": {} }
+          ],
+          "finish_reason": { "kind": "tool_use" },
+          "usage": { "input_tokens": 0, "output_tokens": 0, "cached_tokens": 0 },
+          "model_id": "meta-llama/llama-3.3-70b-instruct"
+        }
+      }
+    },
+    {
       "id": "vectors/aggregator/truncated-tool-use-dropped-on-max-tokens",
       "description": "Open partial tool_use dropped cleanly when finish_reason is max_tokens",
       "chunks": [

@@ -873,6 +873,8 @@ def _parse_chat_body(
                                 raise LlmProviderError.parse(
                                     "Chat Completions tool arguments must be a JSON object"
                                 ) from exc
+                            if parsed is None and not cut_off:
+                                parsed = {}  # a tool without arguments (spec §7)
                             if not isinstance(parsed, dict):
                                 if cut_off:
                                     continue

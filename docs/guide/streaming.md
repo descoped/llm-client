@@ -103,7 +103,7 @@ languages.
 - **Validate before callback.** `collect_stream` calls `agg.push(chunk)` first and invokes `on_chunk` only when the
   push succeeds.
 - **Tool calls complete at stop.** A tool call accumulates `partial_args` until `tool_use_stop`, where empty arguments
-  become `{}` and non-empty arguments must parse as a JSON object.
+  or a JSON `null` become `{}` and any others must parse as a JSON object.
 - **Truncated tool calls.** If a tool call is still open at `finalize`, it is dropped when `finish_reason` is
   `max_tokens`, `stop_sequence` or `filtered`, and rejected otherwise.
 - **Finish reason parity.** When at least one tool call completes and `finish_reason` is `end_turn`, `finalize`

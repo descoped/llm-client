@@ -134,6 +134,8 @@ class StreamAggregator:
                         parsed = _loads_strict_json(raw_args)
                     except (ValueError, RecursionError) as exc:
                         raise AggregatorError(InvalidToolArgsDetail(str(exc))) from exc
+                    if parsed is None:  # a tool without arguments (spec §4.2)
+                        parsed = {}
                     if not isinstance(parsed, dict):
                         raise AggregatorError(
                             InvalidToolArgsDetail(

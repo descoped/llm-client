@@ -823,6 +823,9 @@ public final class OpenAiChatProvider implements LlmProvider {
                                                     "Chat Completions tool arguments must be a JSON object")
                                             .toException();
                                 }
+                                if (parsed.isNull() && !cutOff) { // no arguments (spec §7)
+                                    parsed = JsonValue.emptyObject();
+                                }
                                 if (!(parsed instanceof JsonValue.JsonObject m)) {
                                     if (cutOff) {
                                         continue;

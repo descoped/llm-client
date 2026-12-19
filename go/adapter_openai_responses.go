@@ -650,10 +650,10 @@ type responsesStreamTranslator struct {
 	sawToolCall bool
 }
 
-// toolArgsObject parses tool arguments as the aggregator does: empty arguments are an empty
-// object, and false means they are not a JSON object.
+// toolArgsObject parses tool arguments as the aggregator does: empty arguments and null are an
+// empty object, and false means they are not a JSON object.
 func toolArgsObject(args string) (map[string]any, bool) {
-	if args == "" {
+	if args == "" || strings.Trim(args, " \t\r\n") == "null" {
 		return map[string]any{}, true
 	}
 	input, err := decodeJSONMap([]byte(args))

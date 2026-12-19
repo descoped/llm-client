@@ -925,6 +925,10 @@ function parseChatBody(val: unknown, fallbackModel: string, isOpenRouter: boolea
               }
               throw LlmClientError.parse("Chat Completions tool arguments must be a JSON object");
             }
+            if (parsed === null && !cutOff) {
+              // A tool without arguments (spec §7).
+              parsed = {};
+            }
             if (!isPlainObject(parsed)) {
               if (cutOff) {
                 continue;
