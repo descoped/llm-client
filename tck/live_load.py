@@ -6,7 +6,7 @@ and AimdLimiter do about it, in Rust (rust/tests/live_load.rs). It checks no con
 The key is read as tck/live_smoke.py reads it: from the environment, else from
 ~/.config/llm-client/secrets (or LLM_CLIENT_SECRETS_DIR).
 
-    python3 tck/live_load.py gemini --model gemini-3.5-flash-lite --callers 10,20,50 --calls 3
+    python3 tck/live_load.py gemini --model gemini-3.5-flash-lite --callers 10,20,50 --repeats 2
 """
 
 import argparse
@@ -39,9 +39,20 @@ def main() -> int:
     parser.add_argument("--callers", default="10,20,50", help="comma-separated pool sizes")
     parser.add_argument("--calls", type=int, default=3, help="calls per caller in each round")
     parser.add_argument("--limiter", choices=("none", "aimd", "both"), default="both")
+    parser.add_argument(
+        "--repeats",
+        type=int,
+        default=1,
+        help="rounds of each pool size and limiter; with both, the two alternate and swap order",
+    )
+    parser.add_argument(
+        "--stream", action="store_true", help="stream each call (bounded by stream_idle)"
+    )
     parser.add_argument("--pause", type=int, default=20, help="seconds between rounds")
     parser.add_argument("--max-tokens", type=int, default=1024)
     args = parser.parse_args()
+    if args.repeats < 1 or args.calls < 1:
+        parser.error("--repeats and --calls must be at least 1")
 
     if os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"):
         print("the live load probe runs only on a developer machine, never in CI", file=sys.stderr)
@@ -75,13 +86,16 @@ def main() -> int:
             "LOAD_CALLERS": args.callers,
             "LOAD_CALLS": str(args.calls),
             "LOAD_LIMITER": args.limiter,
+            "LOAD_REPEATS": str(args.repeats),
+            "LOAD_STREAM": "1" if args.stream else "0",
             "LOAD_PAUSE_S": str(args.pause),
             "LOAD_MAX_TOKENS": str(args.max_tokens),
         }
     )
     pools = [int(n) for n in args.callers.split(",")]
-    rounds = len(pools) * (2 if args.limiter == "both" else 1)
-    calls = sum(pools) * args.calls * (2 if args.limiter == "both" else 1)
+    modes = 2 if args.limiter == "both" else 1
+    rounds = len(pools) * modes * args.repeats
+    calls = sum(pools) * args.calls * modes * args.repeats
     # ResilientRetry may send each call up to 7 times (6 retries); a retried attempt is billed only
     # when the vendor answered it.
     print(
