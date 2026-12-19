@@ -47,7 +47,7 @@ adapters and the streaming aggregator normalize `end_turn` to `tool_use` wheneve
 | Variant | Meaning |
 | --- | --- |
 | `end_turn` | Model finished naturally with no tool calls |
-| `max_tokens` | Output was cut off at `max_tokens` (`length`, `MAX_TOKENS`, or OpenAI `incomplete` with `max_output_tokens`) or at the end of the context window (Anthropic `model_context_window_exceeded`) |
+| `max_tokens` | Output was cut off at `max_tokens` (`length`, `MAX_TOKENS`, or OpenAI `incomplete` with `max_output_tokens`), at the limit of one request (Gemini `CONTINUATION`) or at the end of the context window (Anthropic `model_context_window_exceeded`) |
 | `stop_sequence` | Output matched a stop sequence (Anthropic `stop_sequence`) |
 | `tool_use` | Model emitted one or more tool calls |
 | `paused` | Provider stopped in the middle of its own tool calls (Anthropic `pause_turn`); see [Web search and fetch](web-search.md#a-paused-answer) |

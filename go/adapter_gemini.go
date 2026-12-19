@@ -622,7 +622,7 @@ func mapGeminiFinishReason(raw string, hasRaw bool) FinishReason {
 		return FinishReasonEndTurn{}
 	}
 	switch raw {
-	case "MAX_TOKENS":
+	case "MAX_TOKENS", "CONTINUATION":
 		return FinishReasonMaxTokens{}
 	case "SAFETY":
 		return FinishReasonFiltered{Reason: SafetyCategorySafety{}}

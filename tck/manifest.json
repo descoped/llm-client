@@ -538,6 +538,7 @@
         "wire/gemini/request-named-tool-after-tool-results",
         "wire/gemini/request-no-tool-json-schema",
         "wire/gemini/finish-reason-max-tokens",
+        "wire/gemini/finish-reason-continuation",
         "wire/gemini/finish-reason-recitation",
         "wire/gemini/finish-reason-blocklist",
         "wire/gemini/finish-reason-prohibited-content",

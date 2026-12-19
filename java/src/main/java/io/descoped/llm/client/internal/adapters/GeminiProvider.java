@@ -670,7 +670,7 @@ public final class GeminiProvider implements LlmProvider {
             return FinishReason.END_TURN;
         }
         return switch (raw) {
-            case "MAX_TOKENS" -> FinishReason.MAX_TOKENS;
+            case "MAX_TOKENS", "CONTINUATION" -> FinishReason.MAX_TOKENS;
             case "SAFETY" -> FinishReason.filtered(SafetyCategory.SAFETY);
             case "RECITATION" -> FinishReason.filtered(SafetyCategory.RECITATION);
             case "BLOCKLIST" -> FinishReason.filtered(SafetyCategory.BLOCKLIST);

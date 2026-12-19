@@ -748,6 +748,7 @@ function mapGeminiFinishReason(raw: string | undefined): FinishReason {
     case "STOP":
       return { kind: "end_turn" };
     case "MAX_TOKENS":
+    case "CONTINUATION":
       return { kind: "max_tokens" };
     case "SAFETY":
       return { kind: "filtered", reason: { kind: "safety" } };

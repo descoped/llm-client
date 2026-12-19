@@ -579,7 +579,7 @@ def _build_gemini_body(request: LlmRequest) -> dict[str, Any]:
 def _map_gemini_finish_reason(raw: Any) -> FinishReason:
     if raw is None or raw == "STOP":
         return FinishReasonEndTurn()
-    if raw == "MAX_TOKENS":
+    if raw in ("MAX_TOKENS", "CONTINUATION"):
         return FinishReasonMaxTokens()
     if raw == "SAFETY":
         return FinishReasonFiltered(reason=SafetyCategorySafety())
