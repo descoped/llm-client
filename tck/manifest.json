@@ -466,7 +466,15 @@
         "wire/gemini/recording-limiter-gets-body-hint",
         "wire/gemini/streaming-error-event-503",
         "wire/gemini/streaming-error-event-429",
-        "wire/gemini/streaming-error-event-400"
+        "wire/gemini/streaming-error-event-400",
+        "wire/gemini/err-400-invalid-argument",
+        "wire/gemini/err-400-failed-precondition",
+        "wire/gemini/err-403-permission-denied",
+        "wire/gemini/err-404-not-found",
+        "wire/gemini/err-500-internal",
+        "wire/gemini/err-504-deadline-exceeded",
+        "wire/gemini/streaming-error-event-500",
+        "wire/gemini/err-400-api-key-invalid"
       ]
     },
     {

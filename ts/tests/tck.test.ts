@@ -1861,6 +1861,9 @@ async function executeWireScenario(
         if (typeof expErr["status"] === "number" && e.status !== expErr["status"]) {
           throw new Error(`status mismatch: got ${e.status}, exp ${expErr["status"]}`);
         }
+        if (typeof expErr["message"] === "string" && e.message !== expErr["message"]) {
+          throw new Error(`message mismatch: got ${JSON.stringify(e.message)}, exp ${JSON.stringify(expErr["message"])}`);
+        }
         break;
       case "cancelled":
       case "configuration":

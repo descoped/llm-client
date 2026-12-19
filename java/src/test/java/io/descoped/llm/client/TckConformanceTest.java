@@ -2096,10 +2096,15 @@ final class TckConformanceTest {
                     throw new AssertionError("detail mismatch: got " + detail + ", exp " + d.get());
                 }
             }
-            case LlmProviderError.Status(var status, _) -> {
+            case LlmProviderError.Status(var status, var message) -> {
                 Optional<Long> s = expErr.getLong("status");
                 if (s.isPresent() && status != s.get().intValue()) {
                     throw new AssertionError("status mismatch: got " + status + ", exp " + s.get());
+                }
+                Optional<String> m = expErr.getString("message");
+                if (m.isPresent() && !m.get().equals(message)) {
+                    throw new AssertionError(
+                            "message mismatch: got " + message + ", exp " + m.get());
                 }
             }
             case LlmProviderError.UpstreamTimeout(var phase) -> {
