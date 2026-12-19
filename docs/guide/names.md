@@ -98,6 +98,7 @@ closing methods and scoped resource syntax.
 | Response format union | `ResponseFormat` | `ResponseFormat` | `ResponseFormat` | `ResponseFormat` | `ResponseFormat` |
 | Sampling parameters | `Sampling` | `Sampling` | `Sampling` | `Sampling` | `Sampling` |
 | Reasoning effort | `ReasoningEffort` | `ReasoningEffort` | `ReasoningEffort` | `ReasoningEffort` | `ReasoningEffort` |
+| Reasoning field (profile) | `ReasoningField` | `ReasoningField` | `ReasoningField` | `ReasoningField` | `ReasoningField` |
 
 ## Responses and projections
 

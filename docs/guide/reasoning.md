@@ -63,7 +63,8 @@ Always pass `response.to_assistant_message()` back in `messages` when continuing
   as `reasoning` when there is no payload. The payload comes last in the response, often as a `thinking` block with empty `text`.
 - **OpenAI-compatible** servers get plain thinking text back only when the profile sets `reasoning_field`, because they
   differ in the message field they take and some refuse one they do not know. DeepSeek, Moonshot and Z.ai take
-  `reasoning_content`, and DeepSeek requires it in a conversation with tools. Cerebras takes `reasoning`.
+  `reasoning_content`, and DeepSeek requires it in a conversation with tools. Cerebras takes `reasoning`. The direct
+  factory has no parameter for it: build the profile and pass it to `create_provider`.
 
 OpenRouter and OpenAI-compatible requests omit `redacted_thinking` and any `thinking` block that carries another
 vendor's `signature` or `encrypted` payload.
