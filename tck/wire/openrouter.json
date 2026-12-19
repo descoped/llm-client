@@ -2561,6 +2561,106 @@
           "upstream_route": { "provider_receipt": "gen-or-req" }
         }
       }
+    },
+    {
+      "id": "wire/openrouter/err-400-provider-message",
+      "description": "The provider's own message, from the error object in metadata.raw, follows OpenRouter's",
+      "mode": "unary",
+      "profile": { "id": "openrouter-tck", "kind": "openrouter", "base_url_suffix": "/api/v1" },
+      "credential": { "kind": "api_key", "key": "sk-or-tck" },
+      "request": {
+        "model": "anthropic/claude-sonnet-5.5",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Status of ticket 1?" }] }],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "get-ticket",
+            "description": "Read a ticket",
+            "input_schema": { "type": "object", "properties": { "id": { "type": "integer" } }, "required": ["id"] }
+          }
+        ],
+        "tool_choice": { "kind": "required" },
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/api/v1/chat/completions" },
+          "response": {
+            "status": 400,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "message": "Provider returned error",
+                "code": 400,
+                "metadata": {
+                  "raw": "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"tool_choice: type \\\"tool\\\" and \\\"any\\\" are not supported for this model.\"},\"request_id\":\"req_1\"}",
+                  "provider_name": "Google",
+                  "is_byok": false
+                }
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400,
+          "message": "Provider returned error: tool_choice: type \"tool\" and \"any\" are not supported for this model."
+        }
+      }
+    },
+    {
+      "id": "wire/openrouter/err-400-provider-message-top-level",
+      "description": "Amazon Bedrock states its message at the top level of metadata.raw",
+      "mode": "unary",
+      "profile": { "id": "openrouter-tck", "kind": "openrouter", "base_url_suffix": "/api/v1" },
+      "credential": { "kind": "api_key", "key": "sk-or-tck" },
+      "request": {
+        "model": "anthropic/claude-sonnet-5.5",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Status of ticket 1?" }] }],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "get-ticket",
+            "description": "Read a ticket",
+            "input_schema": { "type": "object", "properties": { "id": { "type": "integer" } }, "required": ["id"] }
+          }
+        ],
+        "tool_choice": { "kind": "required" },
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/api/v1/chat/completions" },
+          "response": {
+            "status": 400,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "message": "Provider returned error",
+                "code": 400,
+                "metadata": {
+                  "raw": "{\"message\":\"tool_choice: type \\\"tool\\\" and \\\"any\\\" are not supported for this model.\"}",
+                  "provider_name": "Amazon Bedrock",
+                  "is_byok": false
+                }
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400,
+          "message": "Provider returned error: tool_choice: type \"tool\" and \"any\" are not supported for this model."
+        }
+      }
     }
   ]
 }

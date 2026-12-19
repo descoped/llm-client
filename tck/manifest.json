@@ -678,7 +678,9 @@
         "wire/openrouter/err-stream-429-typed",
         "wire/openrouter/err-200-error-body-context-exceeded",
         "wire/openrouter/request-named-tool-after-tool-results",
-        "wire/openrouter/request-no-tool-json-schema"
+        "wire/openrouter/request-no-tool-json-schema",
+        "wire/openrouter/err-400-provider-message",
+        "wire/openrouter/err-400-provider-message-top-level"
       ]
     },
     {

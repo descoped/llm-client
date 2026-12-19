@@ -237,14 +237,16 @@ public final class OpenAiChatProvider implements LlmProvider {
     }
 
     private LlmProviderError classifyError(HttpEgress.ErrorResponse resp, String model) {
+        byte[] body = resp.body();
         if (dialect == ChatDialect.OPENROUTER) {
-            Optional<LlmProviderError> orErr = classifyOpenRouterError(resp.status(), resp.body(), model);
+            body = withProviderMessage(body);
+            Optional<LlmProviderError> orErr = classifyOpenRouterError(resp.status(), body, model);
             if (orErr.isPresent()) {
                 return orErr.get();
             }
         }
         AdapterSupport.OpenAiErrorParse err =
-                AdapterSupport.parseOpenAiError(resp.status(), resp.body(), model);
+                AdapterSupport.parseOpenAiError(resp.status(), body, model);
         if (err.classified() != null) {
             return err.classified();
         }
@@ -386,22 +388,48 @@ public final class OpenAiChatProvider implements LlmProvider {
                 .flatMap(choice -> choice.getObject("error"));
     }
 
-    private static Optional<LlmProviderError> classifyOpenRouterError(
-            int status, byte[] rawBody, String model) {
-        String raw = new String(rawBody, StandardCharsets.UTF_8);
-        JsonValue val = null;
-        try {
-            val = JsonCodec.parse(raw);
-        } catch (IllegalArgumentException ignored) {
-            // Non-JSON body; use raw text.
+    /**
+     * The error body with the provider's own message after OpenRouter's (spec §7, Provider errors),
+     * or the body as it came when it states none.
+     */
+    private static byte[] withProviderMessage(byte[] body) {
+        Optional<JsonValue.JsonObject> err =
+                parseObject(new String(body, StandardCharsets.UTF_8))
+                        .flatMap(o -> o.getObject("error"));
+        Optional<String> message = err.flatMap(e -> e.getString("message"));
+        Optional<String> raw =
+                err.flatMap(e -> e.getObject("metadata")).flatMap(m -> m.getString("raw"));
+        if (message.isEmpty() || raw.isEmpty()) {
+            return body;
         }
-        Optional<JsonValue.JsonObject> errObj =
-                val == null ? Optional.empty() : val.asObject().flatMap(o -> o.getObject("error"));
-        return classifyOpenRouterError(status, errObj, raw, model);
+        Optional<JsonValue.JsonObject> payload = parseObject(raw.get());
+        String text =
+                payload.flatMap(p -> p.getObject("error"))
+                        .flatMap(e -> e.getString("message"))
+                        .or(() -> payload.flatMap(p -> p.getString("message")))
+                        .orElse(raw.get());
+        if (message.get().contains(text)) {
+            return body;
+        }
+        Map<String, JsonValue> fields = new LinkedHashMap<>(err.get().fields());
+        fields.put("message", JsonValue.of(message.get() + ": " + text));
+        JsonValue named =
+                JsonValue.objectBuilder().put("error", new JsonValue.JsonObject(fields)).build();
+        return JsonCodec.stringify(named).getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static Optional<JsonValue.JsonObject> parseObject(String json) {
+        try {
+            return JsonCodec.parse(json).asObject();
+        } catch (IllegalArgumentException notJson) {
+            return Optional.empty();
+        }
     }
 
     private static Optional<LlmProviderError> classifyOpenRouterError(
-            int status, Optional<JsonValue.JsonObject> errObj, String raw, String model) {
+            int status, byte[] rawBody, String model) {
+        String raw = new String(rawBody, StandardCharsets.UTF_8);
+        Optional<JsonValue.JsonObject> errObj = parseObject(raw).flatMap(o -> o.getObject("error"));
         String msg = errObj.flatMap(e -> e.getString("message")).orElse(raw);
         Optional<JsonValue.JsonObject> meta = errObj.flatMap(e -> e.getObject("metadata"));
         String errorType = meta.flatMap(m -> m.getString("error_type")).orElse("");
@@ -859,17 +887,14 @@ public final class OpenAiChatProvider implements LlmProvider {
      * Completions).
      */
     private static LlmProviderError classifyErrorObject(
-            JsonValue.JsonObject err, byte[] rawBytes, String requestedModel, boolean isOpenRouter) {
+            JsonValue.JsonObject err, byte[] body, String requestedModel, boolean isOpenRouter) {
+        byte[] rawBytes = isOpenRouter ? withProviderMessage(body) : body;
         String type = err.getString("type").orElse("");
         String codeStr = err.getString("code").orElse("");
         Optional<Long> codeNum = err.getLong("code");
         if (isOpenRouter && codeNum.isPresent()) {
             Optional<LlmProviderError> orErr =
-                    classifyOpenRouterError(
-                            codeNum.get().intValue(),
-                            Optional.of(err),
-                            new String(rawBytes, StandardCharsets.UTF_8),
-                            requestedModel);
+                    classifyOpenRouterError(codeNum.get().intValue(), rawBytes, requestedModel);
             if (orErr.isPresent()) {
                 return orErr.get();
             }

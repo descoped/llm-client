@@ -245,12 +245,15 @@ impl OpenAiChatProvider {
     }
 
     fn classify_error(&self, resp: &ErrorResponse<'_>, model: &str) -> LlmProviderError {
-        if self.dialect == ChatDialect::OpenRouter
-            && let Some(err) = classify_openrouter_error(resp.status, resp.body, model)
-        {
+        let is_openrouter = self.dialect == ChatDialect::OpenRouter;
+        let named = is_openrouter
+            .then(|| with_provider_message(resp.body))
+            .flatten();
+        let body = named.as_deref().unwrap_or(resp.body);
+        if is_openrouter && let Some(err) = classify_openrouter_error(resp.status, body, model) {
             return err;
         }
-        match parse_openai_error(resp.status, resp.body, model) {
+        match parse_openai_error(resp.status, body, model) {
             Ok(err) => err,
             Err(msg) => classify_generic_status(resp, msg),
         }
@@ -397,6 +400,29 @@ impl LlmProvider for OpenAiChatProvider {
             )
             .await
     }
+}
+
+/// The error body with the provider's own message after `OpenRouter`'s (spec §7, Provider errors), or `None`
+/// when it states none.
+fn with_provider_message(body: &[u8]) -> Option<Vec<u8>> {
+    let mut val: Value = serde_json::from_slice(body).ok()?;
+    let err = val.get_mut("error")?;
+    let raw = err.pointer("/metadata/raw")?.as_str()?;
+    let payload: Option<Value> = serde_json::from_str(raw).ok();
+    let text = payload
+        .as_ref()
+        .and_then(|p| {
+            p.pointer("/error/message")
+                .and_then(Value::as_str)
+                .or_else(|| p.get("message").and_then(Value::as_str))
+        })
+        .unwrap_or(raw);
+    let message = err.get("message")?.as_str()?;
+    if message.contains(text) {
+        return None;
+    }
+    err["message"] = json!(format!("{message}: {text}"));
+    Some(val.to_string().into_bytes())
 }
 
 fn classify_openrouter_error(
@@ -956,6 +982,8 @@ fn classify_chat_error_body(
         .and_then(|e| e.get("code"))
         .and_then(Value::as_u64)
         .and_then(|c| u16::try_from(c).ok());
+    let named = is_openrouter.then(|| with_provider_message(raw)).flatten();
+    let raw = named.as_deref().unwrap_or(raw);
     if is_openrouter {
         let status = status.unwrap_or(500);
         if let Some(err) = classify_openrouter_error(status, raw, model) {
