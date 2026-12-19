@@ -122,7 +122,7 @@ fn the_retry_budget_is_shared_and_never_overdrawn_across_threads() {
     let context = RetryContext {
         operation: Operation::Dispatch,
         provider: "p".to_string(),
-        provider_kind: ProviderKind::Gemini,
+        provider_kind: ProviderKind::Openai,
         model: Some("m".to_string()),
         attempt: 1,
         elapsed: Duration::ZERO,
