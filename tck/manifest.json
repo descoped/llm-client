@@ -762,7 +762,7 @@
         "wire/preflight/err-document-not-a-pdf",
         "wire/preflight/err-image-media-type-not-an-image",
         "wire/preflight/err-compat-document-by-url",
-        "wire/preflight/err-vertex-image-by-url"
+        "wire/preflight/err-gcp-adc-image-by-url"
       ]
     }
   ],

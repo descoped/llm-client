@@ -115,10 +115,10 @@ and response contracts.
 
 Build requests as `LlmRequest` struct literals with `MaxTokens` (`uint32`) and message helpers (`SystemMessage`,
 `UserMessage`, `AssistantMessage`, `ToolResultMessage`, `ToolErrorMessage`, and `ToolResultsMessage`). Pass sealed
-interfaces (`ContentBlock`, `ToolChoice`, and `ResponseFormat`) as struct values rather than pointers, because pointer
-variants fail pre-flight with `ErrKindConfiguration`. A `Message.Role` other than `RoleSystem`, `RoleUser` or
-`RoleAssistant` (the zero value `""` included) and a `Reasoning` outside the `ReasoningEffort` constants fail pre-flight
-the same way. Schemas (`ToolDefinition.InputSchema`, `ResponseFormatJSONSchema.Schema`) are judged by the JSON they
+interfaces (`ContentBlock`, `MediaSource`, `ToolChoice`, and `ResponseFormat`) as struct values rather than pointers,
+because pointer variants fail pre-flight with `ErrKindConfiguration`. A `Message.Role` other than `RoleSystem`,
+`RoleUser` or `RoleAssistant` (the zero value `""` included) and a `Reasoning` outside the `ReasoningEffort` constants
+fail pre-flight the same way. Schemas (`ToolDefinition.InputSchema`, `ResponseFormatJSONSchema.Schema`) are judged by the JSON they
 marshal to, so typed maps, structs and `json.RawMessage` all work.
 
 Read responses with `reply.Text()`, `reply.Thinking()`, `reply.ToolUses()`, `reply.DecodeJSON(&dst)`, and

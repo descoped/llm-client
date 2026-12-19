@@ -20,7 +20,7 @@ Each adapter owns protocol-specific wire translation while sharing pre-flight ch
 
 | Responsibility | What each concrete adapter implements |
 |---|---|
-| Request construction | Extracts system text and maps messages, tools, JSON Schema format, reasoning controls, and sampling fields into vendor JSON and endpoint URLs. |
+| Request construction | Extracts system text and maps messages, images and PDFs, tools, JSON Schema format, reasoning controls, and sampling fields into vendor JSON and endpoint URLs. |
 | Auth injection | Checks credential compatibility eagerly, owns a secret copy wiped on close, and injects auth headers per request (`Authorization: Bearer`, `api-key`, `x-goog-api-key`, or `x-api-key` plus `anthropic-version` and OAuth `anthropic-beta`). |
 | Unary and stream translation | Parses unary JSON into `LlmResponse`, emits an initial `ModelId` chunk on streams, and maps vendor SSE frames into `StreamingChunk` events without double-counting reasoning tokens. `OpenAiChatProvider` also extracts OpenRouter `UpstreamRoute`. |
 | Error mapping | Maps vendor HTTP error bodies and mid-stream SSE errors before falling back to generic status handling (`429` to `RateLimited` with its reason, `5xx` to `Transient`, others to `Status`), and reads each non-`2xx` response's delay hint. |

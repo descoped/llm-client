@@ -1072,10 +1072,10 @@
       "expected": { "outcome": "error", "error": { "kind": "configuration" } }
     },
     {
-      "id": "wire/preflight/err-vertex-image-by-url",
-      "description": "Gemini Vertex (gcp_adc) requires the media type of a file sent by URL, so an image by URL fails closed as configuration before egress",
+      "id": "wire/preflight/err-gcp-adc-image-by-url",
+      "description": "Gemini through Agent Platform (gcp_adc) requires the media type of a file sent by URL, so an image by URL fails closed as configuration before egress",
       "mode": "unary",
-      "profile": { "id": "gemini-vertex-media", "kind": "gemini" },
+      "profile": { "id": "gemini-gcp-adc-media", "kind": "gemini" },
       "credential": {
         "kind": "gcp_adc",
         "project": "demo-proj",

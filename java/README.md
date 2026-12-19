@@ -319,7 +319,7 @@ To keep the catalog in step with a platform, compare the output of `list_models(
 The Java artifact works directly from Kotlin (Kotlin 2.3+ targeting JVM 25 with `jvmToolchain(25)` or `-jvm-target 25`) with no wrapper library or extra runtime dependency:
 
 - **JSpecify nullability:** Every exported package is annotated `@NullMarked` with `@Nullable` on nullable parameters, return types, and record components (`org.jspecify:jspecify` is `<optional>true</optional>` and `requires static org.jspecify;`). Kotlin reads these annotations straight from the class files, so non-null methods such as `reply.text()` surface as `String` and nullable accessors such as `reply.upstreamRoute()` or `err.retryAfterSeconds()` surface as `UpstreamRoute?` / `Long?`.
-- **Exhaustive `when`:** Java sealed interfaces (`LlmProviderError`, `StreamingChunk`, `ContentBlock`, `FinishReason`, `ToolChoice`, `ResponseFormat`, `JsonValue`) map to exhaustive Kotlin `when` expressions without an `else` branch.
+- **Exhaustive `when`:** Java sealed interfaces (`LlmProviderError`, `StreamingChunk`, `ContentBlock`, `MediaSource`, `FinishReason`, `ToolChoice`, `ResponseFormat`, `JsonValue`) map to exhaustive Kotlin `when` expressions without an `else` branch.
 - **`AutoCloseable.use`:** `LlmProvider`, `ProviderCredential`, and `ChunkStream` implement `AutoCloseable` and work directly with Kotlin's `.use { ... }`.
 - **Non-null collection defaults and keyless loopback:** Record collection components (`LlmRequest.tools()`, `ModelSpec.aliases()`, etc.) are non-null, so pass `emptyList()` or use the builders instead of `null`. For keyless loopback endpoints, call the 1-arg `LlmProviders.openaiCompatible("http://127.0.0.1:11434")` overload instead of passing `null`.
 
