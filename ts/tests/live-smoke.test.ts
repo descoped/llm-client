@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -58,6 +58,43 @@ const WEATHER_TOOL: ToolDefinition = {
     additionalProperties: false,
   },
 };
+
+const NAMED_TOOL_PROMPT = "What time is it on the tracker? My ticket is number 1.";
+const MAX_LOOP_ROUNDS = 6;
+
+/** `tck/smoke-tools.json`: a tool list as an MCP server returns it, a task, and the results. */
+interface SmokeTools {
+  readonly task: string;
+  readonly tools: readonly {
+    readonly name: string;
+    readonly description: string;
+    readonly inputSchema: JsonObject;
+  }[];
+  readonly results: readonly {
+    readonly name: string;
+    readonly id?: number;
+    readonly text: string;
+    readonly isError: boolean;
+  }[];
+}
+const SMOKE_TOOLS = JSON.parse(
+  readFileSync(join(REPO_ROOT, "tck/smoke-tools.json"), "utf8"),
+) as SmokeTools;
+const SMOKE_TOOL_DEFINITIONS: readonly ToolDefinition[] = SMOKE_TOOLS.tools.map((tool) => ({
+  name: tool.name,
+  description: tool.description,
+  input_schema: tool.inputSchema,
+}));
+
+/** The first scripted result for the tool, with the id the call asks for if it names one. */
+function scriptedResult(call: ToolUseBlock) {
+  const result = SMOKE_TOOLS.results.find(
+    (r) => r.name === call.name && (r.id === undefined || r.id === call.input["id"]),
+  );
+  return result === undefined
+    ? toolResultBlock(call.id, "Unknown tool", true)
+    : toolResultBlock(call.id, result.text, result.isError);
+}
 
 const WEATHER_TOOL_OUTPUT = '{"city":"Oslo","temp_c":2,"condition":"clear"}';
 /** Non-ASCII text in several scripts, an emoji, and characters JSON escapes. */
@@ -782,6 +819,37 @@ export async function runEdges(
     }
   }
 
+  // tool_choice_named: the model must call the named tool, not the one the question asks for.
+  {
+    const req = createRequest({
+      model,
+      messages: [systemMessage(SYSTEM_PROMPT), userMessage(NAMED_TOOL_PROMPT)],
+      max_tokens: 1024,
+      tools: SMOKE_TOOL_DEFINITIONS,
+      tool_choice: { kind: "tool", name: "get-ticket" },
+    });
+    let resp: LlmResponse | undefined;
+    try {
+      resp = await recorded.dispatch(req);
+    } catch (e) {
+      if (!refusedByModel(e)) {
+        throw fail("tool_choice_named", `dispatch failed: ${errorText(e)}`);
+      }
+      reportRefused(targetName, model, "tool_choice_named", e);
+    }
+    if (resp !== undefined) {
+      const names = responseToolUses(resp).map((call) => call.name);
+      if (
+        names.length === 0 ||
+        names.some((name) => name !== "get-ticket") ||
+        resp.finish_reason.kind !== "tool_use"
+      ) {
+        throw fail("tool_choice_named", `expected a get-ticket call, got ${names.join(", ")}`);
+      }
+      report(targetName, model, "tool_choice_named", [resp.usage]);
+    }
+  }
+
   // parallel_tools: two tool calls in one reply, answered in one message with one result and
   // one error result.
   {
@@ -847,6 +915,52 @@ export async function runEdges(
       throw fail("stream_tool", `unexpected finish_reason ${JSON.stringify(resp.finish_reason)}`);
     }
     report(targetName, model, "stream_tool", [resp.usage]);
+  }
+
+  // tool_loop: streamed rounds over several tools, one of them without arguments, with a failed
+  // result among them, until the model answers.
+  {
+    const messages = [systemMessage(SYSTEM_PROMPT), userMessage(SMOKE_TOOLS.task)];
+    const called = new Set<string>();
+    const usages: TokenUsage[] = [];
+    let failedResults = 0;
+    for (;;) {
+      if (usages.length === MAX_LOOP_ROUNDS) {
+        throw fail("tool_loop", `no answer after ${MAX_LOOP_ROUNDS} rounds`);
+      }
+      const req = createRequest({
+        model,
+        messages: [...messages],
+        max_tokens: 4096,
+        tools: SMOKE_TOOL_DEFINITIONS,
+        tool_choice: { kind: "auto" },
+      });
+      const { resp } = await streamCollect(direct, req).catch((e: unknown) => {
+        throw fail("tool_loop", `round ${usages.length + 1} failed: ${errorText(e)}`);
+      });
+      usages.push(resp.usage);
+      const calls = responseToolUses(resp);
+      if (calls.length === 0) {
+        const answer = concatText(resp.content);
+        if (!answer.includes("4101") || resp.finish_reason.kind !== "end_turn") {
+          throw fail("tool_loop", `unexpected answer ${answer} (${resp.finish_reason.kind})`);
+        }
+        break;
+      }
+      const results = calls.map(scriptedResult);
+      for (const call of calls) {
+        called.add(call.name);
+      }
+      failedResults += results.filter((result) => result.is_error).length;
+      messages.push(toAssistantMessage(resp), toolResultsMessage(results));
+    }
+    if (SMOKE_TOOLS.tools.some((tool) => !called.has(tool.name)) || failedResults === 0) {
+      throw fail(
+        "tool_loop",
+        `called only ${[...called].join(", ")}, with ${failedResults} failed results`,
+      );
+    }
+    report(targetName, model, "tool_loop", usages);
   }
 
   // thinking_replay: streamed reasoning with its signature (Anthropic), encrypted content

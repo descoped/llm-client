@@ -674,6 +674,38 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/responses",
+            "required_headers": { "authorization": "Bearer sk-smoke-openai", "content-type": "application/json" },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": {
+              "model": "gpt-6-luna",
+              "max_output_tokens": 1024,
+              "tool_choice": { "type": "function", "name": "get-ticket" }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_named",
+              "model": "gpt-6-luna",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "function_call",
+                  "call_id": "call_named",
+                  "name": "get-ticket",
+                  "arguments": "{\"id\":1}",
+                  "status": "completed"
+                }
+              ],
+              "usage": { "input_tokens": 250, "output_tokens": 12 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
             "required_headers": {
               "authorization": "Bearer sk-smoke-openai",
               "content-type": "application/json"
@@ -803,6 +835,157 @@
               },
               {
                 "data": "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_edge_14\",\"model\":\"gpt-6-luna\",\"status\":\"completed\",\"usage\":{\"input_tokens\":72,\"output_tokens\":19}}}\n\n"
+              }
+            ]
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json",
+              "accept": "text/event-stream"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": {
+              "model": "gpt-6-luna",
+              "max_output_tokens": 4096,
+              "tool_choice": "auto",
+              "stream": true
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_loop_1\",\"model\":\"gpt-6-luna\"}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"call_id\":\"call_l1\",\"name\":\"create_ticket\"}}\n\n"
+              },
+              {
+                "data": "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"output_index\":0,\"delta\":\"{\\\"title\\\":\\\"Fix login\\\",\\\"priority\\\":\\\"high\\\",\\\"labels\\\":[\\\"auth\\\",\\\"web\\\"],\\\"assignee\\\":{\\\"name\\\":\\\"Kari\\\"}}\"}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"call_id\":\"call_l1\",\"name\":\"create_ticket\",\"arguments\":\"{\\\"title\\\":\\\"Fix login\\\",\\\"priority\\\":\\\"high\\\",\\\"labels\\\":[\\\"auth\\\",\\\"web\\\"],\\\"assignee\\\":{\\\"name\\\":\\\"Kari\\\"}}\",\"status\":\"completed\"}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"type\":\"function_call\",\"call_id\":\"call_l2\",\"name\":\"server_time\"}}\n\n"
+              },
+              {
+                "data": "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"output_index\":1,\"delta\":\"{}\"}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{\"type\":\"function_call\",\"call_id\":\"call_l2\",\"name\":\"server_time\",\"arguments\":\"{}\",\"status\":\"completed\"}}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_loop_1\",\"model\":\"gpt-6-luna\",\"status\":\"completed\",\"usage\":{\"input_tokens\":300,\"output_tokens\":40}}}\n\n"
+              }
+            ]
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json",
+              "accept": "text/event-stream"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": {
+              "model": "gpt-6-luna",
+              "max_output_tokens": 4096,
+              "tool_choice": "auto",
+              "stream": true,
+              "input": [
+                { "role": "user" },
+                { "type": "function_call", "call_id": "call_l1" },
+                { "type": "function_call", "call_id": "call_l2", "arguments": "{}" },
+                { "type": "function_call_output", "call_id": "call_l1", "output": "{\"id\":4101}" },
+                { "type": "function_call_output", "call_id": "call_l2", "output": "2026-12-19T09:41:00Z" }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_loop_2\",\"model\":\"gpt-6-luna\"}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"call_id\":\"call_l3\",\"name\":\"get-ticket\"}}\n\n"
+              },
+              {
+                "data": "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"output_index\":0,\"delta\":\"{\\\"id\\\":4101}\"}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"call_id\":\"call_l3\",\"name\":\"get-ticket\",\"arguments\":\"{\\\"id\\\":4101}\",\"status\":\"completed\"}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"type\":\"function_call\",\"call_id\":\"call_l4\",\"name\":\"get-ticket\"}}\n\n"
+              },
+              {
+                "data": "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"output_index\":1,\"delta\":\"{\\\"id\\\":9}\"}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{\"type\":\"function_call\",\"call_id\":\"call_l4\",\"name\":\"get-ticket\",\"arguments\":\"{\\\"id\\\":9}\",\"status\":\"completed\"}}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_loop_2\",\"model\":\"gpt-6-luna\",\"status\":\"completed\",\"usage\":{\"input_tokens\":300,\"output_tokens\":40}}}\n\n"
+              }
+            ]
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json",
+              "accept": "text/event-stream"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": {
+              "model": "gpt-6-luna",
+              "max_output_tokens": 4096,
+              "tool_choice": "auto",
+              "stream": true,
+              "input": [
+                {},
+                {},
+                {},
+                {},
+                {},
+                {},
+                {},
+                {
+                  "type": "function_call_output",
+                  "call_id": "call_l3",
+                  "output": "{\"id\":4101,\"title\":\"Fix login\",\"priority\":\"high\",\"status\":\"open\",\"note\":\"Ærø 🎫 \\\"quoted\\\"\"}"
+                },
+                { "type": "function_call_output", "call_id": "call_l4", "output": "{\"error\":\"No such ticket\"}" }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_loop_3\",\"model\":\"gpt-6-luna\"}}\n\n"
+              },
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"Ticket 4101 is open, and ticket 9 does not exist.\"}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_loop_3\",\"model\":\"gpt-6-luna\",\"status\":\"completed\",\"usage\":{\"input_tokens\":300,\"output_tokens\":40}}}\n\n"
               }
             ]
           }
@@ -1783,6 +1966,40 @@
         },
         {
           "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+            "required_headers": { "x-goog-api-key": "AIza-smoke-gemini", "content-type": "application/json" },
+            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+            "body_contains": {
+              "generationConfig": { "maxOutputTokens": 1024 },
+              "toolConfig": { "functionCallingConfig": { "mode": "ANY", "allowedFunctionNames": ["get-ticket"] } }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "modelVersion": "gemini-3.5-flash-lite",
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "functionCall": { "id": "gem_named", "name": "get-ticket", "args": { "id": 1 } },
+                        "thoughtSignature": "smoke-gemini-sig-n"
+                      }
+                    ]
+                  },
+                  "finishReason": "STOP"
+                }
+              ],
+              "usageMetadata": { "promptTokenCount": 250, "candidatesTokenCount": 12 }
+            }
+          }
+        },
+        {
+          "expect_request": {
                             "method": "POST",
                             "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
                             "required_headers": {
@@ -1965,6 +2182,135 @@
                                        }
                                      ]
                     }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent",
+            "query": { "alt": "sse" },
+            "required_headers": {
+              "x-goog-api-key": "AIza-smoke-gemini",
+              "content-type": "application/json",
+              "accept": "text/event-stream"
+            },
+            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+            "body_contains": {
+              "generationConfig": { "maxOutputTokens": 4096 },
+              "toolConfig": { "functionCallingConfig": { "mode": "AUTO" } }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"modelVersion\":\"gemini-3.5-flash-lite\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":\"gem_l1\",\"name\":\"create_ticket\",\"args\":{\"title\":\"Fix login\",\"priority\":\"high\",\"labels\":[\"auth\",\"web\"],\"assignee\":{\"name\":\"Kari\"}}},\"thoughtSignature\":\"smoke-gemini-sig-l1\"},{\"functionCall\":{\"id\":\"gem_l2\",\"name\":\"server_time\",\"args\":{}}}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":300,\"candidatesTokenCount\":40}}\n\n"
+              }
+            ]
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent",
+            "query": { "alt": "sse" },
+            "required_headers": {
+              "x-goog-api-key": "AIza-smoke-gemini",
+              "content-type": "application/json",
+              "accept": "text/event-stream"
+            },
+            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+            "body_contains": {
+              "generationConfig": { "maxOutputTokens": 4096 },
+              "toolConfig": { "functionCallingConfig": { "mode": "AUTO" } },
+              "contents": [
+                { "role": "user" },
+                {
+                  "role": "model",
+                  "parts": [
+                    {
+                      "functionCall": {
+                        "id": "gem_l1",
+                        "name": "create_ticket",
+                        "args": {
+                          "title": "Fix login",
+                          "priority": "high",
+                          "labels": ["auth", "web"],
+                          "assignee": { "name": "Kari" }
+                        }
+                      },
+                      "thoughtSignature": "smoke-gemini-sig-l1"
+                    },
+                    { "functionCall": { "id": "gem_l2", "name": "server_time", "args": {} } }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "parts": [
+                    { "functionResponse": { "name": "create_ticket" } },
+                    { "functionResponse": { "name": "server_time" } }
+                  ]
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"modelVersion\":\"gemini-3.5-flash-lite\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":\"gem_l3\",\"name\":\"get-ticket\",\"args\":{\"id\":4101}},\"thoughtSignature\":\"smoke-gemini-sig-l2\"},{\"functionCall\":{\"id\":\"gem_l4\",\"name\":\"get-ticket\",\"args\":{\"id\":9}}}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":300,\"candidatesTokenCount\":40}}\n\n"
+              }
+            ]
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent",
+            "query": { "alt": "sse" },
+            "required_headers": {
+              "x-goog-api-key": "AIza-smoke-gemini",
+              "content-type": "application/json",
+              "accept": "text/event-stream"
+            },
+            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+            "body_contains": {
+              "generationConfig": { "maxOutputTokens": 4096 },
+              "toolConfig": { "functionCallingConfig": { "mode": "AUTO" } },
+              "contents": [
+                {},
+                {},
+                {},
+                {
+                  "role": "model",
+                  "parts": [
+                    {
+                      "functionCall": { "id": "gem_l3", "name": "get-ticket", "args": { "id": 4101 } },
+                      "thoughtSignature": "smoke-gemini-sig-l2"
+                    },
+                    {}
+                  ]
+                },
+                {
+                  "role": "user",
+                  "parts": [
+                    { "functionResponse": { "name": "get-ticket" } },
+                    { "functionResponse": { "name": "get-ticket", "response": { "error": "No such ticket" } } }
+                  ]
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"modelVersion\":\"gemini-3.5-flash-lite\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Ticket 4101 is open, and ticket 9 does not exist.\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":300,\"candidatesTokenCount\":40}}\n\n"
+              }
+            ]
+          }
         },
         {
           "expect_request": {
@@ -2988,6 +3334,36 @@
               "anthropic-version": "2023-06-01",
               "content-type": "application/json"
             },
+            "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 1024,
+              "tool_choice": { "type": "tool", "name": "get-ticket" }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "msg_named",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-6",
+              "content": [{ "type": "tool_use", "id": "toolu_named", "name": "get-ticket", "input": { "id": 1 } }],
+              "stop_reason": "tool_use",
+              "usage": { "input_tokens": 250, "output_tokens": 12 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json"
+            },
             "forbidden_headers": [
               "authorization",
               "anthropic-beta",
@@ -3164,6 +3540,174 @@
               {
                 "data": "event: message_stop\ndata: {\"type\": \"message_stop\"}\n\n"
               }
+            ]
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json",
+              "accept": "text/event-stream"
+            },
+            "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 4096,
+              "stream": true,
+              "tool_choice": { "type": "auto" }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_loop_1\",\"model\":\"claude-sonnet-4-6\",\"usage\":{\"input_tokens\":300,\"output_tokens\":0}}}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_l1\",\"name\":\"create_ticket\",\"input\":{}}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"title\\\":\\\"Fix login\\\",\\\"priority\\\":\\\"high\\\",\\\"labels\\\":[\\\"auth\\\",\\\"web\\\"],\\\"assignee\\\":{\\\"name\\\":\\\"Kari\\\"}}\"}}\n\n"
+              },
+              { "data": "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n" },
+              {
+                "data": "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_l2\",\"name\":\"server_time\",\"input\":{}}}\n\n"
+              },
+              { "data": "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\n" },
+              {
+                "data": "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":40}}\n\n"
+              },
+              { "data": "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n" }
+            ]
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json",
+              "accept": "text/event-stream"
+            },
+            "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 4096,
+              "stream": true,
+              "tool_choice": { "type": "auto" },
+              "messages": [
+                { "role": "user" },
+                {
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "tool_use",
+                      "id": "toolu_l1",
+                      "name": "create_ticket",
+                      "input": {
+                        "title": "Fix login",
+                        "priority": "high",
+                        "labels": ["auth", "web"],
+                        "assignee": { "name": "Kari" }
+                      }
+                    },
+                    { "type": "tool_use", "id": "toolu_l2", "name": "server_time", "input": {} }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "content": [
+                    { "type": "tool_result", "tool_use_id": "toolu_l1" },
+                    { "type": "tool_result", "tool_use_id": "toolu_l2" }
+                  ]
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_loop_2\",\"model\":\"claude-sonnet-4-6\",\"usage\":{\"input_tokens\":300,\"output_tokens\":0}}}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_l3\",\"name\":\"get-ticket\",\"input\":{}}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":4101}\"}}\n\n"
+              },
+              { "data": "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n" },
+              {
+                "data": "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_l4\",\"name\":\"get-ticket\",\"input\":{}}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":9}\"}}\n\n"
+              },
+              { "data": "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\n" },
+              {
+                "data": "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":40}}\n\n"
+              },
+              { "data": "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n" }
+            ]
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json",
+              "accept": "text/event-stream"
+            },
+            "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 4096,
+              "stream": true,
+              "tool_choice": { "type": "auto" },
+              "messages": [
+                {},
+                {},
+                {},
+                { "role": "assistant" },
+                {
+                  "role": "user",
+                  "content": [
+                    { "type": "tool_result", "tool_use_id": "toolu_l3" },
+                    { "type": "tool_result", "tool_use_id": "toolu_l4", "is_error": true }
+                  ]
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_loop_3\",\"model\":\"claude-sonnet-4-6\",\"usage\":{\"input_tokens\":300,\"output_tokens\":0}}}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Ticket 4101 is open, and ticket 9 does not exist.\"}}\n\n"
+              },
+              { "data": "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n" },
+              {
+                "data": "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":40}}\n\n"
+              },
+              { "data": "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n" }
             ]
           }
         },

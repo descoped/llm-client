@@ -16,6 +16,8 @@ use tokio_stream::StreamExt;
 const SYSTEM_PROMPT: &str = "You are a concise test assistant.";
 const WEATHER_TOOL_NAME: &str = "get_weather";
 const WEATHER_TOOL_OUTPUT: &str = r#"{"city":"Oslo","temp_c":2,"condition":"clear"}"#;
+const NAMED_TOOL_PROMPT: &str = "What time is it on the tracker? My ticket is number 1.";
+const MAX_LOOP_ROUNDS: usize = 6;
 /// Non-ASCII text in several scripts, an emoji, and characters JSON escapes.
 const UNICODE_PROMPT: &str = "Repeat this line exactly and write nothing else: Ærø Ωμέγα 日本語 مرحبا 🙂 \"quoted\" back\\slash";
 const UNICODE_NEEDLES: [&str; 3] = ["Ærø", "日本語", "🙂"];
@@ -724,6 +726,47 @@ fn tool_uses(resp: &LlmResponse) -> Vec<(String, String, serde_json::Map<String,
         .collect()
 }
 
+/// `tck/smoke-tools.json`: a tool list as an MCP server returns it, a task, and the results.
+fn smoke_tools() -> Value {
+    let path = repo_root().join("tck/smoke-tools.json");
+    serde_json::from_str(&std::fs::read_to_string(path).expect("read tck/smoke-tools.json"))
+        .expect("parse tck/smoke-tools.json")
+}
+
+fn smoke_tool_definitions(doc: &Value) -> Vec<ToolDefinition> {
+    let text = |tool: &Value, key: &str| tool[key].as_str().expect("a string").to_string();
+    doc["tools"]
+        .as_array()
+        .expect("tools")
+        .iter()
+        .map(|tool| ToolDefinition {
+            name: text(tool, "name"),
+            description: text(tool, "description"),
+            input_schema: tool["inputSchema"].clone(),
+        })
+        .collect()
+}
+
+/// The first scripted result for the tool, with the id the call asks for if it names one: its
+/// text and whether it is an error.
+fn scripted_result(
+    doc: &Value,
+    name: &str,
+    input: &serde_json::Map<String, Value>,
+) -> (String, bool) {
+    doc["results"]
+        .as_array()
+        .expect("results")
+        .iter()
+        .find(|r| r["name"] == name && r.get("id").is_none_or(|id| input.get("id") == Some(id)))
+        .map_or(("Unknown tool".into(), true), |r| {
+            (
+                r["text"].as_str().expect("text").to_string(),
+                r["isError"] == true,
+            )
+        })
+}
+
 fn weather_request(model: &str, prompt: &str, max_tokens: u32) -> LlmRequest {
     LlmRequest::new(
         model,
@@ -1002,6 +1045,42 @@ async fn run_edges(
         }
     }
 
+    // tool_choice_named: the model must call the named tool, not the one the question asks for.
+    let tool_doc = smoke_tools();
+    let req = LlmRequest::new(
+        model,
+        vec![
+            Message::system(SYSTEM_PROMPT),
+            Message::user(NAMED_TOOL_PROMPT),
+        ],
+        1024,
+    )
+    .with_tools(smoke_tool_definitions(&tool_doc))
+    .with_tool_choice(ToolChoice::Tool {
+        name: "get-ticket".into(),
+    });
+    match recorded.dispatch(req, &cancel).await {
+        Ok(resp) => {
+            let names: Vec<String> = tool_uses(&resp).into_iter().map(|c| c.1).collect();
+            if names.is_empty()
+                || names.iter().any(|name| name != "get-ticket")
+                || resp.finish_reason != FinishReason::ToolUse
+            {
+                return Err(fail(
+                    "tool_choice_named",
+                    format!("expected a get-ticket call, got {names:?}"),
+                ));
+            }
+            report(target_name, model, "tool_choice_named", &[&resp.usage]);
+        }
+        Err(e) if refused_by_model(&e) => {
+            report_refused(target_name, model, "tool_choice_named", &e);
+        }
+        Err(e) => {
+            return Err(fail("tool_choice_named", format!("dispatch failed: {e}")));
+        }
+    }
+
     // parallel_tools: two tool calls in one reply, answered in one message with one result and
     // one error result.
     let turn1 = weather_request(
@@ -1093,6 +1172,69 @@ async fn run_edges(
         ));
     }
     report(target_name, model, "stream_tool", &[&resp.usage]);
+
+    // tool_loop: streamed rounds over several tools, one of them without arguments, with a failed
+    // result among them, until the model answers.
+    let task = tool_doc["task"].as_str().expect("task");
+    let mut messages = vec![Message::system(SYSTEM_PROMPT), Message::user(task)];
+    let mut called = std::collections::BTreeSet::new();
+    let mut failed_results = 0;
+    let mut usages = Vec::new();
+    let answer = loop {
+        if usages.len() == MAX_LOOP_ROUNDS {
+            return Err(fail(
+                "tool_loop",
+                format!("no answer after {MAX_LOOP_ROUNDS} rounds"),
+            ));
+        }
+        let req = LlmRequest::new(model, messages.clone(), 4096)
+            .with_tools(smoke_tool_definitions(&tool_doc))
+            .with_tool_choice(ToolChoice::Auto);
+        let (resp, _) = stream_collect(direct, req, &cancel).await.map_err(|e| {
+            fail(
+                "tool_loop",
+                format!("round {} failed: {e}", usages.len() + 1),
+            )
+        })?;
+        usages.push(resp.usage);
+        let calls = tool_uses(&resp);
+        if calls.is_empty() {
+            break resp;
+        }
+        let mut results = Vec::new();
+        for (id, name, input) in calls {
+            let (text, is_error) = scripted_result(&tool_doc, &name, &input);
+            called.insert(name);
+            results.push(if is_error {
+                failed_results += 1;
+                ContentBlock::tool_error(id, text)
+            } else {
+                ContentBlock::tool_result(id, text)
+            });
+        }
+        messages.push(resp.to_assistant_message());
+        messages
+            .push(Message::tool_results(results).map_err(|e| fail("tool_loop", e.to_string()))?);
+    };
+    if called.len() != smoke_tool_definitions(&tool_doc).len() || failed_results == 0 {
+        return Err(fail(
+            "tool_loop",
+            format!("called only {called:?}, with {failed_results} failed results"),
+        ));
+    }
+    let text = collect_text(&answer.content);
+    if !text.contains("4101") || answer.finish_reason != FinishReason::EndTurn {
+        return Err(fail(
+            "tool_loop",
+            format!("unexpected answer {text:?} ({:?})", answer.finish_reason),
+        ));
+    }
+    report(
+        target_name,
+        model,
+        "tool_loop",
+        &usages.iter().collect::<Vec<_>>(),
+    );
 
     // thinking_replay: streamed reasoning with its signature (Anthropic), encrypted content
     // (OpenAI) or tool call signature (Gemini), then the reply replayed verbatim with the tool

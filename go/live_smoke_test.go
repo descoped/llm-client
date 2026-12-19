@@ -20,8 +20,10 @@ import (
 )
 
 const (
-	smokeSystemPrompt = "You are a concise test assistant."
-	smokeToolOutput   = `{"city":"Oslo","temp_c":2,"condition":"clear"}`
+	smokeSystemPrompt    = "You are a concise test assistant."
+	smokeToolOutput      = `{"city":"Oslo","temp_c":2,"condition":"clear"}`
+	smokeNamedToolPrompt = "What time is it on the tracker? My ticket is number 1."
+	smokeMaxLoopRounds   = 6
 	// smokeUnicodePrompt holds non-ASCII text in several scripts, an emoji, and characters JSON escapes.
 	smokeUnicodePrompt = "Repeat this line exactly and write nothing else: Ærø Ωμέγα 日本語 مرحبا 🙂 \"quoted\" back\\slash"
 )
@@ -649,6 +651,56 @@ func logSmokeRefused(t *testing.T, targetName, model, check string, err error) {
 	t.Logf("[smoke] target=%s model=%s check=%s ok refused_by_model (%v)", targetName, model, check, err)
 }
 
+// smokeToolDoc is tck/smoke-tools.json: a tool list as an MCP server returns it, a task, and the
+// results.
+type smokeToolDoc struct {
+	Task  string `json:"task"`
+	Tools []struct {
+		Name        string         `json:"name"`
+		Description string         `json:"description"`
+		InputSchema map[string]any `json:"inputSchema"`
+	} `json:"tools"`
+	Results []struct {
+		Name    string       `json:"name"`
+		ID      *json.Number `json:"id"`
+		Text    string       `json:"text"`
+		IsError bool         `json:"isError"`
+	} `json:"results"`
+}
+
+func readSmokeTools(t *testing.T) smokeToolDoc {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(repoRoot(t), "tck", "smoke-tools.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var doc smokeToolDoc
+	if err := dec.Decode(&doc); err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+func (d smokeToolDoc) definitions() []ToolDefinition {
+	defs := make([]ToolDefinition, 0, len(d.Tools))
+	for _, tool := range d.Tools {
+		defs = append(defs, ToolDefinition{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema})
+	}
+	return defs
+}
+
+// result is the first scripted result for the tool, with the id the call asks for if it names one.
+func (d smokeToolDoc) result(call ToolUseBlock) ToolResultBlock {
+	for _, r := range d.Results {
+		if r.Name == call.Name && (r.ID == nil || fmt.Sprint(call.Input["id"]) == r.ID.String()) {
+			return ToolResultBlock{ToolUseID: call.ID, Output: r.Text, IsError: r.IsError}
+		}
+	}
+	return ToolResultBlock{ToolUseID: call.ID, Output: "Unknown tool", IsError: true}
+}
+
 func smokeWeatherRequest(model, prompt string, maxTokens uint32) LlmRequest {
 	return LlmRequest{
 		Model:     model,
@@ -894,6 +946,29 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 			}
 			logSmokeOK(t, targetName, model, "tool_choice_required", resp.Usage)
 		}},
+		// tool_choice_named: the model must call the named tool, not the one the question asks for.
+		{"tool_choice_named", func(t *testing.T) {
+			resp, err := recorded.Dispatch(ctx, LlmRequest{
+				Model:      model,
+				Messages:   []Message{SystemMessage(smokeSystemPrompt), UserMessage(smokeNamedToolPrompt)},
+				MaxTokens:  1024,
+				Tools:      readSmokeTools(t).definitions(),
+				ToolChoice: ToolChoiceTool{Name: "get-ticket"},
+			})
+			if smokeRefusedByModel(err) {
+				logSmokeRefused(t, targetName, model, "tool_choice_named", err)
+				return
+			}
+			if err != nil {
+				t.Fatalf("%s/tool_choice_named: dispatch failed: %v", targetName, err)
+			}
+			calls := resp.ToolUses()
+			other := func(call ToolUseBlock) bool { return call.Name != "get-ticket" }
+			if len(calls) == 0 || slices.ContainsFunc(calls, other) || !smokeIsToolUseFinish(resp.FinishReason) {
+				t.Fatalf("%s/tool_choice_named: expected a get-ticket call, got %+v", targetName, calls)
+			}
+			logSmokeOK(t, targetName, model, "tool_choice_named", resp.Usage)
+		}},
 		// parallel_tools: two tool calls in one reply, answered in one message with one result and
 		// one error result.
 		{"parallel_tools", func(t *testing.T) {
@@ -955,6 +1030,58 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 				t.Fatalf("%s/stream_tool: unexpected finish_reason %#v", targetName, resp.FinishReason)
 			}
 			logSmokeOK(t, targetName, model, "stream_tool", resp.Usage)
+		}},
+		// tool_loop: streamed rounds over several tools, one of them without arguments, with a failed
+		// result among them, until the model answers.
+		{"tool_loop", func(t *testing.T) {
+			doc := readSmokeTools(t)
+			messages := []Message{SystemMessage(smokeSystemPrompt), UserMessage(doc.Task)}
+			called := map[string]bool{}
+			failed := 0
+			var usages []TokenUsage
+			var answer *LlmResponse
+			for answer == nil {
+				if len(usages) == smokeMaxLoopRounds {
+					t.Fatalf("%s/tool_loop: no answer after %d rounds", targetName, smokeMaxLoopRounds)
+				}
+				resp, _, err := smokeStreamCollect(ctx, direct, LlmRequest{
+					Model:      model,
+					Messages:   messages,
+					MaxTokens:  4096,
+					Tools:      doc.definitions(),
+					ToolChoice: ToolChoiceAuto{},
+				})
+				if err != nil {
+					t.Fatalf("%s/tool_loop: round %d failed: %v", targetName, len(usages)+1, err)
+				}
+				usages = append(usages, resp.Usage)
+				calls := resp.ToolUses()
+				if len(calls) == 0 {
+					answer = resp
+					continue
+				}
+				var results []ToolResultBlock
+				for _, call := range calls {
+					result := doc.result(call)
+					called[call.Name] = true
+					if result.IsError {
+						failed++
+					}
+					results = append(results, result)
+				}
+				resultMessage, err := ToolResultsMessage(results...)
+				if err != nil {
+					t.Fatalf("%s/tool_loop: %v", targetName, err)
+				}
+				messages = append(messages, resp.ToAssistantMessage(), resultMessage)
+			}
+			if len(called) != len(doc.Tools) || failed == 0 {
+				t.Fatalf("%s/tool_loop: called only %v, with %d failed results", targetName, called, failed)
+			}
+			if _, ended := answer.FinishReason.(FinishReasonEndTurn); !ended || !strings.Contains(answer.Text(), "4101") {
+				t.Fatalf("%s/tool_loop: unexpected answer %q (%#v)", targetName, answer.Text(), answer.FinishReason)
+			}
+			logSmokeOK(t, targetName, model, "tool_loop", usages...)
 		}},
 		// thinking_replay: streamed reasoning with its signature (Anthropic), encrypted content
 		// (OpenAI, OpenRouter) or tool call signature (Gemini), then the reply replayed verbatim with

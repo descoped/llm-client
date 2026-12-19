@@ -1,0 +1,59 @@
+{
+  "task": "Use the tools, do not guess. First create a ticket titled 'Fix login' with priority high, labels auth and web, assigned to Kari. Then read that ticket back by its id, read ticket 9, which may not exist, and get the server time. Finally answer in one sentence with the new ticket's id and status, and whether ticket 9 exists.",
+  "tools": [
+    {
+      "name": "create_ticket",
+      "title": "Create ticket",
+      "description": "Create a ticket. Returns the new ticket's id.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "title": { "type": "string", "minLength": 1, "description": "Short title" },
+          "priority": { "type": "string", "enum": ["low", "normal", "high"], "default": "normal" },
+          "labels": { "type": "array", "items": { "type": "string" }, "description": "Labels to set" },
+          "assignee": {
+            "anyOf": [{ "$ref": "#/$defs/Person" }, { "type": "null" }],
+            "description": "Who takes it, or null"
+          }
+        },
+        "required": ["title", "priority"],
+        "$defs": {
+          "Person": {
+            "type": "object",
+            "properties": { "name": { "type": "string" }, "email": { "type": "string" } },
+            "required": ["name"]
+          }
+        }
+      },
+      "annotations": { "readOnlyHint": false }
+    },
+    {
+      "name": "get-ticket",
+      "description": "Read one ticket by its numeric id",
+      "inputSchema": {
+        "type": "object",
+        "properties": { "id": { "type": "integer", "minimum": 1 } },
+        "required": ["id"],
+        "additionalProperties": false
+      },
+      "annotations": { "readOnlyHint": true }
+    },
+    {
+      "name": "server_time",
+      "description": "The tracker's current date and time. Takes no arguments.",
+      "inputSchema": { "type": "object", "properties": {} }
+    }
+  ],
+  "results": [
+    { "name": "create_ticket", "text": "{\"id\":4101}", "isError": false },
+    {
+      "name": "get-ticket",
+      "id": 4101,
+      "text": "{\"id\":4101,\"title\":\"Fix login\",\"priority\":\"high\",\"status\":\"open\",\"note\":\"Ærø 🎫 \\\"quoted\\\"\"}",
+      "isError": false
+    },
+    { "name": "get-ticket", "text": "No such ticket", "isError": true },
+    { "name": "server_time", "text": "2026-12-19T09:41:00Z", "isError": false }
+  ]
+}
