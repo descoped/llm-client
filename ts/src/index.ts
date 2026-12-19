@@ -87,12 +87,15 @@ export {
 } from "./limiter.js";
 export {
   ALL_PROVIDER_KINDS,
+  ALL_REASONING_FIELDS,
   catalogProviderForKind,
   isProviderKind,
+  isReasoningField,
   ProviderProfile,
   type NormalizedProviderProfileJson,
   type ProviderKind,
   type ProviderProfileParams,
+  type ReasoningField,
 } from "./profile.js";
 export {
   collectStream,

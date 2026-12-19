@@ -25,6 +25,7 @@ import {
   type ClientOptions,
   type JsonValue,
   type LlmProvider,
+  type ReasoningField,
 } from "../src/index.js";
 
 interface CapturedRequest {
@@ -89,7 +90,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         );
       },
       async (baseUrl) => {
-        // 1. Thinking text goes back as reasoning_content, never in content; redacted_thinking is omitted
+        // 1. Thinking and redacted_thinking are left out: the profile names no reasoning_field
         const profile = ProviderProfile.create({
           id: "compat-local",
           kind: "openai_compatible",
@@ -117,11 +118,8 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         const body = JSON.parse(captured!.body) as {
           messages: Array<{ role: string; content?: string }>;
         };
-        expect(body.messages[1]).toEqual({
-          role: "assistant",
-          content: "visible",
-          reasoning_content: "secret-thought",
-        });
+        expect(body.messages[1]).toEqual({ role: "assistant", content: "visible" });
+        expect(captured!.body).not.toContain("secret-thought");
         expect(captured!.body).not.toContain("opaque");
 
         // 2. Fail closed on invalid block placements
@@ -509,6 +507,18 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         cred.close();
       },
     );
+  });
+
+  it("refuses a reasoning_field outside the closed vocabulary", () => {
+    const params = {
+      id: "compat",
+      kind: "openai_compatible" as const,
+      base_url: "https://example.com",
+      reasoning_field: "thinking" as ReasoningField,
+    };
+    for (const build of [ProviderProfile.create, ProviderProfile.fromJson]) {
+      expect(() => build(params)).toThrow("invalid reasoning_field");
+    }
   });
 
   it("openrouter joins reasoning_details in a stream up to the finish reason and keeps unary items as they came", async () => {

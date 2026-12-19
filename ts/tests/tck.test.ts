@@ -8,6 +8,7 @@ import {
   ALL_PROVIDER_AUTH_MODES,
   ALL_PROVIDER_CAPABILITIES,
   ALL_PROVIDER_KINDS,
+  ALL_REASONING_FIELDS,
   ALL_REASONING_EFFORTS,
   ALL_ROLES,
   ALL_UPSTREAM_TIMEOUT_PHASES,
@@ -103,6 +104,7 @@ import {
   type ModelSpec,
   type ProviderCapability,
   type ProviderKind,
+  type ReasoningField,
   type ResponseFormat,
   type SafetyCategory,
   type StreamingChunk,
@@ -1559,6 +1561,9 @@ async function executeWireScenario(
     base_url: baseUrl,
     ...(typeof profV["api_version"] === "string" ? { api_version: profV["api_version"] } : {}),
     ...(typeof profV["deployment"] === "string" ? { deployment: profV["deployment"] } : {}),
+    ...(profV["reasoning_field"] !== undefined
+      ? { reasoning_field: profV["reasoning_field"] as ReasoningField }
+      : {}),
   });
 
   const credRaw = sc["credential"];
@@ -2315,6 +2320,15 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
           break;
         default:
           assertNever(p);
+      }
+    }
+    for (const f of ALL_REASONING_FIELDS) {
+      switch (f) {
+        case "reasoning_content":
+        case "reasoning":
+          break;
+        default:
+          assertNever(f);
       }
     }
     for (const a of ALL_PROVIDER_AUTH_MODES) {

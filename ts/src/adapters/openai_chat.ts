@@ -183,7 +183,7 @@ export class OpenAiChatProvider implements LlmProvider {
     }
     preflightCheck(this, request, false, signal);
     const body = jsonBody(
-      buildChatBody(request, false, this.#dialect, this.#egress.options),
+      buildChatBody(request, false, this.#dialect, this.#profile, this.#egress.options),
     );
     const url = this.#endpointUrl();
 
@@ -226,7 +226,7 @@ export class OpenAiChatProvider implements LlmProvider {
     }
     preflightCheck(this, request, true, signal);
     const body = jsonBody(
-      buildChatBody(request, true, this.#dialect, this.#egress.options),
+      buildChatBody(request, true, this.#dialect, this.#profile, this.#egress.options),
     );
     const url = this.#endpointUrl();
 
@@ -440,6 +440,7 @@ function buildChatBody(
   request: LlmRequest,
   stream: boolean,
   dialect: ChatDialect,
+  profile: ProviderProfile,
   options: ResolvedClientOptions,
 ): Record<string, unknown> {
   const wireMessages: unknown[] = [];
@@ -548,11 +549,11 @@ function buildChatBody(
             }
             break;
           case "generic_compat":
-            if (reasoning.length > 0) {
-              obj["reasoning_content"] = reasoning;
-            }
-            break;
           case "azure":
+            // Never set on an Azure profile, so Azure is sent none.
+            if (profile.reasoningField !== undefined && reasoning.length > 0) {
+              obj[profile.reasoningField] = reasoning;
+            }
             break;
           default:
             assertNever(dialect, "unhandled ChatDialect");
