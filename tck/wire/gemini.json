@@ -3975,7 +3975,13 @@
             "role": "assistant",
             "content": [
               { "kind": "text", "text": "I will check both." },
-              { "kind": "tool_use", "id": "call_a", "name": "get_weather", "input": { "city": "Oslo" } },
+              {
+                "kind": "tool_use",
+                "id": "call_a",
+                "name": "get_weather",
+                "input": { "city": "Oslo" },
+                "signature": "CiQBsig=="
+              },
               { "kind": "tool_use", "id": "call_b", "name": "get_weather", "input": { "city": "Bergen" } }
             ]
           },
@@ -4025,7 +4031,10 @@
                   "role": "model",
                   "parts": [
                     { "text": "I will check both." },
-                    { "functionCall": { "id": "call_a", "name": "get_weather", "args": { "city": "Oslo" } } },
+                    {
+                      "thoughtSignature": "CiQBsig==",
+                      "functionCall": { "id": "call_a", "name": "get_weather", "args": { "city": "Oslo" } }
+                    },
                     { "functionCall": { "id": "call_b", "name": "get_weather", "args": { "city": "Bergen" } } }
                   ]
                 },
