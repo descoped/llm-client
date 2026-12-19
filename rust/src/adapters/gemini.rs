@@ -796,12 +796,12 @@ fn classify_gemini_error(resp: &ErrorResponse<'_>, model: &str) -> LlmProviderEr
                 requested_tokens: None,
             };
         }
-        let code_str = err
-            .get("code")
-            .and_then(Value::as_u64)
-            .map(|c| format!("{c}: {msg}"))
-            .unwrap_or_else(|| msg.to_string());
-        return classify_generic_status(resp, code_str);
+        let formatted = if err_status.is_empty() {
+            msg.to_string()
+        } else {
+            format!("{err_status}: {msg}")
+        };
+        return classify_generic_status(resp, formatted);
     }
     classify_generic_status(resp, raw.into_owned())
 }

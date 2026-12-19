@@ -9,6 +9,7 @@ import {
   ProviderCredential,
   ProviderProfile,
   RecordingProvider,
+  ResilientRetry,
   responseToolUses,
   StreamAggregator,
   systemMessage,
@@ -16,10 +17,13 @@ import {
   toolResultBlock,
   toolResultsMessage,
   userMessage,
+  type AttemptEndEvent,
+  type CallEndEvent,
   type ClientOptions,
   type ContentBlock,
   type FinishReason,
   type JsonObject,
+  type LlmObserver,
   type LlmProvider,
   type LlmRequest,
   type LlmResponse,
@@ -393,6 +397,33 @@ export async function runSmokeTarget(
 
 type ToolUseBlock = Extract<ContentBlock, { kind: "tool_use" }>;
 
+/** Prints one line per attempt the retry policy retried, so a run shows how it rode out a busy vendor. */
+function retryReporter(targetName: string): LlmObserver {
+  return {
+    onAttemptEnd(event: AttemptEndEvent): void {
+      const status = event.http_status === undefined ? "none" : String(event.http_status);
+      const retry =
+        event.retry === undefined ? "" : ` delay_ms=${event.retry.delay_ms} source=${event.retry.source}`;
+      console.info(
+        `[smoke] attempt target=${targetName} attempt=${event.attempt} status=${status} duration_ms=${event.duration_ms}${retry}`,
+      );
+    },
+    onCallEnd(event: CallEndEvent): void {
+      console.info(
+        `[smoke] call target=${targetName} operation=${event.operation} outcome=${event.outcome} attempts=${event.attempts} duration_ms=${event.duration_ms}`,
+      );
+    },
+  };
+}
+
+/**
+ * The options a smoke target runs with: `ResilientRetry`, as a caller that wants to ride out a busy
+ * vendor would choose, and an observer that reports each retry, on top of `base`.
+ */
+function smokeOptions(targetName: string, base: ClientOptions = {}): ClientOptions {
+  return { ...base, retryPolicy: new ResilientRetry(), observer: retryReporter(targetName) };
+}
+
 function badKeyProvider(
   vendor: EdgeVendor,
   baseUrl: string | undefined,
@@ -626,7 +657,8 @@ export async function runEdges(
     ];
     for (const [name, sampling] of variants) {
       const preflight = name === "top_k" && vendor.topKPreflight;
-      const req = createRequest({ model, messages: pongMessages, max_tokens: 64, sampling });
+      // A thinking model spends output tokens on thoughts before it answers.
+      const req = createRequest({ model, messages: pongMessages, max_tokens: 1024, sampling });
       if (preflight) {
         let outcome: string;
         try {
@@ -1210,7 +1242,11 @@ describe("@descoped/llm-client live smoke harness", () => {
 
           const { profile, credential } = scenario.build(begin.base_url);
           try {
-            using provider = createProvider(profile, credential, SELFTEST_OPTIONS);
+            using provider = createProvider(
+              profile,
+              credential,
+              smokeOptions(scenario.targetName, SELFTEST_OPTIONS),
+            );
             const edges = edgeVendor(profile.kind);
             await runSmokeTarget(provider, scenario.targetName, scenario.model, edges);
             if (edges !== undefined) {
@@ -1271,7 +1307,7 @@ describe("@descoped/llm-client live smoke harness", () => {
           // The recorder passes every call through and keeps the unary replies, so a passing
           // target leaves a cassette at no extra cost.
           // Closing the recorder closes `direct`, the provider it wraps.
-          const direct = createProvider(profile, credential);
+          const direct = createProvider(profile, credential, smokeOptions(target.targetName));
           using recorder = new RecordingProvider(direct);
           // Only the direct vendors run the edge checks (azure and compat are also
           // openai_compatible, openrouter fronts other vendors).

@@ -411,10 +411,10 @@ def _classify_openrouter_error(status: int, raw_body: bytes) -> LlmProviderError
             return LlmProviderError.filtered(SafetyCategorySafety())
         return None
     if status == 408:
-        return LlmProviderError.transient(status=408, detail=f"408: {msg}")
+        return LlmProviderError.transient(status=408, detail=msg)
     if status == 502:
         if "provider_name" in meta and meta["provider_name"] is not None:
-            return LlmProviderError.transient(status=502, detail=f"502: {msg}")
+            return LlmProviderError.transient(status=502, detail=msg)
         return LlmProviderError.configuration(msg)
     return None
 
@@ -744,15 +744,17 @@ def _classify_chat_error_object(
         return LlmProviderError.context_exceeded(model=model)
     if status == 429 or err_ty == "rate_limit_error" or code == "rate_limit_exceeded":
         return LlmProviderError.rate_limited(RateLimitReason.RATE)
-    if (status is not None and 500 <= status <= 599) or err_ty in (
-        "server_error",
-        "overloaded_error",
-    ):
-        return LlmProviderError.transient(
-            status=status if status is not None else 500,
-            detail=msg,
-        )
     formatted = f"{code}: {msg}" if code else msg
+    # The vendor's type names the error; the status is a field of its own.
+    if status is not None and 500 <= status <= 599:
+        return LlmProviderError.transient(
+            status=status, detail=f"{err_ty}: {formatted}" if err_ty else formatted
+        )
+    if err_ty in ("server_error", "api_error", "overloaded_error"):
+        return LlmProviderError.transient(
+            status=529 if err_ty == "overloaded_error" else 500,
+            detail=f"{err_ty}: {formatted}",
+        )
     return LlmProviderError.status_error(
         status=status if status is not None else 400,
         message=formatted,

@@ -547,7 +547,7 @@
               "content-type": "application/json"
             },
             "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
-            "body_contains": { "model": "gpt-6-luna", "max_output_tokens": 64, "temperature": 0.5 },
+            "body_contains": { "model": "gpt-6-luna", "max_output_tokens": 1024, "temperature": 0.5 },
             "body_absent_keys": ["top_p", "top_k"]
           },
           "response": {
@@ -577,7 +577,7 @@
               "content-type": "application/json"
             },
             "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
-            "body_contains": { "model": "gpt-6-luna", "max_output_tokens": 64, "top_p": 0.9 },
+            "body_contains": { "model": "gpt-6-luna", "max_output_tokens": 1024, "top_p": 0.9 },
             "body_absent_keys": ["temperature", "top_k"]
           },
           "response": {
@@ -1595,7 +1595,7 @@
                                                                   ]
                                                          }
                                                        ],
-                                             "generationConfig": { "maxOutputTokens": 64, "temperature": 0.5 }
+                                             "generationConfig": { "maxOutputTokens": 1024, "temperature": 0.5 }
                                            }
                           },
           "response": {
@@ -1633,7 +1633,7 @@
                                                                   ]
                                                          }
                                                        ],
-                                             "generationConfig": { "maxOutputTokens": 64, "topP": 0.9 }
+                                             "generationConfig": { "maxOutputTokens": 1024, "topP": 0.9 }
                                            }
                           },
           "response": {
@@ -1671,7 +1671,7 @@
                                                                   ]
                                                          }
                                                        ],
-                                             "generationConfig": { "maxOutputTokens": 64, "topK": 1 }
+                                             "generationConfig": { "maxOutputTokens": 1024, "topK": 1 }
                                            }
                           },
           "response": {

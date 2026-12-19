@@ -485,11 +485,11 @@ func classifyOpenRouterError(status int, rawBody []byte) *LlmProviderError {
 		}
 		return nil
 	case 408:
-		return NewTransientError(408, fmt.Sprintf("408: %s", msg))
+		return NewTransientError(408, msg)
 	case 502:
 		if meta != nil {
 			if prov, hasProv := meta["provider_name"]; hasProv && prov != nil {
-				return NewTransientError(502, fmt.Sprintf("502: %s", msg))
+				return NewTransientError(502, msg)
 			}
 		}
 		return NewConfigurationError(msg)
@@ -856,12 +856,18 @@ func classifyChatStreamError(val, errObj map[string]any, model string, isOpenRou
 		if code == "rate_limit_exceeded" || ty == "rate_limit_error" || status == 429 {
 			return NewRateLimitedError(nil)
 		}
-		if ty == "server_error" || code == "server_error" || (status >= 500 && status <= 599) {
-			st := uint16(status)
-			if st < 500 {
-				st = 500
+		// The detail names the error's type, then its message; the status is a field of its own.
+		if status >= 500 && status <= 599 {
+			if ty != "" {
+				return NewTransientError(uint16(status), fmt.Sprintf("%s: %s", ty, msg))
 			}
-			return NewTransientError(st, fmt.Sprintf("%d: %s", st, msg))
+			return NewTransientError(uint16(status), msg)
+		}
+		switch ty {
+		case "overloaded_error":
+			return NewTransientError(529, fmt.Sprintf("%s: %s", ty, msg))
+		case "server_error", "api_error":
+			return NewTransientError(500, fmt.Sprintf("%s: %s", ty, msg))
 		}
 		return NewStatusError(uint16(status), msg)
 	}

@@ -500,6 +500,47 @@ func logSmokeOK(t *testing.T, targetName, model, check string, usages ...TokenUs
 	t.Logf("[smoke] target=%s model=%s check=%s ok input_tokens=%d output_tokens=%d", targetName, model, check, in, out)
 }
 
+// smokeRetryReporter prints one line per attempt the retry policy retried, so a run shows how it
+// rode out a busy vendor. It holds no mutable state and t.Logf is safe for concurrent use, so
+// concurrent calls may share it.
+type smokeRetryReporter struct {
+	t      *testing.T
+	target string
+}
+
+func (r smokeRetryReporter) OnAttemptEnd(event AttemptEndEvent) {
+	status := "none"
+	if event.HTTPStatus != nil {
+		status = fmt.Sprint(*event.HTTPStatus)
+	}
+	retry := ""
+	if event.Retry != nil {
+		// RetrySource's values are the wire names retry_after and backoff.
+		retry = fmt.Sprintf(" delay_ms=%d source=%s", event.Retry.DelayMs, event.Retry.Source)
+	}
+	r.t.Logf("[smoke] attempt target=%s attempt=%d status=%s duration_ms=%d%s",
+		r.target, event.Attempt, status, event.DurationMs, retry)
+}
+
+func (r smokeRetryReporter) OnCallEnd(event CallEndEvent) {
+	r.t.Logf("[smoke] call target=%s operation=%s outcome=%s attempts=%d duration_ms=%d",
+		r.target, event.Operation, event.Outcome, event.Attempts, event.DurationMs)
+}
+
+// smokeClientOptions is what a smoke target runs with: ResilientRetry with its defaults, as a caller
+// that wants to ride out a busy vendor would choose, and an observer that reports each retry.
+func smokeClientOptions(t *testing.T, target string) ClientOptions {
+	t.Helper()
+	policy, err := NewResilientRetry(DefaultRetryParams(), DefaultMaxElapsed)
+	if err != nil {
+		t.Fatalf("NewResilientRetry: %v", err)
+	}
+	options := DefaultClientOptions()
+	options.RetryPolicy = policy
+	options.Observer = smokeRetryReporter{t: t, target: target}
+	return options
+}
+
 // ---------------------------------------------------------------------------------------------
 // Edge checks (Anthropic, OpenAI and Gemini): every request feature the adapter maps, run live
 // once per language after the shared checks. recorded keeps the replies of requests built from fixed
@@ -755,7 +796,7 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 				req := LlmRequest{
 					Model:     model,
 					Messages:  []Message{SystemMessage(smokeSystemPrompt), UserMessage(pong)},
-					MaxTokens: 64,
+					MaxTokens: 1024, // a thinking model spends output tokens on thoughts first
 					Sampling:  v.sampling,
 				}
 				resp, err := recorded.Dispatch(ctx, req)
@@ -1263,7 +1304,7 @@ func TestSmokeHarnessLoopbackSelfTest(t *testing.T) {
 				t.Fatalf("NewProviderProfile(%s): %v", sc.scenarioID, err)
 			}
 
-			provider, err := CreateProvider(profile, cred, DefaultClientOptions())
+			provider, err := CreateProvider(profile, cred, smokeClientOptions(t, sc.scenarioID))
 			if err != nil {
 				t.Fatalf("CreateProvider(%s): %v", sc.scenarioID, err)
 			}
@@ -1460,7 +1501,7 @@ func TestLiveVendorSmoke(t *testing.T) {
 				t.Fatalf("NewProviderProfile(%s): %v", target.name, err)
 			}
 
-			provider, err := CreateProvider(profile, cred, DefaultClientOptions())
+			provider, err := CreateProvider(profile, cred, smokeClientOptions(t, target.name))
 			if err != nil {
 				t.Fatalf("CreateProvider(%s): %v", target.name, err)
 			}

@@ -390,7 +390,7 @@ public final class HttpEgress implements AutoCloseable {
                     hint == null ? null : ceilSeconds(hint));
         }
         if (status >= 500 && status <= 599) {
-            return new LlmProviderError.Transient(status, status + ": " + message);
+            return new LlmProviderError.Transient(status, message);
         }
         return new LlmProviderError.Status(status, message);
     }

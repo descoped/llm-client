@@ -766,8 +766,18 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                         throw new LlmProviderError.RateLimited(RateLimitReason.RATE, null)
                                 .toException();
                     }
-                    if ("server_error".equals(type) || "server_error".equals(code)) {
-                        throw new LlmProviderError.Transient(500, "500: " + message).toException();
+                    boolean overloaded =
+                            "overloaded_error".equals(type) || "overloaded".equals(code);
+                    if (overloaded
+                            || "server_error".equals(type)
+                            || "api_error".equals(type)
+                            || "server_error".equals(code)) {
+                        // The detail names the vendor's code (else type), never the HTTP status
+                        // (spec §2.6).
+                        String name = !code.isEmpty() ? code : type;
+                        String detail = name.isEmpty() ? message : name + ": " + message;
+                        throw new LlmProviderError.Transient(overloaded ? 529 : 500, detail)
+                                .toException();
                     }
                     String formatted = !code.isEmpty() ? code + ": " + message : message;
                     throw new LlmProviderError.Status(400, formatted).toException();

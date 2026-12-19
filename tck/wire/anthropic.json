@@ -400,7 +400,7 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "transient", "status": 529 }
+        "error": { "kind": "transient", "status": 529, "detail": "overloaded_error: Overloaded" }
       }
     },
     {
@@ -1262,7 +1262,8 @@
         "outcome": "error",
         "error": {
           "kind": "transient",
-          "status": 529
+          "status": 529,
+          "detail": "overloaded_error: Overloaded"
         },
         "limiter_events": [
           {

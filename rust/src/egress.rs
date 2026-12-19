@@ -171,7 +171,7 @@ pub(crate) fn classify_generic_status(
     if (500..=599).contains(&status) {
         return LlmProviderError::Transient {
             status,
-            detail: format!("{status}: {message}"),
+            detail: message,
         };
     }
     LlmProviderError::Status { status, message }

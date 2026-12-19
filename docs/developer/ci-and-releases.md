@@ -162,6 +162,19 @@ skipped in the languages after it, so a wrong key or a retired model costs one c
 language). The run ends with a summary of each language and target, the tokens they used, and whether the cassettes
 agree.
 
+Every target calls with `ResilientRetry` (spec §6.2), as a caller that wants to ride out a busy vendor would, and an
+observer that prints one line per HTTP attempt and one per call:
+
+```text
+[smoke] attempt target=gemini attempt=1 status=503 duration_ms=812 delay_ms=415 source=backoff
+[smoke] call target=gemini operation=dispatch outcome=ok attempts=2 duration_ms=4120
+```
+
+An attempt's `status` is `none` when no response head arrived; `delay_ms` and `source` appear only on an attempt the
+policy retried. The summary gives each target's median and slowest call, the statuses of its attempts, and how often
+it was retried and for how long it waited. A call that ends at the `unary_deadline` (120 s) shows up as a slowest call
+of about 120 s and an attempt with status `none`.
+
 Every passing target leaves a cassette of its unary replies in `target/live-smoke/<language>-<target>.json`, recorded
 by wrapping the provider in a `RecordingProvider`, so it costs no extra call. A cassette holds request digests and
 `LlmResponse` values only: no headers, credentials or hosts. The runner compares the digests of the requests built from
@@ -171,6 +184,25 @@ must turn the same smoke request into the same canonical request.
 The default models, used when no model is given, are the same in every language: `gpt-6-luna` (`openai`),
 `gemini-3.5-flash-lite` (`gemini`), `claude-haiku-5-5` (`anthropic`), `openai/gpt-6-luna` (`openrouter`), the
 deployment name (`azure`), and API version `2025-04-01-preview` (`azure`).
+
+## Live load probe
+
+The smoke tests make one call at a time. `tck/live_load.py` (`just load`) measures what a vendor does when many
+callers share one provider: each round starts a pool of callers that each make a few small calls at once, first
+without and then with an `AimdLimiter`, all with `ResilientRetry`. It runs in Rust only (`rust/tests/live_load.rs`),
+because it measures the vendor and the limiter, not a language, and it checks no contract. Like the smoke tests it
+runs only on a developer machine and reads the key the same way.
+
+```sh
+just load gemini --model gemini-3.5-flash-lite --callers 10,20,50 --calls 3
+just load anthropic --callers 10 --limiter aimd
+```
+
+Each round prints one line: the calls that ended out of the calls it started (fewer means a caller stopped early), the
+calls that succeeded, the errors by kind (with the timeout phase), the statuses of the attempts, the retries and their
+waits, the 50th and 90th percentile and the slowest of the call times, attempt times and limiter queue times, and the
+limit the limiter ended on. Before it starts, the probe prints how many calls it makes and how many HTTP attempts they
+can take with retries.
 
 ## Documentation site
 

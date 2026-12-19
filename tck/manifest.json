@@ -429,7 +429,8 @@
         "wire/gemini/err-unary-function-args-number-overflows-double",
         "wire/gemini/err-400-body-number-overflows-double-classified-from-raw-text",
         "wire/gemini/tools-send-parameters-json-schema",
-        "wire/gemini/resilient-retries-503-backoff"
+        "wire/gemini/resilient-retries-503-backoff",
+        "wire/gemini/err-503-unavailable-detail"
       ]
     },
     {
@@ -478,7 +479,10 @@
         "wire/openai-chat/usage-counts-beyond-2-53-unreported",
         "wire/openai-chat/err-400-body-number-overflows-double-classified-from-raw-text",
         "wire/openai-chat/replay-tool-arguments-canonical-json",
-        "wire/openai-chat/azure-retry-after-ms-honoured"
+        "wire/openai-chat/azure-retry-after-ms-honoured",
+        "wire/openai-chat/err-200-error-body-api-error-transient",
+        "wire/openai-chat/err-200-error-body-overloaded-transient",
+        "wire/openai-chat/err-200-error-body-status-field-ignored"
       ]
     },
     {
@@ -541,7 +545,11 @@
         "wire/openai-responses/aimd-refuses-while-paused",
         "wire/openai-responses/scripted-invalid-decision-is-internal",
         "wire/openai-responses/recording-limiter-stream-drained",
-        "wire/openai-responses/recording-limiter-stream-abandoned"
+        "wire/openai-responses/recording-limiter-stream-abandoned",
+        "wire/openai-responses/err-stream-error-event-server-error",
+        "wire/openai-responses/err-stream-error-event-overloaded",
+        "wire/openai-responses/err-stream-error-event-api-error-type",
+        "wire/openai-responses/err-stream-error-event-status-field-ignored"
       ]
     },
     {
@@ -558,7 +566,8 @@
         "wire/openrouter/err-200-error-body-402-configuration",
         "wire/openrouter/settled-cost-plain-decimal-unary",
         "wire/openrouter/settled-cost-plain-decimal-stream",
-        "wire/openrouter/err-cost-not-finite-parse"
+        "wire/openrouter/err-cost-not-finite-parse",
+        "wire/openrouter/err-408-request-timeout-transient"
       ]
     },
     {

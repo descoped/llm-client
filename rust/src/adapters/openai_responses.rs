@@ -802,10 +802,11 @@ impl ResponsesStreamTranslator {
                     } else {
                         500
                     };
-                    return Err(LlmProviderError::Transient {
-                        status,
-                        detail: format!("{status}: {msg}"),
-                    });
+                    let detail = match code.or(ty) {
+                        Some(name) if !name.is_empty() => format!("{name}: {msg}"),
+                        _ => msg.to_string(),
+                    };
+                    return Err(LlmProviderError::Transient { status, detail });
                 }
                 let formatted = match code {
                     Some(c) if !c.is_empty() => format!("{c}: {msg}"),

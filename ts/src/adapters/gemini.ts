@@ -796,9 +796,8 @@ function classifyGeminiError(resp: ErrorResponse, model: string): LlmClientError
     ) {
       return LlmClientError.contextExceeded(model);
     }
-    const codeNum = nonNegIntField(err, "code");
-    const codeStr = codeNum !== undefined ? `${codeNum}: ${msg}` : msg;
-    return classifyGenericStatus(resp, codeStr);
+    const formatted = errStatus === "" ? msg : `${errStatus}: ${msg}`;
+    return classifyGenericStatus(resp, formatted);
   }
   return classifyGenericStatus(resp, raw);
 }

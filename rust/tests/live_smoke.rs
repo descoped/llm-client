@@ -1,8 +1,10 @@
 use descoped_llm_client::{
-    CancellationToken, ClientOptions, ContentBlock, FinishReason, LlmProvider, LlmProviderError,
-    LlmRequest, LlmResponse, Message, ProviderCredential, ProviderKind, ProviderProfile,
-    ProviderProfileParams, ReasoningEffort, RecordingProvider, ResponseFormat, Role, Sampling,
-    StreamAggregator, StreamingChunk, TokenUsage, ToolChoice, ToolDefinition, create_provider,
+    AttemptEndEvent, CallEndEvent, CallOutcome, CancellationToken, ClientOptions, ContentBlock,
+    FinishReason, LlmObserver, LlmProvider, LlmProviderError, LlmRequest, LlmResponse, Message,
+    Operation, ProviderCredential, ProviderKind, ProviderProfile, ProviderProfileParams,
+    ReasoningEffort, RecordingProvider, ResilientRetry, ResponseFormat, RetrySource, Role,
+    Sampling, StreamAggregator, StreamingChunk, TokenUsage, ToolChoice, ToolDefinition,
+    create_provider,
 };
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
@@ -595,6 +597,61 @@ fn refused_by_model(err: &LlmProviderError) -> bool {
     }
 }
 
+/// Prints one line per HTTP attempt (its status, its time and, when the policy retried it, the wait)
+/// and one per call, so a run shows how long the vendor took and how the policy rode out a busy one.
+#[derive(Debug)]
+struct RetryReporter {
+    target: String,
+}
+
+impl LlmObserver for RetryReporter {
+    fn on_attempt_end(&self, event: &AttemptEndEvent) {
+        let status = event
+            .http_status
+            .map_or_else(|| "none".to_string(), |s| s.to_string());
+        let retry = event.retry.as_ref().map_or_else(String::new, |retry| {
+            let source = match retry.source {
+                RetrySource::RetryAfter => "retry_after",
+                RetrySource::Backoff => "backoff",
+            };
+            format!(" delay_ms={} source={source}", retry.delay_ms)
+        });
+        println!(
+            "[smoke] attempt target={} attempt={} status={status} duration_ms={}{retry}",
+            self.target, event.attempt, event.duration_ms
+        );
+    }
+
+    fn on_call_end(&self, event: &CallEndEvent) {
+        let operation = match event.operation {
+            Operation::Dispatch => "dispatch",
+            Operation::DispatchStream => "dispatch_stream",
+            Operation::ListModels => "list_models",
+        };
+        let outcome = match event.outcome {
+            CallOutcome::Ok => "ok",
+            CallOutcome::Error => "error",
+            CallOutcome::Abandoned => "abandoned",
+        };
+        println!(
+            "[smoke] call target={} operation={operation} outcome={outcome} attempts={} duration_ms={}",
+            self.target, event.attempts, event.duration_ms
+        );
+    }
+}
+
+/// The options a smoke target runs with: `ResilientRetry`, as a caller that wants to ride out a
+/// busy vendor would choose, and an observer that reports each retry.
+fn smoke_options(target: &str) -> ClientOptions {
+    ClientOptions {
+        retry_policy: Arc::new(ResilientRetry::default()),
+        observer: Some(Arc::new(RetryReporter {
+            target: target.to_string(),
+        })),
+        ..ClientOptions::default()
+    }
+}
+
 fn report(target_name: &str, model: &str, check: &str, usages: &[&TokenUsage]) {
     let input: u64 = usages.iter().map(|u| u.input_tokens).sum();
     let output: u64 = usages.iter().map(|u| u.output_tokens).sum();
@@ -825,7 +882,8 @@ async fn run_edges(
                 Message::system(SYSTEM_PROMPT),
                 Message::user("Reply with exactly the single word PONG."),
             ],
-            64,
+            // A thinking model spends output tokens on thoughts before it answers.
+            1024,
         )
         .with_sampling(sampling);
         match recorded.dispatch(req, &cancel).await {
@@ -1283,7 +1341,7 @@ async fn smoke_harness_loopback_selftest() {
 
         let profile = ProviderProfile::new(params)
             .unwrap_or_else(|e| panic!("{}: ProviderProfile::new failed: {e}", sc.scenario_id));
-        let provider = create_provider(profile, credential, ClientOptions::default())
+        let provider = create_provider(profile, credential, smoke_options(sc.scenario_id))
             .unwrap_or_else(|e| panic!("{}: create_provider failed: {e}", sc.scenario_id));
 
         let edges = edge_vendor(sc.kind);
@@ -1373,7 +1431,7 @@ fn build_provider_target(
         };
         let profile =
             ProviderProfile::new(params).map_err(|e| format!("{name}: profile error: {e}"))?;
-        create_provider(profile, credential, ClientOptions::default())
+        create_provider(profile, credential, smoke_options(name))
             .map_err(|e| format!("{name}: create_provider error: {e}"))
     })();
     LiveTarget {

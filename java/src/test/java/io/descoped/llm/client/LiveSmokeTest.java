@@ -7,11 +7,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import io.descoped.llm.client.cassette.RecordingProvider;
+import io.descoped.llm.client.egress.ResilientRetry;
 import io.descoped.llm.client.error.AggregatorException;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
+import io.descoped.llm.client.observer.AttemptEndEvent;
+import io.descoped.llm.client.observer.CallEndEvent;
+import io.descoped.llm.client.observer.LlmObserver;
+import io.descoped.llm.client.observer.RetryWait;
 import io.descoped.llm.client.streaming.ChunkStream;
 import io.descoped.llm.client.streaming.StreamAggregator;
 import io.descoped.llm.client.streaming.StreamingChunk;
@@ -503,6 +508,56 @@ final class LiveSmokeTest {
                         + out);
     }
 
+    /**
+     * Prints one line per attempt the retry policy retried, so a run shows how it rode out a busy
+     * vendor.
+     */
+    private record RetryReporter(String target) implements LlmObserver {
+        @Override
+        public void onAttemptEnd(AttemptEndEvent event) {
+            RetryWait retry = event.retry();
+            Integer status = event.httpStatus();
+            System.out.println(
+                    "[smoke] attempt target="
+                            + target
+                            + " attempt="
+                            + event.attempt()
+                            + " status="
+                            + (status == null ? "none" : status.toString())
+                            + " duration_ms="
+                            + event.durationMs()
+                            + (retry == null
+                                    ? ""
+                                    : " delay_ms=" + retry.delayMs() + " source=" + retry.source().wireValue()));
+        }
+
+        @Override
+        public void onCallEnd(CallEndEvent event) {
+            System.out.println(
+                    "[smoke] call target="
+                            + target
+                            + " operation="
+                            + event.operation().wireValue()
+                            + " outcome="
+                            + event.outcome().wireValue()
+                            + " attempts="
+                            + event.attempts()
+                            + " duration_ms="
+                            + event.durationMs());
+        }
+    }
+
+    /**
+     * The options a smoke target runs with: {@link ResilientRetry}, as a caller that wants to ride
+     * out a busy vendor would choose, and an observer that reports each retry.
+     */
+    private static ClientOptions smokeOptions(String target) {
+        return ClientOptions.builder()
+                .retryPolicy(new ResilientRetry())
+                .observer(new RetryReporter(target))
+                .build();
+    }
+
     // -----------------------------------------------------------------------------------------
     // Edge checks (Anthropic, OpenAI and Gemini): every request feature the adapter maps, run
     // live once per language after the shared checks. `recorded` keeps the replies of requests built from
@@ -644,9 +699,10 @@ final class LiveSmokeTest {
                 .tools(List.of(GET_WEATHER_TOOL));
     }
 
+    /** The sampling checks' request; a thinking model spends output tokens on thoughts before it answers. */
     private static LlmRequest.Builder pongRequest(String model) {
         return LlmRequest.builder(
-                model, List.of(Message.system(SYSTEM_PROMPT), Message.user(PONG_PROMPT)), 64);
+                model, List.of(Message.system(SYSTEM_PROMPT), Message.user(PONG_PROMPT)), 1024);
     }
 
     /** A streamed reply, assembled, and the kinds of the notable chunks it carried in order. */
@@ -1372,7 +1428,9 @@ final class LiveSmokeTest {
 
                 Optional<EdgeVendor> edges = edgeVendor(scenario.kind());
                 try (ProviderCredential _ = credential;
-                        LlmProvider provider = LlmProviders.create(profile, credential)) {
+                        LlmProvider provider =
+                                LlmProviders.create(
+                                        profile, credential, smokeOptions(scenario.scenarioId()))) {
                     runSmokeTarget(provider, scenario.scenarioId(), scenario.model(), edges);
                     if (edges.isPresent()) {
                         EdgeVendor vendor = edges.get();
@@ -1451,7 +1509,9 @@ final class LiveSmokeTest {
             // target leaves a cassette at no extra cost. Closing `direct` closes the recorder's
             // provider too.
             try (ProviderCredential credential = target.openCredential();
-                    LlmProvider direct = LlmProviders.create(target.profile(), credential)) {
+                    LlmProvider direct =
+                            LlmProviders.create(
+                                    target.profile(), credential, smokeOptions(target.name()))) {
                 RecordingProvider recorder = new RecordingProvider(direct);
                 // Only the direct vendors run the edge checks (azure and compat are also
                 // openai_compatible, openrouter fronts other vendors).

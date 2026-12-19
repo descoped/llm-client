@@ -749,10 +749,10 @@ public final class AnthropicProvider implements LlmProvider {
                     String lower = msg.toLowerCase(Locale.ROOT);
                     switch (errType) {
                         case "overloaded_error" ->
-                                throw new LlmProviderError.Transient(529, "529: " + msg)
+                                throw new LlmProviderError.Transient(529, errType + ": " + msg)
                                         .toException();
                         case "api_error" ->
-                                throw new LlmProviderError.Transient(500, "500: " + msg)
+                                throw new LlmProviderError.Transient(500, errType + ": " + msg)
                                         .toException();
                         case "rate_limit_error" ->
                                 throw new LlmProviderError.RateLimited(

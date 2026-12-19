@@ -656,7 +656,7 @@ export function classifyGenericStatus(resp: ErrorResponse, message: string): Llm
     );
   }
   if (status >= 500 && status <= 599) {
-    return LlmClientError.transient(status, `${status}: ${message}`);
+    return LlmClientError.transient(status, message);
   }
   return LlmClientError.status(status, message);
 }

@@ -418,14 +418,14 @@ function classifyOpenRouterError(status: number, rawBody: Uint8Array): LlmClient
       }
       return undefined;
     case 408:
-      return LlmClientError.transient(status, `408: ${msg}`);
+      return LlmClientError.transient(status, msg);
     case 502:
       if (
         meta !== undefined &&
         meta["provider_name"] !== undefined &&
         meta["provider_name"] !== null
       ) {
-        return LlmClientError.transient(status, `502: ${msg}`);
+        return LlmClientError.transient(status, msg);
       }
       return LlmClientError.configuration(msg);
     default:
@@ -820,7 +820,8 @@ function classifyChatErrorObject(
   const code = asNonEmptyString(errObj["code"]);
   const ty = asNonEmptyString(errObj["type"]);
   const msg = asString(errObj["message"]) ?? "upstream stream error";
-  const statusNum = nonNegIntField(errObj, "code") ?? nonNegIntField(errObj, "status");
+  // A numeric code is the status; a `status` field is not read.
+  const statusNum = nonNegIntField(errObj, "code");
   if (isOpenRouter && statusNum !== undefined) {
     const orErr = classifyOpenRouterError(statusNum, rawBody);
     if (orErr !== undefined) {
@@ -843,13 +844,12 @@ function classifyChatErrorObject(
   if (ty === "rate_limit_error" || code === "rate_limit_exceeded" || statusNum === 429) {
     return LlmClientError.rateLimited("rate");
   }
-  if (
-    ty === "server_error" ||
-    ty === "overloaded_error" ||
-    (statusNum !== undefined && statusNum >= 500 && statusNum <= 599)
-  ) {
-    const st = statusNum ?? 500;
-    return LlmClientError.transient(st, `${st}: ${msg}`);
+  // The detail names the vendor's error type, never the HTTP status (a field of its own, spec §2.6).
+  if (statusNum !== undefined && statusNum >= 500 && statusNum <= 599) {
+    return LlmClientError.transient(statusNum, ty !== undefined ? `${ty}: ${msg}` : msg);
+  }
+  if (ty === "server_error" || ty === "api_error" || ty === "overloaded_error") {
+    return LlmClientError.transient(ty === "overloaded_error" ? 529 : 500, `${ty}: ${msg}`);
   }
   const formatted = code !== undefined && code.length > 0 ? `${code}: ${msg}` : msg;
   return LlmClientError.status(statusNum ?? 400, formatted);

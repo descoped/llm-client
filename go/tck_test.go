@@ -1484,6 +1484,9 @@ func verifyExpectedProviderError(callErr error, expErr map[string]any) error {
 		if wantStatus, ok := jsonUint64(expErr, "status"); ok && uint64(pe.Status) != wantStatus {
 			return fmt.Errorf("status mismatch: got %d, exp %d", pe.Status, wantStatus)
 		}
+		if wantDetail, ok := jsonString(expErr, "detail"); ok && pe.Kind == ErrKindTransient && pe.Message != wantDetail {
+			return fmt.Errorf("detail mismatch: got %q, exp %q", pe.Message, wantDetail)
+		}
 	case ErrKindUpstreamTimeout:
 		if wantPhase, ok := jsonString(expErr, "phase"); ok && string(pe.Phase) != wantPhase {
 			return fmt.Errorf("phase mismatch: got %q, exp %q", pe.Phase, wantPhase)

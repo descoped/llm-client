@@ -1778,6 +1778,12 @@ fn verify_expected_error(err: &LlmProviderError, exp_err: &Value) -> Result<(), 
             {
                 return Err(format!("status mismatch: got {status}, exp {s}"));
             }
+            if let LlmProviderError::Transient { detail, .. } = err
+                && let Some(d) = exp_err.get("detail").and_then(Value::as_str)
+                && detail != d
+            {
+                return Err(format!("detail mismatch: got {detail:?}, exp {d:?}"));
+            }
         }
         LlmProviderError::UpstreamTimeout { phase } => {
             if let Some(p) = exp_err.get("phase").and_then(Value::as_str)

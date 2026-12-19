@@ -18,6 +18,8 @@ import pytest
 from descoped_llm_client import (
     AggregatorError,
     ApiKeyCredential,
+    AttemptEndEvent,
+    CallEndEvent,
     CancellationToken,
     ChunkStream,
     ClientOptions,
@@ -33,7 +35,9 @@ from descoped_llm_client import (
     ProviderProfileParams,
     ReasoningEffort,
     RecordingProvider,
+    ResilientRetry,
     ResponseFormatJsonSchema,
+    RetrySource,
     Role,
     Sampling,
     StatusErrorDetail,
@@ -593,6 +597,44 @@ def _refused_by_model(err: LlmProviderError) -> bool:
             return False
 
 
+class _RetryReporter:
+    """Prints one line per attempt the retry policy retried, so a run shows how it rode out a
+    busy vendor."""
+
+    def __init__(self, target: str) -> None:
+        self._target = target
+
+    def on_attempt_end(self, event: AttemptEndEvent) -> None:
+        status = "none" if event.http_status is None else str(event.http_status)
+        retry_text = ""
+        retry = event.retry
+        if retry is not None:
+            match retry.source:
+                case RetrySource.RETRY_AFTER:
+                    source = "retry_after"
+                case RetrySource.BACKOFF:
+                    source = "backoff"
+                case _:
+                    assert_never(retry.source)
+            retry_text = f" delay_ms={retry.delay_ms} source={source}"
+        print(
+            f"[smoke] attempt target={self._target} attempt={event.attempt} status={status} "
+            f"duration_ms={event.duration_ms}{retry_text}"
+        )
+
+    def on_call_end(self, event: CallEndEvent) -> None:
+        print(
+            f"[smoke] call target={self._target} operation={event.operation} "
+            f"outcome={event.outcome} attempts={event.attempts} duration_ms={event.duration_ms}"
+        )
+
+
+def _smoke_options(target: str) -> ClientOptions:
+    """The options a smoke target runs with: `ResilientRetry`, as a caller that wants to ride
+    out a busy vendor would choose, and an observer that reports each retry."""
+    return ClientOptions(retry_policy=ResilientRetry(), observer=_RetryReporter(target))
+
+
 def _report_params(
     target_name: str, model: str, check: str, usages: list[TokenUsage], seen: list[str]
 ) -> None:
@@ -747,7 +789,7 @@ async def run_edges(
         req = LlmRequest(
             model=model,
             messages=(Message.system(_SYSTEM_PROMPT), Message.user(_PING_PROMPT)),
-            max_tokens=64,
+            max_tokens=1024,  # a thinking model spends output tokens on thoughts first
             sampling=sampling,
         )
         outcome = await _dispatch_outcome(recorded, req, cancel)
@@ -1191,7 +1233,9 @@ async def test_smoke_harness_loopback_selftest() -> None:
                 credential = ApiKeyCredential(spec.api_key) if spec.api_key is not None else None
                 cred_ctx = credential if credential is not None else contextlib.nullcontext()
                 with cred_ctx:
-                    async with create_provider(profile, credential, ClientOptions()) as provider:
+                    async with create_provider(
+                        profile, credential, _smoke_options(spec.scenario_id)
+                    ) as provider:
                         edges = _edge_vendor(spec.kind)
                         await run_smoke_target(provider, spec.scenario_id, spec.model, edges)
                         if edges is not None:
@@ -1252,7 +1296,9 @@ async def test_live_vendor_smoke() -> None:
             with cred_ctx:
                 # The recorder passes every call through and keeps the unary replies, so a
                 # passing target leaves a cassette at no extra cost.
-                direct = create_provider(target.profile, target.credential, ClientOptions())
+                direct = create_provider(
+                    target.profile, target.credential, _smoke_options(target.name)
+                )
                 async with RecordingProvider(direct) as recorder:
                     # Only the direct vendors run the edge checks (azure and compat are also
                     # openai_compatible, openrouter fronts other vendors).

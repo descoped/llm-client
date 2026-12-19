@@ -1995,10 +1995,14 @@ final class TckConformanceTest {
                     throw new AssertionError("model mismatch: got " + model + ", exp " + m.get());
                 }
             }
-            case LlmProviderError.Transient(var status, _) -> {
+            case LlmProviderError.Transient(var status, var detail) -> {
                 Optional<Long> s = expErr.getLong("status");
                 if (s.isPresent() && status != s.get().intValue()) {
                     throw new AssertionError("status mismatch: got " + status + ", exp " + s.get());
+                }
+                Optional<String> d = expErr.getString("detail");
+                if (d.isPresent() && !d.get().equals(detail)) {
+                    throw new AssertionError("detail mismatch: got " + detail + ", exp " + d.get());
                 }
             }
             case LlmProviderError.Status(var status, _) -> {
