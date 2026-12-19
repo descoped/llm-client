@@ -86,14 +86,10 @@ def test_header_secret_with_lone_surrogate_is_refused_without_echo(
 
 
 @pytest.mark.parametrize("body", [b"\xff\xfe\x00not-utf8", b"[" * 100_000])
-async def test_undecodable_success_body_maps_to_parse(body: bytes) -> None:
-    provider = openai_compatible("http://127.0.0.1:9")
-    try:
-        with pytest.raises(LlmProviderError) as info:
-            parse_openai_models_list(provider, body, include_openrouter_fields=False)
-        assert isinstance(info.value.detail, ParseErrorDetail)
-    finally:
-        await provider.aclose()
+def test_undecodable_success_body_maps_to_parse(body: bytes) -> None:
+    with pytest.raises(LlmProviderError) as info:
+        parse_openai_models_list(body, include_openrouter_fields=False)
+    assert isinstance(info.value.detail, ParseErrorDetail)
 
 
 def test_local_protocol_error_text_does_not_echo_the_request() -> None:

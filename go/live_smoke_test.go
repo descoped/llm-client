@@ -513,9 +513,10 @@ func runSmokeTarget(t *testing.T, ctx context.Context, provider LlmProvider, tar
 			if strings.TrimSpace(info.ID) == "" {
 				t.Fatalf("%s/list_models: returned an empty id", targetName)
 			}
-			if len(info.Capabilities) == 0 {
-				t.Fatalf("%s/list_models: %q has no capabilities", targetName, info.ID)
-			}
+		}
+		publishes := slices.Contains([]string{"anthropic", "gemini", "openrouter"}, targetName)
+		if publishes && !slices.ContainsFunc(models, func(m ModelInfo) bool { return m.ContextWindow != nil }) {
+			t.Fatalf("%s/list_models: returned no published context window", targetName)
 		}
 		t.Logf("[smoke] target=%s model=%s check=list_models ok models=%d", targetName, model, len(models))
 	})

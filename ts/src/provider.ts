@@ -206,7 +206,6 @@ export interface LlmProvider {
   kind(): ProviderKind;
   authMode(): ProviderAuthMode;
   capabilities(): ReadonlySet<ProviderCapability>;
-  capabilitiesFor(model: string): ReadonlySet<ProviderCapability>;
   minOutputTokens(): number;
   dispatch(request: LlmRequest, signal?: AbortSignal): Promise<LlmResponse>;
   dispatchStream(request: LlmRequest, signal?: AbortSignal): Promise<ChunkStream>;
@@ -254,7 +253,7 @@ export function preflightCheck(
     }
     seenTools.add(tool.name);
   }
-  const caps = provider.capabilitiesFor(request.model);
+  const caps = provider.capabilities();
   if (request.tools.length > 0 && !caps.has("tool_use")) {
     throw LlmClientError.capabilityUnsupported("tool_use");
   }

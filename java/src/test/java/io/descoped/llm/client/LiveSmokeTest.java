@@ -506,9 +506,11 @@ final class LiveSmokeTest {
         for (ModelInfo info : models) {
             assertFalse(
                     info.id().isBlank(), () -> targetName + " [list_models]: expected a non-empty id");
-            assertFalse(
-                    info.capabilities().isEmpty(),
-                    () -> targetName + " [list_models]: " + info.id() + " has no capabilities");
+        }
+        if (Set.of("anthropic", "gemini", "openrouter").contains(targetName)) {
+            assertTrue(
+                    models.stream().anyMatch(info -> info.contextWindow() != null),
+                    () -> targetName + " [list_models]: expected a published context window");
         }
         System.out.println(
                 "[smoke] target="

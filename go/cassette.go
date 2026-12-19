@@ -405,10 +405,7 @@ func (p *RecordingProvider) Name() string                { return p.inner.Name()
 func (p *RecordingProvider) Kind() ProviderKind          { return p.inner.Kind() }
 func (p *RecordingProvider) AuthMode() ProviderAuthMode  { return p.inner.AuthMode() }
 func (p *RecordingProvider) Capabilities() CapabilitySet { return p.inner.Capabilities() }
-func (p *RecordingProvider) CapabilitiesFor(model string) CapabilitySet {
-	return p.inner.CapabilitiesFor(model)
-}
-func (p *RecordingProvider) MinOutputTokens() uint32 { return p.inner.MinOutputTokens() }
+func (p *RecordingProvider) MinOutputTokens() uint32     { return p.inner.MinOutputTokens() }
 
 func (p *RecordingProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
 	digest, err := RequestDigest(req)
@@ -461,12 +458,11 @@ func NewReplayProvider(kind ProviderKind, cassette LlmCassette) *ReplayProvider 
 	}
 }
 
-func (p *ReplayProvider) Name() string                           { return "cassette-replay" }
-func (p *ReplayProvider) Kind() ProviderKind                     { return p.kind }
-func (p *ReplayProvider) AuthMode() ProviderAuthMode             { return AuthModeUnspecified }
-func (p *ReplayProvider) Capabilities() CapabilitySet            { return p.capabilities.Clone() }
-func (p *ReplayProvider) CapabilitiesFor(_ string) CapabilitySet { return p.capabilities.Clone() }
-func (p *ReplayProvider) MinOutputTokens() uint32                { return 1 }
+func (p *ReplayProvider) Name() string                { return "cassette-replay" }
+func (p *ReplayProvider) Kind() ProviderKind          { return p.kind }
+func (p *ReplayProvider) AuthMode() ProviderAuthMode  { return AuthModeUnspecified }
+func (p *ReplayProvider) Capabilities() CapabilitySet { return p.capabilities.Clone() }
+func (p *ReplayProvider) MinOutputTokens() uint32     { return 1 }
 
 func (p *ReplayProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
 	if ctx != nil && ctx.Err() != nil {

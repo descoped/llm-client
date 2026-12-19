@@ -242,9 +242,7 @@ class OpenAiResponsesProvider(LlmProvider):
             CallSpec.list_models(),
             lambda client: client.build_request("GET", url, headers=self._auth_headers()),
             lambda resp: _classify_openai_error(resp, ""),
-            lambda raw_body: parse_openai_models_list(
-                self, raw_body, include_openrouter_fields=False
-            ),
+            lambda raw_body: parse_openai_models_list(raw_body, include_openrouter_fields=False),
             lambda _models: None,
         )
 

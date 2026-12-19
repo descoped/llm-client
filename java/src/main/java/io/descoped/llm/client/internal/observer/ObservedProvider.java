@@ -67,11 +67,6 @@ public final class ObservedProvider implements LlmProvider {
     }
 
     @Override
-    public Set<ProviderCapability> capabilitiesFor(String model) {
-        return inner.capabilitiesFor(model);
-    }
-
-    @Override
     public int minOutputTokens() {
         return inner.minOutputTokens();
     }

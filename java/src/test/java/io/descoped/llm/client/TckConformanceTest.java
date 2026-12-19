@@ -350,7 +350,7 @@ final class TckConformanceTest {
             String id = c.getString("id").orElseThrow();
             List<ModelInfo> listed =
                     strings(c.getArray("listed").orElseThrow()).stream()
-                            .map(i -> new ModelInfo(i, null, null, null, Set.of()))
+                            .map(ModelInfo::new)
                             .toList();
             CatalogReconciliation got =
                     ModelRouter.reconcileCatalog(
@@ -1667,12 +1667,10 @@ final class TckConformanceTest {
         if ("list_models".equals(mode)) {
             List<ModelInfo> actualModels = null;
             LlmProviderError actualErr = null;
-            Set<ProviderCapability> defaultCaps = null;
 
             try (ProviderCredential _ = credential;
                     LlmProvider provider =
                             LlmProviders.create(profile, credential, optsBuilder.build())) {
-                defaultCaps = provider.capabilities();
                 closeAfter(provider, closeAfterMs);
                 actualModels = provider.listModels(cancel);
             } catch (LlmProviderException ex) {
@@ -1733,27 +1731,18 @@ final class TckConformanceTest {
                                         + ", exp "
                                         + expMaxOutput);
                     }
-                    Set<ProviderCapability> expectedCaps;
-                    if (expM.getArray("capabilities").isPresent()) {
-                        Set<ProviderCapability> parsedCaps =
-                                EnumSet.noneOf(ProviderCapability.class);
-                        for (JsonValue cv : expM.getArray("capabilities").get().elements()) {
-                            parsedCaps.add(
-                                    ProviderCapability.fromWireValue(cv.asString().orElseThrow()));
-                        }
-                        expectedCaps = parsedCaps;
-                    } else {
-                        expectedCaps = defaultCaps;
-                    }
-                    if (!actual.capabilities().equals(expectedCaps)) {
-                        throw new AssertionError(
-                                "models["
-                                        + i
-                                        + "].capabilities mismatch: got "
-                                        + actual.capabilities()
-                                        + ", exp "
-                                        + expectedCaps);
-                    }
+                    checkPublished(i, "input_modalities", actual.inputModalities(), expM);
+                    checkPublished(i, "output_modalities", actual.outputModalities(), expM);
+                    List<ReasoningEffort> efforts = actual.reasoningEfforts();
+                    checkPublished(
+                            i,
+                            "reasoning_efforts",
+                            efforts == null
+                                    ? null
+                                    : efforts.stream().map(ReasoningEffort::wireValue).toList(),
+                            expM);
+                    checkPublished(i, "tool_use", actual.toolUse(), expM);
+                    checkPublished(i, "structured_outputs", actual.structuredOutputs(), expM);
                 }
             } else if ("error".equals(outcome)) {
                 if (actualErr == null) {
@@ -2130,6 +2119,22 @@ final class TckConformanceTest {
             return true;
         }
         return expected.equals(actual);
+    }
+
+    private static void checkPublished(
+            int index, String field, Object actual, JsonValue.JsonObject expected) {
+        Object want =
+                expected.getArray(field)
+                        .<Object>map(
+                                names ->
+                                        names.elements().stream()
+                                                .map(v -> v.asString().orElseThrow())
+                                                .toList())
+                        .orElseGet(() -> expected.getBoolean(field).orElse(null));
+        if (!java.util.Objects.equals(actual, want)) {
+            throw new AssertionError(
+                    "models[" + index + "]." + field + " mismatch: got " + actual + ", exp " + want);
+        }
     }
 
     private static void verifyExpectedError(

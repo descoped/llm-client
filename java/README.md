@@ -186,7 +186,7 @@ System.out.println(extracted);
 
 ### 5. Live Model Discovery (`listModels`)
 
-Every concrete provider queries the vendor's model listing endpoint over `HttpEgress` (with pagination capped at `LlmProvider.MAX_MODEL_LIST_PAGES = 20`, the retry policy and limiter applied to each page request, and no redirects) and populates each `ModelInfo.capabilities()` via `capabilitiesFor(id)`. Gemini on Vertex (`gcp_adc`) and `ReplayProvider` do not list models: they fail closed with a `configuration` error instead of returning an empty list.
+Every concrete provider queries the vendor's model listing endpoint over `HttpEgress` (with pagination capped at `LlmProvider.MAX_MODEL_LIST_PAGES = 20`, the retry policy and limiter applied to each page request, and no redirects). Each `ModelInfo` holds what the provider publishes about the model: its limits, the kinds of data it takes and gives, its reasoning levels, and whether it takes tools and a JSON schema. A component is `null` when the provider does not publish it; OpenAI publishes only the id. Gemini on Vertex (`gcp_adc`) and `ReplayProvider` do not list models: they fail closed with a `configuration` error instead of returning an empty list.
 
 
 ```java
@@ -196,7 +196,7 @@ import java.util.List;
 try (LlmProvider provider = LlmProviders.gemini(System.getenv("GEMINI_API_KEY"))) {
     List<ModelInfo> models = provider.listModels();
     for (ModelInfo model : models) {
-        System.out.println(model.id() + " -> " + model.capabilities());
+        System.out.println(model.id() + " -> " + model.contextWindow()); // null: not published
     }
 }
 ```

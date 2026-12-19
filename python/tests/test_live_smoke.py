@@ -580,7 +580,10 @@ async def run_smoke_target(
     assert models, f"{target_name}: list_models returned no models"
     for info in models:
         assert info.id.strip(), f"{target_name}: list_models returned an empty id"
-        assert info.capabilities, f"{target_name}: list_models {info.id!r} has no capabilities"
+    if target_name in ("anthropic", "gemini", "openrouter"):
+        assert any(info.context_window is not None for info in models), (
+            f"{target_name}: list_models returned no published context window"
+        )
     print(f"[smoke] target={target_name} model={model} check=list_models ok models={len(models)}")
 
 

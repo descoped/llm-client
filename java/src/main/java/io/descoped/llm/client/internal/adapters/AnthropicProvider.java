@@ -14,6 +14,7 @@ import io.descoped.llm.client.ProviderAuthMode;
 import io.descoped.llm.client.ProviderCapability;
 import io.descoped.llm.client.ProviderKind;
 import io.descoped.llm.client.ProviderProfile;
+import io.descoped.llm.client.ReasoningEffort;
 import io.descoped.llm.client.ResponseFormat;
 import io.descoped.llm.client.Role;
 import io.descoped.llm.client.SafetyCategory;
@@ -43,6 +44,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.jspecify.annotations.Nullable;
 
 /** Anthropic Messages API adapter ({@code /v1/messages}, {@code spec/v0.1.md} §7). */
 public final class AnthropicProvider implements LlmProvider {
@@ -280,7 +282,19 @@ public final class AnthropicProvider implements LlmProvider {
                                                         .toException());
                 String displayName =
                         obj.getString("display_name").filter(s -> !s.isEmpty()).orElse(null);
-                models.add(new ModelInfo(id, displayName, null, null, capabilitiesFor(id)));
+                JsonValue.JsonObject capabilities =
+                        obj.getObject("capabilities").orElse(JsonValue.JsonObject.EMPTY);
+                models.add(
+                        new ModelInfo(
+                                id,
+                                displayName,
+                                AdapterSupport.publishedLimit(obj, "max_input_tokens"),
+                                AdapterSupport.publishedLimit(obj, "max_tokens"),
+                                publishedInput(capabilities),
+                                null,
+                                publishedEfforts(capabilities),
+                                null,
+                                supported(capabilities, "structured_outputs").orElse(null)));
             }
 
             boolean hasMore = root.getBoolean("has_more").orElse(false);
@@ -812,5 +826,55 @@ public final class AnthropicProvider implements LlmProvider {
             // Non-JSON error body.
         }
         return HttpEgress.classifyGenericStatus(resp, raw);
+    }
+
+    private static Optional<Boolean> supported(JsonValue.JsonObject capabilities, String name) {
+        return capabilities.getObject(name).flatMap(c -> c.getBoolean("supported"));
+    }
+
+    /** The input kinds Anthropic publishes (§7.1): text, which every model takes, and two flags. */
+    private static @Nullable List<String> publishedInput(JsonValue.JsonObject capabilities) {
+        Optional<Boolean> image = supported(capabilities, "image_input");
+        Optional<Boolean> document = supported(capabilities, "pdf_input");
+        if (image.isEmpty() || document.isEmpty()) {
+            return null;
+        }
+        List<String> kinds = new ArrayList<>(List.of("text"));
+        if (image.get()) {
+            kinds.add("image");
+        }
+        if (document.get()) {
+            kinds.add("document");
+        }
+        return kinds;
+    }
+
+    /** The levels a request can set (§7.1). A level goes out together with adaptive thinking. */
+    private static @Nullable List<ReasoningEffort> publishedEfforts(
+            JsonValue.JsonObject capabilities) {
+        JsonValue.JsonObject effort = capabilities.getObject("effort").orElse(null);
+        JsonValue.JsonObject types =
+                capabilities.getObject("thinking").flatMap(t -> t.getObject("types")).orElse(null);
+        if (effort == null || types == null) {
+            return null;
+        }
+        List<ReasoningEffort> efforts = new ArrayList<>();
+        if (supported(types, "disabled").orElse(false)) {
+            efforts.add(ReasoningEffort.NONE);
+        }
+        if (supported(types, "adaptive").orElse(false)) {
+            for (ReasoningEffort level :
+                    List.of(
+                            ReasoningEffort.LOW,
+                            ReasoningEffort.MEDIUM,
+                            ReasoningEffort.HIGH,
+                            ReasoningEffort.XHIGH,
+                            ReasoningEffort.MAX)) {
+                if (supported(effort, level.wireValue()).orElse(false)) {
+                    efforts.add(level);
+                }
+            }
+        }
+        return efforts;
     }
 }

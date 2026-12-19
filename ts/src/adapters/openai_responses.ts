@@ -113,10 +113,6 @@ export class OpenAiResponsesProvider implements LlmProvider {
     return new Set(this.#capabilities);
   }
 
-  capabilitiesFor(_model: string): ReadonlySet<ProviderCapability> {
-    return this.capabilities();
-  }
-
   minOutputTokens(): number {
     return 16;
   }
@@ -211,7 +207,7 @@ export class OpenAiResponsesProvider implements LlmProvider {
         },
       }),
       (resp) => classifyResponsesError(resp, ""),
-      (raw) => parseOpenAiModelsList(this, raw, false),
+      (raw) => parseOpenAiModelsList(raw, false),
       () => undefined,
     );
   }

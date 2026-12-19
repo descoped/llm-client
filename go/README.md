@@ -190,7 +190,7 @@ if err != nil {
 	return err
 }
 for _, m := range models {
-	fmt.Println(m.ID, m.Capabilities.Sorted())
+	fmt.Println(m.ID, m.InputModalities, m.ReasoningEfforts) // nil: not published
 }
 ```
 

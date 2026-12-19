@@ -290,10 +290,7 @@ fn run_reconcile_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec
             .iter()
             .map(|i| ModelInfo {
                 id: i.as_str().unwrap().to_string(),
-                display_name: None,
-                context_window: None,
-                max_output: None,
-                capabilities: Default::default(),
+                ..ModelInfo::default()
             })
             .collect();
         let got = reconcile_catalog(kind, &catalog, &listed);
@@ -1653,21 +1650,20 @@ async fn execute_wire_scenario(
                             actual.max_output
                         ));
                     }
-                    let expected_caps =
-                        if let Some(arr) = expected.get("capabilities").and_then(Value::as_array) {
-                            arr.iter()
-                                .map(|c| {
-                                    serde_json::from_value::<ProviderCapability>(c.clone()).unwrap()
-                                })
-                                .collect::<BTreeSet<_>>()
-                        } else {
-                            provider.capabilities_for(&actual.id)
-                        };
-                    if actual.capabilities != expected_caps {
-                        return Err(format!(
-                            "models[{i}].capabilities mismatch: got {:?}, exp {expected_caps:?}",
-                            actual.capabilities
-                        ));
+                    let facts = [
+                        ("input_modalities", json!(actual.input_modalities)),
+                        ("output_modalities", json!(actual.output_modalities)),
+                        ("reasoning_efforts", json!(actual.reasoning_efforts)),
+                        ("tool_use", json!(actual.tool_use)),
+                        ("structured_outputs", json!(actual.structured_outputs)),
+                    ];
+                    for (field, got) in facts {
+                        let exp = expected.get(field).cloned().unwrap_or(Value::Null);
+                        if got != exp {
+                            return Err(format!(
+                                "models[{i}].{field} mismatch: got {got}, exp {exp}"
+                            ));
+                        }
                     }
                 }
             }
@@ -2601,7 +2597,6 @@ fn review_regressions_fail_closed() {
             "display_name": null,
             "context_window": null,
             "max_output": null,
-            "capabilities": [],
             "extra": true
         }))
         .is_err()

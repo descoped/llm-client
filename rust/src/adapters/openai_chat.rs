@@ -390,11 +390,7 @@ impl LlmProvider for OpenAiChatProvider {
                 |client| self.apply_auth_and_vendor_headers(client.get(&url)),
                 |resp| self.classify_error(resp, ""),
                 |raw_body| {
-                    parse_openai_models_list(
-                        self,
-                        raw_body,
-                        self.dialect == ChatDialect::OpenRouter,
-                    )
+                    parse_openai_models_list(raw_body, self.dialect == ChatDialect::OpenRouter)
                 },
                 |_| None,
             )

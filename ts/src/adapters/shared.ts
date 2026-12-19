@@ -1,8 +1,8 @@
 import { LlmClientError, type RateLimitReason } from "../error.js";
 import { assertNever } from "../exhaustive.js";
 import type { ProviderKind } from "../profile.js";
-import type { LlmProvider } from "../provider.js";
 import {
+  isReasoningEffort,
   isPlainObject,
   type Message,
   type ModelInfo,
@@ -131,7 +131,6 @@ export function sumTokenCounts(...counts: number[]): number {
 
 /** Parses OpenAI / OpenAI-compatible / Azure / OpenRouter `{ data: [{ id, ... }] }` model lists. */
 export function parseOpenAiModelsList(
-  provider: LlmProvider,
   rawBody: Uint8Array,
   includeOpenRouterFields: boolean,
 ): ModelInfo[] {
@@ -158,18 +157,42 @@ export function parseOpenAiModelsList(
     if (id === undefined) {
       throw LlmClientError.parse("models list entry missing non-empty 'id'");
     }
-    const displayName = includeOpenRouterFields ? asNonEmptyString(obj["name"]) : undefined;
-    const contextWindow = includeOpenRouterFields
-      ? nonNegIntField(obj, "context_length")
-      : undefined;
-    models.push({
-      id,
-      ...(displayName !== undefined ? { display_name: displayName } : {}),
-      ...(contextWindow !== undefined ? { context_window: contextWindow } : {}),
-      capabilities: provider.capabilitiesFor(id),
-    });
+    models.push({ id, ...(includeOpenRouterFields ? openRouterFacts(obj) : {}) });
   }
   return models;
+}
+
+/** The facts OpenRouter publishes about a model (spec §7.1). */
+function openRouterFacts(obj: Record<string, unknown>): Omit<ModelInfo, "id"> {
+  const architecture = asRecord(obj["architecture"]);
+  const levels = asRecord(obj["reasoning"])?.["supported_efforts"];
+  const parameters = obj["supported_parameters"];
+  return publishedFacts({
+    display_name: asNonEmptyString(obj["name"]),
+    context_window: nonNegIntField(obj, "context_length"),
+    max_output: nonNegIntField(asRecord(obj["top_provider"]), "max_completion_tokens"),
+    input_modalities: openRouterModalities(architecture?.["input_modalities"]),
+    output_modalities: openRouterModalities(architecture?.["output_modalities"]),
+    reasoning_efforts: Array.isArray(levels) ? levels.filter(isReasoningEffort) : undefined,
+    tool_use: Array.isArray(parameters) ? parameters.includes("tools") : undefined,
+    structured_outputs: Array.isArray(parameters)
+      ? parameters.includes("structured_outputs")
+      : undefined,
+  });
+}
+
+/** OpenRouter's kinds of data under their standard names, in its order. */
+function openRouterModalities(value: unknown): string[] | undefined {
+  return Array.isArray(value)
+    ? value.filter((v) => typeof v === "string").map((v) => (v === "file" ? "document" : v))
+    : undefined;
+}
+
+/** The facts that are published: a field without a value is left out, not set to `undefined`. */
+export function publishedFacts(facts: {
+  [K in keyof Omit<ModelInfo, "id">]: ModelInfo[K] | undefined;
+}): Omit<ModelInfo, "id"> {
+  return Object.fromEntries(Object.entries(facts).filter(([, value]) => value !== undefined));
 }
 
 /** Extracts at most one text-only `system` message (`spec/v0.1.md` §7). */

@@ -167,12 +167,11 @@ func (p *OpenAIChatProvider) Close() error {
 	return nil
 }
 
-func (p *OpenAIChatProvider) Name() string                           { return p.profile.ID() }
-func (p *OpenAIChatProvider) Kind() ProviderKind                     { return p.profile.Kind() }
-func (p *OpenAIChatProvider) AuthMode() ProviderAuthMode             { return p.authMode }
-func (p *OpenAIChatProvider) Capabilities() CapabilitySet            { return p.capabilities.Clone() }
-func (p *OpenAIChatProvider) CapabilitiesFor(_ string) CapabilitySet { return p.capabilities.Clone() }
-func (p *OpenAIChatProvider) MinOutputTokens() uint32                { return 1 }
+func (p *OpenAIChatProvider) Name() string                { return p.profile.ID() }
+func (p *OpenAIChatProvider) Kind() ProviderKind          { return p.profile.Kind() }
+func (p *OpenAIChatProvider) AuthMode() ProviderAuthMode  { return p.authMode }
+func (p *OpenAIChatProvider) Capabilities() CapabilitySet { return p.capabilities.Clone() }
+func (p *OpenAIChatProvider) MinOutputTokens() uint32     { return 1 }
 
 func (p *OpenAIChatProvider) String() string {
 	if p == nil {
@@ -468,7 +467,7 @@ func (p *OpenAIChatProvider) ListModels(ctx context.Context) ([]ModelInfo, error
 		},
 		func(r errorResponse) *LlmProviderError { return p.classifyError(r, "") },
 		func(rawBody []byte) ([]ModelInfo, error) {
-			return parseOpenAIModelsList(p, rawBody, p.dialect == chatDialectOpenRouter)
+			return parseOpenAIModelsList(rawBody, p.dialect == chatDialectOpenRouter)
 		},
 		noUsage[[]ModelInfo],
 	)

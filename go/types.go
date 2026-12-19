@@ -1678,13 +1678,23 @@ func (m *ModelSpec) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// ModelInfo describes a model returned by LlmProvider.ListModels.
+// ModelInfo is one model as its provider publishes it in the model list (spec §2.5). A nil field
+// means the provider does not publish the fact, never that the model lacks it.
+// An empty, non-nil slice is a published fact: the provider lists none.
 type ModelInfo struct {
 	ID            string
 	DisplayName   *string
 	ContextWindow *uint64
 	MaxOutput     *uint64
-	Capabilities  CapabilitySet
+	// InputModalities names the kinds of data the model takes: "text", "image", "audio", "video",
+	// "document", or the provider's own name for anything else.
+	InputModalities []string
+	// OutputModalities names the kinds of data the model gives, as InputModalities does.
+	OutputModalities []string
+	// ReasoningEfforts holds the published levels that LlmRequest.Reasoning can set on this model.
+	ReasoningEfforts  []ReasoningEffort
+	ToolUse           *bool
+	StructuredOutputs *bool
 }
 
 // StreamingChunk is a closed sum type (12 variants) sealed by an unexported marker method.

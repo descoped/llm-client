@@ -44,6 +44,7 @@ import {
   jsonBody,
   jsonInString,
   nonNegIntField,
+  publishedFacts,
   sumTokenCounts,
 } from "./shared.js";
 
@@ -122,10 +123,6 @@ export class GeminiProvider implements LlmProvider {
 
   capabilities(): ReadonlySet<ProviderCapability> {
     return new Set(this.#capabilities);
-  }
-
-  capabilitiesFor(_model: string): ReadonlySet<ProviderCapability> {
-    return this.capabilities();
   }
 
   minOutputTokens(): number {
@@ -257,14 +254,13 @@ export class GeminiProvider implements LlmProvider {
           throw LlmClientError.parse("Gemini models entry 'name' resolves to empty id");
         }
         const displayName = asNonEmptyString(obj["displayName"]);
-        const contextWindow = nonNegIntField(obj, "inputTokenLimit");
-        const maxOutput = nonNegIntField(obj, "outputTokenLimit");
         models.push({
           id,
-          ...(displayName !== undefined ? { display_name: displayName } : {}),
-          ...(contextWindow !== undefined ? { context_window: contextWindow } : {}),
-          ...(maxOutput !== undefined ? { max_output: maxOutput } : {}),
-          capabilities: this.capabilitiesFor(id),
+          ...publishedFacts({
+            display_name: displayName,
+            context_window: nonNegIntField(obj, "inputTokenLimit"),
+            max_output: nonNegIntField(obj, "outputTokenLimit"),
+          }),
         });
       }
 

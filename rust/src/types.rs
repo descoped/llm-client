@@ -474,14 +474,25 @@ pub struct ModelSpec {
     pub supported_reasoning: Vec<ReasoningEffort>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// One model as its provider publishes it in the model list (`spec/v0.1.md` §2.5).
+///
+/// `None` means the provider does not publish the fact, never that the model lacks it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelInfo {
     pub id: String,
     pub display_name: Option<String>,
     pub context_window: Option<u64>,
     pub max_output: Option<u64>,
-    pub capabilities: BTreeSet<ProviderCapability>,
+    /// Kinds of data the model takes: `text`, `image`, `audio`, `video`, `document`, or the
+    /// provider's own name for anything else.
+    pub input_modalities: Option<Vec<String>>,
+    /// Kinds of data the model gives, named as in `input_modalities`.
+    pub output_modalities: Option<Vec<String>>,
+    /// Published levels that `LlmRequest.reasoning` can set on this model.
+    pub reasoning_efforts: Option<Vec<ReasoningEffort>>,
+    pub tool_use: Option<bool>,
+    pub structured_outputs: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

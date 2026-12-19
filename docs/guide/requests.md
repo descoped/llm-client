@@ -82,11 +82,11 @@ other preflight failure returns `configuration`. See [Preflight](../glossary.md#
 
 `ClientOptions.capabilities_override` replaces a provider's advertised `ProviderCapability` set so callers can gate
 features such as `tool_use`, `structured_outputs`, `streaming`, or `prompt_caching` before any network call.
-Concrete adapters currently return adapter-level capabilities from `capabilities_for(model)` rather than per-model
-capabilities. Every adapter advertises `basic_completion`, `streaming`, `tool_use`, `structured_outputs`, and
-`multi_turn_reasoning`; `prompt_caching` is advertised on `anthropic`, `gemini`, and `openai` (Responses). The flag
-changes the wire only on `anthropic`: advertising `prompt_caching` on another kind lets the request through and sends
-nothing extra.
+`capabilities()` is what the adapter can send, the same for every model; what a provider publishes about one model is in
+its [model list](models-and-routing.md#live-model-discovery). Every adapter advertises `basic_completion`, `streaming`,
+`tool_use`, `structured_outputs`, and `multi_turn_reasoning`; `prompt_caching` is advertised on `anthropic`, `gemini`,
+and `openai` (Responses). The flag changes the wire only on `anthropic`: advertising `prompt_caching` on another kind
+lets the request through and sends nothing extra.
 
 ## Example
 

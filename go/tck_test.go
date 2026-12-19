@@ -1225,19 +1225,21 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 				if !equalOptUint64(actual.MaxOutput, expMO) {
 					return fmt.Errorf("models[%d].max_output mismatch: got %v, exp %v", i, actual.MaxOutput, expMO)
 				}
-				var expCaps CapabilitySet
-				if arr, has := jsonSlice(em, "capabilities"); has {
-					expCaps = NewCapabilitySet()
-					for _, item := range arr {
-						if s, ok := item.(string); ok {
-							expCaps[ProviderCapability(s)] = struct{}{}
-						}
+				for _, f := range []struct {
+					name string
+					got  any
+				}{
+					{"input_modalities", actual.InputModalities},
+					{"output_modalities", actual.OutputModalities},
+					{"reasoning_efforts", actual.ReasoningEfforts},
+					{"tool_use", actual.ToolUse},
+					{"structured_outputs", actual.StructuredOutputs},
+				} {
+					got, _ := json.Marshal(f.got)
+					want, _ := json.Marshal(em[f.name])
+					if !bytes.Equal(got, want) {
+						return fmt.Errorf("models[%d].%s mismatch: got %s, exp %s", i, f.name, got, want)
 					}
-				} else {
-					expCaps = provider.CapabilitiesFor(actual.ID)
-				}
-				if !slices.Equal(actual.Capabilities.Sorted(), expCaps.Sorted()) {
-					return fmt.Errorf("models[%d].capabilities mismatch: got %v, exp %v", i, actual.Capabilities.Sorted(), expCaps.Sorted())
 				}
 			}
 		case "error":

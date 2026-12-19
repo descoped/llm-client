@@ -7,7 +7,8 @@ use crate::credential::ProviderCredential;
 use crate::error::{LlmProviderError, RateLimitReason};
 use crate::profile::{ProviderKind, ProviderProfile, ProviderProfileParams};
 use crate::provider::{ClientOptions, LlmProvider};
-use crate::types::{ContentBlock, Message, ModelInfo, Role};
+use crate::types::{ContentBlock, Message, ModelInfo, ReasoningEffort, Role};
+use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
 use std::time::Duration;
@@ -256,7 +257,6 @@ pub(crate) fn encode_query_value(value: &str) -> String {
 }
 
 pub(crate) fn parse_openai_models_list(
-    provider: &dyn LlmProvider,
     raw_body: &[u8],
     include_openrouter_fields: bool,
 ) -> Result<Vec<ModelInfo>, LlmProviderError> {
@@ -276,28 +276,51 @@ pub(crate) fn parse_openai_models_list(
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
             .ok_or_else(|| LlmProviderError::parse("models list entry missing non-empty 'id'"))?;
-        let display_name = if include_openrouter_fields {
-            obj.get("name")
+        let mut info = ModelInfo {
+            id: id.to_string(),
+            ..ModelInfo::default()
+        };
+        if include_openrouter_fields {
+            let parameters = obj.get("supported_parameters").and_then(Value::as_array);
+            let has = |name: &str| parameters.map(|p| p.iter().any(|v| v.as_str() == Some(name)));
+            info.display_name = obj
+                .get("name")
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
-                .map(ToOwned::to_owned)
-        } else {
-            None
-        };
-        let context_window = if include_openrouter_fields {
-            obj.get("context_length").and_then(Value::as_u64)
-        } else {
-            None
-        };
-        models.push(ModelInfo {
-            capabilities: provider.capabilities_for(id),
-            id: id.to_string(),
-            display_name,
-            context_window,
-            max_output: None,
-        });
+                .map(ToOwned::to_owned);
+            info.context_window = obj.get("context_length").and_then(token_count);
+            info.max_output = item
+                .pointer("/top_provider/max_completion_tokens")
+                .and_then(token_count);
+            info.input_modalities =
+                openrouter_modalities(item.pointer("/architecture/input_modalities"));
+            info.output_modalities =
+                openrouter_modalities(item.pointer("/architecture/output_modalities"));
+            info.reasoning_efforts = item
+                .pointer("/reasoning/supported_efforts")
+                .and_then(Value::as_array)
+                .map(|levels| {
+                    levels
+                        .iter()
+                        .filter_map(|v| ReasoningEffort::deserialize(v).ok())
+                        .collect()
+                });
+            info.tool_use = has("tools");
+            info.structured_outputs = has("structured_outputs");
+        }
+        models.push(info);
     }
     Ok(models)
+}
+
+/// OpenRouter's kinds of data under their standard names (spec §7.1), in its order.
+fn openrouter_modalities(value: Option<&Value>) -> Option<Vec<String>> {
+    let names = value?.as_array()?.iter().filter_map(Value::as_str);
+    Some(
+        names
+            .map(|name| if name == "file" { "document" } else { name }.to_string())
+            .collect(),
+    )
 }
 
 /// Extracts at most one text-only `Role::System` message (`spec/v0.1.md` §7).

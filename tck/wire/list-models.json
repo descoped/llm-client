@@ -4,16 +4,11 @@
   "scenarios": [
     {
       "id": "wire/list-models/openai-single-page",
-      "description": "OpenAI GET /v1/models projects data[].id in order and fills capabilities from provider.capabilities_for(id)",
+      "description": "OpenAI GET /v1/models projects data[].id in order; OpenAI publishes nothing else about a model",
       "mode": "list_models",
       "profile": {
         "id": "openai-models",
-        "kind": "openai",
-        "capabilities_override": [
-          "basic_completion",
-          "streaming",
-          "tool_use"
-        ]
+        "kind": "openai"
       },
       "credential": {
         "kind": "api_key",
@@ -56,23 +51,13 @@
             "id": "gpt-6-luna",
             "display_name": null,
             "context_window": null,
-            "max_output": null,
-            "capabilities": [
-              "basic_completion",
-              "streaming",
-              "tool_use"
-            ]
+            "max_output": null
           },
           {
             "id": "gpt-6.2-sol",
             "display_name": null,
             "context_window": null,
-            "max_output": null,
-            "capabilities": [
-              "basic_completion",
-              "streaming",
-              "tool_use"
-            ]
+            "max_output": null
           }
         ]
       }
@@ -2029,6 +2014,362 @@
         "error": {
           "kind": "parse"
         }
+      }
+    },
+    {
+      "id": "wire/list-models/anthropic-published-facts",
+      "description": "Anthropic's limits, input kinds, reasoning levels and structured output are read; a level needs adaptive thinking, and null facts stay absent",
+      "mode": "list_models",
+      "profile": { "id": "anthropic-facts", "kind": "anthropic" },
+      "credential": { "kind": "api_key", "key": "sk-ant-tck" },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": { "limit": "1000" },
+            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2023-06-01" }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "data": [
+                {
+                  "type": "model",
+                  "id": "claude-haiku-5-5",
+                  "display_name": "Claude Haiku 5.5",
+                  "max_input_tokens": 1000000,
+                  "max_tokens": 128000,
+                  "capabilities": {
+                    "effort": {
+                      "supported": true,
+                      "low": { "supported": true },
+                      "medium": { "supported": true },
+                      "high": { "supported": true },
+                      "xhigh": { "supported": true },
+                      "max": { "supported": true }
+                    },
+                    "image_input": { "supported": true },
+                    "pdf_input": { "supported": true },
+                    "structured_outputs": { "supported": true },
+                    "thinking": {
+                      "supported": true,
+                      "types": {
+                        "enabled": { "supported": false },
+                        "adaptive": { "supported": true },
+                        "disabled": { "supported": true },
+                        "between_tools": { "supported": false }
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "model",
+                  "id": "claude-fable-5-2",
+                  "display_name": "Claude Fable 5.2",
+                  "max_input_tokens": 1000000,
+                  "max_tokens": 128000,
+                  "capabilities": {
+                    "effort": {
+                      "supported": true,
+                      "low": { "supported": true },
+                      "medium": { "supported": true },
+                      "high": { "supported": true },
+                      "xhigh": { "supported": true },
+                      "max": { "supported": true }
+                    },
+                    "image_input": { "supported": true },
+                    "pdf_input": { "supported": true },
+                    "structured_outputs": { "supported": true },
+                    "thinking": {
+                      "supported": true,
+                      "types": {
+                        "enabled": { "supported": false },
+                        "adaptive": { "supported": true },
+                        "disabled": { "supported": false },
+                        "between_tools": { "supported": false }
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "model",
+                  "id": "claude-opus-4-5-20251101",
+                  "display_name": "Claude Opus 4.5",
+                  "max_input_tokens": 200000,
+                  "max_tokens": 64000,
+                  "capabilities": {
+                    "effort": {
+                      "supported": true,
+                      "low": { "supported": true },
+                      "medium": { "supported": true },
+                      "high": { "supported": true },
+                      "xhigh": { "supported": false },
+                      "max": { "supported": false }
+                    },
+                    "image_input": { "supported": true },
+                    "pdf_input": { "supported": true },
+                    "structured_outputs": { "supported": true },
+                    "thinking": {
+                      "supported": true,
+                      "types": {
+                        "enabled": { "supported": true },
+                        "adaptive": { "supported": false },
+                        "disabled": { "supported": true },
+                        "between_tools": { "supported": false }
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "model",
+                  "id": "claude-unknown-facts",
+                  "display_name": "Claude",
+                  "max_input_tokens": null,
+                  "max_tokens": null,
+                  "capabilities": null
+                }
+              ],
+              "has_more": false,
+              "last_id": "claude-unknown-facts"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "models": [
+          {
+            "id": "claude-haiku-5-5",
+            "display_name": "Claude Haiku 5.5",
+            "context_window": 1000000,
+            "max_output": 128000,
+            "input_modalities": ["text", "image", "document"],
+            "reasoning_efforts": ["none", "low", "medium", "high", "xhigh", "max"],
+            "structured_outputs": true
+          },
+          {
+            "id": "claude-fable-5-2",
+            "display_name": "Claude Fable 5.2",
+            "context_window": 1000000,
+            "max_output": 128000,
+            "input_modalities": ["text", "image", "document"],
+            "reasoning_efforts": ["low", "medium", "high", "xhigh", "max"],
+            "structured_outputs": true
+          },
+          {
+            "id": "claude-opus-4-5-20251101",
+            "display_name": "Claude Opus 4.5",
+            "context_window": 200000,
+            "max_output": 64000,
+            "input_modalities": ["text", "image", "document"],
+            "reasoning_efforts": ["none"],
+            "structured_outputs": true
+          },
+          { "id": "claude-unknown-facts", "display_name": "Claude" }
+        ]
+      }
+    },
+    {
+      "id": "wire/list-models/openrouter-published-facts",
+      "description": "OpenRouter's limits, kinds of data, reasoning levels, tools and structured output are read under the standard names; levels and limits it does not publish are absent",
+      "mode": "list_models",
+      "profile": { "id": "openrouter-facts", "kind": "openrouter" },
+      "credential": { "kind": "api_key", "key": "sk-or-tck" },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/models",
+            "required_headers": { "authorization": "Bearer sk-or-tck" }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "data": [
+                {
+                  "id": "openai/gpt-6-luna",
+                  "name": "OpenAI: GPT-6 Luna",
+                  "context_length": 1050000,
+                  "architecture": {
+                    "modality": "text+image+file->text",
+                    "input_modalities": ["file", "image", "text"],
+                    "output_modalities": ["text"],
+                    "tokenizer": "GPT",
+                    "instruct_type": null
+                  },
+                  "top_provider": {
+                    "context_length": 1050000,
+                    "max_completion_tokens": 128000,
+                    "is_moderated": true
+                  },
+                  "supported_parameters": [
+                    "include_reasoning",
+                    "max_completion_tokens",
+                    "max_tokens",
+                    "reasoning",
+                    "reasoning_effort",
+                    "response_format",
+                    "seed",
+                    "structured_outputs",
+                    "tool_choice",
+                    "tools",
+                    "verbosity"
+                  ],
+                  "reasoning": {
+                    "mandatory": false,
+                    "default_enabled": true,
+                    "supported_efforts": ["max", "xhigh", "high", "medium", "low", "none"],
+                    "default_effort": "medium"
+                  }
+                },
+                {
+                  "id": "moonshotai/kimi-k2.7-code",
+                  "name": "MoonshotAI: Kimi K2.7 Code",
+                  "context_length": 262144,
+                  "architecture": {
+                    "modality": "text+image->text",
+                    "input_modalities": ["text", "image"],
+                    "output_modalities": ["text"],
+                    "tokenizer": "Other",
+                    "instruct_type": null
+                  },
+                  "top_provider": {
+                    "context_length": 262144,
+                    "max_completion_tokens": 235929,
+                    "is_moderated": false
+                  },
+                  "supported_parameters": [
+                    "frequency_penalty",
+                    "include_reasoning",
+                    "logit_bias",
+                    "logprobs",
+                    "max_completion_tokens",
+                    "max_tokens",
+                    "parallel_tool_calls",
+                    "presence_penalty",
+                    "reasoning",
+                    "repetition_penalty",
+                    "response_format",
+                    "seed",
+                    "stop",
+                    "structured_outputs",
+                    "temperature",
+                    "tool_choice",
+                    "tools",
+                    "top_k",
+                    "top_logprobs",
+                    "top_p"
+                  ],
+                  "reasoning": { "mandatory": true, "default_enabled": true }
+                },
+                {
+                  "id": "mistralai/pixtral-large-2502",
+                  "name": "Mistral: Pixtral Large 2502",
+                  "context_length": 128000,
+                  "architecture": {
+                    "modality": "text+image->text",
+                    "input_modalities": ["text", "image"],
+                    "output_modalities": ["text"],
+                    "tokenizer": "Mistral",
+                    "instruct_type": null
+                  },
+                  "top_provider": { "context_length": 128000, "max_completion_tokens": 102400, "is_moderated": true },
+                  "supported_parameters": ["max_tokens", "stop", "temperature", "top_k", "top_p"]
+                },
+                {
+                  "id": "google/lyria-4",
+                  "name": "Google: Lyria 4",
+                  "context_length": 1048576,
+                  "architecture": {
+                    "modality": "text+audio->text+audio",
+                    "input_modalities": ["text", "audio"],
+                    "output_modalities": ["text", "audio"],
+                    "tokenizer": "Other",
+                    "instruct_type": null
+                  },
+                  "top_provider": {
+                    "context_length": 1048576,
+                    "max_completion_tokens": 65536,
+                    "is_moderated": false
+                  },
+                  "supported_parameters": ["max_tokens", "response_format", "seed", "temperature", "top_p"]
+                },
+                {
+                  "id": "openrouter/fusion",
+                  "name": "OpenRouter: Fusion",
+                  "context_length": 1000000,
+                  "architecture": {
+                    "modality": "text->text",
+                    "input_modalities": ["text"],
+                    "output_modalities": ["text"],
+                    "tokenizer": "Router",
+                    "instruct_type": null
+                  },
+                  "top_provider": { "context_length": null, "max_completion_tokens": null, "is_moderated": false },
+                  "supported_parameters": []
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "models": [
+          {
+            "id": "openai/gpt-6-luna",
+            "display_name": "OpenAI: GPT-6 Luna",
+            "context_window": 1050000,
+            "max_output": 128000,
+            "input_modalities": ["document", "image", "text"],
+            "output_modalities": ["text"],
+            "reasoning_efforts": ["max", "xhigh", "high", "medium", "low", "none"],
+            "tool_use": true,
+            "structured_outputs": true
+          },
+          {
+            "id": "moonshotai/kimi-k2.7-code",
+            "display_name": "MoonshotAI: Kimi K2.7 Code",
+            "context_window": 262144,
+            "max_output": 235929,
+            "input_modalities": ["text", "image"],
+            "output_modalities": ["text"],
+            "tool_use": true,
+            "structured_outputs": true
+          },
+          {
+            "id": "mistralai/pixtral-large-2502",
+            "display_name": "Mistral: Pixtral Large 2502",
+            "context_window": 128000,
+            "max_output": 102400,
+            "input_modalities": ["text", "image"],
+            "output_modalities": ["text"],
+            "tool_use": false,
+            "structured_outputs": false
+          },
+          {
+            "id": "google/lyria-4",
+            "display_name": "Google: Lyria 4",
+            "context_window": 1048576,
+            "max_output": 65536,
+            "input_modalities": ["text", "audio"],
+            "output_modalities": ["text", "audio"],
+            "tool_use": false,
+            "structured_outputs": false
+          },
+          {
+            "id": "openrouter/fusion",
+            "display_name": "OpenRouter: Fusion",
+            "context_window": 1000000,
+            "input_modalities": ["text"],
+            "output_modalities": ["text"],
+            "tool_use": false,
+            "structured_outputs": false
+          }
+        ]
       }
     }
   ]

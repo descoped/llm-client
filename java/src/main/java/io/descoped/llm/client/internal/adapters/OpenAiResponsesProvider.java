@@ -222,7 +222,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                     return rb.build();
                 },
                 resp -> classifyError(resp, ""),
-                body -> AdapterSupport.parseOpenAiModelsList(this, body, false),
+                body -> AdapterSupport.parseOpenAiModelsList(body, false),
                 _ -> null);
     }
 
