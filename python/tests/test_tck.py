@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import copy
 import dataclasses
 import json
@@ -45,9 +46,9 @@ from descoped_llm_client import (
     DialectViolationError,
     DocumentBlock,
     EmbeddingRequest,
-    EmbeddingResponse,
     FieldNotHonouredErrorDetail,
     FileSearch,
+    FilteredErrorDetail,
     FinishReason,
     FinishReasonEndTurn,
     FinishReasonFiltered,
@@ -57,6 +58,7 @@ from descoped_llm_client import (
     FinishReasonToolUse,
     GcpAdcCredential,
     ImageBlock,
+    ImageRequest,
     Limiter,
     LlmCassette,
     LlmObserver,
@@ -134,7 +136,6 @@ from descoped_llm_client import (
     ToolUseBlock,
     ToolUseStopChunk,
     TranscriptionRequest,
-    TranscriptionResponse,
     TransientErrorDetail,
     UnknownFieldErrorDetail,
     UpstreamTimeoutErrorDetail,
@@ -167,6 +168,7 @@ from descoped_llm_client import (
     request_digest,
     resolve_model_route,
     response_format_from_dict,
+    safety_category_to_dict,
     streaming_chunk_from_dict,
     tool_choice_from_dict,
     validate_dialect,
@@ -873,6 +875,8 @@ def _run_request_decoding_vectors(root: pathlib.Path, passed: list[str], failed:
                     EmbeddingRequest.from_dict(case["request"])
                 case "transcription_request":
                     TranscriptionRequest.from_dict(case["request"])
+                case "image_request":
+                    ImageRequest.from_dict(case["request"])
                 case other:
                     raise AssertionError(f"{cid}: unknown type {other!r}")
             decoded = True
@@ -1052,6 +1056,8 @@ def _verify_expected_error(call_err: LlmProviderError, exp_err: dict[str, Any]) 
         case UpstreamTimeoutErrorDetail(phase=ph):
             if "phase" in exp_err:
                 assert ph.value == exp_err["phase"]
+        case FilteredErrorDetail(reason=category):
+            assert safety_category_to_dict(category) == exp_err["reason"]
         case RateLimitedErrorDetail(reason=reason, retry_after_seconds=ras):
             if "reason" in exp_err:
                 assert reason.value == exp_err["reason"], (
@@ -1185,6 +1191,9 @@ async def _pause_after_first(stream: Any, pause_ms: int) -> Any:
 
 
 def _without_none(value: Any) -> Any:
+    """The wire form of an answer: no None, and bytes as base64."""
+    if isinstance(value, bytes):
+        return base64.b64encode(value).decode()
     if isinstance(value, dict):
         return {k: _without_none(v) for k, v in value.items() if v is not None}
     return [_without_none(v) for v in value] if isinstance(value, list) else value
@@ -1335,6 +1344,7 @@ async def _execute_wire_scenario(
     # Taken before the provider is closed: closing must end it too.
     embedder = provider.embedder()
     transcriber = provider.transcriber()
+    generator = provider.image_generator()
     if close_after_ms == 0:
         await provider.aclose()
     elif close_after_ms is not None:
@@ -1413,19 +1423,30 @@ async def _execute_wire_scenario(
         assert verify.get("ok") is True, f"tck/server wire verification failed: {verify}"
         return
 
-    if mode == "embed":
-        assert (embedder is None) == (exp["outcome"] == "absent"), f"embedder: {embedder!r}"
-        if embedder is None:
+    # The calls that are no chat: what the provider gives out for them, and the call.
+    media_calls: dict[str, tuple[str, Any, Any]] = {
+        "embed": ("embedding_response", embedder, embedder and embedder.embed),
+        "transcribe": (
+            "transcription_response",
+            transcriber,
+            transcriber and transcriber.transcribe,
+        ),
+        "generate_image": ("image_response", generator, generator and generator.generate_image),
+    }
+    if mode in media_calls:
+        field_name, given, invoke = media_calls[mode]
+        assert (given is None) == (exp["outcome"] == "absent"), f"{mode}: {given!r}"
+        if given is None:
             await provider.aclose()
             return
-        embedded: EmbeddingResponse | None = None
-        embed_err: LlmProviderError | None = None
+        answer: Any = None
+        answer_err: LlmProviderError | None = None
         try:
             async with provider:
                 try:
-                    embedded = await embedder.embed(sc["request"], cancel=cancel)
+                    answer = await invoke(sc["request"], cancel=cancel)
                 except LlmProviderError as err:
-                    embed_err = err
+                    answer_err = err
         finally:
             if cancel_task is not None:
                 cancel_task.cancel()
@@ -1433,59 +1454,15 @@ async def _execute_wire_scenario(
                 close_task.cancel()
 
         if exp["outcome"] == "ok":
-            assert embed_err is None, f"expected ok, got error: {embed_err!r}"
-            assert embedded is not None
-            got_embedded = {k: v for k, v in dataclasses.asdict(embedded).items() if v is not None}
-            if embedded.upstream_route is not None:
-                got_embedded["upstream_route"] = embedded.upstream_route.to_dict()
-            assert got_embedded == exp["embedding_response"], (
-                f"embedding response\ngot: {got_embedded}\nexp: {exp['embedding_response']}"
-            )
+            assert answer_err is None, f"expected ok, got error: {answer_err!r}"
+            got_answer = _without_none(dataclasses.asdict(answer))
+            if answer.upstream_route is not None:
+                got_answer["upstream_route"] = answer.upstream_route.to_dict()
+            want = exp[field_name]
+            assert got_answer == want, f"{field_name}\ngot: {got_answer}\nexp: {want}"
         elif exp["outcome"] == "error":
-            assert embed_err is not None, f"expected error, got {embedded!r}"
-            _verify_expected_error(embed_err, exp["error"])
-        else:
-            raise AssertionError(f"unknown expected outcome {exp['outcome']!r}")
-        _check_observer(recorder, exp, secret)
-        _check_retry_parts(exp, scripted_policy, recording_limiter)
-
-        verify_resp = await http.post(f"{server_url}/__tck/session/{sid}/verify")
-        verify = verify_resp.json()
-        assert verify.get("ok") is True, f"tck/server wire verification failed: {verify}"
-        return
-
-    if mode == "transcribe":
-        assert (transcriber is None) == (exp["outcome"] == "absent"), (
-            f"transcriber: {transcriber!r}"
-        )
-        if transcriber is None:
-            await provider.aclose()
-            return
-        transcript: TranscriptionResponse | None = None
-        transcribe_err: LlmProviderError | None = None
-        try:
-            async with provider:
-                try:
-                    transcript = await transcriber.transcribe(sc["request"], cancel=cancel)
-                except LlmProviderError as err:
-                    transcribe_err = err
-        finally:
-            if cancel_task is not None:
-                cancel_task.cancel()
-            if close_task is not None:
-                close_task.cancel()
-
-        if exp["outcome"] == "ok":
-            assert transcribe_err is None, f"expected ok, got error: {transcribe_err!r}"
-            assert transcript is not None
-            got_transcript = _without_none(dataclasses.asdict(transcript))
-            if transcript.upstream_route is not None:
-                got_transcript["upstream_route"] = transcript.upstream_route.to_dict()
-            want = exp["transcription_response"]
-            assert got_transcript == want, f"transcript\ngot: {got_transcript}\nexp: {want}"
-        elif exp["outcome"] == "error":
-            assert transcribe_err is not None, f"expected error, got {transcript!r}"
-            _verify_expected_error(transcribe_err, exp["error"])
+            assert answer_err is not None, f"expected error, got {answer!r}"
+            _verify_expected_error(answer_err, exp["error"])
         else:
             raise AssertionError(f"unknown expected outcome {exp['outcome']!r}")
         _check_observer(recorder, exp, secret)

@@ -356,6 +356,10 @@ class CallSpec:
     def transcribe(cls, model: str) -> CallSpec:
         return cls(Operation.TRANSCRIBE, model, time.monotonic())
 
+    @classmethod
+    def generate_image(cls, model: str) -> CallSpec:
+        return cls(Operation.GENERATE_IMAGE, model, time.monotonic())
+
     @property
     def body_limit(self) -> int:
         """The most bytes a `2xx` body of this call may have (spec §6.1)."""
@@ -368,7 +372,7 @@ class CallSpec:
                 | Operation.TRANSCRIBE
             ):
                 return MAX_RESPONSE_BODY_BYTES
-            case Operation.EMBED:
+            case Operation.EMBED | Operation.GENERATE_IMAGE:
                 return MAX_DATA_RESPONSE_BODY_BYTES
             case _:
                 assert_never(operation)

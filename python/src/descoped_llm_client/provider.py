@@ -29,6 +29,8 @@ from descoped_llm_client.types import (
     EmbeddingResponse,
     FileSearch,
     ImageBlock,
+    ImageRequest,
+    ImageResponse,
     LlmRequest,
     LlmResponse,
     Message,
@@ -222,6 +224,10 @@ class LlmProvider(ABC):
         """The provider's speech to text (`spec/v0.1.md` §7.3); None when it has none."""
         return None
 
+    def image_generator(self) -> ImageGenerator | None:
+        """The provider's image models (`spec/v0.1.md` §7.4); None when it has none."""
+        return None
+
     async def aclose(self) -> None:  # noqa: B027
         """Release underlying HTTP resources."""
 
@@ -257,6 +263,20 @@ class Transcriber(ABC):
         cancel: CancellationToken | None = None,
     ) -> TranscriptionResponse:
         """The text of ``request.audio``."""
+
+
+class ImageGenerator(ABC):
+    """Makes an image from a text, or from a text and images, with the provider's credential,
+    limiter, retry policy and observer (`spec/v0.1.md` §7.4). `LlmProvider.image_generator` gives it
+    out; closing the provider ends it."""
+
+    @abstractmethod
+    async def generate_image(
+        self,
+        request: ImageRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> ImageResponse:
+        """At least one image of what ``request.prompt`` says."""
 
 
 def _is_blank(text: str) -> bool:

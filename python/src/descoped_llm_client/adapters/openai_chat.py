@@ -25,6 +25,7 @@ from descoped_llm_client.adapters._common import (
     media_url,
     parse_openai_error,
     parse_openai_models_list,
+    read_answer,
     require_well_formed,
     set_options,
     tool_result_output,
@@ -38,9 +39,16 @@ from descoped_llm_client.adapters._embeddings import (
     embedding_usage,
     openai_body,
     openai_text_too_long,
-    read_answer,
     vectors_in_order,
 )
+from descoped_llm_client.adapters._images import (
+    HttpImageGenerator,
+    ImageConnection,
+    compat_body,
+    read_openai_images,
+    refused_prompt,
+)
+from descoped_llm_client.adapters._images import openrouter_body as openrouter_image_body
 from descoped_llm_client.adapters._transcription import (
     Body,
     HttpTranscriber,
@@ -50,7 +58,6 @@ from descoped_llm_client.adapters._transcription import (
     read_openai_transcript,
 )
 from descoped_llm_client.adapters._transcription import openai_body as openai_transcription_body
-from descoped_llm_client.adapters._transcription import read_answer as read_transcription_answer
 from descoped_llm_client.cassette import jcs_canonicalize
 from descoped_llm_client.credential import (
     ApiKeyCredential,
@@ -66,6 +73,7 @@ from descoped_llm_client.provider import (
     CancellationToken,
     ClientOptions,
     Embedder,
+    ImageGenerator,
     LlmProvider,
     Transcriber,
     coerce_request,
@@ -88,6 +96,8 @@ from descoped_llm_client.types import (
     FinishReasonMaxTokens,
     FinishReasonToolUse,
     ImageBlock,
+    ImageRequest,
+    ImageResponse,
     LlmRequest,
     LlmResponse,
     MessageDeltaChunk,
@@ -271,6 +281,18 @@ class OpenAiChatProvider(LlmProvider):
             case _:
                 assert_never(self._dialect)
 
+    def _image_body(self, request: ImageRequest) -> dict[str, Any]:
+        match self._dialect:
+            case _ChatDialect.OPENROUTER:
+                preferences = self._egress.options.openrouter_provider_preferences
+                return openrouter_image_body(request, preferences)
+            case _ChatDialect.AZURE:
+                return compat_body(request, response_format=False)
+            case _ChatDialect.GENERIC_COMPAT:
+                return compat_body(request, response_format=True)
+            case _:
+                assert_never(self._dialect)
+
     def _transcription_body(
         self, request: TranscriptionRequest, audio: Recording | UrlSource
     ) -> Body:
@@ -390,6 +412,27 @@ class OpenAiChatProvider(LlmProvider):
                 classify_error=self._classify_error,
                 read=lambda raw_body, model: parse_openai_transcript(
                     raw_body, model, is_openrouter=self._dialect is _ChatDialect.OPENROUTER
+                ),
+            )
+        )
+
+    def image_generator(self) -> ImageGenerator:
+        is_openrouter = self._dialect is _ChatDialect.OPENROUTER
+        return HttpImageGenerator(
+            ImageConnection(
+                kind=self.kind(),
+                egress=self._egress,
+                is_closed=lambda: self._closed,
+                url=lambda _request: self._endpoint_url(
+                    "images" if is_openrouter else "images/generations"
+                ),
+                headers=self._auth_and_vendor_headers,
+                body=self._image_body,
+                classify_error=lambda resp, model: (
+                    refused_prompt(resp.body) or self._classify_error(resp, model)
+                ),
+                read=lambda raw_body, model: parse_openai_images(
+                    raw_body, model, is_openrouter=is_openrouter
                 ),
             )
         )
@@ -1125,7 +1168,7 @@ def parse_openai_transcript(
     raw_body: bytes, model: str, *, is_openrouter: bool
 ) -> TranscriptionResponse:
     """Reads a `transcribe` answer of OpenAI's dialect (spec §7.3)."""
-    val = read_transcription_answer(raw_body)
+    val = read_answer(raw_body, "transcription")
     error = val.get("error")
     if isinstance(error, dict):
         raw = raw_body.decode("utf-8", errors="replace")
@@ -1135,11 +1178,24 @@ def parse_openai_transcript(
     return replace(transcript, upstream_route=route)
 
 
+def parse_openai_images(raw_body: bytes, model: str, *, is_openrouter: bool) -> ImageResponse:
+    """Reads a `generate_image` answer of OpenAI's dialect (spec §7.4)."""
+    val = read_answer(raw_body, "image")
+    error = val.get("error")
+    if isinstance(error, dict):
+        raw = raw_body.decode("utf-8", errors="replace")
+        raise refused_prompt(raw_body) or _classify_chat_error_object(
+            error, raw, model=model, is_openrouter=is_openrouter
+        )
+    route = _parse_openrouter_route(val) if is_openrouter else None
+    return replace(read_openai_images(val), upstream_route=route)
+
+
 def parse_openai_embeddings(
     raw_body: bytes, request: EmbeddingRequest, *, is_openrouter: bool
 ) -> EmbeddingResponse:
     """Reads an `embed` answer of OpenAI's dialect (spec §7.2)."""
-    val = read_answer(raw_body)
+    val = read_answer(raw_body, "embeddings")
     error = val.get("error")
     if isinstance(error, dict):
         raw = raw_body.decode("utf-8", errors="replace")

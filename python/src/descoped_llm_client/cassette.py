@@ -13,6 +13,7 @@ from descoped_llm_client.error import LlmProviderError
 from descoped_llm_client.provider import (
     CancellationToken,
     Embedder,
+    ImageGenerator,
     LlmProvider,
     Transcriber,
     coerce_request,
@@ -243,6 +244,10 @@ class RecordingProvider(LlmProvider):
     def transcriber(self) -> Transcriber | None:
         """The inner provider's; its calls are not recorded."""
         return self._inner.transcriber()
+
+    def image_generator(self) -> ImageGenerator | None:
+        """The inner provider's; its calls are not recorded."""
+        return self._inner.image_generator()
 
     async def aclose(self) -> None:
         await self._inner.aclose()

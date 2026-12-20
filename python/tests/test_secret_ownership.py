@@ -24,6 +24,7 @@ from descoped_llm_client import (
     EmbeddingRequest,
     GcpAdcCredential,
     GeminiProvider,
+    ImageRequest,
     LlmProvider,
     LlmProviderError,
     LlmRequest,
@@ -795,6 +796,8 @@ async def test_recording_provider_aclose_closes_inner_provider() -> None:
             assert embedder is not None
             transcriber = recorder.transcriber()
             assert transcriber is not None
+            generator = recorder.image_generator()
+            assert generator is not None
             resp = await recorder.dispatch(_sample_request())
             assert resp.content == (TextBlock(text="ok-resp"),)
             cassette = recorder.into_cassette("secret-ownership")
@@ -817,6 +820,7 @@ async def test_recording_provider_aclose_closes_inner_provider() -> None:
             transcriber.transcribe(
                 TranscriptionRequest("m", Base64Source(media_type="audio/wav", data="UklGRg=="))
             ),
+            generator.generate_image(ImageRequest("m", "a circle")),
         ):
             with pytest.raises(LlmProviderError) as exc_info:
                 await call

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import json
 import math
@@ -33,6 +34,8 @@ from descoped_llm_client import (
     DocumentBlock,
     EmbeddingRequest,
     ImageBlock,
+    ImageFormat,
+    ImageRequest,
     LlmProvider,
     LlmProviderError,
     LlmRequest,
@@ -147,6 +150,8 @@ class _EdgeVendor:
     embedding_model: str | None
     # The model of the `transcription` check (Anthropic has no speech to text).
     transcription_model: str | None
+    # The model of the `image` check (Anthropic makes no images).
+    image_model: str | None
 
 
 _ANTHROPIC_EDGES = _EdgeVendor(
@@ -168,6 +173,7 @@ _ANTHROPIC_EDGES = _EdgeVendor(
     reasoning_optional=False,
     embedding_model=None,
     transcription_model=None,
+    image_model=None,
 )
 
 _OPENAI_EDGES = _EdgeVendor(
@@ -189,6 +195,7 @@ _OPENAI_EDGES = _EdgeVendor(
     reasoning_optional=True,
     embedding_model="text-embedding-3-small",
     transcription_model="gpt-transcribe",
+    image_model="gpt-image-2.5-flare",
 )
 
 _GEMINI_EDGES = _EdgeVendor(
@@ -211,6 +218,7 @@ _GEMINI_EDGES = _EdgeVendor(
     reasoning_optional=False,
     embedding_model="gemini-embedding-2",
     transcription_model="gemini-transcribe-1",
+    image_model="gemini-3.1-flash-lite-image",
 )
 
 _OPENROUTER_EDGES = _EdgeVendor(
@@ -233,6 +241,7 @@ _OPENROUTER_EDGES = _EdgeVendor(
     reasoning_optional=True,
     embedding_model="openai/text-embedding-3-small",
     transcription_model="elevenlabs/scribe-v2",
+    image_model="openai/gpt-image-2.5-flare",
 )
 
 
@@ -1538,6 +1547,38 @@ async def run_edges(
             input_tokens=counted.input_tokens or 0, output_tokens=counted.output_tokens or 0
         )
         _report_ok(target_name, model, "transcription", usage)
+
+    # image: one image from a text, and that image changed.
+    if vendor.image_model is not None:
+        generator = recorded.image_generator()
+        if generator is None:
+            raise fail("image", "the provider gives out no image generator")
+        made: tuple[Base64Source, ...] = ()
+        image_usages: list[TokenUsage] = []
+        for prompt in (media["image_prompt"], media["image_edit_prompt"]):
+            try:
+                drawn = await generator.generate_image(
+                    ImageRequest(
+                        vendor.image_model,
+                        prompt,
+                        images=made,
+                        quality=None if recorded.kind() is ProviderKind.GEMINI else "low",
+                        output_format=ImageFormat.JPEG,
+                    ),
+                    cancel,
+                )
+            except LlmProviderError as exc:
+                raise fail("image", f"{prompt} failed: {exc}") from exc
+            image = drawn.images[0]
+            if image.media_type != "image/jpeg" or not image.data.startswith(b"\xff\xd8\xff"):
+                raise fail("image", f"{prompt}: not a JPEG: {image}")
+            made = (Base64Source(image.media_type, base64.b64encode(image.data).decode()),)
+            if drawn.usage is None:
+                raise fail("image", "no usage")
+            image_usages.append(
+                TokenUsage(drawn.usage.input_tokens or 0, drawn.usage.output_tokens or 0)
+            )
+        _report_ok(target_name, model, "image", *image_usages)
 
     # error_unknown_model and error_bad_key: vendor refusals surface as status errors.
     req = LlmRequest(

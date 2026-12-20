@@ -3,7 +3,6 @@ bodies and the answer."""
 
 from __future__ import annotations
 
-import base64
 import re
 import secrets
 from collections.abc import Callable, Mapping
@@ -12,19 +11,21 @@ from typing import Any, assert_never
 
 from descoped_llm_client.adapters._common import (
     as_token_count_or_none,
+    decode_base64,
+    entries,
+    finished_gemini_candidate,
+    gemini_token_counts,
     json_body,
     non_empty_str,
-    sum_token_counts,
+    read_answer,
 )
 from descoped_llm_client.egress import CallSpec, ErrorResponse, HttpEgress, parse_proto_seconds
 from descoped_llm_client.error import LlmProviderError
-from descoped_llm_client.observed import transcribe_call_usage
+from descoped_llm_client.observed import counted_tokens
 from descoped_llm_client.provider import CancellationToken, Transcriber, _is_blank
 from descoped_llm_client.types import (
     Base64Source,
     FinishReason,
-    FinishReasonFiltered,
-    FinishReasonMaxTokens,
     ProviderKind,
     TranscriptionRequest,
     TranscriptionResponse,
@@ -32,7 +33,6 @@ from descoped_llm_client.types import (
     TranscriptSegment,
     TranscriptWord,
     UrlSource,
-    _loads_strict_json,
 )
 
 
@@ -89,7 +89,7 @@ class HttpTranscriber(Transcriber):
             ),
             lambda resp: connection.classify_error(resp, req.model),
             lambda raw_body: _complete(req, connection.read(raw_body, req.model)),
-            transcribe_call_usage,
+            counted_tokens,
         )
 
 
@@ -185,20 +185,12 @@ def _preflight(
                     "this provider reads the format from the file name, and the recording's media "
                     "type has none"
                 )
-            return req, Recording(media_type, data, _decode(data))
+            decoded = decode_base64(data)
+            if decoded is None:
+                raise refuse("the data of a recording must be base64 and not empty")
+            return req, Recording(media_type, data, decoded)
         case _:
             assert_never(audio)
-
-
-def _decode(data: str) -> bytes:
-    try:
-        decoded = base64.b64decode(data, validate=True)
-    except ValueError:
-        decoded = b""
-    # The decoder takes a text with bits left over, which no encoder writes.
-    if not decoded or base64.b64encode(decoded).decode() != data:
-        raise LlmProviderError.configuration("the data of a recording must be base64 and not empty")
-    return decoded
 
 
 def _audio_format(media_type: str) -> str | None:
@@ -310,28 +302,18 @@ def gemini_body(request: TranscriptionRequest, audio: Recording | UrlSource) -> 
     )
 
 
-def read_answer(raw_body: bytes) -> dict[str, Any]:
-    try:
-        val = _loads_strict_json(raw_body)
-    except (ValueError, RecursionError) as exc:
-        raise LlmProviderError.parse(f"invalid transcription JSON: {exc}") from exc
-    if not isinstance(val, dict):
-        raise LlmProviderError.parse("the transcription answer is not a JSON object")
-    return val
-
-
 def read_openai_transcript(val: dict[str, Any]) -> TranscriptionResponse:
     """The transcript in an answer of OpenAI's dialect; the caller has handled an error object."""
     text = val.get("text")
     if not isinstance(text, str):
         raise LlmProviderError.parse("the transcription answer has no text")
-    codes = [non_empty_str(entry.get("code")) for entry in _entries(val.get("languages"))]
+    codes = [non_empty_str(entry.get("code")) for entry in entries(val.get("languages"))]
     languages = [code for code in codes if code is not None]
     language = non_empty_str(val.get("language"))
     if not languages and language is not None:
         languages = [language]
     segments: list[TranscriptSegment] = []
-    for entry in _entries(val.get("segments")):
+    for entry in entries(val.get("segments")):
         said = entry.get("text")
         if not isinstance(said, str):
             raise LlmProviderError.parse("a segment has no text")
@@ -345,7 +327,7 @@ def read_openai_transcript(val: dict[str, Any]) -> TranscriptionResponse:
         )
     words = [
         _word(entry, _seconds(entry.get("start")), _seconds(entry.get("end")), _speaker(entry))
-        for entry in _entries(val.get("words"))
+        for entry in entries(val.get("words"))
     ]
     counts = val.get("usage")
     counts = counts if isinstance(counts, dict) else {}
@@ -367,24 +349,12 @@ def parse_gemini_transcript(
     raw_body: bytes, finish_reason: Callable[[Any], FinishReason]
 ) -> TranscriptionResponse:
     """The transcript in an answer of Gemini; ``finish_reason`` maps its reasons (spec §7)."""
-    val = read_answer(raw_body)
-    candidates = _entries(val.get("candidates"))
-    candidate = candidates[0] if candidates else {}
-    reason = candidate.get("finishReason")
-    if not candidates:
-        feedback = val.get("promptFeedback")
-        reason = non_empty_str(feedback.get("blockReason")) if isinstance(feedback, dict) else None
-        if reason is None:
-            raise LlmProviderError.parse("the transcription answer has no candidate")
-    finish = finish_reason(reason)
-    if isinstance(finish, FinishReasonFiltered):
-        raise LlmProviderError.filtered(finish.reason)
-    if isinstance(finish, FinishReasonMaxTokens):
-        raise LlmProviderError.parse("the transcript is cut off at the model's output limit")
+    val = read_answer(raw_body, "transcription")
+    candidate = finished_gemini_candidate(val, "transcription", finish_reason)
     content = candidate.get("content")
     segments: list[TranscriptSegment] = []
     words: list[TranscriptWord] = []
-    for part in _entries(content.get("parts") if isinstance(content, dict) else None):
+    for part in entries(content.get("parts") if isinstance(content, dict) else None):
         heard = part.get("audioTranscription")
         if not isinstance(heard, dict):
             if non_empty_str(part.get("text")) is not None:
@@ -407,21 +377,15 @@ def parse_gemini_transcript(
                 parse_proto_seconds(entry.get("endOffset")),
                 speaker,
             )
-            for entry in _entries(heard.get("words"))
+            for entry in entries(heard.get("words"))
         ]
-    metadata = val.get("usageMetadata")
-    counts = metadata if isinstance(metadata, dict) else {}
     return TranscriptionResponse(
         text=" ".join(segment.text for segment in segments if segment.text),
         languages=list(dict.fromkeys(s.language for s in segments if s.language is not None)),
         segments=segments,
         words=words,
         model=non_empty_str(val.get("modelVersion")),
-        usage=_usage(
-            None,
-            _sum_of(counts, "promptTokenCount", "toolUsePromptTokenCount"),
-            _sum_of(counts, "candidatesTokenCount", "thoughtsTokenCount"),
-        ),
+        usage=_usage(None, *gemini_token_counts(val)),
     )
 
 
@@ -439,14 +403,6 @@ def _complete(
     ):
         raise LlmProviderError.parse("the transcript names no speaker, which was asked for")
     return response
-
-
-def _entries(value: Any) -> list[dict[str, Any]]:
-    """The objects of a list; another entry is an object without fields, so what it lacks is
-    refused."""
-    if not isinstance(value, list):
-        return []
-    return [entry if isinstance(entry, dict) else {} for entry in value]
 
 
 def _seconds(value: Any) -> float | None:
@@ -482,13 +438,6 @@ def _speaker(entry: dict[str, Any]) -> str | None:
     label = non_empty_str(entry.get("speaker_label")) or non_empty_str(entry.get("speaker"))
     number = as_token_count_or_none(entry.get("speaker"))
     return str(number) if label is None and number is not None else label
-
-
-def _sum_of(counts: Mapping[str, Any], *names: str) -> int | None:
-    """The sum of the named counts, or None when there is none of them."""
-    found = [as_token_count_or_none(counts.get(name)) for name in names]
-    present = [count for count in found if count is not None]
-    return sum_token_counts(*present) if present else None
 
 
 def _usage(

@@ -313,6 +313,7 @@ class AimdCore:
                         | Operation.DISPATCH_STREAM
                         | Operation.EMBED
                         | Operation.TRANSCRIBE
+                        | Operation.GENERATE_IMAGE
                     ):
                         return (info.provider, info.model)
                     case Operation.LIST_MODELS:
