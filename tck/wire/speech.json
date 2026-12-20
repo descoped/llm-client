@@ -272,7 +272,7 @@
         "error": {
           "kind": "transient",
           "status": 500,
-          "detail": "model is loading"
+          "detail": "server_error: model is loading"
         }
       }
     },
