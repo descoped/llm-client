@@ -811,7 +811,7 @@ def _wire_mcp_servers(mcp: Mcp) -> dict[str, Any]:
 def _wire_mcp_server(server: McpServer) -> dict[str, Any]:
     transport: dict[str, Any] = {"url": server.url}
     if server.authorization is not None:
-        transport["headers"] = {"Authorization": f"Bearer {mcp_token(server.authorization)}"}
+        transport["headers"] = {"Authorization": mcp_token(server.authorization, "Bearer ")}
     return {"name": server.name, "streamableHttpTransport": transport}
 
 

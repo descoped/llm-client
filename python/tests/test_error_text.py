@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import asyncio
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import asynccontextmanager
 
 import httpx
 import pytest
@@ -11,6 +13,8 @@ from descoped_llm_client import (
     ApiKeyCredential,
     GcpAdcCredential,
     LlmProviderError,
+    LlmRequest,
+    Message,
     OauthBearerCredential,
     ProfileError,
     ProviderKind,
@@ -22,6 +26,13 @@ from descoped_llm_client import (
 from descoped_llm_client.adapters._common import parse_openai_models_list
 from descoped_llm_client.egress import _transport_error_text
 from descoped_llm_client.error import ParseErrorDetail
+
+# The type of the conftest fixture of that name.
+FrameLocalsHolding = Callable[[BaseException, str, str], list[tuple[str, str]]]
+
+FrameLocalsHolding = Callable[
+    [BaseException, str, str], list[tuple[str, str]]
+]  # the conftest fixture of that name
 
 CANARY = "pw-canary-4711"
 
@@ -113,3 +124,75 @@ async def test_transport_failure_does_not_echo_the_request_url() -> None:
     finally:
         await provider.aclose()
     assert "/v1/chat/completions" not in f"{raised.value} {raised.value!r}"
+
+
+Handler = Callable[[asyncio.StreamReader, asyncio.StreamWriter], Awaitable[None]]
+
+
+@asynccontextmanager
+async def _server(handle: Handler) -> AsyncGenerator[str]:
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    try:
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        server.close()
+        await server.wait_closed()
+
+
+async def _read_request(reader: asyncio.StreamReader) -> None:
+    head = await reader.readuntil(b"\r\n\r\n")
+    for line in head.split(b"\r\n"):
+        name, _, value = line.partition(b":")
+        if name.strip().lower() == b"content-length":
+            await reader.readexactly(int(value))
+
+
+async def _drop_after_request(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    await _read_request(reader)
+    writer.close()
+
+
+async def _break_off_stream(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    """A 200 stream head that promises more body than it sends, then the connection closes."""
+    await _read_request(reader)
+    writer.write(
+        b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: 4096\r\n\r\n"
+        b'data: {"id":"c1","choices":[{"index":0,"delta":{"content":"He'
+    )
+    await writer.drain()
+    writer.close()
+
+
+async def _call(base_url: str, streaming: bool) -> LlmProviderError:
+    request = LlmRequest(model="m", messages=(Message.user("hi"),), max_tokens=16)
+    async with openai_compatible(base_url, api_key=f"sk-{CANARY}") as provider:
+        with pytest.raises(LlmProviderError) as raised:
+            if streaming:
+                async for _chunk in await provider.dispatch_stream(request):
+                    pass
+            else:
+                await provider.dispatch(request)
+    return raised.value
+
+
+# An httpx error keeps the request, with its Authorization header and body, on ``.request``. The
+# error the call raises is made outside the handler, so it chains neither the httpx error nor
+# anything else.
+@pytest.mark.parametrize(
+    ("handler", "streaming"),
+    [(None, False), (_drop_after_request, False), (_break_off_stream, True)],
+    ids=["connect-refused", "dropped-after-request", "stream-breaks-off"],
+)
+async def test_transport_failure_keeps_no_request_in_the_chain(
+    handler: Handler | None, streaming: bool, frame_locals_holding: FrameLocalsHolding
+) -> None:
+    if handler is None:
+        err = await _call("http://127.0.0.1:1", streaming)
+    else:
+        async with _server(handler) as base_url:
+            err = await _call(base_url, streaming)
+    assert err.kind == "http"
+    assert err.__cause__ is None
+    assert err.__context__ is None
+    assert frame_locals_holding(err, CANARY, __file__) == []

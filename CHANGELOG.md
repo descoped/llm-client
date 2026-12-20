@@ -305,6 +305,14 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **Python:** no error of a call holds a secret where a crash reporter can find it.
+  - An MCP server's token is written only when the body is encoded for an attempt. The body that `dispatch` and
+    `dispatch_stream` keep while they wait holds it as `<redacted:oauth_bearer>`, so a reporter that records the local
+    variables of each frame no longer sends the token on every failed call. The bytes on the wire are the same. A
+    credential closed before an attempt is written, such as before a retry, ends the call as `configuration`, and that
+    attempt is not sent.
+  - A transport failure or timeout no longer chains the `httpx` error as its cause or context. That error kept the
+    request, with its `Authorization` header and its body.
 - **All five languages:** a prompt that is too long for a model served by vLLM fails as `context_exceeded`. It was
   reported as `status`, because vLLM gives every refused request the same error type.
 - **Rust and Python:** a request read from JSON may hold `null` for any optional field, which counts as absent, as in the
