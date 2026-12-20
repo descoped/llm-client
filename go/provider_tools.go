@@ -6,7 +6,7 @@ import (
 )
 
 // ProviderTool is a tool the provider runs itself: a closed sum type (WebSearchTool, WebFetchTool,
-// CodeExecutionTool, FileSearchTool, MCPTool) sealed by an unexported marker method.
+// CodeExecutionTool, FileSearchTool, MCPTool, ToolSearchTool) sealed by an unexported marker method.
 type ProviderTool interface {
 	isProviderTool()
 	ProviderToolKind() string
@@ -73,7 +73,14 @@ type MCPServer struct {
 	Authorization *ProviderCredential
 	// AllowedTools are the only tools of the server the model may call; nil for all of them.
 	AllowedTools []string
+	// DeferLoading set to true keeps the server's tools out of the model's context until a
+	// ToolSearchTool finds them; only true is sent.
+	DeferLoading *bool
 }
+
+// ToolSearchTool lets the model search the deferred tools and MCP servers (DeferLoading) by what
+// they do and load the ones it needs. It has no options.
+type ToolSearchTool struct{}
 
 // MarshalJSON writes the server's JSON form, which never holds Authorization.
 func (s MCPServer) MarshalJSON() ([]byte, error) {
@@ -81,12 +88,13 @@ func (s MCPServer) MarshalJSON() ([]byte, error) {
 		Name         string   `json:"name"`
 		URL          string   `json:"url"`
 		AllowedTools []string `json:"allowed_tools,omitzero"`
-	}{s.Name, s.URL, s.AllowedTools})
+		DeferLoading *bool    `json:"defer_loading,omitempty"`
+	}{s.Name, s.URL, s.AllowedTools, s.DeferLoading})
 }
 
 // UnmarshalJSON strictly decodes a server; an authorization key is refused as unknown.
 func (s *MCPServer) UnmarshalJSON(data []byte) error {
-	raw, err := decodeStrictObject(data, allowedKeys("name", "url", "allowed_tools"))
+	raw, err := decodeStrictObject(data, allowedKeys("name", "url", "allowed_tools", "defer_loading"))
 	if err != nil {
 		return err
 	}
@@ -104,6 +112,9 @@ func (s *MCPServer) UnmarshalJSON(data []byte) error {
 		}
 	}
 	if out.AllowedTools, err = decodeOptionalStrings(raw, "allowed_tools"); err != nil {
+		return err
+	}
+	if out.DeferLoading, err = decodeOptional[bool](raw, "defer_loading"); err != nil {
 		return err
 	}
 	*s = out
@@ -130,12 +141,14 @@ func (WebFetchTool) isProviderTool()      {}
 func (CodeExecutionTool) isProviderTool() {}
 func (FileSearchTool) isProviderTool()    {}
 func (MCPTool) isProviderTool()           {}
+func (ToolSearchTool) isProviderTool()    {}
 
 func (WebSearchTool) ProviderToolKind() string     { return "web_search" }
 func (WebFetchTool) ProviderToolKind() string      { return "web_fetch" }
 func (CodeExecutionTool) ProviderToolKind() string { return "code_execution" }
 func (FileSearchTool) ProviderToolKind() string    { return "file_search" }
 func (MCPTool) ProviderToolKind() string           { return "mcp" }
+func (ToolSearchTool) ProviderToolKind() string    { return "tool_search" }
 
 func (t WebSearchTool) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
@@ -186,6 +199,12 @@ func (t MCPTool) MarshalJSON() ([]byte, error) {
 		Kind    string      `json:"kind"`
 		Servers []MCPServer `json:"servers"`
 	}{"mcp", servers})
+}
+
+func (ToolSearchTool) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Kind string `json:"kind"`
+	}{"tool_search"})
 }
 
 // UnmarshalProviderTool strictly decodes a tagged ProviderTool JSON object.
@@ -270,6 +289,11 @@ func UnmarshalProviderTool(data []byte) (ProviderTool, error) {
 			return nil, fmt.Errorf("mcp missing required field \"servers\"")
 		}
 		return MCPTool{Servers: *servers}, nil
+	case "tool_search":
+		if err := checkAllowedKeys(raw, allowedKeys("kind")); err != nil {
+			return nil, err
+		}
+		return ToolSearchTool{}, nil
 	default:
 		return nil, fmt.Errorf("unknown provider tool kind %q", kind)
 	}

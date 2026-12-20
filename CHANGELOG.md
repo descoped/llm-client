@@ -48,6 +48,21 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Added
 
+- **All five languages:** tool search. A request can offer many tools while only the ones the model needs take room in
+  its context. `ProviderTool` has a sixth kind, `tool_search`, with no fields, and the new capability `tool_search` is
+  advertised by `anthropic` and `openai`.
+  - `ToolDefinition.defer_loading` and `McpServer.defer_loading` keep a tool or a server's tools out of the context
+    until the provider's search finds them. Either one without `tool_search` in the request is refused before the
+    network with `configuration`: nothing could load it, and OpenAI refuses such a request.
+  - Anthropic is sent its BM25 search, which takes a query in words as OpenAI's does. The search and its result come
+    back as `provider_tool` blocks, on OpenAI as its `tool_search_call` and `tool_search_output` items.
+  - `tool_use` has a new optional field, `namespace`: OpenAI's namespace of a call to a tool its search loaded, which
+    OpenAI refuses the call back without. It is kept verbatim, also in a stream (`tool_use_start`), and sent back to
+    OpenAI only.
+  - Gemini's `generateContent` and OpenRouter's Chat Completions have no tool search, so `gemini`, `openrouter` and
+    `openai_compatible` refuse the kind.
+  - The live smoke tests have a new check, `tool_search`, on `anthropic` and `openai`.
+
 - **All five languages:** MCP servers as a provider tool. `ProviderTool` has a fifth kind, `mcp`, with a list of
   `McpServer` (`name`, an `https://` `url`, an optional `authorization` and an optional `allowed_tools`). The provider
   connects to each server, lists its tools and calls them itself, in the same call; `anthropic`, `openai` and `gemini`

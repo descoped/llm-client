@@ -139,6 +139,7 @@ from descoped_llm_client import (
     ToolChoiceTool,
     ToolDefinition,
     ToolResultBlock,
+    ToolSearch,
     ToolUseBlock,
     ToolUseStopChunk,
     TranscriptionRequest,
@@ -1986,10 +1987,11 @@ def test_closed_vocabulary_exhaustive_canaries() -> None:
         CodeExecution(),
         FileSearch(stores=("s",)),
         Mcp(servers=(McpServer(name="docs", url="https://mcp.example.com/mcp"),)),
+        ToolSearch(),
     ]
     for pt in pt_cases:
         match pt:
-            case WebSearch() | WebFetch() | CodeExecution() | FileSearch() | Mcp():
+            case WebSearch() | WebFetch() | CodeExecution() | FileSearch() | Mcp() | ToolSearch():
                 pass
             case _:
                 assert_never(pt)

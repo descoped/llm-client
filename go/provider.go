@@ -400,6 +400,9 @@ func PreflightCheck(ctx context.Context, provider LlmProvider, req LlmRequest, s
 			return err
 		}
 	}
+	if err := checkDeferred(req); err != nil {
+		return err
+	}
 	if provider.Kind() == ProviderKindGemini {
 		for _, tool := range req.Tools {
 			if tool.Strict != nil && *tool.Strict {
@@ -435,6 +438,8 @@ func providerToolCapability(tool ProviderTool) ProviderCapability {
 		return CapabilityFileSearch
 	case MCPTool:
 		return CapabilityMCP
+	case ToolSearchTool:
+		return CapabilityToolSearch
 	}
 	return ""
 }
@@ -478,6 +483,13 @@ func hasWireForm(kind ProviderKind, tool ProviderTool) bool {
 		case ProviderKindOpenRouter, ProviderKindOpenAICompatible:
 			return false
 		}
+	case ToolSearchTool:
+		switch kind {
+		case ProviderKindOpenAI, ProviderKindAnthropic:
+			return true
+		case ProviderKindGemini, ProviderKindOpenRouter, ProviderKindOpenAICompatible:
+			return false
+		}
 	}
 	return false
 }
@@ -508,8 +520,39 @@ func checkProviderTool(provider LlmProvider, req LlmRequest, tool ProviderTool) 
 		return checkFileSearch(kind, t)
 	case MCPTool:
 		return checkMCP(provider, t)
+	case ToolSearchTool:
 	}
 	return nil
+}
+
+// checkDeferred refuses a deferred tool or MCP server without a tool search to load it (spec §2.5,
+// step 10).
+func checkDeferred(req LlmRequest) error {
+	deferred := false
+	for _, tool := range req.Tools {
+		deferred = deferred || isTrue(tool.DeferLoading)
+	}
+	searched := false
+	for _, tool := range req.ProviderTools {
+		switch t := tool.(type) {
+		case MCPTool:
+			for _, server := range t.Servers {
+				deferred = deferred || isTrue(server.DeferLoading)
+			}
+		case ToolSearchTool:
+			searched = true
+		case WebSearchTool, WebFetchTool, CodeExecutionTool, FileSearchTool:
+		}
+	}
+	if deferred && !searched {
+		return NewConfigurationError("a tool or MCP server with defer_loading needs a tool_search provider tool to load it")
+	}
+	return nil
+}
+
+// isTrue reports whether flag is set and true.
+func isTrue(flag *bool) bool {
+	return flag != nil && *flag
 }
 
 func checkMCP(provider LlmProvider, tool MCPTool) error {

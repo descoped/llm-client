@@ -85,6 +85,7 @@ const DEFAULT_OPENAI_CAPABILITIES: readonly ProviderCapability[] = [
   "web_search",
   "code_execution",
   "mcp",
+  "tool_search",
   "computer_use",
   "file_search",
 ];
@@ -326,6 +327,7 @@ function wireProviderTool(tool: ProviderTool): Record<string, unknown>[] {
           authorization:
             server.authorization !== undefined ? mcpToken(server.authorization) : undefined,
           allowed_tools: server.allowed_tools,
+          defer_loading: server.defer_loading === true ? true : undefined,
           // Naming the server is the caller's consent (spec §7).
           require_approval: "never",
         }),
@@ -334,6 +336,7 @@ function wireProviderTool(tool: ProviderTool): Record<string, unknown>[] {
     case "web_fetch":
     case "code_execution":
     case "file_search":
+    case "tool_search":
       return [wireSingleTool(tool)];
     default:
       return assertNever(tool, "unhandled ProviderTool");
@@ -365,6 +368,8 @@ function wireSingleTool(tool: Exclude<ProviderTool, { kind: "mcp" }>): Record<st
         max_num_results: tool.max_results,
         filters: tool.filter,
       });
+    case "tool_search":
+      return { type: "tool_search" };
     default:
       return assertNever(tool, "unhandled ProviderTool");
   }
@@ -405,6 +410,8 @@ const PROVIDER_TOOL_ITEMS: ReadonlySet<unknown> = new Set([
   "file_search_call",
   "mcp_list_tools",
   "mcp_call",
+  "tool_search_call",
+  "tool_search_output",
 ]);
 
 /** What OpenAI adds to its answer only when asked: what the tool found. */
@@ -417,6 +424,7 @@ function includeOf(tool: ProviderTool): string[] {
     case "web_search":
     case "web_fetch":
     case "mcp":
+    case "tool_search":
       return [];
     default:
       return assertNever(tool, "unhandled ProviderTool");
@@ -487,6 +495,8 @@ function buildResponsesBody(request: LlmRequest, stream: boolean): Record<string
             call_id: block.id,
             name: block.name,
             arguments: jsonInString(block.input),
+            // OpenAI refuses a loaded tool's call without its namespace (spec §7).
+            ...(block.namespace !== undefined ? { namespace: block.namespace } : {}),
           });
           break;
         case "tool_result":
@@ -559,6 +569,7 @@ function buildResponsesBody(request: LlmRequest, stream: boolean): Record<string
         description: t.description,
         parameters: t.input_schema,
         strict: t.strict ?? isStrictConformant(t.input_schema),
+        ...(t.defer_loading === true ? { defer_loading: true } : {}),
       })),
       ...providerTools.flatMap(wireProviderTool),
       ...(request.computer_use !== undefined ? [{ type: "computer" }] : []),
@@ -799,7 +810,14 @@ function parseResponsesBody(val: unknown, fallbackModel: string): LlmResponse {
           continue;
         }
         sawToolCall = true;
-        content.push({ kind: "tool_use", id, name, input });
+        const namespace = asNonEmptyString(item["namespace"]);
+        content.push({
+          kind: "tool_use",
+          id,
+          name,
+          input,
+          ...(namespace !== undefined ? { namespace } : {}),
+        });
       } else if (ty === OPENAI_COMPUTER_CALL) {
         if (sawCutCall) {
           throw LlmClientError.parse("OpenAI computer_call item after a cut-off call");
@@ -940,7 +958,13 @@ class ResponsesStreamTranslator {
               asNonEmptyString(item["id"]) ??
               `openai-call:${randomUUID()}`;
             const name = asString(item["name"]) ?? "";
-            chunks.push({ kind: "tool_use_start", id, name });
+            const namespace = asNonEmptyString(item["namespace"]);
+            chunks.push({
+              kind: "tool_use_start",
+              id,
+              name,
+              ...(namespace !== undefined ? { namespace } : {}),
+            });
           }
           this.#openItems.set(idx, { kind: ty, args: "" });
         }

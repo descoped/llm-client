@@ -71,6 +71,7 @@ impl OpenAiResponsesProvider {
                 ProviderCapability::WebSearch,
                 ProviderCapability::CodeExecution,
                 ProviderCapability::Mcp,
+                ProviderCapability::ToolSearch,
                 ProviderCapability::ComputerUse,
                 ProviderCapability::FileSearch,
             ])
@@ -414,6 +415,7 @@ fn provider_tool(
             put(&mut wire, "filters", search.filter.as_ref());
             Value::Object(wire)
         }
+        ProviderTool::ToolSearch(_) => json!({ "type": "tool_search" }),
         ProviderTool::Mcp(mcp) => {
             return mcp
                 .servers
@@ -427,6 +429,9 @@ fn provider_tool(
                         wire.insert("authorization".into(), json!(super::mcp_token(credential)?));
                     }
                     put(&mut wire, "allowed_tools", server.allowed_tools.as_ref());
+                    if server.defer_loading == Some(true) {
+                        wire.insert("defer_loading".into(), json!(true));
+                    }
                     // Naming the server is the caller's consent (spec §7).
                     wire.insert("require_approval".into(), json!("never"));
                     Ok(Value::Object(wire))
@@ -442,7 +447,10 @@ fn include_of(tool: &ProviderTool) -> Option<&'static str> {
     match tool {
         ProviderTool::CodeExecution(_) => Some("code_interpreter_call.outputs"),
         ProviderTool::FileSearch(_) => Some("file_search_call.results"),
-        ProviderTool::WebSearch(_) | ProviderTool::WebFetch(_) | ProviderTool::Mcp(_) => None,
+        ProviderTool::WebSearch(_)
+        | ProviderTool::WebFetch(_)
+        | ProviderTool::Mcp(_)
+        | ProviderTool::ToolSearch(_) => None,
     }
 }
 
@@ -527,18 +535,27 @@ fn build_responses_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
                     input_items.push(Value::Object(item));
                 }
                 ContentBlock::ToolUse {
-                    id, name, input, ..
+                    id,
+                    name,
+                    input,
+                    namespace,
+                    ..
                 } => {
                     flush_parts(&mut pending_parts, &mut input_items);
                     let args = serde_json::to_string(input).map_err(|e| {
                         LlmProviderError::internal(format!("serialize tool args: {e}"))
                     })?;
-                    input_items.push(json!({
+                    let mut item = json!({
                         "type": "function_call",
                         "call_id": id,
                         "name": name,
                         "arguments": args,
-                    }));
+                    });
+                    // OpenAI refuses a loaded tool's call without its namespace (spec §7).
+                    if let Some(namespace) = namespace {
+                        item["namespace"] = json!(namespace);
+                    }
+                    input_items.push(item);
                 }
                 ContentBlock::ToolResult {
                     tool_use_id,
@@ -617,13 +634,17 @@ fn build_responses_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
             .tools
             .iter()
             .map(|t| {
-                json!({
+                let mut wire = json!({
                     "type": "function",
                     "name": t.name,
                     "description": t.description,
                     "parameters": t.input_schema,
                     "strict": t.strict.unwrap_or_else(|| is_strict_conformant(&t.input_schema)),
-                })
+                });
+                if t.defer_loading == Some(true) {
+                    wire["defer_loading"] = json!(true);
+                }
+                wire
             })
             .collect();
         for tool in &request.provider_tools {
@@ -741,6 +762,8 @@ fn is_provider_tool_item(kind: &str) -> bool {
             | "file_search_call"
             | "mcp_list_tools"
             | "mcp_call"
+            | "tool_search_call"
+            | "tool_search_output"
     )
 }
 
@@ -882,6 +905,7 @@ fn parse_responses_body(
                         input,
                         toolset: None,
                         signature: None,
+                        namespace: non_empty(item, "namespace"),
                     });
                 }
                 OPENAI_COMPUTER_CALL => {
@@ -901,6 +925,7 @@ fn parse_responses_body(
                         input,
                         toolset: Some(OPENAI_COMPUTER_CALL.into()),
                         signature: None,
+                        namespace: None,
                     });
                 }
                 kind if is_provider_tool_item(kind) => {
@@ -1138,6 +1163,7 @@ impl ResponsesStreamTranslator {
                             id,
                             name,
                             toolset: None,
+                            namespace: non_empty(item, "namespace"),
                         });
                     }
                 }
@@ -1165,6 +1191,7 @@ impl ResponsesStreamTranslator {
                             id,
                             name: COMPUTER.into(),
                             toolset: Some(OPENAI_COMPUTER_CALL.into()),
+                            namespace: None,
                         });
                         if let Some(input) = input {
                             self.saw_tool_call = true;

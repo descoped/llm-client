@@ -760,7 +760,8 @@ final class SecurityAndRegressionTest {
                         case CODE_EXECUTION -> 9;
                         case FILE_SEARCH -> 10;
                         case MCP -> 11;
-                        case COMPUTER_USE -> 12;
+                        case TOOL_SEARCH -> 12;
+                        case COMPUTER_USE -> 13;
                     };
             assertTrue(tag > 0);
             assertEquals(c, ProviderCapability.fromWireValue(c.wireValue()));
@@ -887,7 +888,8 @@ final class SecurityAndRegressionTest {
                         ProviderTool.codeExecution(),
                         ProviderTool.fileSearch(List.of("store")),
                         ProviderTool.mcp(
-                                List.of(new McpServer("docs", "https://mcp.example.com/mcp"))))) {
+                                List.of(new McpServer("docs", "https://mcp.example.com/mcp"))),
+                        ProviderTool.toolSearch())) {
             int tag =
                     switch (tool) {
                         case ProviderTool.WebSearch _ -> 1;
@@ -895,6 +897,7 @@ final class SecurityAndRegressionTest {
                         case ProviderTool.CodeExecution _ -> 3;
                         case ProviderTool.FileSearch _ -> 4;
                         case ProviderTool.Mcp _ -> 5;
+                        case ProviderTool.ToolSearch _ -> 6;
                     };
             assertTrue(tag > 0);
         }

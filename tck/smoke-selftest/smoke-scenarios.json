@@ -1710,6 +1710,234 @@
             "path": "/v1/responses",
             "required_headers": {
               "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "x-api-key",
+              "api-key",
+              "x-goog-api-key"
+            ],
+            "body_contains": {
+              "model": "gpt-6-luna",
+              "max_output_tokens": 1024,
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "What is the weather in Oslo? Use your tools."
+                    }
+                  ]
+                }
+              ],
+              "tools": [
+                {
+                  "name": "get_weather",
+                  "defer_loading": true,
+                  "type": "function"
+                },
+                {
+                  "name": "get_stock_price",
+                  "defer_loading": true,
+                  "type": "function"
+                },
+                {
+                  "name": "send_email",
+                  "defer_loading": true,
+                  "type": "function"
+                },
+                {
+                  "type": "tool_search"
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "resp_ts_1",
+              "model": "gpt-6-luna",
+              "status": "completed",
+              "output": [
+                {
+                  "id": "tsc_smoke",
+                  "type": "tool_search_call",
+                  "execution": "server",
+                  "call_id": null,
+                  "status": "completed",
+                  "arguments": {
+                    "paths": [
+                      "get_weather"
+                    ]
+                  }
+                },
+                {
+                  "id": "tso_smoke",
+                  "type": "tool_search_output",
+                  "execution": "server",
+                  "call_id": null,
+                  "status": "completed",
+                  "tools": [
+                    {
+                      "type": "function",
+                      "name": "get_weather",
+                      "description": "Return the current weather for a city.",
+                      "defer_loading": true,
+                      "parameters": {
+                        "type": "object"
+                      },
+                      "strict": true
+                    }
+                  ]
+                },
+                {
+                  "id": "fc_smoke",
+                  "type": "function_call",
+                  "status": "completed",
+                  "call_id": "call_ts_smoke",
+                  "name": "get_weather",
+                  "namespace": "get_weather",
+                  "arguments": "{\"city\":\"Oslo\"}"
+                }
+              ],
+              "usage": {
+                "input_tokens": 700,
+                "output_tokens": 30
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "x-api-key",
+              "api-key",
+              "x-goog-api-key"
+            ],
+            "body_contains": {
+              "model": "gpt-6-luna",
+              "max_output_tokens": 1024,
+              "tools": [
+                {
+                  "name": "get_weather",
+                  "defer_loading": true,
+                  "type": "function"
+                },
+                {
+                  "name": "get_stock_price",
+                  "defer_loading": true,
+                  "type": "function"
+                },
+                {
+                  "name": "send_email",
+                  "defer_loading": true,
+                  "type": "function"
+                },
+                {
+                  "type": "tool_search"
+                }
+              ],
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "What is the weather in Oslo? Use your tools."
+                    }
+                  ]
+                },
+                {
+                  "id": "tsc_smoke",
+                  "type": "tool_search_call",
+                  "execution": "server",
+                  "call_id": null,
+                  "status": "completed",
+                  "arguments": {
+                    "paths": [
+                      "get_weather"
+                    ]
+                  }
+                },
+                {
+                  "id": "tso_smoke",
+                  "type": "tool_search_output",
+                  "execution": "server",
+                  "call_id": null,
+                  "status": "completed",
+                  "tools": [
+                    {
+                      "type": "function",
+                      "name": "get_weather",
+                      "description": "Return the current weather for a city.",
+                      "defer_loading": true,
+                      "parameters": {
+                        "type": "object"
+                      },
+                      "strict": true
+                    }
+                  ]
+                },
+                {
+                  "type": "function_call",
+                  "call_id": "call_ts_smoke",
+                  "name": "get_weather",
+                  "namespace": "get_weather"
+                },
+                {
+                  "type": "function_call_output",
+                  "call_id": "call_ts_smoke",
+                  "output": "Sunny, 3 C"
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "resp_ts_2",
+              "model": "gpt-6-luna",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "It is sunny and 3 C in Oslo."
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 760,
+                "output_tokens": 10
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
               "content-type": "application/json",
               "accept": "text/event-stream"
             },
@@ -6270,6 +6498,225 @@
               "usage": {
                 "input_tokens": 9100,
                 "output_tokens": 4
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "anthropic-beta",
+              "x-goog-api-key"
+            ],
+            "body_absent_keys": [
+              "stream"
+            ],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "What is the weather in Oslo? Use your tools."
+                    }
+                  ]
+                }
+              ],
+              "tools": [
+                {
+                  "name": "get_weather",
+                  "defer_loading": true
+                },
+                {
+                  "name": "get_stock_price",
+                  "defer_loading": true
+                },
+                {
+                  "name": "send_email",
+                  "defer_loading": true
+                },
+                {
+                  "type": "tool_search_tool_bm25_20251119",
+                  "name": "tool_search_tool_bm25"
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_ts_1",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-6",
+              "content": [
+                {
+                  "type": "server_tool_use",
+                  "id": "srvtoolu_smoke",
+                  "name": "tool_search_tool_bm25",
+                  "input": {
+                    "query": "weather in a city"
+                  }
+                },
+                {
+                  "type": "tool_search_tool_result",
+                  "tool_use_id": "srvtoolu_smoke",
+                  "content": {
+                    "type": "tool_search_tool_search_result",
+                    "tool_references": [
+                      {
+                        "type": "tool_reference",
+                        "tool_name": "get_weather"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "type": "tool_use",
+                  "id": "toolu_ts_smoke",
+                  "name": "get_weather",
+                  "input": {
+                    "city": "Oslo"
+                  }
+                }
+              ],
+              "stop_reason": "tool_use",
+              "usage": {
+                "input_tokens": 1500,
+                "output_tokens": 60
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "anthropic-beta",
+              "x-goog-api-key"
+            ],
+            "body_absent_keys": [
+              "stream"
+            ],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 1024,
+              "tools": [
+                {
+                  "name": "get_weather",
+                  "defer_loading": true
+                },
+                {
+                  "name": "get_stock_price",
+                  "defer_loading": true
+                },
+                {
+                  "name": "send_email",
+                  "defer_loading": true
+                },
+                {
+                  "type": "tool_search_tool_bm25_20251119",
+                  "name": "tool_search_tool_bm25"
+                }
+              ],
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "What is the weather in Oslo? Use your tools."
+                    }
+                  ]
+                },
+                {
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "server_tool_use",
+                      "id": "srvtoolu_smoke",
+                      "name": "tool_search_tool_bm25",
+                      "input": {
+                        "query": "weather in a city"
+                      }
+                    },
+                    {
+                      "type": "tool_search_tool_result",
+                      "tool_use_id": "srvtoolu_smoke",
+                      "content": {
+                        "type": "tool_search_tool_search_result",
+                        "tool_references": [
+                          {
+                            "type": "tool_reference",
+                            "tool_name": "get_weather"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "type": "tool_use",
+                      "id": "toolu_ts_smoke",
+                      "name": "get_weather",
+                      "input": {
+                        "city": "Oslo"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "tool_result",
+                      "tool_use_id": "toolu_ts_smoke",
+                      "content": "Sunny, 3 C"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_ts_2",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-6",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "It is sunny and 3 C in Oslo."
+                }
+              ],
+              "stop_reason": "end_turn",
+              "usage": {
+                "input_tokens": 1600,
+                "output_tokens": 12
               }
             }
           }

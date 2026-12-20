@@ -73,6 +73,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                             ProviderCapability.WEB_SEARCH,
                             ProviderCapability.CODE_EXECUTION,
                             ProviderCapability.MCP,
+                            ProviderCapability.TOOL_SEARCH,
                             ProviderCapability.COMPUTER_USE,
                             ProviderCapability.FILE_SEARCH));
 
@@ -431,11 +432,16 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                     if (allowed != null) {
                         entry.put("allowed_tools", JsonValue.fromJava(allowed));
                     }
+                    if (Boolean.TRUE.equals(server.deferLoading())) {
+                        entry.put("defer_loading", true);
+                    }
                     // Naming the server is the caller's consent (spec §7).
                     entries.add(entry.put("require_approval", "never").build());
                 }
                 yield entries;
             }
+            case ProviderTool.ToolSearch _ ->
+                    List.of(JsonValue.objectBuilder().put("type", "tool_search").build());
         };
     }
 
@@ -446,7 +452,8 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                     Optional.of(JsonValue.of("code_interpreter_call.outputs"));
             case ProviderTool.FileSearch _ ->
                     Optional.of(JsonValue.of("file_search_call.results"));
-            case ProviderTool.WebTool _, ProviderTool.Mcp _ -> Optional.empty();
+            case ProviderTool.WebTool _, ProviderTool.Mcp _, ProviderTool.ToolSearch _ ->
+                    Optional.empty();
         };
     }
 
@@ -490,7 +497,9 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                     "code_interpreter_call",
                     "file_search_call",
                     "mcp_list_tools",
-                    "mcp_call" ->
+                    "mcp_call",
+                    "tool_search_call",
+                    "tool_search_output" ->
                     true;
             default -> false;
         };
@@ -555,7 +564,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                             .put("text", text)
                                             .build());
                     case ContentBlock.Media media -> pendingParts.add(mediaPart(media));
-                    case ContentBlock.ToolUse(var id, _, var input, _, var toolset)
+                    case ContentBlock.ToolUse(var id, _, var input, _, var toolset, _)
                             when AdapterSupport.OPENAI_COMPUTER_CALL.equals(toolset) -> {
                         flushParts(roleStr, pendingParts, inputItems);
                         inputItems.add(
@@ -564,16 +573,20 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                         .put("call_id", id)
                                         .build());
                     }
-                    case ContentBlock.ToolUse(var id, var name, var input, _, _) -> {
+                    case ContentBlock.ToolUse(var id, var name, var input, _, _, var namespace) -> {
                         flushParts(roleStr, pendingParts, inputItems);
                         String args = AdapterSupport.jsonInString(input);
-                        inputItems.add(
+                        JsonValue.JsonObject.Builder item =
                                 JsonValue.objectBuilder()
                                         .put("type", "function_call")
                                         .put("call_id", id)
                                         .put("name", name)
-                                        .put("arguments", args)
-                                        .build());
+                                        .put("arguments", args);
+                        // OpenAI refuses a loaded tool's call without its namespace (spec §7).
+                        if (namespace != null) {
+                            item.put("namespace", namespace);
+                        }
+                        inputItems.add(item.build());
                     }
                     case ContentBlock.ToolResult(var toolUseId, _, _, var media, var data)
                             when AdapterSupport.OPENAI_COMPUTER_CALL.equals(
@@ -654,14 +667,17 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                 || request.computerUse() != null) {
             List<JsonValue> tools = new ArrayList<>();
             for (ToolDefinition t : request.tools()) {
-                tools.add(
+                JsonValue.JsonObject.Builder tool =
                         JsonValue.objectBuilder()
                                 .put("type", "function")
                                 .put("name", t.name())
                                 .put("description", t.description())
                                 .put("parameters", t.inputSchema())
-                                .put("strict", AdapterSupport.strict(t))
-                                .build());
+                                .put("strict", AdapterSupport.strict(t));
+                if (Boolean.TRUE.equals(t.deferLoading())) {
+                    tool.put("defer_loading", true);
+                }
+                tools.add(tool.build());
             }
             for (ProviderTool tool : request.providerTools()) {
                 tools.addAll(wireProviderTool(tool));
@@ -895,7 +911,14 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                         }
                         JsonValue.JsonObject input = parsed.get();
                         sawToolCall = true;
-                        content.add(new ContentBlock.ToolUse(id, name, input, null));
+                        content.add(
+                                new ContentBlock.ToolUse(
+                                        id,
+                                        name,
+                                        input,
+                                        null,
+                                        null,
+                                        AdapterSupport.nonEmpty(item, "namespace").orElse(null)));
                     }
                     case AdapterSupport.OPENAI_COMPUTER_CALL -> {
                         if (sawCutCall) {
@@ -915,14 +938,9 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                         COMPUTER,
                                         input.get(),
                                         null,
-                                        AdapterSupport.OPENAI_COMPUTER_CALL));
+                                        AdapterSupport.OPENAI_COMPUTER_CALL,
+                                        null));
                     }
-                    case "web_search_call",
-                            "code_interpreter_call",
-                            "file_search_call",
-                            "mcp_list_tools",
-                            "mcp_call" ->
-                            content.add(new ContentBlock.ProviderTool(ProviderKind.OPENAI, item));
                     case "refusal" -> {
                         sawRefusal = true;
                         String t = item.getString("refusal").orElse("");
@@ -930,7 +948,11 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                             content.add(ContentBlock.text(t));
                         }
                     }
-                    default -> {}
+                    default -> {
+                        if (isProviderToolItem(ty)) {
+                            content.add(new ContentBlock.ProviderTool(ProviderKind.OPENAI, item));
+                        }
+                    }
                 }
             }
         }
@@ -1127,7 +1149,14 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                                                                             .randomUUID());
                                             String name = item.getString("name").orElse("");
                                             callArgs.put(idx, new StringBuilder());
-                                            chunks.add(new StreamingChunk.ToolUseStart(id, name));
+                                            chunks.add(
+                                                    new StreamingChunk.ToolUseStart(
+                                                            id,
+                                                            name,
+                                                            null,
+                                                            AdapterSupport.nonEmpty(
+                                                                            item, "namespace")
+                                                                    .orElse(null)));
                                         }
                                     });
                 }
@@ -1153,7 +1182,8 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                 new StreamingChunk.ToolUseStart(
                                         item.getString("call_id").orElse(""),
                                         COMPUTER,
-                                        AdapterSupport.OPENAI_COMPUTER_CALL));
+                                        AdapterSupport.OPENAI_COMPUTER_CALL,
+                                        null));
                         Optional<JsonValue.JsonObject> input = computerInput(item);
                         if (input.isPresent()) {
                             sawToolCall = true;

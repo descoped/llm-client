@@ -15,7 +15,8 @@ public sealed interface ProviderTool
         permits ProviderTool.WebTool,
                 ProviderTool.CodeExecution,
                 ProviderTool.FileSearch,
-                ProviderTool.Mcp {
+                ProviderTool.Mcp,
+                ProviderTool.ToolSearch {
 
     /**
      * Web search without options.
@@ -65,6 +66,16 @@ public sealed interface ProviderTool
     }
 
     /**
+     * A search of the deferred tools and MCP servers ({@link ToolDefinition#deferLoading()}, {@link
+     * McpServer#deferLoading()}), which loads the ones the model needs.
+     *
+     * @return tool search tool
+     */
+    static ToolSearch toolSearch() {
+        return new ToolSearch();
+    }
+
+    /**
      * Returns the capability a provider must have for this tool.
      *
      * @return capability
@@ -76,6 +87,7 @@ public sealed interface ProviderTool
             case CodeExecution _ -> ProviderCapability.CODE_EXECUTION;
             case FileSearch _ -> ProviderCapability.FILE_SEARCH;
             case Mcp _ -> ProviderCapability.MCP;
+            case ToolSearch _ -> ProviderCapability.TOOL_SEARCH;
         };
     }
 
@@ -133,6 +145,7 @@ public sealed interface ProviderTool
                                     servers.stream()
                                             .<JsonValue>map(McpServer::toJson)
                                             .toList()));
+            case ToolSearch _ -> {}
         }
         return b.build();
     }
@@ -218,6 +231,10 @@ public sealed interface ProviderTool
                             .toException();
                 }
                 yield new Mcp(servers);
+            }
+            case "tool_search" -> {
+                JsonFields.of(value, "ProviderTool.tool_search", Set.of("kind"));
+                yield new ToolSearch();
             }
             default ->
                     throw new LlmProviderError.Configuration(
@@ -462,4 +479,11 @@ public sealed interface ProviderTool
             servers = List.copyOf(servers);
         }
     }
+
+    /**
+     * The model searches the caller's deferred tools and MCP servers by what they do and loads the
+     * ones it needs, so a request can offer many tools while only the ones found take room in the
+     * context. It has no options.
+     */
+    record ToolSearch() implements ProviderTool {}
 }

@@ -74,6 +74,21 @@ final class McpSecretTest {
     }
 
     @Test
+    void deferLoadingIsPartOfEqualityAndFormatting() {
+        McpServer plain = new McpServer("docs", "https://mcp.example.com/mcp");
+        McpServer deferred = plain.withDeferLoading(true);
+        assertFalse(plain.equals(deferred));
+        assertEquals(deferred, McpServer.fromJson(deferred.toJson()));
+        assertEquals(deferred.hashCode(), McpServer.fromJson(deferred.toJson()).hashCode());
+        assertTrue(deferred.toString().contains("deferLoading=true"), deferred.toString());
+        try (ProviderCredential token = ProviderCredential.oauthBearer(TOKEN)) {
+            McpServer withToken = deferred.withAuthorization(token);
+            assertEquals(Boolean.TRUE, withToken.deferLoading());
+            assertEquals(Boolean.TRUE, withToken.withAllowedTools(List.of("a")).deferLoading());
+        }
+    }
+
+    @Test
     void closedAuthorizationIsRefusedBeforeAnyCall() {
         AtomicInteger attempts = new AtomicInteger();
         LlmObserver observer =

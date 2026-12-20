@@ -2700,6 +2700,7 @@ fn direct_vendor_factories_validate_and_fail_closed() {
             input: serde_json::Map::new(),
             toolset: None,
             signature: None,
+            namespace: None,
         }],
         finish_reason: FinishReason::ToolUse,
         usage: Default::default(),
@@ -2862,6 +2863,7 @@ fn closed_vocabulary_exhaustive_canaries() {
             input: Default::default(),
             toolset: None,
             signature: None,
+            namespace: None,
         },
         ContentBlock::ToolResult {
             tool_use_id: "1".into(),

@@ -567,6 +567,7 @@ func cloneBlock(block ContentBlock) ContentBlock {
 		b.Input = cloneJSONObject(b.Input)
 		b.Signature = cloneString(b.Signature)
 		b.Toolset = cloneString(b.Toolset)
+		b.Namespace = cloneString(b.Namespace)
 		return b
 	case ThinkingBlock:
 		b.Signature = cloneString(b.Signature)

@@ -6316,6 +6316,840 @@
           "model_id": "claude-haiku-5-5"
         }
       }
+    },
+    {
+      "id": "wire/anthropic/tool-search-unary",
+      "description": "Deferred tools and a deferred MCP server with the BM25 search tool; the search and its result become provider_tool blocks and the loaded tool's call a tool_use",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "What is the weather in Oslo? Use your tools."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "get_time",
+            "description": "Get the time in a city",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ]
+            }
+          },
+          {
+            "name": "get_weather",
+            "description": "Get the current weather for a city",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ]
+            },
+            "defer_loading": true
+          },
+          {
+            "name": "get_stock_price",
+            "description": "Get a stock price",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ]
+            },
+            "defer_loading": true
+          }
+        ],
+        "provider_tools": [
+          {
+            "kind": "tool_search"
+          },
+          {
+            "kind": "mcp",
+            "servers": [
+              {
+                "name": "docs",
+                "url": "https://mcp.example.com/mcp",
+                "allowed_tools": [
+                  "search_docs"
+                ],
+                "defer_loading": true
+              }
+            ]
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "anthropic-beta": "mcp-client-2026-11-21"
+            },
+            "body": {
+              "model": "claude-haiku-5-5",
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "What is the weather in Oslo? Use your tools."
+                    }
+                  ]
+                }
+              ],
+              "tools": [
+                {
+                  "name": "get_time",
+                  "description": "Get the time in a city",
+                  "input_schema": {
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "city"
+                    ]
+                  }
+                },
+                {
+                  "name": "get_weather",
+                  "description": "Get the current weather for a city",
+                  "input_schema": {
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "city"
+                    ]
+                  },
+                  "defer_loading": true
+                },
+                {
+                  "name": "get_stock_price",
+                  "description": "Get a stock price",
+                  "input_schema": {
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "city"
+                    ]
+                  },
+                  "defer_loading": true
+                },
+                {
+                  "type": "tool_search_tool_bm25_20251119",
+                  "name": "tool_search_tool_bm25"
+                },
+                {
+                  "type": "mcp_toolset",
+                  "mcp_server_name": "docs",
+                  "default_config": {
+                    "enabled": false,
+                    "defer_loading": true
+                  },
+                  "configs": {
+                    "search_docs": {
+                      "enabled": true
+                    }
+                  }
+                }
+              ],
+              "mcp_servers": [
+                {
+                  "type": "url",
+                  "url": "https://mcp.example.com/mcp",
+                  "name": "docs"
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_ts",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-haiku-5-5",
+              "content": [
+                {
+                  "type": "server_tool_use",
+                  "id": "srvtoolu_01",
+                  "name": "tool_search_tool_bm25",
+                  "input": {
+                    "query": "weather in a city"
+                  }
+                },
+                {
+                  "type": "tool_search_tool_result",
+                  "tool_use_id": "srvtoolu_01",
+                  "content": {
+                    "type": "tool_search_tool_search_result",
+                    "tool_references": [
+                      {
+                        "type": "tool_reference",
+                        "tool_name": "get_weather"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "type": "tool_use",
+                  "id": "toolu_01",
+                  "name": "get_weather",
+                  "input": {
+                    "city": "Oslo"
+                  }
+                }
+              ],
+              "stop_reason": "tool_use",
+              "usage": {
+                "input_tokens": 1200,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": 90
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "provider_tool",
+              "provider": "anthropic",
+              "data": {
+                "type": "server_tool_use",
+                "id": "srvtoolu_01",
+                "name": "tool_search_tool_bm25",
+                "input": {
+                  "query": "weather in a city"
+                }
+              }
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "anthropic",
+              "data": {
+                "type": "tool_search_tool_result",
+                "tool_use_id": "srvtoolu_01",
+                "content": {
+                  "type": "tool_search_tool_search_result",
+                  "tool_references": [
+                    {
+                      "type": "tool_reference",
+                      "tool_name": "get_weather"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "kind": "tool_use",
+              "id": "toolu_01",
+              "name": "get_weather",
+              "input": {
+                "city": "Oslo"
+              }
+            }
+          ],
+          "finish_reason": {
+            "kind": "tool_use"
+          },
+          "usage": {
+            "input_tokens": 1200,
+            "output_tokens": 90,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-haiku-5-5"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/tool-search-stream",
+      "description": "The same answer as a stream: the search's input joined from its fragments, its result whole, then the loaded tool's call; the deferred server has no allowlist, so its default_config holds defer_loading alone",
+      "mode": "stream",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "What is the weather in Oslo? Use your tools."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "get_time",
+            "description": "Get the time in a city",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ]
+            }
+          },
+          {
+            "name": "get_weather",
+            "description": "Get the current weather for a city",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ]
+            },
+            "defer_loading": true
+          },
+          {
+            "name": "get_stock_price",
+            "description": "Get a stock price",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ]
+            },
+            "defer_loading": true
+          }
+        ],
+        "provider_tools": [
+          {
+            "kind": "tool_search"
+          },
+          {
+            "kind": "mcp",
+            "servers": [
+              {
+                "name": "docs",
+                "url": "https://mcp.example.com/mcp",
+                "defer_loading": true
+              }
+            ]
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "anthropic-beta": "mcp-client-2026-11-21"
+            },
+            "body": {
+              "model": "claude-haiku-5-5",
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "What is the weather in Oslo? Use your tools."
+                    }
+                  ]
+                }
+              ],
+              "tools": [
+                {
+                  "name": "get_time",
+                  "description": "Get the time in a city",
+                  "input_schema": {
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "city"
+                    ]
+                  }
+                },
+                {
+                  "name": "get_weather",
+                  "description": "Get the current weather for a city",
+                  "input_schema": {
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "city"
+                    ]
+                  },
+                  "defer_loading": true
+                },
+                {
+                  "name": "get_stock_price",
+                  "description": "Get a stock price",
+                  "input_schema": {
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "city"
+                    ]
+                  },
+                  "defer_loading": true
+                },
+                {
+                  "type": "tool_search_tool_bm25_20251119",
+                  "name": "tool_search_tool_bm25"
+                },
+                {
+                  "type": "mcp_toolset",
+                  "mcp_server_name": "docs",
+                  "default_config": {
+                    "defer_loading": true
+                  }
+                }
+              ],
+              "mcp_servers": [
+                {
+                  "type": "url",
+                  "url": "https://mcp.example.com/mcp",
+                  "name": "docs"
+                }
+              ],
+              "stream": true
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_ts\",\"model\":\"claude-haiku-5-5\",\"usage\":{\"input_tokens\":1200,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":1}}}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"srvtoolu_01\",\"name\":\"tool_search_tool_bm25\",\"input\":{}}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"query\\\": \\\"weather\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" in a city\\\"}\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_search_tool_result\",\"tool_use_id\":\"srvtoolu_01\",\"content\":{\"type\":\"tool_search_tool_search_result\",\"tool_references\":[{\"type\":\"tool_reference\",\"tool_name\":\"get_weather\"}]}}}\n\n"
+              },
+              {
+                "data": "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_01\",\"name\":\"get_weather\",\"input\":{}}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"city\\\": \\\"Oslo\\\"}\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":2}\n\n"
+              },
+              {
+                "data": "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"input_tokens\":1200,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":90}}\n\n"
+              },
+              {
+                "data": "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "claude-haiku-5-5"
+          },
+          {
+            "kind": "model_id",
+            "model": "claude-haiku-5-5"
+          },
+          {
+            "kind": "provider_tool",
+            "provider": "anthropic",
+            "data": {
+              "type": "server_tool_use",
+              "id": "srvtoolu_01",
+              "name": "tool_search_tool_bm25",
+              "input": {
+                "query": "weather in a city"
+              }
+            }
+          },
+          {
+            "kind": "provider_tool",
+            "provider": "anthropic",
+            "data": {
+              "type": "tool_search_tool_result",
+              "tool_use_id": "srvtoolu_01",
+              "content": {
+                "type": "tool_search_tool_search_result",
+                "tool_references": [
+                  {
+                    "type": "tool_reference",
+                    "tool_name": "get_weather"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "kind": "tool_use_start",
+            "id": "toolu_01",
+            "name": "get_weather"
+          },
+          {
+            "kind": "tool_use_delta",
+            "partial_args": "{\"city\": \"Oslo\"}"
+          },
+          {
+            "kind": "tool_use_stop"
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": {
+              "kind": "tool_use"
+            },
+            "usage": {
+              "input_tokens": 1200,
+              "output_tokens": 90,
+              "cached_tokens": 0
+            }
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "provider_tool",
+              "provider": "anthropic",
+              "data": {
+                "type": "server_tool_use",
+                "id": "srvtoolu_01",
+                "name": "tool_search_tool_bm25",
+                "input": {
+                  "query": "weather in a city"
+                }
+              }
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "anthropic",
+              "data": {
+                "type": "tool_search_tool_result",
+                "tool_use_id": "srvtoolu_01",
+                "content": {
+                  "type": "tool_search_tool_search_result",
+                  "tool_references": [
+                    {
+                      "type": "tool_reference",
+                      "tool_name": "get_weather"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "kind": "tool_use",
+              "id": "toolu_01",
+              "name": "get_weather",
+              "input": {
+                "city": "Oslo"
+              }
+            }
+          ],
+          "finish_reason": {
+            "kind": "tool_use"
+          },
+          "usage": {
+            "input_tokens": 1200,
+            "output_tokens": 90,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-haiku-5-5"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/tool-use-namespace-left-out",
+      "description": "A call that OpenAI gave a namespace goes to Anthropic without it",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "What is the weather in Oslo? Use your tools."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "call_1",
+                "name": "get_weather",
+                "input": {
+                  "city": "Oslo"
+                },
+                "namespace": "get_weather"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "call_1",
+                "output": "Sunny, 3 C",
+                "is_error": false
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the current weather for a city",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ]
+            }
+          }
+        ],
+        "provider_tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-haiku-5-5",
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "What is the weather in Oslo? Use your tools."
+                    }
+                  ]
+                },
+                {
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "tool_use",
+                      "id": "call_1",
+                      "name": "get_weather",
+                      "input": {
+                        "city": "Oslo"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "tool_result",
+                      "tool_use_id": "call_1",
+                      "content": "Sunny, 3 C",
+                      "is_error": false
+                    }
+                  ]
+                }
+              ],
+              "tools": [
+                {
+                  "name": "get_weather",
+                  "description": "Get the current weather for a city",
+                  "input_schema": {
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "city"
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_r",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-haiku-5-5",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Sunny, 3 C in Oslo."
+                }
+              ],
+              "stop_reason": "end_turn",
+              "usage": {
+                "input_tokens": 300,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": 9
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Sunny, 3 C in Oslo."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 300,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-haiku-5-5"
+        }
+      }
     }
   ]
 }

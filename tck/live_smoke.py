@@ -174,6 +174,7 @@ EDGE_CHECKS = (
     "code_execution",
     "computer_use",
     "mcp",
+    "tool_search",
     "thinking_replay",
     "cancel_stream",
     "embeddings",
@@ -195,6 +196,8 @@ NO_CODE_EXECUTION = ("openrouter",)
 NO_COMPUTER_USE = ("openrouter",)
 # OpenRouter has no MCP servers.
 NO_MCP = ("openrouter",)
+# Gemini's generateContent and OpenRouter's Chat Completions have no tool search.
+NO_TOOL_SEARCH = ("gemini", "openrouter")
 
 # Anthropic has no embeddings.
 NO_EMBEDDINGS = ("anthropic",)
@@ -223,6 +226,7 @@ def checks_for(vendor: str, values: dict[str, str]) -> tuple[str, ...]:
         "code_execution": vendor in NO_CODE_EXECUTION,
         "computer_use": vendor in NO_COMPUTER_USE,
         "mcp": vendor in NO_MCP,
+        "tool_search": vendor in NO_TOOL_SEARCH,
         "embeddings": vendor in NO_EMBEDDINGS,
         "transcription": vendor in NO_TRANSCRIPTION,
         "image": vendor in NO_IMAGE,
@@ -241,19 +245,21 @@ def paid_calls(vendor: str, values: dict[str, str]) -> int:
     structured_reasoning, tool_choice_required, tool_choice_named, parallel_tools (two),
     stream_tool, tool_loop (up to six), media_input, tool_media (two), web_search (two),
     web_fetch (not openai), code_execution (two, not openrouter), computer_use (two, not
-    openrouter), mcp (two, not openrouter), thinking_replay (two), cancel_stream, embeddings (one, and one refused; not
+    openrouter), mcp (two, not openrouter), tool_search (two, not gemini or
+    openrouter), thinking_replay (two), cancel_stream, embeddings (one, and one refused; not
     anthropic), transcription (not anthropic), image (two, not anthropic), speech and speech_stream
     (not anthropic or openai). A vendor bills each web search on top, and may bill a container.
     """
     if vendor not in EDGE_VENDORS:
         return len(checks_for(vendor, values))
     return (
-        50
+        52
         - 2 * (vendor in NO_PROMPT_CACHE)
         - (vendor in NO_WEB_FETCH)
         - 2 * (vendor in NO_CODE_EXECUTION)
         - 2 * (vendor in NO_COMPUTER_USE)
         - 2 * (vendor in NO_MCP)
+        - 2 * (vendor in NO_TOOL_SEARCH)
         - (vendor in NO_EMBEDDINGS)
         - (vendor in NO_TRANSCRIPTION)
         - 2 * (vendor in NO_IMAGE)

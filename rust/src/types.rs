@@ -151,6 +151,10 @@ pub enum ContentBlock {
         toolset: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         signature: Option<String>,
+        /// OpenAI's namespace of a call to a tool that tool search loaded, which OpenAI requires
+        /// back with the call.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        namespace: Option<String>,
     },
     ToolResult {
         tool_use_id: String,
@@ -335,6 +339,8 @@ pub struct ToolUseRef<'a> {
     /// Set for an action of the provider's computer use.
     pub toolset: Option<&'a str>,
     pub signature: Option<&'a str>,
+    /// OpenAI's namespace of a call to a tool that tool search loaded.
+    pub namespace: Option<&'a str>,
 }
 
 impl From<ToolUseRef<'_>> for String {
@@ -359,6 +365,10 @@ pub struct ToolDefinition {
     /// leaves the choice to the adapter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strict: Option<bool>,
+    /// `Some(true)` keeps the tool out of the model's context until a
+    /// [`ProviderTool::ToolSearch`] finds it (`spec/v0.1.md` §2.4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub defer_loading: Option<bool>,
 }
 
 impl ToolDefinition {
@@ -373,6 +383,7 @@ impl ToolDefinition {
             description: description.into(),
             input_schema,
             strict: None,
+            defer_loading: None,
         }
     }
 
@@ -398,6 +409,8 @@ pub enum ProviderTool {
     FileSearch(FileSearch),
     /// The provider connects to remote MCP servers and calls their tools itself.
     Mcp(Mcp),
+    /// The model searches the deferred tools and MCP servers and loads the ones it needs.
+    ToolSearch(ToolSearch),
 }
 
 impl ProviderTool {
@@ -425,6 +438,11 @@ impl ProviderTool {
         })
     }
 
+    /// A search of the deferred tools and MCP servers.
+    pub fn tool_search() -> Self {
+        Self::ToolSearch(ToolSearch {})
+    }
+
     /// The MCP servers in `servers`.
     pub fn mcp(servers: Vec<McpServer>) -> Self {
         Self::Mcp(Mcp { servers })
@@ -438,6 +456,7 @@ impl ProviderTool {
             Self::CodeExecution(_) => ProviderCapability::CodeExecution,
             Self::FileSearch(_) => ProviderCapability::FileSearch,
             Self::Mcp(_) => ProviderCapability::Mcp,
+            Self::ToolSearch(_) => ProviderCapability::ToolSearch,
         }
     }
 }
@@ -519,6 +538,10 @@ pub struct McpServer {
     /// The only tools of the server the model may call; all when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed_tools: Option<Vec<String>>,
+    /// `Some(true)` keeps the server's tools out of the model's context until a
+    /// [`ProviderTool::ToolSearch`] finds them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub defer_loading: Option<bool>,
 }
 
 impl McpServer {
@@ -529,6 +552,7 @@ impl McpServer {
             url: url.into(),
             authorization: None,
             allowed_tools: None,
+            defer_loading: None,
         }
     }
 }
@@ -538,11 +562,17 @@ impl PartialEq for McpServer {
         self.name == other.name
             && self.url == other.url
             && self.allowed_tools == other.allowed_tools
+            && self.defer_loading == other.defer_loading
             && self.authorization.is_some() == other.authorization.is_some()
     }
 }
 
 impl Eq for McpServer {}
+
+/// [`ProviderTool::ToolSearch`], which has no options.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolSearch {}
 
 /// Limits the files of a [`FileSearch`], in the provider's own form.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1579,12 +1609,14 @@ impl LlmResponse {
                     input,
                     toolset,
                     signature,
+                    namespace,
                 } => out.push(ToolUseRef {
                     id: id.as_str(),
                     name: name.as_str(),
                     input,
                     toolset: toolset.as_deref(),
                     signature: signature.as_deref(),
+                    namespace: namespace.as_deref(),
                 }),
                 ContentBlock::Text { .. }
                 | ContentBlock::Image { .. }
@@ -1651,6 +1683,7 @@ pub enum ProviderCapability {
     CodeExecution,
     FileSearch,
     Mcp,
+    ToolSearch,
     ComputerUse,
 }
 
@@ -1730,6 +1763,8 @@ pub enum StreamingChunk {
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         toolset: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        namespace: Option<String>,
     },
     ToolUseDelta {
         partial_args: String,

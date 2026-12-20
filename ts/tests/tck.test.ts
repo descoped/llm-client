@@ -2613,6 +2613,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
         case "code_execution":
         case "file_search":
         case "mcp":
+        case "tool_search":
         case "computer_use":
           break;
         default:

@@ -732,7 +732,8 @@ public final class OpenAiChatProvider implements LlmProvider {
                     // Refused pre-flight (spec §2.5 step 5): OpenRouter has none of these here.
                     case ProviderTool.CodeExecution _,
                             ProviderTool.FileSearch _,
-                            ProviderTool.Mcp _ ->
+                            ProviderTool.Mcp _,
+                            ProviderTool.ToolSearch _ ->
                             throw new LlmProviderError.CapabilityUnsupported(tool.capability())
                                     .toException();
                 };
@@ -860,7 +861,7 @@ public final class OpenAiChatProvider implements LlmProvider {
                     for (ContentBlock block : msg.content()) {
                         switch (block) {
                             case ContentBlock.Text(var text, _) -> textParts.append(text);
-                            case ContentBlock.ToolUse(var id, var name, var input, _, _) -> {
+                            case ContentBlock.ToolUse(var id, var name, var input, _, _, _) -> {
                                 String args = AdapterSupport.jsonInString(input);
                                 toolCalls.add(
                                         JsonValue.objectBuilder()

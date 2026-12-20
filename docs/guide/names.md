@@ -111,6 +111,8 @@ closing methods and scoped resource syntax.
 | Provider code execution | `ProviderTool::code_execution`, `CodeExecution` | `{ kind: "code_execution", ... }` | `CodeExecution` | `ProviderTool.codeExecution`, `ProviderTool.CodeExecution` | `CodeExecutionTool` |
 | Provider file search | `ProviderTool::file_search`, `FileSearch`, `FileFilter` | `{ kind: "file_search", ... }` | `FileSearch` | `ProviderTool.fileSearch`, `ProviderTool.FileSearch` | `FileSearchTool`, `FileFilter` |
 | Provider MCP servers | `ProviderTool::mcp`, `Mcp`, `McpServer` | `{ kind: "mcp", servers }`, `McpServer` | `Mcp`, `McpServer` | `ProviderTool.mcp`, `ProviderTool.Mcp`, `McpServer` | `MCPTool`, `MCPServer` |
+| Provider tool search | `ProviderTool::tool_search`, `ToolSearch` | `{ kind: "tool_search" }` | `ToolSearch` | `ProviderTool.toolSearch`, `ProviderTool.ToolSearch` | `ToolSearchTool` |
+| Deferred tool or server | `defer_loading` | `defer_loading` | `defer_loading` | `withDeferLoading`, `deferLoading()` | `DeferLoading` |
 | Place to search from | `UserLocation` | `UserLocation` | `UserLocation` | `UserLocation` | `UserLocation` |
 | Computer use | `ComputerUse`, `with_computer_use` | `computer_use: { ... }` | `ComputerUse` | `ComputerUse`, `computerUse(...)` | `ComputerUse` |
 | Computer environment | `ComputerEnvironment` | `ComputerEnvironment` | `ComputerEnvironment` | `ComputerEnvironment` | `ComputerEnvironment` |

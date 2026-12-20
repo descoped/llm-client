@@ -55,6 +55,7 @@ from descoped_llm_client.types import (
     ThinkingBlock,
     ToolChoiceNone,
     ToolResultBlock,
+    ToolSearch,
     ToolUseBlock,
     TranscriptionRequest,
     TranscriptionResponse,
@@ -432,6 +433,7 @@ def preflight_check(
             _check_media(provider, message.role, block)
     for provider_tool in request.provider_tools:
         _check_provider_tool(provider, request, provider_tool)
+    _check_deferred(request)
     if kind is ProviderKind.GEMINI and any(tool.strict for tool in request.tools):
         raise LlmProviderError.configuration(
             "gemini has no strict tools: leave ToolDefinition.strict unset"
@@ -578,6 +580,14 @@ def _has_wire_form(kind: ProviderKind, tool: ProviderTool) -> bool:
                     return False
                 case _:
                     assert_never(kind)
+        case ToolSearch():
+            match kind:
+                case ProviderKind.OPENAI | ProviderKind.ANTHROPIC:
+                    return True
+                case ProviderKind.GEMINI | ProviderKind.OPENROUTER | ProviderKind.OPENAI_COMPATIBLE:
+                    return False
+                case _:
+                    assert_never(kind)
         case _:
             assert_never(tool)
 
@@ -608,8 +618,30 @@ def _check_provider_tool(provider: LlmProvider, request: LlmRequest, tool: Provi
                 raise LlmProviderError.configuration("Gemini's file_search.filter is a string")
         case Mcp():
             _check_mcp(provider, tool)
+        case ToolSearch():
+            pass
         case _:
             assert_never(tool)
+
+
+def _check_deferred(request: LlmRequest) -> None:
+    """Refuse a deferred tool or MCP server without a tool search to load it (§2.5, step 10)."""
+    deferred = any(tool.defer_loading is True for tool in request.tools)
+    searched = False
+    for provider_tool in request.provider_tools:
+        match provider_tool:
+            case Mcp(servers=servers):
+                deferred = deferred or any(server.defer_loading is True for server in servers)
+            case ToolSearch():
+                searched = True
+            case WebSearch() | WebFetch() | CodeExecution() | FileSearch():
+                pass
+            case _:
+                assert_never(provider_tool)
+    if deferred and not searched:
+        raise LlmProviderError.configuration(
+            "a tool or MCP server with defer_loading needs a tool_search provider tool to load it"
+        )
 
 
 def _check_mcp(provider: LlmProvider, mcp: Mcp) -> None:

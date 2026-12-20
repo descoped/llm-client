@@ -10327,6 +10327,1083 @@
           "model_id": "gpt-6-luna"
         }
       }
+    },
+    {
+      "id": "wire/openai-responses/tool-search-unary",
+      "description": "Deferred functions and a deferred MCP server with tool_search; the search call and output become provider_tool blocks and the call keeps its namespace",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "What is the weather in Oslo? Use your tools."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "get_time",
+            "description": "Get the time in a city",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ]
+            }
+          },
+          {
+            "name": "get_weather",
+            "description": "Get the current weather for a city",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ]
+            },
+            "defer_loading": true
+          },
+          {
+            "name": "get_stock_price",
+            "description": "Get a stock price",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ]
+            },
+            "defer_loading": true
+          }
+        ],
+        "provider_tools": [
+          {
+            "kind": "tool_search"
+          },
+          {
+            "kind": "mcp",
+            "servers": [
+              {
+                "name": "docs",
+                "url": "https://mcp.example.com/mcp",
+                "allowed_tools": [
+                  "search_docs"
+                ],
+                "defer_loading": true
+              }
+            ]
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "body": {
+              "model": "gpt-6-luna",
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "What is the weather in Oslo? Use your tools."
+                    }
+                  ]
+                }
+              ],
+              "max_output_tokens": 1024,
+              "store": false,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "function",
+                  "name": "get_time",
+                  "description": "Get the time in a city",
+                  "parameters": {
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "city"
+                    ]
+                  },
+                  "strict": false
+                },
+                {
+                  "type": "function",
+                  "name": "get_weather",
+                  "description": "Get the current weather for a city",
+                  "parameters": {
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "city"
+                    ]
+                  },
+                  "strict": false,
+                  "defer_loading": true
+                },
+                {
+                  "type": "function",
+                  "name": "get_stock_price",
+                  "description": "Get a stock price",
+                  "parameters": {
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "city"
+                    ]
+                  },
+                  "strict": false,
+                  "defer_loading": true
+                },
+                {
+                  "type": "tool_search"
+                },
+                {
+                  "type": "mcp",
+                  "server_label": "docs",
+                  "server_url": "https://mcp.example.com/mcp",
+                  "allowed_tools": [
+                    "search_docs"
+                  ],
+                  "defer_loading": true,
+                  "require_approval": "never"
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "resp_ts",
+              "object": "response",
+              "status": "completed",
+              "model": "gpt-6-luna",
+              "output": [
+                {
+                  "id": "tsc_1",
+                  "type": "tool_search_call",
+                  "execution": "server",
+                  "call_id": null,
+                  "status": "completed",
+                  "arguments": {
+                    "paths": [
+                      "get_weather"
+                    ]
+                  }
+                },
+                {
+                  "id": "tso_1",
+                  "type": "tool_search_output",
+                  "execution": "server",
+                  "call_id": null,
+                  "status": "completed",
+                  "tools": [
+                    {
+                      "type": "function",
+                      "name": "get_weather",
+                      "description": "Get the current weather for a city",
+                      "defer_loading": true,
+                      "parameters": {
+                        "type": "object",
+                        "properties": {
+                          "city": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "city"
+                        ]
+                      },
+                      "strict": false
+                    }
+                  ]
+                },
+                {
+                  "id": "fc_1",
+                  "type": "function_call",
+                  "status": "completed",
+                  "call_id": "call_1",
+                  "name": "get_weather",
+                  "namespace": "get_weather",
+                  "arguments": "{\"city\":\"Oslo\"}"
+                }
+              ],
+              "usage": {
+                "input_tokens": 900,
+                "input_tokens_details": {
+                  "cached_tokens": 0
+                },
+                "output_tokens": 60,
+                "output_tokens_details": {
+                  "reasoning_tokens": 0
+                },
+                "total_tokens": 960
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "provider_tool",
+              "provider": "openai",
+              "data": {
+                "id": "tsc_1",
+                "type": "tool_search_call",
+                "execution": "server",
+                "call_id": null,
+                "status": "completed",
+                "arguments": {
+                  "paths": [
+                    "get_weather"
+                  ]
+                }
+              }
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "openai",
+              "data": {
+                "id": "tso_1",
+                "type": "tool_search_output",
+                "execution": "server",
+                "call_id": null,
+                "status": "completed",
+                "tools": [
+                  {
+                    "type": "function",
+                    "name": "get_weather",
+                    "description": "Get the current weather for a city",
+                    "defer_loading": true,
+                    "parameters": {
+                      "type": "object",
+                      "properties": {
+                        "city": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "city"
+                      ]
+                    },
+                    "strict": false
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "tool_use",
+              "id": "call_1",
+              "name": "get_weather",
+              "input": {
+                "city": "Oslo"
+              },
+              "namespace": "get_weather"
+            }
+          ],
+          "finish_reason": {
+            "kind": "tool_use"
+          },
+          "usage": {
+            "input_tokens": 900,
+            "output_tokens": 60,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6-luna"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/tool-search-stream",
+      "description": "The same answer as a stream: the search items whole at their output_item.done, and the namespace from the call's output_item.added",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "What is the weather in Oslo? Use your tools."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "get_time",
+            "description": "Get the time in a city",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ]
+            }
+          },
+          {
+            "name": "get_weather",
+            "description": "Get the current weather for a city",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ]
+            },
+            "defer_loading": true
+          },
+          {
+            "name": "get_stock_price",
+            "description": "Get a stock price",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ]
+            },
+            "defer_loading": true
+          }
+        ],
+        "provider_tools": [
+          {
+            "kind": "tool_search"
+          },
+          {
+            "kind": "mcp",
+            "servers": [
+              {
+                "name": "docs",
+                "url": "https://mcp.example.com/mcp",
+                "allowed_tools": [
+                  "search_docs"
+                ],
+                "defer_loading": true
+              }
+            ]
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "body": {
+              "model": "gpt-6-luna",
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "What is the weather in Oslo? Use your tools."
+                    }
+                  ]
+                }
+              ],
+              "max_output_tokens": 1024,
+              "store": false,
+              "stream": true,
+              "tools": [
+                {
+                  "type": "function",
+                  "name": "get_time",
+                  "description": "Get the time in a city",
+                  "parameters": {
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "city"
+                    ]
+                  },
+                  "strict": false
+                },
+                {
+                  "type": "function",
+                  "name": "get_weather",
+                  "description": "Get the current weather for a city",
+                  "parameters": {
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "city"
+                    ]
+                  },
+                  "strict": false,
+                  "defer_loading": true
+                },
+                {
+                  "type": "function",
+                  "name": "get_stock_price",
+                  "description": "Get a stock price",
+                  "parameters": {
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "city"
+                    ]
+                  },
+                  "strict": false,
+                  "defer_loading": true
+                },
+                {
+                  "type": "tool_search"
+                },
+                {
+                  "type": "mcp",
+                  "server_label": "docs",
+                  "server_url": "https://mcp.example.com/mcp",
+                  "allowed_tools": [
+                    "search_docs"
+                  ],
+                  "defer_loading": true,
+                  "require_approval": "never"
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_ts\",\"model\":\"gpt-6-luna\",\"output\":[]}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"tsc_1\",\"type\":\"tool_search_call\",\"execution\":\"server\",\"call_id\":null,\"status\":\"in_progress\",\"arguments\":{\"paths\":[\"get_weather\"]}}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"tsc_1\",\"type\":\"tool_search_call\",\"execution\":\"server\",\"call_id\":null,\"status\":\"completed\",\"arguments\":{\"paths\":[\"get_weather\"]}}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"id\":\"tso_1\",\"type\":\"tool_search_output\",\"execution\":\"server\",\"call_id\":null,\"status\":\"in_progress\",\"tools\":[]}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{\"id\":\"tso_1\",\"type\":\"tool_search_output\",\"execution\":\"server\",\"call_id\":null,\"status\":\"completed\",\"tools\":[{\"type\":\"function\",\"name\":\"get_weather\",\"description\":\"Get the current weather for a city\",\"defer_loading\":true,\"parameters\":{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"}},\"required\":[\"city\"]},\"strict\":false}]}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":2,\"item\":{\"id\":\"fc_1\",\"type\":\"function_call\",\"status\":\"in_progress\",\"call_id\":\"call_1\",\"name\":\"get_weather\",\"namespace\":\"get_weather\",\"arguments\":\"\"}}\n\n"
+              },
+              {
+                "data": "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc_1\",\"output_index\":2,\"delta\":\"{\\\"city\\\":\\\"Oslo\\\"}\"}\n\n"
+              },
+              {
+                "data": "event: response.function_call_arguments.done\ndata: {\"type\":\"response.function_call_arguments.done\",\"item_id\":\"fc_1\",\"output_index\":2,\"arguments\":\"{\\\"city\\\":\\\"Oslo\\\"}\"}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":2,\"item\":{\"id\":\"fc_1\",\"type\":\"function_call\",\"status\":\"completed\",\"call_id\":\"call_1\",\"name\":\"get_weather\",\"namespace\":\"get_weather\",\"arguments\":\"{\\\"city\\\":\\\"Oslo\\\"}\"}}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_ts\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"gpt-6-luna\",\"output\":[{\"id\":\"tsc_1\",\"type\":\"tool_search_call\",\"execution\":\"server\",\"call_id\":null,\"status\":\"completed\",\"arguments\":{\"paths\":[\"get_weather\"]}},{\"id\":\"tso_1\",\"type\":\"tool_search_output\",\"execution\":\"server\",\"call_id\":null,\"status\":\"completed\",\"tools\":[{\"type\":\"function\",\"name\":\"get_weather\",\"description\":\"Get the current weather for a city\",\"defer_loading\":true,\"parameters\":{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"}},\"required\":[\"city\"]},\"strict\":false}]},{\"id\":\"fc_1\",\"type\":\"function_call\",\"status\":\"completed\",\"call_id\":\"call_1\",\"name\":\"get_weather\",\"namespace\":\"get_weather\",\"arguments\":\"{\\\"city\\\":\\\"Oslo\\\"}\"}],\"usage\":{\"input_tokens\":900,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens\":60,\"output_tokens_details\":{\"reasoning_tokens\":0},\"total_tokens\":960}}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "provider_tool",
+            "provider": "openai",
+            "data": {
+              "id": "tsc_1",
+              "type": "tool_search_call",
+              "execution": "server",
+              "call_id": null,
+              "status": "completed",
+              "arguments": {
+                "paths": [
+                  "get_weather"
+                ]
+              }
+            }
+          },
+          {
+            "kind": "provider_tool",
+            "provider": "openai",
+            "data": {
+              "id": "tso_1",
+              "type": "tool_search_output",
+              "execution": "server",
+              "call_id": null,
+              "status": "completed",
+              "tools": [
+                {
+                  "type": "function",
+                  "name": "get_weather",
+                  "description": "Get the current weather for a city",
+                  "defer_loading": true,
+                  "parameters": {
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "city"
+                    ]
+                  },
+                  "strict": false
+                }
+              ]
+            }
+          },
+          {
+            "kind": "tool_use_start",
+            "id": "call_1",
+            "name": "get_weather",
+            "namespace": "get_weather"
+          },
+          {
+            "kind": "tool_use_delta",
+            "partial_args": "{\"city\":\"Oslo\"}"
+          },
+          {
+            "kind": "tool_use_stop"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": {
+              "kind": "tool_use"
+            },
+            "usage": {
+              "input_tokens": 900,
+              "output_tokens": 60,
+              "cached_tokens": 0
+            }
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "provider_tool",
+              "provider": "openai",
+              "data": {
+                "id": "tsc_1",
+                "type": "tool_search_call",
+                "execution": "server",
+                "call_id": null,
+                "status": "completed",
+                "arguments": {
+                  "paths": [
+                    "get_weather"
+                  ]
+                }
+              }
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "openai",
+              "data": {
+                "id": "tso_1",
+                "type": "tool_search_output",
+                "execution": "server",
+                "call_id": null,
+                "status": "completed",
+                "tools": [
+                  {
+                    "type": "function",
+                    "name": "get_weather",
+                    "description": "Get the current weather for a city",
+                    "defer_loading": true,
+                    "parameters": {
+                      "type": "object",
+                      "properties": {
+                        "city": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "city"
+                      ]
+                    },
+                    "strict": false
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "tool_use",
+              "id": "call_1",
+              "name": "get_weather",
+              "input": {
+                "city": "Oslo"
+              },
+              "namespace": "get_weather"
+            }
+          ],
+          "finish_reason": {
+            "kind": "tool_use"
+          },
+          "usage": {
+            "input_tokens": 900,
+            "output_tokens": 60,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6-luna"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/tool-search-replayed",
+      "description": "On replay the search call and output go back whole, and the call with its namespace, which OpenAI requires",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "What is the weather in Oslo? Use your tools."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "provider_tool",
+                "provider": "openai",
+                "data": {
+                  "id": "tsc_1",
+                  "type": "tool_search_call",
+                  "execution": "server",
+                  "call_id": null,
+                  "status": "completed",
+                  "arguments": {
+                    "paths": [
+                      "get_weather"
+                    ]
+                  }
+                }
+              },
+              {
+                "kind": "provider_tool",
+                "provider": "openai",
+                "data": {
+                  "id": "tso_1",
+                  "type": "tool_search_output",
+                  "execution": "server",
+                  "call_id": null,
+                  "status": "completed",
+                  "tools": [
+                    {
+                      "type": "function",
+                      "name": "get_weather",
+                      "description": "Get the current weather for a city",
+                      "defer_loading": true,
+                      "parameters": {
+                        "type": "object",
+                        "properties": {
+                          "city": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "city"
+                        ]
+                      },
+                      "strict": false
+                    }
+                  ]
+                }
+              },
+              {
+                "kind": "tool_use",
+                "id": "call_1",
+                "name": "get_weather",
+                "input": {
+                  "city": "Oslo"
+                },
+                "namespace": "get_weather"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "call_1",
+                "output": "Sunny, 3 C",
+                "is_error": false
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "get_time",
+            "description": "Get the time in a city",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ]
+            }
+          },
+          {
+            "name": "get_weather",
+            "description": "Get the current weather for a city",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ]
+            },
+            "defer_loading": true
+          },
+          {
+            "name": "get_stock_price",
+            "description": "Get a stock price",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ]
+            },
+            "defer_loading": true
+          }
+        ],
+        "provider_tools": [
+          {
+            "kind": "tool_search"
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "body": {
+              "model": "gpt-6-luna",
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "What is the weather in Oslo? Use your tools."
+                    }
+                  ]
+                },
+                {
+                  "id": "tsc_1",
+                  "type": "tool_search_call",
+                  "execution": "server",
+                  "call_id": null,
+                  "status": "completed",
+                  "arguments": {
+                    "paths": [
+                      "get_weather"
+                    ]
+                  }
+                },
+                {
+                  "id": "tso_1",
+                  "type": "tool_search_output",
+                  "execution": "server",
+                  "call_id": null,
+                  "status": "completed",
+                  "tools": [
+                    {
+                      "type": "function",
+                      "name": "get_weather",
+                      "description": "Get the current weather for a city",
+                      "defer_loading": true,
+                      "parameters": {
+                        "type": "object",
+                        "properties": {
+                          "city": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "city"
+                        ]
+                      },
+                      "strict": false
+                    }
+                  ]
+                },
+                {
+                  "type": "function_call",
+                  "call_id": "call_1",
+                  "name": "get_weather",
+                  "namespace": "get_weather",
+                  "arguments": "{\"city\":\"Oslo\"}"
+                },
+                {
+                  "type": "function_call_output",
+                  "call_id": "call_1",
+                  "output": "Sunny, 3 C"
+                }
+              ],
+              "max_output_tokens": 1024,
+              "store": false,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "function",
+                  "name": "get_time",
+                  "description": "Get the time in a city",
+                  "parameters": {
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "city"
+                    ]
+                  },
+                  "strict": false
+                },
+                {
+                  "type": "function",
+                  "name": "get_weather",
+                  "description": "Get the current weather for a city",
+                  "parameters": {
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "city"
+                    ]
+                  },
+                  "strict": false,
+                  "defer_loading": true
+                },
+                {
+                  "type": "function",
+                  "name": "get_stock_price",
+                  "description": "Get a stock price",
+                  "parameters": {
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "city"
+                    ]
+                  },
+                  "strict": false,
+                  "defer_loading": true
+                },
+                {
+                  "type": "tool_search"
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "resp_r",
+              "object": "response",
+              "status": "completed",
+              "model": "gpt-6-luna",
+              "output": [
+                {
+                  "id": "msg_1",
+                  "type": "message",
+                  "status": "completed",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "annotations": [],
+                      "text": "Sunny, 3 C in Oslo."
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 900,
+                "input_tokens_details": {
+                  "cached_tokens": 0
+                },
+                "output_tokens": 8,
+                "output_tokens_details": {
+                  "reasoning_tokens": 0
+                },
+                "total_tokens": 908
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Sunny, 3 C in Oslo."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 900,
+            "output_tokens": 8,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6-luna"
+        }
+      }
     }
   ]
 }

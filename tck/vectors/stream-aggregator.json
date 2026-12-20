@@ -452,6 +452,85 @@
           "model_id": ""
         }
       }
+    },
+    {
+      "id": "vectors/aggregator/tool-use-namespace",
+      "description": "The namespace of a call is kept, and the next call without one has none",
+      "chunks": [
+        {
+          "kind": "model_id",
+          "model": "gpt-6-luna"
+        },
+        {
+          "kind": "tool_use_start",
+          "id": "call_1",
+          "name": "get_weather",
+          "namespace": "get_weather"
+        },
+        {
+          "kind": "tool_use_delta",
+          "partial_args": "{\"city\":\"Oslo\"}"
+        },
+        {
+          "kind": "tool_use_stop"
+        },
+        {
+          "kind": "tool_use_start",
+          "id": "call_2",
+          "name": "get_time"
+        },
+        {
+          "kind": "tool_use_delta",
+          "partial_args": "{\"city\":\"Oslo\"}"
+        },
+        {
+          "kind": "tool_use_stop"
+        },
+        {
+          "kind": "message_delta",
+          "finish_reason": {
+            "kind": "tool_use"
+          },
+          "usage": {
+            "input_tokens": 10,
+            "output_tokens": 20,
+            "cached_tokens": 0
+          }
+        }
+      ],
+      "expected": {
+        "ok": true,
+        "response": {
+          "content": [
+            {
+              "kind": "tool_use",
+              "id": "call_1",
+              "name": "get_weather",
+              "input": {
+                "city": "Oslo"
+              },
+              "namespace": "get_weather"
+            },
+            {
+              "kind": "tool_use",
+              "id": "call_2",
+              "name": "get_time",
+              "input": {
+                "city": "Oslo"
+              }
+            }
+          ],
+          "finish_reason": {
+            "kind": "tool_use"
+          },
+          "usage": {
+            "input_tokens": 10,
+            "output_tokens": 20,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6-luna"
+        }
+      }
     }
   ]
 }

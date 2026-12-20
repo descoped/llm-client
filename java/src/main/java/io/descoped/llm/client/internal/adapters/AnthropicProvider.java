@@ -76,6 +76,7 @@ public final class AnthropicProvider implements LlmProvider {
                             ProviderCapability.WEB_FETCH,
                             ProviderCapability.CODE_EXECUTION,
                             ProviderCapability.MCP,
+                            ProviderCapability.TOOL_SEARCH,
                             ProviderCapability.COMPUTER_USE));
 
     private final ProviderProfile profile;
@@ -484,6 +485,13 @@ public final class AnthropicProvider implements LlmProvider {
                     throw new LlmProviderError.CapabilityUnsupported(ProviderCapability.FILE_SEARCH)
                             .toException();
             case ProviderTool.Mcp(var servers) -> mcpToolsets(servers, body);
+            // The BM25 variant takes a query in words, as OpenAI's search does (spec §7).
+            case ProviderTool.ToolSearch _ ->
+                    List.of(
+                            JsonValue.objectBuilder()
+                                    .put("type", "tool_search_tool_bm25_20251119")
+                                    .put("name", "tool_search_tool_bm25")
+                                    .build());
         };
     }
 
@@ -508,10 +516,21 @@ public final class AnthropicProvider implements LlmProvider {
                             .put("type", "mcp_toolset")
                             .put("mcp_server_name", server.name());
             List<String> allowed = server.allowedTools();
+            JsonValue.JsonObject.Builder defaultConfig = JsonValue.objectBuilder();
+            boolean hasDefaultConfig = false;
             if (allowed != null) {
-                toolset.put(
-                        "default_config",
-                        JsonValue.objectBuilder().put("enabled", false).build());
+                defaultConfig.put("enabled", false);
+                hasDefaultConfig = true;
+            }
+            // The tools of `configs` take the default's `defer_loading` (spec §7).
+            if (Boolean.TRUE.equals(server.deferLoading())) {
+                defaultConfig.put("defer_loading", true);
+                hasDefaultConfig = true;
+            }
+            if (hasDefaultConfig) {
+                toolset.put("default_config", defaultConfig.build());
+            }
+            if (allowed != null) {
                 JsonValue.JsonObject.Builder configs = JsonValue.objectBuilder();
                 for (String name : allowed) {
                     configs.put(name, JsonValue.objectBuilder().put("enabled", true).build());
@@ -606,7 +625,7 @@ public final class AnthropicProvider implements LlmProvider {
                     }
                     case ContentBlock.Media media -> blocks.add(mediaBlock(media));
                     case ContentBlock.ToolUse(
-                                    var id, var name, var input, _, var toolset) ->
+                                    var id, var name, var input, _, var toolset, _) ->
                             blocks.add(
                                     withToolset(
                                             JsonValue.objectBuilder()
@@ -689,6 +708,9 @@ public final class AnthropicProvider implements LlmProvider {
                                 .put("input_schema", t.inputSchema());
                 if (t.strict() != null) {
                     tool.put("strict", t.strict());
+                }
+                if (Boolean.TRUE.equals(t.deferLoading())) {
+                    tool.put("defer_loading", true);
                 }
                 tools.add(tool.build());
             }
@@ -823,7 +845,8 @@ public final class AnthropicProvider implements LlmProvider {
                     "text_editor_code_execution_tool_result",
                     "mcp_tool_listing",
                     "mcp_tool_use",
-                    "mcp_tool_result" ->
+                    "mcp_tool_result",
+                    "tool_search_tool_result" ->
                     true;
             default -> false;
         };
@@ -916,7 +939,8 @@ public final class AnthropicProvider implements LlmProvider {
                                         name,
                                         input,
                                         null,
-                                        AdapterSupport.nonEmpty(b, "toolset_name").orElse(null)));
+                                        AdapterSupport.nonEmpty(b, "toolset_name").orElse(null),
+                                        null));
                     }
                     default -> {
                         if (isProviderToolBlock(ty)) {
@@ -1064,7 +1088,8 @@ public final class AnthropicProvider implements LlmProvider {
                                                             cb.getString("name").orElse(""),
                                                             AdapterSupport.nonEmpty(
                                                                             cb, "toolset_name")
-                                                                    .orElse(null)));
+                                                                    .orElse(null),
+                                                            null));
                                         } else if ("redacted_thinking".equals(kind)) {
                                             cb.getString("data")
                                                     .ifPresent(

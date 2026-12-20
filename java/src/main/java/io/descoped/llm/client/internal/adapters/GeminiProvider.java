@@ -645,7 +645,7 @@ public final class GeminiProvider implements LlmProvider {
         Map<String, String> idToName = new HashMap<>();
         for (Message msg : request.messages()) {
             for (ContentBlock block : msg.content()) {
-                if (block instanceof ContentBlock.ToolUse(var id, var name, _, _, _)) {
+                if (block instanceof ContentBlock.ToolUse(var id, var name, _, _, _, _)) {
                     idToName.put(id, name);
                 }
             }
@@ -678,7 +678,7 @@ public final class GeminiProvider implements LlmProvider {
                         }
                         parts.add(p.build());
                     }
-                    case ContentBlock.ToolUse(var id, var name, var input, var signature, _) -> {
+                    case ContentBlock.ToolUse(var id, var name, var input, var signature, _, _) -> {
                         JsonValue.JsonObject.Builder fc = JsonValue.objectBuilder();
                         String realId = outboundCallId(id);
                         if (realId != null) {
@@ -958,6 +958,10 @@ public final class GeminiProvider implements LlmProvider {
                 yield toolEntry("fileSearch", options);
             }
             case ProviderTool.Mcp(var servers) -> mcpServers(servers);
+            // Refused pre-flight (spec §2.5 step 5): generateContent has no tool search.
+            case ProviderTool.ToolSearch _ ->
+                    throw new LlmProviderError.CapabilityUnsupported(tool.capability())
+                            .toException();
         };
     }
 

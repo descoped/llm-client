@@ -138,6 +138,7 @@ from descoped_llm_client.types import (
     ToolChoiceRequired,
     ToolChoiceTool,
     ToolResultBlock,
+    ToolSearch,
     ToolUseBlock,
     ToolUseDeltaChunk,
     ToolUseStartChunk,
@@ -711,6 +712,8 @@ def _openrouter_tool(tool: ProviderTool) -> dict[str, Any]:
             raise LlmProviderError.capability_unsupported(ProviderCapability.FILE_SEARCH)
         case Mcp():
             raise LlmProviderError.capability_unsupported(ProviderCapability.MCP)
+        case ToolSearch():
+            raise LlmProviderError.capability_unsupported(ProviderCapability.TOOL_SEARCH)
         case _:
             assert_never(tool)
     return set_options(type=f"openrouter:{tool.kind}", parameters=parameters or None)

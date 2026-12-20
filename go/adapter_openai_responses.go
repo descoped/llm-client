@@ -63,6 +63,7 @@ func NewOpenAIResponsesProvider(
 			CapabilityWebSearch,
 			CapabilityCodeExecution,
 			CapabilityMCP,
+			CapabilityToolSearch,
 			CapabilityComputerUse,
 			CapabilityFileSearch,
 		)
@@ -412,7 +413,8 @@ func parseResponsesAnnotation(annotation map[string]any) (Citation, bool) {
 // is kept whole.
 func isResponsesProviderTool(itemType string) bool {
 	switch itemType {
-	case "web_search_call", "code_interpreter_call", "file_search_call", "mcp_list_tools", "mcp_call":
+	case "web_search_call", "code_interpreter_call", "file_search_call", "mcp_list_tools", "mcp_call",
+		"tool_search_call", "tool_search_output":
 		return true
 	}
 	return false
@@ -438,6 +440,9 @@ func responsesMCPServers(tool MCPTool) ([]any, error) {
 		}
 		if server.AllowedTools != nil {
 			wire["allowed_tools"] = server.AllowedTools
+		}
+		if isTrue(server.DeferLoading) {
+			wire["defer_loading"] = true
 		}
 		entries = append(entries, wire)
 	}
@@ -578,12 +583,17 @@ func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
 				if err != nil {
 					return nil, NewInternalError(fmt.Sprintf("serialize tool args: %v", err))
 				}
-				inputItems = append(inputItems, map[string]any{
+				call := map[string]any{
 					"type":      "function_call",
 					"call_id":   b.ID,
 					"name":      b.Name,
 					"arguments": string(argsBytes),
-				})
+				}
+				// OpenAI refuses a loaded tool's call without its namespace (spec §7).
+				if b.Namespace != nil {
+					call["namespace"] = *b.Namespace
+				}
+				inputItems = append(inputItems, call)
 			case ToolResultBlock:
 				flushParts()
 				item := startingWith(b.Data)
@@ -640,13 +650,17 @@ func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
 	if len(req.Tools) > 0 || len(req.ProviderTools) > 0 || req.ComputerUse != nil {
 		tools := make([]any, 0, len(req.Tools)+len(req.ProviderTools))
 		for _, t := range req.Tools {
-			tools = append(tools, map[string]any{
+			function := map[string]any{
 				"type":        "function",
 				"name":        t.Name,
 				"description": t.Description,
 				"parameters":  t.InputSchema,
 				"strict":      strictTool(t),
-			})
+			}
+			if isTrue(t.DeferLoading) {
+				function["defer_loading"] = true
+			}
+			tools = append(tools, function)
 		}
 		var include []string // what OpenAI adds to its answer only when asked: what the tool found
 		for _, t := range req.ProviderTools {
@@ -676,6 +690,8 @@ func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
 					return nil, err
 				}
 				tools = append(tools, servers...)
+			case ToolSearchTool:
+				tools = append(tools, map[string]any{"type": "tool_search"})
 			}
 		}
 		if req.ComputerUse != nil {
@@ -825,9 +841,10 @@ func parseResponsesBody(val map[string]any, fallbackModel string) (*LlmResponse,
 				}
 				sawToolCall = true
 				content = append(content, ToolUseBlock{
-					ID:    id,
-					Name:  name,
-					Input: input,
+					ID:        id,
+					Name:      name,
+					Input:     input,
+					Namespace: nonEmptyString(item, "namespace"),
 				})
 			case openAIComputerCall:
 				if sawCutCall {
@@ -846,12 +863,14 @@ func parseResponsesBody(val map[string]any, fallbackModel string) (*LlmResponse,
 					Input:   input,
 					Toolset: call.Toolset,
 				})
-			case "web_search_call", "code_interpreter_call", "file_search_call", "mcp_list_tools", "mcp_call":
-				content = append(content, ProviderToolBlock{Provider: ProviderKindOpenAI, Data: item})
 			case "refusal":
 				sawRefusal = true
 				if t, ok := jsonString(item, "refusal"); ok && t != "" {
 					content = append(content, TextBlock{Text: t})
+				}
+			default:
+				if isResponsesProviderTool(ty) {
+					content = append(content, ProviderToolBlock{Provider: ProviderKindOpenAI, Data: item})
 				}
 			}
 		}
@@ -1036,7 +1055,7 @@ func (t *responsesStreamTranslator) translateEvent(ev SSEEvent) ([]StreamingChun
 				}
 				name, _ := jsonString(item, "name")
 				t.callArgs[idx] = &strings.Builder{}
-				chunks = append(chunks, ToolUseStartChunk{ID: id, Name: name})
+				chunks = append(chunks, ToolUseStartChunk{ID: id, Name: name, Namespace: nonEmptyString(item, "namespace")})
 			}
 		}
 	case "response.output_item.done":

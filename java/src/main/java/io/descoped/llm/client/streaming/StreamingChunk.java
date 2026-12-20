@@ -98,14 +98,18 @@ public sealed interface StreamingChunk
                 yield new ProviderTool(provider, reqObject(obj, "data", kind));
             }
             case "tool_use_start" -> {
-                rejectUnknown(obj, Set.of("kind", "id", "name", "toolset"), kind);
+                rejectUnknown(obj, Set.of("kind", "id", "name", "toolset", "namespace"), kind);
                 JsonValue toolset = obj.get("toolset");
+                JsonValue namespace = obj.get("namespace");
                 yield new ToolUseStart(
                         reqString(obj, "id", kind),
                         reqString(obj, "name", kind),
                         toolset == null || toolset.isNull()
                                 ? null
-                                : reqString(obj, "toolset", kind));
+                                : reqString(obj, "toolset", kind),
+                        namespace == null || namespace.isNull()
+                                ? null
+                                : reqString(obj, "namespace", kind));
             }
             case "tool_use_delta" -> {
                 rejectUnknown(obj, Set.of("kind", "partial_args"), kind);
@@ -287,9 +291,11 @@ public sealed interface StreamingChunk
      * @param id tool call ID
      * @param name tool name
      * @param toolset optional mark of a call that belongs to the provider's computer use
+     * @param namespace optional OpenAI namespace of a call to a tool that tool search loaded
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
-    record ToolUseStart(String id, String name, @Nullable String toolset)
+    record ToolUseStart(
+            String id, String name, @Nullable String toolset, @Nullable String namespace)
             implements StreamingChunk {
         /** Compact constructor checking non-null fields. */
         public ToolUseStart {
@@ -304,9 +310,10 @@ public sealed interface StreamingChunk
          * @param name tool name
          */
         public ToolUseStart(String id, String name) {
-            this(id, name, null);
+            this(id, name, null, null);
         }
-    }
+
+            }
 
     /**
      * Partial JSON arguments fragment for the open tool invocation.

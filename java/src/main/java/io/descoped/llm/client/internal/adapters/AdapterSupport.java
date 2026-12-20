@@ -96,7 +96,7 @@ public final class AdapterSupport {
         Map<String, String> toolsets = new HashMap<>();
         for (Message message : messages) {
             for (ContentBlock block : message.content()) {
-                if (block instanceof ContentBlock.ToolUse(var id, _, _, _, var toolset)
+                if (block instanceof ContentBlock.ToolUse(var id, _, _, _, var toolset, _)
                         && toolset != null) {
                     toolsets.put(id, toolset);
                 }

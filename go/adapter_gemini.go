@@ -724,6 +724,9 @@ func buildGeminiBody(req LlmRequest) (map[string]any, error) {
 				return nil, err
 			}
 			tools = append(tools, servers)
+		case ToolSearchTool:
+			// Refused pre-flight (spec §2.5 step 5): generateContent has no tool search.
+			return nil, NewCapabilityUnsupportedError(CapabilityToolSearch)
 		}
 	}
 	if req.ComputerUse != nil {

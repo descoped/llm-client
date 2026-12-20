@@ -670,6 +670,7 @@ function openRouterTool(tool: ProviderTool): Record<string, unknown> {
     case "code_execution":
     case "file_search":
     case "mcp":
+    case "tool_search":
       // Refused pre-flight (spec §2.5 step 5): OpenRouter has none of these here.
       throw LlmClientError.capabilityUnsupported(tool.kind);
     default:

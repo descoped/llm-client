@@ -753,6 +753,9 @@ function wireProviderTool(tool: ProviderTool): Record<string, unknown> {
       };
     case "mcp":
       return { mcpServers: tool.servers.map(wireMcpServer) };
+    case "tool_search":
+      // Refused pre-flight (spec §2.5 step 5): generateContent has no tool search.
+      throw LlmClientError.capabilityUnsupported(tool.kind);
     default:
       return assertNever(tool, "unhandled ProviderTool");
   }

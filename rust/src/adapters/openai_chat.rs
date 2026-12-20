@@ -763,7 +763,10 @@ fn openrouter_tool(tool: &ProviderTool) -> Result<Value, LlmProviderError> {
             "openrouter:web_fetch"
         }
         // Refused pre-flight (spec §2.5 step 5): OpenRouter has none of these here.
-        ProviderTool::CodeExecution(_) | ProviderTool::FileSearch(_) | ProviderTool::Mcp(_) => {
+        ProviderTool::CodeExecution(_)
+        | ProviderTool::FileSearch(_)
+        | ProviderTool::Mcp(_)
+        | ProviderTool::ToolSearch(_) => {
             return Err(LlmProviderError::CapabilityUnsupported {
                 capability: tool.capability(),
             });
@@ -1288,6 +1291,7 @@ fn parse_chat_body(
                         name,
                         input,
                         toolset: None,
+                        namespace: None,
                         signature: None,
                     });
                 }
@@ -1554,6 +1558,7 @@ impl ChatStreamTranslator {
                                     id,
                                     name: name.to_string(),
                                     toolset: None,
+                                    namespace: None,
                                 });
                             }
                         }

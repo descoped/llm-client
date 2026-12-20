@@ -14,12 +14,18 @@ import org.jspecify.annotations.Nullable;
  * @param inputSchema JSON Schema describing tool arguments
  * @param strict whether the provider must hold the arguments to the schema (spec §5.3); {@code
  *     null} leaves the choice to the adapter
+ * @param deferLoading {@code true} keeps the tool out of the model's context until a {@link
+ *     ProviderTool.ToolSearch} finds it; the wire carries it only when {@code true}
  */
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record ToolDefinition(
-        String name, String description, JsonValue inputSchema, @Nullable Boolean strict) {
+        String name,
+        String description,
+        JsonValue inputSchema,
+        @Nullable Boolean strict,
+        @Nullable Boolean deferLoading) {
     private static final Set<String> KNOWN_FIELDS =
-            Set.of("name", "description", "input_schema", "strict");
+            Set.of("name", "description", "input_schema", "strict", "defer_loading");
 
     /** Compact constructor checking non-null fields. */
     public ToolDefinition {
@@ -36,7 +42,19 @@ public record ToolDefinition(
      * @param inputSchema JSON Schema describing tool arguments
      */
     public ToolDefinition(String name, String description, JsonValue inputSchema) {
-        this(name, description, inputSchema, null);
+        this(name, description, inputSchema, null, null);
+    }
+
+    
+    /**
+     * Returns a copy with {@link #deferLoading()} set.
+     *
+     * @param deferLoading {@code true} keeps the tool out of the model's context until a {@link
+     *     ProviderTool.ToolSearch} finds it
+     * @return copy
+     */
+    public ToolDefinition withDeferLoading(boolean deferLoading) {
+        return new ToolDefinition(name, description, inputSchema, strict, deferLoading);
     }
 
     /**
@@ -52,6 +70,9 @@ public record ToolDefinition(
                         .put("input_schema", inputSchema);
         if (strict != null) {
             b.put("strict", strict);
+        }
+        if (deferLoading != null) {
+            b.put("defer_loading", deferLoading);
         }
         return b.build();
     }
@@ -96,10 +117,12 @@ public record ToolDefinition(
             throw new LlmProviderError.Configuration("ToolDefinition missing 'input_schema'")
                     .toException();
         }
+        JsonFields fields = new JsonFields(obj, "ToolDefinition");
         return new ToolDefinition(
                 name,
                 desc,
                 schema,
-                new JsonFields(obj, "ToolDefinition").optionalBoolean("strict"));
+                fields.optionalBoolean("strict"),
+                fields.optionalBoolean("defer_loading"));
     }
 }

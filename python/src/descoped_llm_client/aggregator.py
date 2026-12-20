@@ -56,6 +56,7 @@ class _ToolUseInFlight:
     id: str
     name: str
     toolset: str | None
+    namespace: str | None
     args: list[str]
     signature: list[str] | None = None
 
@@ -133,12 +134,14 @@ class StreamAggregator:
                 self._flush_text()
                 self._flush_thinking()
                 self._content.append(ProviderToolBlock(provider=provider, data=tool_data))
-            case ToolUseStartChunk(id=id_, name=name, toolset=toolset):
+            case ToolUseStartChunk(id=id_, name=name, toolset=toolset, namespace=namespace):
                 self._flush_text()
                 self._flush_thinking()
                 if self._tool_use_buf is not None:
                     raise AggregatorError(OverlappingToolUseStartDetail())
-                self._tool_use_buf = _ToolUseInFlight(id=id_, name=name, toolset=toolset, args=[])
+                self._tool_use_buf = _ToolUseInFlight(
+                    id=id_, name=name, toolset=toolset, namespace=namespace, args=[]
+                )
             case ToolUseDeltaChunk(partial_args=partial_args):
                 if self._tool_use_buf is None:
                     raise AggregatorError(UnstartedToolUseDeltaDetail())
@@ -180,6 +183,7 @@ class StreamAggregator:
                         input=parsed_input,
                         signature=sig,
                         toolset=in_flight.toolset,
+                        namespace=in_flight.namespace,
                     )
                 )
                 self._saw_tool_use = True

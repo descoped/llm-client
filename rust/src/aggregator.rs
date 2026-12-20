@@ -9,6 +9,7 @@ struct ToolUseInFlight {
     id: String,
     name: String,
     toolset: Option<String>,
+    namespace: Option<String>,
     args: String,
     signature: Option<String>,
 }
@@ -77,7 +78,12 @@ impl StreamAggregator {
                 self.content
                     .push(ContentBlock::ProviderTool { provider, data });
             }
-            StreamingChunk::ToolUseStart { id, name, toolset } => {
+            StreamingChunk::ToolUseStart {
+                id,
+                name,
+                toolset,
+                namespace,
+            } => {
                 self.flush_text();
                 self.flush_thinking();
                 if self.tool_use_buf.is_some() {
@@ -87,6 +93,7 @@ impl StreamAggregator {
                     id,
                     name,
                     toolset,
+                    namespace,
                     args: String::new(),
                     signature: None,
                 });
@@ -132,6 +139,7 @@ impl StreamAggregator {
                     input,
                     toolset: in_flight.toolset,
                     signature: in_flight.signature,
+                    namespace: in_flight.namespace,
                 });
                 self.saw_tool_use = true;
             }

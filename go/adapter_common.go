@@ -496,7 +496,7 @@ func setToolOptions(wire map[string]any, tool ProviderTool, blockedName string) 
 		if t.MaxContentTokens != nil {
 			wire["max_content_tokens"] = *t.MaxContentTokens
 		}
-	case CodeExecutionTool, FileSearchTool, MCPTool:
+	case CodeExecutionTool, FileSearchTool, MCPTool, ToolSearchTool:
 	}
 	if maxUses != nil {
 		wire["max_uses"] = *maxUses

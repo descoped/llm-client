@@ -75,6 +75,7 @@ from descoped_llm_client import (
     ToolChoiceTool,
     ToolDefinition,
     ToolResultBlock,
+    ToolSearch,
     ToolUseBlock,
     ToolUseDeltaChunk,
     ToolUseSignatureChunk,
@@ -1529,6 +1530,63 @@ async def run_edges(
             if not resp.text.strip():
                 raise fail("mcp", "turn 2 has no text")
             _report_ok(target_name, model, "mcp", first.usage, resp.usage)
+
+    # tool_search: three deferred tools behind the provider's tool search; the model must find
+    # and call the weather tool, and the answer goes back whole with the result. OpenAI takes the
+    # call back only with its namespace.
+    if vendor.kind in (ProviderKind.ANTHROPIC, ProviderKind.OPENAI):
+
+        def other(name: str, description: str) -> ToolDefinition:
+            return ToolDefinition(
+                name=name,
+                description=description,
+                input_schema={
+                    "type": "object",
+                    "properties": {"city": {"type": "string"}},
+                    "required": ["city"],
+                    "additionalProperties": False,
+                },
+                defer_loading=True,
+            )
+
+        deferred = (
+            replace(_WEATHER_TOOL, defer_loading=True),
+            other("get_stock_price", "Return the price of a stock."),
+            other("send_email", "Send an email."),
+        )
+        search = (ToolSearch(),)
+        question = Message.user("What is the weather in Oslo? Use your tools.")
+        asked = LlmRequest(
+            model=model,
+            messages=(question,),
+            max_tokens=1024,
+            tools=deferred,
+            provider_tools=search,
+        )
+        try:
+            first = await direct.dispatch(asked, cancel)
+        except LlmProviderError as exc:
+            if not _refused_by_model(exc):
+                raise fail("tool_search", f"turn 1 dispatch failed: {exc}") from exc
+            _report_refused(target_name, model, "tool_search", exc)
+        else:
+            if not _has_provider_tool(first):
+                raise fail("tool_search", "turn 1 has no provider_tool block")
+            call = next((c for c in first.tool_uses if c.name == _WEATHER_TOOL.name), None)
+            if call is None:
+                raise fail("tool_search", "turn 1 did not call get_weather")
+            result = ToolResultBlock(tool_use_id=call.id, output="Sunny, 3 C", is_error=False)
+            again = replace(
+                asked,
+                messages=(question, first.to_assistant_message(), Message.tool_results([result])),
+            )
+            try:
+                resp = await direct.dispatch(again, cancel)
+            except LlmProviderError as exc:
+                raise fail("tool_search", f"turn 2 dispatch failed: {exc}") from exc
+            if not resp.text.strip():
+                raise fail("tool_search", "turn 2 has no text")
+            _report_ok(target_name, model, "tool_search", first.usage, resp.usage)
 
     # thinking_replay: streamed reasoning with its signature (Anthropic), encrypted content
     # (OpenAI, OpenRouter) or tool call signature (Gemini), then the reply replayed verbatim with

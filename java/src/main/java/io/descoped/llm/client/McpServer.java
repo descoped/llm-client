@@ -23,15 +23,19 @@ import org.jspecify.annotations.Nullable;
  * @param url the server's absolute {@code https://} URL
  * @param authorization the OAuth access token the server takes, of kind {@code oauth_bearer}
  * @param allowedTools the only tools of the server the model may call; all when {@code null}
+ * @param deferLoading {@code true} keeps the server's tools out of the model's context until a
+ *     {@link ProviderTool.ToolSearch} finds them; the wire carries it only when {@code true}
  */
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record McpServer(
         String name,
         String url,
         @Nullable ProviderCredential authorization,
-        @Nullable List<String> allowedTools) {
+        @Nullable List<String> allowedTools,
+        @Nullable Boolean deferLoading) {
 
-    private static final Set<String> KNOWN_FIELDS = Set.of("name", "url", "allowed_tools");
+    private static final Set<String> KNOWN_FIELDS =
+            Set.of("name", "url", "allowed_tools", "defer_loading");
 
     static {
         McpTokens.install(McpServer::token);
@@ -51,9 +55,10 @@ public record McpServer(
      * @param url the server's absolute {@code https://} URL
      */
     public McpServer(String name, String url) {
-        this(name, url, null, null);
+        this(name, url, null, null, null);
     }
 
+    
     /**
      * Returns a copy with {@link #authorization()} set. The credential stays the caller's.
      *
@@ -61,7 +66,7 @@ public record McpServer(
      * @return copy
      */
     public McpServer withAuthorization(ProviderCredential authorization) {
-        return new McpServer(name, url, authorization, allowedTools);
+        return new McpServer(name, url, authorization, allowedTools, deferLoading);
     }
 
     /**
@@ -71,7 +76,18 @@ public record McpServer(
      * @return copy
      */
     public McpServer withAllowedTools(List<String> allowedTools) {
-        return new McpServer(name, url, authorization, allowedTools);
+        return new McpServer(name, url, authorization, allowedTools, deferLoading);
+    }
+
+    /**
+     * Returns a copy with {@link #deferLoading()} set.
+     *
+     * @param deferLoading {@code true} keeps the server's tools out of the model's context until a
+     *     {@link ProviderTool.ToolSearch} finds them
+     * @return copy
+     */
+    public McpServer withDeferLoading(boolean deferLoading) {
+        return new McpServer(name, url, authorization, allowedTools, deferLoading);
     }
 
     /**
@@ -84,6 +100,9 @@ public record McpServer(
                 JsonValue.objectBuilder().put("name", name).put("url", url);
         if (allowedTools != null) {
             b.put("allowed_tools", JsonValue.fromJava(allowedTools));
+        }
+        if (deferLoading != null) {
+            b.put("defer_loading", deferLoading);
         }
         return b.build();
     }
@@ -101,7 +120,8 @@ public record McpServer(
                 fields.string("name"),
                 fields.string("url"),
                 null,
-                fields.optionalStrings("allowed_tools"));
+                fields.optionalStrings("allowed_tools"),
+                fields.optionalBoolean("defer_loading"));
     }
 
     @Override
@@ -110,12 +130,13 @@ public record McpServer(
                 && name.equals(that.name)
                 && url.equals(that.url)
                 && Objects.equals(allowedTools, that.allowedTools)
+                && Objects.equals(deferLoading, that.deferLoading)
                 && (authorization == null) == (that.authorization == null);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(name, url, allowedTools, authorization == null);
+        return Objects.hash(name, url, allowedTools, deferLoading, authorization == null);
     }
 
     @Override
@@ -128,6 +149,8 @@ public record McpServer(
                 + (authorization == null ? "null" : authorization.redactedString())
                 + ", allowedTools="
                 + allowedTools
+                + ", deferLoading="
+                + deferLoading
                 + "]";
     }
 

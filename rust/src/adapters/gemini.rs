@@ -760,6 +760,12 @@ fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
                 json!({ "fileSearch": wire })
             }
             ProviderTool::Mcp(mcp) => mcp_servers(mcp)?,
+            // Refused pre-flight (spec §2.5 step 5): generateContent has no tool search.
+            ProviderTool::ToolSearch(_) => {
+                return Err(LlmProviderError::CapabilityUnsupported {
+                    capability: tool.capability(),
+                });
+            }
         });
     }
     if let Some(computer_use) = &request.computer_use {
@@ -1170,6 +1176,7 @@ fn parse_gemini_body(val: &Value, fallback_model: &str) -> Result<LlmResponse, L
                     name,
                     input,
                     toolset: None,
+                    namespace: None,
                     signature: sig,
                 });
             } else if let Some(text) = p.get("text").and_then(Value::as_str)
@@ -1297,6 +1304,7 @@ impl GeminiStreamTranslator {
                             id,
                             name,
                             toolset: None,
+                            namespace: None,
                         });
                         chunks.push(StreamingChunk::ToolUseDelta {
                             partial_args: args_str,

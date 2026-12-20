@@ -1,6 +1,6 @@
 ---
 title: Provider tools
-description: Let the provider search the web, read pages, run code, search your files and call MCP servers itself, and read its sources.
+description: Let the provider search the web, read pages, run code, search your files, call MCP servers and find your tools itself, and read its sources.
 order: 7
 section: Core
 ---
@@ -19,6 +19,7 @@ it writes the answer, inside the same call. Your code runs nothing and sends no 
 | `code_execution` | Runs code the model writes, in a container | `anthropic`, `openai`, `gemini` |
 | `file_search` | Searches files you have given the provider | `openai`, `gemini` |
 | `mcp` | Lists the tools of remote MCP servers and calls them | `anthropic`, `openai`, `gemini` |
+| `tool_search` | Finds your deferred tools and loads them into the model's context | `anthropic`, `openai` |
 
 A kind a provider does not have is refused with `capability_unsupported` before the network, and each kind may be given
 once. Not every model of a provider can use its tools. Such a model refuses with a `400`, which surfaces as `status`.
@@ -219,6 +220,65 @@ The request body sent to the provider holds a copy of the token, which closing t
 
 On `openai` the calls run without asking for approval, because naming the server is the consent; `allowed_tools`
 narrows it. `gemini` takes no `allowed_tools`, and through Vertex AI it has no MCP servers.
+
+## Tool search
+
+A request can offer many tools while the model sees only the ones it needs. Mark a tool with `defer_loading=True` and
+add `ToolSearch()`: the provider leaves deferred tools out of the model's context, searches them when the model asks,
+and loads the ones it finds. `anthropic` and `openai` have it; the other kinds refuse it before the network.
+
+```python
+import asyncio
+import os
+
+from descoped_llm_client import LlmRequest, Message, ProviderToolBlock, ToolDefinition, ToolSearch, openai
+
+CITY = {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}
+TOOLS = [
+    ToolDefinition("get_weather", "Return the current weather for a city.", CITY, defer_loading=True),
+    ToolDefinition("get_time", "Return the local time in a city.", CITY, defer_loading=True),
+    ToolDefinition("get_population", "Return the population of a city.", CITY, defer_loading=True),
+]
+
+
+async def main() -> None:
+    messages = [Message.user("What is the weather in Oslo? Use your tools.")]
+    async with openai(os.environ["OPENAI_API_KEY"]) as provider:
+        first = await provider.dispatch(
+            LlmRequest(model="gpt-6-luna", messages=messages, max_tokens=1024,
+                       tools=TOOLS, provider_tools=[ToolSearch()])
+        )
+        for block in first.content:
+            if isinstance(block, ProviderToolBlock):
+                print(f"tool: {block.data['type']}")
+        call = first.tool_uses[0]
+        print(f"call: {call.name} {call.input} namespace={call.namespace}")
+
+        messages += [first.to_assistant_message(), Message.tool_result(call, "Sunny, 3 C")]
+        second = await provider.dispatch(
+            LlmRequest(model="gpt-6-luna", messages=messages, max_tokens=1024,
+                       tools=TOOLS, provider_tools=[ToolSearch()])
+        )
+    print(second.text)
+
+
+asyncio.run(main())
+```
+
+One run printed:
+
+```text
+tool: tool_search_call
+tool: tool_search_output
+call: get_weather {'city': 'Oslo'} namespace=get_weather
+It’s sunny in Oslo, with a temperature of 3°C.
+```
+
+The search and what it found come back as `provider_tool` blocks; you run the loaded tool as any other. On `openai` the
+call has a `namespace`, and OpenAI refuses the call back without it, so send the answer back with
+`to_assistant_message()`. A deferred tool or MCP server (`McpServer.defer_loading`) in a request without `ToolSearch()`
+is refused with `configuration`, because nothing could load it. On `anthropic` the search is BM25 over the tools' names
+and descriptions.
 
 ## Options
 

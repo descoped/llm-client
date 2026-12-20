@@ -465,6 +465,7 @@ async fn run_smoke_target(
                 input,
                 toolset: _,
                 signature: _,
+                namespace: _,
             } => {
                 if id.trim().is_empty() {
                     return Err(format!(
@@ -1855,6 +1856,83 @@ async fn run_edges(
                     return Err(fail("mcp", "turn 2 has no text".into()));
                 }
                 report(target_name, model, "mcp", &[&turn1.usage, &turn2.usage]);
+            }
+        }
+    }
+
+    // tool_search: three deferred tools behind the provider's tool search; the model must find
+    // and call the weather tool, and the answer goes back whole with the result. OpenAI takes the
+    // call back only with its namespace.
+    if matches!(vendor.kind, ProviderKind::Anthropic | ProviderKind::Openai) {
+        let deferred = |tool: ToolDefinition| ToolDefinition {
+            defer_loading: Some(true),
+            ..tool
+        };
+        let other = |name: &str, description: &str| {
+            deferred(ToolDefinition::new(
+                name,
+                description,
+                json!({
+                    "type": "object",
+                    "properties": { "city": { "type": "string" } },
+                    "required": ["city"],
+                    "additionalProperties": false
+                }),
+            ))
+        };
+        let tools = vec![
+            deferred(weather_tool_definition()),
+            other("get_stock_price", "Return the price of a stock."),
+            other("send_email", "Send an email."),
+        ];
+        let mut messages = vec![Message::user(
+            "What is the weather in Oslo? Use your tools.",
+        )];
+        let turn1 = LlmRequest::new(model, messages.clone(), 1024)
+            .with_tools(tools.clone())
+            .with_provider_tools(vec![ProviderTool::tool_search()]);
+        match direct.dispatch(turn1, &cancel).await {
+            Err(e) if refused_by_model(&e) => report_refused(target_name, model, "tool_search", &e),
+            Err(e) => return Err(fail("tool_search", format!("turn 1 dispatch failed: {e}"))),
+            Ok(turn1) => {
+                if !has_provider_tool(&turn1) {
+                    return Err(fail(
+                        "tool_search",
+                        "turn 1 has no provider_tool block".into(),
+                    ));
+                }
+                let Some(call) = turn1
+                    .tool_uses()
+                    .into_iter()
+                    .find(|call| call.name == WEATHER_TOOL_NAME)
+                else {
+                    return Err(fail(
+                        "tool_search",
+                        "turn 1 did not call get_weather".into(),
+                    ));
+                };
+                let result = ContentBlock::tool_result(call.id, "Sunny, 3 C");
+                messages.push(turn1.to_assistant_message());
+                messages.push(
+                    Message::tool_results(vec![result])
+                        .map_err(|e| fail("tool_search", e.to_string()))?,
+                );
+                let turn2 = LlmRequest::new(model, messages, 1024)
+                    .with_tools(tools)
+                    .with_provider_tools(vec![ProviderTool::tool_search()]);
+                let turn2 = direct
+                    .dispatch(turn2, &cancel)
+                    .await
+                    .map_err(|e| fail("tool_search", format!("turn 2 dispatch failed: {e}")))?;
+                if collect_text(&turn2.content).trim().is_empty() {
+                    return Err(fail("tool_search", "turn 2 has no text".into()));
+                }
+                report(
+                    target_name,
+                    model,
+                    "tool_search",
+                    &[&turn1.usage, &turn2.usage],
+                );
             }
         }
     }

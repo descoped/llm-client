@@ -29,9 +29,9 @@ or `unspecified`). It is safe for health checks, logs, and status output because
 ## Capability
 
 A closed `ProviderCapability` value (`basic_completion`, `streaming`, `tool_use`, `structured_outputs`,
-`multi_turn_reasoning`, `prompt_caching`, `web_search`, `web_fetch`, `code_execution`, `file_search`, `mcp`, or
-`computer_use`) advertised by a provider. Preflight rejects requests that need an unadvertised capability with
-`capability_unsupported` before any network call. See [Providers](guide/providers.md).
+`multi_turn_reasoning`, `prompt_caching`, `web_search`, `web_fetch`, `code_execution`, `file_search`, `mcp`,
+`tool_search`, or `computer_use`) advertised by a provider. Preflight rejects requests that need an unadvertised
+capability with `capability_unsupported` before any network call. See [Providers](guide/providers.md).
 
 ## Cassette
 
@@ -143,7 +143,7 @@ credentials. See [Providers](guide/providers.md).
 ## Provider tool
 
 A tool the provider runs on its own servers during a call (`ProviderTool`: `web_search`, `web_fetch`,
-`code_execution`, `file_search` or `mcp`), as opposed to a `ToolDefinition`, which your code runs. See
+`code_execution`, `file_search`, `mcp` or `tool_search`), as opposed to a `ToolDefinition`, which your code runs. See
 [Provider tools](guide/provider-tools.md).
 
 ## Reasoning signature

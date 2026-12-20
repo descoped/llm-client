@@ -1296,9 +1296,9 @@ mod tests {
         // anthropic has no embeddings, no speech to text and no images; only gemini has text to
         // speech).
         for (id, exchanges) in [
-            ("smoke/openai", 47),
+            ("smoke/openai", 49),
             ("smoke/gemini", 50),
-            ("smoke/anthropic", 44),
+            ("smoke/anthropic", 46),
             ("smoke/openrouter", 6),
             ("smoke/azure", 6),
             ("smoke/compat", 6),

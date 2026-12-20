@@ -68,6 +68,11 @@ export type ContentBlock =
       /** The provider's own mark of a call that belongs to its computer use, not to `tools`. */
       readonly toolset?: string;
       readonly signature?: string;
+      /**
+       * OpenAI's namespace of a call to a tool that tool search loaded, which OpenAI requires back
+       * with the call.
+       */
+      readonly namespace?: string;
     }
   | {
       readonly kind: "tool_result";
@@ -203,6 +208,10 @@ export interface ToolDefinition {
   readonly input_schema: JsonValue;
   /** Whether the provider must hold the arguments to the schema; unset leaves the choice to the adapter. */
   readonly strict?: boolean;
+  /**
+   * `true` keeps the tool out of the model's context until a `tool_search` provider tool finds it.
+   */
+  readonly defer_loading?: boolean;
 }
 
 /** An approximate place to search from. */
@@ -232,13 +241,19 @@ export interface McpServer {
   readonly authorization?: ProviderCredential;
   /** The only tools of the server the model may call; all when absent. */
   readonly allowed_tools?: readonly string[];
+  /**
+   * `true` keeps the server's tools out of the model's context until a `tool_search` provider
+   * tool finds them.
+   */
+  readonly defer_loading?: boolean;
 }
 
 /**
  * A tool the provider runs itself (`spec/v0.1.md` §2.4): a search of the web, reading pages by
  * their address, running code the model writes, a search of files the caller has given the
- * provider, or the tools of remote MCP servers. A provider refuses an option it has no field for.
- * A tool takes `allowed_domains` or `blocked_domains`, not both.
+ * provider, the tools of remote MCP servers, or a search of the caller's deferred tools. A provider
+ * refuses an option it has no field for. A tool takes `allowed_domains` or `blocked_domains`, not
+ * both.
  */
 export type ProviderTool =
   | {
@@ -273,6 +288,13 @@ export type ProviderTool =
       readonly kind: "mcp";
       /** The servers the provider connects to, lists the tools of and calls itself. */
       readonly servers: readonly McpServer[];
+    }
+  | {
+      /**
+       * The model searches the deferred tools and MCP servers (`defer_loading`) and loads the
+       * ones it needs.
+       */
+      readonly kind: "tool_search";
     };
 
 /** The screen the caller has for the model. */
@@ -637,6 +659,7 @@ export type ProviderCapability =
   | "code_execution"
   | "file_search"
   | "mcp"
+  | "tool_search"
   | "computer_use";
 
 export const ALL_PROVIDER_CAPABILITIES: readonly ProviderCapability[] = [
@@ -651,6 +674,7 @@ export const ALL_PROVIDER_CAPABILITIES: readonly ProviderCapability[] = [
   "code_execution",
   "file_search",
   "mcp",
+  "tool_search",
   "computer_use",
 ] as const;
 
@@ -712,6 +736,7 @@ export type StreamingChunk =
       readonly id: string;
       readonly name: string;
       readonly toolset?: string;
+      readonly namespace?: string;
     }
   | { readonly kind: "tool_use_delta"; readonly partial_args: string }
   | { readonly kind: "tool_use_signature"; readonly signature: string }
@@ -934,7 +959,15 @@ const CONTENT_IMAGE_KEYS = new Set(["kind", "source"]);
 const CONTENT_DOCUMENT_KEYS = new Set(["kind", "source", "filename"]);
 const SOURCE_BASE64_KEYS = new Set(["kind", "media_type", "data"]);
 const SOURCE_URL_KEYS = new Set(["kind", "url"]);
-const CONTENT_TOOL_USE_KEYS = new Set(["kind", "id", "name", "input", "toolset", "signature"]);
+const CONTENT_TOOL_USE_KEYS = new Set([
+  "kind",
+  "id",
+  "name",
+  "input",
+  "toolset",
+  "signature",
+  "namespace",
+]);
 const CONTENT_TOOL_RESULT_KEYS = new Set([
   "kind",
   "tool_use_id",
@@ -1030,6 +1063,7 @@ export function parseContentBlock(value: unknown): ContentBlock {
       rejectUnknownKeys(obj, CONTENT_TOOL_USE_KEYS, "ContentBlock.tool_use");
       const sig = optionalString(obj, "signature", "ContentBlock.tool_use");
       const toolset = optionalString(obj, "toolset", "ContentBlock.tool_use");
+      const namespace = optionalString(obj, "namespace", "ContentBlock.tool_use");
       return {
         kind: "tool_use",
         id: requireString(obj, "id", "ContentBlock.tool_use"),
@@ -1037,6 +1071,7 @@ export function parseContentBlock(value: unknown): ContentBlock {
         input: requireJsonObject(obj, "input", "ContentBlock.tool_use"),
         ...(toolset !== undefined ? { toolset } : {}),
         ...(sig !== undefined ? { signature: sig } : {}),
+        ...(namespace !== undefined ? { namespace } : {}),
       };
     }
     case "tool_result":
@@ -1092,7 +1127,7 @@ export function parseMessage(value: unknown): Message {
   return { role, content: rawContent.map(parseContentBlock) };
 }
 
-const TOOL_DEF_KEYS = new Set(["name", "description", "input_schema", "strict"]);
+const TOOL_DEF_KEYS = new Set(["name", "description", "input_schema", "strict", "defer_loading"]);
 
 export function parseToolDefinition(value: unknown): ToolDefinition {
   const obj = assertObject(value, "ToolDefinition");
@@ -1104,6 +1139,9 @@ export function parseToolDefinition(value: unknown): ToolDefinition {
     ...(obj["strict"] !== undefined && obj["strict"] !== null
       ? { strict: requireBoolean(obj, "strict", "ToolDefinition") }
       : {}),
+    ...(obj["defer_loading"] !== undefined && obj["defer_loading"] !== null
+      ? { defer_loading: requireBoolean(obj, "defer_loading", "ToolDefinition") }
+      : {}),
   };
 }
 
@@ -1111,7 +1149,8 @@ const CODE_EXECUTION_KEYS = new Set(["kind", "container"]);
 const FILE_SEARCH_KEYS = new Set(["kind", "stores", "max_results", "filter"]);
 const MCP_KEYS = new Set(["kind", "servers"]);
 /** No `authorization`: the token is never part of the JSON form, so decoding refuses the key. */
-const MCP_SERVER_KEYS = new Set(["name", "url", "allowed_tools"]);
+const MCP_SERVER_KEYS = new Set(["name", "url", "allowed_tools", "defer_loading"]);
+const TOOL_SEARCH_KEYS = new Set(["kind"]);
 const WEB_SEARCH_KEYS = new Set([
   "kind",
   "max_uses",
@@ -1172,6 +1211,9 @@ function parseMcpServer(value: unknown): McpServer {
     name: requireString(obj, "name", label),
     url: requireString(obj, "url", label),
     ...(allowed_tools !== undefined ? { allowed_tools } : {}),
+    ...(obj["defer_loading"] !== undefined && obj["defer_loading"] !== null
+      ? { defer_loading: requireBoolean(obj, "defer_loading", label) }
+      : {}),
   };
 }
 
@@ -1238,6 +1280,9 @@ export function parseProviderTool(value: unknown): ProviderTool {
       }
       return { kind, servers: servers.map(parseMcpServer) };
     }
+    case "tool_search":
+      rejectUnknownKeys(obj, TOOL_SEARCH_KEYS, label);
+      return { kind };
     default:
       throw LlmClientError.configuration(`unknown ProviderTool kind '${kind}'`);
   }
@@ -1936,7 +1981,7 @@ const CHUNK_TEXT_KEYS = new Set(["kind", "text"]);
 const CHUNK_SIG_KEYS = new Set(["kind", "signature"]);
 const CHUNK_ENC_KEYS = new Set(["kind", "encrypted"]);
 const CHUNK_DATA_KEYS = new Set(["kind", "data"]);
-const CHUNK_TU_START_KEYS = new Set(["kind", "id", "name", "toolset"]);
+const CHUNK_TU_START_KEYS = new Set(["kind", "id", "name", "toolset", "namespace"]);
 const CHUNK_TU_DELTA_KEYS = new Set(["kind", "partial_args"]);
 const CHUNK_STOP_KEYS = new Set(["kind"]);
 const CHUNK_CITATION_KEYS = new Set(["kind", "citation"]);
@@ -1991,11 +2036,13 @@ export function parseStreamingChunk(value: unknown): StreamingChunk {
     case "tool_use_start": {
       rejectUnknownKeys(obj, CHUNK_TU_START_KEYS, "StreamingChunk.tool_use_start");
       const toolset = optionalString(obj, "toolset", "StreamingChunk.tool_use_start");
+      const namespace = optionalString(obj, "namespace", "StreamingChunk.tool_use_start");
       return {
         kind: "tool_use_start",
         id: requireString(obj, "id", "StreamingChunk.tool_use_start"),
         name: requireString(obj, "name", "StreamingChunk.tool_use_start"),
         ...(toolset !== undefined ? { toolset } : {}),
+        ...(namespace !== undefined ? { namespace } : {}),
       };
     }
     case "tool_use_delta":

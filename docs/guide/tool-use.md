@@ -94,6 +94,10 @@ A result can also carry `data`, a JSON object with a provider's own fields, whic
   network. Left unset, the OpenAI-family adapters set it from `is_strict_conformant(tool.input_schema)`, and `anthropic`
   sends nothing. Some hosts behind OpenRouter refuse a request that mixes strict and other tools; set `strict` to
   `false` on all of them there.
+- **Deferred tools.** `ToolDefinition.defer_loading: true` keeps a tool out of the model's context until the provider's
+  tool search finds it, which needs a `tool_search` provider tool in the same request; see
+  [Provider tools](provider-tools.md#tool-search). A call to such a tool on `openai` has a `namespace`, which
+  `to_assistant_message()` keeps for the next turn.
 - **Gemini minted IDs and tool-name lookup.** When Gemini omits `functionCall.id`, the adapter mints
   `gemini:<name>:<uuid>` locally so results correlate, then strips minted IDs on replay, also when the tool name
   contains a colon (`ns:get_weather`). It recovers each
