@@ -219,7 +219,11 @@
         "vectors/request/err-provider-options-not-an-object",
         "vectors/request/err-embedding-provider-options-not-an-object",
         "vectors/request/err-transcription-provider-options-not-an-object",
-        "vectors/request/err-image-provider-options-not-an-object"
+        "vectors/request/err-image-provider-options-not-an-object",
+        "vectors/request/err-speech-unknown-key",
+        "vectors/request/err-speech-unknown-format",
+        "vectors/request/err-speech-without-format",
+        "vectors/request/err-speech-provider-options-not-an-object"
       ]
     },
     {
@@ -974,6 +978,44 @@
       ]
     },
     {
+      "name": "wire-speech",
+      "layer": "wire",
+      "file": "wire/speech.json",
+      "cases": [
+        "wire/speech/compat-wav",
+        "wire/speech/compat-every-field",
+        "wire/speech/compat-octet-stream",
+        "wire/speech/compat-no-content-type",
+        "wire/speech/compat-type-in-capitals",
+        "wire/speech/err-compat-not-audio",
+        "wire/speech/err-compat-empty",
+        "wire/speech/err-compat-format-refused",
+        "wire/speech/azure-deployment",
+        "wire/speech/openrouter-pcm",
+        "wire/speech/err-openrouter-voice-required",
+        "wire/speech/gemini-wav",
+        "wire/speech/gemini-every-field",
+        "wire/speech/gemini-mp3",
+        "wire/speech/gemini-body-over-32mib",
+        "wire/speech/err-gemini-cut-off",
+        "wire/speech/err-gemini-no-audio",
+        "wire/speech/err-gemini-unknown-voice",
+        "wire/speech/absent-openai",
+        "wire/speech/absent-anthropic",
+        "wire/speech/absent-gemini-gcp-adc",
+        "wire/speech/err-blank-model",
+        "wire/speech/err-empty-input",
+        "wire/speech/err-empty-voice",
+        "wire/speech/err-empty-instructions",
+        "wire/speech/err-speed-zero",
+        "wire/speech/err-speed-negative",
+        "wire/speech/err-gemini-speed",
+        "wire/speech/err-provider-options-replace-a-field",
+        "wire/speech/err-already-cancelled",
+        "wire/speech/err-closed"
+      ]
+    },
+    {
       "name": "wire-transcription",
       "layer": "wire",
       "file": "wire/transcription.json",
@@ -1154,6 +1196,11 @@
     },
     {
       "case": "wire/images/err-closed",
+      "languages": ["rust"],
+      "reason": "Rust has no close (spec §2.5): the provider is dropped, and ownership makes a later call a compile error"
+    },
+    {
+      "case": "wire/speech/err-closed",
       "languages": ["rust"],
       "reason": "Rust has no close (spec §2.5): the provider is dropped, and ownership makes a later call a compile error"
     }

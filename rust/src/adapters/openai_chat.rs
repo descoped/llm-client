@@ -2,7 +2,7 @@ use crate::adapters::multipart::Body;
 use crate::adapters::provider_options::with_options;
 use crate::adapters::{
     DEFAULT_DOCUMENT_NAME, embeddings, encode_path_segment, encode_query_value, images,
-    is_openai_quota_code, media_url, parse_openai_error, parse_openai_models_list, put,
+    is_openai_quota_code, media_url, parse_openai_error, parse_openai_models_list, put, speech,
     tool_result_output, transcription, url_citation, wire_location,
 };
 use crate::cassette::jcs_canonicalize;
@@ -13,15 +13,17 @@ use crate::egress::{
 use crate::error::{LlmProviderError, RateLimitReason};
 use crate::profile::{ProviderKind, ProviderProfile, ReasoningField};
 use crate::provider::{
-    ChunkStream, ClientOptions, Embedder, ImageGenerator, LlmProvider, Transcriber, preflight_check,
+    ChunkStream, ClientOptions, Embedder, ImageGenerator, LlmProvider, SpeechGenerator,
+    Transcriber, preflight_check,
 };
 use crate::schema::is_strict_conformant;
 use crate::sse::SseEvent;
 use crate::types::{
     Citation, ContentBlock, EmbeddingRequest, EmbeddingResponse, FinishReason, ImageRequest,
     ImageResponse, ImageUsage, LlmRequest, LlmResponse, ModelInfo, ProviderCapability,
-    ProviderTool, ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice,
-    TranscriptionRequest, TranscriptionResponse, TranscriptionUsage, UpstreamRoute,
+    ProviderTool, ResponseFormat, Role, SafetyCategory, SpeechRequest, SpeechResponse, SpeechUsage,
+    StreamingChunk, TokenUsage, ToolChoice, TranscriptionRequest, TranscriptionResponse,
+    TranscriptionUsage, UpstreamRoute,
 };
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
@@ -333,6 +335,10 @@ impl LlmProvider for OpenAiChatProvider {
         Some(self.connection.clone())
     }
 
+    fn speech_generator(&self) -> Option<Arc<dyn SpeechGenerator>> {
+        Some(self.connection.clone())
+    }
+
     fn min_output_tokens(&self) -> u32 {
         1
     }
@@ -506,6 +512,34 @@ impl ImageGenerator for Connection {
                 },
                 |raw_body| images::parse_openai(raw_body, &request, is_openrouter),
                 |response| response.usage.and_then(ImageUsage::tokens),
+            )
+            .await
+    }
+}
+
+#[async_trait::async_trait]
+impl SpeechGenerator for Connection {
+    async fn generate_speech(
+        &self,
+        request: SpeechRequest,
+        cancel: &CancellationToken,
+    ) -> Result<SpeechResponse, LlmProviderError> {
+        speech::preflight(self.profile.kind(), &request, cancel)?;
+        let openrouter = self.dialect == ChatDialect::OpenRouter;
+        let preferences = &self.egress.options().openrouter_provider_preferences;
+        let preferences = preferences.as_ref().filter(|_| openrouter);
+        let body = Body::Json(speech::openai_body(&request, preferences)?);
+        let url = self.endpoint_url("audio/speech")?;
+        self.egress
+            .unary_typed(
+                cancel,
+                &CallSpec::generate_speech(&request.model),
+                |client| self.post(client, &url, &body),
+                |resp| self.classify_error(resp, &request.model),
+                |content_type, raw_body| {
+                    speech::parse_audio(content_type, raw_body, request.format)
+                },
+                |response| response.usage.and_then(SpeechUsage::tokens),
             )
             .await
     }

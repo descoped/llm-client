@@ -1317,6 +1317,82 @@
       }
     },
     {
+      "id": "generate-speech",
+      "description": "Speech from a server of your own is an inference, with a name of our own. It counts no tokens.",
+      "events": [
+        {
+          "attempt_end": {
+            "call_id": 1,
+            "operation": "generate_speech",
+            "provider": "local",
+            "provider_kind": "openai_compatible",
+            "model": "qwen3-tts",
+            "attempt": 1,
+            "duration_ms": 1000,
+            "safe_headers": {},
+            "http_status": 200
+          }
+        },
+        {
+          "call_end": {
+            "call_id": 1,
+            "operation": "generate_speech",
+            "provider": "local",
+            "provider_kind": "openai_compatible",
+            "model": "qwen3-tts",
+            "outcome": "ok",
+            "duration_ms": 1250,
+            "attempts": 1
+          }
+        }
+      ],
+      "expected": {
+        "spans": [
+          {
+            "name": "speech_generation qwen3-tts",
+            "kind": "client",
+            "status": "unset",
+            "duration_seconds": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "speech_generation",
+              "gen_ai.provider.name": "openai_compatible",
+              "gen_ai.request.model": "qwen3-tts",
+              "io.descoped.llm_client.profile": "local",
+              "io.descoped.llm_client.outcome": "ok",
+              "io.descoped.llm_client.attempts": 1
+            }
+          }
+        ],
+        "measurements": [
+          {
+            "name": "io.descoped.llm_client.attempt.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.0,
+            "attributes": {
+              "gen_ai.operation.name": "speech_generation",
+              "gen_ai.provider.name": "openai_compatible",
+              "gen_ai.request.model": "qwen3-tts",
+              "io.descoped.llm_client.profile": "local",
+              "http.response.status_code": 200
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "speech_generation",
+              "gen_ai.provider.name": "openai_compatible",
+              "gen_ai.request.model": "qwen3-tts",
+              "io.descoped.llm_client.profile": "local"
+            }
+          }
+        ]
+      }
+    },
+    {
       "id": "list-models",
       "description": "Listing models is no inference: a span and the attempt metrics, and no gen_ai metric.",
       "events": [

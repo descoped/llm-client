@@ -153,6 +153,10 @@ impl CallSpec {
         Self::new(Operation::GenerateImage, Some(model))
     }
 
+    pub(crate) fn generate_speech(model: &str) -> Self {
+        Self::new(Operation::GenerateSpeech, Some(model))
+    }
+
     /// The most bytes a `2xx` body of this call may have (spec §6.1).
     fn body_limit(&self) -> usize {
         match self.operation {
@@ -160,7 +164,9 @@ impl CallSpec {
             | Operation::DispatchStream
             | Operation::ListModels
             | Operation::Transcribe => MAX_RESPONSE_BODY_BYTES,
-            Operation::Embed | Operation::GenerateImage => MAX_DATA_RESPONSE_BODY_BYTES,
+            Operation::Embed | Operation::GenerateImage | Operation::GenerateSpeech => {
+                MAX_DATA_RESPONSE_BODY_BYTES
+            }
         }
     }
 
@@ -547,7 +553,7 @@ impl HttpEgress {
         &self,
         cancel: &CancellationToken,
         call: &CallSpec,
-        mut build_req: B,
+        build_req: B,
         classify: C,
         parse: P,
         usage: U,
@@ -556,6 +562,34 @@ impl HttpEgress {
         B: FnMut(&Client) -> Result<reqwest::RequestBuilder, LlmProviderError>,
         C: Fn(&ErrorResponse<'_>) -> LlmProviderError + Sync,
         P: FnOnce(&[u8]) -> Result<T, LlmProviderError>,
+        U: FnOnce(&T) -> Option<TokenUsage>,
+    {
+        self.unary_typed(
+            cancel,
+            call,
+            build_req,
+            classify,
+            |_, body| parse(body),
+            usage,
+        )
+        .await
+    }
+
+    /// As [`Self::unary`], for an answer whose `Content-Type` says what its body is: `parse` gets the header,
+    /// `None` when there is none or it is not text.
+    pub(crate) async fn unary_typed<T, B, C, P, U>(
+        &self,
+        cancel: &CancellationToken,
+        call: &CallSpec,
+        mut build_req: B,
+        classify: C,
+        parse: P,
+        usage: U,
+    ) -> Result<T, LlmProviderError>
+    where
+        B: FnMut(&Client) -> Result<reqwest::RequestBuilder, LlmProviderError>,
+        C: Fn(&ErrorResponse<'_>) -> LlmProviderError + Sync,
+        P: FnOnce(Option<&str>, &[u8]) -> Result<T, LlmProviderError>,
         U: FnOnce(&T) -> Option<TokenUsage>,
     {
         let bounds = Bounds {
@@ -570,6 +604,11 @@ impl HttpEgress {
                 return Err(LlmProviderError::Cancelled);
             }
             let remaining = self.remaining(bounds)?;
+            let content_type = resp
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok())
+                .map(ToOwned::to_owned);
             let body = read_body(
                 resp,
                 cancel,
@@ -578,7 +617,7 @@ impl HttpEgress {
                 bounds.phase,
             )
             .await?;
-            parse(&body)
+            parse(content_type.as_deref(), &body)
         }
         .await;
         match &result {

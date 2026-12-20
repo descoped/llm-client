@@ -1280,6 +1280,146 @@ pub struct ImageResponse {
     pub upstream_route: Option<UpstreamRoute>,
 }
 
+/// The audio format of a [`SpeechRequest`] (`spec/v0.1.md` §7.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpeechFormat {
+    Wav,
+    /// 16-bit samples without a header.
+    Pcm,
+    Mp3,
+}
+
+impl SpeechFormat {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Wav => "wav",
+            Self::Pcm => "pcm",
+            Self::Mp3 => "mp3",
+        }
+    }
+
+    /// The media type of the format, for an answer that does not state one.
+    pub(crate) fn media_type(self) -> &'static str {
+        match self {
+            Self::Wav => "audio/wav",
+            Self::Pcm => "audio/pcm",
+            Self::Mp3 => "audio/mpeg",
+        }
+    }
+}
+
+/// A text to read aloud with `SpeechGenerator::generate_speech` (`spec/v0.1.md` §7.5).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpeechRequest {
+    pub model: String,
+    /// The text to read.
+    pub input: String,
+    /// Required: the providers' defaults differ.
+    pub format: SpeechFormat,
+    /// The provider's name for a voice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<String>,
+    /// How to speak: tone, pace, accent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
+    /// How fast, `1.0` being the model's own pace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<f64>,
+    /// Settings of the provider that the request has no field for, by its own names (`spec/v0.1.md` §7).
+    #[serde(
+        default,
+        skip_serializing_if = "Map::is_empty",
+        deserialize_with = "null_as_default"
+    )]
+    pub provider_options: Map<String, Value>,
+}
+
+impl SpeechRequest {
+    pub fn new(model: impl Into<String>, input: impl Into<String>, format: SpeechFormat) -> Self {
+        Self {
+            model: model.into(),
+            input: input.into(),
+            format,
+            voice: None,
+            instructions: None,
+            speed: None,
+            provider_options: Map::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn with_voice(mut self, voice: impl Into<String>) -> Self {
+        self.voice = Some(voice.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_instructions(mut self, instructions: impl Into<String>) -> Self {
+        self.instructions = Some(instructions.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_speed(mut self, speed: f64) -> Self {
+        self.speed = Some(speed);
+        self
+    }
+
+    /// Adds settings of the provider that the request has no field for. They cannot replace a field.
+    #[must_use]
+    pub fn with_provider_options(mut self, options: Map<String, Value>) -> Self {
+        self.provider_options = options;
+        self
+    }
+}
+
+/// What the provider counted for one `generate_speech` call.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpeechUsage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_tokens: Option<u64>,
+}
+
+impl SpeechUsage {
+    /// The token counts; `None` when the provider reports none.
+    pub(crate) fn tokens(self) -> Option<TokenUsage> {
+        token_usage(self.input_tokens, self.output_tokens)
+    }
+}
+
+/// The audio of a text read aloud. Its JSON form has the bytes as base64.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpeechResponse {
+    /// Never empty.
+    #[serde(with = "base64_bytes")]
+    pub audio: Vec<u8>,
+    /// As the provider states it, with its parameters, such as `audio/pcm;rate=24000`.
+    pub media_type: String,
+    /// The model the provider names in its answer; `None` when it names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// `None` when the provider reports no count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<SpeechUsage>,
+}
+
+impl std::fmt::Debug for SpeechResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SpeechResponse")
+            .field("audio", &format_args!("<{} bytes>", self.audio.len()))
+            .field("media_type", &self.media_type)
+            .field("model", &self.model)
+            .field("usage", &self.usage)
+            .finish()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LlmResponse {

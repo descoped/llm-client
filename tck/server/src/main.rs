@@ -196,6 +196,12 @@ fn parse_scenario(val: &JsonValue) -> Result<Scenario, String> {
         let headers = string_map(resp_v.get("headers"), true)?;
         let mut body_bytes = if let Some(bj) = resp_v.get("body_json") {
             Some(bj.to_json_string().into_bytes())
+        } else if let Some(encoded) = resp_v.get("body_base64") {
+            let encoded = encoded.as_str().ok_or("body_base64 must be a string")?;
+            Some(
+                multipart::decode_base64(encoded)
+                    .ok_or_else(|| format!("scenario {id}: body_base64 is not base64"))?,
+            )
         } else {
             resp_v
                 .get("body_text")

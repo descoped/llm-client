@@ -713,6 +713,7 @@ impl LlmObserver for RetryReporter {
             Operation::Embed => "embed",
             Operation::Transcribe => "transcribe",
             Operation::GenerateImage => "generate_image",
+            Operation::GenerateSpeech => "generate_speech",
         };
         let outcome = match event.outcome {
             CallOutcome::Ok => "ok",
