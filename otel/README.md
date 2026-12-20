@@ -35,7 +35,8 @@ The attributes and metrics the conventions do not have are named `io.descoped.ll
 ## Span
 
 Each call gives one span, made when the call ends. It starts `duration_ms` earlier, so it covers retries, waiting and
-the whole stream. Its parent is the span that is active where the call runs. A call still running is not visible.
+the whole stream. Its parent is the span that is active where the call ends: for a stream, where the caller reads its
+end or closes it. A call still running is not visible.
 
 The kind is `CLIENT`, and the name is the operation name and the model with a space between them, or the operation name
 alone for `list_models`.

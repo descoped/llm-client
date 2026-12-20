@@ -14,8 +14,8 @@ across all five implementations, see [Changing behaviour](changing-behaviour.md)
 ## Continuous integration
 
 The main workflow in `.github/workflows/ci.yml` runs on manual dispatch, and on pushes or pull requests targeting `main`
-that touch `spec/schemas/**`, `tck/**`, `rust/**`, `ts/**`, `python/**`, `java/**`, `go/**`,
-`otel/**`, or `.github/workflows/ci.yml`, excluding Markdown files (`!**/*.md`) except `ts/README.md` and `python/README.md` (whose
+that touch `spec/schemas/**`, `tck/**`, `rust/**`, `ts/**`, `python/**`, `java/**`, `go/**`, `otel/**`, or
+`.github/workflows/ci.yml`, excluding Markdown files (`!**/*.md`) except `ts/README.md` and `python/README.md` (whose
 quickstart tests parse those README files directly). Changes limited to other Markdown files, `docs/**`, `site/**`,
 `.github/renovate.json`, or `justfile` skip `ci.yml` completely.
 
