@@ -19,6 +19,8 @@ import {
 } from "../provider.js";
 import type { SseEvent } from "../sse.js";
 import {
+  type EmbeddingRequest,
+  type EmbeddingResponse,
   isPlainObject,
   citedText,
   type Citation,
@@ -60,6 +62,7 @@ import {
   wireLocation,
   textAndMedia,
 } from "./shared.js";
+import { preflightEmbed } from "./embeddings.js";
 
 const utf8Encoder = new TextEncoder();
 
@@ -303,6 +306,12 @@ export class AnthropicProvider implements LlmProvider {
     throw LlmClientError.parse(
       `Anthropic models list exceeded maximum of ${MAX_MODEL_LIST_PAGES} pages`,
     );
+  }
+
+  /** Anthropic has no embeddings: refused before the network, after the checks of every call. */
+  async embed(request: EmbeddingRequest, signal?: AbortSignal): Promise<EmbeddingResponse> {
+    preflightEmbed(this, this.#closed, request, false, signal);
+    throw LlmClientError.capabilityUnsupported("embeddings");
   }
 
   close(): void {

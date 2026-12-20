@@ -19,6 +19,11 @@ from descoped_llm_client.adapters._common import (
     set_options,
     sum_token_counts,
 )
+from descoped_llm_client.adapters._embeddings import (
+    gemini_body,
+    parse_gemini_embeddings,
+    preflight_embed,
+)
 from descoped_llm_client.aggregator import cite_last_text
 from descoped_llm_client.credential import (
     ApiKeyCredential,
@@ -29,6 +34,7 @@ from descoped_llm_client.credential import (
 )
 from descoped_llm_client.egress import CallSpec, ChunkStream, ErrorResponse, HttpEgress
 from descoped_llm_client.error import LlmProviderError
+from descoped_llm_client.observed import embed_call_usage
 from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import (
     MAX_MODEL_LIST_PAGES,
@@ -48,6 +54,8 @@ from descoped_llm_client.types import (
     ComputerUse,
     ContentBlock,
     DocumentBlock,
+    EmbeddingRequest,
+    EmbeddingResponse,
     FileSearch,
     FinishReason,
     FinishReasonEndTurn,
@@ -116,6 +124,7 @@ _DEFAULT_CAPABILITIES: frozenset[ProviderCapability] = frozenset(
         ProviderCapability.CODE_EXECUTION,
         ProviderCapability.COMPUTER_USE,
         ProviderCapability.FILE_SEARCH,
+        ProviderCapability.EMBEDDINGS,
     }
 )
 
@@ -186,6 +195,10 @@ class GeminiProvider(LlmProvider):
                 return f"{base}/v1beta/models/{encoded_model}:{action}"
             case _:
                 assert_never(cred)
+
+    def _embeddings_url(self, model: str) -> str:
+        base = self._profile.base_url or GEMINI_DEFAULT_BASE_URL
+        return f"{base}/v1beta/models/{encode_path_segment(model)}:batchEmbedContents"
 
     def _models_url(self, page_token: str | None) -> str:
         base = self._profile.base_url or GEMINI_DEFAULT_BASE_URL
@@ -372,6 +385,26 @@ class GeminiProvider(LlmProvider):
 
         raise LlmProviderError.parse(
             f"Gemini models list exceeded maximum of {MAX_MODEL_LIST_PAGES} pages"
+        )
+
+    async def embed(
+        self,
+        request: EmbeddingRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> EmbeddingResponse:
+        agent_platform = isinstance(self._credential, GcpAdcCredential)
+        req = preflight_embed(self, self._closed, request, cancel, agent_platform=agent_platform)
+        body = gemini_body(req)
+        url = self._embeddings_url(req.model)
+        return await self._egress.unary(
+            cancel,
+            CallSpec.embed(req.model),
+            lambda client: client.build_request(
+                "POST", url, headers=self._headers(stream=False), content=json_body(body)
+            ),
+            lambda resp: _classify_gemini_error(resp, req.model),
+            lambda raw_body: parse_gemini_embeddings(raw_body, req),
+            embed_call_usage,
         )
 
     async def aclose(self) -> None:
@@ -988,7 +1021,6 @@ def _classify_gemini_error(resp: ErrorResponse, model: str) -> LlmProviderError:
         if (
             resp.status == 400
             and err_status == "INVALID_ARGUMENT"
-            and "input token count" in lower
             and "exceeds the maximum number of tokens" in lower
         ):
             return LlmProviderError.context_exceeded(model=model)

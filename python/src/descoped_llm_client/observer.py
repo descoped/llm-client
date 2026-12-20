@@ -19,6 +19,7 @@ class Operation(StrEnum):
     DISPATCH = "dispatch"
     DISPATCH_STREAM = "dispatch_stream"
     LIST_MODELS = "list_models"
+    EMBED = "embed"
 
 
 class RetrySource(StrEnum):

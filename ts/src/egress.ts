@@ -25,6 +25,12 @@ export const MAX_ERROR_BODY_BYTES = 1_048_576;
 export const MAX_RESPONSE_BODY_BYTES = 33_554_432;
 
 /**
+ * The limit of an `embed` answer, whose content is data: the vectors of one full OpenAI call are 118 MiB
+ * as JSON numbers.
+ */
+export const MAX_DATA_RESPONSE_BODY_BYTES = 268_435_456;
+
+/**
  * Node fires a `setTimeout` delay above 2^31-1 ms after 1 ms, so every timer is capped here. About 24.8 days
  * cannot be told apart from a longer limit for an HTTP call.
  */
@@ -630,6 +636,24 @@ export class CallSpec {
   static listModels(): CallSpec {
     return new CallSpec("list_models", undefined);
   }
+
+  static embed(model: string): CallSpec {
+    return new CallSpec("embed", model);
+  }
+
+  /** The most bytes a `2xx` body of this call may have (spec §6.1). */
+  get bodyLimit(): number {
+    switch (this.operation) {
+      case "dispatch":
+      case "dispatch_stream":
+      case "list_models":
+        return MAX_RESPONSE_BODY_BYTES;
+      case "embed":
+        return MAX_DATA_RESPONSE_BODY_BYTES;
+      default:
+        return assertNever(this.operation, "unhandled Operation");
+    }
+  }
 }
 
 /**
@@ -924,10 +948,10 @@ export class HttpEgress {
         signal,
         remaining,
         bounds.phase,
-        MAX_RESPONSE_BODY_BYTES + 1,
+        call.bodyLimit + 1,
       );
-      if (body.length > MAX_RESPONSE_BODY_BYTES) {
-        throw LlmClientError.parse(`response body exceeds ${MAX_RESPONSE_BODY_BYTES} bytes`);
+      if (body.length > call.bodyLimit) {
+        throw LlmClientError.parse(`response body exceeds ${call.bodyLimit} bytes`);
       }
       const value = parse(body);
       permit.release(undefined, undefined, usage(value));

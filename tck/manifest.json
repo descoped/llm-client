@@ -965,6 +965,11 @@
       "reason": "Rust has no close (spec §2.5): the provider is dropped, and ownership makes a later call a compile error"
     },
     {
+      "case": "wire/embeddings/err-closed",
+      "languages": ["rust"],
+      "reason": "Rust has no close (spec §2.5): the provider is dropped, and ownership makes a later call a compile error"
+    },
+    {
       "case": "wire/openai-responses/err-closed-while-waiting-for-admission",
       "languages": ["rust"],
       "reason": "Rust has no close (spec §2.5): the provider is dropped, and ownership makes a later call a compile error"

@@ -1,6 +1,6 @@
 use crate::adapters::{
-    TextBlocks, encode_query_value, extract_single_system_text, non_empty, put, rate_limit_reason,
-    text_and_media, token_count, wire_location,
+    TextBlocks, embeddings, encode_query_value, extract_single_system_text, non_empty, put,
+    rate_limit_reason, text_and_media, token_count, wire_location,
 };
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::egress::{
@@ -13,9 +13,10 @@ use crate::provider::{
 };
 use crate::sse::SseEvent;
 use crate::types::{
-    Citation, ComputerEnvironment, ComputerUse, ContentBlock, FinishReason, LlmRequest,
-    LlmResponse, MediaSource, Message, ModelInfo, ProviderCapability, ProviderTool,
-    ReasoningEffort, ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice,
+    Citation, ComputerEnvironment, ComputerUse, ContentBlock, EmbeddingRequest, EmbeddingResponse,
+    FinishReason, LlmRequest, LlmResponse, MediaSource, Message, ModelInfo, ProviderCapability,
+    ProviderTool, ReasoningEffort, ResponseFormat, Role, SafetyCategory, StreamingChunk,
+    TokenUsage, ToolChoice,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -149,6 +150,18 @@ impl AnthropicProvider {
 
 #[async_trait::async_trait]
 impl LlmProvider for AnthropicProvider {
+    /// Anthropic has no embeddings: refused before the network, after the checks of every call.
+    async fn embed(
+        &self,
+        request: EmbeddingRequest,
+        cancel: &CancellationToken,
+    ) -> Result<EmbeddingResponse, LlmProviderError> {
+        embeddings::preflight_embed(self, &request, false, cancel)?;
+        Err(LlmProviderError::CapabilityUnsupported {
+            capability: ProviderCapability::Embeddings,
+        })
+    }
+
     fn name(&self) -> &str {
         self.profile.id()
     }

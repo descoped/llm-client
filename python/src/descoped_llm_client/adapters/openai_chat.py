@@ -32,6 +32,13 @@ from descoped_llm_client.adapters._common import (
     wire_domains,
     wire_location,
 )
+from descoped_llm_client.adapters._embeddings import (
+    embedding_usage,
+    openai_body,
+    preflight_embed,
+    read_answer,
+    vectors_in_order,
+)
 from descoped_llm_client.cassette import jcs_canonicalize
 from descoped_llm_client.credential import (
     ApiKeyCredential,
@@ -42,6 +49,7 @@ from descoped_llm_client.credential import (
 )
 from descoped_llm_client.egress import CallSpec, ChunkStream, ErrorResponse, HttpEgress
 from descoped_llm_client.error import LlmProviderError, RateLimitReason
+from descoped_llm_client.observed import embed_call_usage
 from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import (
     CancellationToken,
@@ -58,6 +66,8 @@ from descoped_llm_client.types import (
     CodeExecution,
     ContentBlock,
     DocumentBlock,
+    EmbeddingRequest,
+    EmbeddingResponse,
     FileSearch,
     FinishReason,
     FinishReasonEndTurn,
@@ -114,6 +124,7 @@ _DEFAULT_CAPABILITIES: frozenset[ProviderCapability] = frozenset(
         ProviderCapability.TOOL_USE,
         ProviderCapability.STRUCTURED_OUTPUTS,
         ProviderCapability.MULTI_TURN_REASONING,
+        ProviderCapability.EMBEDDINGS,
     }
 )
 _OPENROUTER_CAPABILITIES = _DEFAULT_CAPABILITIES | {
@@ -220,7 +231,7 @@ class OpenAiChatProvider(LlmProvider):
             raise LlmProviderError.configuration("new_openrouter requires ProviderKind.OPENROUTER")
         return cls(profile=profile, credential=credential, options=options)
 
-    def _endpoint_url(self) -> str:
+    def _endpoint_url(self, operation: str = "chat/completions") -> str:
         match self._dialect:
             case _ChatDialect.AZURE:
                 if self._profile.base_url is None:
@@ -233,15 +244,25 @@ class OpenAiChatProvider(LlmProvider):
                 encoded_version = quote_plus(require_well_formed(self._profile.api_version))
                 return (
                     f"{self._profile.base_url}/openai/deployments/{encoded_deployment}"
-                    f"/chat/completions?api-version={encoded_version}"
+                    f"/{operation}?api-version={encoded_version}"
                 )
             case _ChatDialect.GENERIC_COMPAT:
                 if self._profile.base_url is None:
                     raise LlmProviderError.configuration("missing openai_compatible base_url")
-                return f"{self._profile.base_url}/v1/chat/completions"
+                return f"{self._profile.base_url}/v1/{operation}"
             case _ChatDialect.OPENROUTER:
                 base = self._profile.base_url or OPENROUTER_DEFAULT_BASE_URL
-                return f"{base}/chat/completions"
+                return f"{base}/{operation}"
+            case _:
+                assert_never(self._dialect)
+
+    def _embedding_body(self, request: EmbeddingRequest) -> dict[str, Any]:
+        match self._dialect:
+            case _ChatDialect.OPENROUTER:
+                preferences = self._egress.options.openrouter_provider_preferences
+                return openai_body(request, "base64", preferences)
+            case _ChatDialect.AZURE | _ChatDialect.GENERIC_COMPAT:
+                return openai_body(request, "float")
             case _:
                 assert_never(self._dialect)
 
@@ -431,6 +452,27 @@ class OpenAiChatProvider(LlmProvider):
                 raw_body, include_openrouter_fields=self._dialect is _ChatDialect.OPENROUTER
             ),
             lambda _models: None,
+        )
+
+    async def embed(
+        self,
+        request: EmbeddingRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> EmbeddingResponse:
+        req = preflight_embed(self, self._closed, request, cancel)
+        body = self._embedding_body(req)
+        url = self._endpoint_url("embeddings")
+        return await self._egress.unary(
+            cancel,
+            CallSpec.embed(req.model),
+            lambda client: client.build_request(
+                "POST", url, headers=self._headers(stream=False), content=json_body(body)
+            ),
+            lambda resp: self._classify_error(resp, req.model),
+            lambda raw_body: parse_openai_embeddings(
+                raw_body, req, is_openrouter=self._dialect is _ChatDialect.OPENROUTER
+            ),
+            embed_call_usage,
         )
 
     async def aclose(self) -> None:
@@ -1036,6 +1078,26 @@ def _parse_chat_body(
         finish_reason=finish_reason,
         usage=_parse_chat_usage(val.get("usage")),
         model_id=model_id,
+        upstream_route=_parse_openrouter_route(val) if is_openrouter else None,
+    )
+
+
+def parse_openai_embeddings(
+    raw_body: bytes, request: EmbeddingRequest, *, is_openrouter: bool
+) -> EmbeddingResponse:
+    """Reads an `embed` answer of OpenAI's dialect (spec §7.2)."""
+    val = read_answer(raw_body)
+    error = val.get("error")
+    if isinstance(error, dict):
+        raw = raw_body.decode("utf-8", errors="replace")
+        raise _classify_chat_error_object(
+            error, raw, model=request.model, is_openrouter=is_openrouter
+        )
+    model = val.get("model")
+    return EmbeddingResponse(
+        embeddings=vectors_in_order(val.get("data"), "embedding", request),
+        model=model if isinstance(model, str) and model else None,
+        usage=embedding_usage(val.get("usage"), "prompt_tokens"),
         upstream_route=_parse_openrouter_route(val) if is_openrouter else None,
     )
 

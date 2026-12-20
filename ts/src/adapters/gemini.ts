@@ -10,6 +10,7 @@ import {
 import { CallSpec, classifyGenericStatus, HttpEgress, type ErrorResponse } from "../egress.js";
 import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
+import { callUsage } from "../observer.js";
 import type { ProviderKind, ProviderProfile } from "../profile.js";
 import {
   MAX_MODEL_LIST_PAGES,
@@ -21,6 +22,8 @@ import {
 } from "../provider.js";
 import type { SseEvent } from "../sse.js";
 import {
+  type EmbeddingRequest,
+  type EmbeddingResponse,
   isPlainObject,
   type Citation,
   type ComputerEnvironment,
@@ -58,6 +61,7 @@ import {
   setOptions,
   providerToolBlock,
 } from "./shared.js";
+import { geminiEmbeddingBody, parseGeminiEmbeddings, preflightEmbed } from "./embeddings.js";
 
 const utf8Encoder = new TextEncoder();
 
@@ -75,6 +79,7 @@ const DEFAULT_GEMINI_CAPABILITIES: readonly ProviderCapability[] = [
   "code_execution",
   "computer_use",
   "file_search",
+  "embeddings",
 ];
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -303,6 +308,25 @@ export class GeminiProvider implements LlmProvider {
     );
   }
 
+  async embed(request: EmbeddingRequest, signal?: AbortSignal): Promise<EmbeddingResponse> {
+    preflightEmbed(this, this.#closed, request, this.#credential.kind === "gcp_adc", signal);
+    const body = jsonBody(geminiEmbeddingBody(request));
+    const url = this.#embeddingsUrl(request.model);
+    return this.#egress.unary(
+      signal,
+      CallSpec.embed(request.model),
+      () => ({
+        url,
+        method: "POST",
+        headers: this.#buildHeaders(false),
+        body,
+      }),
+      (resp) => classifyGeminiError(resp, request.model),
+      (raw) => parseGeminiEmbeddings(raw, request),
+      (response) => callUsage(response.usage),
+    );
+  }
+
   close(): void {
     this.#closed = true;
     this.#credential.close();
@@ -327,6 +351,11 @@ export class GeminiProvider implements LlmProvider {
     }
     const base = this.#profile.baseUrl ?? GEMINI_DEFAULT_BASE_URL;
     return `${base}/v1beta/models/${encodedModel}:${action}`;
+  }
+
+  #embeddingsUrl(model: string): string {
+    const base = this.#profile.baseUrl ?? GEMINI_DEFAULT_BASE_URL;
+    return `${base}/v1beta/models/${encodePathSegment(model)}:batchEmbedContents`;
   }
 
   #modelsUrl(pageToken?: string): string {
@@ -1093,7 +1122,6 @@ function classifyGeminiError(resp: ErrorResponse, model: string): LlmClientError
     if (
       resp.status === 400 &&
       errStatus === "INVALID_ARGUMENT" &&
-      lower.includes("input token count") &&
       lower.includes("exceeds the maximum number of tokens")
     ) {
       return LlmClientError.contextExceeded(model);

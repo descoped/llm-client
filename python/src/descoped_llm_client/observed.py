@@ -11,6 +11,8 @@ from descoped_llm_client.observer import Call, CallOutcome, LlmObserver, Operati
 from descoped_llm_client.provider import CancellationToken, LlmProvider
 from descoped_llm_client.types import (
     CitationChunk,
+    EmbeddingRequest,
+    EmbeddingResponse,
     LlmRequest,
     LlmResponse,
     MessageDeltaChunk,
@@ -34,6 +36,11 @@ from descoped_llm_client.types import (
     ToolUseStopChunk,
     UpstreamRouteChunk,
 )
+
+
+def embed_call_usage(response: EmbeddingResponse) -> TokenUsage | None:
+    """The tokens of an `embed` call as an event and a limiter get them: it has no output."""
+    return None if response.usage is None else TokenUsage(response.usage.input_tokens)
 
 
 def _is_output(chunk: StreamingChunk) -> bool:
@@ -64,8 +71,8 @@ def _is_output(chunk: StreamingChunk) -> bool:
             assert_never(chunk)
 
 
-def _model_of(request: LlmRequest | Mapping[str, Any]) -> str | None:
-    if isinstance(request, LlmRequest):
+def _model_of(request: LlmRequest | EmbeddingRequest | Mapping[str, Any]) -> str | None:
+    if isinstance(request, LlmRequest | EmbeddingRequest):
         return request.model
     model = request.get("model") if isinstance(request, Mapping) else None
     return model if isinstance(model, str) else None
@@ -117,7 +124,7 @@ class ObservedStream(AsyncIterator[StreamingChunk]):
 
 
 class ObservedProvider(LlmProvider):
-    """Delegates to ``inner`` and reports every `dispatch`, `dispatch_stream` and `list_models`."""
+    """Delegates to ``inner`` and reports every call."""
 
     def __init__(self, inner: LlmProvider, observer: LlmObserver) -> None:
         self._inner = inner
@@ -190,6 +197,23 @@ class ObservedProvider(LlmProvider):
         call.leave(token)
         call.finish(CallOutcome.OK)
         return models
+
+    async def embed(
+        self,
+        request: EmbeddingRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> EmbeddingResponse:
+        call = self._begin(Operation.EMBED, _model_of(request))
+        token = call.enter()
+        try:
+            response = await self._inner.embed(request, cancel)
+        except BaseException as exc:
+            call.leave(token)
+            call.finish(CallOutcome.ERROR, exc)
+            raise
+        call.leave(token)
+        call.finish(CallOutcome.OK, usage=embed_call_usage(response))
+        return response
 
     async def aclose(self) -> None:
         await self._inner.aclose()

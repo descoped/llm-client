@@ -25,6 +25,8 @@ from descoped_llm_client.types import (
     ComputerEnvironment,
     ContentBlock,
     DocumentBlock,
+    EmbeddingRequest,
+    EmbeddingResponse,
     FileSearch,
     ImageBlock,
     LlmRequest,
@@ -209,6 +211,15 @@ class LlmProvider(ABC):
         cancel: CancellationToken | None = None,
     ) -> list[ModelInfo]:
         """List models advertised by the provider."""
+
+    async def embed(
+        self,
+        request: EmbeddingRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> EmbeddingResponse:
+        """Turn texts into vectors (`spec/v0.1.md` §7.2)."""
+        del request, cancel
+        raise LlmProviderError.capability_unsupported(ProviderCapability.EMBEDDINGS)
 
     async def aclose(self) -> None:  # noqa: B027
         """Release underlying HTTP resources."""

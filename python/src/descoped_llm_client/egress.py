@@ -48,6 +48,10 @@ MAX_ERROR_BODY_BYTES: int = 1_048_576
 # Largest unary response body that is buffered (spec §6.1); a larger one fails closed as `parse`.
 MAX_RESPONSE_BODY_BYTES: int = 33_554_432
 
+# The limit of an `embed` answer, whose content is data: the vectors of one full OpenAI call are
+# 118 MiB as JSON numbers.
+MAX_DATA_RESPONSE_BODY_BYTES: int = 268_435_456
+
 _SAFE_EXACT_HEADERS: frozenset[str] = frozenset(
     {
         "retry-after",
@@ -337,6 +341,22 @@ class CallSpec:
     def list_models(cls) -> CallSpec:
         return cls(Operation.LIST_MODELS, None, time.monotonic())
 
+    @classmethod
+    def embed(cls, model: str) -> CallSpec:
+        return cls(Operation.EMBED, model, time.monotonic())
+
+    @property
+    def body_limit(self) -> int:
+        """The most bytes a `2xx` body of this call may have (spec §6.1)."""
+        operation = self.operation
+        match operation:
+            case Operation.DISPATCH | Operation.DISPATCH_STREAM | Operation.LIST_MODELS:
+                return MAX_RESPONSE_BODY_BYTES
+            case Operation.EMBED:
+                return MAX_DATA_RESPONSE_BODY_BYTES
+            case _:
+                assert_never(operation)
+
 
 @dataclass(frozen=True, slots=True)
 class ErrorResponse:
@@ -584,7 +604,9 @@ class HttpEgress:
                 remaining = deadline - loop.time()
                 if remaining <= 0.0:
                     raise LlmProviderError.upstream_timeout(phase)
-                body = await cancel_or(cancel, self._read_unary_body(resp, remaining))
+                body = await cancel_or(
+                    cancel, self._read_unary_body(resp, remaining, call.body_limit)
+                )
             finally:
                 await resp.aclose()
             result = parse(body)
@@ -594,15 +616,13 @@ class HttpEgress:
         permit.release(None, None, usage(result))
         return result
 
-    async def _read_unary_body(self, resp: httpx.Response, remaining: float) -> bytes:
+    async def _read_unary_body(self, resp: httpx.Response, remaining: float, limit: int) -> bytes:
         try:
             async with asyncio.timeout(remaining):
                 buf = bytearray()
                 async for chunk in resp.aiter_bytes():
-                    if len(buf) + len(chunk) > MAX_RESPONSE_BODY_BYTES:
-                        raise LlmProviderError.parse(
-                            f"response body exceeds {MAX_RESPONSE_BODY_BYTES} bytes"
-                        )
+                    if len(buf) + len(chunk) > limit:
+                        raise LlmProviderError.parse(f"response body exceeds {limit} bytes")
                     buf.extend(chunk)
                 return bytes(buf)
         except (TimeoutError, httpx.TimeoutException) as exc:

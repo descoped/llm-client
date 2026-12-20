@@ -12,6 +12,8 @@ from typing import Any
 from descoped_llm_client.error import LlmProviderError
 from descoped_llm_client.provider import CancellationToken, LlmProvider, coerce_request
 from descoped_llm_client.types import (
+    EmbeddingRequest,
+    EmbeddingResponse,
     LlmRequest,
     LlmResponse,
     ModelInfo,
@@ -230,6 +232,13 @@ class RecordingProvider(LlmProvider):
     ) -> list[ModelInfo]:
         return await self._inner.list_models(cancel=cancel)
 
+    async def embed(
+        self,
+        request: EmbeddingRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> EmbeddingResponse:
+        return await self._inner.embed(request, cancel=cancel)
+
     async def aclose(self) -> None:
         await self._inner.aclose()
 
@@ -299,6 +308,19 @@ class ReplayProvider(LlmProvider):
         if self._closed:
             raise LlmProviderError.configuration("provider has been closed")
         raise LlmProviderError.configuration("ReplayProvider does not support list_models")
+
+    async def embed(
+        self,
+        request: EmbeddingRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> EmbeddingResponse:
+        """Cassettes hold no embeddings."""
+        del request
+        if cancel is not None and cancel.is_cancelled:
+            raise LlmProviderError.cancelled()
+        if self._closed:
+            raise LlmProviderError.configuration("provider has been closed")
+        raise LlmProviderError.capability_unsupported(ProviderCapability.EMBEDDINGS)
 
     async def aclose(self) -> None:
         self._closed = True

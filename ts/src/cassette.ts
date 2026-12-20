@@ -5,6 +5,8 @@ import { assertNever } from "./exhaustive.js";
 import type { ProviderKind } from "./profile.js";
 import type { ChunkStream, LlmProvider } from "./provider.js";
 import {
+  type EmbeddingRequest,
+  type EmbeddingResponse,
   type Citation,
   type ComputerUse,
   type ContentBlock,
@@ -339,6 +341,10 @@ export class RecordingProvider implements LlmProvider {
     return this.#inner.listModels(signal);
   }
 
+  embed(request: EmbeddingRequest, signal?: AbortSignal): Promise<EmbeddingResponse> {
+    return this.#inner.embed(request, signal);
+  }
+
   close(): void {
     this.#inner.close();
   }
@@ -476,6 +482,17 @@ export class ReplayProvider implements LlmProvider {
       throw LlmClientError.configuration("provider has been closed");
     }
     throw LlmClientError.configuration("ReplayProvider does not support listModels");
+  }
+
+  /** Cassettes hold no embeddings. */
+  async embed(_request: EmbeddingRequest, signal?: AbortSignal): Promise<EmbeddingResponse> {
+    if (signal?.aborted) {
+      throw LlmClientError.cancelled();
+    }
+    if (this.#closed) {
+      throw LlmClientError.configuration("provider has been closed");
+    }
+    throw LlmClientError.capabilityUnsupported("embeddings");
   }
 
   close(): void {

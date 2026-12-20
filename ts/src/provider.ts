@@ -8,6 +8,8 @@ import type { ProviderKind } from "./profile.js";
 import { RateLimitRetry, type RetryPolicy } from "./retry.js";
 import { SchemaDialectError, validateDialect } from "./schema.js";
 import type {
+  EmbeddingRequest,
+  EmbeddingResponse,
   JsonValue,
   LlmRequest,
   LlmResponse,
@@ -215,6 +217,8 @@ export interface LlmProvider {
   dispatch(request: LlmRequest, signal?: AbortSignal): Promise<LlmResponse>;
   dispatchStream(request: LlmRequest, signal?: AbortSignal): Promise<ChunkStream>;
   listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]>;
+  /** Turns texts into vectors (`spec/v0.1.md` §7.2). One without it throws `capability_unsupported`. */
+  embed(request: EmbeddingRequest, signal?: AbortSignal): Promise<EmbeddingResponse>;
   close(): void;
   [Symbol.dispose](): void;
 }
@@ -223,7 +227,7 @@ export interface LlmProvider {
  * Empty or whitespace-only, where whitespace is the Unicode White_Space property (spec §2.5).
  * `String.prototype.trim` is not that set: it strips U+FEFF and keeps U+0085.
  */
-function isBlank(text: string): boolean {
+export function isBlank(text: string): boolean {
   return /^\p{White_Space}*$/u.test(text);
 }
 

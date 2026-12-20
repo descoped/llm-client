@@ -37,6 +37,7 @@ import {
   openaiCompatible,
   openrouter,
   parseContentBlock,
+  parseEmbeddingRequest,
   parseLlmRequest,
   parseLlmResponse,
   parseMessage,
@@ -100,6 +101,7 @@ import {
   type LlmCassette,
   type LlmProvider,
   type LlmProviderError,
+  type EmbeddingResponse,
   type LlmResponse,
   type ModelInfo,
   type ModelSpec,
@@ -1072,12 +1074,26 @@ function runCassetteVectors(passed: string[], failed: string[]): void {
 
 function runRequestDecodingVectors(passed: string[], failed: string[]): void {
   const doc = loadJson(join(REPO_ROOT, "tck/vectors/request-decoding.json")) as {
-    cases: Array<{ id: string; request: unknown; expected: { ok: boolean } }>;
+    cases: Array<{
+      id: string;
+      type?: "embedding_request";
+      request: unknown;
+      expected: { ok: boolean };
+    }>;
   };
   for (const c of doc.cases) {
     let decoded: boolean;
     try {
-      parseLlmRequest(c.request);
+      switch (c.type) {
+        case undefined:
+          parseLlmRequest(c.request);
+          break;
+        case "embedding_request":
+          parseEmbeddingRequest(c.request);
+          break;
+        default:
+          assertNever(c.type);
+      }
       decoded = true;
     } catch (err) {
       if (!(err instanceof LlmClientError)) {
@@ -1095,7 +1111,7 @@ function runRequestDecodingVectors(passed: string[], failed: string[]): void {
 }
 
 interface CassetteReplayStep {
-  op: "dispatch" | "dispatch_stream" | "list_models" | "close";
+  op: "dispatch" | "dispatch_stream" | "list_models" | "embed" | "close";
   request?: unknown;
   cancelled?: boolean;
   expected_response?: unknown;
@@ -1173,6 +1189,9 @@ async function runCassetteReplayCase(
           break;
         case "list_models":
           await replayer.listModels(ac.signal);
+          break;
+        case "embed":
+          await replayer.embed(parseEmbeddingRequest(step.request), ac.signal);
           break;
         default:
           assertNever(step.op);
@@ -1706,11 +1725,14 @@ async function executeWireScenario(
   let abandoned = false;
   let response: LlmResponse | undefined;
   let models: readonly ModelInfo[] | undefined;
+  let embedded: EmbeddingResponse | undefined;
   let caughtErr: LlmClientError | undefined;
 
   try {
     if (mode === "list_models") {
       models = await provider.listModels(ac.signal);
+    } else if (mode === "embed") {
+      embedded = await provider.embed(parseEmbeddingRequest(sc["request"]), ac.signal);
     } else if (mode === "unary") {
       const request = parseLlmRequest(sc["request"]);
       response = await provider.dispatch(request, ac.signal);
@@ -1842,6 +1864,13 @@ async function executeWireScenario(
           }
         }
       }
+    } else if (mode === "embed") {
+      const got = { ...embedded, embeddings: embedded?.embeddings.map((v) => Array.from(v)) };
+      if (!deepEqual(got, exp["embedding_response"])) {
+        throw new Error(
+          `embedding response mismatch\ngot: ${JSON.stringify(got)}\nexp: ${JSON.stringify(exp["embedding_response"])}`,
+        );
+      }
     } else {
       // A case about something else (the limiter's events) may leave the response unstated.
       if (exp["response"] !== undefined) {
@@ -1856,7 +1885,7 @@ async function executeWireScenario(
   } else if (outcome === "error") {
     if (caughtErr === undefined) {
       throw new Error(
-        `expected error, got ok result: ${JSON.stringify(mode === "list_models" ? models : response)}`,
+        `expected error, got ok result: ${JSON.stringify(models ?? embedded ?? response)}`,
       );
     }
     const expErr = exp["error"] as Record<string, unknown>;
@@ -2405,6 +2434,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
         case "code_execution":
         case "file_search":
         case "computer_use":
+        case "embeddings":
           break;
         default:
           assertNever(cap);

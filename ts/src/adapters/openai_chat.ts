@@ -9,6 +9,7 @@ import {
 import { CallSpec, classifyGenericStatus, HttpEgress, type ErrorResponse } from "../egress.js";
 import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
+import { callUsage } from "../observer.js";
 import type { ProviderKind, ProviderProfile } from "../profile.js";
 import {
   preflightCheck,
@@ -21,6 +22,8 @@ import {
 import { isStrictConformant } from "../schema.js";
 import type { SseEvent } from "../sse.js";
 import {
+  type EmbeddingRequest,
+  type EmbeddingResponse,
   isPlainObject,
   citedText,
   type Citation,
@@ -48,6 +51,7 @@ import {
   encodePathSegment,
   encodeQueryValue,
   isOpenAiQuotaCode,
+  isTooLongFor,
   jsonBody,
   jsonInString,
   nonNegIntField,
@@ -61,6 +65,13 @@ import {
   urlCitation,
   wireLocation,
 } from "./shared.js";
+import {
+  embeddingAnswer,
+  embeddingUsage,
+  openAiEmbeddingBody,
+  preflightEmbed,
+  vectorsInOrder,
+} from "./embeddings.js";
 
 export const OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
 
@@ -72,6 +83,7 @@ const DEFAULT_CHAT_CAPABILITIES: readonly ProviderCapability[] = [
   "tool_use",
   "structured_outputs",
   "multi_turn_reasoning",
+  "embeddings",
 ];
 
 const OPENROUTER_CAPABILITIES: readonly ProviderCapability[] = [
@@ -198,7 +210,7 @@ export class OpenAiChatProvider implements LlmProvider {
     const body = jsonBody(
       buildChatBody(request, false, this.#dialect, this.#profile, this.#egress.options),
     );
-    const url = this.#endpointUrl();
+    const url = this.#endpointUrl("chat/completions");
 
     const isOpenRouter = this.#dialect === "openrouter";
     return this.#egress.unary(
@@ -251,7 +263,7 @@ export class OpenAiChatProvider implements LlmProvider {
     const body = jsonBody(
       buildChatBody(request, true, this.#dialect, this.#profile, this.#egress.options),
     );
-    const url = this.#endpointUrl();
+    const url = this.#endpointUrl("chat/completions");
 
     const head = await this.#egress.stream(
       signal,
@@ -292,6 +304,25 @@ export class OpenAiChatProvider implements LlmProvider {
     );
   }
 
+  async embed(request: EmbeddingRequest, signal?: AbortSignal): Promise<EmbeddingResponse> {
+    preflightEmbed(this, this.#closed, request, false, signal);
+    const body = jsonBody(this.#embeddingBody(request));
+    const url = this.#endpointUrl("embeddings");
+    return this.#egress.unary(
+      signal,
+      CallSpec.embed(request.model),
+      () => ({
+        url,
+        method: "POST",
+        headers: this.#buildHeaders(false),
+        body,
+      }),
+      (resp) => this.#classifyError(resp, request.model),
+      (raw) => parseOpenAiEmbeddings(raw, request, this.#dialect === "openrouter"),
+      (response) => callUsage(response.usage),
+    );
+  }
+
   close(): void {
     this.#closed = true;
     this.#credential?.close();
@@ -301,7 +332,23 @@ export class OpenAiChatProvider implements LlmProvider {
     this.close();
   }
 
-  #endpointUrl(): string {
+  #embeddingBody(request: EmbeddingRequest): Record<string, unknown> {
+    switch (this.#dialect) {
+      case "openrouter":
+        return openAiEmbeddingBody(
+          request,
+          "base64",
+          this.#egress.options.openrouterProviderPreferences,
+        );
+      case "azure":
+      case "generic_compat":
+        return openAiEmbeddingBody(request, "float");
+      default:
+        return assertNever(this.#dialect, "unhandled ChatDialect");
+    }
+  }
+
+  #endpointUrl(operation: "chat/completions" | "embeddings"): string {
     switch (this.#dialect) {
       case "azure": {
         const base = this.#profile.baseUrl;
@@ -318,18 +365,18 @@ export class OpenAiChatProvider implements LlmProvider {
         }
         const encodedDeployment = encodePathSegment(deployment);
         const encodedVersion = encodeQueryValue(apiVersion);
-        return `${base}/openai/deployments/${encodedDeployment}/chat/completions?api-version=${encodedVersion}`;
+        return `${base}/openai/deployments/${encodedDeployment}/${operation}?api-version=${encodedVersion}`;
       }
       case "generic_compat": {
         const base = this.#profile.baseUrl;
         if (base === undefined) {
           throw LlmClientError.configuration("missing openai_compatible base_url");
         }
-        return `${base}/v1/chat/completions`;
+        return `${base}/v1/${operation}`;
       }
       case "openrouter": {
         const base = this.#profile.baseUrl ?? OPENROUTER_DEFAULT_BASE_URL;
-        return `${base}/chat/completions`;
+        return `${base}/${operation}`;
       }
       default:
         return assertNever(this.#dialect, "unhandled ChatDialect");
@@ -1087,6 +1134,27 @@ function parseChatBody(val: unknown, fallbackModel: string, isOpenRouter: boolea
   };
 }
 
+/** Reads an `embed` answer of OpenAI's dialect (spec §7.2). */
+export function parseOpenAiEmbeddings(
+  raw: Uint8Array,
+  request: EmbeddingRequest,
+  isOpenRouter: boolean,
+): EmbeddingResponse {
+  const root = embeddingAnswer(raw);
+  const error = asRecord(root["error"]);
+  if (error !== undefined) {
+    throw classifyChatErrorObject(error, raw, request.model, isOpenRouter);
+  }
+  const model = asNonEmptyString(root["model"]);
+  const route = isOpenRouter ? parseOpenRouterRoute(root) : undefined;
+  return {
+    embeddings: vectorsInOrder(root["data"], "embedding", request),
+    ...(model !== undefined ? { model } : {}),
+    ...embeddingUsage(asRecord(root["usage"]), "prompt_tokens"),
+    ...(route !== undefined ? { upstream_route: route } : {}),
+  };
+}
+
 /**
  * Classifies a top-level `error` object sent in place of a completion: a mid-stream error chunk, or a unary `2xx`
  * body (OpenRouter sends one when the upstream provider fails after the headers went out). Both forms of one failure
@@ -1126,7 +1194,8 @@ function classifyChatErrorObject(
         (lower.includes("exceeds the available context size") ||
           lower.includes("maximum context length") ||
           lower.includes("context window") ||
-          lower.includes("n_ctx"))))
+          lower.includes("n_ctx"))) ||
+      isTooLongFor(code, ty, lower))
   ) {
     return LlmClientError.contextExceeded(model);
   }
