@@ -146,7 +146,12 @@ class OpenTelemetryObserver:
         self._span(event, attributes, end)
         operation = event.operation
         match operation:
-            case Operation.DISPATCH | Operation.DISPATCH_STREAM | Operation.TRANSCRIBE:
+            case (
+                Operation.DISPATCH
+                | Operation.DISPATCH_STREAM
+                | Operation.TRANSCRIBE
+                | Operation.GENERATE_IMAGE
+            ):
                 self._measure(event, attributes)
             case Operation.EMBED:
                 self._measure_embeddings(event, attributes)
@@ -242,6 +247,8 @@ def _operation_name(operation: Operation, kind: ProviderKind) -> str:
             return "embeddings"
         case Operation.TRANSCRIBE:
             return "generate_content" if kind is ProviderKind.GEMINI else "transcription"
+        case Operation.GENERATE_IMAGE:
+            return "generate_content" if kind is ProviderKind.GEMINI else "image_generation"
         case Operation.LIST_MODELS:
             return "list_models"
         case _ as unreachable:

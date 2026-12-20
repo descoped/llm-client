@@ -118,6 +118,7 @@ fn operation(e: &Value) -> Operation {
         "dispatch" => Operation::Dispatch,
         "dispatch_stream" => Operation::DispatchStream,
         "transcribe" => Operation::Transcribe,
+        "generate_image" => Operation::GenerateImage,
         "list_models" => Operation::ListModels,
         "embed" => Operation::Embed,
         other => panic!("operation {other}"),

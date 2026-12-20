@@ -1,8 +1,8 @@
 # Grafana dashboard
 
-[`llm-client.json`](llm-client.json) shows the chat, embeddings and transcription calls made with llm-client, in all
-applications that report to the same store: how many calls, how many failed and why, how long they took, the tokens they
-used, rate limits, retries and waiting time. It can be filtered by application, provider, profile and model.
+[`llm-client.json`](llm-client.json) shows the chat, embeddings, transcription and image calls made with llm-client,
+in all applications that report to the same store: how many calls, how many failed and why, how long they took, the
+tokens they used, rate limits, retries and waiting time. It can be filtered by application, provider, profile and model.
 
 It reads the metrics of the [OpenTelemetry packages](../README.md) from Prometheus, or from another store that speaks
 its query language.
@@ -34,8 +34,8 @@ and the label `job`, which Prometheus fills from the service name. With a servic
   first calls of a new application, provider or model are not counted, because there is no earlier sample to compare
   with.
 - Failed and abandoned calls report no tokens, so the token panels are below what the provider bills.
-- Embeddings have a row of their own. The call, duration and token panels above it count chat and transcription calls;
-  those about attempts, rate limits and waiting count embeddings too.
+- Embeddings have a row of their own. The call, duration and token panels above it count chat, transcription and
+  image calls; those about attempts, rate limits and waiting count embeddings too.
 - The last panel is the length of the recordings transcribed, for the providers that count in seconds.
 - Durations over a minute count as a minute, the last limit of the buckets the OpenTelemetry conventions give. For
   longer calls, set other buckets with an OpenTelemetry view.

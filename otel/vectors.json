@@ -1099,6 +1099,224 @@
       }
     },
     {
+      "id": "generate-image",
+      "description": "An image is an inference, with a name of our own.",
+      "events": [
+        {
+          "attempt_end": {
+            "call_id": 1,
+            "operation": "generate_image",
+            "provider": "openai",
+            "provider_kind": "openai",
+            "model": "gpt-image-2.5-flare",
+            "attempt": 1,
+            "duration_ms": 1000,
+            "safe_headers": {},
+            "http_status": 200
+          }
+        },
+        {
+          "call_end": {
+            "call_id": 1,
+            "operation": "generate_image",
+            "provider": "openai",
+            "provider_kind": "openai",
+            "model": "gpt-image-2.5-flare",
+            "outcome": "ok",
+            "duration_ms": 1250,
+            "attempts": 1,
+            "usage": {
+              "input_tokens": 14,
+              "output_tokens": 196,
+              "cached_tokens": 0
+            }
+          }
+        }
+      ],
+      "expected": {
+        "spans": [
+          {
+            "name": "image_generation gpt-image-2.5-flare",
+            "kind": "client",
+            "status": "unset",
+            "duration_seconds": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "image_generation",
+              "gen_ai.provider.name": "openai",
+              "gen_ai.request.model": "gpt-image-2.5-flare",
+              "io.descoped.llm_client.profile": "openai",
+              "gen_ai.usage.input_tokens": 14,
+              "gen_ai.usage.output_tokens": 196,
+              "io.descoped.llm_client.outcome": "ok",
+              "io.descoped.llm_client.attempts": 1
+            }
+          }
+        ],
+        "measurements": [
+          {
+            "name": "io.descoped.llm_client.attempt.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.0,
+            "attributes": {
+              "gen_ai.operation.name": "image_generation",
+              "gen_ai.provider.name": "openai",
+              "gen_ai.request.model": "gpt-image-2.5-flare",
+              "io.descoped.llm_client.profile": "openai",
+              "http.response.status_code": 200
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "image_generation",
+              "gen_ai.provider.name": "openai",
+              "gen_ai.request.model": "gpt-image-2.5-flare",
+              "io.descoped.llm_client.profile": "openai"
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.usage.input_tokens",
+            "instrument": "counter",
+            "unit": "{token}",
+            "value": 14,
+            "attributes": {
+              "gen_ai.operation.name": "image_generation",
+              "gen_ai.provider.name": "openai",
+              "gen_ai.request.model": "gpt-image-2.5-flare",
+              "io.descoped.llm_client.profile": "openai",
+              "gen_ai.token.modality": "unknown"
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.usage.output_tokens",
+            "instrument": "counter",
+            "unit": "{token}",
+            "value": 196,
+            "attributes": {
+              "gen_ai.operation.name": "image_generation",
+              "gen_ai.provider.name": "openai",
+              "gen_ai.request.model": "gpt-image-2.5-flare",
+              "io.descoped.llm_client.profile": "openai",
+              "gen_ai.token.modality": "unknown"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "generate-image-on-gemini",
+      "description": "Gemini makes images through generateContent, so the operation keeps the name of the conventions.",
+      "events": [
+        {
+          "attempt_end": {
+            "call_id": 1,
+            "operation": "generate_image",
+            "provider": "gemini",
+            "provider_kind": "gemini",
+            "model": "gemini-3.1-flash-lite-image",
+            "attempt": 1,
+            "duration_ms": 1000,
+            "safe_headers": {},
+            "http_status": 200
+          }
+        },
+        {
+          "call_end": {
+            "call_id": 1,
+            "operation": "generate_image",
+            "provider": "gemini",
+            "provider_kind": "gemini",
+            "model": "gemini-3.1-flash-lite-image",
+            "outcome": "ok",
+            "duration_ms": 1250,
+            "attempts": 1,
+            "usage": {
+              "input_tokens": 9,
+              "output_tokens": 1290,
+              "cached_tokens": 0
+            }
+          }
+        }
+      ],
+      "expected": {
+        "spans": [
+          {
+            "name": "generate_content gemini-3.1-flash-lite-image",
+            "kind": "client",
+            "status": "unset",
+            "duration_seconds": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "generate_content",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "gemini-3.1-flash-lite-image",
+              "io.descoped.llm_client.profile": "gemini",
+              "gen_ai.usage.input_tokens": 9,
+              "gen_ai.usage.output_tokens": 1290,
+              "io.descoped.llm_client.outcome": "ok",
+              "io.descoped.llm_client.attempts": 1
+            }
+          }
+        ],
+        "measurements": [
+          {
+            "name": "io.descoped.llm_client.attempt.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.0,
+            "attributes": {
+              "gen_ai.operation.name": "generate_content",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "gemini-3.1-flash-lite-image",
+              "io.descoped.llm_client.profile": "gemini",
+              "http.response.status_code": 200
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.25,
+            "attributes": {
+              "gen_ai.operation.name": "generate_content",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "gemini-3.1-flash-lite-image",
+              "io.descoped.llm_client.profile": "gemini"
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.usage.input_tokens",
+            "instrument": "counter",
+            "unit": "{token}",
+            "value": 9,
+            "attributes": {
+              "gen_ai.operation.name": "generate_content",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "gemini-3.1-flash-lite-image",
+              "io.descoped.llm_client.profile": "gemini",
+              "gen_ai.token.modality": "unknown"
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.usage.output_tokens",
+            "instrument": "counter",
+            "unit": "{token}",
+            "value": 1290,
+            "attributes": {
+              "gen_ai.operation.name": "generate_content",
+              "gen_ai.provider.name": "gcp.gemini",
+              "gen_ai.request.model": "gemini-3.1-flash-lite-image",
+              "io.descoped.llm_client.profile": "gemini",
+              "gen_ai.token.modality": "unknown"
+            }
+          }
+        ]
+      }
+    },
+    {
       "id": "list-models",
       "description": "Listing models is no inference: a span and the attempt metrics, and no gen_ai metric.",
       "events": [

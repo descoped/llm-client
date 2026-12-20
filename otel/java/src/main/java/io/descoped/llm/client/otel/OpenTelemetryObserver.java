@@ -244,7 +244,7 @@ public final class OpenTelemetryObserver implements LlmObserver {
                 common(event.operation(), event.provider(), event.providerKind(), event.model());
         span(event, attributes, end);
         switch (event.operation()) {
-            case DISPATCH, DISPATCH_STREAM, TRANSCRIBE -> measure(event, attributes);
+            case DISPATCH, DISPATCH_STREAM, TRANSCRIBE, GENERATE_IMAGE -> measure(event, attributes);
             case EMBED -> measureEmbeddings(event, attributes);
             case LIST_MODELS -> {}
         }
@@ -360,6 +360,8 @@ public final class OpenTelemetryObserver implements LlmObserver {
             case EMBED -> "embeddings";
             case TRANSCRIBE ->
                     kind == ProviderKind.GEMINI ? "generate_content" : "transcription";
+            case GENERATE_IMAGE ->
+                    kind == ProviderKind.GEMINI ? "generate_content" : "image_generation";
             case LIST_MODELS -> "list_models";
         };
     }

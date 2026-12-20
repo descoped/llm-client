@@ -1255,7 +1255,7 @@
       "id": 17,
       "type": "timeseries",
       "title": "Embeddings calls per minute, by model",
-      "description": "The panels above this row count chat and transcription calls, apart from those on attempts and waiting, which count embeddings too.",
+      "description": "The panels above this row count chat, transcription and image calls, apart from those on attempts and waiting, which count embeddings too.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
