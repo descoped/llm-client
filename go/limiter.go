@@ -15,7 +15,7 @@ const (
 	// DefaultInitialLimit is DefaultMaxLimit: the limit stays open until a vendor says it is busy. It
 	// does not follow a MaxLimit the caller sets.
 	DefaultInitialLimit         = DefaultMaxLimit
-	DefaultMinLimit             = 1
+	DefaultMinLimit             = 2
 	DefaultMaxLimit             = 64
 	DefaultDecreaseFactor       = 0.7
 	DefaultHintedDecreaseFactor = 0.5

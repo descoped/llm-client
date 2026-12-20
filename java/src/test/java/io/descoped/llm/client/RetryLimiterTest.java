@@ -96,7 +96,7 @@ final class RetryLimiterTest {
 
     private static AimdLimiter onePlace(Duration maxQueueWait) {
         return new AimdLimiter(
-                AimdParams.builder().initialLimit(1).maxQueueWait(maxQueueWait).build());
+                AimdParams.builder().initialLimit(1).minLimit(1).maxQueueWait(maxQueueWait).build());
     }
 
     private static void awaitWaiting(AimdLimiter limiter, int waiting) throws InterruptedException {

@@ -330,7 +330,7 @@ func TestAdmittedAttemptReportsItsQueueTimeAndReleasesItsPlace(t *testing.T) {
 // A limiter whose admission outlasts the unary deadline ends the call as upstream_timeout.
 func TestLimiterWaitIsBoundedByTheUnaryDeadline(t *testing.T) {
 	params := DefaultAimdParams()
-	params.InitialLimit = 1
+	params.InitialLimit, params.MinLimit = 1, 1
 	limiter, err := NewAimdLimiter(params)
 	if err != nil {
 		t.Fatal(err)
@@ -412,7 +412,7 @@ func TestClosedStreamReleasesItsPermitAsCancelled(t *testing.T) {
 func onePlace(t *testing.T, maxQueueWait time.Duration) *AimdLimiter {
 	t.Helper()
 	params := DefaultAimdParams()
-	params.InitialLimit = 1
+	params.InitialLimit, params.MinLimit = 1, 1
 	params.MaxQueueWait = maxQueueWait
 	limiter, err := NewAimdLimiter(params)
 	if err != nil {
@@ -537,7 +537,7 @@ func TestRandomOutsideTheUnitIntervalIsZero(t *testing.T) {
 // A pause set while an attempt waits admits it when the pause ends, not at MaxQueueWait (spec §6.2.6).
 func TestAimdLimiterAdmitsAWaiterWhenALaterPauseEnds(t *testing.T) {
 	params := DefaultAimdParams()
-	params.InitialLimit = 1
+	params.InitialLimit, params.MinLimit = 1, 1
 	params.MaxQueueWait = 3 * time.Second
 	limiter, err := NewAimdLimiter(params)
 	if err != nil {

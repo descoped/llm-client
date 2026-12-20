@@ -378,7 +378,7 @@ describe("AimdLimiter queue", () => {
   );
 
   it("a waiting attempt is admitted when a place is released", async () => {
-    const limiter = new AimdLimiter({ initialLimit: 1, maxQueueWaitMs: 5_000 });
+    const limiter = new AimdLimiter({ initialLimit: 1, minLimit: 1, maxQueueWaitMs: 5_000 });
     const first = await limiter.acquire(call("m"));
     const waiter = limiter.acquire(call("m"));
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -388,7 +388,7 @@ describe("AimdLimiter queue", () => {
   });
 
   it("a waiting attempt is admitted when a pause set while it waits ends", async () => {
-    const limiter = new AimdLimiter({ initialLimit: 1, maxQueueWaitMs: 3_000 });
+    const limiter = new AimdLimiter({ initialLimit: 1, minLimit: 1, maxQueueWaitMs: 3_000 });
     const held = await limiter.acquire(call("m"));
     const waiter = limiter.acquire(call("m"));
     const started = performance.now();
@@ -405,7 +405,7 @@ describe("AimdLimiter queue", () => {
   });
 
   it("a waiting attempt is refused after maxQueueWaitMs", async () => {
-    const limiter = new AimdLimiter({ initialLimit: 1, maxQueueWaitMs: 50 });
+    const limiter = new AimdLimiter({ initialLimit: 1, minLimit: 1, maxQueueWaitMs: 50 });
     await limiter.acquire(call("m"));
     await expect(limiter.acquire(call("m"))).rejects.toMatchObject({
       error: { kind: "rate_limited", reason: "limiter" },
@@ -414,7 +414,7 @@ describe("AimdLimiter queue", () => {
   });
 
   it("a cancelled waiter leaves the queue", async () => {
-    const limiter = new AimdLimiter({ initialLimit: 1, maxQueueWaitMs: 5_000 });
+    const limiter = new AimdLimiter({ initialLimit: 1, minLimit: 1, maxQueueWaitMs: 5_000 });
     const held = await limiter.acquire(call("m"));
     const ac = new AbortController();
     const cancelled = limiter.acquire(call("m"), ac.signal);
@@ -429,7 +429,7 @@ describe("AimdLimiter queue", () => {
   });
 
   it("a unary deadline cuts a queued admission short and withdraws it", async () => {
-    const limiter = new AimdLimiter({ initialLimit: 1, maxQueueWaitMs: 5_000 });
+    const limiter = new AimdLimiter({ initialLimit: 1, minLimit: 1, maxQueueWaitMs: 5_000 });
     const held = await limiter.acquire({ ...call("m"), provider: "loopback" });
     const { error, attempts } = await dispatchObserved({ unaryDeadlineMs: 30, limiter });
     expect(error).toEqual({ kind: "upstream_timeout", phase: "request_deadline" });
@@ -449,7 +449,7 @@ describe("AimdLimiter timers", () => {
         delays.push(ms ?? 0);
         return realSetTimeout(fn, ms);
       }) as typeof setTimeout);
-    const limiter = new AimdLimiter({ initialLimit: 1, maxQueueWaitMs: 40 * 24 * 3_600_000 });
+    const limiter = new AimdLimiter({ initialLimit: 1, minLimit: 1, maxQueueWaitMs: 40 * 24 * 3_600_000 });
     const held = await limiter.acquire(call("m"));
     const ac = new AbortController();
     const waiter = limiter.acquire(call("m"), ac.signal);

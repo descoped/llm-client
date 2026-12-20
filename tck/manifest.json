@@ -224,6 +224,7 @@
         "vectors/limiter/one-cut-per-epoch",
         "vectors/limiter/pause-applies-in-old-epoch",
         "vectors/limiter/floor-at-min-limit",
+        "vectors/limiter/default-floor-is-two",
         "vectors/limiter/pause-capped-at-max-pause",
         "vectors/limiter/refuse-when-pause-outlasts-queue-wait",
         "vectors/limiter/refuse-after-queue-wait",
@@ -240,7 +241,8 @@
         "vectors/limiter/construct-factor-zero",
         "vectors/limiter/transient-only-frees",
         "vectors/limiter/default-starts-at-max-limit",
-        "vectors/limiter/construct-max-limit-below-default-initial"
+        "vectors/limiter/construct-max-limit-below-default-initial",
+        "vectors/limiter/construct-limit-one-below-default-min"
       ]
     },
     {
@@ -281,7 +283,8 @@
         "vectors/retry/rate-limit-budget-spent",
         "vectors/retry/rate-limit-zero-retries",
         "vectors/retry/rate-limit-hint",
-        "vectors/retry/rate-limit-hint-capped",
+        "vectors/retry/rate-limit-hint-at-max",
+        "vectors/retry/rate-limit-hint-over-max-stops",
         "vectors/retry/rate-limit-hint-zero",
         "vectors/retry/rate-limit-quota-stops",
         "vectors/retry/rate-limit-limiter-stops",

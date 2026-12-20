@@ -97,9 +97,11 @@ Both retrying policies decide the same way, in order:
    `upstream_timeout`: its length is the caller's choice.
 2. When the failed attempt's number is above `max_retries`, the policy stops. `6` allows up to `7` attempts; `0`
    allows one, and a `429` returns at once without sleeping.
-3. With a delay hint, the delay is the hint capped at `max_retry_after`, source `retry_after`. Without one it is
-   equal-jitter exponential backoff, source `backoff`: `cap = min(backoff_base * 2^(attempt - 1), backoff_ceiling)`
-   and `delay = floor(cap / 2 + r * cap / 2)` ms, with `r` drawn from `random` in `[0, 1)`. With the defaults the caps
+3. A delay hint longer than `max_retry_after` stops: the vendor has said that an earlier attempt fails, so the call
+   returns at once and `retry_after_seconds` tells you how long to wait. Any other hint is the delay, source
+   `retry_after`. Without a hint it is equal-jitter exponential backoff, source `backoff`:
+   `cap = min(backoff_base * 2^(attempt - 1), backoff_ceiling)` and
+   `delay = floor(cap / 2 + r * cap / 2)` ms, with `r` drawn from `random` in `[0, 1)`. With the defaults the caps
    are `0.5 s`, `1 s`, `2 s`, `4 s`, `8 s` and `8 s`, and each wait falls in the upper half of its cap.
 4. `ResilientRetry` also stops when the elapsed time plus the delay would pass `max_elapsed`.
 5. `ResilientRetry` pays each retry of `transient` or `http` from its retry budget, and stops when the budget holds

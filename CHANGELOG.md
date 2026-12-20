@@ -28,9 +28,13 @@ All notable changes to `descoped/llm-client` are documented here.
   being started after two minutes while one long attempt may finish. Callers that set `unary_deadline` see no change.
 - **Breaking, all five languages:** `ClientOptions.retry_policy` replaces `max_rate_limit_retries`,
   `retry_backoff_base`, `retry_backoff_ceiling` and `max_retry_after`. The values are now parameters of the shipped
-  `RateLimitRetry`, which stays the default with today's semantics: only a `429` rate limit is retried, at most 6 times,
-  waiting the vendor's delay hint (`retry-after-ms`, else `Retry-After`) capped at 60 s, else backoff from 0.5 s to 8 s.
+  `RateLimitRetry`, which stays the default and works as before, except for long hints (next
+  entry): only a `429` rate limit is retried, at most 6 times, waiting the vendor's delay hint (`retry-after-ms`, else
+  `Retry-After`), else backoff from 0.5 s to 8 s.
   Callers that set none of the four fields need no change.
+- **All five languages:** a rate limit whose delay hint is longer than `max_retry_after` (60 s) ends the call at once, as
+  `rate_limited` with the hint in `retry_after_seconds`. Until now the retry was sent after 60 s, earlier than the vendor
+  allows, so it spent a minute and an attempt on the same refusal. Raise `max_retry_after` to wait longer.
 - **All five languages:** the backoff without a delay hint uses equal jitter: each wait falls in the upper half of its
   cap (`250`..`500` ms for the first retry with the defaults), so callers that hit a limit together stop retrying in
   step. The random draw is a parameter, so tests and the TCK fix it.
@@ -140,7 +144,8 @@ All notable changes to `descoped/llm-client` are documented here.
   while an outage fails calls at once after 100 retries), `NoRetry`, and `AimdLimiter`, an additive-increase,
   multiplicative-decrease concurrency limit per profile and model that starts open at 64, is cut only by a `429` rate
   limit (a `5xx` reports the vendor's shared capacity, which the caller's concurrency does not move) and pauses for a
-  vendor's delay hint. Its rules are the public, clock-driven `AimdCore`. A policy may keep state across calls through
+  vendor's delay hint. It never goes below 2 attempts at a time unless the caller sets `min_limit` to 1. Its rules are
+  the public, clock-driven `AimdCore`. A policy may keep state across calls through
   `on_success`, called once for each attempt that gets a `2xx` head. A caller may pass its own policy or limiter;
   nothing is retried after a `2xx` head, and `cancelled`, `3xx` and pre-flight refusals are never retried. The TCK pins
   the plug-in points too: a scripted policy and a recording limiter check the exact `RetryContext`, `acquire` and

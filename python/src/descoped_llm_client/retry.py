@@ -154,9 +154,9 @@ class _RetryParams:
         if context.attempt > self.max_retries:
             return None
         if context.retry_after_ms is not None:
-            return RetryDecisionRetry(
-                min(context.retry_after_ms, self.max_retry_after_ms), RetrySource.RETRY_AFTER
-            )
+            if context.retry_after_ms > self.max_retry_after_ms:
+                return None
+            return RetryDecisionRetry(context.retry_after_ms, RetrySource.RETRY_AFTER)
         return RetryDecisionRetry(self._equal_jitter(context.attempt), RetrySource.BACKOFF)
 
     def _equal_jitter(self, attempt: int) -> int:

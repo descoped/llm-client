@@ -149,7 +149,7 @@ impl RetryParams {
             return None;
         }
         if let Some(hint) = context.retry_after {
-            return Some((hint.min(self.max_retry_after), RetrySource::RetryAfter));
+            return (hint <= self.max_retry_after).then_some((hint, RetrySource::RetryAfter));
         }
         Some((self.equal_jitter(context.attempt), RetrySource::Backoff))
     }

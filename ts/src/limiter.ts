@@ -11,7 +11,7 @@ import type { ProviderKind } from "./profile.js";
 import { durationMsParam, requireParamsObject } from "./retry.js";
 import type { TokenUsage } from "./types.js";
 
-export const DEFAULT_MIN_LIMIT = 1;
+export const DEFAULT_MIN_LIMIT = 2;
 export const DEFAULT_MAX_LIMIT = 64;
 /**
  * The default `maxLimit`: the limit stays open until a vendor says it is busy. It does not follow a
