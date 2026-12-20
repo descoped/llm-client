@@ -15,8 +15,8 @@ import (
 )
 
 // An MCP server's Authorization is a secret inside a request (spec §1.6, §2.4): it prints redacted,
-// the JSON form leaves it out, and so the request_digest does not hold it. The TCK cannot state
-// this, because the JSON form of a request has no place for the token.
+// the JSON form leaves it out, and so the request_digest does not hold it. The TCK pins the same in
+// vectors/cassette/jcs-mcp-request-with-authorization and wire/preflight/err-mcp-authorization-closed.
 
 const mcpTestToken = "mcp-secret-token-0451"
 

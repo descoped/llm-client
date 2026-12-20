@@ -1,8 +1,9 @@
 """An MCP server's ``authorization`` is a secret inside a request (spec §1.6, §2.4).
 
 It prints redacted, the JSON form leaves it out, and so the ``request_digest`` does not hold it; a
-closed credential is refused pre-flight. The TCK cannot state this, because the JSON form of a
-request has no place for the token.
+closed credential is refused pre-flight. The TCK pins the same in
+``vectors/cassette/jcs-mcp-request-with-authorization`` and
+``wire/preflight/err-mcp-authorization-closed``.
 """
 
 from __future__ import annotations

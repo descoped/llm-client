@@ -1601,6 +1601,65 @@
       },
       "expected_canonical_json": "{\"max_tokens\":64,\"messages\":[{\"content\":[{\"kind\":\"text\",\"text\":\"Hi\"}],\"role\":\"user\"}],\"model\":\"claude-haiku-5-5\",\"provider_tools\":[{\"kind\":\"tool_search\"},{\"kind\":\"mcp\",\"servers\":[{\"allowed_tools\":[\"search_docs\"],\"defer_loading\":true,\"name\":\"docs\",\"url\":\"https://mcp.example.com/mcp\"}]}],\"response_format\":{\"kind\":\"auto\"},\"sampling\":{},\"tools\":[{\"description\":\"Get the time in a city\",\"input_schema\":{\"properties\":{\"city\":{\"type\":\"string\"}},\"required\":[\"city\"],\"type\":\"object\"},\"name\":\"get_time\"},{\"defer_loading\":true,\"description\":\"Get the current weather for a city\",\"input_schema\":{\"properties\":{\"city\":{\"type\":\"string\"}},\"required\":[\"city\"],\"type\":\"object\"},\"name\":\"get_weather\"}]}",
       "expected_sha256_hex": "4b426833605287db8cdf625c2ceba8b45da421dee6e92182b1140366c35cbbcf"
+    },
+    {
+      "id": "vectors/cassette/jcs-mcp-request-with-authorization",
+      "description": "An MCP server's authorization is left out of the JSON form and the digest, and formatted redacted: the request of jcs-mcp-request, its servers given tokens in code, keeps that case's canonical JSON and digest",
+      "mcp_authorization": {
+        "docs": {
+          "kind": "oauth_bearer",
+          "token": "mcp-docs-canary-7d41"
+        },
+        "tickets": {
+          "kind": "oauth_bearer",
+          "token": "mcp-tickets-canary-2b96"
+        }
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "provider_tools": [
+          {
+            "kind": "mcp",
+            "servers": [
+              {
+                "name": "docs",
+                "url": "https://mcp.example.com/mcp",
+                "allowed_tools": [
+                  "search_docs",
+                  "fetch_doc"
+                ]
+              },
+              {
+                "name": "tickets",
+                "url": "https://tools.example.org/mcp"
+              }
+            ]
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "expected_canonical_json": "{\"max_tokens\":64,\"messages\":[{\"content\":[{\"kind\":\"text\",\"text\":\"Hi\"}],\"role\":\"user\"}],\"model\":\"claude-haiku-5-5\",\"provider_tools\":[{\"kind\":\"mcp\",\"servers\":[{\"allowed_tools\":[\"search_docs\",\"fetch_doc\"],\"name\":\"docs\",\"url\":\"https://mcp.example.com/mcp\"},{\"name\":\"tickets\",\"url\":\"https://tools.example.org/mcp\"}]}],\"response_format\":{\"kind\":\"auto\"},\"sampling\":{},\"tools\":[]}",
+      "expected_sha256_hex": "b7c9322a7b63e5e9ba903bf073c0db5bedd94bb3c87d16b74bdd93328b3b1a8f",
+      "must_not_contain": [
+        "mcp-docs-canary-7d41",
+        "mcp-tickets-canary-2b96"
+      ]
     }
   ]
 }

@@ -146,7 +146,8 @@ All notable changes to `descoped/llm-client` are documented here.
     `parse` and is never returned.
   - Nothing is cut or split. A text that is too long fails as `context_exceeded`, and Gemini is asked to refuse it
     instead of cutting it, which `gemini-embedding-001` does anyway.
-  - An embeddings answer may be 256 MiB; the limit for every other answer stays at 32 MiB.
+  - An embeddings answer may be 256 MiB, as may an image or speech answer; the limit for `dispatch`, `transcribe` and
+    `list_models` stays at 32 MiB.
   - The observer reports the call with the operation `embed`. The OpenTelemetry packages report its duration and input
     tokens under the names the GenAI conventions give embeddings, and the Grafana dashboard shows them.
   - **Breaking in Go:** the `LlmProvider` interface has the method `Embedder`. A provider of your own without embeddings
@@ -283,6 +284,11 @@ All notable changes to `descoped/llm-client` are documented here.
   the `google.rpc.Status` shape, with the text captured live for the unknown model and the bad key. Every runner now
   compares the `message` of a `status` error when a scenario states it, as it already compared the `detail` of a
   `transient` error, and the wire scenario schema refuses any other key in `expected.error`.
+- **TCK:** the rules for an MCP server's token have cases of their own. A digest case gives a request's servers tokens
+  in code (`mcp_authorization`) and checks that the request keeps its canonical JSON and digest, and that neither its
+  JSON form nor its formatted forms in each language hold a token, which they show as `<redacted:oauth_bearer>`. A wire
+  scenario can close a server's credential before the call (`closed: true`), and a new case refuses such a request
+  with `configuration` before the network. Another refuses `generate_speech_stream` on a closed provider the same way.
 - **All five languages:** a pluggable retry policy and limiter. A `RetryPolicy` decides whether a failed attempt is
   tried again; an optional `ClientOptions.limiter` admits each attempt. Both are vendor- and model-neutral: each adapter
   reads its vendor's delay hint and the reason of a `429` into the typed error first. Shipped: `RateLimitRetry` (the

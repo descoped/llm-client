@@ -861,10 +861,31 @@ def _run_cassette_vectors(root: pathlib.Path, passed: list[str], failed: list[st
         if "cassette" in case:
             continue
         cid: str = case["id"]
-        req = LlmRequest.from_dict(case["request"])
+        req = _with_mcp_authorization(
+            LlmRequest.from_dict(case["request"]), case.get("mcp_authorization")
+        )
         canon = jcs_canonicalize(req.to_dict())
         sha = request_digest(req)
-        if canon == case["expected_canonical_json"] and sha == case["expected_sha256_hex"]:
+        ok = canon == case["expected_canonical_json"] and sha == case["expected_sha256_hex"]
+        # An MCP server's token is never in the JSON form, so neither in the digest, and formatting
+        # the request shows it redacted (spec §1.6).
+        if "must_not_contain" in case:
+            forms = {
+                "JSON": json.dumps(req.to_dict()),
+                "canonical JSON": canon,
+                "repr": repr(req),
+                "str": str(req),
+            }
+            for secret in case["must_not_contain"]:
+                for form, text in forms.items():
+                    if secret in text:
+                        print(f"FAIL {cid}: the {form} form holds {secret}: {text}")
+                        ok = False
+            for form in ("repr", "str"):
+                if "<redacted:oauth_bearer>" not in forms[form]:
+                    print(f"FAIL {cid}: {form} shows no <redacted:oauth_bearer>: {forms[form]}")
+                    ok = False
+        if ok:
             passed.append(cid)
         else:
             failed.append(cid)
@@ -1288,7 +1309,8 @@ def _check_observer(recorder: _Recorder, expected: dict[str, Any], secret: str |
 
 def _with_mcp_authorization(request: LlmRequest, auth: dict[str, Any] | None) -> LlmRequest:
     """The request with the credentials the scenario gives its MCP servers by name
-    (``mcp_authorization``), which the JSON form of a request cannot hold."""
+    (``mcp_authorization``), which the JSON form of a request cannot hold. An entry with
+    ``closed: true`` is closed once set."""
     if not auth:
         return request
     unused = set(auth)
@@ -1297,7 +1319,11 @@ def _with_mcp_authorization(request: LlmRequest, auth: dict[str, Any] | None) ->
         if server.name not in auth:
             return server
         unused.discard(server.name)
-        return dataclasses.replace(server, authorization=credential_from_dict(auth[server.name]))
+        entry = {k: v for k, v in auth[server.name].items() if k != "closed"}
+        credential = credential_from_dict(entry)
+        if auth[server.name].get("closed") is True:
+            credential.close()
+        return dataclasses.replace(server, authorization=credential)
 
     tools = tuple(
         Mcp(servers=tuple(with_token(server) for server in tool.servers))

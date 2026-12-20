@@ -20,8 +20,9 @@ import org.junit.jupiter.api.Test;
 /**
  * An MCP server's {@code authorization} is a secret inside a request ({@code spec/v0.1.md} §1.6,
  * §2.4): it prints redacted, the JSON form leaves it out, and so the {@code request_digest} does
- * not hold it. The TCK cannot state this, because the JSON form of a request has no place for the
- * token.
+ * not hold it. The TCK pins the same in {@code
+ * vectors/cassette/jcs-mcp-request-with-authorization} and {@code
+ * wire/preflight/err-mcp-authorization-closed}.
  */
 final class McpSecretTest {
     private static final String TOKEN = "mcp-secret-token-0451";

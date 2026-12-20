@@ -101,9 +101,10 @@ optional limiter and a replaceable retry policy, and only an attempt that failed
 The default `RateLimitRetry` retries a `429` rate limit up to 6 times, waiting the vendor's delay hint or equal-jitter
 backoff from 0.5 s to 8 s. It does not wait for a hint longer than 60 s: the call returns at once with the hint.
 
-Egress caps SSE lines at 32 MiB, one SSE event's data at 32 MiB, and unary response bodies at 32 MiB. It never follows
-HTTP `3xx` redirects so authorization headers cannot leak across origins or downgrade to `http://`. Cooperative
-cancellation wins same-poll ties and surfaces as `cancelled`, as detailed in [Errors](guide/errors.md).
+Egress caps SSE lines at 32 MiB, one SSE event's data at 32 MiB, and unary response bodies at 32 MiB, those of `embed`,
+`generate_image` and `generate_speech` at 256 MiB. It never follows HTTP `3xx` redirects so authorization headers cannot
+leak across origins or downgrade to `http://`. Cooperative cancellation wins same-poll ties and surfaces as `cancelled`,
+as detailed in [Errors](guide/errors.md).
 
 `ClientOptions.observer` is the single telemetry hook, emitting closed, secret-free attempt and call events with a
 safe diagnostic header allowlist. The client contains any observer exception or panic so telemetry cannot alter a

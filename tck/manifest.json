@@ -31,7 +31,8 @@
         "vectors/cassette/replay-no-embedder",
         "vectors/cassette/jcs-provider-options-request",
         "vectors/cassette/jcs-mcp-request",
-        "vectors/cassette/jcs-tool-search-request"
+        "vectors/cassette/jcs-tool-search-request",
+        "vectors/cassette/jcs-mcp-request-with-authorization"
       ]
     },
     {
@@ -1016,7 +1017,8 @@
         "wire/preflight/err-mcp-defer-loading-without-tool-search",
         "wire/preflight/err-capability-unsupported-tool-search",
         "wire/preflight/err-tool-search-on-openrouter",
-        "wire/preflight/err-tool-search-without-wire-form-despite-override"
+        "wire/preflight/err-tool-search-without-wire-form-despite-override",
+        "wire/preflight/err-mcp-authorization-closed"
       ]
     },
     {
@@ -1081,7 +1083,8 @@
         "wire/speech/err-stream-gemini-data-not-base64",
         "wire/speech/err-stream-already-cancelled",
         "wire/speech/err-stream-compat-not-audio-slow",
-        "wire/speech/err-stream-gemini-error-event"
+        "wire/speech/err-stream-gemini-error-event",
+        "wire/speech/err-stream-closed"
       ]
     },
     {
@@ -1272,6 +1275,16 @@
       "case": "wire/speech/err-closed",
       "languages": ["rust"],
       "reason": "Rust has no close (spec §2.5): the provider is dropped, and ownership makes a later call a compile error"
+    },
+    {
+      "case": "wire/speech/err-stream-closed",
+      "languages": ["rust"],
+      "reason": "Rust has no close (spec §2.5): the provider is dropped, and ownership makes a later call a compile error"
+    },
+    {
+      "case": "wire/preflight/err-mcp-authorization-closed",
+      "languages": ["rust"],
+      "reason": "Rust has no close (spec §2.5): the request owns the MCP server's credential and wipes it when it is dropped, so a closed one cannot be set"
     }
   ]
 }

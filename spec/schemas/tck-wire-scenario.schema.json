@@ -90,7 +90,7 @@
           ]
         },
         "mcp_authorization": {
-          "description": "The authorization of the request's MCP servers by name, each an `api_key` or `oauth_bearer` credential in the form of `credential`; the runner sets it in code, as the JSON form of a request cannot hold it.",
+          "description": "The authorization of the request's MCP servers by name, each an `api_key` or `oauth_bearer` credential in the form of `credential`; the runner sets it in code, as the JSON form of a request cannot hold it. `closed: true` makes the runner close the credential after setting it, before the call.",
           "type": "object",
           "minProperties": 1,
           "additionalProperties": {
@@ -110,7 +110,8 @@
                 "required": ["kind", "token"],
                 "properties": {
                   "kind": { "const": "oauth_bearer" },
-                  "token": { "type": "string" }
+                  "token": { "type": "string" },
+                  "closed": { "const": true }
                 }
               }
             ]
