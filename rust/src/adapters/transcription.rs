@@ -489,7 +489,7 @@ fn speaker(value: &Value) -> Option<String> {
         .or_else(|| {
             value
                 .get("speaker")
-                .and_then(Value::as_i64)
+                .and_then(token_count)
                 .map(|n| n.to_string())
         })
 }

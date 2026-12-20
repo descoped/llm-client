@@ -10,6 +10,8 @@ import { SchemaDialectError, validateDialect } from "./schema.js";
 import type {
   EmbeddingRequest,
   EmbeddingResponse,
+  TranscriptionRequest,
+  TranscriptionResponse,
   JsonValue,
   LlmRequest,
   LlmResponse,
@@ -219,6 +221,8 @@ export interface LlmProvider {
   listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]>;
   /** The provider's embeddings (`spec/v0.1.md` §7.2); absent when it has none. */
   readonly embedder?: Embedder;
+  /** The provider's speech to text (`spec/v0.1.md` §7.3); absent when it has none. */
+  readonly transcriber?: Transcriber;
   close(): void;
   [Symbol.dispose](): void;
 }
@@ -230,6 +234,14 @@ export interface LlmProvider {
 export interface Embedder {
   /** One vector per text, in the order of `request.inputs`. */
   embed(request: EmbeddingRequest, signal?: AbortSignal): Promise<EmbeddingResponse>;
+}
+
+/**
+ * Turns a recording into text, with the provider's credential, limiter, retry policy and observer
+ * (`spec/v0.1.md` §7.3). `LlmProvider.transcriber` gives it out; closing the provider ends it.
+ */
+export interface Transcriber {
+  transcribe(request: TranscriptionRequest, signal?: AbortSignal): Promise<TranscriptionResponse>;
 }
 
 /**

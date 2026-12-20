@@ -63,10 +63,15 @@ export function jsonBody(body: Record<string, unknown>): string {
 
 /** A query value written into a request URL; one that is not well-formed is `configuration`. */
 export function encodeQueryValue(value: string): string {
-  if (!value.isWellFormed()) {
+  return encodeURIComponent(requireWellFormed(value));
+}
+
+/** The text itself; one that is not well-formed is `configuration`. */
+export function requireWellFormed(text: string): string {
+  if (!text.isWellFormed()) {
     throw LlmClientError.configuration(NOT_WELL_FORMED);
   }
-  return encodeURIComponent(value);
+  return text;
 }
 
 /**
@@ -602,6 +607,13 @@ function parseProtoDuration(text: string): number | undefined {
   }
   const nanos = BigInt((m[2] ?? "").padEnd(9, "0"));
   return Number(seconds * 1000n + (nanos + 999_999n) / 1_000_000n);
+}
+
+/** The seconds of a protobuf JSON duration, as written. */
+export function parseProtoSeconds(value: unknown): number | undefined {
+  return typeof value === "string" && parseProtoDuration(value) !== undefined
+    ? Number(value.slice(0, -1))
+    : undefined;
 }
 
 export type OpenAiErrorParseResult =

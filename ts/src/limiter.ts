@@ -331,6 +331,7 @@ export class AimdCore {
           case "dispatch":
           case "dispatch_stream":
           case "embed":
+          case "transcribe":
             return { provider: info.provider, model: info.model };
           case "list_models":
             return { provider: info.provider, model: undefined };

@@ -38,6 +38,7 @@ import {
   openrouter,
   parseContentBlock,
   parseEmbeddingRequest,
+  parseTranscriptionRequest,
   parseLlmRequest,
   parseLlmResponse,
   parseMessage,
@@ -102,6 +103,7 @@ import {
   type LlmProvider,
   type LlmProviderError,
   type EmbeddingResponse,
+  type TranscriptionResponse,
   type LlmResponse,
   type ModelInfo,
   type ModelSpec,
@@ -1076,7 +1078,7 @@ function runRequestDecodingVectors(passed: string[], failed: string[]): void {
   const doc = loadJson(join(REPO_ROOT, "tck/vectors/request-decoding.json")) as {
     cases: Array<{
       id: string;
-      type?: "embedding_request";
+      type?: "embedding_request" | "transcription_request";
       request: unknown;
       expected: { ok: boolean };
     }>;
@@ -1090,6 +1092,9 @@ function runRequestDecodingVectors(passed: string[], failed: string[]): void {
           break;
         case "embedding_request":
           parseEmbeddingRequest(c.request);
+          break;
+        case "transcription_request":
+          parseTranscriptionRequest(c.request);
           break;
         default:
           assertNever(c.type);
@@ -1720,7 +1725,7 @@ async function executeWireScenario(
 
   let closeTimer: ReturnType<typeof setTimeout> | undefined;
   // Taken before the provider is closed: closing must end it too.
-  const embedder = provider.embedder;
+  const { embedder, transcriber } = provider;
   const closeAfterMs = co?.["close_after_ms"];
   if (closeAfterMs === 0) {
     provider.close();
@@ -1733,6 +1738,7 @@ async function executeWireScenario(
   let response: LlmResponse | undefined;
   let models: readonly ModelInfo[] | undefined;
   let embedded: EmbeddingResponse | undefined;
+  let transcribed: TranscriptionResponse | undefined;
   let caughtErr: LlmClientError | undefined;
 
   try {
@@ -1746,6 +1752,14 @@ async function executeWireScenario(
         return;
       }
       embedded = await embedder.embed(parseEmbeddingRequest(sc["request"]), ac.signal);
+    } else if (mode === "transcribe") {
+      if ((transcriber === undefined) !== ((sc["expected"] as Record<string, unknown>)["outcome"] === "absent")) {
+        throw new Error(`transcriber there: ${transcriber !== undefined}`);
+      }
+      if (transcriber === undefined) {
+        return;
+      }
+      transcribed = await transcriber.transcribe(parseTranscriptionRequest(sc["request"]), ac.signal);
     } else if (mode === "unary") {
       const request = parseLlmRequest(sc["request"]);
       response = await provider.dispatch(request, ac.signal);
@@ -1884,6 +1898,12 @@ async function executeWireScenario(
           `embedding response mismatch\ngot: ${JSON.stringify(got)}\nexp: ${JSON.stringify(exp["embedding_response"])}`,
         );
       }
+    } else if (mode === "transcribe") {
+      if (!deepEqual(transcribed, exp["transcription_response"])) {
+        throw new Error(
+          `transcription response mismatch\ngot: ${JSON.stringify(transcribed)}\nexp: ${JSON.stringify(exp["transcription_response"])}`,
+        );
+      }
     } else {
       // A case about something else (the limiter's events) may leave the response unstated.
       if (exp["response"] !== undefined) {
@@ -1898,7 +1918,7 @@ async function executeWireScenario(
   } else if (outcome === "error") {
     if (caughtErr === undefined) {
       throw new Error(
-        `expected error, got ok result: ${JSON.stringify(models ?? embedded ?? response)}`,
+        `expected error, got ok result: ${JSON.stringify(models ?? embedded ?? transcribed ?? response)}`,
       );
     }
     const expErr = exp["error"] as Record<string, unknown>;

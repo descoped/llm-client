@@ -1351,6 +1351,110 @@ export interface EmbeddingResponse {
   readonly upstream_route?: UpstreamRoute;
 }
 
+/** A recording to turn into text with `Transcriber.transcribe` (`spec/v0.1.md` §7.3). */
+export interface TranscriptionRequest {
+  readonly model: string;
+  /** The recording: base64 data of an `audio/*` type, or a URL where the provider fetches one. */
+  readonly audio: MediaSource;
+  /** The languages that may be spoken, as the provider names them (`en`). Most providers take one. */
+  readonly languages?: readonly string[];
+  /** Names and terms to expect. */
+  readonly vocabulary?: readonly string[];
+  /** What the recording is about, in plain text. */
+  readonly prompt?: string;
+  /** Asks for the start and end of every word. */
+  readonly word_timestamps?: boolean;
+  /** Asks who says what. */
+  readonly speakers?: boolean;
+}
+
+/** A part of a transcript, as the provider divides it. Times are seconds from the start. */
+export interface TranscriptSegment {
+  readonly text: string;
+  readonly start?: number;
+  readonly end?: number;
+  /** The provider's label for who speaks. */
+  readonly speaker?: string;
+  readonly language?: string;
+}
+
+/** One word and when it is said, in seconds from the start of the recording. */
+export interface TranscriptWord {
+  readonly text: string;
+  readonly start: number;
+  readonly end: number;
+  readonly speaker?: string;
+}
+
+/** What the provider counted for one `transcribe` call, in seconds or in tokens. */
+export interface TranscriptionUsage {
+  readonly audio_seconds?: number;
+  readonly input_tokens?: number;
+  readonly output_tokens?: number;
+}
+
+export interface TranscriptionResponse {
+  /** The whole transcript; empty when nothing is said. */
+  readonly text: string;
+  /** The languages the provider found, as it names them. */
+  readonly languages: readonly string[];
+  /** The parts the provider divides the transcript into; empty when it gives none. */
+  readonly segments: readonly TranscriptSegment[];
+  /** The words with their times; empty when none were asked for or given. */
+  readonly words: readonly TranscriptWord[];
+  /** The model the provider names in its answer; absent when it names none. */
+  readonly model?: string;
+  /** Absent when the provider reports no count. */
+  readonly usage?: TranscriptionUsage;
+  readonly upstream_route?: UpstreamRoute;
+}
+
+const TRANSCRIPTION_REQUEST_KEYS = new Set([
+  "model",
+  "audio",
+  "languages",
+  "vocabulary",
+  "prompt",
+  "word_timestamps",
+  "speakers",
+]);
+
+export function parseTranscriptionRequest(value: unknown): TranscriptionRequest {
+  const label = "TranscriptionRequest";
+  const obj = assertObject(value, label);
+  rejectUnknownKeys(obj, TRANSCRIPTION_REQUEST_KEYS, label);
+  const texts = (field: "languages" | "vocabulary"): Partial<TranscriptionRequest> => {
+    const list = obj[field];
+    if (list === undefined) {
+      return {};
+    }
+    if (!Array.isArray(list) || !list.every((text) => typeof text === "string")) {
+      throw LlmClientError.configuration(`${label}.${field} must be an array of strings`);
+    }
+    return { [field]: list };
+  };
+  const flag = (field: "word_timestamps" | "speakers"): Partial<TranscriptionRequest> => {
+    const on = obj[field];
+    if (on === undefined) {
+      return {};
+    }
+    if (typeof on !== "boolean") {
+      throw LlmClientError.configuration(`${label}.${field} must be a boolean`);
+    }
+    return { [field]: on };
+  };
+  const prompt = optionalString(obj, "prompt", label);
+  return {
+    model: requireString(obj, "model", label),
+    audio: parseMediaSource(obj["audio"]),
+    ...texts("languages"),
+    ...texts("vocabulary"),
+    ...(prompt !== undefined ? { prompt } : {}),
+    ...flag("word_timestamps"),
+    ...flag("speakers"),
+  };
+}
+
 const EMBEDDING_REQUEST_KEYS = new Set(["model", "inputs", "dimensions", "input_type"]);
 
 export function parseEmbeddingRequest(value: unknown): EmbeddingRequest {

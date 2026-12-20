@@ -16,6 +16,7 @@ import {
   type ChunkStream,
   type ClientOptions,
   type Embedder,
+  type Transcriber,
   type LlmProvider,
   type ResolvedClientOptions,
 } from "../provider.js";
@@ -24,6 +25,8 @@ import type { SseEvent } from "../sse.js";
 import {
   type EmbeddingRequest,
   type EmbeddingResponse,
+  type TranscriptionRequest,
+  type TranscriptionResponse,
   isPlainObject,
   citedText,
   type Citation,
@@ -73,6 +76,15 @@ import {
   openAiTextTooLong,
   vectorsInOrder,
 } from "./embeddings.js";
+import {
+  HttpTranscriber,
+  openAiTranscriptionBody,
+  openRouterTranscriptionBody,
+  readOpenAiTranscript,
+  transcriptionAnswer,
+  type Audio,
+  type TranscriptionBody,
+} from "./transcription.js";
 
 export const OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
 
@@ -100,6 +112,7 @@ export class OpenAiChatProvider implements LlmProvider {
   readonly #egress: HttpEgress;
   readonly #capabilities: ReadonlySet<ProviderCapability>;
   readonly embedder: Embedder;
+  readonly transcriber: Transcriber;
   #closed = false;
 
   private constructor(
@@ -129,6 +142,16 @@ export class OpenAiChatProvider implements LlmProvider {
       textTooLong: openAiTextTooLong,
       classifyError: (resp, model) => this.#classifyError(resp, model),
       read: (raw, request) => parseOpenAiEmbeddings(raw, request, dialect === "openrouter"),
+    });
+    this.transcriber = new HttpTranscriber({
+      kind: profile.kind,
+      egress: this.#egress,
+      isClosed: () => this.#closed,
+      url: () => this.#endpointUrl("audio/transcriptions"),
+      headers: () => this.#buildAuthAndVendorHeaders(),
+      body: (request, audio) => this.#transcriptionBody(request, audio),
+      classifyError: (resp, model) => this.#classifyError(resp, model),
+      read: (raw, { model }) => parseOpenAiTranscript(raw, model, dialect === "openrouter"),
     });
   }
 
@@ -341,7 +364,23 @@ export class OpenAiChatProvider implements LlmProvider {
     }
   }
 
-  #endpointUrl(operation: "chat/completions" | "embeddings"): string {
+  #transcriptionBody(request: TranscriptionRequest, audio: Audio): TranscriptionBody {
+    switch (this.#dialect) {
+      case "openrouter":
+        return openRouterTranscriptionBody(
+          request,
+          audio,
+          this.#egress.options.openrouterProviderPreferences,
+        );
+      case "azure":
+      case "generic_compat":
+        return openAiTranscriptionBody(request, audio, "language");
+      default:
+        return assertNever(this.#dialect, "unhandled ChatDialect");
+    }
+  }
+
+  #endpointUrl(operation: "chat/completions" | "embeddings" | "audio/transcriptions"): string {
     switch (this.#dialect) {
       case "azure": {
         const base = this.#profile.baseUrl;
@@ -1124,6 +1163,24 @@ function parseChatBody(val: unknown, fallbackModel: string, isOpenRouter: boolea
     usage: parseChatUsage(root["usage"]),
     model_id: modelId,
     ...(upstreamRoute !== undefined ? { upstream_route: upstreamRoute } : {}),
+  };
+}
+
+/** Reads a `transcribe` answer of OpenAI's dialect (spec §7.3). */
+export function parseOpenAiTranscript(
+  raw: Uint8Array,
+  model: string,
+  isOpenRouter: boolean,
+): TranscriptionResponse {
+  const root = transcriptionAnswer(raw);
+  const error = asRecord(root["error"]);
+  if (error !== undefined) {
+    throw classifyChatErrorObject(error, raw, model, isOpenRouter);
+  }
+  const route = isOpenRouter ? parseOpenRouterRoute(root) : undefined;
+  return {
+    ...readOpenAiTranscript(root),
+    ...(route !== undefined ? { upstream_route: route } : {}),
   };
 }
 

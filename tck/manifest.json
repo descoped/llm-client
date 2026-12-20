@@ -209,7 +209,8 @@
         "vectors/request/err-unknown-key-on-provider-tool",
         "vectors/request/ok-tool-strict-null",
         "vectors/request/err-tool-strict-not-boolean",
-        "vectors/request/err-embedding-unknown-key"
+        "vectors/request/err-embedding-unknown-key",
+        "vectors/request/err-transcription-unknown-key"
       ]
     },
     {

@@ -1120,6 +1120,9 @@ fn run_request_decoding_vectors(root: &Path, passed: &mut Vec<String>, failed: &
             Some("embedding_request") => {
                 serde_json::from_value::<EmbeddingRequest>(request).map(|_| ())
             }
+            Some("transcription_request") => {
+                serde_json::from_value::<TranscriptionRequest>(request).map(|_| ())
+            }
             Some(other) => panic!("{id}: unknown type {other}"),
         };
         if res.is_ok() == case["expected"]["ok"].as_bool().unwrap() {

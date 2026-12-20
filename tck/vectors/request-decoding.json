@@ -700,6 +700,13 @@
       "type": "embedding_request",
       "request": { "model": "any-model", "inputs": ["Hello"], "input": "Hello" },
       "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/request/err-transcription-unknown-key",
+      "description": "The JSON form of a TranscriptionRequest with an unknown key is refused",
+      "type": "transcription_request",
+      "request": { "model": "any-model", "audio": { "kind": "url", "url": "https://example.com/talk.wav" }, "language": "en" },
+      "expected": { "ok": false }
     }
   ]
 }
