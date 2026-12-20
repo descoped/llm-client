@@ -16,7 +16,6 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
-import java.util.Set;
 import java.util.stream.StreamSupport;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JsonNode;
@@ -26,9 +25,6 @@ import tools.jackson.databind.JsonNode;
  * that is too long, and the vectors of the answer.
  */
 final class Embeddings {
-    private static final Set<String> OPENAI_BAD_REQUEST_TYPES =
-            Set.of("invalid_request_error", "BadRequestError");
-
     private Embeddings() {}
 
     /**
@@ -94,7 +90,7 @@ final class Embeddings {
     /**
      * A text too long for the model, refused in OpenAI's dialect. {@code type} is absent (OpenRouter)
      * or names only a bad request, and {@code code} is absent or the number of the status
-     * (OpenRouter, vLLM), so the message decides.
+     * (OpenRouter), so the message decides.
      */
     static Optional<LlmProviderError> openAiTextTooLong(
             HttpEgress.ErrorResponse resp, String model) {
@@ -103,7 +99,7 @@ final class Embeddings {
                 .filter(
                         error ->
                                 named(error, "type")
-                                        .map(OPENAI_BAD_REQUEST_TYPES::contains)
+                                        .map("invalid_request_error"::equals)
                                         .orElse(true))
                 .flatMap(error -> error.getString("message"))
                 .map(message -> message.toLowerCase(Locale.ROOT))

@@ -113,7 +113,7 @@ function hasInputType(kind: ProviderKind): boolean {
 
 /**
  * A text too long for the model, refused in OpenAI's dialect. `type` is absent (OpenRouter) or names only a bad
- * request, and `code` is absent or the number of the status (OpenRouter, vLLM), so the message decides.
+ * request, and `code` is absent or the number of the status (OpenRouter), so the message decides.
  */
 export function openAiTextTooLong(resp: ErrorResponse, model: string): LlmClientError | undefined {
   const error = errorObject(resp);
@@ -121,7 +121,7 @@ export function openAiTextTooLong(resp: ErrorResponse, model: string): LlmClient
   const message = asString(error?.["message"])?.toLowerCase() ?? "";
   return resp.status === 400 &&
     asNonEmptyString(error?.["code"]) === undefined &&
-    (type === undefined || type === "invalid_request_error" || type === "BadRequestError") &&
+    (type === undefined || type === "invalid_request_error") &&
     (message.includes("maximum input length") || message.includes("maximum context length"))
     ? LlmClientError.contextExceeded(model)
     : undefined;

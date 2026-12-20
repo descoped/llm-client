@@ -504,6 +504,36 @@ public final class AdapterSupport {
         return OPENAI_QUOTA_CODES.contains(code);
     }
 
+    private static final List<String> OPENAI_OVERFLOW_PHRASES =
+            List.of(
+                    "exceeds the available context size",
+                    "maximum context length",
+                    "maximum model length",
+                    "context window",
+                    "n_ctx");
+
+    /**
+     * The spec's context-overflow rule of OpenAI's dialect, for an error body and a stream's error
+     * event. {@code BadRequestError} is vLLM's type for every {@code 400}, so there the message
+     * decides.
+     *
+     * @param code the error's code, {@code null} or empty when absent
+     * @param type the error's type, {@code null} or empty when absent
+     * @param message the error's message
+     * @return whether the prompt is longer than the model's context
+     */
+    static boolean isOpenAiContextOverflow(
+            @Nullable String code, @Nullable String type, String message) {
+        if ("context_length_exceeded".equals(code) || "exceed_context_size_error".equals(type)) {
+            return true;
+        }
+        boolean unnamed =
+                (code == null || code.isEmpty())
+                        && (type == null || type.isEmpty() || "BadRequestError".equals(type));
+        String lower = message.toLowerCase(Locale.ROOT);
+        return unnamed && OPENAI_OVERFLOW_PHRASES.stream().anyMatch(lower::contains);
+    }
+
     /**
      * Classifies OpenAI-family {@code { error: { code, type, message } }} error bodies.
      *
@@ -529,20 +559,8 @@ public final class AdapterSupport {
                 errObj.flatMap(o -> o.getString("type")).filter(s -> !s.isEmpty()).orElse(null);
         String message = errObj.flatMap(o -> o.getString("message")).orElse(raw);
 
-        if (status == 400) {
-            String lower = message.toLowerCase(Locale.ROOT);
-            boolean isOverflow =
-                    "context_length_exceeded".equals(code)
-                            || "exceed_context_size_error".equals(type)
-                            || (code == null
-                                    && type == null
-                                    && (lower.contains("exceeds the available context size")
-                                            || lower.contains("maximum context length")
-                                            || lower.contains("context window")
-                                            || lower.contains("n_ctx")));
-            if (isOverflow) {
-                return new OpenAiErrorParse(LlmProviderError.ContextExceeded.of(model), null);
-            }
+        if (status == 400 && isOpenAiContextOverflow(code, type, message)) {
+            return new OpenAiErrorParse(LlmProviderError.ContextExceeded.of(model), null);
         }
 
         String formatted = (code != null && !code.isEmpty()) ? code + ": " + message : message;

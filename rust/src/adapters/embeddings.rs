@@ -48,7 +48,7 @@ pub(crate) fn preflight(
 }
 
 /// A text too long for the model, refused in OpenAI's dialect. `type` is absent (`OpenRouter`) or names only a
-/// bad request, and `code` is absent or the number of the status (`OpenRouter`, vLLM), so the message decides.
+/// bad request, and `code` is absent or the number of the status (`OpenRouter`), so the message decides.
 pub(crate) fn openai_text_too_long(
     resp: &ErrorResponse<'_>,
     model: &str,
@@ -64,10 +64,7 @@ pub(crate) fn openai_text_too_long(
     let message = named("message")?.to_lowercase();
     let too_long = resp.status == 400
         && named("code").is_none()
-        && matches!(
-            named("type"),
-            None | Some("invalid_request_error" | "BadRequestError")
-        )
+        && matches!(named("type"), None | Some("invalid_request_error"))
         && (message.contains("maximum input length") || message.contains("maximum context length"));
     too_long.then(|| context_exceeded(model))
 }

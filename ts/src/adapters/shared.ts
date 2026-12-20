@@ -608,6 +608,33 @@ export type OpenAiErrorParseResult =
   | { readonly kind: "classified"; readonly error: LlmClientError }
   | { readonly kind: "message"; readonly message: string };
 
+const OPENAI_OVERFLOW_PHRASES = [
+  "exceeds the available context size",
+  "maximum context length",
+  "maximum model length",
+  "context window",
+  "n_ctx",
+] as const;
+
+/**
+ * The spec's context-overflow rule of OpenAI's dialect, for an error body and a stream's error event.
+ * `BadRequestError` is vLLM's type for every `400`, so there the message decides.
+ */
+export function isOpenAiContextOverflow(
+  code: string | undefined,
+  type: string | undefined,
+  message: string,
+): boolean {
+  const lower = message.toLowerCase();
+  return (
+    code === "context_length_exceeded" ||
+    type === "exceed_context_size_error" ||
+    (code === undefined &&
+      (type === undefined || type === "BadRequestError") &&
+      OPENAI_OVERFLOW_PHRASES.some((phrase) => lower.includes(phrase)))
+  );
+}
+
 /** Classifies OpenAI-family `{ error: { code, type, message } }` error bodies. */
 export function parseOpenAiError(
   status: number,
@@ -628,20 +655,8 @@ export function parseOpenAiError(
   const ty = asNonEmptyString(errObj?.["type"]);
   const message = asString(errObj?.["message"]) ?? raw;
 
-  if (status === 400) {
-    const lower = message.toLowerCase();
-    const isOverflow =
-      code === "context_length_exceeded" ||
-      ty === "exceed_context_size_error" ||
-      (code === undefined &&
-        ty === undefined &&
-        (lower.includes("exceeds the available context size") ||
-          lower.includes("maximum context length") ||
-          lower.includes("context window") ||
-          lower.includes("n_ctx")));
-    if (isOverflow) {
-      return { kind: "classified", error: LlmClientError.contextExceeded(model) };
-    }
+  if (status === 400 && isOpenAiContextOverflow(code, ty, message)) {
+    return { kind: "classified", error: LlmClientError.contextExceeded(model) };
   }
 
   const formatted = code !== undefined && code.length > 0 ? `${code}: ${message}` : message;

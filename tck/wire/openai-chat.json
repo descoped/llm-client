@@ -3434,6 +3434,114 @@
       }
     },
     {
+      "id": "wire/openai-chat/err-400-vllm-prompt-longer-than-the-context",
+      "description": "vLLM's refusal of a prompt longer than the model's context is context_exceeded, though its type names only a bad request",
+      "mode": "unary",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": null,
+      "request": {
+        "model": "local-model",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "A long text" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 400,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "message": "Input length (9000) exceeds model's maximum context length (8192).",
+                "type": "BadRequestError",
+                "param": null,
+                "code": 400
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "context_exceeded", "model": "local-model" }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-400-vllm-prompt-fills-the-context",
+      "description": "vLLM's refusal of a prompt that leaves no room for an output token is context_exceeded",
+      "mode": "unary",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": null,
+      "request": {
+        "model": "local-model",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "A long text" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 400,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "message": "The decoder prompt (length 8192) plus the number of requested output tokens (at least 1) is longer than the maximum model length of 8192. Make sure that `max_model_len` is no smaller than the number of text tokens (prompt + requested output tokens).",
+                "type": "BadRequestError",
+                "param": null,
+                "code": 400
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "context_exceeded", "model": "local-model" }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-400-vllm-other-bad-request",
+      "description": "vLLM gives every 400 the type BadRequestError: a refusal for another reason stays status",
+      "mode": "unary",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": null,
+      "request": {
+        "model": "local-model",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "A long text" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": { "top_p": 2.0 }
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 400,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "message": "top_p must be in (0, 1], got 2.0.",
+                "type": "BadRequestError",
+                "param": "top_p",
+                "code": 400
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "status", "status": 400, "message": "top_p must be in (0, 1], got 2.0." }
+      }
+    },
+    {
       "id": "wire/openai-chat/err-tool-strict-on-loose-schema",
       "description": "A tool whose caller turned strict on is sent that way although its schema is not strict-conformant, and OpenAI's refusal is the error",
       "mode": "unary",

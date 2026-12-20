@@ -46,6 +46,7 @@ import {
   asString,
   decodeUtf8Lossy,
   extractSingleSystemText,
+  isOpenAiContextOverflow,
   isOpenAiQuotaCode,
   jsonBody,
   jsonInString,
@@ -582,21 +583,11 @@ function parseResponsesUsage(usageVal: unknown): TokenUsage {
  * `error` of a failed response (spec §7).
  */
 function classifyErrorObject(error: Record<string, unknown>, model: string): LlmClientError {
-  // An empty code or type counts as absent (spec §7).
+  // An empty code or type counts as absent (spec §7), and the event's own type "error" is no error type.
   const code = asNonEmptyString(error["code"]);
-  const ty = asNonEmptyString(error["type"]);
+  const ty = error["type"] === "error" ? undefined : asNonEmptyString(error["type"]);
   const msg = asString(error["message"]) ?? "upstream stream error";
-  const lower = msg.toLowerCase();
-  if (
-    code === "context_length_exceeded" ||
-    ty === "exceed_context_size_error" ||
-    (code === undefined &&
-      (ty === undefined || ty === "error") &&
-      (lower.includes("exceeds the available context size") ||
-        lower.includes("maximum context length") ||
-        lower.includes("context window") ||
-        lower.includes("n_ctx")))
-  ) {
+  if (isOpenAiContextOverflow(code, ty, msg)) {
     return LlmClientError.contextExceeded(model);
   }
   const quota = isOpenAiQuotaCode(code);

@@ -112,8 +112,8 @@ def _has_input_type(kind: ProviderKind) -> bool:
 
 def openai_text_too_long(resp: ErrorResponse, model: str) -> LlmProviderError | None:
     """A text too long for the model, refused in OpenAI's dialect. ``type`` is absent (OpenRouter)
-    or names only a bad request, and ``code`` is absent or the number of the status (OpenRouter,
-    vLLM), so the message decides."""
+    or names only a bad request, and ``code`` is absent or the number of the status (OpenRouter), so
+    the message decides."""
     error = _error_object(resp)
     code, type_, message = error.get("code"), error.get("type"), error.get("message")
     named_code = isinstance(code, str) and code != ""
@@ -122,7 +122,7 @@ def openai_text_too_long(resp: ErrorResponse, model: str) -> LlmProviderError | 
     too_long = (
         resp.status == 400
         and not named_code
-        and named_type in (None, "invalid_request_error", "BadRequestError")
+        and named_type in (None, "invalid_request_error")
         and ("maximum input length" in lower or "maximum context length" in lower)
     )
     return LlmProviderError.context_exceeded(model=model) if too_long else None
