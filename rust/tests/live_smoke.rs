@@ -697,6 +697,7 @@ impl LlmObserver for RetryReporter {
             Operation::DispatchStream => "dispatch_stream",
             Operation::ListModels => "list_models",
             Operation::Embed => "embed",
+            Operation::Transcribe => "transcribe",
         };
         let outcome = match event.outcome {
             CallOutcome::Ok => "ok",

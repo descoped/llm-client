@@ -1,7 +1,7 @@
 use crate::adapters::{
     DEFAULT_DOCUMENT_NAME, TextBlocks, citation_span, embeddings, extract_single_system_text,
     is_openai_context_overflow, is_openai_quota_code, media_url, non_empty, parse_openai_error,
-    parse_openai_models_list, put, tool_result_output, url_citation, wire_location,
+    parse_openai_models_list, put, tool_result_output, transcription, url_citation, wire_location,
 };
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::egress::{
@@ -10,15 +10,16 @@ use crate::egress::{
 use crate::error::{LlmProviderError, RateLimitReason};
 use crate::profile::{ProviderKind, ProviderProfile};
 use crate::provider::{
-    ChunkStream, ClientOptions, Embedder, LlmProvider, OPENAI_COMPUTER_CALL, preflight_check,
-    toolsets_by_id,
+    ChunkStream, ClientOptions, Embedder, LlmProvider, OPENAI_COMPUTER_CALL, Transcriber,
+    preflight_check, toolsets_by_id,
 };
 use crate::schema::is_strict_conformant;
 use crate::sse::SseEvent;
 use crate::types::{
     Citation, ContentBlock, EmbeddingRequest, EmbeddingResponse, FinishReason, LlmRequest,
     LlmResponse, MediaSource, ModelInfo, ProviderCapability, ProviderTool, ResponseFormat, Role,
-    SafetyCategory, StreamingChunk, TokenUsage, ToolChoice,
+    SafetyCategory, StreamingChunk, TokenUsage, ToolChoice, TranscriptionRequest,
+    TranscriptionResponse, TranscriptionUsage,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,8 +29,8 @@ use zeroize::Zeroizing;
 
 pub const OPENAI_DEFAULT_BASE_URL: &str = "https://api.openai.com";
 
-/// What every call needs: where the provider is, the credential and the egress. Chat and the embedder share
-/// one, so there is one copy of the secret, wiped when the last of them is dropped.
+/// What every call needs: where the provider is, the credential and the egress. The provider and what it
+/// gives out share one, so there is one copy of the secret, wiped when the last of them is dropped.
 struct Connection {
     profile: ProviderProfile,
     credential: ProviderCredential,
@@ -106,6 +107,11 @@ impl Connection {
         format!("{base}/v1/embeddings")
     }
 
+    fn transcriptions_url(&self) -> String {
+        let base = self.profile.base_url().unwrap_or(OPENAI_DEFAULT_BASE_URL);
+        format!("{base}/v1/audio/transcriptions")
+    }
+
     fn models_url(&self) -> String {
         let base = self.profile.base_url().unwrap_or(OPENAI_DEFAULT_BASE_URL);
         format!("{base}/v1/models")
@@ -153,6 +159,10 @@ impl LlmProvider for OpenAiResponsesProvider {
     }
 
     fn embedder(&self) -> Option<Arc<dyn Embedder>> {
+        Some(self.connection.clone())
+    }
+
+    fn transcriber(&self) -> Option<Arc<dyn Transcriber>> {
         Some(self.connection.clone())
     }
 
@@ -250,6 +260,32 @@ impl LlmProvider for OpenAiResponsesProvider {
                 |resp| classify_openai_error(resp, ""),
                 |raw_body| parse_openai_models_list(raw_body, false),
                 |_| None,
+            )
+            .await
+    }
+}
+
+#[async_trait::async_trait]
+impl Transcriber for Connection {
+    async fn transcribe(
+        &self,
+        request: TranscriptionRequest,
+        cancel: &CancellationToken,
+    ) -> Result<TranscriptionResponse, LlmProviderError> {
+        let audio = transcription::preflight(ProviderKind::Openai, &request, cancel)?;
+        let form = transcription::openai_body(&request, &audio, "languages[]")?;
+        let url = self.transcriptions_url();
+        self.egress
+            .unary(
+                cancel,
+                &CallSpec::transcribe(&request.model),
+                |client| {
+                    let request = client.post(&url).header("content-type", &form.content_type);
+                    Ok(self.apply_auth_header(request)?.body(form.body.clone()))
+                },
+                |resp| classify_openai_error(resp, &request.model),
+                |raw_body| transcription::parse_openai(raw_body, &request, false),
+                |response| response.usage.and_then(TranscriptionUsage::tokens),
             )
             .await
     }

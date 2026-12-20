@@ -5,11 +5,11 @@ use crate::credential::ProviderAuthMode;
 use crate::egress::capture_safe_headers;
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
-use crate::provider::{ChunkStream, Embedder, LlmProvider};
+use crate::provider::{ChunkStream, Embedder, LlmProvider, Transcriber};
 use crate::retry::RetrySource;
 use crate::types::{
     EmbeddingRequest, EmbeddingResponse, LlmRequest, LlmResponse, ModelInfo, ProviderCapability,
-    StreamingChunk, TokenUsage,
+    StreamingChunk, TokenUsage, TranscriptionRequest, TranscriptionResponse, TranscriptionUsage,
 };
 use futures_core::Stream;
 use reqwest::header::HeaderMap;
@@ -39,6 +39,7 @@ pub enum Operation {
     DispatchStream,
     ListModels,
     Embed,
+    Transcribe,
 }
 
 /// The wait the retry policy decided on after an attempt (§6.2).
@@ -80,7 +81,7 @@ pub enum CallOutcome {
     Abandoned,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CallEndEvent {
     pub call_id: u64,
     pub operation: Operation,
@@ -97,9 +98,12 @@ pub struct CallEndEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ttft_ms: Option<u64>,
     /// With outcome `ok`: the `usage` of the response the call produced; for `embed`, its input tokens.
-    /// Absent for `list_models`, and for `embed` when the provider reports no count.
+    /// Absent for `list_models`, and for `embed` and `transcribe` when the provider reports no tokens.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<TokenUsage>,
+    /// `transcribe` only: the length of the recording, when the provider reports it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio_seconds: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error_kind: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -181,7 +185,12 @@ struct ObservedEmbedder {
     calls: Arc<Calls>,
 }
 
-/// Starts the calls of one provider, its embedder's too: they report to one observer and share the ids.
+struct ObservedTranscriber {
+    inner: Arc<dyn Transcriber>,
+    calls: Arc<Calls>,
+}
+
+/// Starts the calls of one provider and of what it gives out: they report to one observer and share the ids.
 struct Calls {
     observer: Arc<dyn LlmObserver>,
     provider: String,
@@ -195,6 +204,7 @@ struct Calls {
 struct Call {
     state: Arc<CallState>,
     started: Instant,
+    audio_seconds: Option<f64>,
     finished: bool,
 }
 
@@ -221,6 +231,7 @@ impl Call {
             attempts: self.state.attempts.load(Ordering::Relaxed),
             ttft_ms: ttft.map(millis),
             usage,
+            audio_seconds: self.audio_seconds,
             error_kind: error.map(LlmProviderError::kind_str),
             timeout_phase: match error {
                 Some(LlmProviderError::UpstreamTimeout { phase }) => Some(phase.as_str()),
@@ -256,6 +267,7 @@ impl Calls {
         Call {
             state,
             started: Instant::now(),
+            audio_seconds: None,
             finished: false,
         }
     }
@@ -358,6 +370,37 @@ impl LlmProvider for ObservedProvider {
             inner,
             calls: Arc::clone(&self.calls),
         }))
+    }
+
+    fn transcriber(&self) -> Option<Arc<dyn Transcriber>> {
+        let inner = self.inner.transcriber()?;
+        Some(Arc::new(ObservedTranscriber {
+            inner,
+            calls: Arc::clone(&self.calls),
+        }))
+    }
+}
+
+#[async_trait::async_trait]
+impl Transcriber for ObservedTranscriber {
+    async fn transcribe(
+        &self,
+        request: TranscriptionRequest,
+        cancel: &CancellationToken,
+    ) -> Result<TranscriptionResponse, LlmProviderError> {
+        let mut call = self
+            .calls
+            .begin(Operation::Transcribe, Some(request.model.clone()));
+        let result = CALL
+            .scope(
+                Arc::clone(&call.state),
+                self.inner.transcribe(request, cancel),
+            )
+            .await;
+        let usage = result.as_ref().ok().and_then(|response| response.usage);
+        call.audio_seconds = usage.and_then(|usage| usage.audio_seconds);
+        call.finish_result(&result, |_| usage.and_then(TranscriptionUsage::tokens));
+        result
     }
 }
 

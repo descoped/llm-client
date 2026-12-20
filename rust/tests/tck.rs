@@ -24,7 +24,7 @@ use descoped_llm_client::sse::{SseEvent, SseParseError, SseParser};
 use descoped_llm_client::types::{
     ContentBlock, EmbeddingRequest, EmbeddingResponse, FinishReason, LlmRequest, LlmResponse,
     Message, ModelInfo, ModelSpec, ProviderCapability, ReasoningEffort, ResponseFormat,
-    SafetyCategory, StreamingChunk, ToolChoice,
+    SafetyCategory, StreamingChunk, ToolChoice, TranscriptionRequest, TranscriptionResponse,
 };
 use descoped_llm_client::{
     Admission, AimdCore, AimdKey, AimdLimiter, AimdParams, AttemptEndEvent, AttemptOutcome,
@@ -829,6 +829,7 @@ fn operation_from(v: &Value) -> Operation {
         "dispatch_stream" => Operation::DispatchStream,
         "list_models" => Operation::ListModels,
         "embed" => Operation::Embed,
+        "transcribe" => Operation::Transcribe,
         other => panic!("unknown operation {other}"),
     }
 }
@@ -1392,6 +1393,8 @@ fn is_subset(expected: &Value, actual: &Value) -> bool {
         (Value::Object(e), Value::Object(a)) => e
             .iter()
             .all(|(k, v)| a.get(k).is_some_and(|av| is_subset(v, av))),
+        // The audio seconds of an event are a float, also when the case writes them as `4`.
+        (Value::Number(_), Value::Number(a)) if a.is_f64() => expected.as_f64() == actual.as_f64(),
         _ => expected == actual,
     }
 }
@@ -1651,6 +1654,63 @@ async fn execute_wire_scenario(
                 let err = outcome
                     .err()
                     .ok_or_else(|| "expected error, got ok embeddings".to_string())?;
+                verify_expected_error(&err, &exp["error"])?;
+            }
+            other => return Err(format!("unknown expected outcome {other}")),
+        }
+        check_observer(&recorder, &sc["expected"], secret.as_deref())?;
+        check_retry_parts(
+            &sc["expected"],
+            scripted_policy.as_deref(),
+            limiter_events.as_deref(),
+        )?;
+
+        let verify: Value = http
+            .post(format!("{server_url}/__tck/session/{sid}/verify"))
+            .send()
+            .await
+            .map_err(|e| format!("verify HTTP error: {e}"))?
+            .json()
+            .await
+            .map_err(|e| format!("verify JSON error: {e}"))?;
+        if verify["ok"].as_bool() != Some(true) {
+            return Err(format!("tck/server wire verification failed: {verify}"));
+        }
+        return Ok(());
+    }
+    if mode == "transcribe" {
+        let transcriber = match (provider.transcriber(), exp["outcome"] == "absent") {
+            (Some(transcriber), false) => transcriber,
+            (None, true) => return Ok(()),
+            (found, _) => {
+                return Err(format!(
+                    "transcriber there: {}, expected {exp}",
+                    found.is_some()
+                ));
+            }
+        };
+        let request: TranscriptionRequest = serde_json::from_value(sc["request"].clone())
+            .map_err(|e| format!("parse TranscriptionRequest: {e}"))?;
+        let outcome = transcriber.transcribe(request, &cancel).await;
+        match exp["outcome"].as_str().unwrap() {
+            "ok" => {
+                let response = outcome.map_err(|e| format!("expected ok, got error: {e:?}"))?;
+                let got = serde_json::to_value(&response).unwrap();
+                let want = serde_json::from_value::<TranscriptionResponse>(
+                    exp["transcription_response"].clone(),
+                )
+                .map_err(|e| format!("parse expected TranscriptionResponse: {e}"))?;
+                if response != want {
+                    return Err(format!(
+                        "transcription response mismatch\ngot: {got}\nexp: {}",
+                        exp["transcription_response"]
+                    ));
+                }
+            }
+            "error" => {
+                let err = outcome
+                    .err()
+                    .ok_or_else(|| "expected error, got ok transcript".to_string())?;
                 verify_expected_error(&err, &exp["error"])?;
             }
             other => return Err(format!("unknown expected outcome {other}")),

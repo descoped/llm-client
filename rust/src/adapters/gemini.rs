@@ -1,6 +1,6 @@
 use crate::adapters::{
     embeddings, encode_path_segment, encode_query_value, extract_single_system_text, non_empty,
-    put, token_count,
+    put, token_count, transcription,
 };
 use crate::aggregator::push_to_last_text;
 use crate::credential::{ProviderAuthMode, ProviderCredential};
@@ -10,13 +10,15 @@ use crate::egress::{
 use crate::error::LlmProviderError;
 use crate::profile::{ProviderKind, ProviderProfile};
 use crate::provider::{
-    ChunkStream, ClientOptions, Embedder, LlmProvider, MAX_MODEL_LIST_PAGES, preflight_check,
+    ChunkStream, ClientOptions, Embedder, LlmProvider, MAX_MODEL_LIST_PAGES, Transcriber,
+    preflight_check,
 };
 use crate::sse::SseEvent;
 use crate::types::{
     Citation, ComputerEnvironment, ContentBlock, EmbeddingRequest, EmbeddingResponse, FinishReason,
     LlmRequest, LlmResponse, MediaSource, ModelInfo, ProviderCapability, ProviderTool,
     ReasoningEffort, ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice,
+    TranscriptionRequest, TranscriptionResponse, TranscriptionUsage,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -27,8 +29,8 @@ use zeroize::Zeroizing;
 pub const GEMINI_DEFAULT_BASE_URL: &str = "https://generativelanguage.googleapis.com";
 pub const VERTEX_GLOBAL_DEFAULT_BASE_URL: &str = "https://aiplatform.googleapis.com";
 
-/// What every call needs: where the provider is, the credential and the egress. Chat and the embedder share
-/// one, so there is one copy of the secret, wiped when the last of them is dropped.
+/// What every call needs: where the provider is, the credential and the egress. The provider and what it
+/// gives out share one, so there is one copy of the secret, wiped when the last of them is dropped.
 struct Connection {
     profile: ProviderProfile,
     credential: ProviderCredential,
@@ -192,6 +194,14 @@ impl LlmProvider for GeminiProvider {
 
     /// Without embeddings when the credential is `gcp_adc` (spec §7.2).
     fn embedder(&self) -> Option<Arc<dyn Embedder>> {
+        match self.connection.credential.expose_gcp_adc() {
+            Some(_) => None,
+            None => Some(self.connection.clone()),
+        }
+    }
+
+    /// Without speech to text when the credential is `gcp_adc` (spec §7.3).
+    fn transcriber(&self) -> Option<Arc<dyn Transcriber>> {
         match self.connection.credential.expose_gcp_adc() {
             Some(_) => None,
             None => Some(self.connection.clone()),
@@ -372,6 +382,29 @@ impl LlmProvider for GeminiProvider {
         Err(LlmProviderError::parse(format!(
             "Gemini models list exceeded maximum of {MAX_MODEL_LIST_PAGES} pages"
         )))
+    }
+}
+
+#[async_trait::async_trait]
+impl Transcriber for Connection {
+    async fn transcribe(
+        &self,
+        request: TranscriptionRequest,
+        cancel: &CancellationToken,
+    ) -> Result<TranscriptionResponse, LlmProviderError> {
+        let audio = transcription::preflight(ProviderKind::Gemini, &request, cancel)?;
+        let body = transcription::gemini_body(&request, &audio);
+        let url = self.endpoint_url(&request.model, false);
+        self.egress
+            .unary(
+                cancel,
+                &CallSpec::transcribe(&request.model),
+                |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
+                |resp| classify_gemini_error(resp, &request.model),
+                |raw_body| transcription::parse_gemini(raw_body, &request),
+                |response| response.usage.and_then(TranscriptionUsage::tokens),
+            )
+            .await
     }
 }
 
@@ -672,7 +705,7 @@ fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
     Ok(Value::Object(body))
 }
 
-fn map_gemini_finish_reason(raw: Option<&str>) -> FinishReason {
+pub(super) fn map_gemini_finish_reason(raw: Option<&str>) -> FinishReason {
     match raw {
         None | Some("STOP") => FinishReason::EndTurn,
         Some("MAX_TOKENS" | "CONTINUATION") => FinishReason::MaxTokens,
