@@ -24,8 +24,8 @@ use descoped_llm_client::sse::{SseEvent, SseParseError, SseParser};
 use descoped_llm_client::types::{
     ContentBlock, EmbeddingRequest, EmbeddingResponse, FinishReason, ImageRequest, ImageResponse,
     LlmRequest, LlmResponse, Message, ModelInfo, ModelSpec, ProviderCapability, ReasoningEffort,
-    ResponseFormat, SafetyCategory, SpeechRequest, SpeechResponse, StreamingChunk, ToolChoice,
-    TranscriptionRequest, TranscriptionResponse,
+    ResponseFormat, SafetyCategory, SpeechChunk, SpeechRequest, SpeechResponse, StreamingChunk,
+    ToolChoice, TranscriptionRequest, TranscriptionResponse,
 };
 use descoped_llm_client::{
     Admission, AimdCore, AimdKey, AimdLimiter, AimdParams, AttemptEndEvent, AttemptOutcome,
@@ -837,6 +837,7 @@ fn operation_from(v: &Value) -> Operation {
         "transcribe" => Operation::Transcribe,
         "generate_image" => Operation::GenerateImage,
         "generate_speech" => Operation::GenerateSpeech,
+        "generate_speech_stream" => Operation::GenerateSpeechStream,
         other => panic!("unknown operation {other}"),
     }
 }
@@ -1779,6 +1780,97 @@ async fn execute_wire_scenario(
                 let err = outcome
                     .err()
                     .ok_or_else(|| "expected error, got ok images".to_string())?;
+                verify_expected_error(&err, &exp["error"])?;
+            }
+            other => return Err(format!("unknown expected outcome {other}")),
+        }
+        check_observer(&recorder, &sc["expected"], secret.as_deref())?;
+        check_retry_parts(
+            &sc["expected"],
+            scripted_policy.as_deref(),
+            limiter_events.as_deref(),
+        )?;
+
+        let verify: Value = http
+            .post(format!("{server_url}/__tck/session/{sid}/verify"))
+            .send()
+            .await
+            .map_err(|e| format!("verify HTTP error: {e}"))?
+            .json()
+            .await
+            .map_err(|e| format!("verify JSON error: {e}"))?;
+        if verify["ok"].as_bool() != Some(true) {
+            return Err(format!("tck/server wire verification failed: {verify}"));
+        }
+        return Ok(());
+    }
+
+    if mode == "generate_speech_stream" {
+        let generator = provider
+            .speech_generator()
+            .ok_or_else(|| "no speech generator".to_string())?;
+        let request: SpeechRequest = serde_json::from_value(sc["request"].clone())
+            .map_err(|e| format!("parse SpeechRequest: {e}"))?;
+        let abandon_after = sc.get("abandon_after_chunks").and_then(Value::as_u64);
+        let mut received: Vec<SpeechChunk> = Vec::new();
+        let mut abandoned = false;
+        let outcome = match generator.generate_speech_stream(request, &cancel).await {
+            Err(e) => Err(e),
+            Ok(mut stream) => loop {
+                if abandon_after.is_some_and(|n| received.len() as u64 >= n) {
+                    drop(stream);
+                    abandoned = true;
+                    break Ok(());
+                }
+                match stream.next().await {
+                    Some(Ok(chunk)) => received.push(chunk),
+                    Some(Err(e)) => break Err(e),
+                    None => break Ok(()),
+                }
+            },
+        };
+        // The pieces a reader gets from a body depend on the transport (spec §8.2).
+        let mut joined: Vec<SpeechChunk> = Vec::new();
+        for chunk in received {
+            if let (
+                Some(SpeechChunk::Audio {
+                    data: last,
+                    media_type: last_type,
+                }),
+                SpeechChunk::Audio { data, media_type },
+            ) = (joined.last_mut(), &chunk)
+                && last_type == media_type
+            {
+                last.extend_from_slice(data);
+                continue;
+            }
+            joined.push(chunk);
+        }
+        let want: Vec<SpeechChunk> = match exp.get("speech_chunks") {
+            Some(v) => serde_json::from_value(v.clone())
+                .map_err(|e| format!("parse expected speech_chunks: {e}"))?,
+            None => Vec::new(),
+        };
+        if joined != want {
+            return Err(format!(
+                "speech chunks mismatch\ngot: {}\nexp: {}",
+                serde_json::to_string(&joined).unwrap(),
+                serde_json::to_string(&want).unwrap()
+            ));
+        }
+        let expected_outcome = exp["outcome"].as_str().unwrap();
+        if abandoned != (expected_outcome == "abandoned") {
+            return Err(format!(
+                "expected outcome {expected_outcome}, abandoned: {abandoned}"
+            ));
+        }
+        match expected_outcome {
+            "abandoned" => {}
+            "ok" => outcome.map_err(|e| format!("expected ok, got error: {e:?}"))?,
+            "error" => {
+                let err = outcome
+                    .err()
+                    .ok_or_else(|| "expected error, got a stream that ended well".to_string())?;
                 verify_expected_error(&err, &exp["error"])?;
             }
             other => return Err(format!("unknown expected outcome {other}")),

@@ -12,7 +12,7 @@ use crate::error::LlmProviderError;
 use crate::profile::{ProviderKind, ProviderProfile};
 use crate::provider::{
     ChunkStream, ClientOptions, Embedder, ImageGenerator, LlmProvider, MAX_MODEL_LIST_PAGES,
-    SpeechGenerator, Transcriber, preflight_check,
+    SpeechGenerator, SpeechStream, Transcriber, preflight_check,
 };
 use crate::sse::SseEvent;
 use crate::types::{
@@ -447,6 +447,31 @@ impl SpeechGenerator for Connection {
             )
             .await
     }
+
+    async fn generate_speech_stream(
+        &self,
+        request: SpeechRequest,
+        cancel: &CancellationToken,
+    ) -> Result<SpeechStream, LlmProviderError> {
+        speech::preflight_stream(ProviderKind::Gemini, &request, cancel)?;
+        let body = speech::gemini_body(&request)?;
+        let url = self.endpoint_url(&request.model, true);
+        let head = self
+            .egress
+            .stream(
+                cancel,
+                &CallSpec::generate_speech_stream(&request.model),
+                |client| Ok(self.apply_headers(client.post(&url), true)?.json(&body)),
+                |resp| classify_gemini_error(resp, &request.model),
+            )
+            .await?;
+        Ok(self.egress.spawn_stream(
+            head,
+            Vec::new(),
+            cancel.clone(),
+            speech::GeminiSpeechDecoder::new(request.model),
+        ))
+    }
 }
 
 #[async_trait::async_trait]
@@ -790,6 +815,26 @@ pub(super) fn finished_candidate<'a>(
         | FinishReason::Paused => candidate
             .ok_or_else(|| LlmProviderError::parse(format!("the {what} answer has no candidate"))),
     }
+}
+
+/// An `error` event after the `2xx` head: it ends the stream as that body would end a non-`2xx`
+/// response whose status is its code (spec §7), without a delay hint; nothing is retried.
+pub(super) fn stream_error(err: &Map<String, Value>, data: &str, model: &str) -> LlmProviderError {
+    let status = err
+        .get("code")
+        .and_then(Value::as_u64)
+        .and_then(|code| u16::try_from(code).ok())
+        .filter(|code| (400..=599).contains(code))
+        .unwrap_or(500);
+    classify_gemini_error(
+        &ErrorResponse {
+            status,
+            body: data.as_bytes(),
+            retry_after: None,
+            kind: ProviderKind::Gemini,
+        },
+        model,
+    )
 }
 
 /// The input and output tokens of an answer, each `None` when the answer counts none.
@@ -1148,21 +1193,7 @@ impl GeminiStreamTranslator {
         // An error after the 2xx head ends the stream as that body would end a non-2xx response
         // whose status is its code (spec §7), without a delay hint; nothing is retried.
         if let Some(err) = val.get("error").and_then(Value::as_object) {
-            let status = err
-                .get("code")
-                .and_then(Value::as_u64)
-                .and_then(|code| u16::try_from(code).ok())
-                .filter(|code| (400..=599).contains(code))
-                .unwrap_or(500);
-            return Err(classify_gemini_error(
-                &ErrorResponse {
-                    status,
-                    body: data.as_bytes(),
-                    retry_after: None,
-                    kind: ProviderKind::Gemini,
-                },
-                &self.model,
-            ));
+            return Err(stream_error(err, data, &self.model));
         }
 
         let mut chunks = Vec::new();

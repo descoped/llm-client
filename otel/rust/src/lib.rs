@@ -376,7 +376,8 @@ impl LlmObserver for OpenTelemetryObserver {
             | Operation::DispatchStream
             | Operation::Transcribe
             | Operation::GenerateImage
-            | Operation::GenerateSpeech => {
+            | Operation::GenerateSpeech
+            | Operation::GenerateSpeechStream => {
                 self.measure(event, &attributes);
             }
             Operation::Embed => self.measure_embeddings(event, &attributes),
@@ -409,7 +410,7 @@ fn operation_name(operation: Operation, kind: ProviderKind) -> &'static str {
                 "image_generation"
             }
         }
-        Operation::GenerateSpeech => {
+        Operation::GenerateSpeech | Operation::GenerateSpeechStream => {
             if kind == ProviderKind::Gemini {
                 "generate_content"
             } else {

@@ -14,7 +14,7 @@ use crate::error::{LlmProviderError, RateLimitReason};
 use crate::profile::{ProviderKind, ProviderProfile, ReasoningField};
 use crate::provider::{
     ChunkStream, ClientOptions, Embedder, ImageGenerator, LlmProvider, SpeechGenerator,
-    Transcriber, preflight_check,
+    SpeechStream, Transcriber, preflight_check,
 };
 use crate::schema::is_strict_conformant;
 use crate::sse::SseEvent;
@@ -542,6 +542,52 @@ impl SpeechGenerator for Connection {
                 |response| response.usage.and_then(SpeechUsage::tokens),
             )
             .await
+    }
+
+    async fn generate_speech_stream(
+        &self,
+        request: SpeechRequest,
+        cancel: &CancellationToken,
+    ) -> Result<SpeechStream, LlmProviderError> {
+        speech::preflight_stream(self.profile.kind(), &request, cancel)?;
+        let openrouter = self.dialect == ChatDialect::OpenRouter;
+        let preferences = &self.egress.options().openrouter_provider_preferences;
+        let preferences = preferences.as_ref().filter(|_| openrouter);
+        let body = Body::Json(speech::openai_body(&request, preferences)?);
+        let url = self.endpoint_url("audio/speech")?;
+        let call = CallSpec::generate_speech_stream(&request.model);
+        let head = self
+            .egress
+            .stream(
+                cancel,
+                &call,
+                |client| self.post(client, &url, &body),
+                |resp| self.classify_error(resp, &request.model),
+            )
+            .await?;
+        let content_type = head.content_type();
+        match speech::audio_type(content_type.as_deref(), request.format) {
+            Some(media_type) => Ok(self.egress.spawn_stream(
+                head,
+                Vec::new(),
+                cancel.clone(),
+                speech::AudioDecoder::new(media_type),
+            )),
+            None => Err(self
+                .egress
+                .refuse_stream(cancel, &call, head, |raw_body| {
+                    match speech::parse_audio(
+                        content_type.as_deref(),
+                        raw_body,
+                        &request,
+                        openrouter,
+                    ) {
+                        Err(error) => error,
+                        Ok(_) => LlmProviderError::parse("the answer is not audio"),
+                    }
+                })
+                .await),
+        }
     }
 }
 

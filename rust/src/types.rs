@@ -1420,6 +1420,46 @@ impl std::fmt::Debug for SpeechResponse {
     }
 }
 
+/// A chunk of `SpeechGenerator::generate_speech_stream` (`spec/v0.1.md` §7.5). Its JSON form has the
+/// bytes as base64.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SpeechChunk {
+    /// A piece of the audio, never empty; the pieces joined in order are the audio.
+    Audio {
+        #[serde(with = "base64_bytes")]
+        data: Vec<u8>,
+        /// As the provider states it for this piece, with its parameters.
+        media_type: String,
+    },
+    /// The last chunk of a stream that ended well, after at least one `Audio`.
+    End {
+        /// The model the provider names in its answer; `None` when it names none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        /// `None` when the provider reports no count.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        usage: Option<SpeechUsage>,
+    },
+}
+
+impl std::fmt::Debug for SpeechChunk {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Audio { data, media_type } => f
+                .debug_struct("Audio")
+                .field("data", &format_args!("<{} bytes>", data.len()))
+                .field("media_type", media_type)
+                .finish(),
+            Self::End { model, usage } => f
+                .debug_struct("End")
+                .field("model", model)
+                .field("usage", usage)
+                .finish(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LlmResponse {

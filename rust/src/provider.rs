@@ -10,7 +10,7 @@ use crate::types::{
     CodeExecution, ComputerEnvironment, ContentBlock, EmbeddingRequest, EmbeddingResponse,
     FileFilter, FileSearch, ImageRequest, ImageResponse, LlmRequest, LlmResponse, MediaSource,
     Message, ModelInfo, ProviderCapability, ProviderTool, ReasoningEffort, ResponseFormat, Role,
-    SpeechRequest, SpeechResponse, StreamingChunk, ToolChoice, TranscriptionRequest,
+    SpeechChunk, SpeechRequest, SpeechResponse, StreamingChunk, ToolChoice, TranscriptionRequest,
     TranscriptionResponse, UserLocation,
 };
 use futures_core::Stream;
@@ -23,6 +23,9 @@ use tokio_stream::StreamExt;
 use tokio_util::sync::CancellationToken;
 
 pub type ChunkStream = Pin<Box<dyn Stream<Item = Result<StreamingChunk, LlmProviderError>> + Send>>;
+
+/// The chunks of [`SpeechGenerator::generate_speech_stream`].
+pub type SpeechStream = Pin<Box<dyn Stream<Item = Result<SpeechChunk, LlmProviderError>> + Send>>;
 
 pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 pub const DEFAULT_UNARY_DEADLINE: Duration = Duration::from_secs(600);
@@ -184,6 +187,13 @@ pub trait SpeechGenerator: Send + Sync {
         request: SpeechRequest,
         cancel: &CancellationToken,
     ) -> Result<SpeechResponse, LlmProviderError>;
+
+    /// Gives the same audio as it is made. Dropping the stream ends the call.
+    async fn generate_speech_stream(
+        &self,
+        request: SpeechRequest,
+        cancel: &CancellationToken,
+    ) -> Result<SpeechStream, LlmProviderError>;
 }
 
 /// Turns a recording into text, with the provider's credential, limiter, retry policy and observer
