@@ -6,7 +6,11 @@ application they do nothing.
 
 | Language | Package | Folder |
 |---|---|---|
+| Rust | `descoped-llm-client-otel` | [`rust/`](rust/README.md) |
+| TypeScript | `@descoped/llm-client-otel` | [`ts/`](ts/README.md) |
 | Python | `descoped-llm-client-otel` | [`python/`](python/README.md) |
+| Java | `io.descoped.llm:llm-client-otel` | [`java/`](java/README.md) |
+| Go | `github.com/descoped/llm-client/otel/go` | [`go/`](go/README.md) |
 
 This page is the contract every package follows, and [`vectors.json`](vectors.json) holds the cases that check it:
 observer events in, spans and measurements out. The names come from the [OpenTelemetry conventions for generative
@@ -36,7 +40,7 @@ The attributes and metrics the conventions do not have are named `io.descoped.ll
 
 Each call gives one span, made when the call ends. It starts `duration_ms` earlier, so it covers retries, waiting and
 the whole stream. Its parent is the span that is active where the call ends: for a stream, where the caller reads its
-end or closes it. A call still running is not visible.
+end or closes it. In Go it is the span in the context passed to the call. A call still running is not visible.
 
 The kind is `CLIENT`, and the name is the operation name and the model with a space between them, or the operation name
 alone for `list_models`.

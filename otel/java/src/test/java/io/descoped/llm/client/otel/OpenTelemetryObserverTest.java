@@ -1,0 +1,158 @@
+package io.descoped.llm.client.otel;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.descoped.llm.client.CancellationToken;
+import io.descoped.llm.client.ClientOptions;
+import io.descoped.llm.client.LlmProvider;
+import io.descoped.llm.client.LlmProviders;
+import io.descoped.llm.client.LlmRequest;
+import io.descoped.llm.client.Message;
+import io.descoped.llm.client.observer.LlmObserver;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.context.Scope;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.metrics.SdkMeterProvider;
+import io.opentelemetry.sdk.metrics.data.HistogramPointData;
+import io.opentelemetry.sdk.metrics.data.MetricData;
+import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
+import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
+import io.opentelemetry.sdk.trace.data.SpanData;
+import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
+import java.io.InputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import org.junit.jupiter.api.Test;
+
+/** The observer on a real provider with the OpenTelemetry SDK: what the events alone do not show. */
+class OpenTelemetryObserverTest {
+
+    private static final String RATE_LIMITED =
+            "HTTP/1.1 429 Too Many Requests\r\nretry-after-ms: 20\r\ncontent-length: 0\r\n"
+                    + "connection: close\r\n\r\n";
+    private static final String STREAMED =
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n"
+                    + "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},"
+                    + "\"finish_reason\":\"stop\"}],"
+                    + "\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3}}\n\n"
+                    + "data: [DONE]\n\n";
+
+    private static String streamAfterA429(LlmObserver observer) throws Exception {
+        try (ServerSocket server = new ServerSocket(0, 2, InetAddress.getLoopbackAddress())) {
+            CompletableFuture<Void> served =
+                    CompletableFuture.runAsync(
+                            () -> {
+                                for (String answer : List.of(RATE_LIMITED, STREAMED)) {
+                                    answer(server, answer);
+                                }
+                            });
+            ClientOptions options = ClientOptions.builder().observer(observer).build();
+            String url = "http://127.0.0.1:" + server.getLocalPort();
+            try (LlmProvider provider = LlmProviders.openaiCompatible(url, options)) {
+                LlmRequest request =
+                        LlmRequest.builder("m", List.of(Message.user("a secret prompt")), 16)
+                                .build();
+                String text =
+                        provider.dispatchStream(request, CancellationToken.create())
+                                .collect()
+                                .text();
+                served.get(10, TimeUnit.SECONDS);
+                return text;
+            }
+        }
+    }
+
+    private static void answer(ServerSocket server, String answer) {
+        try (Socket socket = server.accept()) {
+            InputStream in = socket.getInputStream();
+            StringBuilder head = new StringBuilder();
+            while (head.indexOf("\r\n\r\n") < 0) {
+                head.append((char) in.read());
+            }
+            String length = head.toString().toLowerCase().split("content-length: ")[1];
+            in.readNBytes(Integer.parseInt(length.substring(0, length.indexOf('\r'))));
+            socket.getOutputStream().write(answer.getBytes(StandardCharsets.UTF_8));
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    @Test
+    void theSpanIsAChildOfTheCallersAndCoversTheRetry() throws Exception {
+        InMemorySpanExporter exporter = InMemorySpanExporter.create();
+        InMemoryMetricReader reader = InMemoryMetricReader.create();
+        try (OpenTelemetrySdk sdk =
+                OpenTelemetrySdk.builder()
+                        .setTracerProvider(
+                                SdkTracerProvider.builder()
+                                        .addSpanProcessor(SimpleSpanProcessor.create(exporter))
+                                        .build())
+                        .setMeterProvider(
+                                SdkMeterProvider.builder().registerMetricReader(reader).build())
+                        .build()) {
+            Span parent = sdk.getTracer("app").spanBuilder("handle request").startSpan();
+            try (Scope scope = parent.makeCurrent()) {
+                assertFalse(scope == null);
+                assertEquals("hi", streamAfterA429(new OpenTelemetryObserver(sdk)));
+            }
+
+            List<SpanData> spans = exporter.getFinishedSpanItems();
+            assertEquals(1, spans.size());
+            SpanData call = spans.getFirst();
+            assertEquals(parent.getSpanContext().getSpanId(), call.getParentSpanId());
+            assertTrue(call.getEndEpochNanos() - call.getStartEpochNanos() >= 20_000_000);
+            assertEquals(
+                    "io.descoped.llm.client.otel", call.getInstrumentationScopeInfo().getName());
+            assertTrue(
+                    call.getInstrumentationScopeInfo().getVersion().matches("\\d+\\.\\d+\\.\\d+.*"),
+                    call.getInstrumentationScopeInfo().getVersion());
+            assertFalse(call.toString().contains("secret"));
+
+            Map<String, MetricData> metrics =
+                    reader.collectAllMetrics().stream()
+                            .collect(Collectors.toMap(MetricData::getName, Function.identity()));
+            var attempts =
+                    metrics.get("io.descoped.llm_client.attempt.duration")
+                            .getHistogramData()
+                            .getPoints();
+            assertEquals(
+                    List.of(200L, 429L),
+                    attempts.stream()
+                            .map(
+                                    p ->
+                                            p.getAttributes()
+                                                    .get(
+                                                            AttributeKey.longKey(
+                                                                    "http.response.status_code")))
+                            .sorted()
+                            .toList());
+            for (HistogramPointData point : attempts) {
+                assertEquals(600.0, point.getBoundaries().getLast());
+            }
+            for (HistogramPointData point :
+                    metrics.get("gen_ai.client.inference.duration")
+                            .getHistogramData()
+                            .getPoints()) {
+                assertEquals(60.0, point.getBoundaries().getLast());
+            }
+        }
+    }
+
+    @Test
+    void withoutAnSdkTheCallIsUntouched() throws Exception {
+        assertEquals("hi", streamAfterA429(new OpenTelemetryObserver(OpenTelemetry.noop())));
+    }
+}

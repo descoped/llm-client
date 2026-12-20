@@ -1,0 +1,244 @@
+// Turns observer events into OpenTelemetry spans and measurements. The names and rules are in `otel/README.md`.
+
+import type {
+  AttemptEndEvent,
+  CallEndEvent,
+  LlmObserver,
+  Operation,
+  ProviderKind,
+} from "@descoped/llm-client";
+import {
+  metrics,
+  SpanKind,
+  SpanStatusCode,
+  trace,
+  type Attributes,
+  type Counter,
+  type Histogram,
+  type MeterProvider,
+  type Tracer,
+  type TracerProvider,
+} from "@opentelemetry/api";
+
+const PACKAGE = "@descoped/llm-client-otel";
+/** @internal The version in `package.json`; a test keeps the two alike. */
+export const VERSION = "0.1.1";
+const SCHEMA_URL = "https://opentelemetry.io/schemas/semconv-genai-dev/0.1.0-dev";
+const OWN = "io.descoped.llm_client.";
+// The buckets of the GenAI conventions stop at a minute; ours go on to the client's ten.
+const GEN_AI_BUCKETS = [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60];
+const OWN_BUCKETS = [...GEN_AI_BUCKETS, 120, 300, 600];
+
+export interface OpenTelemetryObserverOptions {
+  /** The application's global tracer provider when unset. */
+  readonly tracerProvider?: TracerProvider;
+  /** The application's global meter provider when unset. */
+  readonly meterProvider?: MeterProvider;
+  /**
+   * The `gen_ai.provider.name` of a profile by its `id`, for an endpoint the kind alone does not name, such as
+   * `{ laptop: "ollama" }`.
+   */
+  readonly providerNames?: Readonly<Record<string, string>>;
+}
+
+/**
+ * An observer that reports every call as a span and as metrics. One instance serves any number of providers and
+ * concurrent calls.
+ */
+export class OpenTelemetryObserver implements LlmObserver {
+  readonly #providerNames: ReadonlyMap<string, string>;
+  readonly #tracer: Tracer;
+  readonly #duration: Histogram;
+  readonly #firstChunk: Histogram;
+  readonly #inputTokens: Counter;
+  readonly #outputTokens: Counter;
+  readonly #cachedTokens: Counter;
+  readonly #webSearches: Counter;
+  readonly #attemptDuration: Histogram;
+  readonly #retryDelay: Histogram;
+  readonly #limiterWait: Histogram;
+
+  constructor(options: OpenTelemetryObserverOptions = {}) {
+    this.#providerNames = new Map(Object.entries(options.providerNames ?? {}));
+    const scope = [PACKAGE, VERSION, { schemaUrl: SCHEMA_URL }] as const;
+    this.#tracer = (options.tracerProvider ?? trace.getTracerProvider()).getTracer(...scope);
+    const meter = (options.meterProvider ?? metrics.getMeterProvider()).getMeter(...scope);
+    const seconds = (name: string, buckets: number[], description: string): Histogram =>
+      meter.createHistogram(name, {
+        unit: "s",
+        description,
+        advice: { explicitBucketBoundaries: buckets },
+      });
+    const tokens = (name: string, description: string): Counter =>
+      meter.createCounter(`gen_ai.client.inference.usage.${name}`, { unit: "{token}", description });
+    this.#duration = seconds(
+      "gen_ai.client.inference.duration",
+      GEN_AI_BUCKETS,
+      "Duration of a call, retries and the whole stream included.",
+    );
+    this.#firstChunk = seconds(
+      "gen_ai.client.inference.time_to_first_chunk",
+      GEN_AI_BUCKETS,
+      "Time from the start of a streaming call to its first output.",
+    );
+    this.#inputTokens = tokens("input_tokens", "Input tokens used, cached tokens included.");
+    this.#outputTokens = tokens("output_tokens", "Output tokens used, reasoning tokens included.");
+    this.#cachedTokens = tokens(
+      "cache_read.input_tokens",
+      "Input tokens served from the provider's cache.",
+    );
+    this.#webSearches = meter.createCounter(`${OWN}web_searches`, {
+      unit: "{search}",
+      description: "Web searches the provider ran.",
+    });
+    this.#attemptDuration = seconds(
+      `${OWN}attempt.duration`,
+      OWN_BUCKETS,
+      "Duration of one HTTP attempt, until the response head or the failure.",
+    );
+    this.#retryDelay = seconds(
+      `${OWN}retry.delay`,
+      OWN_BUCKETS,
+      "Wait before the next attempt, when an attempt is retried.",
+    );
+    this.#limiterWait = seconds(
+      `${OWN}limiter.wait`,
+      OWN_BUCKETS,
+      "Time an attempt waited for the limiter.",
+    );
+  }
+
+  onAttemptEnd(event: AttemptEndEvent): void {
+    const attributes = this.#common(event);
+    this.#attemptDuration.record(event.duration_ms / 1000, {
+      ...attributes,
+      ...(event.http_status !== undefined ? { "http.response.status_code": event.http_status } : {}),
+    });
+    if (event.retry !== undefined) {
+      this.#retryDelay.record(event.retry.delay_ms / 1000, {
+        ...attributes,
+        [`${OWN}retry.source`]: event.retry.source,
+      });
+    }
+    if (event.queued_ms !== undefined) {
+      this.#limiterWait.record(event.queued_ms / 1000, attributes);
+    }
+  }
+
+  onCallEnd(event: CallEndEvent): void {
+    const end = Date.now();
+    const attributes = this.#common(event);
+    this.#span(event, attributes, end);
+    if (event.operation !== "list_models") {
+      this.#measure(event, attributes);
+    }
+  }
+
+  #common(event: AttemptEndEvent | CallEndEvent): Attributes {
+    return {
+      "gen_ai.operation.name": operationName(event.operation, event.provider_kind),
+      "gen_ai.provider.name":
+        this.#providerNames.get(event.provider) ?? providerName(event.provider, event.provider_kind),
+      [`${OWN}profile`]: event.provider,
+      ...(event.model !== undefined ? { "gen_ai.request.model": event.model } : {}),
+    };
+  }
+
+  #span(event: CallEndEvent, common: Attributes, end: number): void {
+    const attributes: Attributes = {
+      ...common,
+      [`${OWN}outcome`]: event.outcome,
+      [`${OWN}attempts`]: event.attempts,
+    };
+    if (event.operation === "dispatch_stream") {
+      attributes["gen_ai.request.stream"] = true;
+    }
+    if (event.ttft_ms !== undefined) {
+      attributes["gen_ai.response.time_to_first_chunk"] = event.ttft_ms / 1000;
+    }
+    for (const [name, count] of [
+      ["input_tokens", event.usage?.input_tokens],
+      ["output_tokens", event.usage?.output_tokens],
+      ["cache_read.input_tokens", event.usage?.cached_tokens],
+    ] as const) {
+      if (count !== undefined && count > 0) {
+        attributes[`gen_ai.usage.${name}`] = count;
+      }
+    }
+    if (event.error_kind !== undefined) {
+      attributes["error.type"] = event.error_kind;
+    }
+    if (event.timeout_phase !== undefined) {
+      attributes[`${OWN}timeout_phase`] = event.timeout_phase;
+    }
+    const operation = operationName(event.operation, event.provider_kind);
+    const span = this.#tracer.startSpan(
+      event.model === undefined ? operation : `${operation} ${event.model}`,
+      { kind: SpanKind.CLIENT, attributes, startTime: end - event.duration_ms },
+    );
+    if (event.outcome === "error") {
+      span.setStatus({ code: SpanStatusCode.ERROR });
+    }
+    span.end(end);
+  }
+
+  #measure(event: CallEndEvent, attributes: Attributes): void {
+    this.#duration.record(event.duration_ms / 1000, {
+      ...attributes,
+      ...(event.error_kind !== undefined ? { "error.type": event.error_kind } : {}),
+    });
+    if (event.ttft_ms !== undefined) {
+      this.#firstChunk.record(event.ttft_ms / 1000, attributes);
+    }
+    if (event.usage === undefined) {
+      return;
+    }
+    // A provider's count may hold image or audio tokens, and the events do not split them.
+    const tokens = { ...attributes, "gen_ai.token.modality": "unknown" };
+    for (const [counter, count] of [
+      [this.#inputTokens, event.usage.input_tokens],
+      [this.#outputTokens, event.usage.output_tokens],
+      [this.#cachedTokens, event.usage.cached_tokens],
+    ] as const) {
+      if (count > 0) {
+        counter.add(count, tokens);
+      }
+    }
+    if (event.usage.web_search_requests) {
+      this.#webSearches.add(event.usage.web_search_requests, attributes);
+    }
+  }
+}
+
+function operationName(operation: Operation, kind: ProviderKind): string {
+  switch (operation) {
+    case "dispatch":
+    case "dispatch_stream":
+      return kind === "gemini" ? "generate_content" : "chat";
+    case "list_models":
+      return "list_models";
+    default:
+      return assertNever(operation);
+  }
+}
+
+function providerName(profile: string, kind: ProviderKind): string {
+  switch (kind) {
+    case "openai":
+      return "openai";
+    case "openai_compatible":
+      return profile === "azure-openai" ? "azure.ai.openai" : "openai_compatible";
+    case "gemini":
+      return profile === "gemini-vertex" ? "gcp.vertex_ai" : "gcp.gemini";
+    case "anthropic":
+      return "anthropic";
+    case "openrouter":
+      return "openrouter";
+    default:
+      return assertNever(kind);
+  }
+}
+
+function assertNever(value: never): never {
+  throw new Error(`unexpected value ${String(value)}`);
+}

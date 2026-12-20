@@ -57,7 +57,11 @@ jobs:
       python: ${{ steps.filter.outputs.python }}
       java: ${{ steps.filter.outputs.java }}
       go: ${{ steps.filter.outputs.go }}
+      otel_rust: ${{ steps.filter.outputs.otel_rust }}
+      otel_ts: ${{ steps.filter.outputs.otel_ts }}
       otel_python: ${{ steps.filter.outputs.otel_python }}
+      otel_java: ${{ steps.filter.outputs.otel_java }}
+      otel_go: ${{ steps.filter.outputs.otel_go }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -80,10 +84,19 @@ jobs:
           python=false
           java=false
           go=false
+          otel_rust=false
+          otel_ts=false
           otel_python=false
+          otel_java=false
+          otel_go=false
+
+          run_otel() {
+            otel_rust=true; otel_ts=true; otel_python=true; otel_java=true; otel_go=true
+          }
 
           run_all() {
-            tck=true; rust=true; ts=true; python=true; java=true; go=true; otel_python=true
+            tck=true; rust=true; ts=true; python=true; java=true; go=true
+            run_otel
           }
 
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
@@ -123,13 +136,18 @@ jobs:
                 python/README.md) python=true ;;
                 *.md) ;;
                 spec/schemas/*|tck/*|.github/workflows/ci.yml) run_all ;;
-                rust/*) rust=true ;;
-                ts/*) ts=true ;;
-                # The OpenTelemetry package is tested against the client in this repository.
+                # An OpenTelemetry package is tested against the client in this repository.
+                rust/*) rust=true; otel_rust=true ;;
+                ts/*) ts=true; otel_ts=true ;;
                 python/*) python=true; otel_python=true ;;
-                java/*) java=true ;;
-                go/*) go=true ;;
-                otel/*) otel_python=true ;;
+                java/*) java=true; otel_java=true ;;
+                go/*) go=true; otel_go=true ;;
+                otel/rust/*) otel_rust=true ;;
+                otel/ts/*) otel_ts=true ;;
+                otel/python/*) otel_python=true ;;
+                otel/java/*) otel_java=true ;;
+                otel/go/*) otel_go=true ;;
+                otel/*) run_otel ;;
               esac
             done <<< "$files"
           fi
@@ -141,9 +159,14 @@ jobs:
             echo "python=$python"
             echo "java=$java"
             echo "go=$go"
+            echo "otel_rust=$otel_rust"
+            echo "otel_ts=$otel_ts"
             echo "otel_python=$otel_python"
+            echo "otel_java=$otel_java"
+            echo "otel_go=$otel_go"
           } >> "$GITHUB_OUTPUT"
-          echo "Targets: tck=$tck rust=$rust ts=$ts python=$python java=$java go=$go otel_python=$otel_python"
+          echo "Targets: tck=$tck rust=$rust ts=$ts python=$python java=$java go=$go"
+          echo "OpenTelemetry: rust=$otel_rust ts=$otel_ts python=$otel_python java=$otel_java go=$otel_go"
 
   tck:
     name: Spec & Conformance TCK
@@ -301,6 +324,75 @@ jobs:
           "$RUNNER_TEMP/tck-venv/bin/pip" install --quiet jsonschema
           "$RUNNER_TEMP/tck-venv/bin/python" tck/verify_parity.py --manifest tck/manifest.json --repo-root . --require-jsonschema --reports tck-report-python.json
 
+  otel-rust:
+    name: OpenTelemetry, Rust
+    needs: changes
+    if: needs.changes.outputs.otel_rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        with:
+          workspaces: otel/rust -> target
+
+      # Not --locked: the lockfile holds the version of the client beside it, which a release changes.
+      - name: Format, clippy, and test
+        working-directory: otel/rust
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+
+  otel-ts:
+    name: OpenTelemetry, Node ${{ matrix.node-version }}
+    needs: changes
+    if: needs.changes.outputs.otel_ts == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # The floor `engines` claims, and the latest LTS.
+        node-version: ["24", "26"]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115  # v6.1.1
+        with:
+          version: "12"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: pnpm
+          cache-dependency-path: |
+            ts/pnpm-lock.yaml
+            otel/ts/pnpm-lock.yaml
+
+      - name: Build the client
+        working-directory: ts
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+
+      - name: Install, typecheck, build, and test
+        working-directory: otel/ts
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run typecheck
+          pnpm run build
+          pnpm test
+
   otel-python:
     name: OpenTelemetry, Python ${{ matrix.python-version }}
     needs: changes
@@ -334,6 +426,69 @@ jobs:
           uv run ruff format --check .
           uv run ty check
           uv run pytest
+
+  otel-java:
+    name: OpenTelemetry, Java ${{ matrix.java-version }}
+    needs: changes
+    if: needs.changes.outputs.otel_java == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # The release the library is built for (an LTS), and the latest JDK.
+        java-version: ["25", "27"]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup JDK ${{ matrix.java-version }}
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java-version }}
+          cache: maven
+
+      - name: Build, test, and javadoc-check
+        run: ./otel/java/build.sh
+
+  otel-go:
+    name: OpenTelemetry, Go ${{ matrix.label }}
+    needs: changes
+    if: needs.changes.outputs.otel_go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The floor go.mod claims, and the latest stable release.
+          - label: floor
+            go-version: ""
+            go-version-file: otel/go/go.mod
+          - label: latest
+            go-version: stable
+            go-version-file: ""
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version: ${{ matrix.go-version }}
+          go-version-file: ${{ matrix.go-version-file }}
+          cache-dependency-path: otel/go/go.sum
+
+      - name: Format-check, vet, and race-test
+        run: |
+          test -z "$(gofmt -l otel/go)"
+          go -C otel/go vet ./...
+          go -C otel/go test -race -count=1 ./...
 
   java:
     name: Java ${{ matrix.java-version }} (100% TCK)
