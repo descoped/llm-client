@@ -2277,33 +2277,6 @@
       }
     },
     {
-      "id": "wire/images/err-compat-images",
-      "description": "Editing is refused on openai_compatible",
-      "mode": "generate_image",
-      "profile": {
-        "id": "local-image",
-        "kind": "openai_compatible"
-      },
-      "request": {
-        "model": "tencent/HunyuanImage-3.0-Instruct",
-        "prompt": "a red circle on white",
-        "images": [
-          {
-            "kind": "base64",
-            "media_type": "image/png",
-            "data": "iVBORw0KGgoAAAAN"
-          }
-        ]
-      },
-      "exchanges": [],
-      "expected": {
-        "outcome": "error",
-        "error": {
-          "kind": "configuration"
-        }
-      }
-    },
-    {
       "id": "wire/images/err-compat-aspect-ratio",
       "description": "OpenAI's dialect has no aspect_ratio",
       "mode": "generate_image",
@@ -3013,6 +2986,587 @@
         "prompt": "a red circle on white",
         "provider_options": {
           "prompt": "a blue circle"
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/images/compat-edit",
+      "description": "One image to change is a file in a form",
+      "mode": "generate_image",
+      "profile": {
+        "id": "local-image",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "flux-2-klein-4b",
+        "prompt": "make it blue",
+        "images": [
+          {
+            "kind": "base64",
+            "media_type": "image/png",
+            "data": "iVBORw0KGgoAAAAN"
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/images/edits",
+            "multipart": [
+              {
+                "name": "model",
+                "value": "flux-2-klein-4b"
+              },
+              {
+                "name": "prompt",
+                "value": "make it blue"
+              },
+              {
+                "name": "response_format",
+                "value": "b64_json"
+              },
+              {
+                "name": "image",
+                "filename": "image.png",
+                "content_type": "image/png",
+                "base64": "iVBORw0KGgoAAAAN"
+              }
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "created": 1797769793,
+              "data": [
+                {
+                  "b64_json": "iVBORw0KGgoAAAAN"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "image_response": {
+          "images": [
+            {
+              "media_type": "image/png",
+              "data": "iVBORw0KGgoAAAAN"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "wire/images/compat-edit-every-field",
+      "description": "Several images, every field, and options before the files",
+      "mode": "generate_image",
+      "profile": {
+        "id": "local-image",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "flux-2-klein-4b",
+        "prompt": "put them together",
+        "images": [
+          {
+            "kind": "base64",
+            "media_type": "image/png",
+            "data": "iVBORw0KGgoAAAAN"
+          },
+          {
+            "kind": "base64",
+            "media_type": "image/jpeg",
+            "data": "/9j/4AAQSkZJRgAB"
+          }
+        ],
+        "size": {
+          "width": 512,
+          "height": 768
+        },
+        "quality": "high",
+        "background": "opaque",
+        "output_format": "png",
+        "count": 2,
+        "seed": 9007199254740991,
+        "provider_options": {
+          "guidance_scale": 3.5
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/images/edits",
+            "multipart": [
+              {
+                "name": "model",
+                "value": "flux-2-klein-4b"
+              },
+              {
+                "name": "prompt",
+                "value": "put them together"
+              },
+              {
+                "name": "size",
+                "value": "512x768"
+              },
+              {
+                "name": "quality",
+                "value": "high"
+              },
+              {
+                "name": "background",
+                "value": "opaque"
+              },
+              {
+                "name": "output_format",
+                "value": "png"
+              },
+              {
+                "name": "n",
+                "value": "2"
+              },
+              {
+                "name": "seed",
+                "value": "9007199254740991"
+              },
+              {
+                "name": "response_format",
+                "value": "b64_json"
+              },
+              {
+                "name": "guidance_scale",
+                "value": "3.5"
+              },
+              {
+                "name": "image[]",
+                "filename": "image.png",
+                "content_type": "image/png",
+                "base64": "iVBORw0KGgoAAAAN"
+              },
+              {
+                "name": "image[]",
+                "filename": "image.jpeg",
+                "content_type": "image/jpeg",
+                "base64": "/9j/4AAQSkZJRgAB"
+              }
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "created": 1797769793,
+              "data": [
+                {
+                  "b64_json": "iVBORw0KGgoAAAAN"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "image_response": {
+          "images": [
+            {
+              "media_type": "image/png",
+              "data": "iVBORw0KGgoAAAAN"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "wire/images/azure-edit",
+      "description": "On Azure the deployment is in the path, and response_format is not sent",
+      "mode": "generate_image",
+      "profile": {
+        "id": "azure-image",
+        "kind": "openai_compatible",
+        "api_version": "2024-10-21",
+        "deployment": "pictures"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "az-tck-key"
+      },
+      "request": {
+        "model": "gpt-image-2.5",
+        "prompt": "make it blue",
+        "images": [
+          {
+            "kind": "base64",
+            "media_type": "image/png",
+            "data": "iVBORw0KGgoAAAAN"
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/openai/deployments/pictures/images/edits",
+            "query": {
+              "api-version": "2024-10-21"
+            },
+            "required_headers": {
+              "api-key": "az-tck-key"
+            },
+            "multipart": [
+              {
+                "name": "model",
+                "value": "gpt-image-2.5"
+              },
+              {
+                "name": "prompt",
+                "value": "make it blue"
+              },
+              {
+                "name": "image",
+                "filename": "image.png",
+                "content_type": "image/png",
+                "base64": "iVBORw0KGgoAAAAN"
+              }
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "created": 1797769793,
+              "data": [
+                {
+                  "b64_json": "iVBORw0KGgoAAAAN"
+                }
+              ],
+              "output_format": "png"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "image_response": {
+          "images": [
+            {
+              "media_type": "image/png",
+              "data": "iVBORw0KGgoAAAAN"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "wire/images/compat-seed",
+      "description": "A seed of 0 is a seed",
+      "mode": "generate_image",
+      "profile": {
+        "id": "local-image",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "tencent/HunyuanImage-3.0-Instruct",
+        "prompt": "a red circle on white",
+        "count": 3,
+        "seed": 0
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/images/generations",
+            "body": {
+              "model": "tencent/HunyuanImage-3.0-Instruct",
+              "prompt": "a red circle on white",
+              "n": 3,
+              "response_format": "b64_json",
+              "seed": 0
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "created": 1797769793,
+              "data": [
+                {
+                  "b64_json": "iVBORw0KGgoAAAAN"
+                },
+                {
+                  "b64_json": "/9j/4AAQSkZJRgAB"
+                },
+                {
+                  "b64_json": "UklGRhoAAABXRUJQVlA4TA=="
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "image_response": {
+          "images": [
+            {
+              "media_type": "image/png",
+              "data": "iVBORw0KGgoAAAAN"
+            },
+            {
+              "media_type": "image/jpeg",
+              "data": "/9j/4AAQSkZJRgAB"
+            },
+            {
+              "media_type": "image/webp",
+              "data": "UklGRhoAAABXRUJQVlA4TA=="
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "wire/images/openrouter-seed",
+      "description": "The seed beside the images",
+      "mode": "generate_image",
+      "profile": {
+        "id": "openrouter-image",
+        "kind": "openrouter"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "openai/gpt-image-2.5-flare",
+        "prompt": "make it blue",
+        "images": [
+          {
+            "kind": "base64",
+            "media_type": "image/png",
+            "data": "iVBORw0KGgoAAAAN"
+          },
+          {
+            "kind": "url",
+            "url": "https://example.com/circle.jpg"
+          }
+        ],
+        "size": {
+          "width": 1024,
+          "height": 1024
+        },
+        "seed": 0
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/images",
+            "required_headers": {
+              "authorization": "Bearer sk-or-tck"
+            },
+            "body": {
+              "model": "openai/gpt-image-2.5-flare",
+              "prompt": "make it blue",
+              "input_references": [
+                {
+                  "type": "image_url",
+                  "image_url": {
+                    "url": "data:image/png;base64,iVBORw0KGgoAAAAN"
+                  }
+                },
+                {
+                  "type": "image_url",
+                  "image_url": {
+                    "url": "https://example.com/circle.jpg"
+                  }
+                }
+              ],
+              "size": "1024x1024",
+              "seed": 0
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "created": 1797769831,
+              "data": [
+                {
+                  "b64_json": "iVBORw0KGgoAAAAN",
+                  "media_type": "image/png"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 1043,
+                "completion_tokens": 196,
+                "total_tokens": 1239,
+                "cost": 0.00594
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "image_response": {
+          "images": [
+            {
+              "media_type": "image/png",
+              "data": "iVBORw0KGgoAAAAN"
+            }
+          ],
+          "usage": {
+            "input_tokens": 1043,
+            "output_tokens": 196
+          },
+          "upstream_route": {
+            "settled_cost_usd": "0.00594"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/images/err-openai-seed",
+      "description": "OpenAI has no field for a seed",
+      "mode": "generate_image",
+      "profile": {
+        "id": "openai-image",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-image-2.5-flare",
+        "prompt": "a red circle on white",
+        "seed": 7
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/images/err-gemini-seed",
+      "description": "A seed does not repeat an image on Gemini",
+      "mode": "generate_image",
+      "profile": {
+        "id": "gemini-image",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-3.1-flash-lite-image",
+        "prompt": "a red circle on white",
+        "seed": 7
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/images/err-seed-too-large",
+      "description": "A seed must be an integer that every language holds exactly",
+      "mode": "generate_image",
+      "profile": {
+        "id": "local-image",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "tencent/HunyuanImage-3.0-Instruct",
+        "prompt": "a red circle on white",
+        "count": 3,
+        "seed": 9007199254740992
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/images/err-compat-image-url",
+      "description": "A form holds files, not addresses",
+      "mode": "generate_image",
+      "profile": {
+        "id": "local-image",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "tencent/HunyuanImage-3.0-Instruct",
+        "prompt": "a red circle on white",
+        "count": 3,
+        "images": [
+          {
+            "kind": "url",
+            "url": "https://example.com/circle.png"
+          }
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/images/err-compat-edit-provider-options-replace-the-image",
+      "description": "The images are parts of the form like the others",
+      "mode": "generate_image",
+      "profile": {
+        "id": "local-image",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "tencent/HunyuanImage-3.0-Instruct",
+        "prompt": "a red circle on white",
+        "count": 3,
+        "images": [
+          {
+            "kind": "base64",
+            "media_type": "image/png",
+            "data": "iVBORw0KGgoAAAAN"
+          }
+        ],
+        "provider_options": {
+          "image": "x"
         }
       },
       "exchanges": [],

@@ -1690,6 +1690,8 @@ class ImageRequest:
     output_format: ImageFormat | None = None
     #: How many images to make; the provider decides when it is left out.
     count: int | None = None
+    #: Asks for the same image again, where the server honours it. From 0 to 2**53 - 1.
+    seed: int | None = None
     #: Settings of the provider that the request has no field for, by its own names
     #: (`spec/v0.1.md` §7).
     provider_options: Mapping[str, Any] | None = None
@@ -1717,6 +1719,7 @@ class ImageRequest:
                 background=None if background is None else ImageBackground(background),
                 output_format=None if output_format is None else ImageFormat(output_format),
                 count=_optional_int(data, "count", context),
+                seed=_optional_int(data, "seed", context),
                 provider_options=_provider_options(data, context),
             )
         except ValueError as exc:

@@ -23,6 +23,7 @@ import org.jspecify.annotations.Nullable;
  * @param background what is behind the subject
  * @param outputFormat the file format
  * @param count how many images to make; the provider decides when it is left out
+ * @param seed asks for the same image again, where the server honours it; from 0 to 2^53 - 1
  * @param providerOptions settings of the provider that the request has no field for, by its own
  *     names ({@code spec/v0.1.md} §7); default empty
  */
@@ -38,6 +39,7 @@ public record ImageRequest(
         @Nullable ImageBackground background,
         @Nullable ImageFormat outputFormat,
         @Nullable Integer count,
+        @Nullable Long seed,
         JsonValue.JsonObject providerOptions) {
     private static final Set<String> KNOWN_FIELDS =
             Set.of(
@@ -51,6 +53,7 @@ public record ImageRequest(
                     "background",
                     "output_format",
                     "count",
+                    "seed",
                     "provider_options");
 
     /** Compact constructor taking an immutable copy of the images. */
@@ -68,7 +71,7 @@ public record ImageRequest(
      * @param prompt what the image shows
      */
     public ImageRequest(String model, String prompt) {
-        this(model, prompt, List.of(), null, null, null, null, null, null, null,
+        this(model, prompt, List.of(), null, null, null, null, null, null, null, null,
                 JsonValue.JsonObject.EMPTY);
     }
 
@@ -95,6 +98,7 @@ public record ImageRequest(
         private @Nullable ImageBackground background;
         private @Nullable ImageFormat outputFormat;
         private @Nullable Integer count;
+        private @Nullable Long seed;
         private JsonValue.JsonObject providerOptions = JsonValue.JsonObject.EMPTY;
 
         private Builder(String model, String prompt) {
@@ -192,6 +196,17 @@ public record ImageRequest(
         }
 
         /**
+         * Asks for the same image again, where the server honours it.
+         *
+         * @param seed the seed, from 0 to 2^53 - 1
+         * @return this builder
+         */
+        public Builder seed(long seed) {
+            this.seed = seed;
+            return this;
+        }
+
+        /**
          * Sets settings of the provider that the request has no field for; they cannot replace a
          * field.
          *
@@ -220,6 +235,7 @@ public record ImageRequest(
                     background,
                     outputFormat,
                     count,
+                    seed,
                     providerOptions);
         }
     }
@@ -255,6 +271,7 @@ public record ImageRequest(
                 oneOf(fields.optionalString("background"), ImageBackground::fromWireValue),
                 oneOf(fields.optionalString("output_format"), ImageFormat::fromWireValue),
                 fields.optionalInt("count"),
+                fields.optionalCount("seed", (1L << 53) - 1),
                 Objects.requireNonNullElse(
                         fields.optionalObject("provider_options"), JsonValue.JsonObject.EMPTY));
     }

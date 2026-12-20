@@ -1081,7 +1081,6 @@
         "wire/images/err-count-zero",
         "wire/images/err-openai-aspect-ratio",
         "wire/images/err-openai-resolution",
-        "wire/images/err-compat-images",
         "wire/images/err-compat-aspect-ratio",
         "wire/images/err-compat-resolution",
         "wire/images/err-gemini-size",
@@ -1098,7 +1097,17 @@
         "wire/images/compat-provider-options",
         "wire/images/openrouter-provider-options",
         "wire/images/gemini-provider-options",
-        "wire/images/err-provider-options-replace-a-field"
+        "wire/images/err-provider-options-replace-a-field",
+        "wire/images/compat-edit",
+        "wire/images/compat-edit-every-field",
+        "wire/images/azure-edit",
+        "wire/images/compat-seed",
+        "wire/images/openrouter-seed",
+        "wire/images/err-openai-seed",
+        "wire/images/err-gemini-seed",
+        "wire/images/err-seed-too-large",
+        "wire/images/err-compat-image-url",
+        "wire/images/err-compat-edit-provider-options-replace-the-image"
       ]
     }
   ],

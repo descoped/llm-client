@@ -1123,6 +1123,9 @@ pub struct ImageRequest {
     /// How many images to make; the provider decides when it is left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<u32>,
+    /// Asks for the same image again, where the server honours it. At most 2^53 − 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<u64>,
     /// Settings of the provider that the request has no field for, by its own names (`spec/v0.1.md` §7).
     #[serde(
         default,
@@ -1145,6 +1148,7 @@ impl ImageRequest {
             background: None,
             output_format: None,
             count: None,
+            seed: None,
             provider_options: Map::new(),
         }
     }
@@ -1194,6 +1198,12 @@ impl ImageRequest {
     #[must_use]
     pub fn with_count(mut self, count: u32) -> Self {
         self.count = Some(count);
+        self
+    }
+
+    #[must_use]
+    pub fn with_seed(mut self, seed: u64) -> Self {
+        self.seed = Some(seed);
         self
     }
 

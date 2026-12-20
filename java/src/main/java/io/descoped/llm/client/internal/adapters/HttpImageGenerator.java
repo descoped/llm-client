@@ -20,6 +20,8 @@ import org.jspecify.annotations.Nullable;
 
 /** The image generator of every adapter that has one ({@code spec/v0.1.md} §7.4). */
 public final class HttpImageGenerator implements ImageGenerator {
+    /** The largest integer that every JSON reader holds exactly (RFC 8259 §6). */
+    private static final long MAX_SEED = (1L << 53) - 1;
 
     /**
      * What the image generator uses of its provider, which keeps the only copy of the secret and can
@@ -35,9 +37,9 @@ public final class HttpImageGenerator implements ImageGenerator {
 
         URI imageUri(ImageRequest request);
 
-        byte[] imageBody(ImageRequest request);
+        CallBody imageBody(ImageRequest request);
 
-        HttpRequest post(URI uri, byte[] body);
+        HttpRequest post(URI uri, CallBody body);
 
         LlmProviderError classifyImageError(HttpEgress.ErrorResponse resp, String model);
 
@@ -57,9 +59,9 @@ public final class HttpImageGenerator implements ImageGenerator {
         cancel.throwIfCancelled();
         connection.checkNotClosed();
         checkRequest(request);
-        request.images().forEach(HttpImageGenerator::checkImage);
+        request.images().forEach(this::checkImage);
         String model = request.model();
-        byte[] payload = connection.imageBody(request);
+        CallBody payload = connection.imageBody(request);
         URI uri = connection.imageUri(request);
         return connection
                 .egress()
@@ -103,17 +105,22 @@ public final class HttpImageGenerator implements ImageGenerator {
         if (request.count() != null && request.count() < 1) {
             throw refused("request.count must be at least 1");
         }
+        Long seed = request.seed();
+        if (seed != null && (seed < 0 || seed > MAX_SEED)) {
+            throw refused("request.seed must be from 0 to " + MAX_SEED);
+        }
         switch (connection.kind()) {
-            case OPENAI -> refuseShape(request);
-            case OPENAI_COMPATIBLE -> {
-                refuseField("images", !request.images().isEmpty());
+            case OPENAI -> {
                 refuseShape(request);
+                refuseField("seed", seed != null);
             }
+            case OPENAI_COMPATIBLE -> refuseShape(request);
             case OPENROUTER -> {}
             case GEMINI -> {
                 refuseField("size", size != null);
                 refuseField("quality", request.quality() != null);
                 refuseField("count", request.count() != null);
+                refuseField("seed", seed != null);
                 if (request.outputFormat() == ImageFormat.WEBP) {
                     throw refused("gemini makes no webp");
                 }
@@ -139,9 +146,12 @@ public final class HttpImageGenerator implements ImageGenerator {
         }
     }
 
-    private static void checkImage(MediaSource image) {
+    private void checkImage(MediaSource image) {
         switch (image) {
             case MediaSource.Url(var url) -> {
+                if (connection.kind() == ProviderKind.OPENAI_COMPATIBLE) {
+                    throw Images.byUrl();
+                }
                 if (AdapterSupport.isBlank(url)) {
                     throw refused("the url of an image must not be empty");
                 }

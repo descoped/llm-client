@@ -36,10 +36,10 @@ public final class HttpTranscriber implements Transcriber {
 
         URI transcriptionUri(String model);
 
-        Transcriptions.Body transcriptionBody(
+        CallBody transcriptionBody(
                 TranscriptionRequest request, Transcriptions.Audio audio);
 
-        HttpRequest post(URI uri, Transcriptions.Body body);
+        HttpRequest post(URI uri, CallBody body);
 
         LlmProviderError classifyError(HttpEgress.ErrorResponse resp, String model);
 
@@ -62,7 +62,7 @@ public final class HttpTranscriber implements Transcriber {
         checkRequest(request);
         Transcriptions.Audio audio = checkAudio(request.audio());
         String model = request.model();
-        Transcriptions.Body payload = connection.transcriptionBody(request, audio);
+        CallBody payload = connection.transcriptionBody(request, audio);
         URI uri = connection.transcriptionUri(model);
         return connection
                 .egress()

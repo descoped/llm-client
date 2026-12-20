@@ -3,7 +3,6 @@ package io.descoped.llm.client.internal.adapters;
 import io.descoped.llm.client.Citation;
 import io.descoped.llm.client.ContentBlock;
 import io.descoped.llm.client.FinishReason;
-import io.descoped.llm.client.LlmProvider;
 import io.descoped.llm.client.MediaSource;
 import io.descoped.llm.client.Message;
 import io.descoped.llm.client.ModelInfo;

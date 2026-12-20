@@ -3,8 +3,6 @@ package llmclient
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -133,12 +131,6 @@ type TranscriptionResponse struct {
 	// Usage is nil when the provider reports no count.
 	Usage         *TranscriptionUsage `json:"usage,omitempty"`
 	UpstreamRoute *UpstreamRoute      `json:"upstream_route,omitempty"`
-}
-
-// callBody is a request body with its media type.
-type callBody struct {
-	contentType string
-	content     []byte
 }
 
 // recording is the audio of a request after the pre-flight: its bytes, or only a URL.
@@ -337,45 +329,21 @@ func audioFormat(mediaType string) string {
 // openAITranscriptionBody is the multipart/form-data body (RFC 7578) of OpenAI's dialect; languageField is
 // languages[] (OpenAI) or language.
 func openAITranscriptionBody(req TranscriptionRequest, audio recording, languageField string) (callBody, error) {
-	random := make([]byte, 32)
-	if _, err := rand.Read(random); err != nil {
-		return callBody{}, NewInternalError(fmt.Sprintf("random boundary: %v", err))
-	}
-	boundary := hex.EncodeToString(random)
-	var form bytes.Buffer
-	form.Grow(len(audio.bytes) + 1024)
-	taken := []string{"file"}
-	field := func(name, value string) {
-		taken = append(taken, name)
-		fmt.Fprintf(&form, "--%s\r\nContent-Disposition: form-data; name=\"%s\"\r\n\r\n%s\r\n", boundary, name, value)
-	}
-	field("model", req.Model)
+	fields := []formField{{"model", req.Model}}
 	if req.Prompt != nil {
-		field("prompt", *req.Prompt)
+		fields = append(fields, formField{"prompt", *req.Prompt})
 	}
 	for _, language := range req.Languages {
-		field(languageField, language)
+		fields = append(fields, formField{languageField, language})
 	}
 	for _, word := range req.Vocabulary {
-		field("keywords[]", word)
+		fields = append(fields, formField{"keywords[]", word})
 	}
 	if req.WordTimestamps {
-		field("response_format", "verbose_json")
-		field("timestamp_granularities[]", "word")
+		fields = append(fields, formField{"response_format", "verbose_json"}, formField{"timestamp_granularities[]", "word"})
 	}
-	options, err := providerOptionParts(req.ProviderOptions, taken)
-	if err != nil {
-		return callBody{}, err
-	}
-	for _, option := range options {
-		field(option.name, option.value)
-	}
-	fmt.Fprintf(&form,
-		"--%s\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.%s\"\r\nContent-Type: %s\r\n\r\n",
-		boundary, audioFormat(audio.mediaType), audio.mediaType)
-	form.Write(audio.bytes)
-	fmt.Fprintf(&form, "\r\n--%s--\r\n", boundary)
-	return callBody{contentType: "multipart/form-data; boundary=" + boundary, content: form.Bytes()}, nil
+	file := formFile{"file", "audio." + audioFormat(audio.mediaType), audio.mediaType, audio.bytes}
+	return formCallBody(fields, []formFile{file}, req.ProviderOptions)
 }
 
 // openRouterTranscriptionBody is the body of OpenRouter; preferences is its provider object.
@@ -406,7 +374,7 @@ func openRouterTranscriptionBody(req TranscriptionRequest, audio recording, pref
 	if preferences != nil {
 		body["provider"] = preferences
 	}
-	return jsonCallBody(req, body)
+	return jsonCallBody(body, req.ProviderOptions)
 }
 
 func geminiTranscriptionBody(req TranscriptionRequest, audio recording) (callBody, error) {
@@ -427,22 +395,10 @@ func geminiTranscriptionBody(req TranscriptionRequest, audio recording) (callBod
 	if req.Speakers {
 		config["diarization"] = true
 	}
-	return jsonCallBody(req, map[string]any{
+	return jsonCallBody(map[string]any{
 		"contents":         []any{map[string]any{"role": "user", "parts": []any{part}}},
 		"generationConfig": map[string]any{"audioTranscriptionConfig": config},
-	})
-}
-
-func jsonCallBody(req TranscriptionRequest, body map[string]any) (callBody, error) {
-	body, err := withProviderOptions(body, req.ProviderOptions)
-	if err != nil {
-		return callBody{}, err
-	}
-	content, err := marshalJSONNoEscape(body)
-	if err != nil {
-		return callBody{}, NewInternalError(fmt.Sprintf("marshal transcription request: %v", err))
-	}
-	return callBody{contentType: "application/json", content: content}, nil
+	}, req.ProviderOptions)
 }
 
 // parseOpenAITranscript reads an answer of OpenAI's dialect.
