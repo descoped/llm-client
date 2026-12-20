@@ -53,7 +53,7 @@ pub(crate) fn preflight(
         return refuse("request.count must be at least 1".into());
     }
     if request.seed.is_some_and(|seed| seed > MAX_SEED) {
-        return refuse(format!("request.seed must be at most {MAX_SEED}"));
+        return refuse(format!("request.seed must be from 0 to {MAX_SEED}"));
     }
     // What the provider has no field for.
     let openai = matches!(kind, ProviderKind::Openai | ProviderKind::OpenaiCompatible);

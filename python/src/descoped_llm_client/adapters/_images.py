@@ -147,7 +147,7 @@ def _preflight(
     if req.count is not None and not _is_int(req.count, 1):
         raise refuse("request.count must be an integer of at least 1")
     if req.seed is not None and not _is_int(req.seed, 0, _MAX_SEED):
-        raise refuse(f"request.seed must be an integer from 0 to {_MAX_SEED}")
+        raise refuse(f"request.seed must be from 0 to {_MAX_SEED}")
     if req.background is not None and not isinstance(req.background, ImageBackground):
         raise refuse("request.background must be an ImageBackground")
     if req.output_format is not None and not isinstance(req.output_format, ImageFormat):

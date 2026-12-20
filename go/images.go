@@ -287,7 +287,7 @@ func checkImageRequest(kind ProviderKind, req ImageRequest) error {
 		return NewConfigurationError("request.count must be at least 1")
 	}
 	if req.Seed != nil && *req.Seed > maxImageSeed {
-		return NewConfigurationError(fmt.Sprintf("request.seed must be at most %d", uint64(maxImageSeed)))
+		return NewConfigurationError(fmt.Sprintf("request.seed must be from 0 to %d", uint64(maxImageSeed)))
 	}
 	if req.Background != nil && !req.Background.IsValid() {
 		return NewConfigurationError("request.background must be opaque or transparent")

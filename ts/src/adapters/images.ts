@@ -124,7 +124,7 @@ function preflight(
   }
   if (seed !== undefined && !Number.isSafeInteger(seed)) {
     throw LlmClientError.configuration(
-      `request.seed must be at most ${Number.MAX_SAFE_INTEGER}`,
+      `request.seed must be from 0 to ${Number.MAX_SAFE_INTEGER}`,
     );
   }
   for (const field of missingFields(connection.kind)) {
