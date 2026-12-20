@@ -6,6 +6,7 @@ timers."""
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import gc
 import time
 from typing import Any, cast
@@ -40,7 +41,9 @@ from descoped_llm_client import (
     RetrySource,
     UpstreamTimeoutErrorDetail,
     UpstreamTimeoutPhase,
+    collect_stream,
     create_provider,
+    openai_compatible,
 )
 from descoped_llm_client.egress import HttpEgress, PermitGuard, StreamHead
 
@@ -82,6 +85,45 @@ async def _dispatch_observed(
     finally:
         await provider.aclose()
     return None, observer.events
+
+
+class _ContextObserver:
+    def __init__(self, request_id: contextvars.ContextVar[str]) -> None:
+        self._request_id = request_id
+        self.seen: list[str] = []
+
+    def on_attempt_end(self, event: AttemptEndEvent) -> None:
+        self.seen.append(self._request_id.get("none"))
+
+    def on_call_end(self, event: CallEndEvent) -> None:
+        self.seen.append(self._request_id.get("none"))
+
+
+async def test_the_observer_sees_the_callers_context() -> None:
+    answers = [
+        b"HTTP/1.1 429 Too Many Requests\r\nretry-after-ms: 1\r\ncontent-length: 0\r\n"
+        b"connection: close\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n"
+        b'data: {"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}]}\n\n'
+        b"data: [DONE]\n\n",
+    ]
+
+    async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        head = (await reader.readuntil(b"\r\n\r\n")).decode().lower()
+        await reader.readexactly(int(head.split("content-length:")[1].split("\r\n")[0]))
+        writer.write(answers.pop(0))
+        await writer.drain()
+        writer.close()
+
+    request_id: contextvars.ContextVar[str] = contextvars.ContextVar("request_id")
+    observer = _ContextObserver(request_id)
+    async with await asyncio.start_server(serve, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        options = ClientOptions(observer=observer)
+        async with openai_compatible(f"http://127.0.0.1:{port}", options=options) as provider:
+            request_id.set("req-7")
+            await collect_stream(await provider.dispatch_stream(_request()), lambda _: None)
+    assert observer.seen == ["req-7", "req-7", "req-7"]
 
 
 class _Raising:

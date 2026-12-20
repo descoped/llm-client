@@ -555,7 +555,7 @@ type smokeRetryReporter struct {
 	target string
 }
 
-func (r smokeRetryReporter) OnAttemptEnd(event AttemptEndEvent) {
+func (r smokeRetryReporter) OnAttemptEnd(_ context.Context, event AttemptEndEvent) {
 	status := "none"
 	if event.HTTPStatus != nil {
 		status = fmt.Sprint(*event.HTTPStatus)
@@ -569,7 +569,7 @@ func (r smokeRetryReporter) OnAttemptEnd(event AttemptEndEvent) {
 		r.target, event.Attempt, status, event.DurationMs, retry)
 }
 
-func (r smokeRetryReporter) OnCallEnd(event CallEndEvent) {
+func (r smokeRetryReporter) OnCallEnd(_ context.Context, event CallEndEvent) {
 	r.t.Logf("[smoke] call target=%s operation=%s outcome=%s attempts=%d duration_ms=%d",
 		r.target, event.Operation, event.Outcome, event.Attempts, event.DurationMs)
 }

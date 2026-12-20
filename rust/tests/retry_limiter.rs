@@ -534,3 +534,84 @@ async fn the_largest_durations_do_not_panic() {
     assert_eq!(streamed.text(), "pong");
     server.join().unwrap();
 }
+
+thread_local! {
+    static REQUEST_ID: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+/// Sets `REQUEST_ID` while the inner future is polled, as a tracing library does with its active span.
+struct WithRequestId<F>(std::pin::Pin<Box<F>>);
+
+impl<F: Future> Future for WithRequestId<F> {
+    type Output = F::Output;
+    fn poll(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<F::Output> {
+        REQUEST_ID.set(Some("req-7"));
+        let polled = self.0.as_mut().poll(cx);
+        REQUEST_ID.set(None);
+        polled
+    }
+}
+
+#[derive(Debug, Default)]
+struct SeenContext(Mutex<Vec<Option<&'static str>>>);
+
+impl LlmObserver for SeenContext {
+    fn on_attempt_end(&self, _event: &AttemptEndEvent) {
+        self.0.lock().unwrap().push(REQUEST_ID.get());
+    }
+    fn on_call_end(&self, _event: &CallEndEvent) {
+        self.0.lock().unwrap().push(REQUEST_ID.get());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_observer_sees_the_callers_context() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base_url = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        for answer in [
+            "HTTP/1.1 429 Too Many Requests\r\nretry-after-ms: 1\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+        ] {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(socket.try_clone().unwrap());
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            reader.read_exact(&mut vec![0; length]).unwrap();
+            socket.write_all(answer.as_bytes()).unwrap();
+        }
+    });
+    let observer = Arc::new(SeenContext::default());
+    let profile = ProviderProfile::new(
+        ProviderProfileParams::new("loopback", ProviderKind::OpenaiCompatible)
+            .with_base_url(base_url),
+    )
+    .unwrap();
+    let options = ClientOptions {
+        observer: Some(observer.clone()),
+        ..ClientOptions::default()
+    };
+    let provider = create_provider(profile, None, options).unwrap();
+    WithRequestId(Box::pin(async {
+        let stream = provider
+            .dispatch_stream(request(), &CancellationToken::new())
+            .await
+            .unwrap();
+        collect_stream(stream, |_| {}).await.unwrap();
+    }))
+    .await;
+    server.join().unwrap();
+    assert_eq!(*observer.0.lock().unwrap(), [Some("req-7"); 3]);
+}

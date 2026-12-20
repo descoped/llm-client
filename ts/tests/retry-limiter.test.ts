@@ -2,14 +2,17 @@
 // throwing policy or limiter, an invalid delay, transport-error retries, the permit of a stream closed
 // early, and `AimdLimiter`'s queue under Node's timers.
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import {
   AimdLimiter,
+  collectStream,
   createProvider,
   createRequest,
   LlmClientError,
+  openaiCompatible,
   ProviderProfile,
   rateLimitReason,
   ResilientRetry,
@@ -287,6 +290,39 @@ async function withSseServer(fn: (baseUrl: string) => Promise<void>): Promise<vo
 function call(model: string): CallInfo {
   return { operation: "dispatch", provider: "p", provider_kind: "openai", model };
 }
+
+describe("observer", () => {
+  it("sees the caller's async context in both callbacks", async () => {
+    let requests = 0;
+    const server = createServer((req, res) => {
+      req.resume();
+      if (++requests === 1) {
+        res.writeHead(429, { "retry-after-ms": "1" }).end();
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(
+        'data: {"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+      );
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    const requestId = new AsyncLocalStorage<string>();
+    const seen: (string | undefined)[] = [];
+    try {
+      using provider = openaiCompatible(`http://127.0.0.1:${port}`, undefined, {
+        observer: {
+          onAttemptEnd: () => seen.push(requestId.getStore()),
+          onCallEnd: () => seen.push(requestId.getStore()),
+        },
+      });
+      await requestId.run("req-7", async () => collectStream(await provider.dispatchStream(REQUEST)));
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+    expect(seen).toEqual(["req-7", "req-7", "req-7"]);
+  });
+});
 
 describe("retry policy onSuccess", () => {
   it("is called once at a stream's 2xx head, and a throw inside it is contained", async () => {

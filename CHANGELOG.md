@@ -19,6 +19,9 @@ All notable changes to `descoped/llm-client` are documented here.
   - An absent field means the provider does not publish it, never that the model lacks it, and no call is refused because
     of a published fact.
   - Java's `ModelInfo` has a new canonical constructor, and `new ModelInfo(id)` for an entry with only an id.
+- **Breaking in Go:** both methods of `LlmObserver` take the caller's `context.Context` as their first argument, so an
+  observer can place a call under the trace span or request id of the code that made it. Add the argument to your
+  observers. The other four languages already see the caller's context in both callbacks, and the spec now says so.
 - **All five languages:** the default `unary_deadline` is `600 s`, as long as `awaiting_response`, instead of `120 s`. A
   model that thinks before it writes can take minutes over one healthy answer; at `120 s` such calls ended as
   `upstream_timeout` while the vendor was still working. `ResilientRetry`'s `max_elapsed` stays `120 s`, so retries stop

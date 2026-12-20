@@ -317,10 +317,11 @@ unary_deadline: upstream_timeout phase=request_deadline
 
 See [Observer](observer.md) and [Cassettes](cassettes.md) for event fields, safe headers, and cassette digests.
 
-Implement `LlmObserver` (`OnAttemptEnd(AttemptEndEvent)` and `OnCallEnd(CallEndEvent)`) and attach it through
+Implement `LlmObserver` (`OnAttemptEnd(ctx, AttemptEndEvent)` and `OnCallEnd(ctx, CallEndEvent)`) and attach it through
 `WithClientOptions(ClientOptions{Observer: ...})` or `CreateProvider`. Concrete adapter constructors reject
 `ClientOptions.Observer` with `ErrKindConfiguration`. Callbacks run synchronously on the calling goroutine, and panics
-inside a callback are recovered.
+inside a callback are recovered. `ctx` is the context passed to the call, so a trace span or a request id in it is
+available; it may already be cancelled.
 
 Wrap any `LlmProvider` with `NewRecordingProvider` to capture successful `Dispatch` calls, export the cassette with
 `IntoCassette`, and replay offline with `NewReplayProvider`. Calling `recorder.Close()` closes the wrapped provider too.
@@ -328,7 +329,7 @@ Wrap any `LlmProvider` with `NewRecordingProvider` to capture successful `Dispat
 ```go
 type printObserver struct{}
 
-func (printObserver) OnAttemptEnd(ev llmclient.AttemptEndEvent) {
+func (printObserver) OnAttemptEnd(_ context.Context, ev llmclient.AttemptEndEvent) {
     status := 0
     if ev.HTTPStatus != nil {
         status = *ev.HTTPStatus
@@ -337,7 +338,7 @@ func (printObserver) OnAttemptEnd(ev llmclient.AttemptEndEvent) {
         ev.Attempt, ev.Operation, status, ev.SafeHeaders["x-request-id"])
 }
 
-func (printObserver) OnCallEnd(ev llmclient.CallEndEvent) {
+func (printObserver) OnCallEnd(_ context.Context, ev llmclient.CallEndEvent) {
     fmt.Printf("call=%d op=%s provider=%s outcome=%s attempts=%d\n",
         ev.CallID, ev.Operation, ev.Provider, ev.Outcome, ev.Attempts)
 }

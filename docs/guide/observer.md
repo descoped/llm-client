@@ -98,6 +98,10 @@ contain request or response bodies, URLs, credentials, model output, or headers 
 Callbacks run inline on the caller's task or thread and must not block. Share an observer across concurrent calls only
 when it is safe for concurrent access.
 
+A callback sees the caller's own context, so it can place an event under the active trace span or log a request id:
+`AsyncLocalStorage` in TypeScript, `contextvars` in Python, thread-locals in Java, and thread-locals set while the call's
+future is polled in Rust. Go passes the call's `context.Context` to both methods.
+
 Any exception, panic, or rejected promise is swallowed so it never changes the call outcome, masks an error, or leaks a
 stream. Python catches `Exception` so `asyncio.CancelledError` still propagates, and Java rethrows
 `VirtualMachineError`.

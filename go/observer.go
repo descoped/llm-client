@@ -13,11 +13,14 @@ import (
 // (spec §6.5). Both methods are synchronous, must not block, and cannot fail: a panic inside one is
 // recovered and never changes the call's result. Callbacks run on the goroutine performing the call, so
 // an observer shared by concurrent calls must be safe for concurrent use.
+//
+// ctx is the context the caller passed to the call, for its values: a trace span or a request id. It may
+// already be cancelled.
 type LlmObserver interface {
 	// OnAttemptEnd is called after every HTTP attempt.
-	OnAttemptEnd(AttemptEndEvent)
+	OnAttemptEnd(ctx context.Context, event AttemptEndEvent)
 	// OnCallEnd is called exactly once per call, after its last attempt event.
-	OnCallEnd(CallEndEvent)
+	OnCallEnd(ctx context.Context, event CallEndEvent)
 }
 
 // Operation names the provider call an event belongs to.
@@ -95,6 +98,7 @@ func millis(d time.Duration) uint64 {
 // observedCall is one call in flight. It travels in the context so the shared retry loop can report
 // attempts without any signature change.
 type observedCall struct {
+	ctx          context.Context // the caller's own, handed to the observer
 	observer     LlmObserver
 	callID       uint64
 	operation    Operation
@@ -138,7 +142,7 @@ func reportAttempt(ctx context.Context, status int, headers http.Header, duratio
 		event.HTTPStatus = &status
 		event.SafeHeaders = CaptureSafeHeaders(headers)
 	}
-	contain(func() { call.observer.OnAttemptEnd(event) })
+	contain(func() { call.observer.OnAttemptEnd(call.ctx, event) })
 }
 
 func (c *observedCall) finish(outcome CallOutcome, err error, ttft *time.Duration, usage *TokenUsage) {
@@ -168,7 +172,7 @@ func (c *observedCall) finish(outcome CallOutcome, err error, ttft *time.Duratio
 			event.ErrorKind = ErrKindInternal
 		}
 	}
-	contain(func() { c.observer.OnCallEnd(event) })
+	contain(func() { c.observer.OnCallEnd(c.ctx, event) })
 }
 
 func (c *observedCall) finishResult(err error, usage *TokenUsage) {
@@ -252,6 +256,7 @@ func (p *observedProvider) begin(ctx context.Context, op Operation, model string
 		ctx = context.Background()
 	}
 	call := &observedCall{
+		ctx:          ctx,
 		observer:     p.observer,
 		callID:       p.nextCall.Add(1),
 		operation:    op,

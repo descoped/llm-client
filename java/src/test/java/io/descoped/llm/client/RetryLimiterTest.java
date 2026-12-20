@@ -29,6 +29,7 @@ import io.descoped.llm.client.observer.CallEndEvent;
 import io.descoped.llm.client.observer.LlmObserver;
 import io.descoped.llm.client.observer.Operation;
 import io.descoped.llm.client.observer.RetrySource;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetAddress;
@@ -104,6 +105,54 @@ final class RetryLimiterTest {
             assertTrue(System.nanoTime() < deadline, "the waiter never queued");
             Thread.sleep(5);
         }
+    }
+
+    @Test
+    void theObserverSeesTheCallersThreadLocals() throws Exception {
+        ThreadLocal<String> requestId = new ThreadLocal<>();
+        List<String> seen = new CopyOnWriteArrayList<>();
+        LlmObserver observer =
+                new LlmObserver() {
+                    @Override
+                    public void onAttemptEnd(AttemptEndEvent event) {
+                        seen.add(String.valueOf(requestId.get()));
+                    }
+
+                    @Override
+                    public void onCallEnd(CallEndEvent event) {
+                        seen.add(String.valueOf(requestId.get()));
+                    }
+                };
+        String limited =
+                "HTTP/1.1 429 Too Many Requests\r\nretry-after-ms: 1\r\ncontent-length: 0\r\n"
+                        + "connection: close\r\n\r\n";
+        String streamed =
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n"
+                        + "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},"
+                        + "\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+        try (ServerSocket listener = new ServerSocket(0, 2, InetAddress.getLoopbackAddress());
+                ExecutorService server = Executors.newSingleThreadExecutor()) {
+            Future<?> served =
+                    server.submit(
+                            () -> {
+                                answerRaw(listener, limited.getBytes(StandardCharsets.UTF_8));
+                                answerRaw(listener, streamed.getBytes(StandardCharsets.UTF_8));
+                                return null;
+                            });
+            requestId.set("req-7");
+            try (LlmProvider provider =
+                            LlmProviders.openaiCompatible(
+                                    "http://127.0.0.1:" + listener.getLocalPort(),
+                                    ClientOptions.builder().observer(observer).build());
+                    var stream =
+                            provider.dispatchStream(
+                                    LlmRequest.builder("m", List.of(Message.user("ping")), 16)
+                                            .build())) {
+                stream.collect(_ -> {});
+            }
+            served.get(5, TimeUnit.SECONDS);
+        }
+        assertEquals(List.of("req-7", "req-7", "req-7"), seen);
     }
 
     @Test
@@ -294,6 +343,18 @@ final class RetryLimiterTest {
 
     /** Reads one request, its body included, and answers it with {@code 200} and {@code body}. */
     private static void answerOnce(ServerSocket listener, byte[] body) throws Exception {
+        var answer = new ByteArrayOutputStream();
+        answer.writeBytes(
+                ("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\n"
+                                    + "content-length: "
+                                    + body.length
+                                    + "\r\n\r\n")
+                            .getBytes(StandardCharsets.US_ASCII));
+        answer.writeBytes(body);
+        answerRaw(listener, answer.toByteArray());
+    }
+
+    private static void answerRaw(ServerSocket listener, byte[] answer) throws Exception {
         try (Socket conn = listener.accept()) {
             InputStream in = conn.getInputStream();
             StringBuilder head = new StringBuilder();
@@ -311,13 +372,7 @@ final class RetryLimiterTest {
                             .orElseThrow();
             assertEquals(length, in.readNBytes(length).length);
             OutputStream out = conn.getOutputStream();
-            out.write(
-                    ("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\n"
-                                    + "content-length: "
-                                    + body.length
-                                    + "\r\n\r\n")
-                            .getBytes(StandardCharsets.US_ASCII));
-            out.write(body);
+            out.write(answer);
             out.flush();
         }
     }
