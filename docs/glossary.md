@@ -177,3 +177,8 @@ combines pure JSON vectors (`tck/vectors/`), loopback HTTP and SSE scenarios (`t
 An explicit opt-in fallback (`coerce_via_tool_use` and `extract_coerced_response`) that obtains structured JSON by
 forcing one tool call (`ToolChoice.tool`). It deliberately bypasses `validate_dialect` and is never invoked
 automatically. See [Structured output](guide/structured-output.md).
+
+## Transcription
+
+Turning a recording of speech into text. A provider's `Transcriber` does it. See
+[Transcription](guide/transcription.md).

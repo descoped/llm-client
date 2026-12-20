@@ -1,7 +1,7 @@
 ---
 title: TypeScript
 description: TypeScript and Node 24 idioms and runnable examples for providers, requests, streaming, errors, cancellation and observers.
-order: 23
+order: 24
 section: Languages
 ---
 
@@ -200,6 +200,33 @@ console.log(`vectors: ${reply?.embeddings.length} of ${reply?.embeddings[0]?.len
 
 ```text
 vectors: 3 of 1536 numbers
+```
+
+## Transcription
+
+See [Transcription](transcription.md) for the request, the media types and what each provider takes.
+
+`provider.transcriber` is an optional property, `undefined` when the provider has no speech to text.
+
+```ts
+import { readFile } from "node:fs/promises";
+import { openai } from "@descoped/llm-client";
+
+using provider = openai(process.env.OPENAI_API_KEY!);
+const reply = await provider.transcriber?.transcribe({
+  model: "gpt-transcribe",
+  audio: {
+    kind: "base64",
+    media_type: "audio/wav",
+    data: await readFile("fox.wav", "base64"),
+  },
+  languages: ["en"],
+});
+console.log(reply?.text);
+```
+
+```text
+The quick brown fox jumps.
 ```
 
 ## Streaming

@@ -2,7 +2,7 @@
 title: Names across languages
 description: >-
   The main llm-client type, factory, method, option and error names across Rust, TypeScript, Python, Java, Kotlin and Go.
-order: 21
+order: 22
 section: Languages
 ---
 
@@ -73,6 +73,7 @@ closing methods and scoped resource syntax.
 | Unary call | `dispatch` | `dispatch` | `dispatch` | `dispatch` | `Dispatch` |
 | Streaming call | `dispatch_stream` | `dispatchStream` | `dispatch_stream` | `dispatchStream` | `DispatchStream` |
 | Embeddings of the provider | `embedder()` (`Option`) | `embedder` (optional property) | `embedder()` (or `None`) | `embedder()` (`Optional`) | `Embedder()` (and a `bool`) |
+| Speech to text of the provider | `transcriber()` (`Option`) | `transcriber` (optional property) | `transcriber()` (or `None`) | `transcriber()` (`Optional`) | `Transcriber()` (and a `bool`) |
 | List models | `list_models` | `listModels` | `list_models` | `listModels` | `ListModels` |
 | Preflight validation | `preflight_check` | `preflightCheck` | `preflight_check` | `Preflight.check` | `PreflightCheck` |
 | Close or dispose | `Drop` | `close()`, `[Symbol.dispose]()` | `aclose()`, `async with` | `close()` (`AutoCloseable`) | `Close()` (`io.Closer`) |
@@ -174,8 +175,8 @@ Java's `ModelRouter`, `ResolvedModelRoute` and `CatalogReconciliation` live in `
 
 ## Embeddings
 
-Go's `LlmProvider` interface has the method `Embedder`. Embed the struct `ChatOnly` in a provider of your own that has
-no embeddings; in the other languages the default is none.
+Go's `LlmProvider` interface has the methods `Embedder` and `Transcriber`. Embed the struct `ChatOnly` in a provider of
+your own that has neither; in the other languages the default is none.
 
 | Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
@@ -185,6 +186,18 @@ no embeddings; in the other languages the default is none.
 | Response | `EmbeddingResponse` | `EmbeddingResponse` | `EmbeddingResponse` | `EmbeddingResponse` | `EmbeddingResponse` |
 | One vector | `Vec<f32>` | `Float32Array` | `list[float]` | `float[]` | `[]float32` |
 | Token count | `EmbeddingUsage` | `{ input_tokens }` | `EmbeddingUsage` | `EmbeddingUsage` | `*EmbeddingUsage` |
+
+## Transcription
+
+| Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
+| --- | --- | --- | --- | --- | --- |
+| Interface | `Transcriber` | `Transcriber` | `Transcriber` | `Transcriber` | `Transcriber` |
+| Call | `transcribe` | `transcribe` | `transcribe` | `transcribe` | `Transcribe` |
+| Request | `TranscriptionRequest::new` + `with_*` | `TranscriptionRequest` | `TranscriptionRequest(...)` | `new TranscriptionRequest(...)` + `with*` | `TranscriptionRequest{...}` |
+| Response | `TranscriptionResponse` | `TranscriptionResponse` | `TranscriptionResponse` | `TranscriptionResponse` | `TranscriptionResponse` |
+| One segment | `TranscriptSegment` | `TranscriptSegment` | `TranscriptSegment` | `TranscriptSegment` | `TranscriptSegment` |
+| One word | `TranscriptWord` | `TranscriptWord` | `TranscriptWord` | `TranscriptWord` | `TranscriptWord` |
+| Counts | `TranscriptionUsage` | `TranscriptionUsage` | `TranscriptionUsage` | `TranscriptionUsage` | `*TranscriptionUsage` |
 
 ## Structured output helpers
 

@@ -2,7 +2,7 @@
 title: Python
 description: >-
   Python 3.11 idioms and runnable examples for providers, requests, streaming, errors, cancellation and observers.
-order: 24
+order: 25
 section: Languages
 ---
 
@@ -224,6 +224,13 @@ See [Embeddings](embeddings.md) for the request, long texts, comparing vectors, 
 
 `provider.embedder()` returns an `Embedder`, or `None` when the provider has no embeddings. Each vector is a
 `list[float]`.
+
+## Transcription
+
+See [Transcription](transcription.md) for the request, the media types, what each provider takes, and a complete example
+in Python.
+
+`provider.transcriber()` returns a `Transcriber`, or `None` when the provider has no speech to text.
 
 ## Streaming
 

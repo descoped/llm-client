@@ -43,6 +43,7 @@ Files under `tck/wire/` script real HTTP and SSE exchanges against a standalone 
 | --- | --- |
 | `anthropic.json` | Messages API unary and SSE calls, API-key and OAuth-bearer auth, three-bucket usage, adaptive reasoning, signed thinking, mid-stream errors, spend-limit `429`s, and no retry after a `2xx` head. |
 | `embeddings.json` | `embed` on every kind that has it: request bodies, vectors as numbers and as base64, their order by index, refused and incomplete answers, a text that is too long, preflight refusals, retries, observer events, and the kinds without an `Embedder`. |
+| `transcription.json` | `transcribe` on every kind that has it: multipart and JSON bodies, text, languages, times, speakers and usage, answers that lack what was asked for, preflight refusals, a retry that sends the same recording again, observer events, and the kinds without a `Transcriber`. |
 | `gemini.json` | `generateContent` unary and `?alt=sse` streaming, `thoughtSignature` echo, tool-name recovery, safety filtering, encoded path segments, and `ResilientRetry` backoff on a `503`. |
 | `list-models.json` | `list_models` across all five adapters, pagination, Vertex refusal, `429` retry, `302` refusal, and pagination cycle or page-cap errors. |
 | `openai-chat.json` | Chat Completions over loopback and Azure deployment URLs, streaming usage, tool-name deduplication, refusal parity, body size caps, and Azure's `retry-after-ms`. |

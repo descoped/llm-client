@@ -48,6 +48,17 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Added
 
+- **All five languages:** speech to text. A provider gives out a `Transcriber` (`transcriber()`), which turns a recording
+  into text with the provider's own credential, limiter, retry policy, timeouts and observer. The same providers have
+  one as have an `Embedder`.
+  - A request can name the languages spoken and words to expect, describe the recording, and ask for the time of every
+    word and for who says what. What a provider has no field for is refused as `configuration`, before the network.
+  - An answer without the word times or speakers that were asked for, a transcript cut off at the output limit, and the
+    chat answer of a Gemini model that does not transcribe fail as `parse` and are never returned.
+  - The recording is sent as `audio.wav` or the like, never under a name of the caller's.
+  - The observer reports the call with the operation `transcribe`, and `CallEndEvent` has a new field `audio_seconds`.
+    The OpenTelemetry packages count the seconds of audio per model, and the Grafana dashboard shows them.
+  - In Go, a provider of your own needs the method `Transcriber`, which the struct `ChatOnly` has.
 - **All five languages:** embeddings. A provider gives out an `Embedder` (`embedder()`), which turns texts into vectors
   with the provider's own credential, limiter, retry policy, timeouts and observer. `openai`, `openai_compatible` (Azure
   included), `openrouter` and `gemini` have one; `anthropic`, and `gemini` with `gcp_adc` credentials, have none.

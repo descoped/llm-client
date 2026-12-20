@@ -1,14 +1,14 @@
 ---
 title: Cancellation
 description: Cancel requests, streams and retry waits in each language so every abort surfaces as cancelled.
-order: 17
+order: 18
 section: Reliability and security
 ---
 
 # Cancellation
 
-Every network operation (`dispatch`, `dispatch_stream`, `embed`, and `list_models`) accepts a cooperative cancellation
-handle. Each implementation uses its ecosystem's native cancellation primitive and maps cooperative aborts
+Every network operation (`dispatch`, `dispatch_stream`, `embed`, `transcribe`, and `list_models`) accepts a cooperative
+cancellation handle. Each implementation uses its ecosystem's native cancellation primitive and maps cooperative aborts
 to `LlmProviderError.cancelled`.
 
 ## Primitives across languages
@@ -28,9 +28,9 @@ See [Names across languages](names.md) for full type and method signatures acros
 All five implementations enforce the same cancellation checkpoints across unary calls, streaming calls, and model
 listings.
 
-- **Checked first on entry.** Every `dispatch`, `dispatch_stream`, `embed`, and `list_models` call checks cancellation
-  before the closed-provider check, before preflight validation, and before any network call. A pre-cancelled call sends
-  zero HTTP requests, and `ReplayProvider` checks cancellation before reading a cassette entry.
+- **Checked first on entry.** Each of these calls checks cancellation before the closed-provider check, before preflight
+  validation, and before any network call. A pre-cancelled call sends zero HTTP requests, and
+  `ReplayProvider` checks cancellation before reading a cassette entry.
 - **Wakes immediately during retry waits and admission.** When a call is sleeping for a retry delay or waiting in the
   limiter's `acquire`, cancelling ends the wait immediately without sending the next attempt. See
   [Retries and timeouts](retries-and-timeouts.md).

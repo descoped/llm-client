@@ -35,6 +35,7 @@ alike.
   carries them out.
 - **Embeddings.** The same provider turns texts into vectors for search by meaning. llm-client never cuts or splits a
   text.
+- **Transcription.** The same provider turns a recording into text, with word times and speakers where it has them.
 - **Typed results.** Text, thinking, tool uses, token usage and the finish reason, with vendor reasoning signatures
   kept verbatim so a conversation can be replayed.
 - **Fails closed.** Unknown parameters, incompatible credentials, duplicate tool names, capabilities a provider does not
@@ -148,7 +149,7 @@ that write code against the library. The index lists every page.
 | [`docs/README.md`](docs/README.md) | The index of all pages |
 | [`docs/how-it-works.md`](docs/how-it-works.md) | The topology: the parts a call passes through, and how the repository is built and tested |
 | [`docs/design.md`](docs/design.md) | Design principles and the wire boundary llm-client owns |
-| [`docs/guide/`](docs/README.md#using-llm-client) | Using llm-client: providers, credentials, requests, responses, tool use, provider tools, computer use, reasoning, structured output, streaming, models and routing, embeddings, errors, retries, limiters, cancellation, secrets, cassettes, observer, cross-language names, and one page per language |
+| [`docs/guide/`](docs/README.md#using-llm-client) | Using llm-client: providers, credentials, requests, responses, tool use, provider tools, computer use, reasoning, structured output, streaming, models and routing, embeddings, transcription, errors, retries, limiters, cancellation, secrets, cassettes, observer, cross-language names, and one page per language |
 | [`docs/developer/`](docs/README.md#working-on-llm-client) | Working on llm-client: architecture, specification, conformance suite, wire adapters, changing behaviour, CI and releases |
 | [`docs/glossary.md`](docs/glossary.md) | Each term, defined once |
 | [`spec/v0.1.md`](spec/v0.1.md) | The normative specification, with JSON schemas in [`spec/schemas/`](spec/schemas) |
