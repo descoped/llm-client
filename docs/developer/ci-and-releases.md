@@ -134,9 +134,10 @@ Each configured target runs these checks in order.
 6. `list_models`: live model listing verifying non-empty ids and, on `anthropic`, `gemini` and `openrouter`, at least
    one published context window.
 
-`compat` then runs a shorter `embeddings`, `transcription` and `speech`, each when its model is named: the vectors of
-texts that mean the same lie closer, the recording comes back as text, and a sentence comes back as WAV. A local server
-may count no tokens, cut a long text and give no word times, so those are not checked.
+`compat` then runs a shorter `embeddings`, `transcription`, `speech` and `speech_stream`, each when its model is named:
+the vectors of texts that mean the same lie closer, the recording comes back as text, and a sentence comes back as WAV
+and as a stream of PCM. A local server may count no tokens, cut a long text and give no word times, so those are not
+checked.
 
 `anthropic`, `openai`, `gemini` and `openrouter` then run the edge checks, one for each request feature their adapters
 map (`openrouter` has no `prompt_cache`):
@@ -165,6 +166,7 @@ map (`openrouter` has no `prompt_cache`):
 | `transcription` | A short recording (`tck/smoke-media.json`) comes back as text, with word times and a speaker where the provider has them (not `openai`; `anthropic` has no speech to text). |
 | `image` | A text gives a JPEG image, and that image sent back with another text gives a changed one (`anthropic` makes no images). |
 | `speech` | A sentence (`tck/smoke-media.json`) comes back as WAV audio (`openai` and `anthropic` have no text to speech). |
+| `speech_stream` | The same sentence streams as PCM: audio chunks, then one end chunk (where `speech` runs). |
 | `error_unknown_model`, `error_bad_key` | The vendor's refusals surface as `status` `404` (`400` on `openrouter`) and `401` (`400` for a key on `gemini`). |
 
 A model may refuse a request feature with a `400` (Opus 5.5 and Fable 5.2 refuse `reasoning: none`; those two and Sonnet

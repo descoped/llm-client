@@ -1297,7 +1297,7 @@ mod tests {
         // speech).
         for (id, exchanges) in [
             ("smoke/openai", 45),
-            ("smoke/gemini", 47),
+            ("smoke/gemini", 48),
             ("smoke/anthropic", 42),
             ("smoke/openrouter", 6),
             ("smoke/azure", 6),

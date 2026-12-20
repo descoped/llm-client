@@ -62,6 +62,11 @@ All notable changes to `descoped/llm-client` are documented here.
   - The live runner checks a sentence read aloud on `gemini`, `openrouter` and a server of your own
     (`SMOKE_COMPAT_SPEECH_MODEL`).
   - In Go, a provider of your own needs the method `SpeechGenerator`, which the struct `ChatOnly` has.
+  - `generate_speech_stream` gives the same audio as it is made, as a stream of `audio` chunks and one `end` chunk
+    with the model and tokens. On `openai_compatible` and `openrouter` the audio is the body of the answer as it
+    arrives; on Gemini each part of its event stream. Gemini cannot stream `wav`, because its pieces do not join into
+    one file, so that is refused as `configuration` before the network. The observer reports the stream as
+    `generate_speech_stream`, with the time to the first audio.
 - **All five languages:** `provider_options` on every request (`LlmRequest`, `EmbeddingRequest`, `TranscriptionRequest`,
   `ImageRequest`, `SpeechRequest`): settings of the provider, or of your own server, that the request has no field for, by the provider's
   own names. `min_p` and `grammar` for a local server, `service_tier` for OpenAI or the steps of a diffusion model no
