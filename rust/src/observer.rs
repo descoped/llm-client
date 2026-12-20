@@ -50,6 +50,12 @@ pub struct RetryWait {
 pub struct AttemptEndEvent {
     pub call_id: u64,
     pub operation: Operation,
+    /// The profile `id`.
+    pub provider: String,
+    pub provider_kind: ProviderKind,
+    /// Absent for `list_models`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     pub attempt: u32,
     /// Absent when no response head arrived (transport error, timeout, cancellation).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -101,6 +107,9 @@ struct CallState {
     observer: Arc<dyn LlmObserver>,
     call_id: u64,
     operation: Operation,
+    provider: String,
+    provider_kind: ProviderKind,
+    model: Option<String>,
     attempts: AtomicU32,
 }
 
@@ -130,6 +139,9 @@ pub(crate) fn attempt_end(
         let event = AttemptEndEvent {
             call_id: call.call_id,
             operation: call.operation,
+            provider: call.provider.clone(),
+            provider_kind: call.provider_kind,
+            model: call.model.clone(),
             attempt,
             http_status: status,
             duration_ms: millis(duration),
@@ -165,9 +177,6 @@ struct ObservedProvider {
 /// `error` with kind `cancelled`.
 struct Call {
     state: Arc<CallState>,
-    provider: String,
-    provider_kind: ProviderKind,
-    model: Option<String>,
     started: Instant,
     finished: bool,
 }
@@ -187,9 +196,9 @@ impl Call {
         let event = CallEndEvent {
             call_id: self.state.call_id,
             operation: self.state.operation,
-            provider: self.provider.clone(),
-            provider_kind: self.provider_kind,
-            model: self.model.clone(),
+            provider: self.state.provider.clone(),
+            provider_kind: self.state.provider_kind,
+            model: self.state.model.clone(),
             outcome,
             duration_ms: millis(self.started.elapsed()),
             attempts: self.state.attempts.load(Ordering::Relaxed),
@@ -222,13 +231,13 @@ impl ObservedProvider {
             observer: Arc::clone(&self.observer),
             call_id: self.next_call_id.fetch_add(1, Ordering::Relaxed),
             operation,
+            provider: self.inner.name().to_owned(),
+            provider_kind: self.inner.kind(),
+            model,
             attempts: AtomicU32::new(0),
         });
         Call {
             state,
-            provider: self.inner.name().to_owned(),
-            provider_kind: self.inner.kind(),
-            model,
             started: Instant::now(),
             finished: false,
         }

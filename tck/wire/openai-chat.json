@@ -1671,6 +1671,9 @@
           "attempts": [
             {
               "operation": "dispatch",
+              "provider": "azure-eu",
+              "provider_kind": "openai_compatible",
+              "model": "gpt-6.2-sol",
               "attempt": 1,
               "http_status": 429,
               "safe_headers": {
@@ -1684,6 +1687,9 @@
             },
             {
               "operation": "dispatch",
+              "provider": "azure-eu",
+              "provider_kind": "openai_compatible",
+              "model": "gpt-6.2-sol",
               "attempt": 2,
               "http_status": 200
             }

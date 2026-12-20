@@ -28,6 +28,11 @@ export interface RetryWait {
 export interface AttemptEndEvent {
   readonly call_id: number;
   readonly operation: Operation;
+  /** The profile `id`. */
+  readonly provider: string;
+  readonly provider_kind: ProviderKind;
+  /** Absent for `list_models`. */
+  readonly model?: string;
   readonly attempt: number;
   /** Absent when no response head arrived (transport error, timeout, cancellation). */
   readonly http_status?: number;
@@ -74,6 +79,8 @@ interface CallState {
   readonly observer: LlmObserver;
   readonly callId: number;
   readonly operation: Operation;
+  readonly provider: LlmProvider;
+  readonly model: string | undefined;
   attempts: number;
 }
 
@@ -111,6 +118,9 @@ export function reportAttemptEnd(
     const event: AttemptEndEvent = {
       call_id: call.callId,
       operation: call.operation,
+      provider: call.provider.name(),
+      provider_kind: call.provider.kind(),
+      ...(call.model !== undefined ? { model: call.model } : {}),
       attempt: call.attempts,
       ...(status !== undefined ? { http_status: status } : {}),
       duration_ms: Math.round(durationMs),
@@ -149,8 +159,6 @@ function isOutput(chunk: StreamingChunk): boolean {
 /** One call in flight: its state, its clock, and what is needed to report how it ended. */
 class Call {
   readonly state: CallState;
-  readonly #provider: LlmProvider;
-  readonly #model: string | undefined;
   readonly #startedMs = performance.now();
 
   constructor(
@@ -160,9 +168,7 @@ class Call {
     provider: LlmProvider,
     model: string | undefined,
   ) {
-    this.state = { observer, callId, operation, attempts: 0 };
-    this.#provider = provider;
-    this.#model = model;
+    this.state = { observer, callId, operation, provider, model, attempts: 0 };
   }
 
   elapsedMs(): number {
@@ -181,9 +187,9 @@ class Call {
       const event: CallEndEvent = {
         call_id: this.state.callId,
         operation: this.state.operation,
-        provider: this.#provider.name(),
-        provider_kind: this.#provider.kind(),
-        ...(this.#model !== undefined ? { model: this.#model } : {}),
+        provider: this.state.provider.name(),
+        provider_kind: this.state.provider.kind(),
+        ...(this.state.model !== undefined ? { model: this.state.model } : {}),
         outcome,
         duration_ms: Math.round(this.elapsedMs()),
         attempts: this.state.attempts,

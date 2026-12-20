@@ -73,6 +73,9 @@ public final class CallObservation {
                 new AttemptEndEvent(
                         callId,
                         operation,
+                        provider,
+                        providerKind,
+                        model,
                         attempt,
                         httpStatus,
                         duration.toMillis(),

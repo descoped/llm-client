@@ -259,6 +259,9 @@
                     "additionalProperties": false,
                     "properties": {
                       "operation": { "enum": ["dispatch", "dispatch_stream", "list_models"] },
+                      "provider": { "type": "string" },
+                      "provider_kind": { "$ref": "provider-profile.schema.json#/$defs/ProviderKind" },
+                      "model": { "type": "string" },
                       "attempt": { "type": "integer", "minimum": 1 },
                       "http_status": { "type": "integer" },
                       "safe_headers": { "type": "object", "additionalProperties": { "type": "string" } },

@@ -1376,6 +1376,8 @@
           "attempts": [
             {
               "operation": "list_models",
+              "provider": "openai-429",
+              "provider_kind": "openai",
               "attempt": 1,
               "http_status": 429,
               "retry": {
@@ -1385,6 +1387,8 @@
             },
             {
               "operation": "list_models",
+              "provider": "openai-429",
+              "provider_kind": "openai",
               "attempt": 2,
               "http_status": 200
             }
