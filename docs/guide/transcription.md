@@ -73,8 +73,8 @@ Azure is `openai_compatible`. "Refused" means `configuration` before the network
 it. A model may still lack what its provider has a field for, and then the provider refuses the call, as `status`:
 OpenAI's `gpt-transcribe` gives no word times, for example.
 
-The data needs an `audio/*` media type. All but `gemini` want the name of the format as well, which llm-client takes from
-the media type, so for them it must be one of these:
+The data needs an `audio/*` media type. All but `gemini` also want the name of the format, which llm-client takes from the
+media type, so for them it must be one of these:
 
 | Format | Media types |
 |---|---|
@@ -127,8 +127,8 @@ A long recording takes time. The whole call must fit in `unary_deadline`, see
 
 ## One provider, one address
 
-On Azure a provider calls one deployment, so speech to text needs a provider of its own beside the one for chat. They can
-share a [limiter](limiters.md) and an [observer](observer.md).
+On Azure a provider calls one deployment, so speech to text needs a provider of its own beside the one for chat. They
+can share a [limiter](limiters.md) and an [observer](observer.md).
 
 ## Next
 
