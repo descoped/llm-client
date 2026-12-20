@@ -116,6 +116,7 @@ from descoped_llm_client import (
     SafetyCategorySafety,
     SafetyCategorySensitivePii,
     Sampling,
+    SpeechRequest,
     SseEvent,
     SseParseError,
     SseParser,
@@ -877,6 +878,8 @@ def _run_request_decoding_vectors(root: pathlib.Path, passed: list[str], failed:
                     TranscriptionRequest.from_dict(case["request"])
                 case "image_request":
                     ImageRequest.from_dict(case["request"])
+                case "speech_request":
+                    SpeechRequest.from_dict(case["request"])
                 case other:
                     raise AssertionError(f"{cid}: unknown type {other!r}")
             decoded = True
@@ -1345,6 +1348,7 @@ async def _execute_wire_scenario(
     embedder = provider.embedder()
     transcriber = provider.transcriber()
     generator = provider.image_generator()
+    speaker = provider.speech_generator()
     if close_after_ms == 0:
         await provider.aclose()
     elif close_after_ms is not None:
@@ -1432,6 +1436,7 @@ async def _execute_wire_scenario(
             transcriber and transcriber.transcribe,
         ),
         "generate_image": ("image_response", generator, generator and generator.generate_image),
+        "generate_speech": ("speech_response", speaker, speaker and speaker.generate_speech),
     }
     if mode in media_calls:
         field_name, given, invoke = media_calls[mode]
@@ -1456,7 +1461,7 @@ async def _execute_wire_scenario(
         if exp["outcome"] == "ok":
             assert answer_err is None, f"expected ok, got error: {answer_err!r}"
             got_answer = _without_none(dataclasses.asdict(answer))
-            if answer.upstream_route is not None:
+            if getattr(answer, "upstream_route", None) is not None:
                 got_answer["upstream_route"] = answer.upstream_route.to_dict()
             want = exp[field_name]
             assert got_answer == want, f"{field_name}\ngot: {got_answer}\nexp: {want}"

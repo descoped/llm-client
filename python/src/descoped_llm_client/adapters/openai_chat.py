@@ -51,6 +51,12 @@ from descoped_llm_client.adapters._images import (
 )
 from descoped_llm_client.adapters._images import openrouter_body as openrouter_image_body
 from descoped_llm_client.adapters._provider_options import with_options
+from descoped_llm_client.adapters._speech import (
+    HttpSpeechGenerator,
+    SpeechConnection,
+    openai_speech_body,
+    read_audio,
+)
 from descoped_llm_client.adapters._transcription import (
     HttpTranscriber,
     Recording,
@@ -76,6 +82,7 @@ from descoped_llm_client.provider import (
     Embedder,
     ImageGenerator,
     LlmProvider,
+    SpeechGenerator,
     Transcriber,
     coerce_request,
     preflight_check,
@@ -437,6 +444,27 @@ class OpenAiChatProvider(LlmProvider):
                 ),
                 read=lambda raw_body, model: parse_openai_images(
                     raw_body, model, is_openrouter=is_openrouter
+                ),
+            )
+        )
+
+    def speech_generator(self) -> SpeechGenerator:
+        preferences = (
+            self._egress.options.openrouter_provider_preferences
+            if self._dialect is _ChatDialect.OPENROUTER
+            else None
+        )
+        return HttpSpeechGenerator(
+            SpeechConnection(
+                kind=self.kind(),
+                egress=self._egress,
+                is_closed=lambda: self._closed,
+                url=lambda _request: self._endpoint_url("audio/speech"),
+                headers=self._auth_and_vendor_headers,
+                body=lambda request: openai_speech_body(request, preferences),
+                classify_error=self._classify_error,
+                read=lambda content_type, raw_body, request: read_audio(
+                    content_type, raw_body, request.format
                 ),
             )
         )

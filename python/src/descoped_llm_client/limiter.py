@@ -314,6 +314,7 @@ class AimdCore:
                         | Operation.EMBED
                         | Operation.TRANSCRIBE
                         | Operation.GENERATE_IMAGE
+                        | Operation.GENERATE_SPEECH
                     ):
                         return (info.provider, info.model)
                     case Operation.LIST_MODELS:

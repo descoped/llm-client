@@ -1726,6 +1726,71 @@ class ImageRequest:
             raise _config_error(f"invalid {context}: {exc}") from exc
 
 
+class SpeechFormat(StrEnum):
+    WAV = "wav"
+    #: 16-bit samples without a header.
+    PCM = "pcm"
+    MP3 = "mp3"
+
+
+@dataclass(frozen=True, slots=True)
+class SpeechRequest:
+    """A text to read aloud with `SpeechGenerator.generate_speech` (`spec/v0.1.md` §7.5)."""
+
+    model: str
+    #: The text to read.
+    input: str
+    #: Required: the providers' defaults differ.
+    format: SpeechFormat
+    #: The provider's name for a voice.
+    voice: str | None = None
+    #: How to speak: tone, pace, accent.
+    instructions: str | None = None
+    #: How fast, 1.0 being the model's own pace.
+    speed: float | None = None
+    #: Settings of the provider that the request has no field for, by its own names
+    #: (`spec/v0.1.md` §7).
+    provider_options: Mapping[str, Any] | None = None
+
+    @classmethod
+    def from_dict(cls, value: Any) -> SpeechRequest:
+        context = "SpeechRequest"
+        data = _require_mapping(value, context)
+        _check_unknown_keys(data, frozenset(field.name for field in fields(cls)), context)
+        try:
+            return cls(
+                model=_require_str(data, "model", context),
+                input=_require_str(data, "input", context),
+                format=SpeechFormat(_require_str(data, "format", context)),
+                voice=_optional_str(data, "voice", context),
+                instructions=_optional_str(data, "instructions", context),
+                speed=_optional_number(data, "speed", context),
+                provider_options=_provider_options(data, context),
+            )
+        except ValueError as exc:
+            raise _config_error(f"invalid {context}: {exc}") from exc
+
+
+@dataclass(frozen=True, slots=True)
+class SpeechUsage:
+    """What the provider counted for one `generate_speech` call."""
+
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SpeechResponse:
+    #: Never empty.
+    audio: bytes = field(repr=False)
+    #: As the provider states it, with its parameters, such as ``audio/pcm;rate=24000``.
+    media_type: str = ""
+    #: The model the provider names in its answer; None when it names none.
+    model: str | None = None
+    #: None when the provider reports no count.
+    usage: SpeechUsage | None = None
+
+
 @dataclass(frozen=True, slots=True)
 class GeneratedImage:
     media_type: str
