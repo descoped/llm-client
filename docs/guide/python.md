@@ -2,7 +2,7 @@
 title: Python
 description: >-
   Python 3.11 idioms and runnable examples for providers, requests, streaming, errors, cancellation and observers.
-order: 26
+order: 27
 section: Languages
 ---
 
@@ -237,6 +237,12 @@ in Python.
 See [Images](images.md) for the request, what each provider takes, refusals, and a complete example in Python.
 
 `provider.image_generator()` returns an `ImageGenerator`, or `None` when the provider makes no images.
+
+## Text to speech
+
+See [Text to speech](speech.md) for the request, what each provider takes, and a complete example in Python.
+
+`provider.speech_generator()` returns a `SpeechGenerator`, or `None` when the provider has no text to speech.
 
 ## Streaming
 

@@ -177,6 +177,10 @@ The shared Technology Compatibility Kit under `tck/` that verifies every impleme
 combines pure JSON vectors (`tck/vectors/`), loopback HTTP and SSE scenarios (`tck/wire/` against `tck/server/`), and
 `tck/verify_parity.py`. See [TCK](developer/tck.md).
 
+## Text to speech
+
+Reading a text aloud as audio. A provider's `SpeechGenerator` does it. See [Text to speech](guide/speech.md).
+
 ## Tool coercion
 
 An explicit opt-in fallback (`coerce_via_tool_use` and `extract_coerced_response`) that obtains structured JSON by

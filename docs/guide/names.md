@@ -2,7 +2,7 @@
 title: Names across languages
 description: >-
   The main llm-client type, factory, method, option and error names across Rust, TypeScript, Python, Java, Kotlin and Go.
-order: 23
+order: 24
 section: Languages
 ---
 
@@ -75,6 +75,7 @@ closing methods and scoped resource syntax.
 | Embeddings of the provider | `embedder()` (`Option`) | `embedder` (optional property) | `embedder()` (or `None`) | `embedder()` (`Optional`) | `Embedder()` (and a `bool`) |
 | Speech to text of the provider | `transcriber()` (`Option`) | `transcriber` (optional property) | `transcriber()` (or `None`) | `transcriber()` (`Optional`) | `Transcriber()` (and a `bool`) |
 | Images of the provider | `image_generator()` (`Option`) | `imageGenerator` (optional property) | `image_generator()` (or `None`) | `imageGenerator()` (`Optional`) | `ImageGenerator()` (and a `bool`) |
+| Text to speech of the provider | `speech_generator()` (`Option`) | `speechGenerator` (optional property) | `speech_generator()` (or `None`) | `speechGenerator()` (`Optional`) | `SpeechGenerator()` (and a `bool`) |
 | List models | `list_models` | `listModels` | `list_models` | `listModels` | `ListModels` |
 | Preflight validation | `preflight_check` | `preflightCheck` | `preflight_check` | `Preflight.check` | `PreflightCheck` |
 | Close or dispose | `Drop` | `close()`, `[Symbol.dispose]()` | `aclose()`, `async with` | `close()` (`AutoCloseable`) | `Close()` (`io.Closer`) |
@@ -215,6 +216,18 @@ in a provider of your own that has none of them; in the other languages the defa
 | One image | `GeneratedImage` | `GeneratedImage` | `GeneratedImage` | `GeneratedImage` | `GeneratedImage` |
 | Its bytes | `Vec<u8>` | `Uint8Array` | `bytes` | `byte[]` | `[]byte` |
 | Counts | `ImageUsage` | `ImageUsage` | `ImageUsage` | `ImageUsage` | `*ImageUsage` |
+
+## Text to speech
+
+| Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
+| --- | --- | --- | --- | --- | --- |
+| Interface | `SpeechGenerator` | `SpeechGenerator` | `SpeechGenerator` | `SpeechGenerator` | `SpeechGenerator` |
+| Call | `generate_speech` | `generateSpeech` | `generate_speech` | `generateSpeech` | `GenerateSpeech` |
+| Request | `SpeechRequest::new` + `with_*` | `SpeechRequest` | `SpeechRequest(...)` | `SpeechRequest.builder(...)` | `SpeechRequest{...}` |
+| Format | `SpeechFormat` | `SpeechFormat` | `SpeechFormat` | `SpeechFormat` | `SpeechFormat` |
+| Response | `SpeechResponse` | `SpeechResponse` | `SpeechResponse` | `SpeechResponse` | `SpeechResponse` |
+| Its bytes | `Vec<u8>` | `Uint8Array` | `bytes` | `byte[]` | `[]byte` |
+| Counts | `SpeechUsage` | `SpeechUsage` | `SpeechUsage` | `SpeechUsage` | `*SpeechUsage` |
 
 ## Structured output helpers
 

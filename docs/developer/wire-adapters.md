@@ -101,7 +101,7 @@ Every closed union on `ProviderKind` uses exhaustive matching with no wildcard f
    `strict` and computer use, and those that read a `429`: the rate limit reason and the delay hint in the body.
 5. **Adapter, factory dispatch, and direct factory in all five implementations**: implement the concrete adapter
    (credential checks, auth headers, request/response/stream/error translation, `list_models`, capabilities,
-   `min_output_tokens`, and `embedder`, `transcriber` and `image_generator`, or none). Wire it into
+   `min_output_tokens`, and `embedder`, `transcriber`, `image_generator` and `speech_generator`, or none). Wire it into
    `create_provider` (Java `LlmProviders.create`), add a direct factory helper, and export public symbols.
 6. **Test and smoke harnesses in all five implementations**: update explicit kind switches in TCK runners, such as Go
    `tck_test.go`. Add the new target to the loopback selftest and live smoke harnesses (`live_smoke` /

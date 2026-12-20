@@ -3,7 +3,7 @@ title: Rust
 description: >-
   Rust 2024 idioms and runnable examples for building providers, calling models, streaming, errors, cancellation and
   observers.
-order: 24
+order: 25
 section: Languages
 ---
 
@@ -267,6 +267,31 @@ async fn image_example(api_key: String) -> Result<(), Box<dyn std::error::Error>
 
 ```text
 image/jpeg
+```
+
+## Text to speech
+
+See [Text to speech](speech.md) for the request, what each provider takes, and the audio that comes back.
+
+`speech_generator()` returns `Option<Arc<dyn SpeechGenerator>>`.
+
+```rust
+use descoped_llm_client::{CancellationToken, SpeechFormat, SpeechRequest, gemini};
+
+async fn speech_example(api_key: String) -> Result<(), Box<dyn std::error::Error>> {
+    let provider = gemini(api_key)?;
+    let generator = provider.speech_generator().ok_or("this provider has no text to speech")?;
+    let request = SpeechRequest::new("gemini-3.8-flash-lite-tts", "Your order has shipped.", SpeechFormat::Wav)
+        .with_voice("Kore");
+    let speech = generator.generate_speech(request, &CancellationToken::new()).await?;
+    std::fs::write("shipped.wav", &speech.audio)?;
+    println!("{}", speech.media_type);
+    Ok(())
+}
+```
+
+```text
+audio/wav
 ```
 
 ## Streaming

@@ -3,7 +3,7 @@ title: Java and Kotlin
 description: >-
   Java 25 JPMS and Kotlin JVM 25 idioms with runnable examples for providers, requests, streaming, errors, cancellation
   and observers.
-order: 27
+order: 28
 section: Languages
 ---
 
@@ -250,6 +250,32 @@ try (LlmProvider provider = LlmProviders.openai(System.getenv("OPENAI_API_KEY"))
 
 ```text
 image/jpeg
+```
+
+## Text to speech
+
+See [Text to speech](speech.md) for the request, what each provider takes, and the audio that comes back.
+
+`speechGenerator()` returns an `Optional<SpeechGenerator>`, empty when the provider has no text to speech.
+
+```java
+import io.descoped.llm.client.*;
+import java.nio.file.*;
+
+try (LlmProvider provider = LlmProviders.gemini(System.getenv("GEMINI_API_KEY"))) {
+    SpeechGenerator generator = provider.speechGenerator().orElseThrow();
+    SpeechRequest request =
+            SpeechRequest.builder("gemini-3.8-flash-lite-tts", "Your order has shipped.", SpeechFormat.WAV)
+                    .voice("Kore")
+                    .build();
+    SpeechResponse speech = generator.generateSpeech(request);
+    Files.write(Path.of("shipped.wav"), speech.audio());
+    System.out.println(speech.mediaType());
+}
+```
+
+```text
+audio/wav
 ```
 
 ## Streaming
