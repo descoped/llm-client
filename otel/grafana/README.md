@@ -23,7 +23,8 @@ its query language.
 3. In Grafana, import `llm-client.json` and choose the Prometheus data source at the top of the dashboard.
 
 The dashboard expects the metric names Prometheus gives by default, such as `gen_ai_client_inference_duration_seconds`,
-and the label `job`, which Prometheus fills from the service name.
+and the label `job`, which Prometheus fills from the service name. With a service namespace it is
+`<namespace>/<name>`.
 
 ## Reading it
 

@@ -214,7 +214,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "(sum(increase(gen_ai_client_inference_duration_seconds_count{job=~\"$application\",gen_ai_provider_name=~\"$provider\",io_descoped_llm_client_profile=~\"$profile\",gen_ai_request_model=~\"$model\",error_type!=\"\"}[$__range])) or vector(0)) / sum(increase(gen_ai_client_inference_duration_seconds_count{job=~\"$application\",gen_ai_provider_name=~\"$provider\",io_descoped_llm_client_profile=~\"$profile\",gen_ai_request_model=~\"$model\"}[$__range]))",
+          "expr": "(sum(increase(gen_ai_client_inference_duration_seconds_count{job=~\"$application\",gen_ai_provider_name=~\"$provider\",io_descoped_llm_client_profile=~\"$profile\",gen_ai_request_model=~\"$model\",error_type!=\"\"}[$__range])) or vector(0)) / (sum(increase(gen_ai_client_inference_duration_seconds_count{job=~\"$application\",gen_ai_provider_name=~\"$provider\",io_descoped_llm_client_profile=~\"$profile\",gen_ai_request_model=~\"$model\"}[$__range])) > 0)",
           "legendFormat": "",
           "refId": "A",
           "range": false,
@@ -228,7 +228,7 @@
             "mode": "fixed",
             "fixedColor": "text"
           },
-          "noValue": "0",
+          "noValue": "-",
           "decimals": 1
         },
         "overrides": []
@@ -376,7 +376,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "(sum(increase(gen_ai_client_inference_usage_cache_read_input_tokens_total{job=~\"$application\",gen_ai_provider_name=~\"$provider\",io_descoped_llm_client_profile=~\"$profile\",gen_ai_request_model=~\"$model\"}[$__range])) or vector(0)) / sum(increase(gen_ai_client_inference_usage_input_tokens_total{job=~\"$application\",gen_ai_provider_name=~\"$provider\",io_descoped_llm_client_profile=~\"$profile\",gen_ai_request_model=~\"$model\"}[$__range]))",
+          "expr": "(sum(increase(gen_ai_client_inference_usage_cache_read_input_tokens_total{job=~\"$application\",gen_ai_provider_name=~\"$provider\",io_descoped_llm_client_profile=~\"$profile\",gen_ai_request_model=~\"$model\"}[$__range])) or vector(0)) / (sum(increase(gen_ai_client_inference_usage_input_tokens_total{job=~\"$application\",gen_ai_provider_name=~\"$provider\",io_descoped_llm_client_profile=~\"$profile\",gen_ai_request_model=~\"$model\"}[$__range])) > 0)",
           "legendFormat": "",
           "refId": "A",
           "range": false,
@@ -390,7 +390,7 @@
             "mode": "fixed",
             "fixedColor": "text"
           },
-          "noValue": "0",
+          "noValue": "-",
           "decimals": 1
         },
         "overrides": []
@@ -1094,7 +1094,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "(sum by (job, gen_ai_provider_name, gen_ai_request_model) (increase(gen_ai_client_inference_duration_seconds_count{job=~\"$application\",gen_ai_provider_name=~\"$provider\",io_descoped_llm_client_profile=~\"$profile\",gen_ai_request_model=~\"$model\",error_type!=\"\"}[$__range])) or 0 * sum by (job, gen_ai_provider_name, gen_ai_request_model) (increase(gen_ai_client_inference_duration_seconds_count{job=~\"$application\",gen_ai_provider_name=~\"$provider\",io_descoped_llm_client_profile=~\"$profile\",gen_ai_request_model=~\"$model\"}[$__range]))) / sum by (job, gen_ai_provider_name, gen_ai_request_model) (increase(gen_ai_client_inference_duration_seconds_count{job=~\"$application\",gen_ai_provider_name=~\"$provider\",io_descoped_llm_client_profile=~\"$profile\",gen_ai_request_model=~\"$model\"}[$__range]))",
+          "expr": "(sum by (job, gen_ai_provider_name, gen_ai_request_model) (increase(gen_ai_client_inference_duration_seconds_count{job=~\"$application\",gen_ai_provider_name=~\"$provider\",io_descoped_llm_client_profile=~\"$profile\",gen_ai_request_model=~\"$model\",error_type!=\"\"}[$__range])) or 0 * sum by (job, gen_ai_provider_name, gen_ai_request_model) (increase(gen_ai_client_inference_duration_seconds_count{job=~\"$application\",gen_ai_provider_name=~\"$provider\",io_descoped_llm_client_profile=~\"$profile\",gen_ai_request_model=~\"$model\"}[$__range]))) / (sum by (job, gen_ai_provider_name, gen_ai_request_model) (increase(gen_ai_client_inference_duration_seconds_count{job=~\"$application\",gen_ai_provider_name=~\"$provider\",io_descoped_llm_client_profile=~\"$profile\",gen_ai_request_model=~\"$model\"}[$__range])) > 0)",
           "legendFormat": "",
           "refId": "B",
           "range": false,
