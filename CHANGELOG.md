@@ -48,6 +48,12 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Added
 
+- **Go:** `NewChunkStream(ctx, chunks)` and `NewSpeechStream(ctx, chunks)` make the stream of a provider of your own,
+  such as a test double or a provider that wraps another, from an `iter.Seq2` of chunks. The stream reads the sequence
+  as it reads the library's own: one chunk at a time, cancelled once `ctx` is done, and `Close` waits for the sequence
+  to return. Until now a provider of your own could not stream, and could not have a `SpeechGenerator` at all. A
+  `ChunkStream` or `SpeechStream` made without them, such as the zero value, fails every call with `configuration`
+  instead of panicking.
 - **All five languages:** tool search. A request can offer many tools while only the ones the model needs take room in
   its context. `ProviderTool` has a sixth kind, `tool_search`, with no fields, and the new capability `tool_search` is
   advertised by `anthropic` and `openai`.
@@ -316,6 +322,10 @@ All notable changes to `descoped/llm-client` are documented here.
 - **TypeScript:** `embed` decodes the request before any HTTP call, as `transcribe`, `generateImage` and
   `generateSpeech` do. A request with an unknown key, such as `dimension` for `dimensions`, was sent without it, and one
   with no `inputs` threw a plain `TypeError`; both now fail with `configuration` and nothing is sent.
+- **Go:** `StreamAggregator.Push` refuses a `message_delta` chunk whose finish reason is a pointer, such as
+  `&FinishReasonEndTurn{}`, with the same error as a pointer chunk (`parse` through `CollectStream`). Until now it was
+  kept, and `Finalize` dropped a tool call that was still open and returned the answer, instead of failing with
+  `unterminated_tool_use`.
 - **All five languages:** a prompt that is too long for a model served by vLLM fails as `context_exceeded`. It was
   reported as `status`, because vLLM gives every refused request the same error type.
 - **Rust and Python:** a request read from JSON may hold `null` for any optional field, which counts as absent, as in the

@@ -128,8 +128,6 @@ type chunkItem[C any] struct {
 	err   error
 }
 
-type streamItem = chunkItem[StreamingChunk]
-
 // chunkKind is what the egress and the observer read of the chunks of one kind of stream.
 type chunkKind[C any] struct {
 	// noUsage is the usage of a stream before any chunk has stated one.
@@ -170,6 +168,51 @@ func newChunkReader[C any](ctx context.Context, ch <-chan chunkItem[C], closeFn 
 		ctx = context.Background()
 	}
 	return &chunkReader[C]{ctx: ctx, ch: ch, closeFn: closeFn, kind: kind}
+}
+
+// sequenceReader reads a caller's sequence of chunks: the sequence runs in a goroutine of its own and hands over
+// one item at a time, so it never runs ahead of the consumer. Its yield returns false once the stream is closed or
+// ctx is done, and after an error. Close waits for the sequence to return, as the stop function of iter.Pull2 does.
+func sequenceReader[C any](ctx context.Context, seq iter.Seq2[C, error], kind chunkKind[C]) *chunkReader[C] {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ch := make(chan chunkItem[C])
+	stop := make(chan struct{})
+	returned := make(chan struct{})
+	go func() {
+		defer close(returned)
+		defer close(ch)
+		for chunk, err := range seq {
+			select {
+			case ch <- chunkItem[C]{chunk: chunk, err: err}:
+			case <-stop:
+				return
+			case <-ctx.Done():
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return newChunkReader(ctx, ch, func() {
+		close(stop)
+		<-returned
+	}, kind)
+}
+
+// noStream is the error of every method of a stream that was not made by its constructor.
+func noStream(name string) *LlmProviderError {
+	return NewConfigurationError(fmt.Sprintf("%s has no chunks to read: make it with New%s", name, name))
+}
+
+// failedSeq is the sequence of a stream that was not made by its constructor: the one error.
+func failedSeq[C any](err error) iter.Seq2[C, error] {
+	return func(yield func(C, error) bool) {
+		var none C
+		yield(none, err)
+	}
 }
 
 // observe reports the stream's call to call's observer: once, when it ends, fails, or is closed early.
@@ -265,26 +308,58 @@ func (s *chunkReader[C]) close() error {
 	return nil
 }
 
-// ChunkStream is a typed streaming iterator with Close() and range-over-func support.
+// ChunkStream is a typed streaming iterator with Close() and range-over-func support. The library's providers
+// make it, and a provider of your own makes it with NewChunkStream. A ChunkStream that neither made, such as the
+// zero value, fails every call with configuration.
 type ChunkStream struct {
 	r *chunkReader[StreamingChunk]
 }
 
-func newChunkStream(ctx context.Context, ch <-chan streamItem, closeFn func()) *ChunkStream {
-	return &ChunkStream{r: newChunkReader(ctx, ch, closeFn, chatChunks)}
+// NewChunkStream makes the ChunkStream of a provider of your own from chunks, such as a test double's fixed list
+// or another stream's All with its chunks changed. The stream reads it as it reads the library's own:
+//
+//   - chunks runs in a goroutine of its own and hands over one chunk at a time, when the consumer asks for it;
+//   - an error ends the stream after the chunks before it, and the end of chunks ends it cleanly;
+//   - once ctx is done, Next gives cancelled instead of a chunk, and yield returns false;
+//   - Close makes yield return false and waits for chunks to return, as the stop function of iter.Pull2 does.
+//
+// So chunks returns when yield returns false, and a wait of its own ends when ctx is done. A nil chunks gives a
+// stream that fails every call with configuration.
+func NewChunkStream(ctx context.Context, chunks iter.Seq2[StreamingChunk, error]) *ChunkStream {
+	if chunks == nil {
+		return &ChunkStream{}
+	}
+	return &ChunkStream{r: sequenceReader(ctx, chunks, chatChunks)}
 }
 
 // Next pulls the next StreamingChunk from the stream.
 // Returns (nil, false, nil) on clean EOF, or (nil, false, err) on stream error.
-func (s *ChunkStream) Next() (StreamingChunk, bool, error) { return s.r.next() }
+func (s *ChunkStream) Next() (StreamingChunk, bool, error) {
+	if s == nil || s.r == nil {
+		return nil, false, noStream("ChunkStream")
+	}
+	return s.r.next()
+}
 
 // All returns an iter.Seq2[StreamingChunk, error] suitable for Go range-over-func iteration.
-func (s *ChunkStream) All() iter.Seq2[StreamingChunk, error] { return s.r.all() }
+func (s *ChunkStream) All() iter.Seq2[StreamingChunk, error] {
+	if s == nil || s.r == nil {
+		return failedSeq[StreamingChunk](noStream("ChunkStream"))
+	}
+	return s.r.all()
+}
 
 // Close promptly terminates the underlying stream and releases resources.
-func (s *ChunkStream) Close() error { return s.r.close() }
+func (s *ChunkStream) Close() error {
+	if s == nil || s.r == nil {
+		return noStream("ChunkStream")
+	}
+	return s.r.close()
+}
 
-// LlmProvider is the uniform provider boundary implemented by all wire adapters and test doubles.
+// LlmProvider is the uniform provider boundary. Every wire adapter implements it, and so can a provider of your
+// own, such as a test double: it embeds ChatOnly for the kinds of call it does not have, and its DispatchStream
+// returns a stream made with NewChunkStream.
 type LlmProvider interface {
 	io.Closer
 	Name() string
