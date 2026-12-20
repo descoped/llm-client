@@ -1,7 +1,7 @@
 ---
 title: Go
 description: Go 1.26 idioms and runnable examples for providers, requests, streaming, errors, cancellation and observers.
-order: 26
+order: 27
 section: Languages
 ---
 
@@ -202,14 +202,53 @@ fmt.Printf("vectors: %d of %d numbers\n", len(reply.Embeddings), len(reply.Embed
 vectors: 3 of 1536 numbers
 ```
 
-`Embedder` is a method of the `LlmProvider` interface. A provider you write yourself that has no embeddings embeds the
-struct `llmclient.ChatOnly`, which has that method:
+`Embedder` is a method of the `LlmProvider` interface, and so is `Transcriber` below. A provider you write yourself that
+has neither embeds the struct `llmclient.ChatOnly`, which has both methods:
 
 ```go
 type myProvider struct {
     llmclient.ChatOnly
     // your fields
 }
+```
+
+## Transcription
+
+See [Transcription](transcription.md) for the request, the media types and what each provider takes.
+
+`Transcriber()` returns a `Transcriber` and whether the provider has one.
+
+```go
+provider, err := llmclient.OpenAI(os.Getenv("OPENAI_API_KEY"))
+if err != nil {
+    return err
+}
+defer provider.Close()
+
+transcriber, ok := provider.Transcriber()
+if !ok {
+    return errors.New("this provider has no speech to text")
+}
+audio, err := os.ReadFile("fox.wav")
+if err != nil {
+    return err
+}
+reply, err := transcriber.Transcribe(ctx, llmclient.TranscriptionRequest{
+    Model: "gpt-transcribe",
+    Audio: llmclient.Base64Source{
+        MediaType: "audio/wav",
+        Data:      base64.StdEncoding.EncodeToString(audio),
+    },
+    Languages: []string{"en"},
+})
+if err != nil {
+    return err
+}
+fmt.Println(reply.Text)
+```
+
+```text
+The quick brown fox jumps.
 ```
 
 ## Streaming

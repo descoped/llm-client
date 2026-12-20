@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from descoped_llm_client import (
+    Base64Source,
     ComputerEnvironment,
     ComputerUse,
     EmbeddingRequest,
@@ -18,6 +19,7 @@ from descoped_llm_client import (
     Sampling,
     TextBlock,
     ToolResultBlock,
+    TranscriptionRequest,
     WebFetch,
     WebSearch,
     anthropic,
@@ -96,4 +98,24 @@ async def test_an_embedding_request_of_the_wrong_types_is_refused(fields: Any) -
     assert embedder is not None
     with pytest.raises(LlmProviderError) as exc:
         await embedder.embed(EmbeddingRequest("m", **fields))
+    assert exc.value.kind == "configuration"
+
+
+_RECORDING = Base64Source(media_type="audio/wav", data="UklGRg==")
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"audio": "UklGRg=="},
+        {"audio": Base64Source(media_type="audio/wav", data=b"RIFF")},  # ty: ignore[invalid-argument-type]
+        {"audio": _RECORDING, "languages": "en"},
+        {"audio": _RECORDING, "prompt": 1},
+    ],
+)
+async def test_a_transcription_request_of_the_wrong_types_is_refused(fields: Any) -> None:
+    transcriber = openai_compatible("http://127.0.0.1:1").transcriber()
+    assert transcriber is not None
+    with pytest.raises(LlmProviderError) as exc:
+        await transcriber.transcribe(TranscriptionRequest("m", **fields))
     assert exc.value.kind == "configuration"

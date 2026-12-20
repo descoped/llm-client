@@ -26,6 +26,12 @@ from descoped_llm_client.adapters._embeddings import (
     gemini_text_too_long,
     parse_gemini_embeddings,
 )
+from descoped_llm_client.adapters._transcription import (
+    HttpTranscriber,
+    TranscriptionConnection,
+    parse_gemini_transcript,
+)
+from descoped_llm_client.adapters._transcription import gemini_body as gemini_transcription_body
 from descoped_llm_client.aggregator import cite_last_text
 from descoped_llm_client.credential import (
     ApiKeyCredential,
@@ -43,6 +49,7 @@ from descoped_llm_client.provider import (
     ClientOptions,
     Embedder,
     LlmProvider,
+    Transcriber,
     coerce_request,
     preflight_check,
 )
@@ -258,6 +265,25 @@ class GeminiProvider(LlmProvider):
                 text_too_long=gemini_text_too_long,
                 classify_error=_classify_gemini_error,
                 read=parse_gemini_embeddings,
+            )
+        )
+
+    def transcriber(self) -> Transcriber | None:
+        """None when the credential is `gcp_adc` (spec §7.3)."""
+        if isinstance(self._credential, GcpAdcCredential):
+            return None
+        return HttpTranscriber(
+            TranscriptionConnection(
+                kind=self.kind(),
+                egress=self._egress,
+                is_closed=lambda: self._closed,
+                url=lambda model: self._endpoint_url(model, stream=False),
+                headers=self._auth_headers,
+                body=gemini_transcription_body,
+                classify_error=_classify_gemini_error,
+                read=lambda raw_body, _model: parse_gemini_transcript(
+                    raw_body, _map_gemini_finish_reason
+                ),
             )
         )
 

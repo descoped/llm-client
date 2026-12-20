@@ -296,7 +296,7 @@ export interface OutboundRequest {
   readonly url: string;
   readonly method: string;
   readonly headers: Record<string, string>;
-  readonly body?: string;
+  readonly body?: string | Buffer;
 }
 
 export interface RawHttpResponse {
@@ -408,7 +408,7 @@ function sendNodeHttpRequest(
 
     const isHttps = parsedUrl.protocol === "https:";
     const transport = isHttps ? https : http;
-    const bodyBuf = req.body !== undefined ? Buffer.from(req.body, "utf8") : undefined;
+    const bodyBuf = typeof req.body === "string" ? Buffer.from(req.body, "utf8") : req.body;
     const headers: Record<string, string> = {
       ...req.headers,
     };
@@ -641,12 +641,17 @@ export class CallSpec {
     return new CallSpec("embed", model);
   }
 
+  static transcribe(model: string): CallSpec {
+    return new CallSpec("transcribe", model);
+  }
+
   /** The most bytes a `2xx` body of this call may have (spec §6.1). */
   get bodyLimit(): number {
     switch (this.operation) {
       case "dispatch":
       case "dispatch_stream":
       case "list_models":
+      case "transcribe":
         return MAX_RESPONSE_BODY_BYTES;
       case "embed":
         return MAX_DATA_RESPONSE_BODY_BYTES;

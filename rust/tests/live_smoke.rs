@@ -5,7 +5,7 @@ use descoped_llm_client::{
     ProviderCredential, ProviderKind, ProviderProfile, ProviderProfileParams, ProviderTool,
     ReasoningEffort, RecordingProvider, ResilientRetry, ResponseFormat, RetrySource, Role,
     Sampling, StreamAggregator, StreamingChunk, TokenUsage, ToolChoice, ToolDefinition,
-    create_provider,
+    TranscriptionRequest, create_provider,
 };
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
@@ -59,6 +59,8 @@ struct EdgeVendor {
     reasoning_optional: bool,
     /// The model of the `embeddings` check (Anthropic has no embeddings).
     embedding_model: Option<&'static str>,
+    /// The model of the `transcription` check (Anthropic has no speech to text).
+    transcription_model: Option<&'static str>,
 }
 
 /// What a vendor returns with its reasoning that it checks again when the reply is replayed.
@@ -90,6 +92,7 @@ const ANTHROPIC_EDGES: EdgeVendor = EdgeVendor {
     cache_guaranteed: true,
     reasoning_optional: false,
     embedding_model: None,
+    transcription_model: None,
 };
 
 const OPENAI_EDGES: EdgeVendor = EdgeVendor {
@@ -110,6 +113,7 @@ const OPENAI_EDGES: EdgeVendor = EdgeVendor {
     cache_guaranteed: false,
     reasoning_optional: true,
     embedding_model: Some("text-embedding-3-small"),
+    transcription_model: Some("gpt-transcribe"),
 };
 
 const GEMINI_EDGES: EdgeVendor = EdgeVendor {
@@ -131,6 +135,7 @@ const GEMINI_EDGES: EdgeVendor = EdgeVendor {
     cache_guaranteed: false,
     reasoning_optional: false,
     embedding_model: Some("gemini-embedding-2"),
+    transcription_model: Some("gemini-transcribe-1"),
 };
 
 const OPENROUTER_EDGES: EdgeVendor = EdgeVendor {
@@ -152,6 +157,7 @@ const OPENROUTER_EDGES: EdgeVendor = EdgeVendor {
     cache_guaranteed: false,
     reasoning_optional: true,
     embedding_model: Some("openai/text-embedding-3-small"),
+    transcription_model: Some("elevenlabs/scribe-v2"),
 };
 
 /// The edge checks of a provider kind, if it has them.
@@ -697,6 +703,7 @@ impl LlmObserver for RetryReporter {
             Operation::DispatchStream => "dispatch_stream",
             Operation::ListModels => "list_models",
             Operation::Embed => "embed",
+            Operation::Transcribe => "transcribe",
         };
         let outcome = match event.outcome {
             CallOutcome::Ok => "ok",
@@ -1805,6 +1812,59 @@ async fn run_edges(
             }
         }
         report(target_name, model, "embeddings", &[&usage.into()]);
+    }
+
+    // transcription: the recording comes back as text, with word times and a speaker where the
+    // provider has them.
+    if let Some(transcription_model) = vendor.transcription_model {
+        let transcriber = recorded.transcriber().ok_or_else(|| {
+            fail(
+                "transcription",
+                "the provider gives out no transcriber".into(),
+            )
+        })?;
+        let audio =
+            MediaSource::base64(field("recording", "media_type"), field("recording", "data"));
+        let mut req = TranscriptionRequest::new(transcription_model, audio)
+            .with_languages([field("recording", "language")])
+            .with_vocabulary([field("recording", "term")]);
+        let detailed = recorded.kind() != ProviderKind::Openai;
+        if detailed {
+            req = req.with_word_timestamps().with_speakers();
+        }
+        let resp = transcriber
+            .transcribe(req, &cancel)
+            .await
+            .map_err(|e| fail("transcription", format!("transcribe failed: {e}")))?;
+        if !resp
+            .text
+            .to_lowercase()
+            .contains(&field("recording", "says"))
+        {
+            return Err(fail(
+                "transcription",
+                format!("unexpected transcript {:?}", resp.text),
+            ));
+        }
+        let in_order = match (resp.words.first(), resp.words.last()) {
+            (Some(first), Some(last)) => first.start < last.end,
+            _ => !detailed,
+        };
+        if !in_order {
+            return Err(fail(
+                "transcription",
+                format!("the words are not in order: {:?}", resp.words),
+            ));
+        }
+        let usage = resp
+            .usage
+            .ok_or_else(|| fail("transcription", "no usage".into()))?;
+        let tokens = TokenUsage {
+            input_tokens: usage.input_tokens.unwrap_or(0),
+            output_tokens: usage.output_tokens.unwrap_or(0),
+            ..TokenUsage::default()
+        };
+        report(target_name, model, "transcription", &[&tokens]);
     }
 
     // error_unknown_model and error_bad_key: vendor refusals surface as status errors.

@@ -20,6 +20,7 @@ class Operation(StrEnum):
     DISPATCH_STREAM = "dispatch_stream"
     LIST_MODELS = "list_models"
     EMBED = "embed"
+    TRANSCRIBE = "transcribe"
 
 
 class RetrySource(StrEnum):
@@ -96,8 +97,12 @@ class CallEndEvent:
     attempts: int
     #: Streaming only: start of the call to the first output chunk.
     ttft_ms: int | None = None
-    #: `dispatch` and `dispatch_stream` with outcome `ok`: the `usage` of the response produced.
+    #: With outcome `ok`: the `usage` of the response the call produced; for `embed`, its input
+    #: tokens. None for `list_models`, and for `embed` and `transcribe` when the provider reports no
+    #: tokens.
     usage: TokenUsage | None = None
+    #: `transcribe` only: the length of the recording, when the provider reports it.
+    audio_seconds: float | None = None
     error_kind: str | None = None
     timeout_phase: str | None = None
 
@@ -111,7 +116,7 @@ class CallEndEvent:
             "duration_ms": self.duration_ms,
             "attempts": self.attempts,
         }
-        for key in ("model", "ttft_ms", "error_kind", "timeout_phase"):
+        for key in ("model", "ttft_ms", "audio_seconds", "error_kind", "timeout_phase"):
             value = getattr(self, key)
             if value is not None:
                 out[key] = value
@@ -237,6 +242,7 @@ class Call:
         error: BaseException | None = None,
         ttft: float | None = None,
         usage: TokenUsage | None = None,
+        audio_seconds: float | None = None,
     ) -> None:
         """Reports the call's end; only the first report of a call is delivered."""
         if self._finished:
@@ -264,6 +270,7 @@ class Call:
             attempts=self._state.attempts,
             ttft_ms=None if ttft is None else _ms(ttft),
             usage=usage,
+            audio_seconds=audio_seconds,
             error_kind=error_kind,
             timeout_phase=timeout_phase,
         )

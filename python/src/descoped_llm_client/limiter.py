@@ -308,7 +308,12 @@ class AimdCore:
             case AimdKey.PROVIDER_MODEL:
                 operation = info.operation
                 match operation:
-                    case Operation.DISPATCH | Operation.DISPATCH_STREAM | Operation.EMBED:
+                    case (
+                        Operation.DISPATCH
+                        | Operation.DISPATCH_STREAM
+                        | Operation.EMBED
+                        | Operation.TRANSCRIBE
+                    ):
                         return (info.provider, info.model)
                     case Operation.LIST_MODELS:
                         return (info.provider, None)

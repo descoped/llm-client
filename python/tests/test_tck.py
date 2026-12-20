@@ -133,6 +133,8 @@ from descoped_llm_client import (
     ToolResultBlock,
     ToolUseBlock,
     ToolUseStopChunk,
+    TranscriptionRequest,
+    TranscriptionResponse,
     TransientErrorDetail,
     UnknownFieldErrorDetail,
     UpstreamTimeoutErrorDetail,
@@ -869,6 +871,8 @@ def _run_request_decoding_vectors(root: pathlib.Path, passed: list[str], failed:
                     LlmRequest.from_dict(case["request"])
                 case "embedding_request":
                     EmbeddingRequest.from_dict(case["request"])
+                case "transcription_request":
+                    TranscriptionRequest.from_dict(case["request"])
                 case other:
                     raise AssertionError(f"{cid}: unknown type {other!r}")
             decoded = True
@@ -1180,6 +1184,12 @@ async def _pause_after_first(stream: Any, pause_ms: int) -> Any:
         await stream.aclose()
 
 
+def _without_none(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {k: _without_none(v) for k, v in value.items() if v is not None}
+    return [_without_none(v) for v in value] if isinstance(value, list) else value
+
+
 def _is_subset(expected: Any, actual: Any) -> bool:
     if isinstance(expected, dict) and isinstance(actual, dict):
         return all(k in actual and _is_subset(v, actual[k]) for k, v in expected.items())
@@ -1324,6 +1334,7 @@ async def _execute_wire_scenario(
     close_task: asyncio.Task[None] | None = None
     # Taken before the provider is closed: closing must end it too.
     embedder = provider.embedder()
+    transcriber = provider.transcriber()
     if close_after_ms == 0:
         await provider.aclose()
     elif close_after_ms is not None:
@@ -1433,6 +1444,48 @@ async def _execute_wire_scenario(
         elif exp["outcome"] == "error":
             assert embed_err is not None, f"expected error, got {embedded!r}"
             _verify_expected_error(embed_err, exp["error"])
+        else:
+            raise AssertionError(f"unknown expected outcome {exp['outcome']!r}")
+        _check_observer(recorder, exp, secret)
+        _check_retry_parts(exp, scripted_policy, recording_limiter)
+
+        verify_resp = await http.post(f"{server_url}/__tck/session/{sid}/verify")
+        verify = verify_resp.json()
+        assert verify.get("ok") is True, f"tck/server wire verification failed: {verify}"
+        return
+
+    if mode == "transcribe":
+        assert (transcriber is None) == (exp["outcome"] == "absent"), (
+            f"transcriber: {transcriber!r}"
+        )
+        if transcriber is None:
+            await provider.aclose()
+            return
+        transcript: TranscriptionResponse | None = None
+        transcribe_err: LlmProviderError | None = None
+        try:
+            async with provider:
+                try:
+                    transcript = await transcriber.transcribe(sc["request"], cancel=cancel)
+                except LlmProviderError as err:
+                    transcribe_err = err
+        finally:
+            if cancel_task is not None:
+                cancel_task.cancel()
+            if close_task is not None:
+                close_task.cancel()
+
+        if exp["outcome"] == "ok":
+            assert transcribe_err is None, f"expected ok, got error: {transcribe_err!r}"
+            assert transcript is not None
+            got_transcript = _without_none(dataclasses.asdict(transcript))
+            if transcript.upstream_route is not None:
+                got_transcript["upstream_route"] = transcript.upstream_route.to_dict()
+            want = exp["transcription_response"]
+            assert got_transcript == want, f"transcript\ngot: {got_transcript}\nexp: {want}"
+        elif exp["outcome"] == "error":
+            assert transcribe_err is not None, f"expected error, got {transcript!r}"
+            _verify_expected_error(transcribe_err, exp["error"])
         else:
             raise AssertionError(f"unknown expected outcome {exp['outcome']!r}")
         _check_observer(recorder, exp, secret)

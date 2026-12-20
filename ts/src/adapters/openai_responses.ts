@@ -17,6 +17,7 @@ import {
   type ChunkStream,
   type ClientOptions,
   type Embedder,
+  type Transcriber,
   type LlmProvider,
 } from "../provider.js";
 import { isStrictConformant } from "../schema.js";
@@ -65,7 +66,8 @@ import {
   wireLocation,
 } from "./shared.js";
 import { HttpEmbedder, openAiEmbeddingBody, openAiTextTooLong } from "./embeddings.js";
-import { parseOpenAiEmbeddings } from "./openai_chat.js";
+import { parseOpenAiEmbeddings, parseOpenAiTranscript } from "./openai_chat.js";
+import { HttpTranscriber, openAiTranscriptionBody } from "./transcription.js";
 
 export const OPENAI_DEFAULT_BASE_URL = "https://api.openai.com";
 
@@ -89,6 +91,7 @@ export class OpenAiResponsesProvider implements LlmProvider {
   readonly #egress: HttpEgress;
   readonly #capabilities: ReadonlySet<ProviderCapability>;
   readonly embedder: Embedder;
+  readonly transcriber: Transcriber;
   #closed = false;
 
   constructor(
@@ -134,6 +137,16 @@ export class OpenAiResponsesProvider implements LlmProvider {
       textTooLong: openAiTextTooLong,
       classifyError: classifyResponsesError,
       read: (raw, request) => parseOpenAiEmbeddings(raw, request, false),
+    });
+    this.transcriber = new HttpTranscriber({
+      kind: profile.kind,
+      egress: this.#egress,
+      isClosed: () => this.#closed,
+      url: () => `${profile.baseUrl ?? OPENAI_DEFAULT_BASE_URL}/v1/audio/transcriptions`,
+      headers: () => ({ authorization: this.#buildAuthHeader() }),
+      body: (request, audio) => openAiTranscriptionBody(request, audio, "languages[]"),
+      classifyError: classifyResponsesError,
+      read: (raw, { model }) => parseOpenAiTranscript(raw, model, false),
     });
   }
 

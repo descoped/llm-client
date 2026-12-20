@@ -3,7 +3,7 @@ title: Rust
 description: >-
   Rust 2024 idioms and runnable examples for building providers, calling models, streaming, errors, cancellation and
   observers.
-order: 22
+order: 23
 section: Languages
 ---
 
@@ -216,6 +216,31 @@ async fn embed_example(api_key: String) -> Result<(), Box<dyn std::error::Error>
 
 ```text
 vectors: 3 of 1536 numbers
+```
+
+## Transcription
+
+See [Transcription](transcription.md) for the request, the media types and what each provider takes.
+
+`transcriber()` returns `Option<Arc<dyn Transcriber>>`. The recording is standard base64, here from the `base64` crate.
+
+```rust
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use descoped_llm_client::{CancellationToken, MediaSource, TranscriptionRequest, openai};
+
+async fn transcribe_example(api_key: String) -> Result<(), Box<dyn std::error::Error>> {
+    let provider = openai(api_key)?;
+    let transcriber = provider.transcriber().ok_or("this provider has no speech to text")?;
+    let audio = MediaSource::base64("audio/wav", STANDARD.encode(std::fs::read("fox.wav")?));
+    let request = TranscriptionRequest::new("gpt-transcribe", audio).with_languages(["en"]);
+    let reply = transcriber.transcribe(request, &CancellationToken::new()).await?;
+    println!("{}", reply.text);
+    Ok(())
+}
+```
+
+```text
+The quick brown fox jumps.
 ```
 
 ## Streaming

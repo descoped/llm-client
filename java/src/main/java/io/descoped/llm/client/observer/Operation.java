@@ -9,7 +9,9 @@ public enum Operation {
     /** {@code list_models}. */
     LIST_MODELS("list_models"),
     /** {@code embed}. */
-    EMBED("embed");
+    EMBED("embed"),
+    /** {@code transcribe}. */
+    TRANSCRIBE("transcribe");
 
     private final String wireValue;
 

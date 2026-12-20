@@ -436,6 +436,9 @@ func (p *RecordingProvider) ListModels(ctx context.Context) ([]ModelInfo, error)
 // Embedder returns the inner provider's; its calls are not recorded.
 func (p *RecordingProvider) Embedder() (Embedder, bool) { return p.inner.Embedder() }
 
+// Transcriber returns the inner provider's; its calls are not recorded.
+func (p *RecordingProvider) Transcriber() (Transcriber, bool) { return p.inner.Transcriber() }
+
 func (p *RecordingProvider) Close() error {
 	return p.inner.Close()
 }

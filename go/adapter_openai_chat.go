@@ -471,6 +471,31 @@ func (p *OpenAIChatProvider) Embedder() (Embedder, bool) {
 	}, true
 }
 
+func (p *OpenAIChatProvider) transcriptionBody(req TranscriptionRequest, audio recording) (callBody, error) {
+	switch p.dialect {
+	case chatDialectOpenRouter:
+		return openRouterTranscriptionBody(req, audio, p.egress.Options().OpenRouterProviderPreferences)
+	case chatDialectAzure, chatDialectGenericCompat:
+		return openAITranscriptionBody(req, audio, "language")
+	}
+	return callBody{}, NewInternalError("unknown chat dialect")
+}
+
+func (p *OpenAIChatProvider) Transcriber() (Transcriber, bool) {
+	return &httpTranscriber{
+		kind:          p.Kind(),
+		egress:        p.egress,
+		checkOpen:     p.checkOpen,
+		url:           func(string) (string, error) { return p.endpointURL("audio/transcriptions") },
+		body:          p.transcriptionBody,
+		applyHeaders:  p.applyHeaders,
+		classifyError: p.classifyError,
+		read: func(raw []byte, model string) (*TranscriptionResponse, error) {
+			return parseOpenAITranscript(raw, model, p.dialect == chatDialectOpenRouter)
+		},
+	}, true
+}
+
 func (p *OpenAIChatProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 	if err := p.checkOpen(ctx); err != nil {
 		return nil, err

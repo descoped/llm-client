@@ -18,6 +18,7 @@ import {
   type ChunkStream,
   type ClientOptions,
   type Embedder,
+  type Transcriber,
   type LlmProvider,
 } from "../provider.js";
 import type { SseEvent } from "../sse.js";
@@ -60,6 +61,7 @@ import {
   providerToolBlock,
 } from "./shared.js";
 import { geminiEmbeddingBody, geminiTextTooLong, HttpEmbedder, parseGeminiEmbeddings } from "./embeddings.js";
+import { geminiTranscriptionBody, HttpTranscriber, parseGeminiTranscript } from "./transcription.js";
 
 const utf8Encoder = new TextEncoder();
 
@@ -88,6 +90,8 @@ export class GeminiProvider implements LlmProvider {
   readonly #capabilities: ReadonlySet<ProviderCapability>;
   /** Absent when the credential is `gcp_adc` (spec §7.2). */
   readonly embedder?: Embedder;
+  /** Absent when the credential is `gcp_adc` (spec §7.3). */
+  readonly transcriber?: Transcriber;
   #closed = false;
 
   constructor(
@@ -138,6 +142,16 @@ export class GeminiProvider implements LlmProvider {
         textTooLong: geminiTextTooLong,
         classifyError: classifyGeminiError,
         read: parseGeminiEmbeddings,
+      });
+      this.transcriber = new HttpTranscriber({
+        kind: profile.kind,
+        egress: this.#egress,
+        isClosed: () => this.#closed,
+        url: (model) => this.#endpointUrl(model, false),
+        headers: () => this.#buildAuthHeaders(),
+        body: geminiTranscriptionBody,
+        classifyError: classifyGeminiError,
+        read: (raw) => parseGeminiTranscript(raw, mapGeminiFinishReason),
       });
     }
   }

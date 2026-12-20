@@ -337,6 +337,23 @@ func (p *GeminiProvider) Embedder() (Embedder, bool) {
 	}, true
 }
 
+// Transcriber returns false when the credential is gcp_adc (spec §7.3).
+func (p *GeminiProvider) Transcriber() (Transcriber, bool) {
+	if p.isVertex {
+		return nil, false
+	}
+	return &httpTranscriber{
+		kind:          p.Kind(),
+		egress:        p.egress,
+		checkOpen:     p.checkOpen,
+		url:           func(model string) (string, error) { return p.endpointURL(model, false), nil },
+		body:          geminiTranscriptionBody,
+		applyHeaders:  p.applyHeaders,
+		classifyError: classifyGeminiError,
+		read:          parseGeminiTranscript,
+	}, true
+}
+
 func (p *GeminiProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 	if err := p.checkOpen(ctx); err != nil {
 		return nil, err

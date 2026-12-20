@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from enum import StrEnum
 from typing import Any, Literal, NoReturn, TypeAlias, assert_never
 
@@ -1528,6 +1528,98 @@ class EmbeddingResponse:
     model: str | None = None
     #: One count for the whole call; None when the provider reports none.
     usage: EmbeddingUsage | None = None
+    upstream_route: UpstreamRoute | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TranscriptionRequest:
+    """A recording to turn into text with `Transcriber.transcribe` (`spec/v0.1.md` §7.3)."""
+
+    model: str
+    #: The recording: base64 data of an `audio/*` type, or a URL where the provider fetches one.
+    audio: MediaSource
+    #: The languages that may be spoken, as the provider names them (`en`). Most take one.
+    languages: Sequence[str] = ()
+    #: Names and terms to expect.
+    vocabulary: Sequence[str] = ()
+    #: What the recording is about, in plain text.
+    prompt: str | None = None
+    #: Asks for the start and end of every word.
+    word_timestamps: bool = False
+    #: Asks who says what.
+    speakers: bool = False
+
+    @classmethod
+    def from_dict(cls, value: Any) -> TranscriptionRequest:
+        context = "TranscriptionRequest"
+        data = _require_mapping(value, context)
+        _check_unknown_keys(data, frozenset(field.name for field in fields(cls)), context)
+
+        def texts(key: str) -> tuple[str, ...]:
+            found = _optional_list(data, key, context) or ()
+            if not all(isinstance(text, str) for text in found):
+                raise _config_error(f"{context}.{key} must be a list of strings")
+            return tuple(found)
+
+        def flag(key: str) -> bool:
+            return key in data and _require_bool(data, key, context)
+
+        return cls(
+            model=_require_str(data, "model", context),
+            audio=_media_source_from_dict(data.get("audio")),
+            languages=texts("languages"),
+            vocabulary=texts("vocabulary"),
+            prompt=_optional_str(data, "prompt", context),
+            word_timestamps=flag("word_timestamps"),
+            speakers=flag("speakers"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class TranscriptSegment:
+    """A part of a transcript, as the provider divides it. Times are seconds from the start."""
+
+    text: str
+    start: float | None = None
+    end: float | None = None
+    #: The provider's label for who speaks.
+    speaker: str | None = None
+    language: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TranscriptWord:
+    """One word and when it is said, in seconds from the start of the recording."""
+
+    text: str
+    start: float
+    end: float
+    speaker: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TranscriptionUsage:
+    """What the provider counted for one `transcribe` call, in seconds or in tokens."""
+
+    audio_seconds: float | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TranscriptionResponse:
+    #: The whole transcript; empty when nothing is said.
+    text: str
+    #: The languages the provider found, as it names them.
+    languages: list[str]
+    #: The parts the provider divides the transcript into; empty when it gives none.
+    segments: list[TranscriptSegment]
+    #: The words with their times; empty when none were asked for or given.
+    words: list[TranscriptWord]
+    #: The model the provider names in its answer; None when it names none.
+    model: str | None = None
+    #: None when the provider reports no count.
+    usage: TranscriptionUsage | None = None
     upstream_route: UpstreamRoute | None = None
 
 

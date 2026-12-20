@@ -36,7 +36,7 @@
           "pattern": "^[a-z0-9][a-z0-9._/-]*$"
         },
         "description": { "type": "string", "minLength": 1 },
-        "mode": { "enum": ["unary", "stream", "list_models", "embed"] },
+        "mode": { "enum": ["unary", "stream", "list_models", "embed", "transcribe"] },
         "profile": {
           "type": "object",
           "additionalProperties": false,
@@ -141,6 +141,7 @@
             "outcome": { "enum": ["ok", "error", "abandoned", "absent"] },
             "response": { "type": "object" },
             "embedding_response": { "$ref": "#/$defs/EmbeddingResponse" },
+            "transcription_response": { "$ref": "#/$defs/TranscriptionResponse" },
             "models": {
               "type": "array",
               "items": {
@@ -232,7 +233,7 @@
                 "additionalProperties": false,
                 "required": ["operation", "provider", "provider_kind"],
                 "properties": {
-                  "operation": { "enum": ["dispatch", "dispatch_stream", "list_models", "embed"] },
+                  "operation": { "enum": ["dispatch", "dispatch_stream", "list_models", "embed", "transcribe"] },
                   "provider": { "type": "string" },
                   "provider_kind": { "type": "string" },
                   "model": { "type": "string" }
@@ -260,7 +261,7 @@
                     "type": "object",
                     "additionalProperties": false,
                     "properties": {
-                      "operation": { "enum": ["dispatch", "dispatch_stream", "list_models", "embed"] },
+                      "operation": { "enum": ["dispatch", "dispatch_stream", "list_models", "embed", "transcribe"] },
                       "provider": { "type": "string" },
                       "provider_kind": { "$ref": "provider-profile.schema.json#/$defs/ProviderKind" },
                       "model": { "type": "string" },
@@ -284,7 +285,7 @@
                   "type": "object",
                   "additionalProperties": false,
                   "properties": {
-                    "operation": { "enum": ["dispatch", "dispatch_stream", "list_models", "embed"] },
+                    "operation": { "enum": ["dispatch", "dispatch_stream", "list_models", "embed", "transcribe"] },
                     "provider": { "type": "string" },
                     "provider_kind": { "type": "string" },
                     "model": { "type": "string" },
@@ -292,6 +293,7 @@
                     "attempts": { "type": "integer", "minimum": 0 },
                     "has_ttft": { "type": "boolean" },
                     "has_usage": { "type": "boolean" },
+                    "audio_seconds": { "type": "number" },
                     "usage": { "$ref": "streaming-chunk.schema.json#/$defs/TokenUsage" },
                     "error_kind": { "type": "string" },
                     "timeout_phase": { "type": "string" }
@@ -323,6 +325,71 @@
         "upstream_route": { "$ref": "streaming-chunk.schema.json#/$defs/UpstreamRoute" }
       }
     },
+    "TranscriptionResponse": {
+      "type": "object",
+      "description": "Spec §7.3 and §8.2: the whole TranscriptionResponse, compared exactly.",
+      "additionalProperties": false,
+      "required": ["text", "languages", "segments", "words"],
+      "properties": {
+        "text": { "type": "string" },
+        "languages": { "type": "array", "items": { "type": "string" } },
+        "segments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["text"],
+            "properties": {
+              "text": { "type": "string" },
+              "start": { "type": "number", "minimum": 0 },
+              "end": { "type": "number", "minimum": 0 },
+              "speaker": { "type": "string" },
+              "language": { "type": "string" }
+            }
+          }
+        },
+        "words": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["text", "start", "end"],
+            "properties": {
+              "text": { "type": "string" },
+              "start": { "type": "number", "minimum": 0 },
+              "end": { "type": "number", "minimum": 0 },
+              "speaker": { "type": "string" }
+            }
+          }
+        },
+        "model": { "type": "string" },
+        "usage": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "audio_seconds": { "type": "number", "minimum": 0 },
+            "input_tokens": { "type": "integer", "minimum": 0 },
+            "output_tokens": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "upstream_route": { "$ref": "streaming-chunk.schema.json#/$defs/UpstreamRoute" }
+      }
+    },
+    "MultipartPart": {
+      "type": "object",
+      "description": "Spec §8.2: one part of a multipart/form-data body, a text (value) or a file.",
+      "additionalProperties": false,
+      "required": ["name"],
+      "oneOf": [{ "required": ["value"] }, { "required": ["filename", "content_type", "base64"] }],
+      "properties": {
+        "name": { "type": "string" },
+        "value": { "type": "string" },
+        "filename": { "type": "string" },
+        "content_type": { "type": "string" },
+        "base64": { "type": "string" }
+      }
+    },
     "HttpExchange": {
       "type": "object",
       "additionalProperties": false,
@@ -350,6 +417,12 @@
             "body": {
               "type": "object",
               "description": "Spec §8.2: the exact request body. Key order does not matter; numbers compare as written."
+            },
+            "multipart": {
+              "type": "array",
+              "description": "Spec §8.2: the exact parts of a multipart/form-data body, in order.",
+              "minItems": 1,
+              "items": { "$ref": "#/$defs/MultipartPart" }
             }
           }
         },
@@ -611,7 +684,8 @@
             "dispatch",
             "dispatch_stream",
             "list_models",
-            "embed"
+            "embed",
+            "transcribe"
           ]
         },
         "provider": {
@@ -682,7 +756,8 @@
                 "dispatch",
                 "dispatch_stream",
                 "list_models",
-                "embed"
+                "embed",
+                "transcribe"
               ]
             },
             "provider": {

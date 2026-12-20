@@ -145,12 +145,17 @@ impl CallSpec {
         Self::new(Operation::Embed, Some(model))
     }
 
+    pub(crate) fn transcribe(model: &str) -> Self {
+        Self::new(Operation::Transcribe, Some(model))
+    }
+
     /// The most bytes a `2xx` body of this call may have (spec §6.1).
     fn body_limit(&self) -> usize {
         match self.operation {
-            Operation::Dispatch | Operation::DispatchStream | Operation::ListModels => {
-                MAX_RESPONSE_BODY_BYTES
-            }
+            Operation::Dispatch
+            | Operation::DispatchStream
+            | Operation::ListModels
+            | Operation::Transcribe => MAX_RESPONSE_BODY_BYTES,
             Operation::Embed => MAX_DATA_RESPONSE_BODY_BYTES,
         }
     }

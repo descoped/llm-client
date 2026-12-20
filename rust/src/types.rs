@@ -849,6 +849,160 @@ pub struct EmbeddingResponse {
     pub upstream_route: Option<UpstreamRoute>,
 }
 
+// serde hands the field by reference.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
+/// A recording to turn into text with `Transcriber::transcribe` (`spec/v0.1.md` §7.3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TranscriptionRequest {
+    pub model: String,
+    /// The recording: base64 data of an `audio/*` type, or a URL where the provider fetches one.
+    pub audio: MediaSource,
+    /// The languages that may be spoken, as the provider names them (`en`). Most providers take one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub languages: Vec<String>,
+    /// Names and terms to expect.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub vocabulary: Vec<String>,
+    /// What the recording is about, in plain text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    /// Asks for the start and end of every word.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub word_timestamps: bool,
+    /// Asks who says what.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub speakers: bool,
+}
+
+impl TranscriptionRequest {
+    pub fn new(model: impl Into<String>, audio: MediaSource) -> Self {
+        Self {
+            model: model.into(),
+            audio,
+            languages: Vec::new(),
+            vocabulary: Vec::new(),
+            prompt: None,
+            word_timestamps: false,
+            speakers: false,
+        }
+    }
+
+    #[must_use]
+    pub fn with_languages(
+        mut self,
+        languages: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        self.languages = languages.into_iter().map(Into::into).collect();
+        self
+    }
+
+    #[must_use]
+    pub fn with_vocabulary(
+        mut self,
+        vocabulary: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        self.vocabulary = vocabulary.into_iter().map(Into::into).collect();
+        self
+    }
+
+    #[must_use]
+    pub fn with_prompt(mut self, prompt: impl Into<String>) -> Self {
+        self.prompt = Some(prompt.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_word_timestamps(mut self) -> Self {
+        self.word_timestamps = true;
+        self
+    }
+
+    #[must_use]
+    pub fn with_speakers(mut self) -> Self {
+        self.speakers = true;
+        self
+    }
+}
+
+/// A part of a transcript, as the provider divides it. Times are seconds from the start.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TranscriptSegment {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<f64>,
+    /// The provider's label for who speaks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+}
+
+/// One word and when it is said, in seconds from the start of the recording.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TranscriptWord {
+    pub text: String,
+    pub start: f64,
+    pub end: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<String>,
+}
+
+/// What the provider counted for one `transcribe` call, in seconds or in tokens.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TranscriptionUsage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_seconds: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_tokens: Option<u64>,
+}
+
+impl TranscriptionUsage {
+    /// The token counts; `None` when the provider reports none.
+    pub(crate) fn tokens(self) -> Option<TokenUsage> {
+        (self.input_tokens.is_some() || self.output_tokens.is_some()).then(|| TokenUsage {
+            input_tokens: self.input_tokens.unwrap_or(0),
+            output_tokens: self.output_tokens.unwrap_or(0),
+            ..TokenUsage::default()
+        })
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TranscriptionResponse {
+    /// The whole transcript; empty when nothing is said.
+    pub text: String,
+    /// The languages the provider found, as it names them.
+    #[serde(default)]
+    pub languages: Vec<String>,
+    /// The parts the provider divides the transcript into; empty when it gives none.
+    #[serde(default)]
+    pub segments: Vec<TranscriptSegment>,
+    /// The words with their times; empty when none were asked for or given.
+    #[serde(default)]
+    pub words: Vec<TranscriptWord>,
+    /// The model the provider names in its answer; `None` when it names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// `None` when the provider reports no count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<TranscriptionUsage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream_route: Option<UpstreamRoute>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LlmResponse {

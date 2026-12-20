@@ -250,6 +250,8 @@ type LlmProvider interface {
 	ListModels(ctx context.Context) ([]ModelInfo, error)
 	// Embedder returns the provider's embeddings (spec §7.2), or false when it has none.
 	Embedder() (Embedder, bool)
+	// Transcriber returns the provider's speech to text (spec §7.3), or false when it has none.
+	Transcriber() (Transcriber, bool)
 }
 
 // PreflightCheck runs the normative pre-flight guards in exact spec §2.5 order before any HTTP call.

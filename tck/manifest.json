@@ -209,7 +209,8 @@
         "vectors/request/err-unknown-key-on-provider-tool",
         "vectors/request/ok-tool-strict-null",
         "vectors/request/err-tool-strict-not-boolean",
-        "vectors/request/err-embedding-unknown-key"
+        "vectors/request/err-embedding-unknown-key",
+        "vectors/request/err-transcription-unknown-key"
       ]
     },
     {
@@ -946,6 +947,61 @@
         "wire/preflight/err-openai-computer-result-is-error",
         "wire/preflight/err-gemini-strict-tool"
       ]
+    },
+    {
+      "name": "wire-transcription",
+      "layer": "wire",
+      "file": "wire/transcription.json",
+      "cases": [
+        "wire/transcription/openai-plain",
+        "wire/transcription/openai-every-field",
+        "wire/transcription/openai-429-retried",
+        "wire/transcription/openai-silence",
+        "wire/transcription/err-openai-word-timestamps",
+        "wire/transcription/err-openai-not-audio",
+        "wire/transcription/compat-words",
+        "wire/transcription/compat-segments",
+        "wire/transcription/compat-text-only",
+        "wire/transcription/azure-deployment",
+        "wire/transcription/err-compat-words-left-out",
+        "wire/transcription/err-compat-no-text",
+        "wire/transcription/err-compat-word-without-end",
+        "wire/transcription/openrouter-every-field",
+        "wire/transcription/openrouter-speakers-and-words",
+        "wire/transcription/openrouter-url",
+        "wire/transcription/err-openrouter-speakers",
+        "wire/transcription/err-openrouter-error-in-200",
+        "wire/transcription/gemini-plain",
+        "wire/transcription/gemini-speakers-and-words",
+        "wire/transcription/gemini-languages-and-vocabulary",
+        "wire/transcription/gemini-url",
+        "wire/transcription/gemini-silence",
+        "wire/transcription/err-gemini-cut-off",
+        "wire/transcription/err-gemini-chat-model",
+        "wire/transcription/err-gemini-blocked",
+        "wire/transcription/absent-anthropic",
+        "wire/transcription/absent-gemini-gcp-adc",
+        "wire/transcription/err-blank-model",
+        "wire/transcription/err-empty-language",
+        "wire/transcription/err-empty-vocabulary",
+        "wire/transcription/err-empty-prompt",
+        "wire/transcription/err-openai-url",
+        "wire/transcription/err-openai-speakers",
+        "wire/transcription/err-compat-speakers",
+        "wire/transcription/err-compat-vocabulary",
+        "wire/transcription/err-compat-two-languages",
+        "wire/transcription/err-openrouter-two-languages",
+        "wire/transcription/err-gemini-prompt",
+        "wire/transcription/err-media-type-not-audio",
+        "wire/transcription/err-media-type-parameter",
+        "wire/transcription/err-media-type-without-format",
+        "wire/transcription/err-data-not-base64",
+        "wire/transcription/err-data-unused-bits",
+        "wire/transcription/err-data-empty",
+        "wire/transcription/err-blank-url",
+        "wire/transcription/err-already-cancelled",
+        "wire/transcription/err-closed"
+      ]
     }
   ],
   "not_applicable": [
@@ -981,6 +1037,11 @@
     },
     {
       "case": "wire/preflight/err-closed-provider",
+      "languages": ["rust"],
+      "reason": "Rust has no close (spec §2.5): the provider is dropped, and ownership makes a later call a compile error"
+    },
+    {
+      "case": "wire/transcription/err-closed",
       "languages": ["rust"],
       "reason": "Rust has no close (spec §2.5): the provider is dropped, and ownership makes a later call a compile error"
     }

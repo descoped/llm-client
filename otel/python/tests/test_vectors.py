@@ -97,6 +97,7 @@ def _call_end(e: dict[str, Any]) -> CallEndEvent:
         attempts=e["attempts"],
         ttft_ms=e.get("ttft_ms"),
         usage=None if usage is None else TokenUsage(**usage),
+        audio_seconds=e.get("audio_seconds"),
         error_kind=e.get("error_kind"),
         timeout_phase=e.get("timeout_phase"),
     )

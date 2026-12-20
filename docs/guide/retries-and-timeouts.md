@@ -3,7 +3,7 @@ title: Retries and timeouts
 description: >-
   Configure the four egress timeouts and the retry policy, and see how attempts are retried, redirects refused and
   response bodies capped.
-order: 15
+order: 16
 section: Reliability and security
 ---
 
@@ -41,9 +41,9 @@ timeout selects the default, and only a negative one is refused.
 
 ## The attempt loop
 
-Every `dispatch`, `dispatch_stream`, `embed` and `list_models` page request runs through one attempt loop. The retry
-policy and the limiter each do one job in it, and neither sees a vendor's wire format: the adapter has already turned
-the answer into a typed error and a delay hint.
+Every `dispatch`, `dispatch_stream`, `embed`, `transcribe` and `list_models` page request runs through one attempt loop.
+The retry policy and the limiter each do one job in it, and neither sees a vendor's wire format: the adapter has already
+turned the answer into a typed error and a delay hint.
 
 ```mermaid
 flowchart TD
@@ -70,9 +70,10 @@ flowchart TD
 - **One release per permit.** A unary attempt releases its permit when its response is parsed or fails. A stream
   releases it when the stream ends or fails, and a stream closed early is released as `cancelled` with its `2xx`
   status. Every path releases exactly once, cancellation included.
-- **Deadlines.** `unary_deadline` bounds a whole `dispatch` or `embed` call and each `list_models` page, admissions and
-  retry waits included; a wait it cuts short returns `upstream_timeout` (`request_deadline`). A stream's admission is
-  bounded by the limiter's own queue wait and by cancellation, and `awaiting_response` starts when the request is sent.
+- **Deadlines.** `unary_deadline` bounds a whole `dispatch`, `embed` or `transcribe` call and each `list_models` page,
+  admissions and retry waits included; a wait it cuts short returns `upstream_timeout` (`request_deadline`). A stream's
+  admission is bounded by the limiter's own queue wait and by cancellation, and `awaiting_response` starts when the
+  request is sent.
 - **`list_models` pages.** Each page has its own loop, so the retry budget and the attempt number restart per page,
   while the elapsed time runs from the start of the call.
 - **Cancellation.** The retry sleep and the limiter's wait both end at once as `cancelled`; see
@@ -174,9 +175,9 @@ it, and how to write your own are in [Limiters](limiters.md).
   never through a proxy (`HTTP_PROXY`, `ALL_PROXY`, or a Java default `ProxySelector`). `https://` requests keep the
   HTTP stack's usual proxy handling; see
   [Proxies and certificates](providers.md#proxies-and-certificates).
-- **Unary response cap.** Successful `dispatch` and `list_models` bodies buffer at most `32 MiB` (`33_554_432` bytes),
-  and those of `embed` `256 MiB`, because the vectors of many texts are large. Larger bodies fail closed as `parse`
-  without buffering the remainder.
+- **Unary response cap.** Successful `dispatch`, `transcribe` and `list_models` bodies buffer at most `32 MiB`
+  (`33_554_432` bytes), and those of `embed` `256 MiB`, because the vectors of many texts are large. Larger bodies fail
+  closed as `parse` without buffering the remainder.
 - **Error body cap.** Non-`2xx` bodies for unary and streaming calls read at most `1 MiB` (`1_048_576` bytes) and
   truncate without raising a size error. Non-`2xx` streaming error reads are also bounded by `awaiting_response`.
 - **Raw-byte streaming.** Streaming calls send `Accept-Encoding: identity` so `stream_idle` measures raw wire bytes and

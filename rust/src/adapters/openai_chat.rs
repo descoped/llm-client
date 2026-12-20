@@ -1,7 +1,7 @@
 use crate::adapters::{
     DEFAULT_DOCUMENT_NAME, embeddings, encode_path_segment, encode_query_value,
     is_openai_quota_code, media_url, parse_openai_error, parse_openai_models_list, put,
-    tool_result_output, url_citation, wire_location,
+    tool_result_output, transcription, url_citation, wire_location,
 };
 use crate::cassette::jcs_canonicalize;
 use crate::credential::{ProviderAuthMode, ProviderCredential};
@@ -10,13 +10,16 @@ use crate::egress::{
 };
 use crate::error::{LlmProviderError, RateLimitReason};
 use crate::profile::{ProviderKind, ProviderProfile, ReasoningField};
-use crate::provider::{ChunkStream, ClientOptions, Embedder, LlmProvider, preflight_check};
+use crate::provider::{
+    ChunkStream, ClientOptions, Embedder, LlmProvider, Transcriber, preflight_check,
+};
 use crate::schema::is_strict_conformant;
 use crate::sse::SseEvent;
 use crate::types::{
     Citation, ContentBlock, EmbeddingRequest, EmbeddingResponse, FinishReason, LlmRequest,
     LlmResponse, ModelInfo, ProviderCapability, ProviderTool, ResponseFormat, Role, SafetyCategory,
-    StreamingChunk, TokenUsage, ToolChoice, UpstreamRoute,
+    StreamingChunk, TokenUsage, ToolChoice, TranscriptionRequest, TranscriptionResponse,
+    TranscriptionUsage, UpstreamRoute,
 };
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
@@ -34,8 +37,8 @@ enum ChatDialect {
     OpenRouter,
 }
 
-/// What every call needs: where the provider is, the credential and the egress. Chat and the embedder share
-/// one, so there is one copy of the secret, wiped when the last of them is dropped.
+/// What every call needs: where the provider is, the credential and the egress. The provider and what it
+/// gives out share one, so there is one copy of the secret, wiped when the last of them is dropped.
 struct Connection {
     profile: ProviderProfile,
     credential: Option<ProviderCredential>,
@@ -155,7 +158,7 @@ impl Connection {
         }
     }
 
-    /// The URL of `operation`: `chat/completions` or `embeddings`.
+    /// The URL of `operation`: `chat/completions`, `embeddings` or `audio/transcriptions`.
     fn endpoint_url(&self, operation: &str) -> Result<String, LlmProviderError> {
         match self.dialect {
             ChatDialect::Azure => {
@@ -303,6 +306,10 @@ impl LlmProvider for OpenAiChatProvider {
         Some(self.connection.clone())
     }
 
+    fn transcriber(&self) -> Option<Arc<dyn Transcriber>> {
+        Some(self.connection.clone())
+    }
+
     fn min_output_tokens(&self) -> u32 {
         1
     }
@@ -438,6 +445,56 @@ impl LlmProvider for OpenAiChatProvider {
                 |_| None,
             )
             .await
+    }
+}
+
+#[async_trait::async_trait]
+impl Transcriber for Connection {
+    async fn transcribe(
+        &self,
+        request: TranscriptionRequest,
+        cancel: &CancellationToken,
+    ) -> Result<TranscriptionResponse, LlmProviderError> {
+        let audio = transcription::preflight(self.profile.kind(), &request, cancel)?;
+        let url = self.endpoint_url("audio/transcriptions")?;
+        let call = CallSpec::transcribe(&request.model);
+        let classify = |resp: &ErrorResponse<'_>| self.classify_error(resp, &request.model);
+        let tokens =
+            |response: &TranscriptionResponse| response.usage.and_then(TranscriptionUsage::tokens);
+        match self.dialect {
+            ChatDialect::OpenRouter => {
+                let preferences = &self.egress.options().openrouter_provider_preferences;
+                let body = transcription::openrouter_body(&request, &audio, preferences.as_ref());
+                self.egress
+                    .unary(
+                        cancel,
+                        &call,
+                        |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
+                        classify,
+                        |raw_body| transcription::parse_openai(raw_body, &request, true),
+                        tokens,
+                    )
+                    .await
+            }
+            ChatDialect::GenericCompat | ChatDialect::Azure => {
+                let form = transcription::openai_body(&request, &audio, "language")?;
+                self.egress
+                    .unary(
+                        cancel,
+                        &call,
+                        |client| {
+                            let request =
+                                client.post(&url).header("content-type", &form.content_type);
+                            let request = self.apply_auth_and_vendor_headers(request)?;
+                            Ok(request.body(form.body.clone()))
+                        },
+                        classify,
+                        |raw_body| transcription::parse_openai(raw_body, &request, false),
+                        tokens,
+                    )
+                    .await
+            }
+        }
     }
 }
 

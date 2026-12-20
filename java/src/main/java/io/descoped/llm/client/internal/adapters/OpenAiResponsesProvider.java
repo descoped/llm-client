@@ -26,6 +26,9 @@ import io.descoped.llm.client.SafetyCategory;
 import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.ToolChoice;
 import io.descoped.llm.client.ToolDefinition;
+import io.descoped.llm.client.Transcriber;
+import io.descoped.llm.client.TranscriptionRequest;
+import io.descoped.llm.client.TranscriptionResponse;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.RateLimitReason;
 import io.descoped.llm.client.internal.egress.HttpEgress;
@@ -153,7 +156,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         return egress.unary(
                 cancel,
                 HttpEgress.CallSpec.dispatch(model),
-                () -> postRequest(uri, payload),
+                () -> postRequest(uri, "application/json", payload),
                 resp -> classifyError(resp, model),
                 body -> {
                     JsonValue val;
@@ -169,10 +172,10 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                 LlmResponse::usage);
     }
 
-    private HttpRequest postRequest(URI uri, byte[] payload) {
+    private HttpRequest postRequest(URI uri, String contentType, byte[] payload) {
         HttpRequest.Builder rb =
                 HttpEgress.newRequestBuilder(uri)
-                        .header("content-type", "application/json")
+                        .header("content-type", contentType)
                         .POST(HttpRequest.BodyPublishers.ofByteArray(payload));
         authApplier.apply(rb);
         return rb.build();
@@ -239,7 +242,12 @@ public final class OpenAiResponsesProvider implements LlmProvider {
 
     @Override
     public Optional<Embedder> embedder() {
-        return Optional.of(new HttpEmbedder(new EmbeddingCalls()));
+        return Optional.of(new HttpEmbedder(new Calls()));
+    }
+
+    @Override
+    public Optional<Transcriber> transcriber() {
+        return Optional.of(new HttpTranscriber(new Calls()));
     }
 
     @Override
@@ -253,8 +261,8 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         }
     }
 
-    /** The provider as its embedder sees it. */
-    private final class EmbeddingCalls implements HttpEmbedder.Connection {
+    /** The provider as its embedder and its transcriber see it. */
+    private final class Calls implements HttpEmbedder.Connection, HttpTranscriber.Connection {
         @Override
         public ProviderKind kind() {
             return profile.kind();
@@ -282,7 +290,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
 
         @Override
         public HttpRequest post(URI uri, byte[] body) {
-            return postRequest(uri, body);
+            return postRequest(uri, "application/json", body);
         }
 
         @Override
@@ -299,6 +307,28 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         @Override
         public EmbeddingResponse read(byte[] body, EmbeddingRequest request) {
             return OpenAiChatProvider.parseEmbeddings(body, request, false);
+        }
+
+        @Override
+        public URI transcriptionUri(String model) {
+            return URI.create(
+                    profile.baseUrl().orElse(DEFAULT_BASE_URL) + "/v1/audio/transcriptions");
+        }
+
+        @Override
+        public Transcriptions.Body transcriptionBody(
+                TranscriptionRequest request, Transcriptions.Audio audio) {
+            return Transcriptions.openAiBody(request, audio, "languages[]");
+        }
+
+        @Override
+        public HttpRequest post(URI uri, Transcriptions.Body body) {
+            return postRequest(uri, body.contentType(), body.content());
+        }
+
+        @Override
+        public TranscriptionResponse readTranscript(byte[] body, String model) {
+            return OpenAiChatProvider.parseTranscript(body, model, false);
         }
     }
 

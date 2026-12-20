@@ -1206,6 +1206,7 @@ final class TckConformanceTest {
                 switch (c.getString("type").orElse("llm_request")) {
                     case "llm_request" -> LlmRequest.fromJson(c.get("request"));
                     case "embedding_request" -> EmbeddingRequest.fromJson(c.get("request"));
+                    case "transcription_request" -> TranscriptionRequest.fromJson(c.get("request"));
                     case String other ->
                             throw new IllegalStateException(id + ": unknown type " + other);
                 }
@@ -1839,6 +1840,60 @@ final class TckConformanceTest {
             return;
         }
 
+        if ("transcribe".equals(mode)) {
+            TranscriptionResponse transcript = null;
+            LlmProviderError transcribeErr = null;
+            try (ProviderCredential _ = credential;
+                    LlmProvider provider =
+                            LlmProviders.create(profile, credential, optsBuilder.build())) {
+                // Taken before the provider is closed: closing must end it too.
+                Optional<Transcriber> transcriber = provider.transcriber();
+                if (transcriber.isEmpty() != "absent".equals(outcome)) {
+                    throw new AssertionError("transcriber: " + transcriber);
+                }
+                if (transcriber.isEmpty()) {
+                    return;
+                }
+                closeAfter(provider, closeAfterMs);
+                transcript =
+                        transcriber.get()
+                                .transcribe(TranscriptionRequest.fromJson(sc.get("request")), cancel);
+            } catch (LlmProviderException ex) {
+                transcribeErr = ex.error();
+            } finally {
+                if (cancelThread != null) {
+                    cancelThread.interrupt();
+                }
+            }
+
+            switch (outcome) {
+                case "ok" -> {
+                    if (transcribeErr != null) {
+                        throw new AssertionError("expected ok, got error: " + transcribeErr);
+                    }
+                    JsonValue got = transcriptJson(transcript);
+                    if (!got.equals(exp.get("transcription_response"))) {
+                        throw new AssertionError(
+                                "transcription response\ngot: "
+                                        + got
+                                        + "\nexp: "
+                                        + exp.get("transcription_response"));
+                    }
+                }
+                case "error" -> {
+                    if (transcribeErr == null) {
+                        throw new AssertionError("expected error, got " + transcriptJson(transcript));
+                    }
+                    verifyExpectedError(transcribeErr, exp.getObject("error").orElseThrow());
+                }
+                default -> throw new IllegalStateException("Unknown expected outcome: " + outcome);
+            }
+            verifyObserver(recorder, expObserver, secret);
+            verifyRetryParts(exp, scripted, recording);
+            verifyServerSession(controlHttp, serverUrl, sid);
+            return;
+        }
+
         LlmRequest request = LlmRequest.fromJson(sc.get("request"));
         List<StreamingChunk> received = new ArrayList<>();
         LlmResponse actualResp = null;
@@ -2186,6 +2241,58 @@ final class TckConformanceTest {
             json.put("upstream_route", response.upstreamRoute().toJson());
         }
         return json.build();
+    }
+
+    /** The answer as the cases write it. */
+    private static JsonValue transcriptJson(TranscriptionResponse response) {
+        Map<String, Object> json = new LinkedHashMap<>();
+        json.put("text", response.text());
+        json.put("languages", response.languages());
+        json.put(
+                "segments",
+                response.segments().stream()
+                        .map(
+                                s ->
+                                        present(
+                                                "text", s.text(), "start", s.start(), "end", s.end(),
+                                                "speaker", s.speaker(), "language", s.language()))
+                        .toList());
+        json.put(
+                "words",
+                response.words().stream()
+                        .map(
+                                w ->
+                                        present(
+                                                "text", w.text(), "start", w.start(), "end", w.end(),
+                                                "speaker", w.speaker()))
+                        .toList());
+        if (response.model() != null) {
+            json.put("model", response.model());
+        }
+        TranscriptionUsage usage = response.usage();
+        if (usage != null) {
+            json.put(
+                    "usage",
+                    present(
+                            "audio_seconds", usage.audioSeconds(),
+                            "input_tokens", usage.inputTokens(),
+                            "output_tokens", usage.outputTokens()));
+        }
+        if (response.upstreamRoute() != null) {
+            json.put("upstream_route", response.upstreamRoute().toJson());
+        }
+        return JsonValue.fromJava(json);
+    }
+
+    /** The pairs of name and value whose value is not null. */
+    private static Map<String, Object> present(Object... pairs) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        for (int i = 0; i < pairs.length; i += 2) {
+            if (pairs[i + 1] != null) {
+                map.put((String) pairs[i], pairs[i + 1]);
+            }
+        }
+        return map;
     }
 
     /** {@code close_after_ms}: closes the provider that long after the call starts; 0 closes it now. */

@@ -22,7 +22,7 @@ def test_dashboard_names() -> None:
             name = _prometheus(m["name"])
             unit = "_seconds" if m["unit"] == "s" else ""
             metrics |= (
-                {f"{name}_total"}
+                {f"{name}{unit}_total"}
                 if m["instrument"] == "counter"
                 else {f"{name}{unit}_{part}" for part in ("bucket", "count", "sum")}
             )

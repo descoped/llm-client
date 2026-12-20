@@ -77,6 +77,18 @@ class WellFormedTextTest {
     }
 
     @Test
+    void loneSurrogateInThePromptOfARecordingIsConfiguration() throws Exception {
+        try (LlmProvider provider = LlmProviders.openaiCompatible(CLOSED)) {
+            TranscriptionRequest req =
+                    new TranscriptionRequest("m", MediaSource.base64("audio/wav", "UklGRg=="))
+                            .withPrompt(LONE);
+            assertInstanceOf(
+                    LlmProviderError.Configuration.class,
+                    errorOf(() -> provider.transcriber().orElseThrow().transcribe(req)));
+        }
+    }
+
+    @Test
     void loneSurrogateInAPathSegmentOrQueryValueIsConfiguration() throws Exception {
         try (LlmProvider provider = LlmProviders.gemini("key", CLOSED, null)) {
             LlmRequest req = request("g-" + LONE, Message.user("hi"));

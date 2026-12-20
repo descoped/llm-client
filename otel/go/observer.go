@@ -58,6 +58,7 @@ type Observer struct {
 	outputTokens       metric.Int64Counter
 	cachedTokens       metric.Int64Counter
 	webSearches        metric.Int64Counter
+	audio              metric.Float64Counter
 	embeddingsDuration metric.Float64Histogram
 	embeddingsTokens   metric.Int64Histogram
 	attemptDuration    metric.Float64Histogram
@@ -128,6 +129,10 @@ func NewObserver(options Options) (*Observer, error) {
 		}
 	}
 	var err error
+	if o.audio, err = meter.Float64Counter(own+"transcription.audio", metric.WithUnit("s"),
+		metric.WithDescription("Length of the recordings transcribed.")); err != nil {
+		return nil, err
+	}
 	if o.embeddingsTokens, err = meter.Int64Histogram("gen_ai.client.embeddings.operation.input_tokens",
 		metric.WithUnit("{token}"), metric.WithDescription("Input tokens of an embeddings call."),
 		metric.WithExplicitBucketBoundaries(tokenBuckets...)); err != nil {
@@ -159,7 +164,7 @@ func (o *Observer) OnCallEnd(ctx context.Context, event llmclient.CallEndEvent) 
 	attributes := o.common(event.Operation, event.Provider, event.ProviderKind, event.Model)
 	o.span(ctx, event, attributes, end)
 	switch event.Operation {
-	case llmclient.OperationDispatch, llmclient.OperationDispatchStream:
+	case llmclient.OperationDispatch, llmclient.OperationDispatchStream, llmclient.OperationTranscribe:
 		o.measure(ctx, event, attributes)
 	case llmclient.OperationEmbed:
 		o.measureEmbeddings(ctx, event, attributes)
@@ -210,6 +215,9 @@ func (o *Observer) span(ctx context.Context, event llmclient.CallEndEvent, commo
 			}
 		}
 	}
+	if event.AudioSeconds != nil {
+		attributes = append(attributes, attribute.Float64(own+"audio_seconds", *event.AudioSeconds))
+	}
 	if event.ErrorKind != "" {
 		attributes = append(attributes, attribute.String("error.type", string(event.ErrorKind)))
 	}
@@ -252,6 +260,9 @@ func (o *Observer) measure(ctx context.Context, event llmclient.CallEndEvent, at
 	if event.TTFTMs != nil {
 		o.firstChunk.Record(ctx, seconds(*event.TTFTMs), metric.WithAttributes(attributes...))
 	}
+	if event.AudioSeconds != nil && *event.AudioSeconds > 0 {
+		o.audio.Add(ctx, *event.AudioSeconds, metric.WithAttributes(attributes...))
+	}
 	if event.Usage == nil {
 		return
 	}
@@ -283,6 +294,11 @@ func operationName(operation llmclient.Operation, kind llmclient.ProviderKind) s
 		return "chat"
 	case llmclient.OperationEmbed:
 		return "embeddings"
+	case llmclient.OperationTranscribe:
+		if kind == llmclient.ProviderKindGemini {
+			return "generate_content"
+		}
+		return "transcription"
 	case llmclient.OperationListModels:
 		return "list_models"
 	}

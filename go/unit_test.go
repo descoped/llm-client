@@ -1599,14 +1599,23 @@ func TestListModelsMalformedAndRecordingDelegation(t *testing.T) {
 		t.Fatalf("expected RecordingProvider.ListModels delegation, got models=%+v err=%v", models, err)
 	}
 
-	// It gives out the embedder of inner, which ends with it.
+	// It gives out the embedder and the transcriber of inner, which end with it.
 	embedder, ok := rec.Embedder()
 	if !ok {
 		t.Fatal("RecordingProvider gives out no embedder")
 	}
+	transcriber, ok := rec.Transcriber()
+	if !ok {
+		t.Fatal("RecordingProvider gives out no transcriber")
+	}
 	_ = rec.Close()
 	_, err = embedder.Embed(context.Background(), EmbeddingRequest{Model: "m", Inputs: []string{"hi"}})
 	var pe *LlmProviderError
+	if !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration {
+		t.Fatalf("expected configuration after close, got %v", err)
+	}
+	audio := Base64Source{MediaType: "audio/wav", Data: "UklGRg=="}
+	_, err = transcriber.Transcribe(context.Background(), TranscriptionRequest{Model: "m", Audio: audio})
 	if !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration {
 		t.Fatalf("expected configuration after close, got %v", err)
 	}

@@ -31,6 +31,7 @@ const (
 	OperationDispatchStream Operation = "dispatch_stream"
 	OperationListModels     Operation = "list_models"
 	OperationEmbed          Operation = "embed"
+	OperationTranscribe     Operation = "transcribe"
 )
 
 // RetryWait is the wait the retry policy decided on after an attempt (spec §6.2).
@@ -83,8 +84,10 @@ type CallEndEvent struct {
 	// TTFTMs is streaming only: start of the call to the first output chunk.
 	TTFTMs *uint64 `json:"ttft_ms,omitempty"`
 	// Usage is the usage of the response the call produced; for embed, its input tokens. Present only when
-	// Outcome is ok, never for list_models, nor for an embed whose provider reports no count.
-	Usage        *TokenUsage          `json:"usage,omitempty"`
+	// Outcome is ok, never for list_models, nor for an embed or a transcribe whose provider reports no tokens.
+	Usage *TokenUsage `json:"usage,omitempty"`
+	// AudioSeconds is transcribe only: the length of the recording, nil when the provider does not report it.
+	AudioSeconds *float64             `json:"audio_seconds,omitempty"`
 	ErrorKind    LlmProviderErrorKind `json:"error_kind,omitempty"`
 	TimeoutPhase UpstreamTimeoutPhase `json:"timeout_phase,omitempty"`
 }
@@ -156,17 +159,18 @@ func reportAttempt(ctx context.Context, status int, headers http.Header, duratio
 }
 
 func (c *observedCall) finish(outcome CallOutcome, err error, ttft *time.Duration, usage *TokenUsage) {
-	event := CallEndEvent{
-		CallID:       c.callID,
-		Operation:    c.operation,
-		Provider:     c.provider,
-		ProviderKind: c.providerKind,
-		Model:        c.model,
-		Outcome:      outcome,
-		DurationMs:   millis(time.Since(c.started)),
-		Attempts:     int(c.attempts.Load()),
-		Usage:        usage,
-	}
+	c.report(CallEndEvent{Outcome: outcome, Usage: usage}, err, ttft)
+}
+
+// report fills event with what every call has and hands it to the observer.
+func (c *observedCall) report(event CallEndEvent, err error, ttft *time.Duration) {
+	event.CallID = c.callID
+	event.Operation = c.operation
+	event.Provider = c.provider
+	event.ProviderKind = c.providerKind
+	event.Model = c.model
+	event.DurationMs = millis(time.Since(c.started))
+	event.Attempts = int(c.attempts.Load())
 	if ttft != nil {
 		ms := millis(*ttft)
 		event.TTFTMs = &ms
@@ -338,4 +342,33 @@ func (e *observedEmbedder) Embed(ctx context.Context, req EmbeddingRequest) (*Em
 	}
 	call.finishResult(err, usage)
 	return resp, err
+}
+
+func (p *observedProvider) Transcriber() (Transcriber, bool) {
+	inner, ok := p.inner.Transcriber()
+	if !ok {
+		return nil, false
+	}
+	return &observedTranscriber{inner: inner, provider: p}, true
+}
+
+// observedTranscriber reports the calls of inner with the ids of its provider.
+type observedTranscriber struct {
+	inner    Transcriber
+	provider *observedProvider
+}
+
+func (t *observedTranscriber) Transcribe(ctx context.Context, req TranscriptionRequest) (*TranscriptionResponse, error) {
+	ctx, call := t.provider.begin(ctx, OperationTranscribe, req.Model)
+	resp, err := t.inner.Transcribe(ctx, req)
+	if err != nil {
+		call.finishResult(err, nil)
+		return nil, err
+	}
+	event := CallEndEvent{Outcome: CallOutcomeOK, Usage: transcribeCallUsage(resp)}
+	if resp.Usage != nil {
+		event.AudioSeconds = resp.Usage.AudioSeconds
+	}
+	call.report(event, nil, nil)
+	return resp, nil
 }

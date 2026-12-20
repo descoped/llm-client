@@ -1,0 +1,3446 @@
+{
+  "suite": "wire-transcription",
+  "provider_kind": "openai",
+  "scenarios": [
+    {
+      "id": "wire/transcription/openai-plain",
+      "description": "A recording goes to OpenAI as a file named after its type. The call event has the seconds, and no token counts",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openai-stt",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-transcribe",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/transcriptions",
+            "required_headers": {
+              "authorization": "Bearer sk-tck-openai"
+            },
+            "multipart": [
+              {
+                "name": "model",
+                "value": "gpt-transcribe"
+              },
+              {
+                "name": "file",
+                "filename": "audio.mp3",
+                "content_type": "audio/mpeg",
+                "base64": "UklGRv8NCi0tAA0K"
+              }
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "text": "The quick brown fox jumps over the lazy dog.",
+              "languages": [
+                {
+                  "code": "en"
+                }
+              ],
+              "usage": {
+                "type": "duration",
+                "seconds": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "transcription_response": {
+          "text": "The quick brown fox jumps over the lazy dog.",
+          "languages": [
+            "en"
+          ],
+          "segments": [],
+          "words": [],
+          "usage": {
+            "audio_seconds": 4
+          }
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "transcribe",
+              "model": "gpt-transcribe",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "transcribe",
+            "provider": "openai-stt",
+            "model": "gpt-transcribe",
+            "outcome": "ok",
+            "attempts": 1,
+            "audio_seconds": 4,
+            "has_usage": false
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/openai-every-field",
+      "description": "Each language and each word to expect is a part of its own, and a text is sent as it is, with its quotes, its line break and its letters",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openai-stt",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-transcribe",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/x-m4a",
+          "data": "UklGRv8NCi0tAA0K"
+        },
+        "languages": [
+          "en",
+          "nb"
+        ],
+        "vocabulary": [
+          "fox",
+          "lazy dog"
+        ],
+        "prompt": "Two people talk about \"blåbær\".\nThey're at work."
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/transcriptions",
+            "required_headers": {
+              "authorization": "Bearer sk-tck-openai"
+            },
+            "multipart": [
+              {
+                "name": "model",
+                "value": "gpt-transcribe"
+              },
+              {
+                "name": "prompt",
+                "value": "Two people talk about \"blåbær\".\nThey're at work."
+              },
+              {
+                "name": "languages[]",
+                "value": "en"
+              },
+              {
+                "name": "languages[]",
+                "value": "nb"
+              },
+              {
+                "name": "keywords[]",
+                "value": "fox"
+              },
+              {
+                "name": "keywords[]",
+                "value": "lazy dog"
+              },
+              {
+                "name": "file",
+                "filename": "audio.m4a",
+                "content_type": "audio/x-m4a",
+                "base64": "UklGRv8NCi0tAA0K"
+              }
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "text": "The quick brown fox jumps over the lazy dog.",
+              "languages": [
+                {
+                  "code": "en"
+                }
+              ],
+              "usage": {
+                "type": "duration",
+                "seconds": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "transcription_response": {
+          "text": "The quick brown fox jumps over the lazy dog.",
+          "languages": [
+            "en"
+          ],
+          "segments": [],
+          "words": [],
+          "usage": {
+            "audio_seconds": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/openai-429-retried",
+      "description": "After a rate limit the whole recording is sent again",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openai-stt",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-transcribe",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/wav",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/transcriptions",
+            "required_headers": {
+              "authorization": "Bearer sk-tck-openai"
+            },
+            "multipart": [
+              {
+                "name": "model",
+                "value": "gpt-transcribe"
+              },
+              {
+                "name": "file",
+                "filename": "audio.wav",
+                "content_type": "audio/wav",
+                "base64": "UklGRv8NCi0tAA0K"
+              }
+            ]
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after-ms": "1"
+            },
+            "body_json": {
+              "error": {
+                "message": "Rate limit reached for gpt-transcribe",
+                "type": "requests",
+                "param": null,
+                "code": "rate_limit_exceeded"
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/transcriptions",
+            "required_headers": {
+              "authorization": "Bearer sk-tck-openai"
+            },
+            "multipart": [
+              {
+                "name": "model",
+                "value": "gpt-transcribe"
+              },
+              {
+                "name": "file",
+                "filename": "audio.wav",
+                "content_type": "audio/wav",
+                "base64": "UklGRv8NCi0tAA0K"
+              }
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "text": "The quick brown fox jumps over the lazy dog.",
+              "languages": [
+                {
+                  "code": "en"
+                }
+              ],
+              "usage": {
+                "type": "duration",
+                "seconds": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "transcription_response": {
+          "text": "The quick brown fox jumps over the lazy dog.",
+          "languages": [
+            "en"
+          ],
+          "segments": [],
+          "words": [],
+          "usage": {
+            "audio_seconds": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/openai-silence",
+      "description": "A recording in which nothing is said has an empty transcript",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openai-stt",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-transcribe",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/transcriptions",
+            "required_headers": {
+              "authorization": "Bearer sk-tck-openai"
+            },
+            "multipart": [
+              {
+                "name": "model",
+                "value": "gpt-transcribe"
+              },
+              {
+                "name": "file",
+                "filename": "audio.mp3",
+                "content_type": "audio/mpeg",
+                "base64": "UklGRv8NCi0tAA0K"
+              }
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "text": "",
+              "languages": [],
+              "usage": {
+                "type": "duration",
+                "seconds": 2
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "transcription_response": {
+          "text": "",
+          "languages": [],
+          "segments": [],
+          "words": [],
+          "usage": {
+            "audio_seconds": 2
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-openai-word-timestamps",
+      "description": "A model without word times refuses the answer format that has them, so the call fails instead of giving a transcript without times",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openai-stt",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-transcribe",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        },
+        "word_timestamps": true
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/transcriptions",
+            "required_headers": {
+              "authorization": "Bearer sk-tck-openai"
+            },
+            "multipart": [
+              {
+                "name": "model",
+                "value": "gpt-transcribe"
+              },
+              {
+                "name": "response_format",
+                "value": "verbose_json"
+              },
+              {
+                "name": "timestamp_granularities[]",
+                "value": "word"
+              },
+              {
+                "name": "file",
+                "filename": "audio.mp3",
+                "content_type": "audio/mpeg",
+                "base64": "UklGRv8NCi0tAA0K"
+              }
+            ]
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "response_format 'verbose_json' is not compatible with model 'gpt-transcribe-api-ev3'. Use 'json' or 'text' instead.",
+                "type": "invalid_request_error",
+                "param": "response_format",
+                "code": "unsupported_value"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400,
+          "message": "unsupported_value: response_format 'verbose_json' is not compatible with model 'gpt-transcribe-api-ev3'. Use 'json' or 'text' instead."
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-openai-not-audio",
+      "description": "Bytes that are no recording are OpenAI's 400",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openai-stt",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-transcribe",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/transcriptions",
+            "required_headers": {
+              "authorization": "Bearer sk-tck-openai"
+            },
+            "multipart": [
+              {
+                "name": "model",
+                "value": "gpt-transcribe"
+              },
+              {
+                "name": "file",
+                "filename": "audio.mp3",
+                "content_type": "audio/mpeg",
+                "base64": "UklGRv8NCi0tAA0K"
+              }
+            ]
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "Audio file might be corrupted or unsupported",
+                "type": "invalid_request_error",
+                "param": "file",
+                "code": "invalid_value"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400,
+          "message": "invalid_value: Audio file might be corrupted or unsupported"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/compat-words",
+      "description": "The word times of the verbose answer, with the language by its name",
+      "mode": "transcribe",
+      "profile": {
+        "id": "compat-stt",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "whisper-1",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        },
+        "word_timestamps": true,
+        "languages": [
+          "en"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/transcriptions",
+            "multipart": [
+              {
+                "name": "model",
+                "value": "whisper-1"
+              },
+              {
+                "name": "language",
+                "value": "en"
+              },
+              {
+                "name": "response_format",
+                "value": "verbose_json"
+              },
+              {
+                "name": "timestamp_granularities[]",
+                "value": "word"
+              },
+              {
+                "name": "file",
+                "filename": "audio.mp3",
+                "content_type": "audio/mpeg",
+                "base64": "UklGRv8NCi0tAA0K"
+              }
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "task": "transcribe",
+              "language": "english",
+              "duration": 3.9600000381469727,
+              "text": "The quick brown fox jumps over the lazy dog.",
+              "words": [
+                {
+                  "word": "The",
+                  "start": 0.0,
+                  "end": 0.30000001192092896
+                },
+                {
+                  "word": "quick",
+                  "start": 0.30000001192092896,
+                  "end": 0.7200000286102295
+                },
+                {
+                  "word": "brown",
+                  "start": 0.7200000286102295,
+                  "end": 1.2400000095367432
+                },
+                {
+                  "word": "fox",
+                  "start": 1.2400000095367432,
+                  "end": 1.7799999713897705
+                },
+                {
+                  "word": "jumps",
+                  "start": 1.7799999713897705,
+                  "end": 2.5799999237060547
+                },
+                {
+                  "word": "over",
+                  "start": 2.5799999237060547,
+                  "end": 2.9600000381469727
+                },
+                {
+                  "word": "the",
+                  "start": 2.9600000381469727,
+                  "end": 3.180000066757202
+                },
+                {
+                  "word": "lazy",
+                  "start": 3.180000066757202,
+                  "end": 3.440000057220459
+                },
+                {
+                  "word": "dog",
+                  "start": 3.440000057220459,
+                  "end": 3.799999952316284
+                }
+              ],
+              "usage": {
+                "type": "duration",
+                "seconds": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "transcription_response": {
+          "text": "The quick brown fox jumps over the lazy dog.",
+          "languages": [
+            "english"
+          ],
+          "segments": [],
+          "words": [
+            {
+              "text": "The",
+              "start": 0.0,
+              "end": 0.30000001192092896
+            },
+            {
+              "text": "quick",
+              "start": 0.30000001192092896,
+              "end": 0.7200000286102295
+            },
+            {
+              "text": "brown",
+              "start": 0.7200000286102295,
+              "end": 1.2400000095367432
+            },
+            {
+              "text": "fox",
+              "start": 1.2400000095367432,
+              "end": 1.7799999713897705
+            },
+            {
+              "text": "jumps",
+              "start": 1.7799999713897705,
+              "end": 2.5799999237060547
+            },
+            {
+              "text": "over",
+              "start": 2.5799999237060547,
+              "end": 2.9600000381469727
+            },
+            {
+              "text": "the",
+              "start": 2.9600000381469727,
+              "end": 3.180000066757202
+            },
+            {
+              "text": "lazy",
+              "start": 3.180000066757202,
+              "end": 3.440000057220459
+            },
+            {
+              "text": "dog",
+              "start": 3.440000057220459,
+              "end": 3.799999952316284
+            }
+          ],
+          "usage": {
+            "audio_seconds": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/compat-segments",
+      "description": "The segments of a server that gives them unasked",
+      "mode": "transcribe",
+      "profile": {
+        "id": "compat-stt",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "whisper-1",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/transcriptions",
+            "multipart": [
+              {
+                "name": "model",
+                "value": "whisper-1"
+              },
+              {
+                "name": "file",
+                "filename": "audio.mp3",
+                "content_type": "audio/mpeg",
+                "base64": "UklGRv8NCi0tAA0K"
+              }
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "task": "transcribe",
+              "language": "english",
+              "duration": 3.9600000381469727,
+              "text": "The quick brown fox jumps over the lazy dog.",
+              "segments": [
+                {
+                  "id": 0,
+                  "seek": 0,
+                  "start": 0.0,
+                  "end": 3.799999952316284,
+                  "text": " The quick brown fox jumps over the lazy dog.",
+                  "tokens": [
+                    50364,
+                    440,
+                    1702,
+                    6292,
+                    21026,
+                    16704,
+                    670,
+                    264,
+                    14847,
+                    3000,
+                    13,
+                    50592
+                  ],
+                  "temperature": 0.0,
+                  "avg_logprob": -0.4504639804363251,
+                  "compression_ratio": 0.8627451062202454,
+                  "no_speech_prob": 0.0006254971376620233
+                }
+              ],
+              "words": [
+                {
+                  "word": "The",
+                  "start": 0.0,
+                  "end": 0.30000001192092896
+                },
+                {
+                  "word": "quick",
+                  "start": 0.30000001192092896,
+                  "end": 0.7200000286102295
+                },
+                {
+                  "word": "brown",
+                  "start": 0.7200000286102295,
+                  "end": 1.2400000095367432
+                },
+                {
+                  "word": "fox",
+                  "start": 1.2400000095367432,
+                  "end": 1.7799999713897705
+                },
+                {
+                  "word": "jumps",
+                  "start": 1.7799999713897705,
+                  "end": 2.5799999237060547
+                },
+                {
+                  "word": "over",
+                  "start": 2.5799999237060547,
+                  "end": 2.9600000381469727
+                },
+                {
+                  "word": "the",
+                  "start": 2.9600000381469727,
+                  "end": 3.180000066757202
+                },
+                {
+                  "word": "lazy",
+                  "start": 3.180000066757202,
+                  "end": 3.440000057220459
+                },
+                {
+                  "word": "dog",
+                  "start": 3.440000057220459,
+                  "end": 3.799999952316284
+                }
+              ],
+              "usage": {
+                "type": "duration",
+                "seconds": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "transcription_response": {
+          "text": "The quick brown fox jumps over the lazy dog.",
+          "languages": [
+            "english"
+          ],
+          "segments": [
+            {
+              "text": " The quick brown fox jumps over the lazy dog.",
+              "start": 0.0,
+              "end": 3.799999952316284
+            }
+          ],
+          "words": [
+            {
+              "text": "The",
+              "start": 0.0,
+              "end": 0.30000001192092896
+            },
+            {
+              "text": "quick",
+              "start": 0.30000001192092896,
+              "end": 0.7200000286102295
+            },
+            {
+              "text": "brown",
+              "start": 0.7200000286102295,
+              "end": 1.2400000095367432
+            },
+            {
+              "text": "fox",
+              "start": 1.2400000095367432,
+              "end": 1.7799999713897705
+            },
+            {
+              "text": "jumps",
+              "start": 1.7799999713897705,
+              "end": 2.5799999237060547
+            },
+            {
+              "text": "over",
+              "start": 2.5799999237060547,
+              "end": 2.9600000381469727
+            },
+            {
+              "text": "the",
+              "start": 2.9600000381469727,
+              "end": 3.180000066757202
+            },
+            {
+              "text": "lazy",
+              "start": 3.180000066757202,
+              "end": 3.440000057220459
+            },
+            {
+              "text": "dog",
+              "start": 3.440000057220459,
+              "end": 3.799999952316284
+            }
+          ],
+          "usage": {
+            "audio_seconds": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/compat-text-only",
+      "description": "A server may answer with the text and nothing else",
+      "mode": "transcribe",
+      "profile": {
+        "id": "compat-stt",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "whisper-1",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/transcriptions",
+            "multipart": [
+              {
+                "name": "model",
+                "value": "whisper-1"
+              },
+              {
+                "name": "file",
+                "filename": "audio.mp3",
+                "content_type": "audio/mpeg",
+                "base64": "UklGRv8NCi0tAA0K"
+              }
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "text": "The quick brown fox jumps over the lazy dog."
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "transcription_response": {
+          "text": "The quick brown fox jumps over the lazy dog.",
+          "languages": [],
+          "segments": [],
+          "words": []
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/azure-deployment",
+      "description": "Azure has the endpoint under the deployment",
+      "mode": "transcribe",
+      "profile": {
+        "id": "azure-stt",
+        "kind": "openai_compatible",
+        "api_version": "2024-10-21",
+        "deployment": "speech"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "az-tck-key"
+      },
+      "request": {
+        "model": "gpt-transcribe",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/openai/deployments/speech/audio/transcriptions",
+            "query": {
+              "api-version": "2024-10-21"
+            },
+            "required_headers": {
+              "api-key": "az-tck-key"
+            },
+            "forbidden_headers": [
+              "authorization"
+            ],
+            "multipart": [
+              {
+                "name": "model",
+                "value": "gpt-transcribe"
+              },
+              {
+                "name": "file",
+                "filename": "audio.mp3",
+                "content_type": "audio/mpeg",
+                "base64": "UklGRv8NCi0tAA0K"
+              }
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "text": "The quick brown fox jumps over the lazy dog."
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "transcription_response": {
+          "text": "The quick brown fox jumps over the lazy dog.",
+          "languages": [],
+          "segments": [],
+          "words": []
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-compat-words-left-out",
+      "description": "A server that ignores the request for word times and answers with the text alone is a parse error",
+      "mode": "transcribe",
+      "profile": {
+        "id": "compat-stt",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "whisper-1",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        },
+        "word_timestamps": true
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/transcriptions",
+            "multipart": [
+              {
+                "name": "model",
+                "value": "whisper-1"
+              },
+              {
+                "name": "response_format",
+                "value": "verbose_json"
+              },
+              {
+                "name": "timestamp_granularities[]",
+                "value": "word"
+              },
+              {
+                "name": "file",
+                "filename": "audio.mp3",
+                "content_type": "audio/mpeg",
+                "base64": "UklGRv8NCi0tAA0K"
+              }
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "text": "The quick brown fox jumps over the lazy dog."
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-compat-no-text",
+      "description": "An answer without a text is a parse error, never an empty transcript",
+      "mode": "transcribe",
+      "profile": {
+        "id": "compat-stt",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "whisper-1",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/transcriptions",
+            "multipart": [
+              {
+                "name": "model",
+                "value": "whisper-1"
+              },
+              {
+                "name": "file",
+                "filename": "audio.mp3",
+                "content_type": "audio/mpeg",
+                "base64": "UklGRv8NCi0tAA0K"
+              }
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "task": "transcribe"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-compat-word-without-end",
+      "description": "A word without its end is a parse error",
+      "mode": "transcribe",
+      "profile": {
+        "id": "compat-stt",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "whisper-1",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        },
+        "word_timestamps": true
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/transcriptions",
+            "multipart": [
+              {
+                "name": "model",
+                "value": "whisper-1"
+              },
+              {
+                "name": "response_format",
+                "value": "verbose_json"
+              },
+              {
+                "name": "timestamp_granularities[]",
+                "value": "word"
+              },
+              {
+                "name": "file",
+                "filename": "audio.mp3",
+                "content_type": "audio/mpeg",
+                "base64": "UklGRv8NCi0tAA0K"
+              }
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "task": "transcribe",
+              "language": "english",
+              "duration": 3.9600000381469727,
+              "text": "The quick brown fox jumps over the lazy dog.",
+              "words": [
+                {
+                  "word": "The",
+                  "start": 0.0,
+                  "end": 0.30000001192092896
+                },
+                {
+                  "word": "quick",
+                  "start": 0.30000001192092896
+                }
+              ],
+              "usage": {
+                "type": "duration",
+                "seconds": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/openrouter-every-field",
+      "description": "OpenRouter takes the recording as JSON with its format, and its routing preferences",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openrouter-stt",
+        "kind": "openrouter"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "client_options": {
+        "openrouter_provider_preferences": {
+          "data_collection": "deny"
+        }
+      },
+      "request": {
+        "model": "openai/gpt-transcribe",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        },
+        "languages": [
+          "en"
+        ],
+        "vocabulary": [
+          "fox"
+        ],
+        "prompt": "A pangram."
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/audio/transcriptions",
+            "required_headers": {
+              "authorization": "Bearer sk-or-tck"
+            },
+            "body": {
+              "model": "openai/gpt-transcribe",
+              "input_audio": {
+                "data": "UklGRv8NCi0tAA0K",
+                "format": "mp3"
+              },
+              "language": "en",
+              "keyterms": [
+                "fox"
+              ],
+              "prompt": "A pangram.",
+              "provider": {
+                "data_collection": "deny"
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "text": "The quick brown fox jumps over the lazy dog.",
+              "usage": {
+                "seconds": 4,
+                "cost": 0.0003
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "transcription_response": {
+          "text": "The quick brown fox jumps over the lazy dog.",
+          "languages": [],
+          "segments": [],
+          "words": [],
+          "usage": {
+            "audio_seconds": 4
+          },
+          "upstream_route": {
+            "settled_cost_usd": "0.0003"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/openrouter-speakers-and-words",
+      "description": "Who says which word, by the label the provider gives",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openrouter-stt",
+        "kind": "openrouter"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "elevenlabs/scribe-v2",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        },
+        "speakers": true,
+        "word_timestamps": true
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/audio/transcriptions",
+            "required_headers": {
+              "authorization": "Bearer sk-or-tck"
+            },
+            "body": {
+              "model": "elevenlabs/scribe-v2",
+              "input_audio": {
+                "data": "UklGRv8NCi0tAA0K",
+                "format": "mp3"
+              },
+              "response_format": "verbose_json",
+              "timestamp_granularities": [
+                "word"
+              ],
+              "diarize": true
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "text": "Good morning, Ben. Did you read the report? Yes, Anna. The numbers look fine to me. Great. Then we send it today",
+              "usage": {
+                "seconds": 9.55,
+                "cost": 0.000583611111111005
+              },
+              "task": "transcribe",
+              "language": "eng",
+              "language_confidence": 0.8225518465042114,
+              "duration": 9.55,
+              "segments": [
+                {
+                  "id": 0,
+                  "start": 0,
+                  "end": 9.55,
+                  "text": "Good morning, Ben. Did you read the report? Yes, Anna. The numbers look fine to me. Great. Then we send it today"
+                }
+              ],
+              "words": [
+                {
+                  "word": "Good",
+                  "start": 0.46,
+                  "end": 0.6,
+                  "speaker": 0,
+                  "confidence": 1,
+                  "speaker_label": "speaker_0"
+                },
+                {
+                  "word": "morning,",
+                  "start": 0.66,
+                  "end": 0.94,
+                  "speaker": 0,
+                  "confidence": 1,
+                  "speaker_label": "speaker_0"
+                },
+                {
+                  "word": "Ben.",
+                  "start": 1.04,
+                  "end": 1.3,
+                  "speaker": 0,
+                  "confidence": 1,
+                  "speaker_label": "speaker_0"
+                },
+                {
+                  "word": "Yes,",
+                  "start": 3.84,
+                  "end": 4.16,
+                  "speaker": 1,
+                  "confidence": 1,
+                  "speaker_label": "speaker_1"
+                },
+                {
+                  "word": "Anna.",
+                  "start": 4.5,
+                  "end": 4.84,
+                  "speaker": 1,
+                  "confidence": 1,
+                  "speaker_label": "speaker_1"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "transcription_response": {
+          "text": "Good morning, Ben. Did you read the report? Yes, Anna. The numbers look fine to me. Great. Then we send it today",
+          "languages": [
+            "eng"
+          ],
+          "segments": [
+            {
+              "text": "Good morning, Ben. Did you read the report? Yes, Anna. The numbers look fine to me. Great. Then we send it today",
+              "start": 0,
+              "end": 9.55
+            }
+          ],
+          "words": [
+            {
+              "text": "Good",
+              "start": 0.46,
+              "end": 0.6,
+              "speaker": "speaker_0"
+            },
+            {
+              "text": "morning,",
+              "start": 0.66,
+              "end": 0.94,
+              "speaker": "speaker_0"
+            },
+            {
+              "text": "Ben.",
+              "start": 1.04,
+              "end": 1.3,
+              "speaker": "speaker_0"
+            },
+            {
+              "text": "Yes,",
+              "start": 3.84,
+              "end": 4.16,
+              "speaker": "speaker_1"
+            },
+            {
+              "text": "Anna.",
+              "start": 4.5,
+              "end": 4.84,
+              "speaker": "speaker_1"
+            }
+          ],
+          "usage": {
+            "audio_seconds": 9.55
+          },
+          "upstream_route": {
+            "settled_cost_usd": "0.000583611111111005"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/openrouter-url",
+      "description": "OpenRouter fetches a recording by its address",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openrouter-stt",
+        "kind": "openrouter"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "elevenlabs/scribe-v2",
+        "audio": {
+          "kind": "url",
+          "url": "https://example.com/talk.wav"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/audio/transcriptions",
+            "required_headers": {
+              "authorization": "Bearer sk-or-tck"
+            },
+            "body": {
+              "model": "elevenlabs/scribe-v2",
+              "input_audio": {
+                "url": "https://example.com/talk.wav"
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "text": "And so my fellow Americans, ask not what your country can do for you, ask what you can do for your country",
+              "usage": {
+                "seconds": 11,
+                "cost": 0.0006722222222221
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "transcription_response": {
+          "text": "And so my fellow Americans, ask not what your country can do for you, ask what you can do for your country",
+          "languages": [],
+          "segments": [],
+          "words": [],
+          "usage": {
+            "audio_seconds": 11
+          },
+          "upstream_route": {
+            "settled_cost_usd": "0.0006722222222221"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-openrouter-speakers",
+      "description": "A model that cannot tell speakers apart is OpenRouter's 400",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openrouter-stt",
+        "kind": "openrouter"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "google/gemini-3.5-transcribe",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        },
+        "speakers": true
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/audio/transcriptions",
+            "required_headers": {
+              "authorization": "Bearer sk-or-tck"
+            },
+            "body": {
+              "model": "google/gemini-3.5-transcribe",
+              "input_audio": {
+                "data": "UklGRv8NCi0tAA0K",
+                "format": "mp3"
+              },
+              "response_format": "verbose_json",
+              "diarize": true
+            }
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "The selected model does not support diarize. Remove the field or choose a model whose provider supports it.",
+                "code": 400
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400,
+          "message": "The selected model does not support diarize. Remove the field or choose a model whose provider supports it."
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-openrouter-error-in-200",
+      "description": "An error object in a 200 is the upstream's failure",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openrouter-stt",
+        "kind": "openrouter"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "client_options": {
+        "retry_policy": {
+          "kind": "none"
+        }
+      },
+      "request": {
+        "model": "openai/gpt-transcribe",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/audio/transcriptions",
+            "required_headers": {
+              "authorization": "Bearer sk-or-tck"
+            },
+            "body": {
+              "model": "openai/gpt-transcribe",
+              "input_audio": {
+                "data": "UklGRv8NCi0tAA0K",
+                "format": "mp3"
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "code": 502,
+                "message": "Provider returned error"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "transient",
+          "status": 502,
+          "detail": "Provider returned error"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/gemini-plain",
+      "description": "Gemini transcribes through generateContent. The call event has the token counts",
+      "mode": "transcribe",
+      "profile": {
+        "id": "gemini-stt",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-transcribe-1",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-transcribe-1:generateContent",
+            "required_headers": {
+              "x-goog-api-key": "AIza-tck"
+            },
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "inlineData": {
+                        "mimeType": "audio/mpeg",
+                        "data": "UklGRv8NCi0tAA0K"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "audioTranscriptionConfig": {}
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {
+                    "parts": [
+                      {
+                        "text": "The quick brown fox jumps over the lazy dog.",
+                        "audioTranscription": {
+                          "text": "The quick brown fox jumps over the lazy dog.",
+                          "languageCode": "en"
+                        }
+                      }
+                    ],
+                    "role": "model"
+                  },
+                  "finishReason": "STOP",
+                  "index": 0
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 100,
+                "candidatesTokenCount": 10,
+                "totalTokenCount": 110,
+                "promptTokensDetails": [
+                  {
+                    "modality": "TEXT",
+                    "tokenCount": 1
+                  },
+                  {
+                    "modality": "AUDIO",
+                    "tokenCount": 99
+                  }
+                ],
+                "serviceTier": "standard"
+              },
+              "modelVersion": "gemini-transcribe-1"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "transcription_response": {
+          "text": "The quick brown fox jumps over the lazy dog.",
+          "languages": [
+            "en"
+          ],
+          "segments": [
+            {
+              "text": "The quick brown fox jumps over the lazy dog.",
+              "language": "en"
+            }
+          ],
+          "words": [],
+          "model": "gemini-transcribe-1",
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10
+          }
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "transcribe",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "transcribe",
+            "outcome": "ok",
+            "usage": {
+              "input_tokens": 100,
+              "output_tokens": 10,
+              "cached_tokens": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/gemini-speakers-and-words",
+      "description": "Each part of the answer is one turn of one speaker in one language, and the text joins them with a space",
+      "mode": "transcribe",
+      "profile": {
+        "id": "gemini-stt",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-transcribe-1",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        },
+        "speakers": true,
+        "word_timestamps": true
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-transcribe-1:generateContent",
+            "required_headers": {
+              "x-goog-api-key": "AIza-tck"
+            },
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "inlineData": {
+                        "mimeType": "audio/mpeg",
+                        "data": "UklGRv8NCi0tAA0K"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "audioTranscriptionConfig": {
+                  "wordTimestamp": true,
+                  "diarization": true
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {
+                    "parts": [
+                      {
+                        "text": "Good morning, Ben.",
+                        "audioTranscription": {
+                          "text": "Good morning, Ben.",
+                          "speakerLabel": "spk:0",
+                          "words": [
+                            {
+                              "word": "Good",
+                              "startOffset": "0.440s",
+                              "endOffset": "0.600s"
+                            },
+                            {
+                              "word": "morning,",
+                              "startOffset": "0.600s",
+                              "endOffset": "1.040s"
+                            },
+                            {
+                              "word": "Ben.",
+                              "startOffset": "1.040s",
+                              "endOffset": "1.800s"
+                            }
+                          ],
+                          "languageCode": "nl"
+                        }
+                      },
+                      {
+                        "text": "Did you read the report?",
+                        "audioTranscription": {
+                          "text": "Did you read the report?",
+                          "speakerLabel": "spk:0",
+                          "words": [
+                            {
+                              "word": "Did",
+                              "startOffset": "1.800s",
+                              "endOffset": "2s"
+                            },
+                            {
+                              "word": "you",
+                              "startOffset": "2s",
+                              "endOffset": "2.200s"
+                            },
+                            {
+                              "word": "read",
+                              "startOffset": "2.200s",
+                              "endOffset": "2.400s"
+                            },
+                            {
+                              "word": "the",
+                              "startOffset": "2.400s",
+                              "endOffset": "2.560s"
+                            },
+                            {
+                              "word": "report?",
+                              "startOffset": "2.560s",
+                              "endOffset": "3.800s"
+                            }
+                          ],
+                          "languageCode": "en"
+                        }
+                      },
+                      {
+                        "text": "Yes, Anna. The numbers look fine to me.",
+                        "audioTranscription": {
+                          "text": "Yes, Anna. The numbers look fine to me.",
+                          "speakerLabel": "spk:1",
+                          "words": [
+                            {
+                              "word": "Yes,",
+                              "startOffset": "3.800s",
+                              "endOffset": "4.360s"
+                            },
+                            {
+                              "word": "Anna.",
+                              "startOffset": "4.360s",
+                              "endOffset": "5.120s"
+                            },
+                            {
+                              "word": "The",
+                              "startOffset": "5.120s",
+                              "endOffset": "5.280s"
+                            },
+                            {
+                              "word": "numbers",
+                              "startOffset": "5.280s",
+                              "endOffset": "5.680s"
+                            },
+                            {
+                              "word": "look",
+                              "startOffset": "5.680s",
+                              "endOffset": "5.880s"
+                            },
+                            {
+                              "word": "fine",
+                              "startOffset": "5.880s",
+                              "endOffset": "6.200s"
+                            },
+                            {
+                              "word": "to",
+                              "startOffset": "6.200s",
+                              "endOffset": "6.320s"
+                            },
+                            {
+                              "word": "me.",
+                              "startOffset": "6.320s",
+                              "endOffset": "7.760s"
+                            }
+                          ],
+                          "languageCode": "en"
+                        }
+                      },
+                      {
+                        "text": "Great. Then we send it today.",
+                        "audioTranscription": {
+                          "text": "Great. Then we send it today.",
+                          "speakerLabel": "spk:0",
+                          "words": [
+                            {
+                              "word": "Great.",
+                              "startOffset": "7.760s",
+                              "endOffset": "8.360s"
+                            },
+                            {
+                              "word": "Then",
+                              "startOffset": "8.360s",
+                              "endOffset": "8.640s"
+                            },
+                            {
+                              "word": "we",
+                              "startOffset": "8.640s",
+                              "endOffset": "8.800s"
+                            },
+                            {
+                              "word": "send",
+                              "startOffset": "8.800s",
+                              "endOffset": "9.040s"
+                            },
+                            {
+                              "word": "it",
+                              "startOffset": "9.040s",
+                              "endOffset": "9.160s"
+                            },
+                            {
+                              "word": "today.",
+                              "startOffset": "9.160s",
+                              "endOffset": "9.400s"
+                            }
+                          ],
+                          "languageCode": "en"
+                        }
+                      }
+                    ],
+                    "role": "model"
+                  },
+                  "finishReason": "STOP",
+                  "index": 0
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 240,
+                "candidatesTokenCount": 30,
+                "totalTokenCount": 270,
+                "promptTokensDetails": [
+                  {
+                    "modality": "TEXT",
+                    "tokenCount": 1
+                  },
+                  {
+                    "modality": "AUDIO",
+                    "tokenCount": 239
+                  }
+                ],
+                "serviceTier": "standard"
+              },
+              "modelVersion": "gemini-transcribe-1"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "transcription_response": {
+          "text": "Good morning, Ben. Did you read the report? Yes, Anna. The numbers look fine to me. Great. Then we send it today.",
+          "languages": [
+            "nl",
+            "en"
+          ],
+          "segments": [
+            {
+              "text": "Good morning, Ben.",
+              "speaker": "spk:0",
+              "language": "nl"
+            },
+            {
+              "text": "Did you read the report?",
+              "speaker": "spk:0",
+              "language": "en"
+            },
+            {
+              "text": "Yes, Anna. The numbers look fine to me.",
+              "speaker": "spk:1",
+              "language": "en"
+            },
+            {
+              "text": "Great. Then we send it today.",
+              "speaker": "spk:0",
+              "language": "en"
+            }
+          ],
+          "words": [
+            {
+              "text": "Good",
+              "start": 0.44,
+              "end": 0.6,
+              "speaker": "spk:0"
+            },
+            {
+              "text": "morning,",
+              "start": 0.6,
+              "end": 1.04,
+              "speaker": "spk:0"
+            },
+            {
+              "text": "Ben.",
+              "start": 1.04,
+              "end": 1.8,
+              "speaker": "spk:0"
+            },
+            {
+              "text": "Did",
+              "start": 1.8,
+              "end": 2.0,
+              "speaker": "spk:0"
+            },
+            {
+              "text": "you",
+              "start": 2.0,
+              "end": 2.2,
+              "speaker": "spk:0"
+            },
+            {
+              "text": "read",
+              "start": 2.2,
+              "end": 2.4,
+              "speaker": "spk:0"
+            },
+            {
+              "text": "the",
+              "start": 2.4,
+              "end": 2.56,
+              "speaker": "spk:0"
+            },
+            {
+              "text": "report?",
+              "start": 2.56,
+              "end": 3.8,
+              "speaker": "spk:0"
+            },
+            {
+              "text": "Yes,",
+              "start": 3.8,
+              "end": 4.36,
+              "speaker": "spk:1"
+            },
+            {
+              "text": "Anna.",
+              "start": 4.36,
+              "end": 5.12,
+              "speaker": "spk:1"
+            },
+            {
+              "text": "The",
+              "start": 5.12,
+              "end": 5.28,
+              "speaker": "spk:1"
+            },
+            {
+              "text": "numbers",
+              "start": 5.28,
+              "end": 5.68,
+              "speaker": "spk:1"
+            },
+            {
+              "text": "look",
+              "start": 5.68,
+              "end": 5.88,
+              "speaker": "spk:1"
+            },
+            {
+              "text": "fine",
+              "start": 5.88,
+              "end": 6.2,
+              "speaker": "spk:1"
+            },
+            {
+              "text": "to",
+              "start": 6.2,
+              "end": 6.32,
+              "speaker": "spk:1"
+            },
+            {
+              "text": "me.",
+              "start": 6.32,
+              "end": 7.76,
+              "speaker": "spk:1"
+            },
+            {
+              "text": "Great.",
+              "start": 7.76,
+              "end": 8.36,
+              "speaker": "spk:0"
+            },
+            {
+              "text": "Then",
+              "start": 8.36,
+              "end": 8.64,
+              "speaker": "spk:0"
+            },
+            {
+              "text": "we",
+              "start": 8.64,
+              "end": 8.8,
+              "speaker": "spk:0"
+            },
+            {
+              "text": "send",
+              "start": 8.8,
+              "end": 9.04,
+              "speaker": "spk:0"
+            },
+            {
+              "text": "it",
+              "start": 9.04,
+              "end": 9.16,
+              "speaker": "spk:0"
+            },
+            {
+              "text": "today.",
+              "start": 9.16,
+              "end": 9.4,
+              "speaker": "spk:0"
+            }
+          ],
+          "model": "gemini-transcribe-1",
+          "usage": {
+            "input_tokens": 240,
+            "output_tokens": 30
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/gemini-languages-and-vocabulary",
+      "description": "Gemini takes several languages, and any type of recording: which it reads is its own decision",
+      "mode": "transcribe",
+      "profile": {
+        "id": "gemini-stt",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-transcribe-1",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/aiff",
+          "data": "UklGRv8NCi0tAA0K"
+        },
+        "languages": [
+          "en",
+          "nb"
+        ],
+        "vocabulary": [
+          "Anna"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-transcribe-1:generateContent",
+            "required_headers": {
+              "x-goog-api-key": "AIza-tck"
+            },
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "inlineData": {
+                        "mimeType": "audio/aiff",
+                        "data": "UklGRv8NCi0tAA0K"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "audioTranscriptionConfig": {
+                  "languageCodes": [
+                    "en",
+                    "nb"
+                  ],
+                  "customVocabulary": [
+                    "Anna"
+                  ]
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {
+                    "parts": [
+                      {
+                        "text": "Good morning, Ben. Did you read the report? Yes, Anna. The numbers look fine to me. Great. Then we send it today.",
+                        "audioTranscription": {
+                          "text": "Good morning, Ben. Did you read the report? Yes, Anna. The numbers look fine to me. Great. Then we send it today."
+                        }
+                      }
+                    ],
+                    "role": "model"
+                  },
+                  "finishReason": "STOP",
+                  "index": 0
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 240,
+                "candidatesTokenCount": 30,
+                "totalTokenCount": 270,
+                "promptTokensDetails": [
+                  {
+                    "modality": "TEXT",
+                    "tokenCount": 1
+                  },
+                  {
+                    "modality": "AUDIO",
+                    "tokenCount": 239
+                  }
+                ],
+                "serviceTier": "standard"
+              },
+              "modelVersion": "gemini-transcribe-1"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "transcription_response": {
+          "text": "Good morning, Ben. Did you read the report? Yes, Anna. The numbers look fine to me. Great. Then we send it today.",
+          "languages": [],
+          "segments": [
+            {
+              "text": "Good morning, Ben. Did you read the report? Yes, Anna. The numbers look fine to me. Great. Then we send it today."
+            }
+          ],
+          "words": [],
+          "model": "gemini-transcribe-1",
+          "usage": {
+            "input_tokens": 240,
+            "output_tokens": 30
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/gemini-url",
+      "description": "Gemini fetches a recording by its address",
+      "mode": "transcribe",
+      "profile": {
+        "id": "gemini-stt",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-transcribe-1",
+        "audio": {
+          "kind": "url",
+          "url": "https://example.com/talk.wav"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-transcribe-1:generateContent",
+            "required_headers": {
+              "x-goog-api-key": "AIza-tck"
+            },
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "fileData": {
+                        "fileUri": "https://example.com/talk.wav"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "audioTranscriptionConfig": {}
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {
+                    "parts": [
+                      {
+                        "text": "And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.",
+                        "audioTranscription": {
+                          "text": "And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.",
+                          "languageCode": "en"
+                        }
+                      }
+                    ],
+                    "role": "model"
+                  },
+                  "finishReason": "STOP",
+                  "index": 0
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 276,
+                "candidatesTokenCount": 26,
+                "totalTokenCount": 302,
+                "promptTokensDetails": [
+                  {
+                    "modality": "AUDIO",
+                    "tokenCount": 275
+                  },
+                  {
+                    "modality": "TEXT",
+                    "tokenCount": 1
+                  }
+                ],
+                "serviceTier": "standard"
+              },
+              "modelVersion": "gemini-transcribe-1"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "transcription_response": {
+          "text": "And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.",
+          "languages": [
+            "en"
+          ],
+          "segments": [
+            {
+              "text": "And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.",
+              "language": "en"
+            }
+          ],
+          "words": [],
+          "model": "gemini-transcribe-1",
+          "usage": {
+            "input_tokens": 276,
+            "output_tokens": 26
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/gemini-silence",
+      "description": "An answer without parts is a recording in which nothing is said, also when words and speakers were asked for",
+      "mode": "transcribe",
+      "profile": {
+        "id": "gemini-stt",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-transcribe-1",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        },
+        "speakers": true,
+        "word_timestamps": true
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-transcribe-1:generateContent",
+            "required_headers": {
+              "x-goog-api-key": "AIza-tck"
+            },
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "inlineData": {
+                        "mimeType": "audio/mpeg",
+                        "data": "UklGRv8NCi0tAA0K"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "audioTranscriptionConfig": {
+                  "wordTimestamp": true,
+                  "diarization": true
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "finishReason": "STOP",
+                  "index": 0
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 51,
+                "totalTokenCount": 51,
+                "promptTokensDetails": [
+                  {
+                    "modality": "AUDIO",
+                    "tokenCount": 50
+                  },
+                  {
+                    "modality": "TEXT",
+                    "tokenCount": 1
+                  }
+                ],
+                "serviceTier": "standard"
+              },
+              "modelVersion": "gemini-transcribe-1"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "transcription_response": {
+          "text": "",
+          "languages": [],
+          "segments": [],
+          "words": [],
+          "model": "gemini-transcribe-1",
+          "usage": {
+            "input_tokens": 51
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-gemini-cut-off",
+      "description": "A transcript that stopped at the model's output limit is an error, never a part of the recording",
+      "mode": "transcribe",
+      "profile": {
+        "id": "gemini-stt",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-transcribe-1",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-transcribe-1:generateContent",
+            "required_headers": {
+              "x-goog-api-key": "AIza-tck"
+            },
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "inlineData": {
+                        "mimeType": "audio/mpeg",
+                        "data": "UklGRv8NCi0tAA0K"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "audioTranscriptionConfig": {}
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {
+                    "parts": [
+                      {
+                        "text": "Good morning, Ben.",
+                        "audioTranscription": {
+                          "text": "Good morning, Ben.",
+                          "languageCode": "nl"
+                        }
+                      },
+                      {
+                        "text": "Did",
+                        "audioTranscription": {
+                          "text": "Did",
+                          "languageCode": "en"
+                        }
+                      }
+                    ],
+                    "role": "model"
+                  },
+                  "finishReason": "MAX_TOKENS",
+                  "index": 0
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 240,
+                "candidatesTokenCount": 6,
+                "totalTokenCount": 246,
+                "promptTokensDetails": [
+                  {
+                    "modality": "TEXT",
+                    "tokenCount": 1
+                  },
+                  {
+                    "modality": "AUDIO",
+                    "tokenCount": 239
+                  }
+                ],
+                "serviceTier": "standard"
+              },
+              "modelVersion": "gemini-transcribe-1"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-gemini-chat-model",
+      "description": "A chat model ignores the request to transcribe and answers with ordinary text: an error, because it may be an answer to the recording",
+      "mode": "transcribe",
+      "profile": {
+        "id": "gemini-stt",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-3.5-flash-lite",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+            "required_headers": {
+              "x-goog-api-key": "AIza-tck"
+            },
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "inlineData": {
+                        "mimeType": "audio/mpeg",
+                        "data": "UklGRv8NCi0tAA0K"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "audioTranscriptionConfig": {}
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {
+                    "parts": [
+                      {
+                        "text": "The quick brown fox jumps over the lazy dog."
+                      }
+                    ],
+                    "role": "model"
+                  },
+                  "finishReason": "STOP",
+                  "index": 0
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 100,
+                "candidatesTokenCount": 10,
+                "totalTokenCount": 110,
+                "promptTokensDetails": [
+                  {
+                    "modality": "AUDIO",
+                    "tokenCount": 99
+                  },
+                  {
+                    "modality": "TEXT",
+                    "tokenCount": 1
+                  }
+                ],
+                "serviceTier": "standard"
+              },
+              "modelVersion": "gemini-3.5-flash-lite"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-gemini-blocked",
+      "description": "A recording that Gemini blocks is filtered",
+      "mode": "transcribe",
+      "profile": {
+        "id": "gemini-stt",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-transcribe-1",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-transcribe-1:generateContent",
+            "required_headers": {
+              "x-goog-api-key": "AIza-tck"
+            },
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "inlineData": {
+                        "mimeType": "audio/mpeg",
+                        "data": "UklGRv8NCi0tAA0K"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "audioTranscriptionConfig": {}
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "promptFeedback": {
+                "blockReason": "PROHIBITED_CONTENT"
+              },
+              "usageMetadata": {
+                "promptTokenCount": 100,
+                "totalTokenCount": 100
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "filtered"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/absent-anthropic",
+      "description": "Anthropic has no speech to text",
+      "mode": "transcribe",
+      "profile": {
+        "id": "anthropic-stt",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-sonnet-5-5",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "absent"
+      }
+    },
+    {
+      "id": "wire/transcription/absent-gemini-gcp-adc",
+      "description": "A gcp_adc credential gives out none",
+      "mode": "transcribe",
+      "profile": {
+        "id": "gemini-stt",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "gcp_adc",
+        "project": "demo-proj",
+        "location": "europe-west4",
+        "access_token": "ya29.tck"
+      },
+      "request": {
+        "model": "gemini-transcribe-1",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "absent"
+      }
+    },
+    {
+      "id": "wire/transcription/err-blank-model",
+      "description": "A blank model is refused",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openai-stt",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": " ",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-empty-language",
+      "description": "An empty language is refused",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openai-stt",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-transcribe",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        },
+        "languages": [
+          "en",
+          ""
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-empty-vocabulary",
+      "description": "An empty word is refused",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openai-stt",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-transcribe",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        },
+        "vocabulary": [
+          ""
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-empty-prompt",
+      "description": "An empty prompt is refused",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openai-stt",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-transcribe",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        },
+        "prompt": ""
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-openai-url",
+      "description": "OpenAI takes no address",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openai-stt",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-transcribe",
+        "audio": {
+          "kind": "url",
+          "url": "https://example.com/talk.wav"
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-openai-speakers",
+      "description": "OpenAI has no field for speakers",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openai-stt",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-transcribe",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        },
+        "speakers": true
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-compat-speakers",
+      "description": "A compatible server has no field for speakers",
+      "mode": "transcribe",
+      "profile": {
+        "id": "compat-stt",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "whisper-1",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        },
+        "speakers": true
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-compat-vocabulary",
+      "description": "A compatible server has no field for words to expect",
+      "mode": "transcribe",
+      "profile": {
+        "id": "compat-stt",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "whisper-1",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        },
+        "vocabulary": [
+          "fox"
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-compat-two-languages",
+      "description": "A compatible server takes one language",
+      "mode": "transcribe",
+      "profile": {
+        "id": "compat-stt",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "whisper-1",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        },
+        "languages": [
+          "en",
+          "nb"
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-openrouter-two-languages",
+      "description": "OpenRouter takes one language",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openrouter-stt",
+        "kind": "openrouter"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "openai/gpt-transcribe",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        },
+        "languages": [
+          "en",
+          "nb"
+        ]
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-gemini-prompt",
+      "description": "Gemini has no field for a prompt",
+      "mode": "transcribe",
+      "profile": {
+        "id": "gemini-stt",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-transcribe-1",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        },
+        "prompt": "A pangram."
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-media-type-not-audio",
+      "description": "A recording has an audio type",
+      "mode": "transcribe",
+      "profile": {
+        "id": "gemini-stt",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-transcribe-1",
+        "audio": {
+          "kind": "base64",
+          "media_type": "video/mp4",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-media-type-parameter",
+      "description": "A media type has no parameters, such as the codecs a browser adds",
+      "mode": "transcribe",
+      "profile": {
+        "id": "gemini-stt",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-transcribe-1",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/webm;codecs=opus",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-media-type-without-format",
+      "description": "OpenAI goes by the ending of the file name, so a type without one is refused",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openai-stt",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-transcribe",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/aiff",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-data-not-base64",
+      "description": "The data must be base64",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openai-stt",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-transcribe",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "not base64"
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-data-unused-bits",
+      "description": "No base64 encoder sets the unused bits before the padding (RFC 4648 §3.5)",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openai-stt",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-transcribe",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRh=="
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-data-empty",
+      "description": "An empty recording is refused",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openai-stt",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-transcribe",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": ""
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-blank-url",
+      "description": "A blank address is refused",
+      "mode": "transcribe",
+      "profile": {
+        "id": "gemini-stt",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-transcribe-1",
+        "audio": {
+          "kind": "url",
+          "url": " "
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-already-cancelled",
+      "description": "A call cancelled before it starts sends nothing",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openai-stt",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "cancel_after_ms": 0
+      },
+      "request": {
+        "model": " ",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "cancelled"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-closed",
+      "description": "A transcriber taken before its provider was closed refuses the call",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openai-stt",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "close_after_ms": 0
+      },
+      "request": {
+        "model": "gpt-transcribe",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    }
+  ]
+}

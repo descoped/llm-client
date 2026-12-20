@@ -27,8 +27,9 @@ answer, a header, a URL or a credential.
 ## Names
 
 `gen_ai.operation.name` is `generate_content` for `gemini` and `chat` for every other kind, on `dispatch` and
-`dispatch_stream` alike. On `embed` it is `embeddings`. On `list_models` it is `list_models`, a name of our own, since
-the conventions have none.
+`dispatch_stream` alike. On `embed` it is `embeddings`. On `transcribe` it is `generate_content` for `gemini`, which
+transcribes through that operation, and `transcription` for every other kind. `transcription` and `list_models`, the name
+on `list_models`, are our own, since the conventions have none.
 
 `gen_ai.provider.name` is the first of these that applies:
 
@@ -56,6 +57,7 @@ alone for `list_models`.
 | `gen_ai.response.time_to_first_chunk` | `ttft_ms` in seconds | When a stream gave output |
 | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` | `input_tokens`, `output_tokens` | When above 0: the client gives 0 when the provider reported nothing |
 | `gen_ai.usage.cache_read.input_tokens` | `cached_tokens` | When above 0 |
+| `io.descoped.llm_client.audio_seconds` | `audio_seconds` | On `transcribe`, when the event has it |
 | `error.type` | `error_kind` | When `outcome` is `error` |
 | `io.descoped.llm_client.profile` | `provider`, the profile `id` | Always |
 | `io.descoped.llm_client.outcome` | `outcome` | Always |
@@ -67,7 +69,7 @@ closed early is not an error. An attempt that was retried leaves no error on the
 
 ## Metrics
 
-From the call event, on `dispatch` and `dispatch_stream`:
+From the call event, on `dispatch`, `dispatch_stream` and `transcribe`:
 
 | Metric | Instrument, unit | Value |
 |---|---|---|
@@ -77,6 +79,7 @@ From the call event, on `dispatch` and `dispatch_stream`:
 | `gen_ai.client.inference.usage.output_tokens` | Counter, `{token}` | `output_tokens`, when above 0 |
 | `gen_ai.client.inference.usage.cache_read.input_tokens` | Counter, `{token}` | `cached_tokens`, when above 0 |
 | `io.descoped.llm_client.web_searches` | Counter, `{search}` | `web_search_requests`, when above 0 |
+| `io.descoped.llm_client.transcription.audio` | Counter, `s` | `audio_seconds`, when above 0 |
 
 From the call event, on `embed`, for which the conventions have metrics of their own:
 
@@ -94,7 +97,7 @@ From the attempt event, on every operation:
 | `io.descoped.llm_client.limiter.wait` | Histogram, `s` | `queued_ms` in seconds, when the event has it |
 
 Every measurement has `gen_ai.operation.name`, `gen_ai.provider.name`, `gen_ai.request.model` (except on `list_models`)
-and `io.descoped.llm_client.profile`. The three token counters of `dispatch` also have `gen_ai.token.modality` `unknown`: a provider's
+and `io.descoped.llm_client.profile`. The three token counters also have `gen_ai.token.modality` `unknown`: a provider's
 count may hold image or audio tokens, and the events do not split them.
 
 A failed or abandoned call has no token count in its event, so it adds nothing to the counters. The conventions ask

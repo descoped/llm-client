@@ -6,11 +6,13 @@ import type { ProviderAuthMode } from "./credential.js";
 import { LlmClientError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
 import type { ProviderKind } from "./profile.js";
-import type { ChunkStream, Embedder, LlmProvider } from "./provider.js";
+import type { ChunkStream, Embedder, LlmProvider, Transcriber } from "./provider.js";
 import type { RetrySource } from "./retry.js";
 import type {
   EmbeddingRequest,
   EmbeddingResponse,
+  TranscriptionRequest,
+  TranscriptionResponse,
   LlmRequest,
   LlmResponse,
   ModelInfo,
@@ -19,7 +21,7 @@ import type {
   TokenUsage,
 } from "./types.js";
 
-export type Operation = "dispatch" | "dispatch_stream" | "list_models" | "embed";
+export type Operation = "dispatch" | "dispatch_stream" | "list_models" | "embed" | "transcribe";
 
 /** The wait the retry policy decided on after an attempt (§6.2). */
 export interface RetryWait {
@@ -62,9 +64,11 @@ export interface CallEndEvent {
   readonly ttft_ms?: number;
   /**
    * With outcome `ok`: the `usage` of the response the call produced; for `embed`, its input tokens. Absent for
-   * `list_models`, and for `embed` when the provider reports no count.
+   * `list_models`, and for `embed` and `transcribe` when the provider reports no tokens.
    */
   readonly usage?: TokenUsage;
+  /** `transcribe` only: the length of the recording, when the provider reports it. */
+  readonly audio_seconds?: number;
   readonly error_kind?: string;
   readonly timeout_phase?: string;
 }
@@ -185,6 +189,7 @@ class Call {
     error: unknown,
     ttftMs: number | undefined,
     usage: TokenUsage | undefined,
+    audioSeconds?: number,
   ): void {
     const failure = error instanceof LlmClientError ? error.error : undefined;
     const kind = error === undefined ? undefined : (failure?.kind ?? "internal");
@@ -200,6 +205,7 @@ class Call {
         attempts: this.state.attempts,
         ...(ttftMs !== undefined ? { ttft_ms: Math.round(ttftMs) } : {}),
         ...(usage !== undefined ? { usage } : {}),
+        ...(audioSeconds !== undefined ? { audio_seconds: audioSeconds } : {}),
         ...(kind !== undefined ? { error_kind: kind } : {}),
         ...(failure?.kind === "upstream_timeout" ? { timeout_phase: failure.phase } : {}),
       };
@@ -220,6 +226,7 @@ class ObservedProvider implements LlmProvider {
   readonly #inner: LlmProvider;
   readonly #observer: LlmObserver;
   readonly embedder?: Embedder;
+  readonly transcriber?: Transcriber;
   #nextCallId = 1;
 
   constructor(inner: LlmProvider, observer: LlmObserver) {
@@ -228,6 +235,12 @@ class ObservedProvider implements LlmProvider {
     const embedder = inner.embedder;
     if (embedder !== undefined) {
       this.embedder = { embed: (request, signal) => this.#embed(embedder, request, signal) };
+    }
+    const transcriber = inner.transcriber;
+    if (transcriber !== undefined) {
+      this.transcriber = {
+        transcribe: (request, signal) => this.#transcribe(transcriber, request, signal),
+      };
     }
   }
 
@@ -307,6 +320,23 @@ class ObservedProvider implements LlmProvider {
     }
   }
 
+  async #transcribe(
+    transcriber: Transcriber,
+    request: TranscriptionRequest,
+    signal: AbortSignal | undefined,
+  ): Promise<TranscriptionResponse> {
+    const call = this.#begin("transcribe", request.model);
+    try {
+      const response = await CALL.run(call.state, () => transcriber.transcribe(request, signal));
+      const { usage } = response;
+      call.finish("ok", undefined, undefined, transcriptionTokens(usage), usage?.audio_seconds);
+      return response;
+    } catch (err) {
+      call.finish("error", err, undefined, undefined);
+      throw err;
+    }
+  }
+
   close(): void {
     this.#inner.close();
   }
@@ -321,6 +351,17 @@ export function callUsage(usage: EmbeddingResponse["usage"]): TokenUsage | undef
   return usage === undefined
     ? undefined
     : { input_tokens: usage.input_tokens, output_tokens: 0, cached_tokens: 0 };
+}
+
+/** The tokens of a `transcribe` call as an event and a limiter get them; absent when it reports none. */
+export function transcriptionTokens(usage: TranscriptionResponse["usage"]): TokenUsage | undefined {
+  return usage?.input_tokens === undefined && usage?.output_tokens === undefined
+    ? undefined
+    : {
+        input_tokens: usage.input_tokens ?? 0,
+        output_tokens: usage.output_tokens ?? 0,
+        cached_tokens: 0,
+      };
 }
 
 /**

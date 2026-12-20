@@ -26,6 +26,7 @@ import {
   type JsonValue,
   type LlmProvider,
   type ReasoningField,
+  type TranscriptionRequest,
 } from "../src/index.js";
 
 interface CapturedRequest {
@@ -1508,6 +1509,28 @@ describe("adapter, egress, schema, and credential edge cases", () => {
     );
   });
 
+  it("transcribe refuses a request of the wrong types", async () => {
+    const profile = ProviderProfile.create({
+      id: "transcribe-types",
+      kind: "openai_compatible",
+      base_url: "http://127.0.0.1:1",
+    });
+    using provider = createProvider(profile);
+    const audio = { kind: "base64", media_type: "audio/wav", data: "UklGRg==" };
+    for (const fields of [
+      { audio: "UklGRg==" },
+      { audio: { ...audio, data: 1 } },
+      { audio, languages: "en" },
+      { audio, prompt: 1 },
+      { audio, word_timestamps: "yes" },
+    ]) {
+      const request = { model: "m", ...fields } as unknown as TranscriptionRequest;
+      await expect(provider.transcriber?.transcribe(request)).rejects.toMatchObject({
+        kind: "configuration",
+      });
+    }
+  });
+
   it("embed refuses inputs that are not texts and dimensions that are not whole", async () => {
     const profile = ProviderProfile.create({
       id: "embed-types",
@@ -1558,10 +1581,13 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         const inner = createProvider(profile, cred);
         let cassette;
         let embedder;
+        let transcriber;
         {
           using recorder = new RecordingProvider(inner);
           embedder = recorder.embedder;
           expect(embedder).toBe(inner.embedder);
+          transcriber = recorder.transcriber;
+          expect(transcriber).toBe(inner.transcriber);
           const resp = await recorder.dispatch(req);
           expect(resp.content).toEqual([{ kind: "text", text: "recorded" }]);
           cassette = recorder.toCassette("close-test");
@@ -1570,6 +1596,10 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         // Disposing RecordingProvider must have closed inner provider (0 new network calls).
         const countAfterClose = requestCount;
         await expect(embedder?.embed({ model: "m", inputs: ["hi"] })).rejects.toMatchObject({
+          kind: "configuration",
+        });
+        const audio = { kind: "base64", media_type: "audio/wav", data: "UklGRg==" } as const;
+        await expect(transcriber?.transcribe({ model: "m", audio })).rejects.toMatchObject({
           kind: "configuration",
         });
         await expect(inner.dispatch(req)).rejects.toSatisfy(

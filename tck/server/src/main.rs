@@ -1,4 +1,5 @@
 mod json;
+mod multipart;
 
 use json::{JsonValue, assert_contains};
 use std::collections::BTreeMap;
@@ -20,6 +21,8 @@ struct ExpectRequest {
     forbidden_headers: Vec<String>,
     /// The exact body. The scenarios under `tck/wire` use this one.
     body: Option<JsonValue>,
+    /// The exact parts of a `multipart/form-data` body, in order.
+    multipart: Option<Vec<multipart::Part>>,
     /// Partial checks, for the live runners' self-test (`tck/smoke-selftest`).
     body_contains: Option<JsonValue>,
     body_absent_keys: Vec<String>,
@@ -150,6 +153,11 @@ fn parse_scenario(val: &JsonValue) -> Result<Scenario, String> {
         let required_headers = string_map(req_v.get("required_headers"), true)?;
         let forbidden_headers = string_list(req_v.get("forbidden_headers"), true)?;
         let body = req_v.get("body").cloned();
+        let multipart = req_v
+            .get("multipart")
+            .map(multipart::parse_expected)
+            .transpose()
+            .map_err(|e| format!("scenario {id}: {e}"))?;
         let body_contains = req_v.get("body_contains").cloned();
         let body_absent_keys = string_list(req_v.get("body_absent_keys"), false)?;
 
@@ -239,6 +247,7 @@ fn parse_scenario(val: &JsonValue) -> Result<Scenario, String> {
                 required_headers,
                 forbidden_headers,
                 body,
+                multipart,
                 body_contains,
                 body_absent_keys,
             },
@@ -533,6 +542,19 @@ fn verify_request_against_expectation(
     for h in &expected.forbidden_headers {
         if actual.headers.contains_key(h) {
             errs.push(format!("exchange[{idx}]: forbidden header '{h}' was sent"));
+        }
+    }
+    if let Some(parts) = &expected.multipart {
+        let content_type = actual
+            .headers
+            .get("content-type")
+            .map_or("", String::as_str);
+        match multipart::read(content_type, &actual.body) {
+            Ok(sent) if sent == *parts => {}
+            Ok(sent) => errs.push(format!(
+                "exchange[{idx}]: multipart parts differ, got {sent:?}"
+            )),
+            Err(e) => errs.push(format!("exchange[{idx}]: multipart body: {e}")),
         }
     }
     if expected.body.is_some()
@@ -1050,6 +1072,7 @@ mod tests {
             required_headers: BTreeMap::new(),
             forbidden_headers: Vec::new(),
             body: None,
+            multipart: None,
             body_contains: None,
             body_absent_keys: Vec::new(),
         }
@@ -1251,10 +1274,10 @@ mod tests {
         // Five checks, tool_roundtrip with two exchanges; anthropic, openai and gemini add
         // prompt_cache's two and their edge checks (openai's top_k and
         // gemini's reasoning none are refused before the network, openai has no web fetch, and
-        // anthropic has no embeddings).
+        // anthropic has no embeddings and no speech to text).
         for (id, exchanges) in [
-            ("smoke/openai", 42),
-            ("smoke/gemini", 43),
+            ("smoke/openai", 43),
+            ("smoke/gemini", 44),
             ("smoke/anthropic", 42),
             ("smoke/openrouter", 6),
             ("smoke/azure", 6),

@@ -1694,6 +1694,21 @@
         {
           "expect_request": {
             "method": "POST",
+            "path": "/v1/audio/transcriptions",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"]
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {"text": "The quick brown fox jumps.", "languages": [{"code": "en"}], "usage": {"type": "duration", "seconds": 2}}
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
             "path": "/v1/responses",
             "required_headers": {
               "authorization": "Bearer sk-smoke-openai",
@@ -3649,6 +3664,23 @@
             "status": 400,
             "headers": { "content-type": "application/json" },
             "body_json": {"error": {"code": 400, "message": "The input token count exceeds the maximum number of tokens this model can process (8192).", "status": "INVALID_ARGUMENT"}}
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-transcribe-1:generateContent",
+            "required_headers": {
+              "x-goog-api-key": "AIza-smoke-gemini",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+            "body_contains": { "generationConfig": { "audioTranscriptionConfig": { "languageCodes": ["en"], "customVocabulary": ["fox"], "wordTimestamp": true, "diarization": true } } }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {"candidates": [{"content": {"role": "model", "parts": [{"audioTranscription": {"text": "The quick brown fox jumps", "speakerLabel": "spk:0", "words": [{"word": "The", "startOffset": "0.370s", "endOffset": "0.530s"}, {"word": "quick", "startOffset": "0.530s", "endOffset": "0.810s"}, {"word": "brown", "startOffset": "0.810s", "endOffset": "1.170s"}, {"word": "fox", "startOffset": "1.170s", "endOffset": "1.610s"}, {"word": "jumps", "startOffset": "1.610s", "endOffset": "1.890s"}]}}]}, "finishReason": "STOP"}], "modelVersion": "gemini-transcribe-1", "usageMetadata": {"promptTokenCount": 51, "candidatesTokenCount": 5}}
           }
         },
         {

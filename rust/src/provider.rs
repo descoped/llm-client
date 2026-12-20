@@ -10,7 +10,7 @@ use crate::types::{
     CodeExecution, ComputerEnvironment, ContentBlock, EmbeddingRequest, EmbeddingResponse,
     FileFilter, FileSearch, LlmRequest, LlmResponse, MediaSource, Message, ModelInfo,
     ProviderCapability, ProviderTool, ReasoningEffort, ResponseFormat, Role, StreamingChunk,
-    ToolChoice, UserLocation,
+    ToolChoice, TranscriptionRequest, TranscriptionResponse, UserLocation,
 };
 use futures_core::Stream;
 use serde_json::Value;
@@ -134,6 +134,11 @@ pub trait LlmProvider: Send + Sync {
     fn embedder(&self) -> Option<Arc<dyn Embedder>> {
         None
     }
+
+    /// The provider's speech to text (`spec/v0.1.md` §7.3); `None` when it has none.
+    fn transcriber(&self) -> Option<Arc<dyn Transcriber>> {
+        None
+    }
 }
 
 /// Turns texts into vectors, with the provider's credential, limiter, retry policy and observer
@@ -146,6 +151,17 @@ pub trait Embedder: Send + Sync {
         request: EmbeddingRequest,
         cancel: &CancellationToken,
     ) -> Result<EmbeddingResponse, LlmProviderError>;
+}
+
+/// Turns a recording into text, with the provider's credential, limiter, retry policy and observer
+/// (`spec/v0.1.md` §7.3). [`LlmProvider::transcriber`] gives it out.
+#[async_trait::async_trait]
+pub trait Transcriber: Send + Sync {
+    async fn transcribe(
+        &self,
+        request: TranscriptionRequest,
+        cancel: &CancellationToken,
+    ) -> Result<TranscriptionResponse, LlmProviderError>;
 }
 
 /// Normative pre-flight guards executed before any outbound HTTP call (`spec/v0.1.md` §2.5).

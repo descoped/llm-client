@@ -27,6 +27,9 @@ import io.descoped.llm.client.SafetyCategory;
 import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.ToolChoice;
 import io.descoped.llm.client.ToolDefinition;
+import io.descoped.llm.client.Transcriber;
+import io.descoped.llm.client.TranscriptionRequest;
+import io.descoped.llm.client.TranscriptionResponse;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.internal.egress.HttpEgress;
 import io.descoped.llm.client.json.JsonCodec;
@@ -169,9 +172,14 @@ public final class GeminiProvider implements LlmProvider {
     }
 
     private HttpRequest buildHttpRequest(URI uri, byte[] payload, boolean stream) {
+        return buildHttpRequest(uri, "application/json", payload, stream);
+    }
+
+    private HttpRequest buildHttpRequest(
+            URI uri, String contentType, byte[] payload, boolean stream) {
         HttpRequest.Builder rb =
                 HttpEgress.newRequestBuilder(uri)
-                        .header("content-type", "application/json")
+                        .header("content-type", contentType)
                         .POST(HttpRequest.BodyPublishers.ofByteArray(payload));
         if (stream) {
             rb.header("accept", "text/event-stream");
@@ -377,7 +385,15 @@ public final class GeminiProvider implements LlmProvider {
     @Override
     public Optional<Embedder> embedder() {
         return vertexTarget == null
-                ? Optional.of(new HttpEmbedder(new EmbeddingCalls()))
+                ? Optional.of(new HttpEmbedder(new Calls()))
+                : Optional.empty();
+    }
+
+    /** {@inheritDoc} Empty when the credential is {@code gcp_adc}. */
+    @Override
+    public Optional<Transcriber> transcriber() {
+        return vertexTarget == null
+                ? Optional.of(new HttpTranscriber(new Calls()))
                 : Optional.empty();
     }
 
@@ -392,8 +408,8 @@ public final class GeminiProvider implements LlmProvider {
         }
     }
 
-    /** The provider as its embedder sees it. */
-    private final class EmbeddingCalls implements HttpEmbedder.Connection {
+    /** The provider as its embedder and its transcriber see it. */
+    private final class Calls implements HttpEmbedder.Connection, HttpTranscriber.Connection {
         @Override
         public ProviderKind kind() {
             return profile.kind();
@@ -442,6 +458,27 @@ public final class GeminiProvider implements LlmProvider {
         @Override
         public EmbeddingResponse read(byte[] body, EmbeddingRequest request) {
             return Embeddings.parseGemini(body, request);
+        }
+
+        @Override
+        public URI transcriptionUri(String model) {
+            return endpointUri(model, false);
+        }
+
+        @Override
+        public Transcriptions.Body transcriptionBody(
+                TranscriptionRequest request, Transcriptions.Audio audio) {
+            return Transcriptions.geminiBody(request, audio);
+        }
+
+        @Override
+        public HttpRequest post(URI uri, Transcriptions.Body body) {
+            return buildHttpRequest(uri, body.contentType(), body.content(), false);
+        }
+
+        @Override
+        public TranscriptionResponse readTranscript(byte[] body, String model) {
+            return Transcriptions.readGemini(body, GeminiProvider::mapFinishReason);
         }
     }
 

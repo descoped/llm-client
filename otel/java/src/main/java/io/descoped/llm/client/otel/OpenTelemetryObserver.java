@@ -11,6 +11,7 @@ import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.common.AttributesBuilder;
+import io.opentelemetry.api.metrics.DoubleCounter;
 import io.opentelemetry.api.metrics.DoubleHistogram;
 import io.opentelemetry.api.metrics.LongCounter;
 import io.opentelemetry.api.metrics.LongHistogram;
@@ -85,6 +86,8 @@ public final class OpenTelemetryObserver implements LlmObserver {
             AttributeKey.stringKey("io.descoped.llm_client.outcome");
     private static final AttributeKey<Long> ATTEMPTS =
             AttributeKey.longKey("io.descoped.llm_client.attempts");
+    private static final AttributeKey<Double> AUDIO_SECONDS =
+            AttributeKey.doubleKey("io.descoped.llm_client.audio_seconds");
     private static final AttributeKey<String> TIMEOUT_PHASE =
             AttributeKey.stringKey("io.descoped.llm_client.timeout_phase");
     private static final AttributeKey<String> RETRY_SOURCE =
@@ -98,6 +101,7 @@ public final class OpenTelemetryObserver implements LlmObserver {
     private final LongCounter outputTokens;
     private final LongCounter cachedTokens;
     private final LongCounter webSearches;
+    private final DoubleCounter audio;
     private final DoubleHistogram embeddingsDuration;
     private final LongHistogram embeddingsTokens;
     private final DoubleHistogram attemptDuration;
@@ -172,6 +176,12 @@ public final class OpenTelemetryObserver implements LlmObserver {
                         "io.descoped.llm_client.web_searches",
                         "{search}",
                         "Web searches the provider ran.");
+        this.audio =
+                meter.counterBuilder("io.descoped.llm_client.transcription.audio")
+                        .ofDoubles()
+                        .setUnit("s")
+                        .setDescription("Length of the recordings transcribed.")
+                        .build();
         this.embeddingsDuration =
                 secondsHistogram(
                         meter,
@@ -234,7 +244,7 @@ public final class OpenTelemetryObserver implements LlmObserver {
                 common(event.operation(), event.provider(), event.providerKind(), event.model());
         span(event, attributes, end);
         switch (event.operation()) {
-            case DISPATCH, DISPATCH_STREAM -> measure(event, attributes);
+            case DISPATCH, DISPATCH_STREAM, TRANSCRIBE -> measure(event, attributes);
             case EMBED -> measureEmbeddings(event, attributes);
             case LIST_MODELS -> {}
         }
@@ -270,6 +280,9 @@ public final class OpenTelemetryObserver implements LlmObserver {
             putCount(attributes, INPUT_TOKENS, usage.inputTokens());
             putCount(attributes, OUTPUT_TOKENS, usage.outputTokens());
             putCount(attributes, CACHED_TOKENS, usage.cachedTokens());
+        }
+        if (event.audioSeconds() != null) {
+            attributes.put(AUDIO_SECONDS, event.audioSeconds());
         }
         if (event.errorKind() != null) {
             attributes.put(ERROR_TYPE, event.errorKind());
@@ -310,6 +323,10 @@ public final class OpenTelemetryObserver implements LlmObserver {
         if (event.ttftMs() != null) {
             firstChunk.record(seconds(event.ttftMs()), attributes);
         }
+        Double audioSeconds = event.audioSeconds();
+        if (audioSeconds != null && audioSeconds > 0.0) {
+            audio.add(audioSeconds, attributes);
+        }
         TokenUsage usage = event.usage();
         if (usage == null) {
             return;
@@ -341,6 +358,8 @@ public final class OpenTelemetryObserver implements LlmObserver {
             case DISPATCH, DISPATCH_STREAM ->
                     kind == ProviderKind.GEMINI ? "generate_content" : "chat";
             case EMBED -> "embeddings";
+            case TRANSCRIBE ->
+                    kind == ProviderKind.GEMINI ? "generate_content" : "transcription";
             case LIST_MODELS -> "list_models";
         };
     }

@@ -3,7 +3,7 @@ title: Java and Kotlin
 description: >-
   Java 25 JPMS and Kotlin JVM 25 idioms with runnable examples for providers, requests, streaming, errors, cancellation
   and observers.
-order: 25
+order: 26
 section: Languages
 ---
 
@@ -198,6 +198,31 @@ try (LlmProvider provider = LlmProviders.openai(System.getenv("OPENAI_API_KEY"))
 
 ```text
 vectors: 3 of 1536 numbers
+```
+
+## Transcription
+
+See [Transcription](transcription.md) for the request, the media types and what each provider takes.
+
+`transcriber()` returns an `Optional<Transcriber>`, empty when the provider has no speech to text.
+
+```java
+import io.descoped.llm.client.*;
+import java.nio.file.*;
+import java.util.*;
+
+try (LlmProvider provider = LlmProviders.openai(System.getenv("OPENAI_API_KEY"))) {
+    Transcriber transcriber = provider.transcriber().orElseThrow();
+    String data = Base64.getEncoder().encodeToString(Files.readAllBytes(Path.of("fox.wav")));
+    TranscriptionRequest request =
+            new TranscriptionRequest("gpt-transcribe", MediaSource.base64("audio/wav", data))
+                    .withLanguages(List.of("en"));
+    System.out.println(transcriber.transcribe(request).text());
+}
+```
+
+```text
+The quick brown fox jumps.
 ```
 
 ## Streaming

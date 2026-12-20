@@ -8,7 +8,7 @@ from collections.abc import AsyncIterator, Callable, Mapping
 from typing import Any, Self, assert_never
 
 from descoped_llm_client.observer import Call, CallOutcome, LlmObserver, Operation
-from descoped_llm_client.provider import CancellationToken, Embedder, LlmProvider
+from descoped_llm_client.provider import CancellationToken, Embedder, LlmProvider, Transcriber
 from descoped_llm_client.types import (
     CitationChunk,
     EmbeddingRequest,
@@ -34,6 +34,8 @@ from descoped_llm_client.types import (
     ToolUseSignatureChunk,
     ToolUseStartChunk,
     ToolUseStopChunk,
+    TranscriptionRequest,
+    TranscriptionResponse,
     UpstreamRouteChunk,
 )
 
@@ -41,6 +43,15 @@ from descoped_llm_client.types import (
 def embed_call_usage(response: EmbeddingResponse) -> TokenUsage | None:
     """The tokens of an `embed` call as an event and a limiter get them: it has no output."""
     return None if response.usage is None else TokenUsage(response.usage.input_tokens)
+
+
+def transcribe_call_usage(response: TranscriptionResponse) -> TokenUsage | None:
+    """The tokens of a `transcribe` call as an event and a limiter get them; None when it reports
+    none."""
+    usage = response.usage
+    if usage is None or (usage.input_tokens is None and usage.output_tokens is None):
+        return None
+    return TokenUsage(usage.input_tokens or 0, usage.output_tokens or 0)
 
 
 def _is_output(chunk: StreamingChunk) -> bool:
@@ -71,8 +82,10 @@ def _is_output(chunk: StreamingChunk) -> bool:
             assert_never(chunk)
 
 
-def _model_of(request: LlmRequest | EmbeddingRequest | Mapping[str, Any]) -> str | None:
-    if isinstance(request, LlmRequest | EmbeddingRequest):
+def _model_of(
+    request: LlmRequest | EmbeddingRequest | TranscriptionRequest | Mapping[str, Any],
+) -> str | None:
+    if isinstance(request, LlmRequest | EmbeddingRequest | TranscriptionRequest):
         return request.model
     model = request.get("model") if isinstance(request, Mapping) else None
     return model if isinstance(model, str) else None
@@ -202,6 +215,10 @@ class ObservedProvider(LlmProvider):
         inner = self._inner.embedder()
         return None if inner is None else _ObservedEmbedder(inner, self._begin)
 
+    def transcriber(self) -> Transcriber | None:
+        inner = self._inner.transcriber()
+        return None if inner is None else _ObservedTranscriber(inner, self._begin)
+
     async def aclose(self) -> None:
         await self._inner.aclose()
 
@@ -228,4 +245,33 @@ class _ObservedEmbedder(Embedder):
             raise
         call.leave(token)
         call.finish(CallOutcome.OK, usage=embed_call_usage(response))
+        return response
+
+
+class _ObservedTranscriber(Transcriber):
+    """Delegates to ``inner`` and reports every call with the ids of its provider."""
+
+    def __init__(self, inner: Transcriber, begin: Callable[[Operation, str | None], Call]) -> None:
+        self._inner = inner
+        self._begin = begin
+
+    async def transcribe(
+        self,
+        request: TranscriptionRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> TranscriptionResponse:
+        call = self._begin(Operation.TRANSCRIBE, _model_of(request))
+        token = call.enter()
+        try:
+            response = await self._inner.transcribe(request, cancel)
+        except BaseException as exc:
+            call.leave(token)
+            call.finish(CallOutcome.ERROR, exc)
+            raise
+        call.leave(token)
+        call.finish(
+            CallOutcome.OK,
+            usage=transcribe_call_usage(response),
+            audio_seconds=None if response.usage is None else response.usage.audio_seconds,
+        )
         return response

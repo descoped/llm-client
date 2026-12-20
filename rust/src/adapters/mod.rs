@@ -3,6 +3,7 @@ mod embeddings;
 pub mod gemini;
 pub mod openai_chat;
 pub mod openai_responses;
+mod transcription;
 
 use crate::credential::ProviderCredential;
 use crate::egress::parse_unsigned;
@@ -684,6 +685,12 @@ pub(crate) fn is_openai_context_overflow(
         || (code.is_none()
             && matches!(ty, None | Some("BadRequestError"))
             && PHRASES.iter().any(|phrase| lower.contains(phrase)))
+}
+
+/// The seconds of a protobuf JSON duration, as written.
+pub(crate) fn parse_proto_seconds(text: &str) -> Option<f64> {
+    parse_proto_duration(text)?;
+    text.strip_suffix('s')?.parse().ok()
 }
 
 /// Classifies OpenAI-family `{ error: { code, type, message } }` error bodies.

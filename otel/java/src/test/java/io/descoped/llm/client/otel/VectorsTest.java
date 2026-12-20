@@ -128,7 +128,7 @@ class VectorsTest {
                                                     Map.of("name", args[0], "instrument", kind)));
                                 }
                                 case "setUnit" -> about.put("unit", args[0]);
-                                case "ofLongs", "build" -> {
+                                case "ofLongs", "ofDoubles", "build" -> {
                                     return recorder(method.getReturnType(), log, about);
                                 }
                                 case "record", "add" -> {
@@ -182,6 +182,7 @@ class VectorsTest {
                 number(e, "attempts").intValue(),
                 number(e, "ttft_ms"),
                 usage == null ? null : TokenUsage.fromJson(usage),
+                e.getNumber("audio_seconds").map(JsonValue.JsonNumber::doubleValue).orElse(null),
                 text(e, "error_kind"),
                 phase == null
                         ? null

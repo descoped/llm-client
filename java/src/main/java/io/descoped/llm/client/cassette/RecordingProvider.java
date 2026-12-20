@@ -9,6 +9,7 @@ import io.descoped.llm.client.ModelInfo;
 import io.descoped.llm.client.ProviderAuthMode;
 import io.descoped.llm.client.ProviderCapability;
 import io.descoped.llm.client.ProviderKind;
+import io.descoped.llm.client.Transcriber;
 import io.descoped.llm.client.streaming.ChunkStream;
 import java.util.ArrayList;
 import java.util.List;
@@ -92,6 +93,12 @@ public final class RecordingProvider implements LlmProvider {
     @Override
     public Optional<Embedder> embedder() {
         return inner.embedder();
+    }
+
+    /** {@inheritDoc} It is the inner provider's: its calls are not recorded. */
+    @Override
+    public Optional<Transcriber> transcriber() {
+        return inner.transcriber();
     }
 
     @Override

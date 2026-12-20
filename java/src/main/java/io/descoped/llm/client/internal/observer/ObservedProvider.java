@@ -11,7 +11,12 @@ import io.descoped.llm.client.ModelInfo;
 import io.descoped.llm.client.ProviderAuthMode;
 import io.descoped.llm.client.ProviderCapability;
 import io.descoped.llm.client.ProviderKind;
+import io.descoped.llm.client.Transcriber;
+import io.descoped.llm.client.TranscriptionRequest;
+import io.descoped.llm.client.TranscriptionResponse;
+import io.descoped.llm.client.TranscriptionUsage;
 import io.descoped.llm.client.internal.adapters.HttpEmbedder;
+import io.descoped.llm.client.internal.adapters.HttpTranscriber;
 import io.descoped.llm.client.observer.LlmObserver;
 import io.descoped.llm.client.observer.Operation;
 import io.descoped.llm.client.streaming.ChunkStream;
@@ -23,8 +28,8 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
 /**
- * Decorates a provider built with {@code ClientOptions.observer} so that every call, its embedder's
- * included, reports to the observer
+ * Decorates a provider built with {@code ClientOptions.observer} so that every call, those of
+ * its embedder and transcriber included, reports to the observer
  * ({@code spec/v0.1.md} §6.5). Everything else delegates. A provider built without an observer is
  * never wrapped.
  */
@@ -109,6 +114,22 @@ public final class ObservedProvider implements LlmProvider {
         CallObservation call = begin(Operation.EMBED, request.model());
         EmbeddingResponse response = run(call, () -> embedder.embed(request, cancel));
         call.endOk(HttpEmbedder.callUsage(response));
+        return response;
+    }
+
+    @Override
+    public Optional<Transcriber> transcriber() {
+        return inner.transcriber()
+                .map(transcriber -> (request, cancel) -> transcribe(transcriber, request, cancel));
+    }
+
+    private TranscriptionResponse transcribe(
+            Transcriber transcriber, TranscriptionRequest request, CancellationToken cancel) {
+        CallObservation call = begin(Operation.TRANSCRIBE, request.model());
+        TranscriptionResponse response = run(call, () -> transcriber.transcribe(request, cancel));
+        TranscriptionUsage usage = response.usage();
+        call.endOk(
+                HttpTranscriber.callUsage(response), usage == null ? null : usage.audioSeconds());
         return response;
     }
 

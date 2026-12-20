@@ -10,7 +10,13 @@ from dataclasses import dataclass
 from typing import Any
 
 from descoped_llm_client.error import LlmProviderError
-from descoped_llm_client.provider import CancellationToken, Embedder, LlmProvider, coerce_request
+from descoped_llm_client.provider import (
+    CancellationToken,
+    Embedder,
+    LlmProvider,
+    Transcriber,
+    coerce_request,
+)
 from descoped_llm_client.types import (
     LlmRequest,
     LlmResponse,
@@ -233,6 +239,10 @@ class RecordingProvider(LlmProvider):
     def embedder(self) -> Embedder | None:
         """The inner provider's; its calls are not recorded."""
         return self._inner.embedder()
+
+    def transcriber(self) -> Transcriber | None:
+        """The inner provider's; its calls are not recorded."""
+        return self._inner.transcriber()
 
     async def aclose(self) -> None:
         await self._inner.aclose()

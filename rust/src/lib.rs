@@ -39,8 +39,8 @@ pub use limiter::{
 pub use observer::{AttemptEndEvent, CallEndEvent, CallOutcome, LlmObserver, Operation, RetryWait};
 pub use profile::{ProviderKind, ProviderProfile, ProviderProfileParams, ReasoningField};
 pub use provider::{
-    ChunkStream, ClientOptions, Embedder, LlmProvider, MAX_MODEL_LIST_PAGES, collect_stream,
-    preflight_check,
+    ChunkStream, ClientOptions, Embedder, LlmProvider, MAX_MODEL_LIST_PAGES, Transcriber,
+    collect_stream, preflight_check,
 };
 pub use retry::{
     NoRetry, RandomSource, RateLimitRetry, ResilientRetry, RetryBudgetParams, RetryContext,
@@ -61,5 +61,7 @@ pub use types::{
     EmbeddingResponse, EmbeddingUsage, FileFilter, FileSearch, FinishReason, LlmRequest,
     LlmResponse, MediaSource, Message, ModelInfo, ModelSpec, ProviderCapability, ProviderTool,
     ReasoningEffort, ResponseFormat, Role, SafetyCategory, Sampling, StreamingChunk, TokenUsage,
-    ToolChoice, ToolDefinition, ToolUseRef, UpstreamRoute, UserLocation, WebFetch, WebSearch,
+    ToolChoice, ToolDefinition, ToolUseRef, TranscriptSegment, TranscriptWord,
+    TranscriptionRequest, TranscriptionResponse, TranscriptionUsage, UpstreamRoute, UserLocation,
+    WebFetch, WebSearch,
 };

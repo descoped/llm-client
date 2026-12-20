@@ -33,7 +33,15 @@ from descoped_llm_client.adapters._embeddings import (
     openai_body,
     openai_text_too_long,
 )
-from descoped_llm_client.adapters.openai_chat import parse_openai_embeddings
+from descoped_llm_client.adapters._transcription import (
+    HttpTranscriber,
+    TranscriptionConnection,
+)
+from descoped_llm_client.adapters._transcription import openai_body as openai_transcription_body
+from descoped_llm_client.adapters.openai_chat import (
+    parse_openai_embeddings,
+    parse_openai_transcript,
+)
 from descoped_llm_client.credential import (
     ApiKeyCredential,
     GcpAdcCredential,
@@ -50,6 +58,7 @@ from descoped_llm_client.provider import (
     ClientOptions,
     Embedder,
     LlmProvider,
+    Transcriber,
     coerce_request,
     preflight_check,
     toolsets_by_id,
@@ -214,6 +223,26 @@ class OpenAiResponsesProvider(LlmProvider):
                 classify_error=_classify_openai_error,
                 read=lambda raw_body, request: parse_openai_embeddings(
                     raw_body, request, is_openrouter=False
+                ),
+            )
+        )
+
+    def transcriber(self) -> Transcriber:
+        return HttpTranscriber(
+            TranscriptionConnection(
+                kind=self.kind(),
+                egress=self._egress,
+                is_closed=lambda: self._closed,
+                url=lambda _model: (
+                    f"{self._profile.base_url or OPENAI_DEFAULT_BASE_URL}/v1/audio/transcriptions"
+                ),
+                headers=self._auth_headers,
+                body=lambda request, audio: openai_transcription_body(
+                    request, audio, "languages[]"
+                ),
+                classify_error=_classify_openai_error,
+                read=lambda raw_body, model: parse_openai_transcript(
+                    raw_body, model, is_openrouter=False
                 ),
             )
         )
