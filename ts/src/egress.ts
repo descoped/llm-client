@@ -1135,7 +1135,7 @@ export class HttpEgress {
     contain(() => policy.onSuccess?.(info));
   }
 
-  /** Calls the retry policy; a throw or a returned promise inside it counts as `stop` (spec §6.2.2). */
+  /** Calls the retry policy; a throw counts as `stop`, and a promise is no decision (spec §6.2.2). */
   #decide(call: CallSpec, attempt: number, failure: Failure): Decided {
     const context: RetryContext = {
       ...this.#callInfo(call),
@@ -1151,8 +1151,8 @@ export class HttpEgress {
       return STOP;
     }
     if (isThenable(decision)) {
+      // Not a decision: the policy is synchronous. Its rejection must not go unhandled.
       Promise.resolve(decision).catch(() => {});
-      return STOP;
     }
     return checkDecision(decision);
   }

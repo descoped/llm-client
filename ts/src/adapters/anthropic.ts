@@ -780,8 +780,8 @@ function parseAnthropicBody(val: unknown, fallbackModel: string): LlmResponse {
   const last = content.at(-1);
   if (
     finishReason.kind === "max_tokens" &&
-    last?.kind === "provider_tool" &&
-    last.data["type"] === "server_tool_use"
+    (last?.kind === "tool_use" ||
+      (last?.kind === "provider_tool" && last.data["type"] === "server_tool_use"))
   ) {
     content.pop();
   }

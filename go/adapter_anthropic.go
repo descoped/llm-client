@@ -761,7 +761,9 @@ func parseAnthropicBody(val map[string]any, fallbackModel string) (*LlmResponse,
 
 	// A call cut off by the token limit: a stream never closes its block (spec §7).
 	if _, cut := finishReason.(FinishReasonMaxTokens); cut && len(content) > 0 {
-		if last, ok := content[len(content)-1].(ProviderToolBlock); ok && last.Data["type"] == "server_tool_use" {
+		last := content[len(content)-1]
+		_, ownCall := last.(ToolUseBlock)
+		if tool, ok := last.(ProviderToolBlock); ownCall || ok && tool.Data["type"] == "server_tool_use" {
 			content = content[:len(content)-1]
 		}
 	}

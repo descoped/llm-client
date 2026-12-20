@@ -899,6 +899,17 @@ impl ResponsesStreamTranslator {
                     });
                 }
             }
+            // Unary joins the parts of a summary with a line break; so does the stream (spec §7).
+            "response.reasoning_summary_part.added" => {
+                if val
+                    .get("summary_index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+                    > 0
+                {
+                    chunks.push(StreamingChunk::ThinkingDelta { text: "\n".into() });
+                }
+            }
             "response.reasoning_summary_text.delta" => {
                 if let Some(delta) = val.get("delta").and_then(Value::as_str)
                     && !delta.is_empty()

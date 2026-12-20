@@ -894,6 +894,11 @@ def _is_json_object(raw: str) -> bool:
         return False
 
 
+# The finish reasons of an answer that may stop in the middle of a tool call: at the token limit,
+# or where a content filter cut it (spec §7).
+_ENDS_MID_CALL = ("length", "content_filter")
+
+
 def _map_chat_finish_reason(raw: Any) -> FinishReason:
     if raw is None or raw == "stop":
         return FinishReasonEndTurn()
@@ -925,7 +930,7 @@ def _parse_chat_body(
         else None
     )
     raw_fr = choice.get("finish_reason") if choice is not None else None
-    is_length = raw_fr == "length"
+    is_cut_off = raw_fr in _ENDS_MID_CALL
 
     if choice is not None:
         msg = choice.get("message")
@@ -947,7 +952,7 @@ def _parse_chat_body(
                         if not isinstance(tc, dict):
                             continue
                         # Only the last call can be cut off (spec §7).
-                        cut_off = is_length and i == len(tcs) - 1
+                        cut_off = is_cut_off and i == len(tcs) - 1
                         raw_id = tc.get("id")
                         tc_id = raw_id if isinstance(raw_id, str) else ""
                         func = tc.get("function")
@@ -1177,7 +1182,9 @@ class _ChatStreamTranslator:
             if isinstance(raw_fr, str):
                 if self._open_tool is not None:
                     self._open_tool = None
-                    if raw_fr != "length" or _is_json_object("".join(self._open_tool_args)):
+                    if raw_fr not in _ENDS_MID_CALL or _is_json_object(
+                        "".join(self._open_tool_args)
+                    ):
                         chunks.append(ToolUseStopChunk())
                 chunks.extend(self._take_reasoning_details())
                 self._finish_emitted = True

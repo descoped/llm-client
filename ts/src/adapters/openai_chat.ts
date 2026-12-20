@@ -939,6 +939,14 @@ function parseOpenRouterRoute(root: Record<string, unknown>): UpstreamRoute | un
   return undefined;
 }
 
+/**
+ * Whether an answer with this finish reason may stop in the middle of a tool call: at the token limit, or
+ * where a content filter cut it (spec §7).
+ */
+function endsMidCall(finishReason: string | undefined): boolean {
+  return finishReason === "length" || finishReason === "content_filter";
+}
+
 function mapChatFinishReason(raw: string | undefined): FinishReason {
   switch (raw) {
     case undefined:
@@ -1001,7 +1009,7 @@ function parseChatBody(val: unknown, fallbackModel: string, isOpenRouter: boolea
             continue;
           }
           // Only the last call can be cut off (spec §7).
-          const cutOff = rawFinishReason === "length" && i === tcs.length - 1;
+          const cutOff = endsMidCall(rawFinishReason) && i === tcs.length - 1;
           const id = asString(tc["id"]) ?? "";
           const func = asRecord(tc["function"]);
           const name = asString(func?.["name"]) ?? "";
@@ -1270,10 +1278,9 @@ class ChatStreamTranslator {
       const frStr = asString(choice["finish_reason"]);
       if (frStr !== undefined) {
         if (this.#openTool !== undefined) {
-          const truncatedOnLength =
-            frStr === "length" && !isCompleteJsonObject(this.#openTool.args);
+          const cutOff = endsMidCall(frStr) && !isCompleteJsonObject(this.#openTool.args);
           this.#openTool = undefined;
-          if (!truncatedOnLength) {
+          if (!cutOff) {
             chunks.push({ kind: "tool_use_stop" });
           }
         }

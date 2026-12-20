@@ -396,6 +396,71 @@
       }
     },
     {
+      "id": "wire/openai-chat/unary-content-filter-cuts-tool-call",
+      "description": "A content filter that stops the answer in the middle of a tool call drops that call and reports filtered",
+      "mode": "unary",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-compat" },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Weather" }] }],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Weather",
+            "input_schema": {
+              "type": "object",
+              "properties": { "city": { "type": "string" } },
+              "required": ["city"],
+              "additionalProperties": false
+            }
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "model": "gpt-6-luna",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "Let me look.",
+                    "tool_calls": [
+                      {
+                        "id": "call_cf2",
+                        "type": "function",
+                        "function": { "name": "get_weather", "arguments": "{\"city\":" }
+                      }
+                    ]
+                  },
+                  "finish_reason": "content_filter"
+                }
+              ],
+              "usage": { "prompt_tokens": 11, "completion_tokens": 8 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "Let me look." }],
+          "finish_reason": { "kind": "filtered", "reason": { "kind": "safety" } },
+          "usage": { "input_tokens": 11, "output_tokens": 8, "cached_tokens": 0 },
+          "model_id": "gpt-6-luna"
+        }
+      }
+    },
+    {
       "id": "wire/openai-chat/streaming-content-filter-with-tool-call",
       "description": "Chat Completions stream with a complete tool call and finish_reason content_filter keeps the tool_use and reports filtered safety, as unary does",
       "mode": "stream",
@@ -455,6 +520,73 @@
           "content": [
             { "kind": "tool_use", "id": "call_cf1", "name": "get_weather", "input": { "city": "Oslo" } }
           ],
+          "finish_reason": { "kind": "filtered", "reason": { "kind": "safety" } },
+          "usage": { "input_tokens": 11, "output_tokens": 8, "cached_tokens": 0 },
+          "model_id": "gpt-6-luna"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/streaming-content-filter-cuts-tool-call",
+      "description": "The stream of an answer a content filter stopped in the middle of a tool call gives the same response as unary",
+      "mode": "stream",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-compat" },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Weather" }] }],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Weather",
+            "input_schema": {
+              "type": "object",
+              "properties": { "city": { "type": "string" } },
+              "required": ["city"],
+              "additionalProperties": false
+            }
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Let me look.\"},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_cf2\",\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"arguments\":\"{\\\"city\\\":\"}}]},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"content_filter\"}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":8}}\n\n"
+              },
+              { "data": "data: [DONE]\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          { "kind": "model_id", "model": "gpt-6-luna" },
+          { "kind": "model_id", "model": "gpt-6-luna" },
+          { "kind": "text_delta", "text": "Let me look." },
+          { "kind": "model_id", "model": "gpt-6-luna" },
+          { "kind": "tool_use_start", "id": "call_cf2", "name": "get_weather" },
+          { "kind": "tool_use_delta", "partial_args": "{\"city\":" },
+          { "kind": "model_id", "model": "gpt-6-luna" },
+          { "kind": "message_delta", "finish_reason": { "kind": "filtered", "reason": { "kind": "safety" } } },
+          { "kind": "message_delta", "usage": { "input_tokens": 11, "output_tokens": 8, "cached_tokens": 0 } }
+        ],
+        "response": {
+          "content": [{ "kind": "text", "text": "Let me look." }],
           "finish_reason": { "kind": "filtered", "reason": { "kind": "safety" } },
           "usage": { "input_tokens": 11, "output_tokens": 8, "cached_tokens": 0 },
           "model_id": "gpt-6-luna"

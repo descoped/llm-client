@@ -146,6 +146,17 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **All five languages:** `dispatch` on `anthropic` leaves out a tool call that `max_tokens` cut off, as a stream
+  already did. Anthropic sends such a call with the fields it had finished and no sign that the others are missing, so
+  a caller could run a tool with half its input.
+- **All five languages:** a tool call that a content filter cut off on `openai_compatible` or `openrouter` is left out
+  and the answer is `filtered`, instead of failing with `parse`.
+- **All five languages:** a stream from `openai` puts a line break between the parts of a reasoning summary, as
+  `dispatch` does. Until now it ran them together.
+- **TypeScript, Python, Java and Go:** a `thinking` block that holds only another provider's signature is not sent to
+  `openai` as an empty `reasoning` item. Rust already left it out.
+- **TypeScript:** a retry policy whose `decide` returns a promise ends the call with `internal`. Until now the promise
+  was read as `stop`, so an `async` policy never retried and nothing said why.
 - **Rust:** an `http` error names what went wrong, such as an unknown host, a refused connection or an untrusted
   certificate. Until now it said only "error sending request".
 - **All five languages:** a Gemini answer that stopped at the token limit of one request before it was complete
