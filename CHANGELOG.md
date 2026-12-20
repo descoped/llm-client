@@ -19,6 +19,9 @@ All notable changes to `descoped/llm-client` are documented here.
   - An absent field means the provider does not publish it, never that the model lacks it, and no call is refused because
     of a published fact.
   - Java's `ModelInfo` has a new canonical constructor, and `new ModelInfo(id)` for an entry with only an id.
+- **All five languages:** one line of a stream may be 32 MiB (`MAX_SSE_LINE_BYTES`) instead of 1 MiB, the same as one
+  event. Vendors send a whole event as one line, so a file or an image over about 750 kB from Gemini ended
+  `dispatch_stream` with `parse`, while `dispatch` accepted the same answer.
 - **Breaking in Go:** both methods of `LlmObserver` take the caller's `context.Context` as their first argument, so an
   observer can place a call under the trace span or request id of the code that made it. Add the argument to your
   observers. The other four languages already see the caller's context in both callbacks, and the spec now says so.

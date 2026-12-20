@@ -596,7 +596,7 @@ final class SecurityAndRegressionTest {
             assertEquals("us-central1", okAdc.location());
         }
 
-        // 3. Exact 1 MiB SSE line ending with CRLF passes; 1 MiB + 1 byte fails.
+        // 3. An SSE line of exactly the cap ending with CRLF passes; one byte more fails.
         SseParser parser = new SseParser();
         byte[] exact = new byte[SseParser.MAX_SSE_LINE_BYTES + 4];
         byte[] prefix = "data: ".getBytes(StandardCharsets.UTF_8);

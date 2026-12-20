@@ -58,18 +58,27 @@
       }
     },
     {
-      "id": "vectors/sse/err-line-exceeds-1mib",
-      "description": "Single SSE line exceeding 1,048,576 bytes fails closed with parse error",
-      "generated": { "line_bytes": 1048577, "lines": 1, "terminated": true },
+      "id": "vectors/sse/line-of-32mib-accepted",
+      "description": "A line of exactly 33,554,432 bytes is read whole: a vendor sends a file or an image as one data line",
+      "generated": { "line_bytes": 33554432, "lines": 1, "terminated": true },
+      "expected": {
+        "ok": true,
+        "event_data_bytes": [33554426]
+      }
+    },
+    {
+      "id": "vectors/sse/err-line-exceeds-32mib",
+      "description": "Single SSE line exceeding 33,554,432 bytes fails closed with parse error",
+      "generated": { "line_bytes": 33554433, "lines": 1, "terminated": true },
       "expected": {
         "ok": false,
         "error_kind": "parse"
       }
     },
     {
-      "id": "vectors/sse/err-unterminated-line-exceeds-1mib",
-      "description": "A line that passes 1,048,576 bytes and never ends fails with parse while it is being read, before any terminator or EOF",
-      "generated": { "line_bytes": 1048577, "lines": 1, "terminated": false },
+      "id": "vectors/sse/err-unterminated-line-exceeds-32mib",
+      "description": "A line that passes 33,554,432 bytes and never ends fails with parse while it is being read, before any terminator or EOF",
+      "generated": { "line_bytes": 33554433, "lines": 1, "terminated": false },
       "expected": {
         "ok": false,
         "error_kind": "parse"
@@ -77,7 +86,7 @@
     },
     {
       "id": "vectors/sse/event-of-32-full-lines-accepted",
-      "description": "One event of 32 data lines at the 1 MiB line cap stays under the 33,554,432-byte event cap and is flushed whole",
+      "description": "One event of 32 data lines of 1 MiB each stays under the 33,554,432-byte event cap and is flushed whole",
       "generated": { "line_bytes": 1048576, "lines": 32, "terminated": true },
       "expected": {
         "ok": true,

@@ -1,6 +1,8 @@
 use crate::error::LlmProviderError;
 
-pub const MAX_SSE_LINE_BYTES: usize = 1_048_576;
+/// Caps one line in UTF-8 bytes, its terminator excluded; as large as an event, because vendors send
+/// a whole event as one `data:` line (spec §3).
+pub const MAX_SSE_LINE_BYTES: usize = 33_554_432;
 
 /// Caps one event's data (its `data:` values joined with `\n`) in UTF-8 bytes; equal to the
 /// unary body cap so a stream accepts every response that `dispatch` accepts (spec §3).
@@ -22,7 +24,7 @@ impl From<SseParseError> for LlmProviderError {
     fn from(err: SseParseError) -> Self {
         match err {
             SseParseError::LineTooLong => {
-                LlmProviderError::parse("SSE line exceeded maximum length of 1,048,576 bytes")
+                LlmProviderError::parse("SSE line exceeded maximum length of 33,554,432 bytes")
             }
             SseParseError::EventTooLarge => {
                 LlmProviderError::parse("SSE event data exceeded maximum size of 33,554,432 bytes")

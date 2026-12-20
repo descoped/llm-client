@@ -32,7 +32,7 @@ Files under `tck/vectors/` hold deterministic test cases that each language exec
 | `retry-policy.json` | Shipped policy construction and `decide` (budgets, equal-jitter backoff with a fixed `random`, long hints, `max_elapsed`), `retry-after-ms` and `Retry-After` delay hints, and the `429` reason per provider kind. |
 | `safe-headers.json` | `capture_safe_headers` allowlist matching, secret omission, duplicate value joining, and `<non-ascii>` rendering. |
 | `schema-dialect.json` | `validate_dialect` (each refused keyword, format, `$ref` rule and limit, at its JSON pointer), OpenAI `is_strict_conformant`, and `coerce_via_tool_use` / `extract_coerced_response` round-trips. |
-| `sse-parser.json` | LF and CRLF framing, split chunks and split characters, multi-line `data:`, comments, BOM handling, EOF flush, `>1 MiB` line refusal (also for a line that never ends), and the 32 MiB event cap. |
+| `sse-parser.json` | LF and CRLF framing, split chunks and split characters, multi-line `data:`, comments, BOM handling, EOF flush, `>32 MiB` line refusal (also for a line that never ends), and the 32 MiB event cap. |
 | `stream-aggregator.json` | `StreamAggregator` state machine, split deltas, signed thinking, tool-use promotion, and `AggregatorError` variants. |
 
 ## Layer 2 wire scenarios and loopback server

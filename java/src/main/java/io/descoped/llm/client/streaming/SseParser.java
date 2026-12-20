@@ -11,15 +11,18 @@ import java.util.Objects;
 /**
  * Incremental bounded WHATWG-subset SSE parser ({@code spec/v0.1.md} §3).
  *
- * <p>Enforces {@link #MAX_SSE_LINE_BYTES} (1 MiB) excluding the trailing {@code \r\n} or {@code \n}
- * terminator so exact 1 MiB CRLF lines succeed while 1 MiB + 1 byte fails immediately with
+ * <p>Enforces {@link #MAX_SSE_LINE_BYTES} (32 MiB) excluding the trailing {@code \r\n} or {@code \n}
+ * terminator so exact 32 MiB CRLF lines succeed while 32 MiB + 1 byte fails immediately with
  * {@link SseParseError#LINE_TOO_LONG}, and {@link #MAX_SSE_EVENT_BYTES} (32 MiB) on one event's
  * data so a stream of {@code data:} lines with no blank line fails with {@link
  * SseParseError#EVENT_TOO_LARGE}.
  */
 public final class SseParser {
-    /** Maximum line length in UTF-8 bytes excluding line terminator (1 MiB). */
-    public static final int MAX_SSE_LINE_BYTES = 1_048_576;
+    /**
+     * Maximum line length in UTF-8 bytes, its terminator excluded (32 MiB): as large as an event,
+     * because vendors send a whole event as one {@code data:} line.
+     */
+    public static final int MAX_SSE_LINE_BYTES = 33_554_432;
 
     /**
      * Maximum UTF-8 bytes of one event's data (its {@code data:} values joined with {@code \n}),
@@ -44,7 +47,7 @@ public final class SseParser {
      *
      * @param bytes raw wire bytes
      * @return list of completed SSE events
-     * @throws io.descoped.llm.client.error.SseParseException if any line exceeds 1 MiB or an event's
+     * @throws io.descoped.llm.client.error.SseParseException if any line exceeds 32 MiB or an event's
      *     data exceeds 32 MiB
      */
     public List<SseEvent> pushBytes(byte[] bytes) {
@@ -59,7 +62,7 @@ public final class SseParser {
      * @param offset start offset
      * @param length number of bytes
      * @return list of completed SSE events
-     * @throws io.descoped.llm.client.error.SseParseException if any line exceeds 1 MiB or an event's
+     * @throws io.descoped.llm.client.error.SseParseException if any line exceeds 32 MiB or an event's
      *     data exceeds 32 MiB
      */
     public List<SseEvent> pushBytes(byte[] bytes, int offset, int length) {
@@ -104,7 +107,7 @@ public final class SseParser {
      * Flushes any buffered unterminated line and buffered event at EOF.
      *
      * @return remaining SSE events
-     * @throws io.descoped.llm.client.error.SseParseException if the buffered line exceeds 1 MiB or
+     * @throws io.descoped.llm.client.error.SseParseException if the buffered line exceeds 32 MiB or
      *     the event's data exceeds 32 MiB
      */
     public List<SseEvent> finish() {

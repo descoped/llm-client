@@ -1,7 +1,11 @@
 import { LlmClientError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
 
-export const MAX_SSE_LINE_BYTES = 1_048_576;
+/**
+ * Caps one line in UTF-8 bytes, its terminator excluded; as large as an event, because vendors send
+ * a whole event as one `data:` line (spec §3).
+ */
+export const MAX_SSE_LINE_BYTES = 33_554_432;
 
 /**
  * Caps one event's data (its `data:` values joined with `\n`) in UTF-8 bytes; equal to the unary
@@ -21,7 +25,7 @@ export type SseParseError =
 function formatSseParseError(error: SseParseError): string {
   switch (error.kind) {
     case "line_too_long":
-      return "SSE line exceeded maximum length of 1,048,576 bytes";
+      return "SSE line exceeded maximum length of 33,554,432 bytes";
     case "event_too_large":
       return "SSE event data exceeded maximum size of 33,554,432 bytes";
     default:
