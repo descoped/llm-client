@@ -1,7 +1,7 @@
 ---
 title: TypeScript
 description: TypeScript and Node 24 idioms and runnable examples for providers, requests, streaming, errors, cancellation and observers.
-order: 24
+order: 25
 section: Languages
 ---
 
@@ -227,6 +227,34 @@ console.log(reply?.text);
 
 ```text
 The quick brown fox jumps.
+```
+
+## Images
+
+See [Images](images.md) for the request, what each provider takes, changing an image, and refusals.
+
+`provider.imageGenerator` is an optional property, `undefined` when the provider makes no images.
+
+```ts
+import { writeFile } from "node:fs/promises";
+import { openai } from "@descoped/llm-client";
+
+using provider = openai(process.env.OPENAI_API_KEY!);
+const reply = await provider.imageGenerator?.generateImage({
+  model: "gpt-image-2.5-flare",
+  prompt: "A red bicycle against a white wall",
+  quality: "low",
+  output_format: "jpeg",
+});
+const image = reply?.images[0];
+if (image) {
+  await writeFile("bicycle.jpg", image.data);
+  console.log(image.media_type);
+}
+```
+
+```text
+image/jpeg
 ```
 
 ## Streaming

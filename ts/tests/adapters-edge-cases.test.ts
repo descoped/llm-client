@@ -26,6 +26,7 @@ import {
   type JsonValue,
   type LlmProvider,
   type ReasoningField,
+  type ImageRequest,
   type TranscriptionRequest,
 } from "../src/index.js";
 
@@ -1531,6 +1532,30 @@ describe("adapter, egress, schema, and credential edge cases", () => {
     }
   });
 
+  it("generateImage refuses a request of the wrong types", async () => {
+    const profile = ProviderProfile.create({
+      id: "image-types",
+      kind: "openai_compatible",
+      base_url: "http://127.0.0.1:1",
+    });
+    using provider = createProvider(profile);
+    for (const fields of [
+      { prompt: 1 },
+      { size: "1024x1024" },
+      { size: { width: 1024 } },
+      { size: { width: 1.5, height: 1 } },
+      { count: "2" },
+      { output_format: "gif" },
+      { background: 1 },
+      { images: "iVBORw0KGgo=" },
+    ]) {
+      const request = { model: "m", prompt: "a circle", ...fields } as unknown as ImageRequest;
+      await expect(provider.imageGenerator?.generateImage(request)).rejects.toMatchObject({
+        kind: "configuration",
+      });
+    }
+  });
+
   it("embed refuses inputs that are not texts and dimensions that are not whole", async () => {
     const profile = ProviderProfile.create({
       id: "embed-types",
@@ -1582,12 +1607,15 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         let cassette;
         let embedder;
         let transcriber;
+        let imageGenerator;
         {
           using recorder = new RecordingProvider(inner);
           embedder = recorder.embedder;
           expect(embedder).toBe(inner.embedder);
           transcriber = recorder.transcriber;
           expect(transcriber).toBe(inner.transcriber);
+          imageGenerator = recorder.imageGenerator;
+          expect(imageGenerator).toBe(inner.imageGenerator);
           const resp = await recorder.dispatch(req);
           expect(resp.content).toEqual([{ kind: "text", text: "recorded" }]);
           cassette = recorder.toCassette("close-test");
@@ -1602,6 +1630,9 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         await expect(transcriber?.transcribe({ model: "m", audio })).rejects.toMatchObject({
           kind: "configuration",
         });
+        await expect(
+          imageGenerator?.generateImage({ model: "m", prompt: "a circle" }),
+        ).rejects.toMatchObject({ kind: "configuration" });
         await expect(inner.dispatch(req)).rejects.toSatisfy(
           (e: unknown) => e instanceof LlmClientError && e.kind === "configuration",
         );

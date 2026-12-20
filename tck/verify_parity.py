@@ -24,7 +24,7 @@ VALID_PROVIDER_KINDS = {
     "openrouter",
 }
 VALID_LANGUAGES = {"rust", "ts", "python", "java", "go"}
-VALID_MODES = {"unary", "stream", "list_models", "embed", "transcribe"}
+VALID_MODES = {"unary", "stream", "list_models", "embed", "transcribe", "generate_image"}
 VALID_OUTCOMES = {"ok", "error", "abandoned", "absent"}
 
 

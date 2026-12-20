@@ -146,6 +146,17 @@ func (p *OpenAIResponsesProvider) transcriptionsURL(string) (string, error) {
 	return base + "/v1/audio/transcriptions", nil
 }
 
+func (p *OpenAIResponsesProvider) imageURL(req ImageRequest) (string, error) {
+	base := OpenAIDefaultBaseURL
+	if p.profile.BaseURL() != nil {
+		base = *p.profile.BaseURL()
+	}
+	if len(req.Images) > 0 {
+		return base + "/v1/images/edits", nil
+	}
+	return base + "/v1/images/generations", nil
+}
+
 func (p *OpenAIResponsesProvider) embeddingsURL(string) (string, error) {
 	base := OpenAIDefaultBaseURL
 	if p.profile.BaseURL() != nil {
@@ -334,6 +345,21 @@ func (p *OpenAIResponsesProvider) Transcriber() (Transcriber, bool) {
 		classifyError: classifyOpenAIError,
 		read: func(raw []byte, model string) (*TranscriptionResponse, error) {
 			return parseOpenAITranscript(raw, model, false)
+		},
+	}, true
+}
+
+func (p *OpenAIResponsesProvider) ImageGenerator() (ImageGenerator, bool) {
+	return &httpImageGenerator{
+		kind:          p.Kind(),
+		egress:        p.egress,
+		checkOpen:     p.checkOpen,
+		url:           p.imageURL,
+		body:          openAIImageBody,
+		applyHeaders:  p.applyHeaders,
+		classifyError: classifyImageError(classifyOpenAIError),
+		read: func(raw []byte, model string) (*ImageResponse, error) {
+			return parseOpenAIImages(raw, model, false)
 		},
 	}, true
 }

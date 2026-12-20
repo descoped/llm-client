@@ -971,12 +971,16 @@ pub struct TranscriptionUsage {
 impl TranscriptionUsage {
     /// The token counts; `None` when the provider reports none.
     pub(crate) fn tokens(self) -> Option<TokenUsage> {
-        (self.input_tokens.is_some() || self.output_tokens.is_some()).then(|| TokenUsage {
-            input_tokens: self.input_tokens.unwrap_or(0),
-            output_tokens: self.output_tokens.unwrap_or(0),
-            ..TokenUsage::default()
-        })
+        token_usage(self.input_tokens, self.output_tokens)
     }
+}
+
+fn token_usage(input_tokens: Option<u64>, output_tokens: Option<u64>) -> Option<TokenUsage> {
+    (input_tokens.is_some() || output_tokens.is_some()).then(|| TokenUsage {
+        input_tokens: input_tokens.unwrap_or(0),
+        output_tokens: output_tokens.unwrap_or(0),
+        ..TokenUsage::default()
+    })
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -999,6 +1003,209 @@ pub struct TranscriptionResponse {
     /// `None` when the provider reports no count.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<TranscriptionUsage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream_route: Option<UpstreamRoute>,
+}
+
+/// The size of an image in pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImageSize {
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageBackground {
+    Opaque,
+    Transparent,
+}
+
+impl ImageBackground {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Opaque => "opaque",
+            Self::Transparent => "transparent",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageFormat {
+    Png,
+    Jpeg,
+    Webp,
+}
+
+impl ImageFormat {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Jpeg => "jpeg",
+            Self::Webp => "webp",
+        }
+    }
+}
+
+/// An image to make or to change with `ImageGenerator::generate_image` (`spec/v0.1.md` §7.4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImageRequest {
+    pub model: String,
+    /// What the image shows, or what to change.
+    pub prompt: String,
+    /// Images to edit or to work from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<MediaSource>,
+    /// The size in pixels. Gemini takes `aspect_ratio` and `resolution` instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<ImageSize>,
+    /// The shape, such as `16:9`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aspect_ratio: Option<String>,
+    /// The size class that goes with a shape, such as `2K`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution: Option<String>,
+    /// In the provider's own words, such as `low` or `high`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quality: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<ImageBackground>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_format: Option<ImageFormat>,
+    /// How many images to make; the provider decides when it is left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
+}
+
+impl ImageRequest {
+    pub fn new(model: impl Into<String>, prompt: impl Into<String>) -> Self {
+        Self {
+            model: model.into(),
+            prompt: prompt.into(),
+            images: Vec::new(),
+            size: None,
+            aspect_ratio: None,
+            resolution: None,
+            quality: None,
+            background: None,
+            output_format: None,
+            count: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_images(mut self, images: impl IntoIterator<Item = MediaSource>) -> Self {
+        self.images = images.into_iter().collect();
+        self
+    }
+
+    #[must_use]
+    pub fn with_size(mut self, width: u32, height: u32) -> Self {
+        self.size = Some(ImageSize { width, height });
+        self
+    }
+
+    #[must_use]
+    pub fn with_aspect_ratio(mut self, aspect_ratio: impl Into<String>) -> Self {
+        self.aspect_ratio = Some(aspect_ratio.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_resolution(mut self, resolution: impl Into<String>) -> Self {
+        self.resolution = Some(resolution.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_quality(mut self, quality: impl Into<String>) -> Self {
+        self.quality = Some(quality.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_background(mut self, background: ImageBackground) -> Self {
+        self.background = Some(background);
+        self
+    }
+
+    #[must_use]
+    pub fn with_output_format(mut self, output_format: ImageFormat) -> Self {
+        self.output_format = Some(output_format);
+        self
+    }
+
+    #[must_use]
+    pub fn with_count(mut self, count: u32) -> Self {
+        self.count = Some(count);
+        self
+    }
+}
+
+/// One image: the bytes of a file. Its JSON form has them as base64.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GeneratedImage {
+    pub media_type: String,
+    #[serde(with = "base64_bytes")]
+    pub data: Vec<u8>,
+}
+
+impl std::fmt::Debug for GeneratedImage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GeneratedImage")
+            .field("media_type", &self.media_type)
+            .field("data", &format_args!("<{} bytes>", self.data.len()))
+            .finish()
+    }
+}
+
+mod base64_bytes {
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub(super) fn serialize<S: Serializer>(data: &[u8], to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_str(&STANDARD.encode(data))
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<u8>, D::Error> {
+        let text = String::deserialize(from)?;
+        STANDARD.decode(text).map_err(serde::de::Error::custom)
+    }
+}
+
+/// What the provider counted for one `generate_image` call.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImageUsage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_tokens: Option<u64>,
+}
+
+impl ImageUsage {
+    /// The token counts; `None` when the provider reports none.
+    pub(crate) fn tokens(self) -> Option<TokenUsage> {
+        token_usage(self.input_tokens, self.output_tokens)
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImageResponse {
+    /// Never empty. A provider may make fewer than `count`.
+    pub images: Vec<GeneratedImage>,
+    /// The model the provider names in its answer; `None` when it names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// `None` when the provider reports no count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<ImageUsage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upstream_route: Option<UpstreamRoute>,
 }

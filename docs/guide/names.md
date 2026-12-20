@@ -2,7 +2,7 @@
 title: Names across languages
 description: >-
   The main llm-client type, factory, method, option and error names across Rust, TypeScript, Python, Java, Kotlin and Go.
-order: 22
+order: 23
 section: Languages
 ---
 
@@ -74,6 +74,7 @@ closing methods and scoped resource syntax.
 | Streaming call | `dispatch_stream` | `dispatchStream` | `dispatch_stream` | `dispatchStream` | `DispatchStream` |
 | Embeddings of the provider | `embedder()` (`Option`) | `embedder` (optional property) | `embedder()` (or `None`) | `embedder()` (`Optional`) | `Embedder()` (and a `bool`) |
 | Speech to text of the provider | `transcriber()` (`Option`) | `transcriber` (optional property) | `transcriber()` (or `None`) | `transcriber()` (`Optional`) | `Transcriber()` (and a `bool`) |
+| Images of the provider | `image_generator()` (`Option`) | `imageGenerator` (optional property) | `image_generator()` (or `None`) | `imageGenerator()` (`Optional`) | `ImageGenerator()` (and a `bool`) |
 | List models | `list_models` | `listModels` | `list_models` | `listModels` | `ListModels` |
 | Preflight validation | `preflight_check` | `preflightCheck` | `preflight_check` | `Preflight.check` | `PreflightCheck` |
 | Close or dispose | `Drop` | `close()`, `[Symbol.dispose]()` | `aclose()`, `async with` | `close()` (`AutoCloseable`) | `Close()` (`io.Closer`) |
@@ -175,8 +176,8 @@ Java's `ModelRouter`, `ResolvedModelRoute` and `CatalogReconciliation` live in `
 
 ## Embeddings
 
-Go's `LlmProvider` interface has the methods `Embedder` and `Transcriber`. Embed the struct `ChatOnly` in a provider of
-your own that has neither; in the other languages the default is none.
+Go's `LlmProvider` interface has the methods `Embedder`, `Transcriber` and `ImageGenerator`. Embed the struct `ChatOnly`
+in a provider of your own that has none of them; in the other languages the default is none.
 
 | Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
@@ -198,6 +199,21 @@ your own that has neither; in the other languages the default is none.
 | One segment | `TranscriptSegment` | `TranscriptSegment` | `TranscriptSegment` | `TranscriptSegment` | `TranscriptSegment` |
 | One word | `TranscriptWord` | `TranscriptWord` | `TranscriptWord` | `TranscriptWord` | `TranscriptWord` |
 | Counts | `TranscriptionUsage` | `TranscriptionUsage` | `TranscriptionUsage` | `TranscriptionUsage` | `*TranscriptionUsage` |
+
+## Images
+
+| Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
+| --- | --- | --- | --- | --- | --- |
+| Interface | `ImageGenerator` | `ImageGenerator` | `ImageGenerator` | `ImageGenerator` | `ImageGenerator` |
+| Call | `generate_image` | `generateImage` | `generate_image` | `generateImage` | `GenerateImage` |
+| Request | `ImageRequest::new` + `with_*` | `ImageRequest` | `ImageRequest(...)` | `ImageRequest.builder(...)` | `ImageRequest{...}` |
+| Size | `ImageSize` | `ImageSize` | `ImageSize` | `ImageSize` | `*ImageSize` |
+| Background | `ImageBackground` | `ImageBackground` | `ImageBackground` | `ImageBackground` | `*ImageBackground` |
+| Format | `ImageFormat` | `ImageFormat` | `ImageFormat` | `ImageFormat` | `*ImageFormat` |
+| Response | `ImageResponse` | `ImageResponse` | `ImageResponse` | `ImageResponse` | `ImageResponse` |
+| One image | `GeneratedImage` | `GeneratedImage` | `GeneratedImage` | `GeneratedImage` | `GeneratedImage` |
+| Its bytes | `Vec<u8>` | `Uint8Array` | `bytes` | `byte[]` | `[]byte` |
+| Counts | `ImageUsage` | `ImageUsage` | `ImageUsage` | `ImageUsage` | `*ImageUsage` |
 
 ## Structured output helpers
 

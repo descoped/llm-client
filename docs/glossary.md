@@ -84,6 +84,11 @@ The closed `FinishReason` value on `LlmResponse` stating why generation stopped 
 `stop_sequence`, `tool_use`, `paused`, or `filtered` with a `SafetyCategory`). Both unary and streaming paths normalize
 `end_turn` to `tool_use` when the response contains tool calls. See [Responses](guide/responses.md).
 
+## Image generation
+
+Making an image from a text, or changing images. A provider's `ImageGenerator` does it. See
+[Images](guide/images.md).
+
 ## Limiter
 
 The optional `ClientOptions.limiter` that admits each HTTP attempt before it is sent and is told how it ended. It may

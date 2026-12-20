@@ -220,11 +220,21 @@ public final class HttpEgress implements AutoCloseable {
             return new CallSpec(Operation.TRANSCRIBE, model, System.nanoTime());
         }
 
+        /**
+         * A {@code generate_image} call.
+         *
+         * @param model the requested model
+         * @return the call
+         */
+        public static CallSpec generateImage(String model) {
+            return new CallSpec(Operation.GENERATE_IMAGE, model, System.nanoTime());
+        }
+
         /** The most bytes a {@code 2xx} body of this call may have (spec section 6.1). */
         int bodyLimit() {
             return switch (operation) {
                 case DISPATCH, DISPATCH_STREAM, LIST_MODELS, TRANSCRIBE -> MAX_RESPONSE_BODY_BYTES;
-                case EMBED -> MAX_DATA_RESPONSE_BODY_BYTES;
+                case EMBED, GENERATE_IMAGE -> MAX_DATA_RESPONSE_BODY_BYTES;
             };
         }
     }

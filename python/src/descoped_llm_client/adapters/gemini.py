@@ -16,6 +16,7 @@ from descoped_llm_client.adapters._common import (
     json_body,
     json_in_string,
     non_empty_str,
+    read_answer,
     set_options,
     sum_token_counts,
 )
@@ -26,6 +27,12 @@ from descoped_llm_client.adapters._embeddings import (
     gemini_text_too_long,
     parse_gemini_embeddings,
 )
+from descoped_llm_client.adapters._images import (
+    HttpImageGenerator,
+    ImageConnection,
+    read_gemini_images,
+)
+from descoped_llm_client.adapters._images import gemini_body as gemini_image_body
 from descoped_llm_client.adapters._transcription import (
     HttpTranscriber,
     TranscriptionConnection,
@@ -48,6 +55,7 @@ from descoped_llm_client.provider import (
     CancellationToken,
     ClientOptions,
     Embedder,
+    ImageGenerator,
     LlmProvider,
     Transcriber,
     coerce_request,
@@ -283,6 +291,25 @@ class GeminiProvider(LlmProvider):
                 classify_error=_classify_gemini_error,
                 read=lambda raw_body, _model: parse_gemini_transcript(
                     raw_body, _map_gemini_finish_reason
+                ),
+            )
+        )
+
+    def image_generator(self) -> ImageGenerator | None:
+        """None when the credential is `gcp_adc` (spec §7.4)."""
+        if isinstance(self._credential, GcpAdcCredential):
+            return None
+        return HttpImageGenerator(
+            ImageConnection(
+                kind=self.kind(),
+                egress=self._egress,
+                is_closed=lambda: self._closed,
+                url=lambda request: self._endpoint_url(request.model, stream=False),
+                headers=self._auth_headers,
+                body=gemini_image_body,
+                classify_error=_classify_gemini_error,
+                read=lambda raw_body, _model: read_gemini_images(
+                    read_answer(raw_body, "image"), _map_gemini_finish_reason
                 ),
             )
         )

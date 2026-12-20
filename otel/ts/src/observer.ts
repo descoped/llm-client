@@ -160,6 +160,7 @@ export class OpenTelemetryObserver implements LlmObserver {
       case "dispatch":
       case "dispatch_stream":
       case "transcribe":
+      case "generate_image":
         this.#measure(event, attributes);
         break;
       case "embed":
@@ -272,6 +273,8 @@ function operationName(operation: Operation, kind: ProviderKind): string {
       return "embeddings";
     case "transcribe":
       return kind === "gemini" ? "generate_content" : "transcription";
+    case "generate_image":
+      return kind === "gemini" ? "generate_content" : "image_generation";
     case "list_models":
       return "list_models";
     default:

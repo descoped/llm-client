@@ -1,10 +1,12 @@
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use descoped_llm_client::{
     AttemptEndEvent, CallEndEvent, CallOutcome, CancellationToken, ClientOptions, CodeExecution,
-    ComputerEnvironment, ComputerUse, ContentBlock, EmbeddingRequest, FinishReason, LlmObserver,
-    LlmProvider, LlmProviderError, LlmRequest, LlmResponse, MediaSource, Message, Operation,
-    ProviderCredential, ProviderKind, ProviderProfile, ProviderProfileParams, ProviderTool,
-    ReasoningEffort, RecordingProvider, ResilientRetry, ResponseFormat, RetrySource, Role,
-    Sampling, StreamAggregator, StreamingChunk, TokenUsage, ToolChoice, ToolDefinition,
+    ComputerEnvironment, ComputerUse, ContentBlock, EmbeddingRequest, FinishReason, ImageFormat,
+    ImageRequest, LlmObserver, LlmProvider, LlmProviderError, LlmRequest, LlmResponse, MediaSource,
+    Message, Operation, ProviderCredential, ProviderKind, ProviderProfile, ProviderProfileParams,
+    ProviderTool, ReasoningEffort, RecordingProvider, ResilientRetry, ResponseFormat, RetrySource,
+    Role, Sampling, StreamAggregator, StreamingChunk, TokenUsage, ToolChoice, ToolDefinition,
     TranscriptionRequest, create_provider,
 };
 use serde_json::{Value, json};
@@ -61,6 +63,8 @@ struct EdgeVendor {
     embedding_model: Option<&'static str>,
     /// The model of the `transcription` check (Anthropic has no speech to text).
     transcription_model: Option<&'static str>,
+    /// The model of the `image` check (Anthropic makes no images).
+    image_model: Option<&'static str>,
 }
 
 /// What a vendor returns with its reasoning that it checks again when the reply is replayed.
@@ -93,6 +97,7 @@ const ANTHROPIC_EDGES: EdgeVendor = EdgeVendor {
     reasoning_optional: false,
     embedding_model: None,
     transcription_model: None,
+    image_model: None,
 };
 
 const OPENAI_EDGES: EdgeVendor = EdgeVendor {
@@ -114,6 +119,7 @@ const OPENAI_EDGES: EdgeVendor = EdgeVendor {
     reasoning_optional: true,
     embedding_model: Some("text-embedding-3-small"),
     transcription_model: Some("gpt-transcribe"),
+    image_model: Some("gpt-image-2.5-flare"),
 };
 
 const GEMINI_EDGES: EdgeVendor = EdgeVendor {
@@ -136,6 +142,7 @@ const GEMINI_EDGES: EdgeVendor = EdgeVendor {
     reasoning_optional: false,
     embedding_model: Some("gemini-embedding-2"),
     transcription_model: Some("gemini-transcribe-1"),
+    image_model: Some("gemini-3.1-flash-lite-image"),
 };
 
 const OPENROUTER_EDGES: EdgeVendor = EdgeVendor {
@@ -158,6 +165,7 @@ const OPENROUTER_EDGES: EdgeVendor = EdgeVendor {
     reasoning_optional: true,
     embedding_model: Some("openai/text-embedding-3-small"),
     transcription_model: Some("elevenlabs/scribe-v2"),
+    image_model: Some("openai/gpt-image-2.5-flare"),
 };
 
 /// The edge checks of a provider kind, if it has them.
@@ -704,6 +712,7 @@ impl LlmObserver for RetryReporter {
             Operation::ListModels => "list_models",
             Operation::Embed => "embed",
             Operation::Transcribe => "transcribe",
+            Operation::GenerateImage => "generate_image",
         };
         let outcome = match event.outcome {
             CallOutcome::Ok => "ok",
@@ -1865,6 +1874,43 @@ async fn run_edges(
             ..TokenUsage::default()
         };
         report(target_name, model, "transcription", &[&tokens]);
+    }
+
+    // image: one image from a text, and that image changed.
+    if let Some(image_model) = vendor.image_model {
+        let generator = recorded
+            .image_generator()
+            .ok_or_else(|| fail("image", "the provider gives out no image generator".into()))?;
+        let text = |name: &str| media[name].as_str().unwrap_or_default().to_string();
+        let mut made = None;
+        let mut usages = Vec::new();
+        for prompt in ["image_prompt", "image_edit_prompt"] {
+            let mut req = ImageRequest::new(image_model, text(prompt))
+                .with_output_format(ImageFormat::Jpeg)
+                .with_images(made.take());
+            if recorded.kind() != ProviderKind::Gemini {
+                req = req.with_quality("low");
+            }
+            let resp = generator
+                .generate_image(req, &cancel)
+                .await
+                .map_err(|e| fail("image", format!("{prompt} failed: {e}")))?;
+            let image = &resp.images[0];
+            if image.media_type != "image/jpeg" || !image.data.starts_with(b"\xff\xd8\xff") {
+                return Err(fail("image", format!("{prompt}: not a JPEG: {image:?}")));
+            }
+            made = Some(MediaSource::base64(
+                &image.media_type,
+                BASE64.encode(&image.data),
+            ));
+            let usage = resp.usage.ok_or_else(|| fail("image", "no usage".into()))?;
+            usages.push(TokenUsage {
+                input_tokens: usage.input_tokens.unwrap_or(0),
+                output_tokens: usage.output_tokens.unwrap_or(0),
+                ..TokenUsage::default()
+            });
+        }
+        report(target_name, model, "image", &[&usages[0], &usages[1]]);
     }
 
     // error_unknown_model and error_bad_key: vendor refusals surface as status errors.

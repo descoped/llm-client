@@ -354,6 +354,23 @@ func (p *GeminiProvider) Transcriber() (Transcriber, bool) {
 	}, true
 }
 
+// ImageGenerator returns false when the credential is gcp_adc (spec §7.4).
+func (p *GeminiProvider) ImageGenerator() (ImageGenerator, bool) {
+	if p.isVertex {
+		return nil, false
+	}
+	return &httpImageGenerator{
+		kind:          p.Kind(),
+		egress:        p.egress,
+		checkOpen:     p.checkOpen,
+		url:           func(req ImageRequest) (string, error) { return p.endpointURL(req.Model, false), nil },
+		body:          geminiImageBody,
+		applyHeaders:  p.applyHeaders,
+		classifyError: classifyGeminiError,
+		read:          parseGeminiImages,
+	}, true
+}
+
 func (p *GeminiProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 	if err := p.checkOpen(ctx); err != nil {
 		return nil, err

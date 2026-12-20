@@ -1,5 +1,5 @@
 use crate::adapters::{
-    DEFAULT_DOCUMENT_NAME, embeddings, encode_path_segment, encode_query_value,
+    DEFAULT_DOCUMENT_NAME, embeddings, encode_path_segment, encode_query_value, images,
     is_openai_quota_code, media_url, parse_openai_error, parse_openai_models_list, put,
     tool_result_output, transcription, url_citation, wire_location,
 };
@@ -11,15 +11,15 @@ use crate::egress::{
 use crate::error::{LlmProviderError, RateLimitReason};
 use crate::profile::{ProviderKind, ProviderProfile, ReasoningField};
 use crate::provider::{
-    ChunkStream, ClientOptions, Embedder, LlmProvider, Transcriber, preflight_check,
+    ChunkStream, ClientOptions, Embedder, ImageGenerator, LlmProvider, Transcriber, preflight_check,
 };
 use crate::schema::is_strict_conformant;
 use crate::sse::SseEvent;
 use crate::types::{
-    Citation, ContentBlock, EmbeddingRequest, EmbeddingResponse, FinishReason, LlmRequest,
-    LlmResponse, ModelInfo, ProviderCapability, ProviderTool, ResponseFormat, Role, SafetyCategory,
-    StreamingChunk, TokenUsage, ToolChoice, TranscriptionRequest, TranscriptionResponse,
-    TranscriptionUsage, UpstreamRoute,
+    Citation, ContentBlock, EmbeddingRequest, EmbeddingResponse, FinishReason, ImageRequest,
+    ImageResponse, ImageUsage, LlmRequest, LlmResponse, ModelInfo, ProviderCapability,
+    ProviderTool, ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice,
+    TranscriptionRequest, TranscriptionResponse, TranscriptionUsage, UpstreamRoute,
 };
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
@@ -158,7 +158,7 @@ impl Connection {
         }
     }
 
-    /// The URL of `operation`: `chat/completions`, `embeddings` or `audio/transcriptions`.
+    /// The URL of `operation`, such as `chat/completions`.
     fn endpoint_url(&self, operation: &str) -> Result<String, LlmProviderError> {
         match self.dialect {
             ChatDialect::Azure => {
@@ -306,6 +306,10 @@ impl LlmProvider for OpenAiChatProvider {
         Some(self.connection.clone())
     }
 
+    fn image_generator(&self) -> Option<Arc<dyn ImageGenerator>> {
+        Some(self.connection.clone())
+    }
+
     fn transcriber(&self) -> Option<Arc<dyn Transcriber>> {
         Some(self.connection.clone())
     }
@@ -443,6 +447,43 @@ impl LlmProvider for OpenAiChatProvider {
                     )
                 },
                 |_| None,
+            )
+            .await
+    }
+}
+
+#[async_trait::async_trait]
+impl ImageGenerator for Connection {
+    async fn generate_image(
+        &self,
+        request: ImageRequest,
+        cancel: &CancellationToken,
+    ) -> Result<ImageResponse, LlmProviderError> {
+        images::preflight(self.profile.kind(), &request, cancel)?;
+        let preferences = &self.egress.options().openrouter_provider_preferences;
+        let (operation, body) = match self.dialect {
+            ChatDialect::OpenRouter => (
+                "images",
+                images::openrouter_body(&request, preferences.as_ref()),
+            ),
+            ChatDialect::GenericCompat => {
+                ("images/generations", images::compat_body(&request, true))
+            }
+            ChatDialect::Azure => ("images/generations", images::compat_body(&request, false)),
+        };
+        let url = self.endpoint_url(operation)?;
+        let is_openrouter = self.dialect == ChatDialect::OpenRouter;
+        self.egress
+            .unary(
+                cancel,
+                &CallSpec::generate_image(&request.model),
+                |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
+                |resp| {
+                    images::refused_prompt(resp.body)
+                        .unwrap_or_else(|| self.classify_error(resp, &request.model))
+                },
+                |raw_body| images::parse_openai(raw_body, &request, is_openrouter),
+                |response| response.usage.and_then(ImageUsage::tokens),
             )
             .await
     }

@@ -13,7 +13,6 @@ import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.internal.egress.HttpEgress;
 import java.net.URI;
 import java.net.http.HttpRequest;
-import java.util.Base64;
 import java.util.Objects;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
@@ -86,13 +85,9 @@ public final class HttpTranscriber implements Transcriber {
      */
     public static @Nullable TokenUsage callUsage(TranscriptionResponse response) {
         TranscriptionUsage usage = response.usage();
-        if (usage == null || (usage.inputTokens() == null && usage.outputTokens() == null)) {
-            return null;
-        }
-        return new TokenUsage(
-                Objects.requireNonNullElse(usage.inputTokens(), 0L),
-                Objects.requireNonNullElse(usage.outputTokens(), 0L),
-                0L);
+        return usage == null
+                ? null
+                : AdapterSupport.countedTokens(usage.inputTokens(), usage.outputTokens());
     }
 
     /** The fields a provider takes; a request with another one is refused. */
@@ -164,23 +159,17 @@ public final class HttpTranscriber implements Transcriber {
                             "this provider reads the format from the file name, and the recording's"
                                     + " media type has none");
                 }
-                yield new Transcriptions.Recording(mediaType, data, decode(data));
+                yield new Transcriptions.Recording(
+                        mediaType,
+                        data,
+                        AdapterSupport.decodeBase64(data)
+                                .orElseThrow(
+                                        () ->
+                                                refused(
+                                                        "the data of a recording must be base64 and"
+                                                                + " not empty")));
             }
         };
-    }
-
-    private static byte[] decode(String data) {
-        byte[] bytes;
-        try {
-            bytes = Base64.getDecoder().decode(data);
-        } catch (IllegalArgumentException _) {
-            bytes = new byte[0];
-        }
-        // The decoder takes a text without its padding or with bits left over, which no encoder writes.
-        if (bytes.length == 0 || !Base64.getEncoder().encodeToString(bytes).equals(data)) {
-            throw refused("the data of a recording must be base64 and not empty");
-        }
-        return bytes;
     }
 
     private static LlmProviderException refused(String message) {

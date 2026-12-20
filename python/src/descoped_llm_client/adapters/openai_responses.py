@@ -33,6 +33,12 @@ from descoped_llm_client.adapters._embeddings import (
     openai_body,
     openai_text_too_long,
 )
+from descoped_llm_client.adapters._images import (
+    HttpImageGenerator,
+    ImageConnection,
+    refused_prompt,
+)
+from descoped_llm_client.adapters._images import openai_body as openai_image_body
 from descoped_llm_client.adapters._transcription import (
     HttpTranscriber,
     TranscriptionConnection,
@@ -40,6 +46,7 @@ from descoped_llm_client.adapters._transcription import (
 from descoped_llm_client.adapters._transcription import openai_body as openai_transcription_body
 from descoped_llm_client.adapters.openai_chat import (
     parse_openai_embeddings,
+    parse_openai_images,
     parse_openai_transcript,
 )
 from descoped_llm_client.credential import (
@@ -57,6 +64,7 @@ from descoped_llm_client.provider import (
     CancellationToken,
     ClientOptions,
     Embedder,
+    ImageGenerator,
     LlmProvider,
     Transcriber,
     coerce_request,
@@ -242,6 +250,27 @@ class OpenAiResponsesProvider(LlmProvider):
                 ),
                 classify_error=_classify_openai_error,
                 read=lambda raw_body, model: parse_openai_transcript(
+                    raw_body, model, is_openrouter=False
+                ),
+            )
+        )
+
+    def image_generator(self) -> ImageGenerator:
+        base = self._profile.base_url or OPENAI_DEFAULT_BASE_URL
+        return HttpImageGenerator(
+            ImageConnection(
+                kind=self.kind(),
+                egress=self._egress,
+                is_closed=lambda: self._closed,
+                url=lambda request: (
+                    f"{base}/v1/images/{'edits' if request.images else 'generations'}"
+                ),
+                headers=self._auth_headers,
+                body=openai_image_body,
+                classify_error=lambda resp, model: (
+                    refused_prompt(resp.body) or _classify_openai_error(resp, model)
+                ),
+                read=lambda raw_body, model: parse_openai_images(
                     raw_body, model, is_openrouter=False
                 ),
             )

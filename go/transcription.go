@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -71,12 +70,8 @@ func (r *TranscriptionRequest) UnmarshalJSON(data []byte) error {
 	if out.Vocabulary, err = decodeOptionalStrings(raw, "vocabulary"); err != nil {
 		return err
 	}
-	if prompt, ok := raw["prompt"]; ok && !isJSONNull(prompt) {
-		text, err := decodeExactString(prompt)
-		if err != nil {
-			return err
-		}
-		out.Prompt = &text
+	if out.Prompt, err = decodeOptionalString(raw, "prompt"); err != nil {
+		return err
 	}
 	for key, target := range map[string]*bool{"word_timestamps": &out.WordTimestamps, "speakers": &out.Speakers} {
 		asked, err := decodeOptional[bool](raw, key)
@@ -210,17 +205,10 @@ func (t *httpTranscriber) Transcribe(ctx context.Context, req TranscriptionReque
 // transcribeCallUsage is the tokens of a Transcribe call as an event and a limiter get them, nil when the
 // provider reports none.
 func transcribeCallUsage(resp *TranscriptionResponse) *TokenUsage {
-	if resp.Usage == nil || (resp.Usage.InputTokens == nil && resp.Usage.OutputTokens == nil) {
+	if resp.Usage == nil {
 		return nil
 	}
-	usage := &TokenUsage{}
-	if resp.Usage.InputTokens != nil {
-		usage.InputTokens = *resp.Usage.InputTokens
-	}
-	if resp.Usage.OutputTokens != nil {
-		usage.OutputTokens = *resp.Usage.OutputTokens
-	}
-	return usage
+	return countedTokens(resp.Usage.InputTokens, resp.Usage.OutputTokens)
 }
 
 // transcriptionFields says which fields a provider takes; a request with another one is refused.
@@ -311,9 +299,8 @@ func checkRecording(kind ProviderKind, fields transcriptionFields, audio MediaSo
 			return recording{}, NewConfigurationError(
 				"this provider reads the format from the file name, and the recording's media type has none")
 		}
-		data, err := base64.StdEncoding.Strict().DecodeString(source.Data)
-		// The decoder skips line breaks, which a base64 string has none of.
-		if err != nil || len(data) == 0 || strings.ContainsAny(source.Data, "\r\n") {
+		data, ok := decodeBase64(source.Data)
+		if !ok {
 			return recording{}, NewConfigurationError("the data of a recording must be base64 and not empty")
 		}
 		return recording{mediaType: source.MediaType, base64: source.Data, bytes: data}, nil
@@ -439,17 +426,9 @@ func jsonCallBody(body map[string]any) (callBody, error) {
 	return callBody{contentType: "application/json", content: content}, nil
 }
 
-func readTranscriptionAnswer(raw []byte) (map[string]any, error) {
-	answer, err := decodeJSONMap(raw)
-	if err != nil {
-		return nil, NewParseError(fmt.Sprintf("decode transcription: %v", err))
-	}
-	return answer, nil
-}
-
 // parseOpenAITranscript reads an answer of OpenAI's dialect.
 func parseOpenAITranscript(raw []byte, model string, isOpenRouter bool) (*TranscriptionResponse, error) {
-	answer, err := readTranscriptionAnswer(raw)
+	answer, err := readAnswer(raw, "transcription")
 	if err != nil {
 		return nil, err
 	}
@@ -504,31 +483,13 @@ func parseOpenAITranscript(raw []byte, model string, isOpenRouter bool) (*Transc
 }
 
 func parseGeminiTranscript(raw []byte, _ string) (*TranscriptionResponse, error) {
-	answer, err := readTranscriptionAnswer(raw)
+	answer, err := readAnswer(raw, "transcription")
 	if err != nil {
 		return nil, err
 	}
-	var candidate map[string]any
-	var reason *string
-	if candidates := jsonObjects(answer, "candidates"); len(candidates) > 0 {
-		candidate = candidates[0]
-		reason = nonEmptyString(candidate, "finishReason")
-	} else {
-		feedback, _ := jsonMap(answer, "promptFeedback")
-		if reason = nonEmptyString(feedback, "blockReason"); reason == nil {
-			return nil, NewParseError("the transcription answer has no candidate")
-		}
-	}
-	finish := mapGeminiFinishReason("", false)
-	if reason != nil {
-		finish = mapGeminiFinishReason(*reason, true)
-	}
-	switch f := finish.(type) {
-	case FinishReasonFiltered:
-		return nil, NewFilteredError(f.Reason)
-	case FinishReasonMaxTokens:
-		return nil, NewParseError("the transcript is cut off at the model's output limit")
-	case FinishReasonEndTurn, FinishReasonStopSequence, FinishReasonToolUse, FinishReasonPaused:
+	candidate, err := finishedGeminiCandidate(answer, "transcription")
+	if err != nil {
+		return nil, err
 	}
 	resp := newTranscript("")
 	var texts []string
@@ -561,10 +522,8 @@ func parseGeminiTranscript(raw []byte, _ string) (*TranscriptionResponse, error)
 	}
 	resp.Text = strings.Join(texts, " ")
 	resp.Model = nonEmptyString(answer, "modelVersion")
-	usage, _ := jsonMap(answer, "usageMetadata")
-	resp.Usage = transcriptionUsage(nil,
-		tokenCountSum(usage, "promptTokenCount", "toolUsePromptTokenCount"),
-		tokenCountSum(usage, "candidatesTokenCount", "thoughtsTokenCount"))
+	inputTokens, outputTokens := geminiTokenCounts(answer)
+	resp.Usage = transcriptionUsage(nil, inputTokens, outputTokens)
 	return resp, nil
 }
 
@@ -598,17 +557,6 @@ func checkTranscript(req TranscriptionRequest, resp *TranscriptionResponse) erro
 		return NewParseError("the transcript names no speaker, which was asked for")
 	}
 	return nil
-}
-
-// jsonObjects returns the objects of a list; another entry is a nil map, so what it lacks is refused.
-func jsonObjects(m map[string]any, key string) []map[string]any {
-	list, _ := jsonSlice(m, key)
-	objects := make([]map[string]any, 0, len(list))
-	for _, entry := range list {
-		object, _ := entry.(map[string]any)
-		objects = append(objects, object)
-	}
-	return objects
 }
 
 // jsonSeconds reads a length of time as a JSON number.
@@ -662,20 +610,6 @@ func transcriptSpeaker(entry map[string]any) *string {
 		return &label
 	}
 	return nil
-}
-
-// tokenCountSum is the sum of the counts that are there, nil when none is.
-func tokenCountSum(usage map[string]any, keys ...string) *uint64 {
-	var sum *uint64
-	for _, key := range keys {
-		if n, ok := jsonTokenCount(usage, key); ok {
-			if sum != nil {
-				n = sumTokenCounts(*sum, n)
-			}
-			sum = &n
-		}
-	}
-	return sum
 }
 
 func transcriptionUsage(audioSeconds *float64, inputTokens, outputTokens *uint64) *TranscriptionUsage {

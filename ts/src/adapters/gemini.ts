@@ -18,6 +18,7 @@ import {
   type ChunkStream,
   type ClientOptions,
   type Embedder,
+  type ImageGenerator,
   type Transcriber,
   type LlmProvider,
 } from "../provider.js";
@@ -59,8 +60,10 @@ import {
   citationsIn,
   setOptions,
   providerToolBlock,
+  jsonAnswer,
 } from "./shared.js";
 import { geminiEmbeddingBody, geminiTextTooLong, HttpEmbedder, parseGeminiEmbeddings } from "./embeddings.js";
+import { geminiImageBody, HttpImageGenerator, readGeminiImages } from "./images.js";
 import { geminiTranscriptionBody, HttpTranscriber, parseGeminiTranscript } from "./transcription.js";
 
 const utf8Encoder = new TextEncoder();
@@ -92,6 +95,8 @@ export class GeminiProvider implements LlmProvider {
   readonly embedder?: Embedder;
   /** Absent when the credential is `gcp_adc` (spec §7.3). */
   readonly transcriber?: Transcriber;
+  /** Absent when the credential is `gcp_adc` (spec §7.4). */
+  readonly imageGenerator?: ImageGenerator;
   #closed = false;
 
   constructor(
@@ -152,6 +157,16 @@ export class GeminiProvider implements LlmProvider {
         body: geminiTranscriptionBody,
         classifyError: classifyGeminiError,
         read: (raw) => parseGeminiTranscript(raw, mapGeminiFinishReason),
+      });
+      this.imageGenerator = new HttpImageGenerator({
+        kind: profile.kind,
+        egress: this.#egress,
+        isClosed: () => this.#closed,
+        url: ({ model }) => this.#endpointUrl(model, false),
+        headers: () => this.#buildAuthHeaders(),
+        body: geminiImageBody,
+        classifyError: classifyGeminiError,
+        read: (raw) => readGeminiImages(jsonAnswer(raw, "image"), mapGeminiFinishReason),
       });
     }
   }

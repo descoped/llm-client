@@ -10,6 +10,8 @@ import { SchemaDialectError, validateDialect } from "./schema.js";
 import type {
   EmbeddingRequest,
   EmbeddingResponse,
+  ImageRequest,
+  ImageResponse,
   TranscriptionRequest,
   TranscriptionResponse,
   JsonValue,
@@ -223,6 +225,8 @@ export interface LlmProvider {
   readonly embedder?: Embedder;
   /** The provider's speech to text (`spec/v0.1.md` §7.3); absent when it has none. */
   readonly transcriber?: Transcriber;
+  /** The provider's image models (`spec/v0.1.md` §7.4); absent when it has none. */
+  readonly imageGenerator?: ImageGenerator;
   close(): void;
   [Symbol.dispose](): void;
 }
@@ -243,6 +247,18 @@ export interface Embedder {
 export interface Transcriber {
   transcribe(request: TranscriptionRequest, signal?: AbortSignal): Promise<TranscriptionResponse>;
 }
+
+/**
+ * Makes an image from a text, or from a text and images, with the provider's credential, limiter, retry
+ * policy and observer (`spec/v0.1.md` §7.4). `LlmProvider.imageGenerator` gives it out; closing the provider
+ * ends it.
+ */
+export interface ImageGenerator {
+  generateImage(request: ImageRequest, signal?: AbortSignal): Promise<ImageResponse>;
+}
+
+/** An image media type (RFC 6838). */
+export const IMAGE_TYPE = /^image\/[A-Za-z0-9!#$&^_.+-]+$/;
 
 /**
  * Empty or whitespace-only, where whitespace is the Unicode White_Space property (spec §2.5).
@@ -672,7 +688,7 @@ function checkMedia(provider: LlmProvider, role: Role, block: ContentBlock): voi
       if (block.kind === "document" && source.media_type !== "application/pdf") {
         throw LlmClientError.configuration("a document must have the media type application/pdf");
       }
-      if (block.kind === "image" && !/^image\/[A-Za-z0-9!#$&^_.+-]+$/.test(source.media_type)) {
+      if (block.kind === "image" && !IMAGE_TYPE.test(source.media_type)) {
         throw LlmClientError.configuration(
           "an image must have an image media type, such as image/png",
         );

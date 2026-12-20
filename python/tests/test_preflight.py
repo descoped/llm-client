@@ -13,6 +13,8 @@ from descoped_llm_client import (
     ComputerUse,
     EmbeddingRequest,
     FileSearch,
+    ImageRequest,
+    ImageSize,
     LlmProviderError,
     LlmRequest,
     Message,
@@ -24,6 +26,7 @@ from descoped_llm_client import (
     WebSearch,
     anthropic,
     openai_compatible,
+    openrouter,
     preflight_check,
 )
 
@@ -118,4 +121,26 @@ async def test_a_transcription_request_of_the_wrong_types_is_refused(fields: Any
     assert transcriber is not None
     with pytest.raises(LlmProviderError) as exc:
         await transcriber.transcribe(TranscriptionRequest("m", **fields))
+    assert exc.value.kind == "configuration"
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"prompt": 1},
+        {"size": "1024x1024"},
+        {"size": ImageSize(1.5, 1)},  # ty: ignore[invalid-argument-type]
+        {"count": "2"},
+        {"quality": 1},
+        {"background": "opaque"},
+        {"output_format": "png"},
+        {"images": "iVBORw0KGgo="},
+    ],
+)
+async def test_an_image_request_of_the_wrong_types_is_refused(fields: Any) -> None:
+    generator = openrouter("sk-or").image_generator()
+    assert generator is not None
+    request: dict[str, Any] = {"model": "m", "prompt": "a circle", **fields}
+    with pytest.raises(LlmProviderError) as exc:
+        await generator.generate_image(ImageRequest(**request))
     assert exc.value.kind == "configuration"

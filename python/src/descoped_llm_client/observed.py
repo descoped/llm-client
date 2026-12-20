@@ -8,11 +8,19 @@ from collections.abc import AsyncIterator, Callable, Mapping
 from typing import Any, Self, assert_never
 
 from descoped_llm_client.observer import Call, CallOutcome, LlmObserver, Operation
-from descoped_llm_client.provider import CancellationToken, Embedder, LlmProvider, Transcriber
+from descoped_llm_client.provider import (
+    CancellationToken,
+    Embedder,
+    ImageGenerator,
+    LlmProvider,
+    Transcriber,
+)
 from descoped_llm_client.types import (
     CitationChunk,
     EmbeddingRequest,
     EmbeddingResponse,
+    ImageRequest,
+    ImageResponse,
     LlmRequest,
     LlmResponse,
     MessageDeltaChunk,
@@ -45,8 +53,8 @@ def embed_call_usage(response: EmbeddingResponse) -> TokenUsage | None:
     return None if response.usage is None else TokenUsage(response.usage.input_tokens)
 
 
-def transcribe_call_usage(response: TranscriptionResponse) -> TokenUsage | None:
-    """The tokens of a `transcribe` call as an event and a limiter get them; None when it reports
+def counted_tokens(response: TranscriptionResponse | ImageResponse) -> TokenUsage | None:
+    """The counted tokens as an event and a limiter get them; None when the provider reports
     none."""
     usage = response.usage
     if usage is None or (usage.input_tokens is None and usage.output_tokens is None):
@@ -83,9 +91,13 @@ def _is_output(chunk: StreamingChunk) -> bool:
 
 
 def _model_of(
-    request: LlmRequest | EmbeddingRequest | TranscriptionRequest | Mapping[str, Any],
+    request: LlmRequest
+    | EmbeddingRequest
+    | TranscriptionRequest
+    | ImageRequest
+    | Mapping[str, Any],
 ) -> str | None:
-    if isinstance(request, LlmRequest | EmbeddingRequest | TranscriptionRequest):
+    if isinstance(request, LlmRequest | EmbeddingRequest | TranscriptionRequest | ImageRequest):
         return request.model
     model = request.get("model") if isinstance(request, Mapping) else None
     return model if isinstance(model, str) else None
@@ -219,6 +231,10 @@ class ObservedProvider(LlmProvider):
         inner = self._inner.transcriber()
         return None if inner is None else _ObservedTranscriber(inner, self._begin)
 
+    def image_generator(self) -> ImageGenerator | None:
+        inner = self._inner.image_generator()
+        return None if inner is None else _ObservedImageGenerator(inner, self._begin)
+
     async def aclose(self) -> None:
         await self._inner.aclose()
 
@@ -271,7 +287,34 @@ class _ObservedTranscriber(Transcriber):
         call.leave(token)
         call.finish(
             CallOutcome.OK,
-            usage=transcribe_call_usage(response),
+            usage=counted_tokens(response),
             audio_seconds=None if response.usage is None else response.usage.audio_seconds,
         )
+        return response
+
+
+class _ObservedImageGenerator(ImageGenerator):
+    """Delegates to ``inner`` and reports every call with the ids of its provider."""
+
+    def __init__(
+        self, inner: ImageGenerator, begin: Callable[[Operation, str | None], Call]
+    ) -> None:
+        self._inner = inner
+        self._begin = begin
+
+    async def generate_image(
+        self,
+        request: ImageRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> ImageResponse:
+        call = self._begin(Operation.GENERATE_IMAGE, _model_of(request))
+        token = call.enter()
+        try:
+            response = await self._inner.generate_image(request, cancel)
+        except BaseException as exc:
+            call.leave(token)
+            call.finish(CallOutcome.ERROR, exc)
+            raise
+        call.leave(token)
+        call.finish(CallOutcome.OK, usage=counted_tokens(response))
         return response

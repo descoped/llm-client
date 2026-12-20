@@ -707,6 +707,27 @@
       "type": "transcription_request",
       "request": { "model": "any-model", "audio": { "kind": "url", "url": "https://example.com/talk.wav" }, "language": "en" },
       "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/request/err-image-unknown-key",
+      "description": "The JSON form of an ImageRequest with an unknown key is refused",
+      "type": "image_request",
+      "request": { "model": "any-model", "prompt": "a red circle", "n": 2 },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/request/err-image-size-unknown-key",
+      "description": "An unknown key in size is refused",
+      "type": "image_request",
+      "request": { "model": "any-model", "prompt": "a red circle", "size": { "width": 1024, "height": 1024, "unit": "px" } },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/request/err-image-unknown-format",
+      "description": "An output_format outside the closed list is refused",
+      "type": "image_request",
+      "request": { "model": "any-model", "prompt": "a red circle", "output_format": "gif" },
+      "expected": { "ok": false }
     }
   ]
 }

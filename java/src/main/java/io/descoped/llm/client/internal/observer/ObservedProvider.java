@@ -4,6 +4,9 @@ import io.descoped.llm.client.CancellationToken;
 import io.descoped.llm.client.Embedder;
 import io.descoped.llm.client.EmbeddingRequest;
 import io.descoped.llm.client.EmbeddingResponse;
+import io.descoped.llm.client.ImageGenerator;
+import io.descoped.llm.client.ImageRequest;
+import io.descoped.llm.client.ImageResponse;
 import io.descoped.llm.client.LlmProvider;
 import io.descoped.llm.client.LlmRequest;
 import io.descoped.llm.client.LlmResponse;
@@ -16,6 +19,7 @@ import io.descoped.llm.client.TranscriptionRequest;
 import io.descoped.llm.client.TranscriptionResponse;
 import io.descoped.llm.client.TranscriptionUsage;
 import io.descoped.llm.client.internal.adapters.HttpEmbedder;
+import io.descoped.llm.client.internal.adapters.HttpImageGenerator;
 import io.descoped.llm.client.internal.adapters.HttpTranscriber;
 import io.descoped.llm.client.observer.LlmObserver;
 import io.descoped.llm.client.observer.Operation;
@@ -29,7 +33,7 @@ import java.util.function.Supplier;
 
 /**
  * Decorates a provider built with {@code ClientOptions.observer} so that every call, those of
- * its embedder and transcriber included, reports to the observer
+ * its embedder, transcriber and image generator included, reports to the observer
  * ({@code spec/v0.1.md} §6.5). Everything else delegates. A provider built without an observer is
  * never wrapped.
  */
@@ -130,6 +134,20 @@ public final class ObservedProvider implements LlmProvider {
         TranscriptionUsage usage = response.usage();
         call.endOk(
                 HttpTranscriber.callUsage(response), usage == null ? null : usage.audioSeconds());
+        return response;
+    }
+
+    @Override
+    public Optional<ImageGenerator> imageGenerator() {
+        return inner.imageGenerator()
+                .map(generator -> (request, cancel) -> generateImage(generator, request, cancel));
+    }
+
+    private ImageResponse generateImage(
+            ImageGenerator generator, ImageRequest request, CancellationToken cancel) {
+        CallObservation call = begin(Operation.GENERATE_IMAGE, request.model());
+        ImageResponse response = run(call, () -> generator.generateImage(request, cancel));
+        call.endOk(HttpImageGenerator.callUsage(response));
         return response;
     }
 

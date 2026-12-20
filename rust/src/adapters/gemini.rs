@@ -1,6 +1,6 @@
 use crate::adapters::{
-    embeddings, encode_path_segment, encode_query_value, extract_single_system_text, non_empty,
-    put, token_count, transcription,
+    embeddings, encode_path_segment, encode_query_value, extract_single_system_text, images,
+    non_empty, put, token_count, token_sum, transcription,
 };
 use crate::aggregator::push_to_last_text;
 use crate::credential::{ProviderAuthMode, ProviderCredential};
@@ -10,15 +10,16 @@ use crate::egress::{
 use crate::error::LlmProviderError;
 use crate::profile::{ProviderKind, ProviderProfile};
 use crate::provider::{
-    ChunkStream, ClientOptions, Embedder, LlmProvider, MAX_MODEL_LIST_PAGES, Transcriber,
-    preflight_check,
+    ChunkStream, ClientOptions, Embedder, ImageGenerator, LlmProvider, MAX_MODEL_LIST_PAGES,
+    Transcriber, preflight_check,
 };
 use crate::sse::SseEvent;
 use crate::types::{
     Citation, ComputerEnvironment, ContentBlock, EmbeddingRequest, EmbeddingResponse, FinishReason,
-    LlmRequest, LlmResponse, MediaSource, ModelInfo, ProviderCapability, ProviderTool,
-    ReasoningEffort, ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice,
-    TranscriptionRequest, TranscriptionResponse, TranscriptionUsage,
+    ImageRequest, ImageResponse, ImageUsage, LlmRequest, LlmResponse, MediaSource, ModelInfo,
+    ProviderCapability, ProviderTool, ReasoningEffort, ResponseFormat, Role, SafetyCategory,
+    StreamingChunk, TokenUsage, ToolChoice, TranscriptionRequest, TranscriptionResponse,
+    TranscriptionUsage,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -194,6 +195,14 @@ impl LlmProvider for GeminiProvider {
 
     /// Without embeddings when the credential is `gcp_adc` (spec §7.2).
     fn embedder(&self) -> Option<Arc<dyn Embedder>> {
+        match self.connection.credential.expose_gcp_adc() {
+            Some(_) => None,
+            None => Some(self.connection.clone()),
+        }
+    }
+
+    /// Without image generation when the credential is `gcp_adc` (spec §7.4).
+    fn image_generator(&self) -> Option<Arc<dyn ImageGenerator>> {
         match self.connection.credential.expose_gcp_adc() {
             Some(_) => None,
             None => Some(self.connection.clone()),
@@ -382,6 +391,29 @@ impl LlmProvider for GeminiProvider {
         Err(LlmProviderError::parse(format!(
             "Gemini models list exceeded maximum of {MAX_MODEL_LIST_PAGES} pages"
         )))
+    }
+}
+
+#[async_trait::async_trait]
+impl ImageGenerator for Connection {
+    async fn generate_image(
+        &self,
+        request: ImageRequest,
+        cancel: &CancellationToken,
+    ) -> Result<ImageResponse, LlmProviderError> {
+        images::preflight(ProviderKind::Gemini, &request, cancel)?;
+        let body = images::gemini_body(&request);
+        let url = self.endpoint_url(&request.model, false);
+        self.egress
+            .unary(
+                cancel,
+                &CallSpec::generate_image(&request.model),
+                |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
+                |resp| classify_gemini_error(resp, &request.model),
+                images::parse_gemini,
+                |response| response.usage.and_then(ImageUsage::tokens),
+            )
+            .await
     }
 }
 
@@ -705,7 +737,46 @@ fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
     Ok(Value::Object(body))
 }
 
-pub(super) fn map_gemini_finish_reason(raw: Option<&str>) -> FinishReason {
+/// The first candidate of a complete answer, or the error that says why there is none. `what` names the answer.
+pub(super) fn finished_candidate<'a>(
+    answer: &'a Value,
+    what: &str,
+) -> Result<&'a Value, LlmProviderError> {
+    let candidate = answer.pointer("/candidates/0");
+    let reason = candidate.map_or_else(
+        || answer.pointer("/promptFeedback/blockReason"),
+        |c| c.get("finishReason"),
+    );
+    match map_gemini_finish_reason(reason.and_then(Value::as_str)) {
+        FinishReason::Filtered { reason } => Err(LlmProviderError::Filtered { reason }),
+        FinishReason::MaxTokens => Err(LlmProviderError::parse(format!(
+            "the {what} is cut off at the model's output limit"
+        ))),
+        FinishReason::EndTurn
+        | FinishReason::ToolUse
+        | FinishReason::StopSequence
+        | FinishReason::Paused => candidate
+            .ok_or_else(|| LlmProviderError::parse(format!("the {what} answer has no candidate"))),
+    }
+}
+
+/// The input and output tokens of an answer, each `None` when the answer counts none.
+pub(super) fn gemini_token_counts(answer: &Value) -> (Option<u64>, Option<u64>) {
+    let sum = |names: [&str; 2]| {
+        let metadata = answer.get("usageMetadata")?;
+        let counts: Vec<u64> = names
+            .iter()
+            .filter_map(|name| metadata.get(name).and_then(token_count))
+            .collect();
+        (!counts.is_empty()).then(|| token_sum(&counts))
+    };
+    (
+        sum(["promptTokenCount", "toolUsePromptTokenCount"]),
+        sum(["candidatesTokenCount", "thoughtsTokenCount"]),
+    )
+}
+
+fn map_gemini_finish_reason(raw: Option<&str>) -> FinishReason {
     match raw {
         None | Some("STOP") => FinishReason::EndTurn,
         Some("MAX_TOKENS" | "CONTINUATION") => FinishReason::MaxTokens,

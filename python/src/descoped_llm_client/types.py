@@ -1623,6 +1623,107 @@ class TranscriptionResponse:
     upstream_route: UpstreamRoute | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class ImageSize:
+    width: int
+    height: int
+
+    @classmethod
+    def from_dict(cls, value: Any) -> ImageSize:
+        data = _require_mapping(value, "ImageSize")
+        _check_unknown_keys(data, frozenset({"width", "height"}), "ImageSize")
+        return cls(
+            width=_require_int(data, "width", "ImageSize"),
+            height=_require_int(data, "height", "ImageSize"),
+        )
+
+
+class ImageBackground(StrEnum):
+    OPAQUE = "opaque"
+    TRANSPARENT = "transparent"
+
+
+class ImageFormat(StrEnum):
+    PNG = "png"
+    JPEG = "jpeg"
+    WEBP = "webp"
+
+
+@dataclass(frozen=True, slots=True)
+class ImageRequest:
+    """An image to make or to change with `ImageGenerator.generate_image` (`spec/v0.1.md` §7.4)."""
+
+    model: str
+    #: What the image shows, or what to change.
+    prompt: str
+    #: Images to edit or to work from.
+    images: Sequence[MediaSource] = ()
+    #: The size in pixels. Gemini takes `aspect_ratio` and `resolution` instead.
+    size: ImageSize | None = None
+    #: The shape, such as `16:9`.
+    aspect_ratio: str | None = None
+    #: The size class that goes with a shape, such as `2K`.
+    resolution: str | None = None
+    #: In the provider's own words, such as `low` or `high`.
+    quality: str | None = None
+    background: ImageBackground | None = None
+    output_format: ImageFormat | None = None
+    #: How many images to make; the provider decides when it is left out.
+    count: int | None = None
+
+    @classmethod
+    def from_dict(cls, value: Any) -> ImageRequest:
+        context = "ImageRequest"
+        data = _require_mapping(value, context)
+        _check_unknown_keys(data, frozenset(field.name for field in fields(cls)), context)
+        size = data.get("size")
+        background = _optional_str(data, "background", context)
+        output_format = _optional_str(data, "output_format", context)
+        try:
+            return cls(
+                model=_require_str(data, "model", context),
+                prompt=_require_str(data, "prompt", context),
+                images=tuple(
+                    _media_source_from_dict(image)
+                    for image in _optional_list(data, "images", context) or ()
+                ),
+                size=None if size is None else ImageSize.from_dict(size),
+                aspect_ratio=_optional_str(data, "aspect_ratio", context),
+                resolution=_optional_str(data, "resolution", context),
+                quality=_optional_str(data, "quality", context),
+                background=None if background is None else ImageBackground(background),
+                output_format=None if output_format is None else ImageFormat(output_format),
+                count=_optional_int(data, "count", context),
+            )
+        except ValueError as exc:
+            raise _config_error(f"invalid {context}: {exc}") from exc
+
+
+@dataclass(frozen=True, slots=True)
+class GeneratedImage:
+    media_type: str
+    data: bytes = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class ImageUsage:
+    """What the provider counted for one `generate_image` call."""
+
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ImageResponse:
+    #: At least one.
+    images: list[GeneratedImage]
+    #: The model the provider names in its answer; None when it names none.
+    model: str | None = None
+    #: None when the provider reports no count.
+    usage: ImageUsage | None = None
+    upstream_route: UpstreamRoute | None = None
+
+
 def _block_container_id(block: ContentBlock) -> str | None:
     if not isinstance(block, ProviderToolBlock):
         return None

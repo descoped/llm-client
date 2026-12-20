@@ -309,6 +309,19 @@ func decodeOptional[T any](raw map[string]json.RawMessage, key string) (*T, erro
 	return &out, nil
 }
 
+// decodeOptionalString decodes a string, nil when it is absent or null.
+func decodeOptionalString(raw map[string]json.RawMessage, key string) (*string, error) {
+	val, ok := raw[key]
+	if !ok || isJSONNull(val) {
+		return nil, nil
+	}
+	text, err := decodeExactString(val)
+	if err != nil {
+		return nil, fmt.Errorf("field %q: %w", key, err)
+	}
+	return &text, nil
+}
+
 // decodeOptionalStrings decodes a list of strings, nil when it is absent or null.
 func decodeOptionalStrings(raw map[string]json.RawMessage, key string) ([]string, error) {
 	items, err := decodeOptional[[]json.RawMessage](raw, key)

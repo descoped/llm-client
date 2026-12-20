@@ -1,0 +1,250 @@
+package io.descoped.llm.client;
+
+import io.descoped.llm.client.error.LlmProviderError;
+import io.descoped.llm.client.json.JsonValue;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.Function;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * An image to make or to change with {@link ImageGenerator#generateImage(ImageRequest,
+ * CancellationToken)} ({@code spec/v0.1.md} §7.4).
+ *
+ * @param model model ID
+ * @param prompt what the image shows, or what to change
+ * @param images images to edit or to work from
+ * @param size the size in pixels; Gemini takes a shape and a resolution instead
+ * @param aspectRatio the shape, such as {@code 16:9}
+ * @param resolution the size class that goes with a shape, such as {@code 2K}
+ * @param quality in the provider's own words, such as {@code low} or {@code high}
+ * @param background what is behind the subject
+ * @param outputFormat the file format
+ * @param count how many images to make; the provider decides when it is left out
+ */
+@SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+public record ImageRequest(
+        String model,
+        String prompt,
+        List<MediaSource> images,
+        @Nullable ImageSize size,
+        @Nullable String aspectRatio,
+        @Nullable String resolution,
+        @Nullable String quality,
+        @Nullable ImageBackground background,
+        @Nullable ImageFormat outputFormat,
+        @Nullable Integer count) {
+    private static final Set<String> KNOWN_FIELDS =
+            Set.of(
+                    "model",
+                    "prompt",
+                    "images",
+                    "size",
+                    "aspect_ratio",
+                    "resolution",
+                    "quality",
+                    "background",
+                    "output_format",
+                    "count");
+
+    /** Compact constructor taking an immutable copy of the images. */
+    public ImageRequest {
+        Objects.requireNonNull(model, "model");
+        Objects.requireNonNull(prompt, "prompt");
+        images = List.copyOf(Objects.requireNonNull(images, "images"));
+    }
+
+    /**
+     * Creates a request that leaves everything else to the provider.
+     *
+     * @param model model ID
+     * @param prompt what the image shows
+     */
+    public ImageRequest(String model, String prompt) {
+        this(model, prompt, List.of(), null, null, null, null, null, null, null);
+    }
+
+    /**
+     * Starts a request.
+     *
+     * @param model model ID
+     * @param prompt what the image shows, or what to change
+     * @return a new builder
+     */
+    public static Builder builder(String model, String prompt) {
+        return new Builder(model, prompt);
+    }
+
+    /** Builder of an {@link ImageRequest}. */
+    public static final class Builder {
+        private final String model;
+        private final String prompt;
+        private List<MediaSource> images = List.of();
+        private @Nullable ImageSize size;
+        private @Nullable String aspectRatio;
+        private @Nullable String resolution;
+        private @Nullable String quality;
+        private @Nullable ImageBackground background;
+        private @Nullable ImageFormat outputFormat;
+        private @Nullable Integer count;
+
+        private Builder(String model, String prompt) {
+            this.model = model;
+            this.prompt = prompt;
+        }
+
+        /**
+         * Sets images to edit or to work from.
+         *
+         * @param images images to edit or to work from
+         * @return this builder
+         */
+        public Builder images(List<MediaSource> images) {
+            this.images = images;
+            return this;
+        }
+
+        /**
+         * Sets the size in pixels; Gemini takes a shape and a resolution instead.
+         *
+         * @param width pixels across
+         * @param height pixels down
+         * @return this builder
+         */
+        public Builder size(int width, int height) {
+            this.size = new ImageSize(width, height);
+            return this;
+        }
+
+        /**
+         * Sets the shape, such as {@code 16:9}.
+         *
+         * @param aspectRatio the shape, such as {@code 16:9}
+         * @return this builder
+         */
+        public Builder aspectRatio(String aspectRatio) {
+            this.aspectRatio = aspectRatio;
+            return this;
+        }
+
+        /**
+         * Sets the size class that goes with a shape, such as {@code 2K}.
+         *
+         * @param resolution the size class that goes with a shape, such as {@code 2K}
+         * @return this builder
+         */
+        public Builder resolution(String resolution) {
+            this.resolution = resolution;
+            return this;
+        }
+
+        /**
+         * Sets the quality, in the provider's own words, such as {@code low} or {@code high}.
+         *
+         * @param quality in the provider's own words, such as {@code low} or {@code high}
+         * @return this builder
+         */
+        public Builder quality(String quality) {
+            this.quality = quality;
+            return this;
+        }
+
+        /**
+         * Sets what is behind the subject.
+         *
+         * @param background what is behind the subject
+         * @return this builder
+         */
+        public Builder background(ImageBackground background) {
+            this.background = background;
+            return this;
+        }
+
+        /**
+         * Sets the file format.
+         *
+         * @param outputFormat the file format
+         * @return this builder
+         */
+        public Builder outputFormat(ImageFormat outputFormat) {
+            this.outputFormat = outputFormat;
+            return this;
+        }
+
+        /**
+         * Sets how many images to make; the provider decides when it is left out.
+         *
+         * @param count how many images to make; the provider decides when it is left out
+         * @return this builder
+         */
+        public Builder count(int count) {
+            this.count = count;
+            return this;
+        }
+
+        /**
+         * Builds the request.
+         *
+         * @return the request
+         */
+        public ImageRequest build() {
+            return new ImageRequest(
+                    model,
+                    prompt,
+                    images,
+                    size,
+                    aspectRatio,
+                    resolution,
+                    quality,
+                    background,
+                    outputFormat,
+                    count);
+        }
+    }
+
+    /**
+     * Strictly parses a request from a plain {@link Map}, refusing unknown fields.
+     *
+     * @param map plain parameter map
+     * @return parsed request
+     */
+    public static ImageRequest fromMap(Map<String, ? extends @Nullable Object> map) {
+        return fromJson(JsonValue.fromJava(Objects.requireNonNull(map, "map")));
+    }
+
+    /**
+     * Strictly parses a request from JSON, refusing unknown fields.
+     *
+     * @param value JSON object
+     * @return parsed request
+     */
+    public static ImageRequest fromJson(JsonValue value) {
+        JsonFields fields = JsonFields.of(value, "ImageRequest", KNOWN_FIELDS);
+        JsonValue.JsonObject size = fields.optionalObject("size");
+        return new ImageRequest(
+                fields.string("model"),
+                fields.string("prompt"),
+                Objects.requireNonNullElse(
+                        fields.optionalList("images", MediaSource::fromJson), List.of()),
+                size == null ? null : ImageSize.fromJson(size),
+                fields.optionalString("aspect_ratio"),
+                fields.optionalString("resolution"),
+                fields.optionalString("quality"),
+                oneOf(fields.optionalString("background"), ImageBackground::fromWireValue),
+                oneOf(fields.optionalString("output_format"), ImageFormat::fromWireValue),
+                fields.optionalInt("count"));
+    }
+
+    private static <T> @Nullable T oneOf(@Nullable String raw, Function<String, T> read) {
+        if (raw == null) {
+            return null;
+        }
+        try {
+            return read.apply(raw);
+        } catch (IllegalArgumentException ex) {
+            throw new LlmProviderError.Configuration(ex.getMessage()).toException();
+        }
+    }
+}

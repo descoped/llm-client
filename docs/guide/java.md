@@ -3,7 +3,7 @@ title: Java and Kotlin
 description: >-
   Java 25 JPMS and Kotlin JVM 25 idioms with runnable examples for providers, requests, streaming, errors, cancellation
   and observers.
-order: 26
+order: 27
 section: Languages
 ---
 
@@ -223,6 +223,33 @@ try (LlmProvider provider = LlmProviders.openai(System.getenv("OPENAI_API_KEY"))
 
 ```text
 The quick brown fox jumps.
+```
+
+## Images
+
+See [Images](images.md) for the request, what each provider takes, changing an image, and refusals.
+
+`imageGenerator()` returns an `Optional<ImageGenerator>`, empty when the provider makes no images.
+
+```java
+import io.descoped.llm.client.*;
+import java.nio.file.*;
+
+try (LlmProvider provider = LlmProviders.openai(System.getenv("OPENAI_API_KEY"))) {
+    ImageGenerator generator = provider.imageGenerator().orElseThrow();
+    ImageRequest request =
+            ImageRequest.builder("gpt-image-2.5-flare", "A red bicycle against a white wall")
+                    .quality("low")
+                    .outputFormat(ImageFormat.JPEG)
+                    .build();
+    GeneratedImage image = generator.generateImage(request).images().getFirst();
+    Files.write(Path.of("bicycle.jpg"), image.data());
+    System.out.println(image.mediaType());
+}
+```
+
+```text
+image/jpeg
 ```
 
 ## Streaming

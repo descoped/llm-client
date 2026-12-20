@@ -17,6 +17,7 @@ import {
   type ChunkStream,
   type ClientOptions,
   type Embedder,
+  type ImageGenerator,
   type Transcriber,
   type LlmProvider,
 } from "../provider.js";
@@ -66,7 +67,8 @@ import {
   wireLocation,
 } from "./shared.js";
 import { HttpEmbedder, openAiEmbeddingBody, openAiTextTooLong } from "./embeddings.js";
-import { parseOpenAiEmbeddings, parseOpenAiTranscript } from "./openai_chat.js";
+import { HttpImageGenerator, openAiImageBody, refusedPromptIn } from "./images.js";
+import { parseOpenAiEmbeddings, parseOpenAiImages, parseOpenAiTranscript } from "./openai_chat.js";
 import { HttpTranscriber, openAiTranscriptionBody } from "./transcription.js";
 
 export const OPENAI_DEFAULT_BASE_URL = "https://api.openai.com";
@@ -92,6 +94,7 @@ export class OpenAiResponsesProvider implements LlmProvider {
   readonly #capabilities: ReadonlySet<ProviderCapability>;
   readonly embedder: Embedder;
   readonly transcriber: Transcriber;
+  readonly imageGenerator: ImageGenerator;
   #closed = false;
 
   constructor(
@@ -147,6 +150,18 @@ export class OpenAiResponsesProvider implements LlmProvider {
       body: (request, audio) => openAiTranscriptionBody(request, audio, "languages[]"),
       classifyError: classifyResponsesError,
       read: (raw, { model }) => parseOpenAiTranscript(raw, model, false),
+    });
+    this.imageGenerator = new HttpImageGenerator({
+      kind: profile.kind,
+      egress: this.#egress,
+      isClosed: () => this.#closed,
+      url: ({ images = [] }) =>
+        `${profile.baseUrl ?? OPENAI_DEFAULT_BASE_URL}/v1/images/${images.length > 0 ? "edits" : "generations"}`,
+      headers: () => ({ authorization: this.#buildAuthHeader() }),
+      body: openAiImageBody,
+      classifyError: (resp, model) =>
+        refusedPromptIn(resp.body) ?? classifyResponsesError(resp, model),
+      read: (raw, { model }) => parseOpenAiImages(raw, model, false),
     });
   }
 

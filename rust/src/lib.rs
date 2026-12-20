@@ -39,8 +39,8 @@ pub use limiter::{
 pub use observer::{AttemptEndEvent, CallEndEvent, CallOutcome, LlmObserver, Operation, RetryWait};
 pub use profile::{ProviderKind, ProviderProfile, ProviderProfileParams, ReasoningField};
 pub use provider::{
-    ChunkStream, ClientOptions, Embedder, LlmProvider, MAX_MODEL_LIST_PAGES, Transcriber,
-    collect_stream, preflight_check,
+    ChunkStream, ClientOptions, Embedder, ImageGenerator, LlmProvider, MAX_MODEL_LIST_PAGES,
+    Transcriber, collect_stream, preflight_check,
 };
 pub use retry::{
     NoRetry, RandomSource, RateLimitRetry, ResilientRetry, RetryBudgetParams, RetryContext,
@@ -58,7 +58,8 @@ pub use sse::{MAX_SSE_EVENT_BYTES, MAX_SSE_LINE_BYTES, SseEvent, SseParseError, 
 pub use tokio_util::sync::CancellationToken;
 pub use types::{
     Citation, CodeExecution, ComputerEnvironment, ComputerUse, ContentBlock, EmbeddingRequest,
-    EmbeddingResponse, EmbeddingUsage, FileFilter, FileSearch, FinishReason, LlmRequest,
+    EmbeddingResponse, EmbeddingUsage, FileFilter, FileSearch, FinishReason, GeneratedImage,
+    ImageBackground, ImageFormat, ImageRequest, ImageResponse, ImageSize, ImageUsage, LlmRequest,
     LlmResponse, MediaSource, Message, ModelInfo, ModelSpec, ProviderCapability, ProviderTool,
     ReasoningEffort, ResponseFormat, Role, SafetyCategory, Sampling, StreamingChunk, TokenUsage,
     ToolChoice, ToolDefinition, ToolUseRef, TranscriptSegment, TranscriptWord,

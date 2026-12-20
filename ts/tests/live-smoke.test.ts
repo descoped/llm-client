@@ -36,6 +36,7 @@ import {
   type ReasoningEffort,
   type Sampling,
   type StreamingChunk,
+  type MediaSource,
   type TokenUsage,
   type ToolDefinition,
 } from "../src/index.js";
@@ -102,6 +103,8 @@ const SMOKE_MEDIA = JSON.parse(
     readonly term: string;
     readonly says: string;
   };
+  readonly image_prompt: string;
+  readonly image_edit_prompt: string;
   readonly question: string;
   readonly image: { readonly media_type: string; readonly data: string };
   readonly document: {
@@ -174,6 +177,8 @@ interface EdgeVendor {
   readonly embeddingModel?: string;
   /** The model of the `transcription` check (Anthropic has no speech to text). */
   readonly transcriptionModel?: string;
+  /** The model of the `image` check (Anthropic makes no images). */
+  readonly imageModel?: string;
 }
 
 /**
@@ -221,6 +226,7 @@ const OPENAI_EDGES: EdgeVendor = {
   reasoningOptional: true,
   embeddingModel: "text-embedding-3-small",
   transcriptionModel: "gpt-transcribe",
+  imageModel: "gpt-image-2.5-flare",
 };
 
 const GEMINI_EDGES: EdgeVendor = {
@@ -243,6 +249,7 @@ const GEMINI_EDGES: EdgeVendor = {
   reasoningOptional: false,
   embeddingModel: "gemini-embedding-2",
   transcriptionModel: "gemini-transcribe-1",
+  imageModel: "gemini-3.1-flash-lite-image",
 };
 
 const OPENROUTER_EDGES: EdgeVendor = {
@@ -265,6 +272,7 @@ const OPENROUTER_EDGES: EdgeVendor = {
   reasoningOptional: true,
   embeddingModel: "openai/text-embedding-3-small",
   transcriptionModel: "elevenlabs/scribe-v2",
+  imageModel: "openai/gpt-image-2.5-flare",
 };
 
 /** The edge checks of a provider kind, if it has them. */
@@ -1509,6 +1517,41 @@ export async function runEdges(
     }
     const { input_tokens = 0, output_tokens = 0 } = resp.usage;
     report(targetName, model, "transcription", [{ input_tokens, output_tokens, cached_tokens: 0 }]);
+  }
+
+  // image: one image from a text, and that image changed.
+  if (vendor.imageModel !== undefined) {
+    const generator = recorded.imageGenerator;
+    if (generator === undefined) {
+      throw fail("image", "the provider gives out no image generator");
+    }
+    const usages: TokenUsage[] = [];
+    let made: MediaSource | undefined;
+    for (const prompt of [SMOKE_MEDIA.image_prompt, SMOKE_MEDIA.image_edit_prompt]) {
+      const resp = await generator
+        .generateImage({
+          model: vendor.imageModel,
+          prompt,
+          images: made === undefined ? [] : [made],
+          output_format: "jpeg",
+          ...(recorded.kind() === "gemini" ? {} : { quality: "low" }),
+        })
+        .catch((e: unknown) => {
+          throw fail("image", `${prompt} failed: ${errorText(e)}`);
+        });
+      const image = resp.images[0];
+      const bytes = Buffer.from(image?.data ?? []);
+      if (image?.media_type !== "image/jpeg" || !bytes.toString("hex").startsWith("ffd8ff")) {
+        throw fail("image", `${prompt} gave ${bytes.length} bytes of ${image?.media_type}, not a JPEG`);
+      }
+      made = { kind: "base64", media_type: image.media_type, data: bytes.toString("base64") };
+      if (resp.usage === undefined) {
+        throw fail("image", "no usage");
+      }
+      const { input_tokens = 0, output_tokens = 0 } = resp.usage;
+      usages.push({ input_tokens, output_tokens, cached_tokens: 0 });
+    }
+    report(targetName, model, "image", usages);
   }
 
   // error_unknown_model and error_bad_key: vendor refusals surface as status errors.

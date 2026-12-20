@@ -42,6 +42,7 @@ assistants that work with them.
   routing, and `reconcile_catalog`.
 - [Embeddings](guide/embeddings.md): vectors for texts from the same provider, long texts, and comparing by meaning.
 - [Transcription](guide/transcription.md): a recording to text, with word times and speakers.
+- [Images](guide/images.md): a text to an image, and changing images you have.
 
 ### Reliability and security
 

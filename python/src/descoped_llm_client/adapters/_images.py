@@ -1,0 +1,318 @@
+"""The image generator of every adapter that has one (`spec/v0.1.md` §7.4): the pre-flight, the
+request bodies and the answer."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any, assert_never
+
+from descoped_llm_client.adapters._common import (
+    as_token_count_or_none,
+    decode_base64,
+    entries,
+    finished_gemini_candidate,
+    gemini_token_counts,
+    json_body,
+    media_url,
+    non_empty_str,
+)
+from descoped_llm_client.egress import CallSpec, ErrorResponse, HttpEgress
+from descoped_llm_client.error import LlmProviderError
+from descoped_llm_client.observed import counted_tokens
+from descoped_llm_client.provider import (
+    _IMAGE_MEDIA_TYPE,
+    CancellationToken,
+    ImageGenerator,
+    _is_blank,
+)
+from descoped_llm_client.types import (
+    Base64Source,
+    FinishReason,
+    GeneratedImage,
+    ImageBackground,
+    ImageFormat,
+    ImageRequest,
+    ImageResponse,
+    ImageSize,
+    ImageUsage,
+    ProviderKind,
+    SafetyCategorySafety,
+    UrlSource,
+    _loads_strict_json,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ImageConnection:
+    """What the image generator uses of its provider, which keeps the only copy of the secret and
+    can be closed."""
+
+    kind: ProviderKind
+    egress: HttpEgress
+    is_closed: Callable[[], bool]
+    url: Callable[[ImageRequest], str]
+    headers: Callable[[], dict[str, str]]
+    body: Callable[[ImageRequest], dict[str, Any]]
+    classify_error: Callable[[ErrorResponse, str], LlmProviderError]
+    read: Callable[[bytes, str], ImageResponse]
+
+
+class HttpImageGenerator(ImageGenerator):
+    def __init__(self, connection: ImageConnection) -> None:
+        self._connection = connection
+
+    async def generate_image(
+        self,
+        request: ImageRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> ImageResponse:
+        connection = self._connection
+        req = _preflight(connection, request, cancel)
+        content = json_body(connection.body(req))
+        url = connection.url(req)
+        return await connection.egress.unary(
+            cancel,
+            CallSpec.generate_image(req.model),
+            lambda client: client.build_request(
+                "POST",
+                url,
+                headers={**connection.headers(), "content-type": "application/json"},
+                content=content,
+            ),
+            lambda resp: connection.classify_error(resp, req.model),
+            lambda raw_body: connection.read(raw_body, req.model),
+            counted_tokens,
+        )
+
+
+def _missing_fields(kind: ProviderKind) -> tuple[str, ...]:
+    """What a provider has no field for; a request with one of them is refused."""
+    match kind:
+        case ProviderKind.OPENAI:
+            return ("aspect_ratio", "resolution")
+        case ProviderKind.OPENAI_COMPATIBLE:
+            return ("images", "aspect_ratio", "resolution")
+        case ProviderKind.OPENROUTER:
+            return ()
+        case ProviderKind.GEMINI:
+            return ("size", "quality", "count")
+        case ProviderKind.ANTHROPIC:
+            raise LlmProviderError.configuration("anthropic makes no images")
+        case _:
+            assert_never(kind)
+
+
+def _is_count(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+
+
+def _preflight(
+    connection: ImageConnection,
+    request: ImageRequest | Mapping[str, Any],
+    cancel: CancellationToken | None,
+) -> ImageRequest:
+    """The checks before any HTTP call, in the spec's order."""
+    refuse = LlmProviderError.configuration
+    if cancel is not None and cancel.is_cancelled:
+        raise LlmProviderError.cancelled()
+    if connection.is_closed():
+        raise refuse("provider has been closed")
+    req = request if isinstance(request, ImageRequest) else ImageRequest.from_dict(request)
+    if _is_blank(req.model):
+        raise refuse("request.model must not be empty")
+    if not isinstance(req.prompt, str) or not req.prompt:
+        raise refuse("request.prompt must be a text that is not empty")
+    size = req.size
+    if size is not None and not (
+        isinstance(size, ImageSize) and _is_count(size.width) and _is_count(size.height)
+    ):
+        raise refuse("request.size must be an ImageSize of at least 1 pixel each way")
+    for name in ("aspect_ratio", "resolution", "quality"):
+        text = getattr(req, name)
+        if text is not None and (not isinstance(text, str) or not text):
+            raise refuse(f"request.{name} must be a text that is not empty")
+    if req.count is not None and not _is_count(req.count):
+        raise refuse("request.count must be an integer of at least 1")
+    if req.background is not None and not isinstance(req.background, ImageBackground):
+        raise refuse("request.background must be an ImageBackground")
+    if req.output_format is not None and not isinstance(req.output_format, ImageFormat):
+        raise refuse("request.output_format must be an ImageFormat")
+    for name in _missing_fields(connection.kind):
+        if req.images if name == "images" else getattr(req, name) is not None:
+            raise refuse(f"this provider has no field for request.{name}")
+    if connection.kind is ProviderKind.GEMINI and req.output_format is ImageFormat.WEBP:
+        raise refuse("gemini makes no webp")
+    for image in req.images:
+        if not isinstance(image, (Base64Source, UrlSource)):
+            raise refuse("request.images must hold only Base64Source and UrlSource")
+        match image:
+            case UrlSource(url=url):
+                if _is_blank(url):
+                    raise refuse("the url of an image must not be empty")
+            case Base64Source(media_type=media_type, data=data):
+                if not isinstance(media_type, str) or not isinstance(data, str):
+                    raise refuse("the media_type and the data of an image must be texts")
+                if _IMAGE_MEDIA_TYPE.fullmatch(media_type) is None:
+                    raise refuse("an image must have an image media type, such as image/png")
+                if decode_base64(data) is None:
+                    raise refuse("the data of an image must be base64 and not empty")
+            case _:
+                assert_never(image)
+    return req
+
+
+def _common_body(request: ImageRequest) -> dict[str, Any]:
+    size = request.size
+    fields = {
+        "model": request.model,
+        "prompt": request.prompt,
+        "size": None if size is None else f"{size.width}x{size.height}",
+        "quality": request.quality,
+        "background": request.background,
+        "output_format": request.output_format,
+        "n": request.count,
+    }
+    return {key: value for key, value in fields.items() if value is not None}
+
+
+def openai_body(request: ImageRequest) -> dict[str, Any]:
+    """The body for OpenAI's own API; with images it goes to `images/edits`."""
+    body = _common_body(request)
+    if request.images:
+        body["images"] = [{"image_url": media_url(image)} for image in request.images]
+    return body
+
+
+def compat_body(request: ImageRequest, *, response_format: bool) -> dict[str, Any]:
+    """``response_format`` asks a server for the image instead of its URL; Azure's models refuse the
+    field."""
+    body = _common_body(request)
+    if response_format:
+        body["response_format"] = "b64_json"
+    return body
+
+
+def openrouter_body(request: ImageRequest, preferences: Mapping[str, Any] | None) -> dict[str, Any]:
+    """``preferences`` is OpenRouter's `provider` object."""
+    body = _common_body(request)
+    if request.aspect_ratio is not None:
+        body["aspect_ratio"] = request.aspect_ratio
+    if request.resolution is not None:
+        body["resolution"] = request.resolution
+    if request.images:
+        body["input_references"] = [
+            {"type": "image_url", "image_url": {"url": media_url(image)}}
+            for image in request.images
+        ]
+    if preferences is not None:
+        body["provider"] = preferences
+    return body
+
+
+def gemini_body(request: ImageRequest) -> dict[str, Any]:
+    parts: list[dict[str, Any]] = [{"text": request.prompt}]
+    parts += [
+        {"fileData": {"fileUri": image.url}}
+        if isinstance(image, UrlSource)
+        else {"inlineData": {"mimeType": image.media_type, "data": image.data}}
+        for image in request.images
+    ]
+    image_config: dict[str, Any] = {}
+    if request.aspect_ratio is not None:
+        image_config["aspectRatio"] = request.aspect_ratio
+    if request.resolution is not None:
+        image_config["imageSize"] = request.resolution
+    if request.background is not None:
+        image_config["background"] = request.background.upper()
+    # With TEXT beside it, a model that makes no image answers with a sentence and STOP.
+    config: dict[str, Any] = {"responseModalities": ["IMAGE"]}
+    if image_config:
+        config["imageConfig"] = image_config
+    if request.output_format is not None:
+        mime_type = f"IMAGE_{request.output_format.upper()}"
+        config["responseFormat"] = {"image": {"mimeType": mime_type}}
+    return {"contents": [{"role": "user", "parts": parts}], "generationConfig": config}
+
+
+def refused_prompt(raw_body: bytes) -> LlmProviderError | None:
+    """The error of a prompt that OpenAI or Azure refuses, whatever the HTTP status."""
+    try:
+        val = _loads_strict_json(raw_body)
+    except (ValueError, RecursionError):
+        return None
+    error = val.get("error") if isinstance(val, dict) else None
+    match error.get("code") if isinstance(error, dict) else None:
+        case "moderation_blocked" | "content_policy_violation" | "contentFilter":
+            return LlmProviderError.filtered(SafetyCategorySafety())
+        case _:
+            return None
+
+
+def read_openai_images(val: dict[str, Any]) -> ImageResponse:
+    """The images in an answer of OpenAI's dialect; the caller has handled an error object."""
+    output_format = val.get("output_format")
+    stated = f"image/{output_format}" if output_format in ("png", "jpeg", "webp") else None
+    images = [
+        _image(entry.get("b64_json"), non_empty_str(entry.get("media_type")) or stated)
+        for entry in entries(val.get("data"))
+    ]
+    found = val.get("usage")
+    counts = found if isinstance(found, dict) else {}
+
+    def count(name: str, other: str) -> int | None:
+        tokens = as_token_count_or_none(counts.get(name))
+        return as_token_count_or_none(counts.get(other)) if tokens is None else tokens
+
+    return _response(
+        images,
+        val.get("model"),
+        count("input_tokens", "prompt_tokens"),
+        count("output_tokens", "completion_tokens"),
+    )
+
+
+def read_gemini_images(
+    val: dict[str, Any], finish_reason: Callable[[Any], FinishReason]
+) -> ImageResponse:
+    """The images in an answer of Gemini; ``finish_reason`` maps its reasons (spec §7)."""
+    content = finished_gemini_candidate(val, "image", finish_reason).get("content")
+    images: list[GeneratedImage] = []
+    for part in entries(content.get("parts") if isinstance(content, dict) else None):
+        file = part.get("inlineData")
+        # A thought is a draft.
+        if part.get("thought") is not True and isinstance(file, dict):
+            images.append(_image(file.get("data"), non_empty_str(file.get("mimeType"))))
+    return _response(images, val.get("modelVersion"), *gemini_token_counts(val))
+
+
+def _response(
+    images: list[GeneratedImage], model: Any, input_tokens: int | None, output_tokens: int | None
+) -> ImageResponse:
+    if not images:
+        raise LlmProviderError.parse("the answer has no image")
+    usage = ImageUsage(input_tokens, output_tokens)
+    return ImageResponse(images, non_empty_str(model), None if usage == ImageUsage() else usage)
+
+
+def _image(data: Any, stated: str | None) -> GeneratedImage:
+    """An image of the type the provider states, or else of the type its first bytes show."""
+    decoded = decode_base64(data) if isinstance(data, str) else None
+    if decoded is None:
+        raise LlmProviderError.parse("an image of the answer is missing, empty or not base64")
+    media_type = stated or _sniff(decoded)
+    if media_type is None:
+        raise LlmProviderError.parse("the answer does not say what type an image is")
+    return GeneratedImage(media_type, decoded)
+
+
+def _sniff(data: bytes) -> str | None:
+    """The image type patterns of the WHATWG MIME Sniffing Standard, for the formats a request can
+    name."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith(b"RIFF") and data[8:14] == b"WEBPVP":
+        return "image/webp"
+    return None

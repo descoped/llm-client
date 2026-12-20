@@ -1709,6 +1709,38 @@
         {
           "expect_request": {
             "method": "POST",
+            "path": "/v1/images/generations",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": { "model": "gpt-image-2.5-flare", "quality": "low", "output_format": "jpeg" }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {"created": 1797769793, "data": [{"b64_json": "/9j/4AAQSkZJRgAB"}], "model": "gpt-image-2.5-flare", "output_format": "jpeg", "usage": {"input_tokens": 12, "output_tokens": 196, "total_tokens": 208}}
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/images/edits",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body_contains": { "images": [{ "image_url": "data:image/jpeg;base64,/9j/4AAQSkZJRgAB" }], "quality": "low", "output_format": "jpeg" }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {"created": 1797769793, "data": [{"b64_json": "/9j/4AAQSkZJRgAB"}], "model": "gpt-image-2.5-flare", "output_format": "jpeg", "usage": {"input_tokens": 12, "output_tokens": 196, "total_tokens": 208}}
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
             "path": "/v1/responses",
             "required_headers": {
               "authorization": "Bearer sk-smoke-openai",
@@ -3681,6 +3713,40 @@
             "status": 200,
             "headers": { "content-type": "application/json" },
             "body_json": {"candidates": [{"content": {"role": "model", "parts": [{"audioTranscription": {"text": "The quick brown fox jumps", "speakerLabel": "spk:0", "words": [{"word": "The", "startOffset": "0.370s", "endOffset": "0.530s"}, {"word": "quick", "startOffset": "0.530s", "endOffset": "0.810s"}, {"word": "brown", "startOffset": "0.810s", "endOffset": "1.170s"}, {"word": "fox", "startOffset": "1.170s", "endOffset": "1.610s"}, {"word": "jumps", "startOffset": "1.610s", "endOffset": "1.890s"}]}}]}, "finishReason": "STOP"}], "modelVersion": "gemini-transcribe-1", "usageMetadata": {"promptTokenCount": 51, "candidatesTokenCount": 5}}
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.1-flash-lite-image:generateContent",
+            "required_headers": {
+              "x-goog-api-key": "AIza-smoke-gemini",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+            "body_contains": { "generationConfig": { "responseModalities": ["IMAGE"], "responseFormat": { "image": { "mimeType": "IMAGE_JPEG" } } } }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {"candidates": [{"content": {"role": "model", "parts": [{"inlineData": {"mimeType": "image/jpeg", "data": "/9j/4AAQSkZJRgAB"}}]}, "finishReason": "STOP"}], "modelVersion": "gemini-3.1-flash-lite-image", "usageMetadata": {"promptTokenCount": 7, "candidatesTokenCount": 1403, "totalTokenCount": 1410}}
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.1-flash-lite-image:generateContent",
+            "required_headers": {
+              "x-goog-api-key": "AIza-smoke-gemini",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+            "body_contains": { "contents": [{ "role": "user", "parts": [{ "text": "Make the circle blue." }, { "inlineData": { "mimeType": "image/jpeg", "data": "/9j/4AAQSkZJRgAB" } }] }] }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {"candidates": [{"content": {"role": "model", "parts": [{"inlineData": {"mimeType": "image/jpeg", "data": "/9j/4AAQSkZJRgAB"}}]}, "finishReason": "STOP"}], "modelVersion": "gemini-3.1-flash-lite-image", "usageMetadata": {"promptTokenCount": 7, "candidatesTokenCount": 1403, "totalTokenCount": 1410}}
           }
         },
         {

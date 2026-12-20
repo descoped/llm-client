@@ -21,6 +21,7 @@ class Operation(StrEnum):
     LIST_MODELS = "list_models"
     EMBED = "embed"
     TRANSCRIBE = "transcribe"
+    GENERATE_IMAGE = "generate_image"
 
 
 class RetrySource(StrEnum):
@@ -98,8 +99,8 @@ class CallEndEvent:
     #: Streaming only: start of the call to the first output chunk.
     ttft_ms: int | None = None
     #: With outcome `ok`: the `usage` of the response the call produced; for `embed`, its input
-    #: tokens. None for `list_models`, and for `embed` and `transcribe` when the provider reports no
-    #: tokens.
+    #: tokens. None for `list_models`, and for the other calls that are no chat when the provider
+    #: reports no tokens.
     usage: TokenUsage | None = None
     #: `transcribe` only: the length of the recording, when the provider reports it.
     audio_seconds: float | None = None

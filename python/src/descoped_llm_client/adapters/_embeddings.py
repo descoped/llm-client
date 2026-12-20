@@ -11,7 +11,11 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, assert_never
 
-from descoped_llm_client.adapters._common import as_token_count_or_none, json_body
+from descoped_llm_client.adapters._common import (
+    as_token_count_or_none,
+    json_body,
+    read_answer,
+)
 from descoped_llm_client.egress import CallSpec, ErrorResponse, HttpEgress
 from descoped_llm_client.error import LlmProviderError
 from descoped_llm_client.observed import embed_call_usage
@@ -189,18 +193,8 @@ def gemini_body(request: EmbeddingRequest) -> dict[str, Any]:
     }
 
 
-def read_answer(raw_body: bytes) -> dict[str, Any]:
-    try:
-        val = _loads_strict_json(raw_body)
-    except (ValueError, RecursionError) as exc:
-        raise LlmProviderError.parse(f"invalid embeddings JSON: {exc}") from exc
-    if not isinstance(val, dict):
-        raise LlmProviderError.parse("the embeddings answer is not a JSON object")
-    return val
-
-
 def parse_gemini_embeddings(raw_body: bytes, request: EmbeddingRequest) -> EmbeddingResponse:
-    val = read_answer(raw_body)
+    val = read_answer(raw_body, "embeddings")
     return EmbeddingResponse(
         embeddings=vectors_in_order(val.get("embeddings"), "values", request),
         usage=embedding_usage(val.get("usageMetadata"), "promptTokenCount"),

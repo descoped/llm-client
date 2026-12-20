@@ -262,7 +262,8 @@ impl AimdCore {
                 Operation::Dispatch
                 | Operation::DispatchStream
                 | Operation::Embed
-                | Operation::Transcribe => info.model.clone(),
+                | Operation::Transcribe
+                | Operation::GenerateImage => info.model.clone(),
                 Operation::ListModels => None,
             },
             AimdKey::Provider => None,

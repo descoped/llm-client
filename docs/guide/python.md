@@ -2,7 +2,7 @@
 title: Python
 description: >-
   Python 3.11 idioms and runnable examples for providers, requests, streaming, errors, cancellation and observers.
-order: 25
+order: 26
 section: Languages
 ---
 
@@ -231,6 +231,12 @@ See [Transcription](transcription.md) for the request, the media types, what eac
 in Python.
 
 `provider.transcriber()` returns a `Transcriber`, or `None` when the provider has no speech to text.
+
+## Images
+
+See [Images](images.md) for the request, what each provider takes, refusals, and a complete example in Python.
+
+`provider.image_generator()` returns an `ImageGenerator`, or `None` when the provider makes no images.
 
 ## Streaming
 

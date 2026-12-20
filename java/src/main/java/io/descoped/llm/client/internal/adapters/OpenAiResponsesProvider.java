@@ -8,6 +8,9 @@ import io.descoped.llm.client.Embedder;
 import io.descoped.llm.client.EmbeddingRequest;
 import io.descoped.llm.client.EmbeddingResponse;
 import io.descoped.llm.client.FinishReason;
+import io.descoped.llm.client.ImageGenerator;
+import io.descoped.llm.client.ImageRequest;
+import io.descoped.llm.client.ImageResponse;
 import io.descoped.llm.client.LlmProvider;
 import io.descoped.llm.client.LlmRequest;
 import io.descoped.llm.client.LlmResponse;
@@ -251,6 +254,11 @@ public final class OpenAiResponsesProvider implements LlmProvider {
     }
 
     @Override
+    public Optional<ImageGenerator> imageGenerator() {
+        return Optional.of(new HttpImageGenerator(new Calls()));
+    }
+
+    @Override
     public void close() {
         if (closed.compareAndSet(false, true)) {
             try {
@@ -261,8 +269,11 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         }
     }
 
-    /** The provider as its embedder and its transcriber see it. */
-    private final class Calls implements HttpEmbedder.Connection, HttpTranscriber.Connection {
+    /** The provider as its embedder, its transcriber and its image generator see it. */
+    private final class Calls
+            implements HttpEmbedder.Connection,
+                    HttpTranscriber.Connection,
+                    HttpImageGenerator.Connection {
         @Override
         public ProviderKind kind() {
             return profile.kind();
@@ -329,6 +340,31 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         @Override
         public TranscriptionResponse readTranscript(byte[] body, String model) {
             return OpenAiChatProvider.parseTranscript(body, model, false);
+        }
+
+        @Override
+        public URI imageUri(ImageRequest request) {
+            return URI.create(
+                    profile.baseUrl().orElse(DEFAULT_BASE_URL)
+                            + (request.images().isEmpty()
+                                    ? "/v1/images/generations"
+                                    : "/v1/images/edits"));
+        }
+
+        @Override
+        public byte[] imageBody(ImageRequest request) {
+            return Images.openAiBody(request);
+        }
+
+        @Override
+        public LlmProviderError classifyImageError(
+                HttpEgress.ErrorResponse resp, String model) {
+            return Images.refusedPrompt(resp.body()).orElseGet(() -> classifyError(resp, model));
+        }
+
+        @Override
+        public ImageResponse readImages(byte[] body, String model) {
+            return OpenAiChatProvider.parseImages(body, model, false);
         }
     }
 

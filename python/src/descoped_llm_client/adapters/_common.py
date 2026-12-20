@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, assert_never
@@ -12,6 +13,9 @@ from descoped_llm_client.types import (
     Citation,
     CitationChunk,
     DocumentBlock,
+    FinishReason,
+    FinishReasonFiltered,
+    FinishReasonMaxTokens,
     ImageBlock,
     MediaSource,
     Message,
@@ -480,3 +484,71 @@ class TextBlocks:
                     pass
                 case _:
                     assert_never(chunk)
+
+
+def read_answer(raw_body: bytes, what: str) -> dict[str, Any]:
+    """The JSON object of an answer; ``what`` names the answer."""
+    try:
+        val = _loads_strict_json(raw_body)
+    except (ValueError, RecursionError) as exc:
+        raise LlmProviderError.parse(f"invalid {what} JSON: {exc}") from exc
+    if not isinstance(val, dict):
+        raise LlmProviderError.parse(f"the {what} answer is not a JSON object")
+    return val
+
+
+def entries(value: Any) -> list[dict[str, Any]]:
+    """The objects of a list; another entry is an object without fields, so what it lacks is
+    refused."""
+    if not isinstance(value, list):
+        return []
+    return [entry if isinstance(entry, dict) else {} for entry in value]
+
+
+def decode_base64(data: str) -> bytes | None:
+    """The bytes, or None when there are none or the text is not base64."""
+    try:
+        decoded = base64.b64decode(data, validate=True)
+    except ValueError:
+        return None
+    # The decoder takes a text with bits left over, which no encoder writes.
+    return decoded if decoded and base64.b64encode(decoded).decode() == data else None
+
+
+def _sum_of(counts: Mapping[str, Any], *names: str) -> int | None:
+    """The sum of the named counts, or None when there is none of them."""
+    found = [as_token_count_or_none(counts.get(name)) for name in names]
+    present = [count for count in found if count is not None]
+    return sum_token_counts(*present) if present else None
+
+
+def gemini_token_counts(val: Mapping[str, Any]) -> tuple[int | None, int | None]:
+    """The input and output tokens of a Gemini answer (spec §8)."""
+    metadata = val.get("usageMetadata")
+    counts = metadata if isinstance(metadata, dict) else {}
+    return (
+        _sum_of(counts, "promptTokenCount", "toolUsePromptTokenCount"),
+        _sum_of(counts, "candidatesTokenCount", "thoughtsTokenCount"),
+    )
+
+
+def finished_gemini_candidate(
+    val: Mapping[str, Any], what: str, finish_reason: Callable[[Any], FinishReason]
+) -> dict[str, Any]:
+    """The first candidate of a complete Gemini answer, or the error that says why there is none.
+
+    ``what`` names the answer; ``finish_reason`` maps Gemini's reasons (spec §7)."""
+    candidates = entries(val.get("candidates"))
+    feedback = val.get("promptFeedback")
+    if candidates:
+        reason = candidates[0].get("finishReason")
+    else:
+        reason = non_empty_str(feedback.get("blockReason")) if isinstance(feedback, dict) else None
+    finish = finish_reason(reason)
+    if isinstance(finish, FinishReasonFiltered):
+        raise LlmProviderError.filtered(finish.reason)
+    if isinstance(finish, FinishReasonMaxTokens):
+        raise LlmProviderError.parse(f"the {what} answer is cut off at the model's output limit")
+    if not candidates:
+        raise LlmProviderError.parse(f"the {what} answer has no candidate")
+    return candidates[0]

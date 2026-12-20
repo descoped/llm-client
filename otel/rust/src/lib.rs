@@ -372,7 +372,10 @@ impl LlmObserver for OpenTelemetryObserver {
         );
         self.span(event, attributes.clone(), end);
         match event.operation {
-            Operation::Dispatch | Operation::DispatchStream | Operation::Transcribe => {
+            Operation::Dispatch
+            | Operation::DispatchStream
+            | Operation::Transcribe
+            | Operation::GenerateImage => {
                 self.measure(event, &attributes);
             }
             Operation::Embed => self.measure_embeddings(event, &attributes),
@@ -396,6 +399,13 @@ fn operation_name(operation: Operation, kind: ProviderKind) -> &'static str {
                 "generate_content"
             } else {
                 "transcription"
+            }
+        }
+        Operation::GenerateImage => {
+            if kind == ProviderKind::Gemini {
+                "generate_content"
+            } else {
+                "image_generation"
             }
         }
         Operation::ListModels => "list_models",

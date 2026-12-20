@@ -1274,10 +1274,10 @@ mod tests {
         // Five checks, tool_roundtrip with two exchanges; anthropic, openai and gemini add
         // prompt_cache's two and their edge checks (openai's top_k and
         // gemini's reasoning none are refused before the network, openai has no web fetch, and
-        // anthropic has no embeddings and no speech to text).
+        // anthropic has no embeddings, no speech to text and no images).
         for (id, exchanges) in [
-            ("smoke/openai", 43),
-            ("smoke/gemini", 44),
+            ("smoke/openai", 45),
+            ("smoke/gemini", 46),
             ("smoke/anthropic", 42),
             ("smoke/openrouter", 6),
             ("smoke/azure", 6),

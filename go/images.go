@@ -1,0 +1,604 @@
+package llmclient
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"unicode/utf8"
+)
+
+// ImageGenerator makes an image from a text, or from a text and images, with the provider's credential, limiter,
+// retry policy and observer (spec §7.4). LlmProvider.ImageGenerator gives it out; closing the provider ends it.
+type ImageGenerator interface {
+	// GenerateImage returns at least one image of what req.Prompt says.
+	GenerateImage(ctx context.Context, req ImageRequest) (*ImageResponse, error)
+}
+
+// ImageGenerator reports that the provider has none.
+func (ChatOnly) ImageGenerator() (ImageGenerator, bool) { return nil, false }
+
+// ImageSize is the size of an image in pixels.
+type ImageSize struct {
+	Width  uint32 `json:"width"`
+	Height uint32 `json:"height"`
+}
+
+func (s *ImageSize) UnmarshalJSON(data []byte) error {
+	raw, err := decodeStrictObject(data, allowedKeys("width", "height"))
+	if err != nil {
+		return err
+	}
+	width, err := decodeOptional[uint32](raw, "width")
+	if err != nil {
+		return err
+	}
+	height, err := decodeOptional[uint32](raw, "height")
+	if err != nil {
+		return err
+	}
+	if width == nil || height == nil {
+		return errors.New("image size needs a width and a height")
+	}
+	*s = ImageSize{Width: *width, Height: *height}
+	return nil
+}
+
+// ImageBackground is what is behind the subject of a made image.
+type ImageBackground string
+
+const (
+	ImageBackgroundOpaque      ImageBackground = "opaque"
+	ImageBackgroundTransparent ImageBackground = "transparent"
+)
+
+func (b ImageBackground) IsValid() bool {
+	switch b {
+	case ImageBackgroundOpaque, ImageBackgroundTransparent:
+		return true
+	}
+	return false
+}
+
+// ImageFormat is the file format of a made image.
+type ImageFormat string
+
+const (
+	ImageFormatPNG  ImageFormat = "png"
+	ImageFormatJPEG ImageFormat = "jpeg"
+	ImageFormatWebP ImageFormat = "webp"
+)
+
+func (f ImageFormat) IsValid() bool {
+	switch f {
+	case ImageFormatPNG, ImageFormatJPEG, ImageFormatWebP:
+		return true
+	}
+	return false
+}
+
+// ImageRequest holds an image to make or to change with ImageGenerator.GenerateImage (spec §7.4).
+type ImageRequest struct {
+	Model string `json:"model"`
+	// Prompt says what the image shows, or what to change.
+	Prompt string `json:"prompt"`
+	// Images are images to edit or to work from.
+	Images []MediaSource `json:"images,omitempty"`
+	// Size is in pixels. Gemini takes AspectRatio and Resolution instead.
+	Size *ImageSize `json:"size,omitempty"`
+	// AspectRatio is the shape, such as "16:9".
+	AspectRatio *string `json:"aspect_ratio,omitempty"`
+	// Resolution is the size class that goes with a shape, such as "2K".
+	Resolution *string `json:"resolution,omitempty"`
+	// Quality is in the provider's own words, such as "low" or "high".
+	Quality      *string          `json:"quality,omitempty"`
+	Background   *ImageBackground `json:"background,omitempty"`
+	OutputFormat *ImageFormat     `json:"output_format,omitempty"`
+	// Count is how many images to make; the provider decides when it is nil.
+	Count *uint32 `json:"count,omitempty"`
+}
+
+func (r *ImageRequest) UnmarshalJSON(data []byte) error {
+	raw, err := decodeStrictObject(data, allowedKeys("model", "prompt", "images", "size", "aspect_ratio",
+		"resolution", "quality", "background", "output_format", "count"))
+	if err != nil {
+		return err
+	}
+	var out ImageRequest
+	for key, target := range map[string]*string{"model": &out.Model, "prompt": &out.Prompt} {
+		text, err := decodeOptionalString(raw, key)
+		if err != nil {
+			return err
+		}
+		if text == nil {
+			return fmt.Errorf("image request missing required field %q", key)
+		}
+		*target = *text
+	}
+	images, err := decodeOptional[[]json.RawMessage](raw, "images")
+	if err != nil {
+		return err
+	}
+	if images != nil {
+		for _, image := range *images {
+			source, err := UnmarshalMediaSource(image)
+			if err != nil {
+				return err
+			}
+			out.Images = append(out.Images, source)
+		}
+	}
+	if out.Size, err = decodeOptional[ImageSize](raw, "size"); err != nil {
+		return err
+	}
+	var background, format *string
+	for key, target := range map[string]**string{
+		"aspect_ratio": &out.AspectRatio, "resolution": &out.Resolution, "quality": &out.Quality,
+		"background": &background, "output_format": &format,
+	} {
+		if *target, err = decodeOptionalString(raw, key); err != nil {
+			return err
+		}
+	}
+	out.Background = (*ImageBackground)(background)
+	if out.Background != nil && !out.Background.IsValid() {
+		return fmt.Errorf("unknown image background %q", *background)
+	}
+	out.OutputFormat = (*ImageFormat)(format)
+	if out.OutputFormat != nil && !out.OutputFormat.IsValid() {
+		return fmt.Errorf("unknown image format %q", *format)
+	}
+	if out.Count, err = decodeOptional[uint32](raw, "count"); err != nil {
+		return err
+	}
+	*r = out
+	return nil
+}
+
+// GeneratedImage is one image of an ImageResponse.
+type GeneratedImage struct {
+	// MediaType is the IANA media type, such as image/png.
+	MediaType string `json:"media_type"`
+	// Data is the file's bytes.
+	Data []byte `json:"data"`
+}
+
+func (i GeneratedImage) String() string {
+	return fmt.Sprintf("{%s <%d bytes>}", i.MediaType, len(i.Data))
+}
+
+// ImageUsage is what the provider counted for one GenerateImage call; a field is nil when the provider does not
+// report it.
+type ImageUsage struct {
+	InputTokens  *uint64 `json:"input_tokens,omitempty"`
+	OutputTokens *uint64 `json:"output_tokens,omitempty"`
+}
+
+// ImageResponse is the images of an ImageRequest.
+type ImageResponse struct {
+	// Images holds at least one.
+	Images []GeneratedImage `json:"images"`
+	// Model is the model the provider names in its answer, nil when it names none.
+	Model *string `json:"model,omitempty"`
+	// Usage is nil when the provider reports no count.
+	Usage         *ImageUsage    `json:"usage,omitempty"`
+	UpstreamRoute *UpstreamRoute `json:"upstream_route,omitempty"`
+}
+
+// httpImageGenerator is the image generator of every adapter that has one. It reaches into its provider, which
+// keeps the only copy of the secret and can be closed.
+type httpImageGenerator struct {
+	kind          ProviderKind
+	egress        *httpEgress
+	checkOpen     func(ctx context.Context) error
+	url           func(req ImageRequest) (string, error)
+	body          func(req ImageRequest) (map[string]any, error)
+	applyHeaders  func(req *http.Request, stream bool) error
+	classifyError func(r errorResponse, model string) *LlmProviderError
+	read          func(raw []byte, model string) (*ImageResponse, error)
+}
+
+func (g *httpImageGenerator) GenerateImage(ctx context.Context, req ImageRequest) (*ImageResponse, error) {
+	if err := g.checkOpen(ctx); err != nil {
+		return nil, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := checkImageRequest(g.kind, req); err != nil {
+		return nil, err
+	}
+	body, err := g.body(req)
+	if err != nil {
+		return nil, err
+	}
+	payload, err := marshalJSONNoEscape(body)
+	if err != nil {
+		return nil, NewInternalError(fmt.Sprintf("marshal image request: %v", err))
+	}
+	endpoint, err := g.url(req)
+	if err != nil {
+		return nil, err
+	}
+	return unaryCall(g.egress, ctx, generateImageCall(req.Model),
+		func(reqCtx context.Context) (*http.Request, error) {
+			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(payload))
+			if err != nil {
+				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
+			}
+			if err := g.applyHeaders(httpReq, false); err != nil {
+				return nil, err
+			}
+			return httpReq, nil
+		},
+		func(r errorResponse) *LlmProviderError { return g.classifyError(r, req.Model) },
+		func(raw []byte) (*ImageResponse, error) { return g.read(raw, req.Model) },
+		imageCallUsage,
+	)
+}
+
+// imageCallUsage is the tokens of a GenerateImage call as an event and a limiter get them, nil when the provider
+// reports none.
+func imageCallUsage(resp *ImageResponse) *TokenUsage {
+	if resp.Usage == nil {
+		return nil
+	}
+	return countedTokens(resp.Usage.InputTokens, resp.Usage.OutputTokens)
+}
+
+// checkImageRequest runs the checks of the request before any HTTP call, in the spec's order.
+func checkImageRequest(kind ProviderKind, req ImageRequest) error {
+	if strings.TrimSpace(req.Model) == "" {
+		return NewConfigurationError("request.model must not be empty")
+	}
+	if req.Prompt == "" {
+		return NewConfigurationError("request.prompt must not be empty")
+	}
+	if req.Size != nil && (req.Size.Width < 1 || req.Size.Height < 1) {
+		return NewConfigurationError("request.size must be at least 1 pixel each way")
+	}
+	texts := []string{req.Model, req.Prompt}
+	for _, field := range []struct {
+		name  string
+		value *string
+	}{{"aspect_ratio", req.AspectRatio}, {"resolution", req.Resolution}, {"quality", req.Quality}} {
+		if field.value == nil {
+			continue
+		}
+		if *field.value == "" {
+			return NewConfigurationError("request." + field.name + " must not be empty")
+		}
+		texts = append(texts, *field.value)
+	}
+	if req.Count != nil && *req.Count < 1 {
+		return NewConfigurationError("request.count must be at least 1")
+	}
+	if req.Background != nil && !req.Background.IsValid() {
+		return NewConfigurationError("request.background must be opaque or transparent")
+	}
+	if req.OutputFormat != nil && !req.OutputFormat.IsValid() {
+		return NewConfigurationError("request.output_format must be png, jpeg or webp")
+	}
+	if err := checkImageFields(kind, req); err != nil {
+		return err
+	}
+	for _, image := range req.Images {
+		if err := checkImageSource(image); err != nil {
+			return err
+		}
+		if source, ok := image.(URLSource); ok {
+			texts = append(texts, source.URL)
+		}
+	}
+	for _, text := range texts {
+		if !utf8.ValidString(text) {
+			return NewConfigurationError(errNotWellFormed)
+		}
+	}
+	return nil
+}
+
+// checkImageFields refuses a field the provider does not have.
+func checkImageFields(kind ProviderKind, req ImageRequest) error {
+	missing := func(field string) error {
+		return NewConfigurationError("this provider has no field for request." + field)
+	}
+	switch kind {
+	case ProviderKindOpenAI, ProviderKindOpenAICompatible:
+		if kind == ProviderKindOpenAICompatible && len(req.Images) > 0 {
+			return missing("images")
+		}
+		if req.AspectRatio != nil {
+			return missing("aspect_ratio")
+		}
+		if req.Resolution != nil {
+			return missing("resolution")
+		}
+		return nil
+	case ProviderKindOpenRouter:
+		return nil
+	case ProviderKindGemini:
+		if req.Size != nil {
+			return missing("size")
+		}
+		if req.Quality != nil {
+			return missing("quality")
+		}
+		if req.Count != nil {
+			return missing("count")
+		}
+		if req.OutputFormat != nil && *req.OutputFormat == ImageFormatWebP {
+			return NewConfigurationError("gemini makes no webp")
+		}
+		return nil
+	case ProviderKindAnthropic:
+	}
+	return NewConfigurationError("this provider makes no images")
+}
+
+func checkImageSource(image MediaSource) error {
+	switch source := image.(type) {
+	case URLSource:
+		if strings.TrimSpace(source.URL) == "" {
+			return NewConfigurationError("the url of an image must not be empty")
+		}
+		return nil
+	case Base64Source:
+		if !imageMediaType.MatchString(source.MediaType) {
+			return NewConfigurationError("an image must have an image media type, such as image/png")
+		}
+		if _, ok := decodeBase64(source.Data); !ok {
+			return NewConfigurationError("the data of an image must be base64 and not empty")
+		}
+		return nil
+	}
+	return NewConfigurationError("request.images must hold a Base64Source or a URLSource")
+}
+
+func commonImageBody(req ImageRequest) map[string]any {
+	body := map[string]any{"model": req.Model, "prompt": req.Prompt}
+	if req.Size != nil {
+		body["size"] = fmt.Sprintf("%dx%d", req.Size.Width, req.Size.Height)
+	}
+	if req.Quality != nil {
+		body["quality"] = *req.Quality
+	}
+	if req.Background != nil {
+		body["background"] = *req.Background
+	}
+	if req.OutputFormat != nil {
+		body["output_format"] = *req.OutputFormat
+	}
+	if req.Count != nil {
+		body["n"] = *req.Count
+	}
+	return body
+}
+
+// openAIImageBody is the body for OpenAI's own API; with images it goes to images/edits.
+func openAIImageBody(req ImageRequest) (map[string]any, error) {
+	body := commonImageBody(req)
+	var images []any
+	for _, image := range req.Images {
+		address, err := mediaURL(image)
+		if err != nil {
+			return nil, err
+		}
+		images = append(images, map[string]any{"image_url": address})
+	}
+	if len(images) > 0 {
+		body["images"] = images
+	}
+	return body, nil
+}
+
+// openRouterImageBody is the body of OpenRouter; preferences is its provider object.
+func openRouterImageBody(req ImageRequest, preferences any) (map[string]any, error) {
+	body := commonImageBody(req)
+	if req.AspectRatio != nil {
+		body["aspect_ratio"] = *req.AspectRatio
+	}
+	if req.Resolution != nil {
+		body["resolution"] = *req.Resolution
+	}
+	var references []any
+	for _, image := range req.Images {
+		address, err := mediaURL(image)
+		if err != nil {
+			return nil, err
+		}
+		references = append(references, map[string]any{"type": "image_url", "image_url": map[string]any{"url": address}})
+	}
+	if len(references) > 0 {
+		body["input_references"] = references
+	}
+	if preferences != nil {
+		body["provider"] = preferences
+	}
+	return body, nil
+}
+
+func geminiImageBody(req ImageRequest) (map[string]any, error) {
+	parts := []any{map[string]any{"text": req.Prompt}}
+	for _, image := range req.Images {
+		part, err := geminiMediaPart(image, "")
+		if err != nil {
+			return nil, err
+		}
+		parts = append(parts, part)
+	}
+	imageConfig := map[string]any{}
+	if req.AspectRatio != nil {
+		imageConfig["aspectRatio"] = *req.AspectRatio
+	}
+	if req.Resolution != nil {
+		imageConfig["imageSize"] = *req.Resolution
+	}
+	if req.Background != nil {
+		imageConfig["background"] = strings.ToUpper(string(*req.Background))
+	}
+	// With TEXT beside it, a model that makes no image answers with a sentence and STOP.
+	config := map[string]any{"responseModalities": []string{"IMAGE"}}
+	if len(imageConfig) > 0 {
+		config["imageConfig"] = imageConfig
+	}
+	if req.OutputFormat != nil {
+		mimeType := "IMAGE_" + strings.ToUpper(string(*req.OutputFormat))
+		config["responseFormat"] = map[string]any{"image": map[string]any{"mimeType": mimeType}}
+	}
+	return map[string]any{
+		"contents":         []any{map[string]any{"role": "user", "parts": parts}},
+		"generationConfig": config,
+	}, nil
+}
+
+// refusedPrompt is the error of a prompt that OpenAI or Azure refuses, whatever the HTTP status, or nil.
+func refusedPrompt(answer map[string]any) *LlmProviderError {
+	errObj, _ := jsonMap(answer, "error")
+	code, _ := jsonString(errObj, "code")
+	switch code {
+	case "moderation_blocked", "content_policy_violation", "contentFilter":
+		return NewFilteredError(SafetyCategorySafety{})
+	}
+	return nil
+}
+
+// classifyImageError is classify with the codes of a refused prompt before it.
+func classifyImageError(
+	classify func(r errorResponse, model string) *LlmProviderError,
+) func(r errorResponse, model string) *LlmProviderError {
+	return func(r errorResponse, model string) *LlmProviderError {
+		if answer, err := decodeJSONMap(r.body); err == nil {
+			if refused := refusedPrompt(answer); refused != nil {
+				return refused
+			}
+		}
+		return classify(r, model)
+	}
+}
+
+// parseOpenAIImages reads an answer of OpenAI's dialect.
+func parseOpenAIImages(raw []byte, model string, isOpenRouter bool) (*ImageResponse, error) {
+	answer, err := readAnswer(raw, "image")
+	if err != nil {
+		return nil, err
+	}
+	if errObj, ok := jsonMap(answer, "error"); ok {
+		if refused := refusedPrompt(answer); refused != nil {
+			return nil, refused
+		}
+		return nil, classifyChatStreamError(answer, errObj, model, isOpenRouter)
+	}
+	var stated *string
+	if format, _ := jsonString(answer, "output_format"); ImageFormat(format).IsValid() {
+		mediaType := "image/" + format
+		stated = &mediaType
+	}
+	var images []GeneratedImage
+	for _, entry := range jsonObjects(answer, "data") {
+		mediaType := nonEmptyString(entry, "media_type")
+		if mediaType == nil {
+			mediaType = stated
+		}
+		image, err := readImage(entry, "b64_json", mediaType)
+		if err != nil {
+			return nil, err
+		}
+		images = append(images, image)
+	}
+	usage, _ := jsonMap(answer, "usage")
+	count := func(name, other string) *uint64 {
+		if tokens := tokenCountSum(usage, name); tokens != nil {
+			return tokens
+		}
+		return tokenCountSum(usage, other)
+	}
+	resp, err := imageResponse(images, count("input_tokens", "prompt_tokens"), count("output_tokens", "completion_tokens"))
+	if err != nil {
+		return nil, err
+	}
+	resp.Model = nonEmptyString(answer, "model")
+	if isOpenRouter {
+		if resp.UpstreamRoute, err = parseOpenRouterRoute(answer); err != nil {
+			return nil, err
+		}
+	}
+	return resp, nil
+}
+
+func parseGeminiImages(raw []byte, _ string) (*ImageResponse, error) {
+	answer, err := readAnswer(raw, "image")
+	if err != nil {
+		return nil, err
+	}
+	candidate, err := finishedGeminiCandidate(answer, "image")
+	if err != nil {
+		return nil, err
+	}
+	var images []GeneratedImage
+	content, _ := jsonMap(candidate, "content")
+	for _, part := range jsonObjects(content, "parts") {
+		file, ok := jsonMap(part, "inlineData")
+		// A thought is a draft.
+		if thought, _ := part["thought"].(bool); thought || !ok {
+			continue
+		}
+		image, err := readImage(file, "data", nonEmptyString(file, "mimeType"))
+		if err != nil {
+			return nil, err
+		}
+		images = append(images, image)
+	}
+	inputTokens, outputTokens := geminiTokenCounts(answer)
+	resp, err := imageResponse(images, inputTokens, outputTokens)
+	if err != nil {
+		return nil, err
+	}
+	resp.Model = nonEmptyString(answer, "modelVersion")
+	return resp, nil
+}
+
+func imageResponse(images []GeneratedImage, inputTokens, outputTokens *uint64) (*ImageResponse, error) {
+	if len(images) == 0 {
+		return nil, NewParseError("the answer has no image")
+	}
+	resp := &ImageResponse{Images: images}
+	if inputTokens != nil || outputTokens != nil {
+		resp.Usage = &ImageUsage{InputTokens: inputTokens, OutputTokens: outputTokens}
+	}
+	return resp, nil
+}
+
+// readImage reads an image of the type the provider states, or else of the type its first bytes show.
+func readImage(entry map[string]any, key string, stated *string) (GeneratedImage, error) {
+	text, _ := jsonString(entry, key)
+	data, ok := decodeBase64(text)
+	if !ok {
+		return GeneratedImage{}, NewParseError("an image of the answer is missing, empty or not base64")
+	}
+	if stated != nil {
+		return GeneratedImage{MediaType: *stated, Data: data}, nil
+	}
+	mediaType := sniffImage(data)
+	if mediaType == "" {
+		return GeneratedImage{}, NewParseError("the answer does not say what type an image is")
+	}
+	return GeneratedImage{MediaType: mediaType, Data: data}, nil
+}
+
+// sniffImage knows the image type patterns of the WHATWG MIME Sniffing Standard, for the formats a request can
+// name; empty for any other data.
+func sniffImage(data []byte) string {
+	switch {
+	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
+		return "image/png"
+	case bytes.HasPrefix(data, []byte("\xff\xd8\xff")):
+		return "image/jpeg"
+	case bytes.HasPrefix(data, []byte("RIFF")) && len(data) >= 14 && string(data[8:14]) == "WEBPVP":
+		return "image/webp"
+	}
+	return ""
+}

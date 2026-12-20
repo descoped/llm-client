@@ -2809,7 +2809,8 @@
       "expected": {
         "outcome": "error",
         "error": {
-          "kind": "filtered"
+          "kind": "filtered",
+          "reason": { "kind": "prohibited_content" }
         }
       }
     },

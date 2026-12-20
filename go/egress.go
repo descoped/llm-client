@@ -409,12 +409,16 @@ func transcribeCall(model string) *callSpec {
 	return &callSpec{operation: OperationTranscribe, model: model, started: time.Now()}
 }
 
+func generateImageCall(model string) *callSpec {
+	return &callSpec{operation: OperationGenerateImage, model: model, started: time.Now()}
+}
+
 // bodyLimit is the most bytes a 2xx body of this call may have (spec §6.1).
 func (c *callSpec) bodyLimit() int64 {
 	switch c.operation {
 	case OperationDispatch, OperationDispatchStream, OperationListModels, OperationTranscribe:
 		return MaxResponseBodyBytes
-	case OperationEmbed:
+	case OperationEmbed, OperationGenerateImage:
 		return MaxDataResponseBodyBytes
 	}
 	return MaxResponseBodyBytes

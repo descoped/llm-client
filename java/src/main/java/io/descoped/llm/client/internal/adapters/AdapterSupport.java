@@ -2,6 +2,7 @@ package io.descoped.llm.client.internal.adapters;
 
 import io.descoped.llm.client.Citation;
 import io.descoped.llm.client.ContentBlock;
+import io.descoped.llm.client.FinishReason;
 import io.descoped.llm.client.LlmProvider;
 import io.descoped.llm.client.MediaSource;
 import io.descoped.llm.client.Message;
@@ -9,9 +10,11 @@ import io.descoped.llm.client.ModelInfo;
 import io.descoped.llm.client.ProviderTool;
 import io.descoped.llm.client.ReasoningEffort;
 import io.descoped.llm.client.Role;
+import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.ToolDefinition;
 import io.descoped.llm.client.UserLocation;
 import io.descoped.llm.client.error.LlmProviderError;
+import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
 import io.descoped.llm.client.schema.SchemaValidator;
@@ -19,10 +22,12 @@ import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
@@ -70,6 +75,8 @@ public final class AdapterSupport {
                     public void apply(HttpRequest.Builder builder) {}
                 };
     }
+
+    private static final Pattern IMAGE_TYPE = Pattern.compile("image/[A-Za-z0-9!#$&^_.+-]+");
 
     /**
      * The largest token count a vendor body can carry exactly in every language: 2^53 - 1, the
@@ -686,5 +693,116 @@ public final class AdapterSupport {
     static boolean strict(ToolDefinition tool) {
         Boolean chosen = tool.strict();
         return chosen != null ? chosen : SchemaValidator.isStrictConformant(tool.inputSchema());
+    }
+
+    /**
+     * Whether this is an image media type: {@code image/} and a subtype in RFC 6838's characters.
+     *
+     * @param mediaType the media type
+     * @return whether it is one
+     */
+    public static boolean isImageType(String mediaType) {
+        return IMAGE_TYPE.matcher(mediaType).matches();
+    }
+
+    /** The bytes, or empty when there are none or the text is not base64. */
+    static Optional<byte[]> decodeBase64(String data) {
+        byte[] bytes;
+        try {
+            bytes = Base64.getDecoder().decode(data);
+        } catch (IllegalArgumentException _) {
+            return Optional.empty();
+        }
+        // The decoder takes a text without its padding or with bits left over, which no encoder writes.
+        return bytes.length > 0 && Base64.getEncoder().encodeToString(bytes).equals(data)
+                ? Optional.of(bytes)
+                : Optional.empty();
+    }
+
+    /** The JSON object of an answer; {@code what} names the answer. */
+    static JsonValue.JsonObject readAnswer(byte[] body, String what) {
+        try {
+            return JsonCodec.parse(body)
+                    .asObject()
+                    .orElseThrow(
+                            () -> malformed("the " + what + " answer is not a JSON object"));
+        } catch (IllegalArgumentException ex) {
+            throw malformed("invalid " + what + " JSON: " + ex.getMessage());
+        }
+    }
+
+    /** The objects of a list; another entry is an empty object, so what it lacks is refused. */
+    static List<JsonValue.JsonObject> entries(JsonValue.JsonObject object, String key) {
+        return object.getArray(key).stream()
+                .flatMap(array -> array.elements().stream())
+                .map(entry -> entry.asObject().orElseGet(() -> JsonValue.objectBuilder().build()))
+                .toList();
+    }
+
+    /**
+     * The first candidate of a complete Gemini answer, or the error that says why there is none.
+     *
+     * @param what names the answer
+     * @param finishReason maps Gemini's reasons, {@code null} included ({@code spec/v0.1.md} §7)
+     */
+    static JsonValue.JsonObject finishedGeminiCandidate(
+            JsonValue.JsonObject answer,
+            String what,
+            Function<@Nullable String, FinishReason> finishReason) {
+        Optional<JsonValue.JsonObject> candidate =
+                entries(answer, "candidates").stream().findFirst();
+        Optional<String> reason =
+                candidate.isPresent()
+                        ? nonEmpty(candidate.get(), "finishReason")
+                        : answer.getObject("promptFeedback")
+                                .flatMap(feedback -> nonEmpty(feedback, "blockReason"));
+        return switch (finishReason.apply(reason.orElse(null))) {
+            case FinishReason.Filtered(var category) ->
+                    throw new LlmProviderError.Filtered(category).toException();
+            case FinishReason.MaxTokens _ ->
+                    throw malformed(
+                            "the " + what + " answer is cut off at the model's output limit");
+            case FinishReason.EndTurn _,
+                    FinishReason.StopSequence _,
+                    FinishReason.ToolUse _,
+                    FinishReason.Paused _ ->
+                    candidate.orElseThrow(
+                            () -> malformed("the " + what + " answer has no candidate"));
+        };
+    }
+
+    /** The input tokens of a Gemini answer (spec §8), or {@code null} when it reports none. */
+    static @Nullable Long geminiInputTokens(JsonValue.JsonObject answer) {
+        return geminiTokens(answer, "promptTokenCount", "toolUsePromptTokenCount");
+    }
+
+    /** The output tokens of a Gemini answer (spec §8), or {@code null} when it reports none. */
+    static @Nullable Long geminiOutputTokens(JsonValue.JsonObject answer) {
+        return geminiTokens(answer, "candidatesTokenCount", "thoughtsTokenCount");
+    }
+
+    private static @Nullable Long geminiTokens(
+            JsonValue.JsonObject answer, String one, String other) {
+        Optional<JsonValue.JsonObject> counts = answer.getObject("usageMetadata");
+        Optional<Long> first = counts.flatMap(found -> tokenCount(found, one));
+        Optional<Long> second = counts.flatMap(found -> tokenCount(found, other));
+        return first.isEmpty() && second.isEmpty()
+                ? null
+                : sumTokenCounts(first.orElse(0L), second.orElse(0L));
+    }
+
+    /** The tokens as an observer and a limiter get them, or {@code null} when there are none. */
+    static @Nullable TokenUsage countedTokens(
+            @Nullable Long inputTokens, @Nullable Long outputTokens) {
+        return inputTokens == null && outputTokens == null
+                ? null
+                : new TokenUsage(
+                        Objects.requireNonNullElse(inputTokens, 0L),
+                        Objects.requireNonNullElse(outputTokens, 0L),
+                        0L);
+    }
+
+    private static LlmProviderException malformed(String message) {
+        return new LlmProviderError.Parse(message).toException();
     }
 }

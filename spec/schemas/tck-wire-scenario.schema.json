@@ -36,7 +36,7 @@
           "pattern": "^[a-z0-9][a-z0-9._/-]*$"
         },
         "description": { "type": "string", "minLength": 1 },
-        "mode": { "enum": ["unary", "stream", "list_models", "embed", "transcribe"] },
+        "mode": { "enum": ["unary", "stream", "list_models", "embed", "transcribe", "generate_image"] },
         "profile": {
           "type": "object",
           "additionalProperties": false,
@@ -142,6 +142,7 @@
             "response": { "type": "object" },
             "embedding_response": { "$ref": "#/$defs/EmbeddingResponse" },
             "transcription_response": { "$ref": "#/$defs/TranscriptionResponse" },
+            "image_response": { "$ref": "#/$defs/ImageResponse" },
             "models": {
               "type": "array",
               "items": {
@@ -174,7 +175,7 @@
               "properties": {
                 "kind": { "type": "string" },
                 "status": { "type": "integer" },
-                "reason": { "enum": ["rate", "quota", "limiter"] },
+                "reason": { "type": ["string", "object"] },
                 "retry_after_seconds": { "type": "integer", "minimum": 0 },
                 "phase": { "type": "string" },
                 "model": { "type": "string" },
@@ -186,7 +187,7 @@
                 "status": { "properties": { "kind": { "enum": ["transient", "status"] } } },
                 "detail": { "properties": { "kind": { "const": "transient" } } },
                 "message": { "properties": { "kind": { "const": "status" } } },
-                "reason": { "properties": { "kind": { "const": "rate_limited" } } },
+                "reason": { "properties": { "kind": { "enum": ["rate_limited", "filtered"] } } },
                 "retry_after_seconds": { "properties": { "kind": { "const": "rate_limited" } } },
                 "phase": { "properties": { "kind": { "const": "upstream_timeout" } } },
                 "model": { "properties": { "kind": { "const": "context_exceeded" } } },
@@ -203,7 +204,17 @@
                 },
                 {
                   "if": { "properties": { "kind": { "const": "rate_limited" } } },
-                  "then": { "required": ["reason"] }
+                  "then": {
+                    "required": ["reason"],
+                    "properties": { "reason": { "enum": ["rate", "quota", "limiter"] } }
+                  }
+                },
+                {
+                  "if": { "properties": { "kind": { "const": "filtered" } } },
+                  "then": {
+                    "required": ["reason"],
+                    "properties": { "reason": { "$ref": "streaming-chunk.schema.json#/$defs/SafetyCategory" } }
+                  }
                 },
                 {
                   "if": { "properties": { "kind": { "const": "upstream_timeout" } } },
@@ -233,7 +244,7 @@
                 "additionalProperties": false,
                 "required": ["operation", "provider", "provider_kind"],
                 "properties": {
-                  "operation": { "enum": ["dispatch", "dispatch_stream", "list_models", "embed", "transcribe"] },
+                  "operation": { "enum": ["dispatch", "dispatch_stream", "list_models", "embed", "transcribe", "generate_image"] },
                   "provider": { "type": "string" },
                   "provider_kind": { "type": "string" },
                   "model": { "type": "string" }
@@ -261,7 +272,7 @@
                     "type": "object",
                     "additionalProperties": false,
                     "properties": {
-                      "operation": { "enum": ["dispatch", "dispatch_stream", "list_models", "embed", "transcribe"] },
+                      "operation": { "enum": ["dispatch", "dispatch_stream", "list_models", "embed", "transcribe", "generate_image"] },
                       "provider": { "type": "string" },
                       "provider_kind": { "$ref": "provider-profile.schema.json#/$defs/ProviderKind" },
                       "model": { "type": "string" },
@@ -285,7 +296,7 @@
                   "type": "object",
                   "additionalProperties": false,
                   "properties": {
-                    "operation": { "enum": ["dispatch", "dispatch_stream", "list_models", "embed", "transcribe"] },
+                    "operation": { "enum": ["dispatch", "dispatch_stream", "list_models", "embed", "transcribe", "generate_image"] },
                     "provider": { "type": "string" },
                     "provider_kind": { "type": "string" },
                     "model": { "type": "string" },
@@ -369,6 +380,38 @@
           "minProperties": 1,
           "properties": {
             "audio_seconds": { "type": "number", "minimum": 0 },
+            "input_tokens": { "type": "integer", "minimum": 0 },
+            "output_tokens": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "upstream_route": { "$ref": "streaming-chunk.schema.json#/$defs/UpstreamRoute" }
+      }
+    },
+    "ImageResponse": {
+      "type": "object",
+      "description": "Spec §7.4 and §8.2: the whole ImageResponse, compared exactly, the bytes of an image as base64.",
+      "additionalProperties": false,
+      "required": ["images"],
+      "properties": {
+        "images": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["media_type", "data"],
+            "properties": {
+              "media_type": { "type": "string" },
+              "data": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "model": { "type": "string" },
+        "usage": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
             "input_tokens": { "type": "integer", "minimum": 0 },
             "output_tokens": { "type": "integer", "minimum": 0 }
           }
@@ -685,7 +728,8 @@
             "dispatch_stream",
             "list_models",
             "embed",
-            "transcribe"
+            "transcribe",
+            "generate_image"
           ]
         },
         "provider": {
@@ -757,7 +801,8 @@
                 "dispatch_stream",
                 "list_models",
                 "embed",
-                "transcribe"
+                "transcribe",
+                "generate_image"
               ]
             },
             "provider": {
