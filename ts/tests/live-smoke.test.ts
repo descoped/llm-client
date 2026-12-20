@@ -744,14 +744,18 @@ async function runCompatExtras(recorded: LlmProvider, targetName: string, model:
 
   const embeddingModel = envNonEmpty("SMOKE_COMPAT_EMBEDDING_MODEL");
   if (embeddingModel !== undefined) {
-    const resp = await recorded.embedder
-      ?.embed({ model: embeddingModel, inputs: EMBEDDING_TEXTS })
+    const embedder = recorded.embedder;
+    if (embedder === undefined) {
+      throw fail("embeddings", "the provider gives out no embedder");
+    }
+    const resp = await embedder
+      .embed({ model: embeddingModel, inputs: EMBEDDING_TEXTS })
       .catch((e: unknown) => {
         throw fail("embeddings", `embed failed: ${errorText(e)}`);
       });
-    const [cat, kitten, bank] = resp?.embeddings ?? [];
+    const [cat, kitten, bank] = resp.embeddings;
     if (cat === undefined || kitten === undefined || bank === undefined) {
-      throw fail("embeddings", `${resp?.embeddings.length} vectors for 3 texts`);
+      throw fail("embeddings", `${resp.embeddings.length} vectors for 3 texts`);
     }
     const near = cosine(cat, kitten);
     const far = cosine(cat, bank);
@@ -764,8 +768,12 @@ async function runCompatExtras(recorded: LlmProvider, targetName: string, model:
   const transcriptionModel = envNonEmpty("SMOKE_COMPAT_TRANSCRIPTION_MODEL");
   if (transcriptionModel !== undefined) {
     const { media_type, data, language, says } = SMOKE_MEDIA.recording;
-    const resp = await recorded.transcriber
-      ?.transcribe({
+    const transcriber = recorded.transcriber;
+    if (transcriber === undefined) {
+      throw fail("transcription", "the provider gives out no transcriber");
+    }
+    const resp = await transcriber
+      .transcribe({
         model: transcriptionModel,
         audio: { kind: "base64", media_type, data },
         languages: [language],
@@ -773,8 +781,8 @@ async function runCompatExtras(recorded: LlmProvider, targetName: string, model:
       .catch((e: unknown) => {
         throw fail("transcription", `transcribe failed: ${errorText(e)}`);
       });
-    if (!resp?.text.toLowerCase().includes(says)) {
-      throw fail("transcription", `unexpected transcript ${resp?.text}`);
+    if (!resp.text.toLowerCase().includes(says)) {
+      throw fail("transcription", `unexpected transcript ${resp.text}`);
     }
     report(targetName, model, "transcription", []);
   }

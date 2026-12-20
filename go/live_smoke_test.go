@@ -1988,6 +1988,9 @@ func runSmokeCompatExtras(t *testing.T, ctx context.Context, recorded LlmProvide
 		if err != nil {
 			t.Fatalf("%s/embeddings: embed failed: %v", targetName, err)
 		}
+		if len(resp.Embeddings) != 3 {
+			t.Fatalf("%s/embeddings: %d vectors for 3 texts", targetName, len(resp.Embeddings))
+		}
 		near := smokeCosine(resp.Embeddings[0], resp.Embeddings[1])
 		far := smokeCosine(resp.Embeddings[0], resp.Embeddings[2])
 		if !(near > far) {

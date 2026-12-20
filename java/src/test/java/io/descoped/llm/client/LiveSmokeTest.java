@@ -1956,7 +1956,12 @@ final class LiveSmokeTest {
             try {
                 vectors =
                         provider.embedder()
-                                .orElseThrow()
+                                .orElseThrow(
+                                        () ->
+                                                edgeFailure(
+                                                        targetName,
+                                                        "embeddings",
+                                                        "the provider gives out no embedder"))
                                 .embed(new EmbeddingRequest(embeddingModel, EMBEDDING_TEXTS))
                                 .embeddings();
             } catch (LlmProviderException e) {
@@ -1981,7 +1986,12 @@ final class LiveSmokeTest {
             try {
                 text =
                         provider.transcriber()
-                                .orElseThrow()
+                                .orElseThrow(
+                                        () ->
+                                                edgeFailure(
+                                                        targetName,
+                                                        "transcription",
+                                                        "the provider gives out no transcriber"))
                                 .transcribe(
                                         new TranscriptionRequest(
                                                         transcriptionModel, base64Source(recording))
