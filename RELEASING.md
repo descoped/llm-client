@@ -48,6 +48,10 @@ before it builds anything, and refuses a package the line does not name. This ho
    - **Go** (`github.com/descoped/llm-client/go` via tag `go/v<version>`): `.github/workflows/publish-go.yml`
      (environment `go`)
 
+The OpenTelemetry package for Python (`otel/python`, `descoped-llm-client-otel`) has no publish workflow yet, so no
+release publishes it. Before its first release it needs one, a place in `check-release.sh`, its PyPI project, and a
+lower bound on `descoped-llm-client` that names the first version with `provider` on the attempt event.
+
 ## Before a release
 
 - `main` is green (`gh run list --branch main --limit 10`) and `just check` passes locally across all five languages.

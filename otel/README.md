@@ -1,0 +1,95 @@
+# OpenTelemetry for llm-client
+
+Optional packages that turn the events of an [observer](../docs/guide/observer.md) into OpenTelemetry traces and
+metrics. The core libraries do not depend on them, and they depend on the OpenTelemetry API only: without an SDK in the
+application they do nothing.
+
+| Language | Package | Folder |
+|---|---|---|
+| Python | `descoped-llm-client-otel` | [`python/`](python/README.md) |
+
+This page is the contract every package follows, and [`vectors.json`](vectors.json) holds the cases that check it:
+observer events in, spans and measurements out. The names come from the [OpenTelemetry conventions for generative
+AI](https://github.com/open-telemetry/semantic-conventions-genai), release 0.1.0. Those conventions are still in
+development, so their names can change. That is why these packages stand apart from the core.
+
+## What never leaves
+
+Spans and measurements hold only what the events hold: names, numbers and error kinds. They never hold a prompt, an
+answer, a header, a URL or a credential.
+
+## Names
+
+`gen_ai.operation.name` is `generate_content` for `gemini` and `chat` for every other kind, on `dispatch` and
+`dispatch_stream` alike. On `list_models` it is `list_models`, a name of our own, since the conventions have none.
+
+`gen_ai.provider.name` is the first of these that applies:
+
+1. the name the caller gives for the profile `id`, in the observer's provider names;
+2. `azure.ai.openai` for the profile `azure-openai` of kind `openai_compatible`, and `gcp.vertex_ai` for the profile
+   `gemini-vertex` of kind `gemini`: the ids the direct factories `azure_openai` and `gemini_vertex` set;
+3. by kind: `openai`, `anthropic`, `gcp.gemini`, and our own names `openrouter` and `openai_compatible`.
+
+The attributes and metrics the conventions do not have are named `io.descoped.llm_client.*`.
+
+## Span
+
+Each call gives one span, made when the call ends. It starts `duration_ms` earlier, so it covers retries, waiting and
+the whole stream. Its parent is the span that is active where the call ends: for a stream, where the caller reads its
+end or closes it. A call still running is not visible.
+
+The kind is `CLIENT`, and the name is the operation name and the model with a space between them, or the operation name
+alone for `list_models`.
+
+| Attribute | Value | Present |
+|---|---|---|
+| `gen_ai.operation.name`, `gen_ai.provider.name` | As above | Always |
+| `gen_ai.request.model` | `model` | Except on `list_models` |
+| `gen_ai.request.stream` | `true` | On `dispatch_stream` |
+| `gen_ai.response.time_to_first_chunk` | `ttft_ms` in seconds | When a stream gave output |
+| `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` | `input_tokens`, `output_tokens` | When above 0: the client gives 0 when the provider reported nothing |
+| `gen_ai.usage.cache_read.input_tokens` | `cached_tokens` | When above 0 |
+| `error.type` | `error_kind` | When `outcome` is `error` |
+| `io.descoped.llm_client.profile` | `provider`, the profile `id` | Always |
+| `io.descoped.llm_client.outcome` | `outcome` | Always |
+| `io.descoped.llm_client.attempts` | `attempts` | Always |
+| `io.descoped.llm_client.timeout_phase` | `timeout_phase` | On `upstream_timeout` |
+
+The span status is `Error` when `outcome` is `error`, without a description, and unset otherwise. A stream the caller
+closed early is not an error. An attempt that was retried leaves no error on the span.
+
+## Metrics
+
+From the call event, on `dispatch` and `dispatch_stream`:
+
+| Metric | Instrument, unit | Value |
+|---|---|---|
+| `gen_ai.client.inference.duration` | Histogram, `s` | `duration_ms` in seconds, with `error.type` on an error |
+| `gen_ai.client.inference.time_to_first_chunk` | Histogram, `s` | `ttft_ms` in seconds, when the event has it |
+| `gen_ai.client.inference.usage.input_tokens` | Counter, `{token}` | `input_tokens`, when above 0 |
+| `gen_ai.client.inference.usage.output_tokens` | Counter, `{token}` | `output_tokens`, when above 0 |
+| `gen_ai.client.inference.usage.cache_read.input_tokens` | Counter, `{token}` | `cached_tokens`, when above 0 |
+| `io.descoped.llm_client.web_searches` | Counter, `{search}` | `web_search_requests`, when above 0 |
+
+From the attempt event, on every operation:
+
+| Metric | Instrument, unit | Value |
+|---|---|---|
+| `io.descoped.llm_client.attempt.duration` | Histogram, `s` | `duration_ms` in seconds, with `http.response.status_code` when the provider answered |
+| `io.descoped.llm_client.retry.delay` | Histogram, `s` | `retry.delay_ms` in seconds, with `io.descoped.llm_client.retry.source`, when the attempt is retried |
+| `io.descoped.llm_client.limiter.wait` | Histogram, `s` | `queued_ms` in seconds, when the event has it |
+
+Every measurement has `gen_ai.operation.name`, `gen_ai.provider.name`, `gen_ai.request.model` (except on `list_models`)
+and `io.descoped.llm_client.profile`. The three token counters also have `gen_ai.token.modality` `unknown`: a provider's
+count may hold image or audio tokens, and the events do not split them.
+
+A failed or abandoned call has no token count in its event, so it adds nothing to the counters.
+
+The two `gen_ai` histograms use the buckets the conventions give: `0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30,
+60`. Ours use the same and then `120, 300, 600`, because a call may run for ten minutes. An application sets its own
+buckets with an OpenTelemetry view.
+
+## Scope
+
+The instrumentation scope is the package's name and version, with the schema URL
+`https://opentelemetry.io/schemas/semconv-genai-dev/0.1.0-dev`.

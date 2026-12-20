@@ -40,10 +40,14 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Added
 
+- **Python:** `descoped-llm-client-otel`, an optional package that reports every call as an OpenTelemetry span and as
+  metrics: duration, time to the first output, tokens, web searches, each attempt with its status, retry delays and the
+  wait for a limiter. It is an observer, so nothing changes in `descoped-llm-client`, which still depends on `httpx`
+  alone. Prompts, answers and headers are never reported.
 - **All five languages:** an attempt event names its provider and model: `provider` (the profile `id`), `provider_kind`
-  and `model`, as the call event already does. An observer shared by several providers could not tell whose rate limit it
-  saw, because the call number starts again in each provider. Java's `AttemptEndEvent` constructor takes the three new
-  values.
+  and `model`, as the call event already does. An observer shared by several providers could not tell whose rate limit
+  it saw, because the call number starts again in each provider. Code that builds an `AttemptEndEvent` itself, such as a
+  test of an observer, gives the three new values in Rust, TypeScript, Python and Java.
 - **All five languages:** a tool can say whether the provider must hold its arguments to the schema:
   `ToolDefinition.strict`. `openai`, `openai_compatible`, `openrouter` and `anthropic` send the value as it is, and
   `gemini`, which has no such field, refuses `true` before the network. Unset, nothing changes: the OpenAI-family
