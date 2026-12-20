@@ -280,7 +280,7 @@ func (c *AimdCore) keyOf(info CallInfo) aimdKeyID {
 	switch c.params.Key {
 	case AimdKeyProviderModel:
 		switch info.Operation {
-		case OperationDispatch, OperationDispatchStream, OperationEmbed:
+		case OperationDispatch, OperationDispatchStream, OperationEmbed, OperationTranscribe:
 			model = info.Model
 		case OperationListModels:
 		}

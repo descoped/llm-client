@@ -21,8 +21,11 @@ import org.jspecify.annotations.Nullable;
  * @param attempts HTTP attempts made; 0 when the call was refused before any network call
  * @param ttftMs streaming only: milliseconds from the start of the call to the first output chunk,
  *     or {@code null} when none arrived
- * @param usage {@code dispatch} and {@code dispatch_stream} with outcome {@link
- *     CallOutcome#OK}: the usage of the response the call produced, else {@code null}
+ * @param usage with outcome {@link CallOutcome#OK}: the usage of the response the call produced,
+ *     for {@code embed} its input tokens; {@code null} for {@code list_models}, and for {@code embed}
+ *     and {@code transcribe} when the provider reports no tokens
+ * @param audioSeconds {@code transcribe} only: the length of the recording, or {@code null} when the
+ *     provider does not report it
  * @param errorKind the closed {@code LlmProviderError} kind when {@code outcome} is
  *     {@link CallOutcome#ERROR}, else {@code null}
  * @param timeoutPhase the phase of an {@code upstream_timeout} error, else {@code null}
@@ -39,6 +42,7 @@ public record CallEndEvent(
         int attempts,
         @Nullable Long ttftMs,
         @Nullable TokenUsage usage,
+        @Nullable Double audioSeconds,
         @Nullable String errorKind,
         @Nullable UpstreamTimeoutPhase timeoutPhase) {
 
@@ -73,6 +77,9 @@ public record CallEndEvent(
         }
         if (usage != null) {
             b.put("usage", usage.toJson());
+        }
+        if (audioSeconds != null) {
+            b.put("audio_seconds", audioSeconds);
         }
         if (errorKind != null) {
             b.put("error_kind", errorKind);

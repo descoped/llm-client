@@ -138,6 +138,14 @@ func (p *OpenAIResponsesProvider) modelsURL() string {
 	return base + "/v1/models"
 }
 
+func (p *OpenAIResponsesProvider) transcriptionsURL(string) (string, error) {
+	base := OpenAIDefaultBaseURL
+	if p.profile.BaseURL() != nil {
+		base = *p.profile.BaseURL()
+	}
+	return base + "/v1/audio/transcriptions", nil
+}
+
 func (p *OpenAIResponsesProvider) embeddingsURL(string) (string, error) {
 	base := OpenAIDefaultBaseURL
 	if p.profile.BaseURL() != nil {
@@ -309,6 +317,23 @@ func (p *OpenAIResponsesProvider) Embedder() (Embedder, bool) {
 		classifyError: classifyOpenAIError,
 		read: func(raw []byte, req EmbeddingRequest) (*EmbeddingResponse, error) {
 			return parseOpenAIEmbeddings(raw, req, false)
+		},
+	}, true
+}
+
+func (p *OpenAIResponsesProvider) Transcriber() (Transcriber, bool) {
+	return &httpTranscriber{
+		kind:      p.Kind(),
+		egress:    p.egress,
+		checkOpen: p.checkOpen,
+		url:       p.transcriptionsURL,
+		body: func(req TranscriptionRequest, audio recording) (callBody, error) {
+			return openAITranscriptionBody(req, audio, "languages[]")
+		},
+		applyHeaders:  p.applyHeaders,
+		classifyError: classifyOpenAIError,
+		read: func(raw []byte, model string) (*TranscriptionResponse, error) {
+			return parseOpenAITranscript(raw, model, false)
 		},
 	}, true
 }

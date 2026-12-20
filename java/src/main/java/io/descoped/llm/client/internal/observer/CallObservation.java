@@ -103,12 +103,22 @@ public final class CallObservation {
      *     list_models}
      */
     void endOk(TokenUsage usage) {
-        end(CallOutcome.OK, usage, null);
+        end(CallOutcome.OK, usage, null, null);
+    }
+
+    /**
+     * Ends a {@code transcribe} call successfully.
+     *
+     * @param usage the tokens, or {@code null} when the provider reports none
+     * @param audioSeconds the length of the recording, or {@code null}
+     */
+    void endOk(TokenUsage usage, Double audioSeconds) {
+        end(CallOutcome.OK, usage, audioSeconds, null);
     }
 
     /** Ends the call as abandoned (a stream closed before its end). */
     void endAbandoned() {
-        end(CallOutcome.ABANDONED, null, null);
+        end(CallOutcome.ABANDONED, null, null, null);
     }
 
     /**
@@ -117,10 +127,11 @@ public final class CallObservation {
      * @param failure what the call threw
      */
     void endError(Throwable failure) {
-        end(CallOutcome.ERROR, null, failure);
+        end(CallOutcome.ERROR, null, null, failure);
     }
 
-    private void end(CallOutcome outcome, TokenUsage usage, Throwable failure) {
+    private void end(
+            CallOutcome outcome, TokenUsage usage, Double audioSeconds, Throwable failure) {
         if (!ended.compareAndSet(false, true)) {
             return;
         }
@@ -149,6 +160,7 @@ public final class CallObservation {
                         attempts.get(),
                         ttft < 0L ? null : Duration.ofNanos(ttft).toMillis(),
                         usage,
+                        audioSeconds,
                         errorKind,
                         phase);
         try {

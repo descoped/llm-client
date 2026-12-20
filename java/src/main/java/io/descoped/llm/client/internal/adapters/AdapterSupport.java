@@ -423,7 +423,7 @@ public final class AdapterSupport {
         return true;
     }
 
-    private static String requireWellFormed(String text) {
+    static String requireWellFormed(String text) {
         if (!isWellFormed(text)) {
             throw new LlmProviderError.Configuration(
                             "request is not encodable: a string is not well-formed Unicode")

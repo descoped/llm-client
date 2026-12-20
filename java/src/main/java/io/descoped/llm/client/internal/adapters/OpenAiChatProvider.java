@@ -25,6 +25,9 @@ import io.descoped.llm.client.SafetyCategory;
 import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.ToolChoice;
 import io.descoped.llm.client.ToolDefinition;
+import io.descoped.llm.client.Transcriber;
+import io.descoped.llm.client.TranscriptionRequest;
+import io.descoped.llm.client.TranscriptionResponse;
 import io.descoped.llm.client.UpstreamRoute;
 import io.descoped.llm.client.cassette.JcsCanonicalizer;
 import io.descoped.llm.client.error.LlmProviderError;
@@ -236,9 +239,14 @@ public final class OpenAiChatProvider implements LlmProvider {
     }
 
     private HttpRequest buildHttpRequest(URI uri, byte[] payload, boolean stream) {
+        return buildHttpRequest(uri, "application/json", payload, stream);
+    }
+
+    private HttpRequest buildHttpRequest(
+            URI uri, String contentType, byte[] payload, boolean stream) {
         HttpRequest.Builder rb =
                 HttpEgress.newRequestBuilder(uri)
-                        .header("content-type", "application/json")
+                        .header("content-type", contentType)
                         .POST(HttpRequest.BodyPublishers.ofByteArray(payload));
         if (stream) {
             rb.header("accept", "text/event-stream");
@@ -389,7 +397,12 @@ public final class OpenAiChatProvider implements LlmProvider {
 
     @Override
     public Optional<Embedder> embedder() {
-        return Optional.of(new HttpEmbedder(new EmbeddingCalls()));
+        return Optional.of(new HttpEmbedder(new Calls()));
+    }
+
+    @Override
+    public Optional<Transcriber> transcriber() {
+        return Optional.of(new HttpTranscriber(new Calls()));
     }
 
     @Override
@@ -403,8 +416,8 @@ public final class OpenAiChatProvider implements LlmProvider {
         }
     }
 
-    /** The provider as its embedder sees it. */
-    private final class EmbeddingCalls implements HttpEmbedder.Connection {
+    /** The provider as its embedder and its transcriber see it. */
+    private final class Calls implements HttpEmbedder.Connection, HttpTranscriber.Connection {
         @Override
         public ProviderKind kind() {
             return profile.kind();
@@ -456,6 +469,33 @@ public final class OpenAiChatProvider implements LlmProvider {
         @Override
         public EmbeddingResponse read(byte[] body, EmbeddingRequest request) {
             return parseEmbeddings(body, request, dialect == ChatDialect.OPENROUTER);
+        }
+
+        @Override
+        public URI transcriptionUri(String model) {
+            return endpointUri("audio/transcriptions");
+        }
+
+        @Override
+        public Transcriptions.Body transcriptionBody(
+                TranscriptionRequest request, Transcriptions.Audio audio) {
+            return switch (dialect) {
+                case OPENROUTER ->
+                        Transcriptions.openRouterBody(
+                                request, audio, egress.options().openrouterProviderPreferences());
+                case AZURE, GENERIC_COMPAT ->
+                        Transcriptions.openAiBody(request, audio, "language");
+            };
+        }
+
+        @Override
+        public HttpRequest post(URI uri, Transcriptions.Body body) {
+            return buildHttpRequest(uri, body.contentType(), body.content(), false);
+        }
+
+        @Override
+        public TranscriptionResponse readTranscript(byte[] body, String model) {
+            return parseTranscript(body, model, dialect == ChatDialect.OPENROUTER);
         }
     }
 
@@ -911,6 +951,16 @@ public final class OpenAiChatProvider implements LlmProvider {
                         .flatMap(d -> AdapterSupport.tokenCount(d, "web_search_requests"))
                         .orElse(null);
         return new TokenUsage(inputTokens, outputTokens, cachedTokens, webSearches);
+    }
+
+    /** Reads a {@code transcribe} answer of OpenAI's dialect ({@code spec/v0.1.md} §7.3). */
+    static TranscriptionResponse parseTranscript(byte[] body, String model, boolean isOpenRouter) {
+        JsonValue.JsonObject answer = Transcriptions.readAnswer(body);
+        Optional<JsonValue.JsonObject> error = answer.getObject("error");
+        if (error.isPresent()) {
+            throw classifyErrorObject(error.get(), body, model, isOpenRouter).toException();
+        }
+        return Transcriptions.readOpenAi(answer, isOpenRouter ? parseOpenRouterRoute(answer) : null);
     }
 
     /** Reads an {@code embed} answer of OpenAI's dialect ({@code spec/v0.1.md} §7.2). */

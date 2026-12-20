@@ -20,7 +20,7 @@ type Embedder interface {
 	Embed(ctx context.Context, req EmbeddingRequest) (*EmbeddingResponse, error)
 }
 
-// ChatOnly is embedded in a caller's own LlmProvider that has no embeddings.
+// ChatOnly is embedded in a caller's own LlmProvider that has no other kind of call than chat.
 type ChatOnly struct{}
 
 // Embedder reports that the provider has none.
