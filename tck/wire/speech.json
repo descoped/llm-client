@@ -3062,6 +3062,181 @@
           "kind": "cancelled"
         }
       }
+    },
+    {
+      "id": "wire/speech/err-stream-compat-not-audio-slow",
+      "description": "A head that is not audio is read whole with stream_idle bounding each pause, not the whole body, and then refused as in generate_speech",
+      "mode": "generate_speech_stream",
+      "profile": {
+        "id": "local-speech",
+        "kind": "openai_compatible"
+      },
+      "client_options": {
+        "awaiting_response_ms": 2000,
+        "stream_idle_ms": 300
+      },
+      "request": {
+        "model": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
+        "input": "Hello there.",
+        "format": "pcm"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/speech",
+            "required_headers": {
+              "accept-encoding": "identity"
+            },
+            "body": {
+              "model": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
+              "input": "Hello there.",
+              "response_format": "pcm"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "stream_chunks": [
+              {
+                "delay_ms": 80,
+                "data": "<html><body>"
+              },
+              {
+                "delay_ms": 80,
+                "data": "Speech "
+              },
+              {
+                "delay_ms": 80,
+                "data": "is not "
+              },
+              {
+                "delay_ms": 80,
+                "data": "served "
+              },
+              {
+                "delay_ms": 80,
+                "data": "here"
+              },
+              {
+                "delay_ms": 80,
+                "data": "</body></html>"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/speech/err-stream-gemini-error-event",
+      "description": "An error event in Gemini's stream fails as in a chat stream, after the audio that came before it",
+      "mode": "generate_speech_stream",
+      "profile": {
+        "id": "gemini-speech",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-3.8-flash-lite-tts",
+        "input": "Hello there.",
+        "format": "pcm"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash-lite-tts:streamGenerateContent",
+            "query": {
+              "alt": "sse"
+            },
+            "required_headers": {
+              "x-goog-api-key": "AIza-tck",
+              "accept-encoding": "identity"
+            },
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Hello there."
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "responseModalities": [
+                  "AUDIO"
+                ],
+                "responseFormat": {
+                  "audio": {
+                    "mimeType": "AUDIO_L16"
+                  }
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/l16; rate=24000; channels=1\",\"data\":\"EAABAPP/\"}}]},\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":4,\"totalTokenCount\":4},\"modelVersion\":\"gemini-3.8-flash-lite-tts\"}\n\n"
+              },
+              {
+                "data": "data: {\"error\":{\"code\":503,\"message\":\"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\",\"status\":\"UNAVAILABLE\"}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "speech_chunks": [
+          {
+            "type": "audio",
+            "data": "EAABAPP/",
+            "media_type": "audio/l16; rate=24000; channels=1"
+          }
+        ],
+        "error": {
+          "kind": "transient",
+          "status": 503,
+          "detail": "UNAVAILABLE: This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later."
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "generate_speech_stream",
+              "model": "gemini-3.8-flash-lite-tts",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "generate_speech_stream",
+            "provider": "gemini-speech",
+            "model": "gemini-3.8-flash-lite-tts",
+            "outcome": "error",
+            "attempts": 1,
+            "has_ttft": true,
+            "error_kind": "transient"
+          }
+        }
+      }
     }
   ]
 }

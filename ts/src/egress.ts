@@ -1284,6 +1284,7 @@ export class HttpEgress {
         this.#options.streamIdleMs,
         "stream_idle",
         call.bodyLimit + 1,
+        true,
       );
       error =
         body.length > call.bodyLimit
@@ -1479,6 +1480,9 @@ async function readBodyBounded(
   timeoutMs: number,
   timeoutPhase: UpstreamTimeoutPhase,
   maxBytes: number,
+  // When true, `timeoutMs` bounds each wait for the next bytes, as `stream_idle` bounds the time between
+  // bytes of a stream; otherwise it bounds the whole read.
+  betweenBytes = false,
 ): Promise<Uint8Array> {
   if (signal?.aborted) {
     controller.abort(CANCEL_SENTINEL);
@@ -1502,7 +1506,7 @@ async function readBodyBounded(
   };
   signal?.addEventListener("abort", onAbort, { once: true });
 
-  const deadlineMs = performance.now() + timeoutMs;
+  let deadlineMs = performance.now() + timeoutMs;
 
   try {
     while (true) {
@@ -1539,6 +1543,9 @@ async function readBodyBounded(
       total += slice.length;
       if (total >= maxBytes) {
         break;
+      }
+      if (betweenBytes) {
+        deadlineMs = performance.now() + timeoutMs;
       }
     }
   } catch (err) {

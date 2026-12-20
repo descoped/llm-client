@@ -669,6 +669,59 @@ func (e *httpEgress) readBody(
 	return body, nil
 }
 
+// readStreamBody reads the whole body of a stream's head, up to limit bytes, with idle bounding each wait for the
+// next bytes, as stream_idle bounds the time between bytes of a stream (spec §6.1).
+func readStreamBody(
+	ctx context.Context,
+	resp *http.Response,
+	cancelReq context.CancelFunc,
+	idle time.Duration,
+	limit int64,
+) ([]byte, *LlmProviderError) {
+	defer func() {
+		_ = resp.Body.Close()
+		cancelReq()
+	}()
+	if ctx.Err() != nil {
+		return nil, NewCancelledError()
+	}
+	var timedOut atomic.Bool
+	timer := time.AfterFunc(idle, func() {
+		timedOut.Store(true)
+		cancelReq()
+	})
+	defer timer.Stop()
+	body, err := io.ReadAll(io.LimitReader(idleReader{resp.Body, timer, idle}, limit+1))
+	if ctx.Err() != nil && !timedOut.Load() {
+		return nil, NewCancelledError()
+	}
+	if err != nil {
+		if timedOut.Load() || isTimeoutError(err) {
+			return nil, NewUpstreamTimeoutError(TimeoutPhaseStreamIdle)
+		}
+		return nil, NewHTTPError(transportErrorText(err))
+	}
+	if int64(len(body)) > limit {
+		return nil, NewParseError(fmt.Sprintf("response body exceeds %d bytes", limit))
+	}
+	return body, nil
+}
+
+// idleReader restarts timer after every read that gave bytes.
+type idleReader struct {
+	r     io.Reader
+	timer *time.Timer
+	idle  time.Duration
+}
+
+func (i idleReader) Read(p []byte) (int, error) {
+	n, err := i.r.Read(p)
+	if n > 0 {
+		i.timer.Reset(i.idle)
+	}
+	return n, err
+}
+
 // streamHead is a streaming response whose 2xx head arrived, with the permit its stream releases.
 type streamHead struct {
 	resp      *http.Response
@@ -1013,9 +1066,7 @@ func (e *httpEgress) refuseStream(
 	head *streamHead,
 	refuse func(body []byte) error,
 ) error {
-	b := bounds{deadline: time.Now().Add(e.options.StreamIdle), phase: TimeoutPhaseStreamIdle}
-	body, readErr := e.readSuccessBody(ctx, head.resp, head.cancelReq, b, call.bodyLimit())
-	err := readErr
+	body, err := readStreamBody(ctx, head.resp, head.cancelReq, e.options.StreamIdle, call.bodyLimit())
 	if err == nil {
 		err = NewInternalError("the refused stream has no error")
 		if refused := refuse(body); refused != nil {

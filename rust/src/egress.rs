@@ -419,6 +419,39 @@ async fn read_body(
     .await
 }
 
+/// Reads the whole body of a stream's head, up to `limit` bytes, with `idle` bounding each wait for
+/// the next bytes, as `stream_idle` bounds the time between bytes of a stream (spec §6.1).
+async fn read_stream_body(
+    mut resp: Response,
+    cancel: &CancellationToken,
+    limit: usize,
+    idle: Duration,
+) -> Result<Vec<u8>, LlmProviderError> {
+    cancel_or(cancel, async {
+        let mut buf: Vec<u8> = Vec::new();
+        loop {
+            match tokio::time::timeout(idle, resp.chunk()).await {
+                Err(_) => {
+                    return Err(LlmProviderError::UpstreamTimeout {
+                        phase: UpstreamTimeoutPhase::StreamIdle,
+                    });
+                }
+                Ok(Err(e)) => return Err(transport_error(e)),
+                Ok(Ok(None)) => return Ok(buf),
+                Ok(Ok(Some(chunk))) => {
+                    if buf.len() + chunk.len() > limit {
+                        return Err(LlmProviderError::parse(format!(
+                            "response body exceeds {limit} bytes"
+                        )));
+                    }
+                    buf.extend_from_slice(&chunk);
+                }
+            }
+        }
+    })
+    .await
+}
+
 /// The consumer's side of a stream. It owns the attempt's permit, so the release follows what
 /// the consumer saw: the end it read (with the stream's usage), the error it read, or, when it
 /// closes or drops the stream first, `cancelled`, however far the reading task had got.
@@ -979,12 +1012,11 @@ impl HttpEgress {
             response,
             mut permit,
         } = head;
-        let error = match read_body(
+        let error = match read_stream_body(
             response,
             cancel,
-            Some(call.body_limit()),
+            call.body_limit(),
             self.options.stream_idle,
-            UpstreamTimeoutPhase::StreamIdle,
         )
         .await
         {

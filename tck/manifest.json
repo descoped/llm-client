@@ -1037,7 +1037,9 @@
         "wire/speech/err-stream-gemini-cut-off",
         "wire/speech/err-stream-gemini-no-audio",
         "wire/speech/err-stream-gemini-data-not-base64",
-        "wire/speech/err-stream-already-cancelled"
+        "wire/speech/err-stream-already-cancelled",
+        "wire/speech/err-stream-compat-not-audio-slow",
+        "wire/speech/err-stream-gemini-error-event"
       ]
     },
     {
