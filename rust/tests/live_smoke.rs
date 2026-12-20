@@ -920,6 +920,68 @@ fn cosine(a: &[f32], b: &[f32]) -> f32 {
     dot(a, b) / (dot(a, a) * dot(b, b)).sqrt()
 }
 
+/// What a server of one's own does beside chat, when its model is named. Such a server may count no
+/// tokens, and give no word times.
+async fn run_compat_extras(
+    recorded: &dyn LlmProvider,
+    target_name: &str,
+    model: &str,
+) -> Result<(), String> {
+    let cancel = CancellationToken::new();
+    let fail = |check: &str, msg: String| format!("{target_name}/{check} {msg}");
+
+    if let Some(embedding_model) = non_empty_env("SMOKE_COMPAT_EMBEDDING_MODEL") {
+        let embedder = recorded
+            .embedder()
+            .ok_or_else(|| fail("embeddings", "the provider gives out no embedder".into()))?;
+        let resp = embedder
+            .embed(
+                EmbeddingRequest::new(embedding_model, EMBEDDING_TEXTS),
+                &cancel,
+            )
+            .await
+            .map_err(|e| fail("embeddings", format!("embed failed: {e}")))?;
+        let [cat, kitten, bank] = resp.embeddings.as_slice() else {
+            let count = resp.embeddings.len();
+            return Err(fail("embeddings", format!("{count} vectors for 3 texts")));
+        };
+        let (near, far) = (cosine(cat, kitten), cosine(cat, bank));
+        if near <= far {
+            return Err(fail(
+                "embeddings",
+                format!("the texts that mean the same are not closer: {near} and {far}"),
+            ));
+        }
+        report(target_name, model, "embeddings", &[]);
+    }
+
+    if let Some(transcription_model) = non_empty_env("SMOKE_COMPAT_TRANSCRIPTION_MODEL") {
+        let media = smoke_media();
+        let field = |key: &str| media["recording"][key].as_str().expect("a string");
+        let transcriber = recorded.transcriber().ok_or_else(|| {
+            fail(
+                "transcription",
+                "the provider gives out no transcriber".into(),
+            )
+        })?;
+        let audio = MediaSource::base64(field("media_type"), field("data"));
+        let req = TranscriptionRequest::new(transcription_model, audio)
+            .with_languages([field("language")]);
+        let resp = transcriber
+            .transcribe(req, &cancel)
+            .await
+            .map_err(|e| fail("transcription", format!("transcribe failed: {e}")))?;
+        if !resp.text.to_lowercase().contains(field("says")) {
+            return Err(fail(
+                "transcription",
+                format!("unexpected transcript {:?}", resp.text),
+            ));
+        }
+        report(target_name, model, "transcription", &[]);
+    }
+    Ok(())
+}
+
 async fn run_edges(
     vendor: &EdgeVendor,
     recorded: &dyn LlmProvider,
@@ -2253,7 +2315,7 @@ async fn live_vendor_smoke() {
             "  azure:      AZURE_OPENAI_API_KEY + AZURE_OPENAI_ENDPOINT + AZURE_OPENAI_DEPLOYMENT (optional: SMOKE_AZURE_API_VERSION, SMOKE_AZURE_MODEL)"
         );
         println!(
-            "  compat:     SMOKE_COMPAT_BASE_URL + SMOKE_COMPAT_MODEL (optional: SMOKE_COMPAT_API_KEY)"
+            "  compat:     SMOKE_COMPAT_BASE_URL + SMOKE_COMPAT_MODEL (optional: SMOKE_COMPAT_API_KEY, SMOKE_COMPAT_EMBEDDING_MODEL, SMOKE_COMPAT_TRANSCRIPTION_MODEL)"
         );
         let require_any = non_empty_env("SMOKE_REQUIRE_ANY")
             .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true"))
@@ -2273,7 +2335,7 @@ async fn live_vendor_smoke() {
                 // target leaves a cassette at no extra cost.
                 let direct = Arc::clone(&provider);
                 let recorder = RecordingProvider::new(provider);
-                // azure and compat (both openai_compatible) run only the shared checks.
+                // azure and compat (both openai_compatible) have no edge checks.
                 let edges = match target.name {
                     "anthropic" => Some(&ANTHROPIC_EDGES),
                     "openai" => Some(&OPENAI_EDGES),
@@ -2295,6 +2357,9 @@ async fn live_vendor_smoke() {
                         &target.model,
                     )
                     .await;
+                }
+                if outcome.is_ok() && target.name == "compat" {
+                    outcome = run_compat_extras(&recorder, target.name, &target.model).await;
                 }
                 match outcome {
                     Ok(()) => write_cassette(&recorder, target.name),
