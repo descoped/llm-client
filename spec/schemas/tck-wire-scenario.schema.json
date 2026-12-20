@@ -643,7 +643,7 @@
     "LimiterEvent": {
       "type": "object",
       "additionalProperties": false,
-      "anyOf": [{ "required": ["url"] }, { "required": ["file_id"] }, { "required": ["title"] }],
+      "minProperties": 1,
       "maxProperties": 1,
       "properties": {
         "acquire": {
