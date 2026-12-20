@@ -20,6 +20,7 @@ from descoped_llm_client import (
     ChunkStream,
     ClientOptions,
     ConfigurationErrorDetail,
+    EmbeddingRequest,
     GcpAdcCredential,
     GeminiProvider,
     LlmProvider,
@@ -788,6 +789,8 @@ async def test_recording_provider_aclose_closes_inner_provider() -> None:
         caller_cred.close()
 
         async with RecordingProvider(inner) as recorder:
+            embedder = recorder.embedder()
+            assert embedder is not None
             resp = await recorder.dispatch(_sample_request())
             assert resp.content == (TextBlock(text="ok-resp"),)
             cassette = recorder.into_cassette("secret-ownership")
@@ -806,6 +809,7 @@ async def test_recording_provider_aclose_closes_inner_provider() -> None:
             recorder.dispatch(_sample_request()),
             recorder.dispatch_stream(_sample_request()),
             recorder.list_models(),
+            embedder.embed(EmbeddingRequest("m", ["hi"])),
         ):
             with pytest.raises(LlmProviderError) as exc_info:
                 await call

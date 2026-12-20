@@ -2,7 +2,9 @@ package io.descoped.llm.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -40,6 +42,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -93,6 +96,8 @@ final class LiveSmokeTest {
      *     (reported as refused), and a {@code thinking_replay} turn 1 without reasoning is reported
      *     as {@code not_reasoned} and replayed without it; where it is false (Anthropic, Gemini),
      *     both fail
+     * @param embeddingModel the model of the {@code embeddings} check; null where the provider has no
+     *     embeddings (Anthropic)
      */
     private record EdgeVendor(
             ProviderKind kind,
@@ -110,7 +115,8 @@ final class LiveSmokeTest {
             boolean webFetch,
             boolean providerToolBlocks,
             boolean cacheGuaranteed,
-            boolean reasoningOptional) {}
+            boolean reasoningOptional,
+            @Nullable String embeddingModel) {}
 
     /** What a vendor returns with its reasoning that it checks again when the reply is replayed. */
     private enum ThinkingProof {
@@ -142,7 +148,8 @@ final class LiveSmokeTest {
                     true,
                     true,
                     true,
-                    false);
+                    false,
+                    null);
 
     private static final EdgeVendor OPENAI_EDGES =
             new EdgeVendor(
@@ -161,7 +168,8 @@ final class LiveSmokeTest {
                     false,
                     true,
                     false,
-                    true);
+                    true,
+                    "text-embedding-3-small");
 
     private static final EdgeVendor GEMINI_EDGES =
             new EdgeVendor(
@@ -181,7 +189,8 @@ final class LiveSmokeTest {
                     true,
                     true,
                     false,
-                    false);
+                    false,
+                    "gemini-embedding-2");
 
     private static final EdgeVendor OPENROUTER_EDGES =
             new EdgeVendor(
@@ -201,7 +210,8 @@ final class LiveSmokeTest {
                     true,
                     false,
                     false,
-                    true);
+                    true,
+                    "openai/text-embedding-3-small");
 
     /** The edge checks the loopback self-test runs for a provider kind, if it has them. */
     private static Optional<EdgeVendor> edgeVendor(ProviderKind kind) {
@@ -1372,7 +1382,7 @@ final class LiveSmokeTest {
      * Runs the edge checks of {@code vendor} in order: {@code unicode}, {@code reasoning}, {@code
      * max_tokens}, {@code sampling}, {@code structured_reasoning}, {@code tool_choice_required},
      * {@code parallel_tools}, {@code stream_tool}, {@code thinking_replay}, {@code cancel_stream},
-     * {@code error_unknown_model} and {@code error_bad_key}.
+     * {@code embeddings}, {@code error_unknown_model} and {@code error_bad_key}.
      */
     private static void runEdges(
             EdgeVendor vendor,
@@ -1827,6 +1837,11 @@ final class LiveSmokeTest {
         cancelStream(direct, cancelReq, targetName);
         reportOk(targetName, model, "cancel_stream");
 
+        // embeddings: texts that mean the same lie closer, and a text that is too long is refused.
+        if (vendor.embeddingModel() != null) {
+            embeddings(recorded, vendor.embeddingModel(), targetName, model);
+        }
+
         // error_unknown_model and error_bad_key: vendor refusals surface as status errors.
         LlmRequest unknownModelReq =
                 LlmRequest.builder(vendor.unknownModel(), List.of(Message.user(PONG_PROMPT)), 16)
@@ -1842,6 +1857,76 @@ final class LiveSmokeTest {
                 LlmRequest.builder(model, List.of(Message.user(PONG_PROMPT)), 16).build();
         expectStatus(badKey, badKeyReq, vendor.badKeyStatus(), targetName, "error_bad_key");
         reportOk(targetName, model, "error_bad_key");
+    }
+
+    /** Two texts that mean the same and one that does not. */
+    private static final List<String> EMBEDDING_TEXTS =
+            List.of(
+                    "The cat sleeps on the sofa.",
+                    "A kitten is napping on the couch.",
+                    "The central bank raised interest rates.");
+
+    private static void embeddings(
+            LlmProvider provider, String embeddingModel, String targetName, String model) {
+        Embedder embedder =
+                provider.embedder()
+                        .orElseThrow(
+                                () ->
+                                        edgeFailure(
+                                                targetName,
+                                                "embeddings",
+                                                "the provider gives out no embedder"));
+        EmbeddingResponse resp;
+        try {
+            resp =
+                    embedder.embed(
+                            new EmbeddingRequest(embeddingModel, EMBEDDING_TEXTS)
+                                    .withDimensions(128));
+        } catch (LlmProviderException e) {
+            throw edgeFailure(targetName, "embeddings", "embed failed: " + e.getMessage(), e);
+        }
+        List<float[]> vectors = resp.embeddings();
+        assertEquals(
+                List.of(128, 128, 128),
+                vectors.stream().map(v -> v.length).toList(),
+                targetName + "/embeddings: the lengths of the vectors");
+        double near = cosine(vectors.get(0), vectors.get(1));
+        double far = cosine(vectors.get(0), vectors.get(2));
+        assertTrue(
+                near > far,
+                () ->
+                        targetName
+                                + "/embeddings: texts that mean the same are not closer: "
+                                + near
+                                + " and "
+                                + far);
+        EmbeddingUsage usage = resp.usage();
+        assertNotNull(usage, targetName + "/embeddings: no token count");
+        assertTrue(usage.inputTokens() > 0, targetName + "/embeddings: no token count");
+        EmbeddingRequest tooLong =
+                new EmbeddingRequest(embeddingModel, List.of("word ".repeat(10_000)));
+        LlmProviderException refused =
+                assertThrows(
+                        LlmProviderException.class,
+                        () -> embedder.embed(tooLong),
+                        targetName + "/embeddings: a long text was not refused");
+        assertInstanceOf(
+                LlmProviderError.ContextExceeded.class,
+                refused.error(),
+                targetName + "/embeddings: the refusal of a long text");
+        reportOk(targetName, model, "embeddings", new TokenUsage(usage.inputTokens(), 0, 0));
+    }
+
+    private static double cosine(float[] a, float[] b) {
+        return dot(a, b) / Math.sqrt(dot(a, a) * dot(b, b));
+    }
+
+    private static double dot(float[] a, float[] b) {
+        double sum = 0;
+        for (int i = 0; i < a.length; i++) {
+            sum += (double) a[i] * b[i];
+        }
+        return sum;
     }
 
     /**

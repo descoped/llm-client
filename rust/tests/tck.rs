@@ -2238,6 +2238,32 @@ async fn tck_conformance_100_percent() {
     );
 }
 
+/// A recording provider gives out the embedder of the provider inside it, and an embedder works on
+/// after the provider it came from is gone.
+#[tokio::test]
+async fn embedder_through_a_recorder_outlives_the_provider() {
+    let server = TckServerGuard::start(&repo_root());
+    let begin: Value = reqwest::Client::new()
+        .post(format!("{}/__tck/session", server.base_url))
+        .json(&json!({ "scenario_id": "wire/embeddings/compat-numbers-without-index" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let params = ProviderProfileParams::new("local", ProviderKind::OpenaiCompatible)
+        .with_base_url(begin["base_url"].as_str().unwrap());
+    let profile = ProviderProfile::new(params).unwrap();
+    let inner = create_provider(profile, None, ClientOptions::default()).unwrap();
+    let recorder = RecordingProvider::new(inner);
+    let embedder = recorder.embedder().unwrap();
+    assert!(recorder.into_cassette("chat only").entries.is_empty());
+    let req = EmbeddingRequest::new("qwen3-embedding", ["a", "b"]);
+    let resp = embedder.embed(req, &CancellationToken::new()).await;
+    assert_eq!(resp.unwrap().embeddings, [[0.5, -0.25], [0.125, 1.0]]);
+}
+
 #[tokio::test]
 async fn cassette_recording_and_replay_roundtrip() {
     let root = repo_root();

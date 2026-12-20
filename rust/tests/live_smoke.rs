@@ -1,10 +1,11 @@
 use descoped_llm_client::{
     AttemptEndEvent, CallEndEvent, CallOutcome, CancellationToken, ClientOptions, CodeExecution,
-    ComputerEnvironment, ComputerUse, ContentBlock, FinishReason, LlmObserver, LlmProvider,
-    LlmProviderError, LlmRequest, LlmResponse, MediaSource, Message, Operation, ProviderCredential,
-    ProviderKind, ProviderProfile, ProviderProfileParams, ProviderTool, ReasoningEffort,
-    RecordingProvider, ResilientRetry, ResponseFormat, RetrySource, Role, Sampling,
-    StreamAggregator, StreamingChunk, TokenUsage, ToolChoice, ToolDefinition, create_provider,
+    ComputerEnvironment, ComputerUse, ContentBlock, EmbeddingRequest, FinishReason, LlmObserver,
+    LlmProvider, LlmProviderError, LlmRequest, LlmResponse, MediaSource, Message, Operation,
+    ProviderCredential, ProviderKind, ProviderProfile, ProviderProfileParams, ProviderTool,
+    ReasoningEffort, RecordingProvider, ResilientRetry, ResponseFormat, RetrySource, Role,
+    Sampling, StreamAggregator, StreamingChunk, TokenUsage, ToolChoice, ToolDefinition,
+    create_provider,
 };
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
@@ -56,6 +57,8 @@ struct EdgeVendor {
     /// `thinking_replay` turn 1 without reasoning is reported as `not_reasoned` and replayed
     /// without it. Where it is false (Anthropic, Gemini), both fail.
     reasoning_optional: bool,
+    /// The model of the `embeddings` check (Anthropic has no embeddings).
+    embedding_model: Option<&'static str>,
 }
 
 /// What a vendor returns with its reasoning that it checks again when the reply is replayed.
@@ -86,6 +89,7 @@ const ANTHROPIC_EDGES: EdgeVendor = EdgeVendor {
     provider_tool_blocks: true,
     cache_guaranteed: true,
     reasoning_optional: false,
+    embedding_model: None,
 };
 
 const OPENAI_EDGES: EdgeVendor = EdgeVendor {
@@ -105,6 +109,7 @@ const OPENAI_EDGES: EdgeVendor = EdgeVendor {
     provider_tool_blocks: true,
     cache_guaranteed: false,
     reasoning_optional: true,
+    embedding_model: Some("text-embedding-3-small"),
 };
 
 const GEMINI_EDGES: EdgeVendor = EdgeVendor {
@@ -125,6 +130,7 @@ const GEMINI_EDGES: EdgeVendor = EdgeVendor {
     provider_tool_blocks: true,
     cache_guaranteed: false,
     reasoning_optional: false,
+    embedding_model: Some("gemini-embedding-2"),
 };
 
 const OPENROUTER_EDGES: EdgeVendor = EdgeVendor {
@@ -145,6 +151,7 @@ const OPENROUTER_EDGES: EdgeVendor = EdgeVendor {
     provider_tool_blocks: false,
     cache_guaranteed: false,
     reasoning_optional: true,
+    embedding_model: Some("openai/text-embedding-3-small"),
 };
 
 /// The edge checks of a provider kind, if it has them.
@@ -883,6 +890,18 @@ async fn stream_collect(
         .finalize()
         .map_err(|e| LlmProviderError::parse(format!("aggregator: {e}")))?;
     Ok((resp, seen))
+}
+
+/// Two texts that mean the same and one that does not.
+const EMBEDDING_TEXTS: [&str; 3] = [
+    "The cat sleeps on the sofa.",
+    "A kitten is napping on the couch.",
+    "The central bank raised interest rates.",
+];
+
+fn cosine(a: &[f32], b: &[f32]) -> f32 {
+    let dot = |x: &[f32], y: &[f32]| x.iter().zip(y).map(|(p, q)| p * q).sum::<f32>();
+    dot(a, b) / (dot(a, a) * dot(b, b)).sqrt()
 }
 
 async fn run_edges(
@@ -1746,6 +1765,47 @@ async fn run_edges(
         Err(_) => return Err(fail("cancel_stream", "no cancelled within 30 s".into())),
     }
     report(target_name, model, "cancel_stream", &[]);
+
+    // embeddings: texts that mean the same lie closer, and a text that is too long is refused.
+    if let Some(embedding_model) = vendor.embedding_model {
+        let embedder = recorded
+            .embedder()
+            .ok_or_else(|| fail("embeddings", "the provider gives out no embedder".into()))?;
+        let req = EmbeddingRequest::new(embedding_model, EMBEDDING_TEXTS).with_dimensions(128);
+        let resp = embedder
+            .embed(req, &cancel)
+            .await
+            .map_err(|e| fail("embeddings", format!("embed failed: {e}")))?;
+        let [cat, kitten, bank] = resp.embeddings.as_slice() else {
+            let count = resp.embeddings.len();
+            return Err(fail("embeddings", format!("{count} vectors for 3 texts")));
+        };
+        if [cat, kitten, bank].iter().any(|v| v.len() != 128) {
+            return Err(fail("embeddings", "a vector is not 128 numbers".into()));
+        }
+        let (near, far) = (cosine(cat, kitten), cosine(cat, bank));
+        if near <= far {
+            return Err(fail(
+                "embeddings",
+                format!("the texts that mean the same are not closer: {near} and {far}"),
+            ));
+        }
+        let usage = resp
+            .usage
+            .filter(|u| u.input_tokens > 0)
+            .ok_or_else(|| fail("embeddings", "no token count".into()))?;
+        let too_long = EmbeddingRequest::new(embedding_model, ["word ".repeat(10_000)]);
+        match embedder.embed(too_long, &cancel).await {
+            Err(LlmProviderError::ContextExceeded { .. }) => {}
+            other => {
+                return Err(fail(
+                    "embeddings",
+                    format!("expected context_exceeded for a long text, got {other:?}"),
+                ));
+            }
+        }
+        report(target_name, model, "embeddings", &[&usage.into()]);
+    }
 
     // error_unknown_model and error_bad_key: vendor refusals surface as status errors.
     let req = LlmRequest::new(

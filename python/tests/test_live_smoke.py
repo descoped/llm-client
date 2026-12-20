@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import math
 import os
 import pathlib
 import subprocess
@@ -28,7 +29,9 @@ from descoped_llm_client import (
     ComputerEnvironment,
     ComputerUse,
     ConfigurationErrorDetail,
+    ContextExceededErrorDetail,
     DocumentBlock,
+    EmbeddingRequest,
     ImageBlock,
     LlmProvider,
     LlmProviderError,
@@ -139,6 +142,8 @@ class _EdgeVendor:
     # thinking_replay turn 1 without reasoning is reported as `not_reasoned` and replayed
     # without it. Where it is false (Anthropic, Gemini), both fail.
     reasoning_optional: bool
+    # The model of the `embeddings` check (Anthropic has no embeddings).
+    embedding_model: str | None
 
 
 _ANTHROPIC_EDGES = _EdgeVendor(
@@ -158,6 +163,7 @@ _ANTHROPIC_EDGES = _EdgeVendor(
     provider_tool_blocks=True,
     cache_guaranteed=True,
     reasoning_optional=False,
+    embedding_model=None,
 )
 
 _OPENAI_EDGES = _EdgeVendor(
@@ -177,6 +183,7 @@ _OPENAI_EDGES = _EdgeVendor(
     provider_tool_blocks=True,
     cache_guaranteed=False,
     reasoning_optional=True,
+    embedding_model="text-embedding-3-small",
 )
 
 _GEMINI_EDGES = _EdgeVendor(
@@ -197,6 +204,7 @@ _GEMINI_EDGES = _EdgeVendor(
     provider_tool_blocks=True,
     cache_guaranteed=False,
     reasoning_optional=False,
+    embedding_model="gemini-embedding-2",
 )
 
 _OPENROUTER_EDGES = _EdgeVendor(
@@ -217,6 +225,7 @@ _OPENROUTER_EDGES = _EdgeVendor(
     provider_tool_blocks=False,
     cache_guaranteed=False,
     reasoning_optional=True,
+    embedding_model="openai/text-embedding-3-small",
 )
 
 
@@ -805,6 +814,21 @@ def _check_citations(resp: LlmResponse) -> tuple[bool, str | None]:
             if not (citation.url or "").startswith("http") or (citation.end or 0) > len(block.text):
                 return cited, f"{citation!r} does not fit a text of {len(block.text)}"
     return cited, None
+
+
+# Two texts that mean the same and one that does not.
+_EMBEDDING_TEXTS = (
+    "The cat sleeps on the sofa.",
+    "A kitten is napping on the couch.",
+    "The central bank raised interest rates.",
+)
+
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    def dot(x: list[float], y: list[float]) -> float:
+        return sum(p * q for p, q in zip(x, y, strict=True))
+
+    return dot(a, b) / math.sqrt(dot(a, a) * dot(b, b))
 
 
 async def run_edges(
@@ -1441,6 +1465,38 @@ async def run_edges(
     if not cancelled:
         raise fail("cancel_stream", "stream ended without cancelled")
     _report_ok(target_name, model, "cancel_stream")
+
+    # embeddings: texts that mean the same lie closer, and a text that is too long is refused.
+    if vendor.embedding_model is not None:
+        embedder = recorded.embedder()
+        if embedder is None:
+            raise fail("embeddings", "the provider gives out no embedder")
+        try:
+            embedded = await embedder.embed(
+                EmbeddingRequest(vendor.embedding_model, _EMBEDDING_TEXTS, dimensions=128), cancel
+            )
+        except LlmProviderError as exc:
+            raise fail("embeddings", f"embed failed: {exc}") from exc
+        if [len(vector) for vector in embedded.embeddings] != [128] * 3:
+            lengths = [len(vector) for vector in embedded.embeddings]
+            raise fail("embeddings", f"expected 3 vectors of 128 numbers, got {lengths}")
+        cat, kitten, bank = embedded.embeddings
+        near, far = _cosine(cat, kitten), _cosine(cat, bank)
+        if not near > far:
+            raise fail("embeddings", f"texts that mean the same are not closer: {near} and {far}")
+        if embedded.usage is None or embedded.usage.input_tokens == 0:
+            raise fail("embeddings", "no token count")
+        refusal: object = "vectors"
+        try:
+            await embedder.embed(
+                EmbeddingRequest(vendor.embedding_model, ["word " * 10_000]), cancel
+            )
+        except LlmProviderError as exc:
+            refusal = exc.detail
+        if not isinstance(refusal, ContextExceededErrorDetail):
+            raise fail("embeddings", f"expected context_exceeded for a long text, got {refusal!r}")
+        usage = TokenUsage(input_tokens=embedded.usage.input_tokens, output_tokens=0)
+        _report_ok(target_name, model, "embeddings", usage)
 
     # error_unknown_model and error_bad_key: vendor refusals surface as status errors.
     req = LlmRequest(

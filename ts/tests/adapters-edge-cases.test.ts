@@ -1539,8 +1539,11 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         using cred = ProviderCredential.apiKey("sk-rec-close-canary");
         const inner = createProvider(profile, cred);
         let cassette;
+        let embedder;
         {
           using recorder = new RecordingProvider(inner);
+          embedder = recorder.embedder;
+          expect(embedder).toBe(inner.embedder);
           const resp = await recorder.dispatch(req);
           expect(resp.content).toEqual([{ kind: "text", text: "recorded" }]);
           cassette = recorder.toCassette("close-test");
@@ -1548,6 +1551,9 @@ describe("adapter, egress, schema, and credential edge cases", () => {
 
         // Disposing RecordingProvider must have closed inner provider (0 new network calls).
         const countAfterClose = requestCount;
+        await expect(embedder?.embed({ model: "m", inputs: ["hi"] })).rejects.toMatchObject({
+          kind: "configuration",
+        });
         await expect(inner.dispatch(req)).rejects.toSatisfy(
           (e: unknown) => e instanceof LlmClientError && e.kind === "configuration",
         );

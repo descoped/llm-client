@@ -1598,6 +1598,18 @@ func TestListModelsMalformedAndRecordingDelegation(t *testing.T) {
 	if err != nil || len(models) != 1 || models[0].ID != "gpt-6-luna" {
 		t.Fatalf("expected RecordingProvider.ListModels delegation, got models=%+v err=%v", models, err)
 	}
+
+	// It gives out the embedder of inner, which ends with it.
+	embedder, ok := rec.Embedder()
+	if !ok {
+		t.Fatal("RecordingProvider gives out no embedder")
+	}
+	_ = rec.Close()
+	_, err = embedder.Embed(context.Background(), EmbeddingRequest{Model: "m", Inputs: []string{"hi"}})
+	var pe *LlmProviderError
+	if !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration {
+		t.Fatalf("expected configuration after close, got %v", err)
+	}
 }
 
 func TestResponseAndMessageHelperEdgeCases(t *testing.T) {
