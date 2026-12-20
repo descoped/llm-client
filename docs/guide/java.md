@@ -3,7 +3,7 @@ title: Java and Kotlin
 description: >-
   Java 25 JPMS and Kotlin JVM 25 idioms with runnable examples for providers, requests, streaming, errors, cancellation
   and observers.
-order: 24
+order: 25
 section: Languages
 ---
 
@@ -175,6 +175,29 @@ Running against a recorded `ReplayProvider` prints the following output.
 text={"ok":true,"answer":42}
 answer=42
 assistantRole=ASSISTANT blocks=1
+```
+
+## Embeddings
+
+See [Embeddings](embeddings.md) for the request, long texts and comparing vectors.
+
+`embedder()` returns an `Optional<Embedder>`, empty when the provider has no embeddings. Each vector is a `float[]`.
+
+```java
+import io.descoped.llm.client.*;
+import java.util.List;
+
+try (LlmProvider provider = LlmProviders.openai(System.getenv("OPENAI_API_KEY"))) {
+    Embedder embedder = provider.embedder().orElseThrow();
+    EmbeddingRequest request =
+            new EmbeddingRequest("text-embedding-3-small", List.of("red", "crimson", "a lake"));
+    List<float[]> vectors = embedder.embed(request).embeddings();
+    System.out.println("vectors: " + vectors.size() + " of " + vectors.getFirst().length + " numbers");
+}
+```
+
+```text
+vectors: 3 of 1536 numbers
 ```
 
 ## Streaming

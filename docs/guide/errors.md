@@ -2,7 +2,7 @@
 title: Errors
 description: >-
   The closed LlmProviderError vocabulary, related validation error sets, retriability and error hygiene rules.
-order: 13
+order: 14
 section: Reliability and security
 ---
 
@@ -21,14 +21,14 @@ All six languages expose the same twelve `LlmProviderError` kinds and fields. `u
 | --- | --- | --- | --- | --- |
 | `cancelled` | *(none)* | Cancellation | No | Caller cancelled via the native cancel mechanism; see [Cancellation](cancellation.md) |
 | `configuration` | `message` | Caller bug | No | Invalid credential, incompatible auth, closed provider, or failed [preflight](../glossary.md#preflight) |
-| `capability_unsupported` | `capability` | Caller bug | No | Request requires `tool_use`, `structured_outputs`, `streaming`, `prompt_caching` a [provider tool](provider-tools.md) or [computer use](computer-use.md), and the provider does not advertise it or cannot send it |
-| `context_exceeded` | `model`, optional `limit_tokens`, optional `requested_tokens` | Deterministic refusal | No | Input exceeds the model context window |
+| `capability_unsupported` | `capability` | Caller bug | No | Request requires `tool_use`, `structured_outputs`, `streaming`, `prompt_caching`, a [provider tool](provider-tools.md) or [computer use](computer-use.md), and the provider does not advertise it or cannot send it |
+| `context_exceeded` | `model`, optional `limit_tokens`, optional `requested_tokens` | Deterministic refusal | No | Input exceeds the model context window, or a text to [embed](embeddings.md) is too long |
 | `filtered` | `reason` (`SafetyCategory`) | Deterministic refusal | No | Vendor refused the request on safety or policy grounds |
 | `rate_limited` | `reason` (`RateLimitReason`), optional `retry_after_seconds` | Vendor transient | `rate` and `limiter` after waiting; `quota` no | HTTP `429` the retry policy did not retry, a rate limit inside a stream, or a limiter refusal |
 | `transient` | `status`, `detail` | Vendor transient | Yes | Vendor returned `5xx`, mid-stream overload or server error, or OpenRouter `408` |
 | `upstream_timeout` | `phase` (`UpstreamTimeoutPhase`) | Network/vendor transient | Yes | Exceeded `request_deadline`, `awaiting_response`, or `stream_idle` |
 | `status` | `status`, `message` | Caller or vendor | No | Other non-2xx HTTP status (such as `400`, `401`, `403`, `404`, or refused `3xx` redirect) |
-| `parse` | `detail` | Wire/parse failure | No | Malformed JSON, SSE `line_too_long` or `event_too_large`, aggregator error, oversized body, or strict `parse_json` failure |
+| `parse` | `detail` | Wire/parse failure | No | Malformed JSON, SSE `line_too_long` or `event_too_large`, aggregator error, oversized body, incomplete [embeddings](embeddings.md#request-and-response), or strict `parse_json` failure |
 | `http` | `detail` | Network transport | Caller decides | Transport failure such as DNS failure, TLS error, or connection reset |
 | `internal` | `detail` | Caller/invariant | No | Invariant violation such as unknown `tool_use_id`, multiple `system` messages, or cassette miss |
 

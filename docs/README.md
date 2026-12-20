@@ -40,6 +40,7 @@ assistants that work with them.
 - [Streaming](guide/streaming.md): `dispatch_stream`, chunk kinds, `StreamAggregator`, `collect_stream`, and SSE bounds.
 - [Models and routing](guide/models-and-routing.md): one credential across many models, `list_models()`, fail-closed
   routing, and `reconcile_catalog`.
+- [Embeddings](guide/embeddings.md): vectors for texts from the same provider, long texts, and comparing by meaning.
 
 ### Reliability and security
 

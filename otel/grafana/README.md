@@ -1,8 +1,8 @@
 # Grafana dashboard
 
-[`llm-client.json`](llm-client.json) shows the chat and embeddings calls made with llm-client, in all applications that report to the same
-store: how many calls, how many failed and why, how long they took, the tokens they used, rate limits, retries and
-waiting time. It can be filtered by application, provider, profile and model.
+[`llm-client.json`](llm-client.json) shows the chat and embeddings calls made with llm-client, in all applications that
+report to the same store: how many calls, how many failed and why, how long they took, the tokens they used, rate
+limits, retries and waiting time. It can be filtered by application, provider, profile and model.
 
 It reads the metrics of the [OpenTelemetry packages](../README.md) from Prometheus, or from another store that speaks
 its query language.

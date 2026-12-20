@@ -1,7 +1,7 @@
 ---
 title: Cassettes
 description: Record unary exchanges with RecordingProvider and replay them deterministically across all six languages.
-order: 18
+order: 19
 section: Testing and observability
 ---
 
@@ -116,6 +116,7 @@ Cassettes record unary `dispatch` exchanges only.
 | --- | --- | --- |
 | `dispatch` | Forwards to inner provider and records successful responses | Pops next response for request digest, or fails `internal` |
 | `dispatch_stream` | Forwards to inner provider without recording | Fails `capability_unsupported` (`streaming`) |
+| `embedder` | Gives out the inner provider's, whose calls are not recorded | None |
 | `list_models` | Forwards to inner provider without recording | Fails `configuration` |
 
 `ReplayProvider` refuses `dispatch_stream` with `capability_unsupported` even when the cassette's `capabilities` list

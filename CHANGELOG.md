@@ -48,6 +48,20 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Added
 
+- **All five languages:** embeddings. A provider gives out an `Embedder` (`embedder()`), which turns texts into vectors
+  with the provider's own credential, limiter, retry policy, timeouts and observer. `openai`, `openai_compatible` (Azure
+  included), `openrouter` and `gemini` have one; `anthropic`, and `gemini` with `gcp_adc` credentials, have none.
+  - Each text gets one vector, in the order sent. An answer with a vector missing, doubled or not finite fails as
+    `parse` and is never returned.
+  - Nothing is cut or split. A text that is too long fails as `context_exceeded`, and Gemini is asked to refuse it
+    instead of cutting it, which `gemini-embedding-001` does anyway.
+  - An embeddings answer may be 256 MiB; the limit for every other answer stays at 32 MiB.
+  - The observer reports the call with the operation `embed`. The OpenTelemetry packages report its duration and input
+    tokens under the names the GenAI conventions give embeddings, and the Grafana dashboard shows them.
+  - **Breaking in Go:** the `LlmProvider` interface has the method `Embedder`. A provider of your own without embeddings
+    embeds the new struct `ChatOnly`.
+  - **Breaking for exhaustive matches:** `Operation` has the new value `embed`.
+- **Live tests:** `openai`, `gemini` and `openrouter` embed three texts, compare them, and refuse one that is too long.
 - **All five languages:** an optional OpenTelemetry package in `otel/` that reports every call as a span and as metrics:
   duration, time to the first output, tokens, web searches, each attempt with its status, retry delays and the wait for a
   limiter. It is an observer in a package of its own, so the client gets no new dependency. Prompts, answers and headers

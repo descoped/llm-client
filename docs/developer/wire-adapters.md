@@ -24,6 +24,7 @@ Each adapter owns protocol-specific wire translation while sharing pre-flight ch
 | Auth injection | Checks credential compatibility eagerly, owns a secret copy wiped on close, and injects auth headers per request (`Authorization: Bearer`, `api-key`, `x-goog-api-key`, or `x-api-key` plus `anthropic-version` and OAuth `anthropic-beta`). |
 | Unary and stream translation | Parses unary JSON into `LlmResponse`, emits an initial `ModelId` chunk on streams, and maps vendor SSE frames into `StreamingChunk` events without double-counting reasoning tokens. `OpenAiChatProvider` also extracts OpenRouter `UpstreamRoute`. |
 | Error mapping | Maps vendor HTTP error bodies and mid-stream SSE errors before falling back to generic status handling (`429` to `RateLimited` with its reason, `5xx` to `Transient`, others to `Status`), and reads each non-`2xx` response's delay hint. |
+| Embeddings | Gives out an `Embedder` where the vendor has embeddings: the request body, reading the vectors (a list of numbers or base64), and which `400` means that a text is too long. `AnthropicProvider` and Gemini with `gcp_adc` have none. |
 | Model listing | Implements `list_models` and fills each `ModelInfo` entry from the facts the vendor publishes, and from nothing else. |
 
 Error translation covers four vendor-specific failure classes across unary and streaming paths.
@@ -69,9 +70,9 @@ implementations.
 - **Capabilities are the adapter's, not a model's**: `capabilities()` says what the adapter can send, and
   `preflight_check` reads it. Facts about a model come only from the vendor's list, through `list_models`.
 - **Delegation to `HttpEgress`**: concrete adapters delegate HTTP transport, no-redirect policy, all four timeouts, and
-  the attempt loop with its retry policy and limiter to shared `HttpEgress`. `HttpEgress` also enforces body caps
-  (32 MiB unary response, 1 MiB error body), streaming `Accept-Encoding: identity`, safe diagnostic header capture,
-  and attempt-level observer hooks.
+  the attempt loop with its retry policy and limiter to shared `HttpEgress`. `HttpEgress` also enforces body caps (32
+  MiB unary response, 256 MiB for `embed`, 1 MiB error body), streaming `Accept-Encoding: identity`, safe diagnostic
+  header capture, and attempt-level observer hooks.
 - **Observer attachment in factories only**: call-level observation wraps the adapter inside `create_provider` (Java
   `LlmProviders.create`) and direct factories. Concrete adapter constructors never accept `ClientOptions.observer`
   directly. Rust, TypeScript, Python, and Go fail closed with a configuration error if `observer` is set on a concrete
@@ -97,9 +98,9 @@ Every closed union on `ProviderKind` uses exhaustive matching with no wildcard f
    `preflight_check` (Java `Preflight.check`), which gate `sampling.top_k`, reasoning `none`, media, provider tools,
    `strict` and computer use, and those that read a `429`: the rate limit reason and the delay hint in the body.
 5. **Adapter, factory dispatch, and direct factory in all five implementations**: implement the concrete adapter
-   (credential checks, auth headers, request/response/stream/error translation, `list_models`, capabilities, and
-   `min_output_tokens`). Wire it into `create_provider` (Java `LlmProviders.create`), add a direct factory helper, and
-   export public symbols.
+   (credential checks, auth headers, request/response/stream/error translation, `list_models`, capabilities,
+   `min_output_tokens`, and `embedder`, or none). Wire it into `create_provider` (Java `LlmProviders.create`), add a
+   direct factory helper, and export public symbols.
 6. **Test and smoke harnesses in all five implementations**: update explicit kind switches in TCK runners, such as Go
    `tck_test.go`. Add the new target to the loopback selftest and live smoke harnesses (`live_smoke` /
    `LiveSmokeTest`).

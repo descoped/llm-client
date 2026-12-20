@@ -2,7 +2,7 @@
 title: Python
 description: >-
   Python 3.11 idioms and runnable examples for providers, requests, streaming, errors, cancellation and observers.
-order: 23
+order: 24
 section: Languages
 ---
 
@@ -217,6 +217,13 @@ text: Hello!
 json: Oslo Norway
 replay: assistant 1
 ```
+
+## Embeddings
+
+See [Embeddings](embeddings.md) for the request, long texts, comparing vectors, and a complete example in Python.
+
+`provider.embedder()` returns an `Embedder`, or `None` when the provider has no embeddings. Each vector is a
+`list[float]`.
 
 ## Streaming
 

@@ -1,7 +1,7 @@
 ---
 title: TypeScript
 description: TypeScript and Node 24 idioms and runnable examples for providers, requests, streaming, errors, cancellation and observers.
-order: 22
+order: 23
 section: Languages
 ---
 
@@ -178,6 +178,28 @@ Observed output against `tck/server` (scenario `wire/anthropic/reasoning-merges-
 
 ```text
 { ok: true }
+```
+
+## Embeddings
+
+See [Embeddings](embeddings.md) for the request, long texts and comparing vectors.
+
+`provider.embedder` is an optional property, `undefined` when the provider has no embeddings. Each vector is a
+`Float32Array`.
+
+```ts
+import { openai } from "@descoped/llm-client";
+
+using provider = openai(process.env.OPENAI_API_KEY!);
+const reply = await provider.embedder?.embed({
+  model: "text-embedding-3-small",
+  inputs: ["red", "crimson", "a lake"],
+});
+console.log(`vectors: ${reply?.embeddings.length} of ${reply?.embeddings[0]?.length} numbers`);
+```
+
+```text
+vectors: 3 of 1536 numbers
 ```
 
 ## Streaming
