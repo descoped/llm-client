@@ -105,6 +105,7 @@ const SMOKE_MEDIA = JSON.parse(
   };
   readonly image_prompt: string;
   readonly image_edit_prompt: string;
+  readonly speech_input: string;
   readonly question: string;
   readonly image: { readonly media_type: string; readonly data: string };
   readonly document: {
@@ -179,6 +180,8 @@ interface EdgeVendor {
   readonly transcriptionModel?: string;
   /** The model of the `image` check (Anthropic makes no images). */
   readonly imageModel?: string;
+  /** The model and voice of the `speech` check (OpenAI and Anthropic have no text to speech). */
+  readonly speech?: { readonly model: string; readonly voice: string };
 }
 
 /**
@@ -250,6 +253,7 @@ const GEMINI_EDGES: EdgeVendor = {
   embeddingModel: "gemini-embedding-2",
   transcriptionModel: "gemini-transcribe-1",
   imageModel: "gemini-3.1-flash-lite-image",
+  speech: { model: "gemini-3.8-flash-lite-tts", voice: "Kore" },
 };
 
 const OPENROUTER_EDGES: EdgeVendor = {
@@ -273,6 +277,7 @@ const OPENROUTER_EDGES: EdgeVendor = {
   embeddingModel: "openai/text-embedding-3-small",
   transcriptionModel: "elevenlabs/scribe-v2",
   imageModel: "openai/gpt-image-2.5-flare",
+  speech: { model: "google/gemini-3.8-flash-lite-tts", voice: "Kore" },
 };
 
 /** The edge checks of a provider kind, if it has them. */
@@ -786,6 +791,38 @@ async function runCompatExtras(recorded: LlmProvider, targetName: string, model:
     }
     report(targetName, model, "transcription", []);
   }
+
+  const speechModel = envNonEmpty("SMOKE_COMPAT_SPEECH_MODEL");
+  if (speechModel !== undefined) {
+    const usage = await speak(recorded, speechModel, undefined).catch((e: unknown) => {
+      throw fail("speech", errorText(e));
+    });
+    report(targetName, model, "speech", [usage]);
+  }
+}
+
+/** The `speech` check: `smoke-media.json`'s sentence read aloud, which must come back as WAV. */
+async function speak(provider: LlmProvider, speechModel: string, voice: string | undefined): Promise<TokenUsage> {
+  const generator = provider.speechGenerator;
+  if (generator === undefined) {
+    throw new Error("the provider gives out no speech generator");
+  }
+  const resp = await generator.generateSpeech({
+    model: speechModel,
+    input: SMOKE_MEDIA.speech_input,
+    format: "wav",
+    ...(voice === undefined ? {} : { voice }),
+  });
+  const audio = Buffer.from(resp.audio);
+  if (
+    !resp.media_type.toLowerCase().startsWith("audio/") ||
+    audio.subarray(0, 4).toString("latin1") !== "RIFF" ||
+    audio.subarray(8, 12).toString("latin1") !== "WAVE"
+  ) {
+    throw new Error(`not WAV: ${resp.media_type} of ${audio.length} bytes`);
+  }
+  const { input_tokens = 0, output_tokens = 0 } = resp.usage ?? {};
+  return { input_tokens, output_tokens, cached_tokens: 0 };
 }
 
 export async function runEdges(
@@ -1607,6 +1644,14 @@ export async function runEdges(
     report(targetName, model, "image", usages);
   }
 
+  // speech: a sentence read aloud as WAV.
+  if (vendor.speech !== undefined) {
+    const usage = await speak(recorded, vendor.speech.model, vendor.speech.voice).catch((e: unknown) => {
+      throw fail("speech", errorText(e));
+    });
+    report(targetName, model, "speech", [usage]);
+  }
+
   // error_unknown_model and error_bad_key: vendor refusals surface as status errors.
   const expectStatus = async (
     check: string,
@@ -1976,7 +2021,7 @@ describe("@descoped/llm-client live smoke harness", () => {
             "  - anthropic:  ANTHROPIC_API_KEY (optional: SMOKE_ANTHROPIC_MODEL, SMOKE_ANTHROPIC_BASE_URL)",
             "  - openrouter: OPENROUTER_API_KEY (optional: SMOKE_OPENROUTER_MODEL, SMOKE_OPENROUTER_BASE_URL)",
             "  - azure:      AZURE_OPENAI_API_KEY + AZURE_OPENAI_ENDPOINT + AZURE_OPENAI_DEPLOYMENT (optional: SMOKE_AZURE_API_VERSION, SMOKE_AZURE_MODEL)",
-            "  - compat:     SMOKE_COMPAT_BASE_URL + SMOKE_COMPAT_MODEL (optional: SMOKE_COMPAT_API_KEY, SMOKE_COMPAT_EMBEDDING_MODEL, SMOKE_COMPAT_TRANSCRIPTION_MODEL)",
+            "  - compat:     SMOKE_COMPAT_BASE_URL + SMOKE_COMPAT_MODEL (optional: SMOKE_COMPAT_API_KEY, SMOKE_COMPAT_EMBEDDING_MODEL, SMOKE_COMPAT_TRANSCRIPTION_MODEL, SMOKE_COMPAT_SPEECH_MODEL)",
           ].join("\n"),
         );
         const requireAny = envNonEmpty("SMOKE_REQUIRE_ANY")?.toLowerCase();

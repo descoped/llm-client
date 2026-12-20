@@ -115,6 +115,7 @@ VENDORS: dict[str, Vendor] = {
             "SMOKE_COMPAT_API_KEY": "compat-api-key",
             "SMOKE_COMPAT_EMBEDDING_MODEL": "compat-embedding-model",
             "SMOKE_COMPAT_TRANSCRIPTION_MODEL": "compat-transcription-model",
+            "SMOKE_COMPAT_SPEECH_MODEL": "compat-speech-model",
         },
     ),
 }
@@ -177,6 +178,7 @@ EDGE_CHECKS = (
     "embeddings",
     "transcription",
     "image",
+    "speech",
     "error_unknown_model",
     "error_bad_key",
 )
@@ -196,12 +198,15 @@ NO_EMBEDDINGS = ("anthropic",)
 NO_TRANSCRIPTION = ("anthropic",)
 # Anthropic makes no images.
 NO_IMAGE = ("anthropic",)
+# OpenAI's speech models are deprecated, and Anthropic has no text to speech.
+NO_SPEECH = ("anthropic", "openai")
 
 
 # What a server of one's own can do beside chat: checked when its model is named.
 COMPAT_CHECKS = {
     "SMOKE_COMPAT_EMBEDDING_MODEL": "embeddings",
     "SMOKE_COMPAT_TRANSCRIPTION_MODEL": "transcription",
+    "SMOKE_COMPAT_SPEECH_MODEL": "speech",
 }
 
 
@@ -216,6 +221,7 @@ def checks_for(vendor: str, values: dict[str, str]) -> tuple[str, ...]:
         "embeddings": vendor in NO_EMBEDDINGS,
         "transcription": vendor in NO_TRANSCRIPTION,
         "image": vendor in NO_IMAGE,
+        "speech": vendor in NO_SPEECH,
     }
     return tuple(c for c in EDGE_CHECKS if not left_out.get(c))
 
@@ -230,13 +236,13 @@ def paid_calls(vendor: str, values: dict[str, str]) -> int:
     stream_tool, tool_loop (up to six), media_input, tool_media (two), web_search (two),
     web_fetch (not openai), code_execution (two, not openrouter), computer_use (two, not
     openrouter), thinking_replay (two), cancel_stream, embeddings (one, and one refused; not
-    anthropic), transcription (not anthropic), image (two, not anthropic). A vendor bills each web
-    search on top, and may bill a container.
+    anthropic), transcription (not anthropic), image (two, not anthropic), speech (not anthropic
+    or openai). A vendor bills each web search on top, and may bill a container.
     """
     if vendor not in EDGE_VENDORS:
         return len(checks_for(vendor, values))
     return (
-        46
+        47
         - 2 * (vendor in NO_PROMPT_CACHE)
         - (vendor in NO_WEB_FETCH)
         - 2 * (vendor in NO_CODE_EXECUTION)
@@ -244,6 +250,7 @@ def paid_calls(vendor: str, values: dict[str, str]) -> int:
         - (vendor in NO_EMBEDDINGS)
         - (vendor in NO_TRANSCRIPTION)
         - 2 * (vendor in NO_IMAGE)
+        - (vendor in NO_SPEECH)
     )
 
 

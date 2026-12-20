@@ -97,6 +97,9 @@ type smokeEdgeVendor struct {
 	transcriptionModel string
 	// imageModel is the model of the image check, empty where the provider makes no images (Anthropic).
 	imageModel string
+	// speechModel and speechVoice are the model and voice of the speech check, empty where the provider has no text to
+	// speech (OpenAI, Anthropic).
+	speechModel, speechVoice string
 }
 
 // smokeThinkingProof is what a vendor returns with its reasoning that it checks again when the
@@ -176,6 +179,8 @@ var smokeGeminiEdges = smokeEdgeVendor{
 	embeddingModel:     "gemini-embedding-2",
 	transcriptionModel: "gemini-transcribe-1",
 	imageModel:         "gemini-3.1-flash-lite-image",
+	speechModel:        "gemini-3.8-flash-lite-tts",
+	speechVoice:        "Kore",
 }
 
 var smokeOpenRouterEdges = smokeEdgeVendor{
@@ -199,6 +204,8 @@ var smokeOpenRouterEdges = smokeEdgeVendor{
 	embeddingModel:     "openai/text-embedding-3-small",
 	transcriptionModel: "elevenlabs/scribe-v2",
 	imageModel:         "openai/gpt-image-2.5-flare",
+	speechModel:        "google/gemini-3.8-flash-lite-tts",
+	speechVoice:        "Kore",
 }
 
 // smokeEdgeVendorFor returns the edge checks of a provider kind, or nil when it has none.
@@ -764,6 +771,7 @@ type smokeMediaDoc struct {
 	} `json:"recording"`
 	ImagePrompt        string         `json:"image_prompt"`
 	ImageEditPrompt    string         `json:"image_edit_prompt"`
+	SpeechInput        string         `json:"speech_input"`
 	AnswerContains     []string       `json:"answer_contains"`
 	ScreenQuestion     string         `json:"screen_question"`
 	ToolQuestion       string         `json:"tool_question"`
@@ -1637,6 +1645,13 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 			}
 			logSmokeOK(t, targetName, model, "image", usages...)
 		}},
+		// speech: a sentence read aloud as WAV.
+		{"speech", func(t *testing.T) {
+			if vendor.speechModel == "" {
+				return
+			}
+			logSmokeOK(t, targetName, model, "speech", smokeSpeak(t, ctx, recorded, targetName, vendor.speechModel, vendor.speechVoice))
+		}},
 		// error_unknown_model and error_bad_key: vendor refusals surface as status errors.
 		{"error_unknown_model", func(t *testing.T) {
 			req := LlmRequest{
@@ -2017,6 +2032,36 @@ func runSmokeCompatExtras(t *testing.T, ctx context.Context, recorded LlmProvide
 		}
 		logSmokeOK(t, targetName, model, "transcription")
 	}
+	if speechModel := envTrimmed("SMOKE_COMPAT_SPEECH_MODEL"); speechModel != "" {
+		logSmokeOK(t, targetName, model, "speech", smokeSpeak(t, ctx, recorded, targetName, speechModel, ""))
+	}
+}
+
+// smokeSpeak is the speech check: smoke-media.json's sentence read aloud, which must come back as WAV. An empty voice
+// leaves it to the server.
+func smokeSpeak(t *testing.T, ctx context.Context, provider LlmProvider, targetName, speechModel, voice string) TokenUsage {
+	t.Helper()
+	generator, ok := provider.SpeechGenerator()
+	if !ok {
+		t.Fatalf("%s/speech: the provider gives out no speech generator", targetName)
+	}
+	req := SpeechRequest{Model: speechModel, Input: readSmokeMedia(t).SpeechInput, Format: SpeechFormatWAV}
+	if voice != "" {
+		req.Voice = &voice
+	}
+	resp, err := generator.GenerateSpeech(ctx, req)
+	if err != nil {
+		t.Fatalf("%s/speech: generate_speech failed: %v", targetName, err)
+	}
+	audio := resp.Audio
+	if !strings.HasPrefix(strings.ToLower(resp.MediaType), "audio/") || len(audio) < 12 ||
+		string(audio[:4]) != "RIFF" || string(audio[8:12]) != "WAVE" {
+		t.Fatalf("%s/speech: not WAV: %v", targetName, resp)
+	}
+	if usage := speechCallUsage(resp); usage != nil {
+		return *usage
+	}
+	return TokenUsage{}
 }
 
 func envTrimmed(key string) string {
@@ -2126,7 +2171,7 @@ func TestLiveVendorSmoke(t *testing.T) {
 		t.Log("  anthropic:  ANTHROPIC_API_KEY (optional: SMOKE_ANTHROPIC_MODEL, SMOKE_ANTHROPIC_BASE_URL)")
 		t.Log("  openrouter: OPENROUTER_API_KEY (optional: SMOKE_OPENROUTER_MODEL, SMOKE_OPENROUTER_BASE_URL)")
 		t.Log("  azure:      AZURE_OPENAI_API_KEY + AZURE_OPENAI_ENDPOINT + AZURE_OPENAI_DEPLOYMENT (optional: SMOKE_AZURE_API_VERSION, SMOKE_AZURE_MODEL)")
-		t.Log("  compat:     SMOKE_COMPAT_BASE_URL + SMOKE_COMPAT_MODEL (optional: SMOKE_COMPAT_API_KEY, SMOKE_COMPAT_EMBEDDING_MODEL, SMOKE_COMPAT_TRANSCRIPTION_MODEL)")
+		t.Log("  compat:     SMOKE_COMPAT_BASE_URL + SMOKE_COMPAT_MODEL (optional: SMOKE_COMPAT_API_KEY, SMOKE_COMPAT_EMBEDDING_MODEL, SMOKE_COMPAT_TRANSCRIPTION_MODEL, SMOKE_COMPAT_SPEECH_MODEL)")
 
 		reqAny := strings.ToLower(envTrimmed("SMOKE_REQUIRE_ANY"))
 		if reqAny == "1" || reqAny == "true" {

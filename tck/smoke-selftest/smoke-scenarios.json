@@ -3751,6 +3751,23 @@
         },
         {
           "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash-lite-tts:generateContent",
+            "required_headers": {
+              "x-goog-api-key": "AIza-smoke-gemini",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["authorization", "x-api-key", "api-key"],
+            "body_contains": { "contents": [{ "role": "user", "parts": [{ "text": "Hello from llm-client." }] }], "generationConfig": { "responseModalities": ["AUDIO"], "speechConfig": { "voiceConfig": { "prebuiltVoiceConfig": { "voiceName": "Kore" } } }, "responseFormat": { "audio": { "mimeType": "AUDIO_WAV" } } } }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {"candidates": [{"content": {"role": "model", "parts": [{"inlineData": {"mimeType": "audio/wav", "data": "UklGRiwAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQgAAAAAAAAAAAAAAA=="}}]}, "finishReason": "STOP"}], "usageMetadata": {"promptTokenCount": 6, "candidatesTokenCount": 25, "totalTokenCount": 31}, "modelVersion": "gemini-3.8-flash-lite-tts"}
+          }
+        },
+        {
+          "expect_request": {
                             "method": "POST",
                             "path": "/v1beta/models/gemini-no-such-model:generateContent",
                             "required_headers": {
