@@ -3,9 +3,12 @@ import {
   anthropic,
   createRequest,
   LlmClientError,
+  type LlmRequest,
+  type MediaBlock,
   openaiCompatible,
   preflightCheck,
   type Sampling,
+  toolResultBlock,
   userMessage,
 } from "../src/index.js";
 
@@ -43,4 +46,20 @@ describe("pre-flight sampling values", () => {
     });
     expect(() => preflightCheck(provider, ok, false)).not.toThrow();
   });
+});
+
+// The types keep other blocks out of `media`; a JavaScript caller can still put one there.
+it("refuses a text block in the media of a tool result as configuration", () => {
+  const media = [{ kind: "text", text: "more" }] as unknown as MediaBlock[];
+  const request: LlmRequest = {
+    ...createRequest({ model: "m", messages: [userMessage("hi")], max_tokens: 16 }),
+    messages: [{ role: "user", content: [toolResultBlock("c1", "ok", false, media)] }],
+  };
+  let caught: unknown;
+  try {
+    preflightCheck(anthropic("sk-ant-preflight-test"), request, false);
+  } catch (err) {
+    caught = err;
+  }
+  expect((caught as LlmClientError).kind).toBe("configuration");
 });

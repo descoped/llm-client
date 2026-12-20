@@ -13,7 +13,7 @@ use crate::types::{
     UserLocation,
 };
 use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use url::form_urlencoded;
@@ -329,6 +329,37 @@ fn openrouter_modalities(value: Option<&Value>) -> Option<Vec<String>> {
 
 /// The filename OpenAI is sent for a document that has none: it refuses file data without one.
 pub(crate) const DEFAULT_DOCUMENT_NAME: &str = "document.pdf";
+
+/// The output of a tool result in an OpenAI dialect: the text, wrapped when it is an error, and the
+/// media after it (spec §7, "Images and documents in a tool result").
+pub(crate) fn tool_result_output(
+    output: &str,
+    is_error: bool,
+    text_type: &str,
+    media: impl Iterator<Item = Value>,
+) -> Value {
+    let text = if is_error {
+        json!({ "error": output }).to_string()
+    } else {
+        output.to_owned()
+    };
+    text_and_media(text, text_type, media)
+}
+
+/// `text` as a plain string without media, otherwise a list: the text, when there is any, then the
+/// media.
+pub(crate) fn text_and_media(
+    text: String,
+    text_type: &str,
+    media: impl Iterator<Item = Value>,
+) -> Value {
+    let mut media = media.peekable();
+    if media.peek().is_none() {
+        return Value::String(text);
+    }
+    let first = (!text.is_empty()).then(|| json!({ "type": text_type, "text": text }));
+    Value::Array(first.into_iter().chain(media).collect())
+}
 
 /// A source as the one string the OpenAI wires take: a data URL, or the URL itself.
 pub(crate) fn media_url(source: &MediaSource) -> String {

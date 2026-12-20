@@ -94,6 +94,7 @@ closing methods and scoped resource syntax.
 | Content block union | `ContentBlock` | `ContentBlock` | `ContentBlock` | `ContentBlock` | `ContentBlock` |
 | Image block | `ContentBlock::image` | `imageBlock` | `ImageBlock` | `ContentBlock.image` | `ImageBlock` |
 | Document block | `ContentBlock::document`, `ContentBlock::document_with_filename` | `documentBlock` | `DocumentBlock` | `ContentBlock.document` | `DocumentBlock` |
+| Tool result with media | `ContentBlock::tool_result_with_media` | `toolResultBlock(..., media)` | `ToolResultBlock(..., media=...)` | `ContentBlock.toolResult(..., media)` | `ToolResultBlock{..., Media: ...}` |
 | Media source union | `MediaSource` | `MediaSource` | `MediaSource` | `MediaSource` | `MediaSource` |
 | Media as data | `MediaSource::base64` | `{ kind: "base64", ... }` | `Base64Source` | `MediaSource.base64` | `Base64Source` |
 | Media by address | `MediaSource::url` | `{ kind: "url", ... }` | `UrlSource` | `MediaSource.url` | `URLSource` |

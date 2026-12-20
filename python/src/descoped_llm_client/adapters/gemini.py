@@ -411,6 +411,12 @@ def _media_part(source: MediaSource, url_type: str | None = None) -> dict[str, A
             assert_never(source)
 
 
+def _block_media(block: ImageBlock | DocumentBlock) -> dict[str, Any]:
+    """An image or a document as one part."""
+    url_type = "application/pdf" if isinstance(block, DocumentBlock) else None
+    return _media_part(block.source, url_type)
+
+
 def _build_gemini_body(request: LlmRequest) -> dict[str, Any]:
     system_text = extract_single_system_text(request.messages)
 
@@ -439,10 +445,8 @@ def _build_gemini_body(request: LlmRequest) -> dict[str, Any]:
             match block:
                 case TextBlock(text=text):
                     parts.append({"text": text})
-                case ImageBlock(source=source):
-                    parts.append(_media_part(source))
-                case DocumentBlock(source=source):
-                    parts.append(_media_part(source, "application/pdf"))
+                case ImageBlock() | DocumentBlock():
+                    parts.append(_block_media(block))
                 case ThinkingBlock(text=text, signature=sig):
                     p: dict[str, Any] = {"thought": True, "text": text}
                     if sig:
@@ -459,7 +463,9 @@ def _build_gemini_body(request: LlmRequest) -> dict[str, Any]:
                     if sig:
                         p["thoughtSignature"] = sig
                     parts.append(p)
-                case ToolResultBlock(tool_use_id=tid, output=output, is_error=is_error):
+                case ToolResultBlock(
+                    tool_use_id=tid, output=output, is_error=is_error, media=media
+                ):
                     tool_name = id_to_name.get(tid)
                     if tool_name is None:
                         raise LlmProviderError.internal(
@@ -475,6 +481,8 @@ def _build_gemini_body(request: LlmRequest) -> dict[str, Any]:
                         if is_error
                         else {"name": tool_name, "content": output}
                     )
+                    if media:
+                        fr["parts"] = [_block_media(item) for item in media]
                     parts.append({"functionResponse": fr})
                 case RedactedThinkingBlock():
                     pass

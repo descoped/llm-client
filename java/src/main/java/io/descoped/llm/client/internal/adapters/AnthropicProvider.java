@@ -357,6 +357,27 @@ public final class AnthropicProvider implements LlmProvider {
         }
     }
 
+    /** An image or a document as one block. */
+    private static JsonValue mediaBlock(ContentBlock.Media media) {
+        return switch (media) {
+            case ContentBlock.Image(var source) ->
+                    JsonValue.objectBuilder()
+                            .put("type", "image")
+                            .put("source", mediaSource(source))
+                            .build();
+            case ContentBlock.Document(var source, var filename) -> {
+                JsonValue.JsonObject.Builder document =
+                        JsonValue.objectBuilder()
+                                .put("type", "document")
+                                .put("source", mediaSource(source));
+                if (filename != null) {
+                    document.put("title", filename);
+                }
+                yield document.build();
+            }
+        };
+    }
+
     private static JsonValue.JsonObject mediaSource(MediaSource source) {
         return switch (source) {
             case MediaSource.Base64(var mediaType, var data) ->
@@ -456,22 +477,7 @@ public final class AnthropicProvider implements LlmProvider {
                             blocks.add(data);
                         }
                     }
-                    case ContentBlock.Image(var source) ->
-                            blocks.add(
-                                    JsonValue.objectBuilder()
-                                            .put("type", "image")
-                                            .put("source", mediaSource(source))
-                                            .build());
-                    case ContentBlock.Document(var source, var filename) -> {
-                        JsonValue.JsonObject.Builder document =
-                                JsonValue.objectBuilder()
-                                        .put("type", "document")
-                                        .put("source", mediaSource(source));
-                        if (filename != null) {
-                            document.put("title", filename);
-                        }
-                        blocks.add(document.build());
-                    }
+                    case ContentBlock.Media media -> blocks.add(mediaBlock(media));
                     case ContentBlock.ToolUse(var id, var name, var input, _) ->
                             blocks.add(
                                     JsonValue.objectBuilder()
@@ -480,12 +486,21 @@ public final class AnthropicProvider implements LlmProvider {
                                             .put("name", name)
                                             .put("input", input)
                                             .build());
-                    case ContentBlock.ToolResult(var toolUseId, var output, var isError) ->
+                    case ContentBlock.ToolResult(var toolUseId, var output, var isError, var media) ->
                             blocks.add(
                                     JsonValue.objectBuilder()
                                             .put("type", "tool_result")
                                             .put("tool_use_id", toolUseId)
-                                            .put("content", output)
+                                            .put(
+                                                    "content",
+                                                    AdapterSupport.textAndMedia(
+                                                            output,
+                                                            "text",
+                                                            media.stream()
+                                                                    .map(
+                                                                            AnthropicProvider
+                                                                                    ::mediaBlock)
+                                                                    .toList()))
                                             .put("is_error", isError)
                                             .build());
                     case ContentBlock.Thinking(var text, var signature, _) -> {

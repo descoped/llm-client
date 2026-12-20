@@ -1,6 +1,7 @@
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 
@@ -122,14 +123,18 @@ pub enum ContentBlock {
     Text {
         text: String,
         /// The sources a provider gives for this text.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[serde(
+            default,
+            skip_serializing_if = "Vec::is_empty",
+            deserialize_with = "null_as_default"
+        )]
         citations: Vec<Citation>,
     },
-    /// An image for the model to read, in a `user` message.
+    /// An image for the model to read, in a `user` message or a tool result.
     Image {
         source: MediaSource,
     },
-    /// A PDF for the model to read, in a `user` message.
+    /// A PDF for the model to read, in a `user` message or a tool result.
     Document {
         source: MediaSource,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -146,6 +151,14 @@ pub enum ContentBlock {
         tool_use_id: String,
         output: String,
         is_error: bool,
+        /// The [`ContentBlock::Image`] and [`ContentBlock::Document`] blocks the tool gave besides
+        /// its text.
+        #[serde(
+            default,
+            skip_serializing_if = "Vec::is_empty",
+            deserialize_with = "deserialize_media"
+        )]
+        media: Vec<ContentBlock>,
     },
     Thinking {
         text: String,
@@ -163,6 +176,35 @@ pub enum ContentBlock {
         provider: ProviderKind,
         data: Map<String, Value>,
     },
+}
+
+/// An optional field that is `null` counts as absent (spec §1.5).
+fn null_as_default<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Option::deserialize(d)?.unwrap_or_default())
+}
+
+fn deserialize_media<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<ContentBlock>, D::Error> {
+    let media: Vec<ContentBlock> = null_as_default(d)?;
+    for block in &media {
+        match block {
+            ContentBlock::Image { .. } | ContentBlock::Document { .. } => {}
+            ContentBlock::Text { .. }
+            | ContentBlock::ToolUse { .. }
+            | ContentBlock::ToolResult { .. }
+            | ContentBlock::Thinking { .. }
+            | ContentBlock::RedactedThinking { .. }
+            | ContentBlock::ProviderTool { .. } => {
+                return Err(D::Error::custom(
+                    "the media of a tool result holds only image and document blocks",
+                ));
+            }
+        }
+    }
+    Ok(media)
 }
 
 /// One source of a [`ContentBlock::Text`] in a response (`spec/v0.1.md` §2.4).
@@ -217,6 +259,21 @@ impl ContentBlock {
             tool_use_id: tool_use_id.into(),
             output: output.into(),
             is_error: false,
+            media: Vec::new(),
+        }
+    }
+
+    /// A tool result with images or documents, such as a screenshot, after its text.
+    pub fn tool_result_with_media(
+        tool_use_id: impl Into<String>,
+        output: impl Into<String>,
+        media: Vec<ContentBlock>,
+    ) -> Self {
+        Self::ToolResult {
+            tool_use_id: tool_use_id.into(),
+            output: output.into(),
+            is_error: false,
+            media,
         }
     }
 
@@ -225,6 +282,7 @@ impl ContentBlock {
             tool_use_id: tool_use_id.into(),
             output: error.into(),
             is_error: true,
+            media: Vec::new(),
         }
     }
 }
@@ -431,21 +489,29 @@ pub struct LlmRequest {
     pub model: String,
     pub messages: Vec<Message>,
     pub max_tokens: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub tools: Vec<ToolDefinition>,
     /// Tools the provider runs itself; omitted from the JSON form when empty.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "null_as_default"
+    )]
     pub provider_tools: Vec<ProviderTool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_choice: Option<ToolChoice>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub response_format: ResponseFormat,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub sampling: Sampling,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<ReasoningEffort>,
     /// Ask the provider to cache the prompt (`spec/v0.1.md` §7); omitted from the JSON form when `false`.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(
+        default,
+        skip_serializing_if = "std::ops::Not::not",
+        deserialize_with = "null_as_default"
+    )]
     pub prompt_caching: bool,
 }
 

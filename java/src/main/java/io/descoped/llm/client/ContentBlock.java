@@ -12,13 +12,18 @@ import org.jspecify.annotations.Nullable;
  */
 public sealed interface ContentBlock
         permits ContentBlock.Text,
-                ContentBlock.Image,
-                ContentBlock.Document,
+                ContentBlock.Media,
                 ContentBlock.ToolUse,
                 ContentBlock.ToolResult,
                 ContentBlock.Thinking,
                 ContentBlock.RedactedThinking,
                 ContentBlock.ProviderTool {
+
+    /**
+     * A file for the model to read, in a {@link Role#USER} message or in the media of a {@link
+     * ToolResult}.
+     */
+    sealed interface Media extends ContentBlock permits Image, Document {}
 
     /**
      * Creates a {@link Text} block.
@@ -82,6 +87,18 @@ public sealed interface ContentBlock
     static ToolResult toolResult(ToolUse call, String output) {
         Objects.requireNonNull(call, "call");
         return new ToolResult(call.id(), output, false);
+    }
+
+    /**
+     * Creates a non-error {@link ToolResult} block with images or documents, such as a screenshot.
+     *
+     * @param toolUseId identifier of the matching {@link ToolUse}
+     * @param output textual tool output, empty when there is none
+     * @param media images and documents the tool gave
+     * @return tool-result block with {@code isError = false}
+     */
+    static ToolResult toolResult(String toolUseId, String output, List<? extends Media> media) {
+        return new ToolResult(toolUseId, output, false, List.copyOf(media));
     }
 
     /**
@@ -151,13 +168,21 @@ public sealed interface ContentBlock
                 }
                 yield b.build();
             }
-            case ToolResult(var toolUseId, var output, var isError) ->
-                    JsonValue.objectBuilder()
-                            .put("kind", "tool_result")
-                            .put("tool_use_id", toolUseId)
-                            .put("output", output)
-                            .put("is_error", isError)
-                            .build();
+            case ToolResult(var toolUseId, var output, var isError, var media) -> {
+                var b =
+                        JsonValue.objectBuilder()
+                                .put("kind", "tool_result")
+                                .put("tool_use_id", toolUseId)
+                                .put("output", output)
+                                .put("is_error", isError);
+                if (!media.isEmpty()) {
+                    b.put(
+                            "media",
+                            JsonValue.array(
+                                    media.stream().<JsonValue>map(ContentBlock::toJson).toList()));
+                }
+                yield b.build();
+            }
             case Thinking(var text, var signature, var encrypted) -> {
                 var b = JsonValue.objectBuilder().put("kind", "thinking").put("text", text);
                 if (signature != null) {
@@ -262,7 +287,7 @@ public sealed interface ContentBlock
             case "tool_result" -> {
                 rejectUnknownFields(
                         obj,
-                        Set.of("kind", "tool_use_id", "output", "is_error"),
+                        Set.of("kind", "tool_use_id", "output", "is_error", "media"),
                         "ContentBlock.tool_result");
                 String toolUseId =
                         obj.getString("tool_use_id")
@@ -285,7 +310,12 @@ public sealed interface ContentBlock
                                                 new LlmProviderError.Configuration(
                                                                 "ContentBlock.tool_result missing boolean 'is_error'")
                                                         .toException());
-                yield new ToolResult(toolUseId, output, isError);
+                yield new ToolResult(
+                        toolUseId,
+                        output,
+                        isError,
+                        new JsonFields(obj, "ContentBlock.tool_result")
+                                .optionalList("media", ContentBlock::mediaFromJson));
             }
             case "thinking" -> {
                 rejectUnknownFields(
@@ -328,6 +358,15 @@ public sealed interface ContentBlock
                                     "unknown ContentBlock kind '" + kind + "'")
                             .toException();
         };
+    }
+
+    private static Media mediaFromJson(JsonValue value) {
+        if (fromJson(value) instanceof Media media) {
+            return media;
+        }
+        throw new LlmProviderError.Configuration(
+                        "the media of a tool result holds only image and document blocks")
+                .toException();
     }
 
     private static MediaSource mediaSource(JsonValue.JsonObject obj, String ctx) {
@@ -385,11 +424,11 @@ public sealed interface ContentBlock
     }
 
     /**
-     * An image for the model to read, in a {@link Role#USER} message.
+     * An image for the model to read.
      *
      * @param source where the image comes from
      */
-    record Image(MediaSource source) implements ContentBlock {
+    record Image(MediaSource source) implements Media {
         /** Compact constructor checking non-null source. */
         public Image {
             Objects.requireNonNull(source, "source");
@@ -397,13 +436,13 @@ public sealed interface ContentBlock
     }
 
     /**
-     * A PDF for the model to read, in a {@link Role#USER} message.
+     * A PDF for the model to read.
      *
      * @param source where the PDF comes from
      * @param filename optional filename
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
-    record Document(MediaSource source, @Nullable String filename) implements ContentBlock {
+    record Document(MediaSource source, @Nullable String filename) implements Media {
         /** Compact constructor checking non-null source. */
         public Document {
             Objects.requireNonNull(source, "source");
@@ -435,12 +474,26 @@ public sealed interface ContentBlock
      * @param toolUseId identifier of the matching {@link ToolUse}
      * @param output textual result or error payload
      * @param isError whether the tool invocation failed
+     * @param media images and documents the tool gave besides its text, such as a screenshot
      */
-    record ToolResult(String toolUseId, String output, boolean isError) implements ContentBlock {
-        /** Compact constructor checking required fields. */
+    record ToolResult(String toolUseId, String output, boolean isError, List<Media> media)
+            implements ContentBlock {
+        /** Compact constructor checking required fields and copying the media defensively. */
         public ToolResult {
             Objects.requireNonNull(toolUseId, "toolUseId");
             Objects.requireNonNull(output, "output");
+            media = media == null ? List.of() : List.copyOf(media);
+        }
+
+        /**
+         * Creates a result that is only text.
+         *
+         * @param toolUseId identifier of the matching {@link ToolUse}
+         * @param output textual result or error payload
+         * @param isError whether the tool invocation failed
+         */
+        public ToolResult(String toolUseId, String output, boolean isError) {
+            this(toolUseId, output, isError, List.of());
         }
     }
 

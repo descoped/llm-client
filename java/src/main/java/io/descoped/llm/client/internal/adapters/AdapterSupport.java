@@ -198,6 +198,32 @@ public final class AdapterSupport {
     }
 
     /**
+     * The output of a tool result in an OpenAI dialect: the text, wrapped when it is an error, and
+     * the media after it (spec §7, "Images and documents in a tool result").
+     */
+    static JsonValue toolResultOutput(
+            String output, boolean isError, String textType, List<JsonValue> media) {
+        String text =
+                isError
+                        ? jsonInString(JsonValue.objectBuilder().put("error", output).build())
+                        : output;
+        return textAndMedia(text, textType, media);
+    }
+
+    /** {@code text} alone without media, otherwise a list: the text, if any, then the media. */
+    static JsonValue textAndMedia(String text, String textType, List<JsonValue> media) {
+        if (media.isEmpty()) {
+            return new JsonValue.JsonString(text);
+        }
+        List<JsonValue> parts = new ArrayList<>();
+        if (!text.isEmpty()) {
+            parts.add(JsonValue.objectBuilder().put("type", textType).put("text", text).build());
+        }
+        parts.addAll(media);
+        return JsonValue.array(parts);
+    }
+
+    /**
      * Adds {@code citation} to the last text block; without one it is dropped (spec §4.2).
      *
      * @param content blocks so far

@@ -719,7 +719,10 @@ type smokeMediaDoc struct {
 		Data      string `json:"data"`
 		Filename  string `json:"filename"`
 	} `json:"document"`
-	AnswerContains []string `json:"answer_contains"`
+	AnswerContains     []string       `json:"answer_contains"`
+	ToolQuestion       string         `json:"tool_question"`
+	Tool               ToolDefinition `json:"tool"`
+	ToolAnswerContains []string       `json:"tool_answer_contains"`
 }
 
 func readSmokeMedia(t *testing.T) smokeMediaDoc {
@@ -1169,6 +1172,43 @@ func runSmokeEdges(t *testing.T, ctx context.Context, vendor *smokeEdgeVendor, r
 				}
 			}
 			logSmokeOK(t, targetName, model, "media_input", resp.Usage)
+		}},
+		// tool_media: a tool gives an image and no text. A model that takes no images refuses it.
+		{"tool_media", func(t *testing.T) {
+			doc := readSmokeMedia(t)
+			messages := []Message{UserMessage(doc.ToolQuestion)}
+			lookRequest := func() LlmRequest {
+				return LlmRequest{Model: model, Messages: messages, Tools: []ToolDefinition{doc.Tool}, MaxTokens: 1024}
+			}
+			turn1, err := direct.Dispatch(ctx, lookRequest())
+			if err != nil {
+				t.Fatalf("%s/tool_media: turn 1 dispatch failed: %v", targetName, err)
+			}
+			var results []ToolResultBlock
+			for _, call := range turn1.ToolUses() {
+				picture := ImageBlock{Source: Base64Source{MediaType: doc.Image.MediaType, Data: doc.Image.Data}}
+				results = append(results, ToolResultBlock{ToolUseID: call.ID, Media: []MediaBlock{picture}})
+			}
+			reply, err := ToolResultsMessage(results...)
+			if err != nil {
+				t.Fatalf("%s/tool_media: turn 1 called no tool: %v", targetName, err)
+			}
+			messages = append(messages, turn1.ToAssistantMessage(), reply)
+			turn2, err := direct.Dispatch(ctx, lookRequest())
+			if smokeRefusedByModel(err) {
+				logSmokeRefused(t, targetName, model, "tool_media", err)
+				return
+			}
+			if err != nil {
+				t.Fatalf("%s/tool_media: turn 2 dispatch failed: %v", targetName, err)
+			}
+			text := strings.ToLower(turn2.Text())
+			for _, word := range doc.ToolAnswerContains {
+				if !strings.Contains(text, word) {
+					t.Fatalf("%s/tool_media: unexpected answer %q", targetName, text)
+				}
+			}
+			logSmokeOK(t, targetName, model, "tool_media", turn1.Usage, turn2.Usage)
 		}},
 		// web_search: the provider searches by itself, with a tool of the caller in the same
 		// request; the streamed answer then goes back whole, so the vendor checks its own blocks.

@@ -55,6 +55,31 @@ Use `Message.tool_result(tool_use_id, output)` for a single successful output an
 `Message.tool_results(blocks)` to send parallel tool outputs in one `user` message. Passing an empty list or any
 non-`tool_result` block to `Message.tool_results` fails with `configuration`.
 
+## Images and PDFs from a tool
+
+A tool that takes a screenshot or reads a file can give the model the picture itself. Put the `image` and `document`
+blocks in the result's `media`; `output` is the text beside them and can be empty:
+
+```python
+screenshot = ImageBlock(source=Base64Source(media_type="image/png", data=png_base64))
+result = ToolResultBlock(tool_use_id=call.id, output="", is_error=False, media=(screenshot,))
+messages.append(Message.tool_results([result]))
+```
+
+Rust has `ContentBlock::tool_result_with_media(id, output, media)`, TypeScript the fourth argument of
+`toolResultBlock`, Java `ContentBlock.toolResult(id, output, media)` and Go the field `Media` of `ToolResultBlock`.
+
+| Provider kind | `image` | `document` |
+|---|---|---|
+| `openai`, `gemini` | yes | yes |
+| `anthropic` | yes, when `is_error` is `false` | yes, when `is_error` is `false` |
+| `openrouter` | yes | refused |
+| `openai_compatible` | refused | refused |
+
+Preflight refuses the rest with `configuration`, because the API would refuse it or, worse, accept the file without
+showing it to the model. Send such a file in a `user` message after the results. Google offers files
+in a tool result for its Gemini 3 models; what another model does with one is Google's decision.
+
 ## Wire and replay guarantees
 
 - **Verbatim signature replay.** `response.to_assistant_message()` wraps `response.content` unchanged with role

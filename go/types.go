@@ -458,12 +458,20 @@ func UnmarshalMediaSource(data []byte) (MediaSource, error) {
 	}
 }
 
-// ImageBlock is an image for the model to read, in a RoleUser message.
+// MediaBlock is a file for the model to read, in a RoleUser message or in the Media of a
+// ToolResultBlock: ImageBlock or DocumentBlock.
+type MediaBlock interface {
+	ContentBlock
+	isMediaBlock()
+}
+
+// ImageBlock is an image for the model to read.
 type ImageBlock struct {
 	Source MediaSource
 }
 
 func (ImageBlock) isContentBlock()          {}
+func (ImageBlock) isMediaBlock()            {}
 func (ImageBlock) ContentBlockKind() string { return "image" }
 
 func (b ImageBlock) MarshalJSON() ([]byte, error) {
@@ -473,13 +481,14 @@ func (b ImageBlock) MarshalJSON() ([]byte, error) {
 	}{Kind: "image", Source: b.Source})
 }
 
-// DocumentBlock is a PDF for the model to read, in a RoleUser message.
+// DocumentBlock is a PDF for the model to read.
 type DocumentBlock struct {
 	Source   MediaSource
 	Filename *string
 }
 
 func (DocumentBlock) isContentBlock()          {}
+func (DocumentBlock) isMediaBlock()            {}
 func (DocumentBlock) ContentBlockKind() string { return "document" }
 
 func (b DocumentBlock) MarshalJSON() ([]byte, error) {
@@ -524,6 +533,8 @@ type ToolResultBlock struct {
 	ToolUseID string
 	Output    string
 	IsError   bool
+	// Media holds the images and documents the tool gave besides its text, such as a screenshot.
+	Media []MediaBlock
 }
 
 func (ToolResultBlock) isContentBlock()          {}
@@ -531,15 +542,17 @@ func (ToolResultBlock) ContentBlockKind() string { return "tool_result" }
 
 func (b ToolResultBlock) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
-		Kind      string `json:"kind"`
-		ToolUseID string `json:"tool_use_id"`
-		Output    string `json:"output"`
-		IsError   bool   `json:"is_error"`
+		Kind      string       `json:"kind"`
+		ToolUseID string       `json:"tool_use_id"`
+		Output    string       `json:"output"`
+		IsError   bool         `json:"is_error"`
+		Media     []MediaBlock `json:"media,omitempty"`
 	}{
 		Kind:      "tool_result",
 		ToolUseID: b.ToolUseID,
 		Output:    b.Output,
 		IsError:   b.IsError,
+		Media:     b.Media,
 	})
 }
 
@@ -592,6 +605,30 @@ func (ProviderToolBlock) ContentBlockKind() string { return "provider_tool" }
 
 func (b ProviderToolBlock) MarshalJSON() ([]byte, error) {
 	return marshalProviderToolData(b.Provider, b.Data)
+}
+
+// decodeMediaBlocks decodes the media of a tool result; absent or null is none.
+func decodeMediaBlocks(data json.RawMessage) ([]MediaBlock, error) {
+	if len(data) == 0 || isJSONNull(data) {
+		return nil, nil
+	}
+	var items []json.RawMessage
+	if err := json.Unmarshal(data, &items); err != nil {
+		return nil, err
+	}
+	media := make([]MediaBlock, 0, len(items))
+	for _, item := range items {
+		block, err := UnmarshalContentBlock(item)
+		if err != nil {
+			return nil, err
+		}
+		file, ok := block.(MediaBlock)
+		if !ok {
+			return nil, fmt.Errorf("the media of a tool result holds only image and document blocks")
+		}
+		media = append(media, file)
+	}
+	return media, nil
 }
 
 // UnmarshalContentBlock strictly decodes a tagged ContentBlock JSON object.
@@ -693,7 +730,7 @@ func UnmarshalContentBlock(data []byte) (ContentBlock, error) {
 		}
 		return ToolUseBlock{ID: id, Name: name, Input: input, Signature: sig}, nil
 	case "tool_result":
-		if err := checkAllowedKeys(raw, allowedKeys("kind", "tool_use_id", "output", "is_error")); err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "tool_use_id", "output", "is_error", "media")); err != nil {
 			return nil, err
 		}
 		tidRaw, ok := raw["tool_use_id"]
@@ -720,7 +757,11 @@ func UnmarshalContentBlock(data []byte) (ContentBlock, error) {
 		if err := json.Unmarshal(errRaw, &isErr); err != nil {
 			return nil, err
 		}
-		return ToolResultBlock{ToolUseID: tid, Output: out, IsError: isErr}, nil
+		media, err := decodeMediaBlocks(raw["media"])
+		if err != nil {
+			return nil, err
+		}
+		return ToolResultBlock{ToolUseID: tid, Output: out, IsError: isErr, Media: media}, nil
 	case "thinking":
 		if err := checkAllowedKeys(raw, allowedKeys("kind", "text", "signature", "encrypted")); err != nil {
 			return nil, err

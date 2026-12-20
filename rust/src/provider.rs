@@ -354,9 +354,17 @@ fn check_media(
     let (source, document) = match block {
         ContentBlock::Image { source } => (source, false),
         ContentBlock::Document { source, .. } => (source, true),
+        ContentBlock::ToolResult {
+            media, is_error, ..
+        } => {
+            for item in media {
+                check_result_media(provider.kind(), item, *is_error)?;
+                check_media(provider, role, item)?;
+            }
+            return Ok(());
+        }
         ContentBlock::Text { .. }
         | ContentBlock::ToolUse { .. }
-        | ContentBlock::ToolResult { .. }
         | ContentBlock::Thinking { .. }
         | ContentBlock::RedactedThinking { .. }
         | ContentBlock::ProviderTool { .. } => return Ok(()),
@@ -401,6 +409,44 @@ fn check_media(
         }
     }
     Ok(())
+}
+
+/// Refuses media that a tool result cannot carry to a provider of this kind (§2.5, step 9).
+fn check_result_media(
+    kind: ProviderKind,
+    block: &ContentBlock,
+    is_error: bool,
+) -> Result<(), LlmProviderError> {
+    let document = match block {
+        ContentBlock::Image { .. } => false,
+        ContentBlock::Document { .. } => true,
+        ContentBlock::Text { .. }
+        | ContentBlock::ToolUse { .. }
+        | ContentBlock::ToolResult { .. }
+        | ContentBlock::Thinking { .. }
+        | ContentBlock::RedactedThinking { .. }
+        | ContentBlock::ProviderTool { .. } => {
+            return Err(LlmProviderError::configuration(
+                "the media of a tool result holds only image and document blocks",
+            ));
+        }
+    };
+    let refused = match kind {
+        ProviderKind::OpenaiCompatible => Some(
+            "Chat Completions takes only text in a tool result; send the file in a user message",
+        ),
+        ProviderKind::Openrouter if document => Some(
+            "not every provider behind OpenRouter reads a document in a tool result; send it in a user message",
+        ),
+        ProviderKind::Anthropic if is_error => Some("Anthropic takes only text in an error result"),
+        ProviderKind::Openai
+        | ProviderKind::Openrouter
+        | ProviderKind::Gemini
+        | ProviderKind::Anthropic => None,
+    };
+    refused.map_or(Ok(()), |message| {
+        Err(LlmProviderError::configuration(message))
+    })
 }
 
 /// Drains a [`ChunkStream`] through the normative [`StreamAggregator`] and returns the final

@@ -84,6 +84,13 @@ All notable changes to `descoped/llm-client` are documented here.
     and the `TokenUsage` constructor with three counts stay as they are.
 - **Live tests:** `anthropic`, `openai`, `gemini` and `openrouter` search the web and send the answer back for a second
   turn, and all but `openai` fetch a page.
+- **All five languages:** a tool result can hold images and PDFs, such as a screenshot: `tool_result` has the new field
+  `media`, a list of `image` and `document` blocks sent after the text. `openai` and `gemini` take both, `anthropic` takes
+  both unless the result is an error, and `openrouter` takes images. Anything else is refused as `configuration` before
+  the call: OpenAI's Chat Completions API, for one, accepts an image there but does not show it to the model. The live
+  tests of the four vendors let a tool give a picture.
+  - **Breaking in Rust and Java:** code that builds or matches a tool result field by field gets one more field
+    (`media`). `ContentBlock::tool_result` and the three-argument `new ContentBlock.ToolResult(...)` work as before.
 - **All five languages:** images and PDFs as input. A user message takes the new content blocks `image` and `document`
   beside its text, each with the bytes as base64 or a public address (`MediaSource`). They work on every provider kind.
   - Two forms a provider does not take are refused before the network: a PDF by address on `openai_compatible`, and an
@@ -164,6 +171,9 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **Rust and Python:** a request read from JSON may hold `null` for any optional field, which counts as absent, as in the
+  other languages. Rust refused it for lists, `response_format`, `sampling` and `prompt_caching`, and Python for
+  `prompt_caching`.
 - **All five languages:** `dispatch` on `anthropic` leaves out a tool call that `max_tokens` cut off, as a stream
   already did. Anthropic sends such a call with the fields it had finished and no sign that the others are missing, so
   a caller could run a tool with half its input.

@@ -1,8 +1,8 @@
-//! A non-finite sampling value is refused pre-flight (spec §2.5 step 7): JSON cannot carry it, and
-//! `serde_json` would otherwise send it as `null`.
+//! Pre-flight refusals of values that the JSON form of a request cannot carry. A non-finite sampling
+//! value (spec §2.5 step 7) would otherwise be sent by `serde_json` as `null`.
 
 use descoped_llm_client::{
-    CancellationToken, LlmProviderError, LlmRequest, Message, Sampling, anthropic,
+    CancellationToken, ContentBlock, LlmProviderError, LlmRequest, Message, Sampling, anthropic,
     openai_compatible, preflight_check,
 };
 
@@ -60,4 +60,24 @@ fn non_finite_sampling_is_refused_as_configuration() {
         )
         .expect("finite sampling values pass");
     }
+}
+
+/// The type of `media` lets a caller put any block there; JSON decoding refuses it already.
+#[test]
+fn a_text_block_in_the_media_of_a_tool_result_is_refused() {
+    let provider = anthropic("sk-ant-preflight-test").expect("anthropic provider");
+    let result = ContentBlock::tool_result_with_media("c1", "ok", vec![ContentBlock::text("more")]);
+    let message = Message::tool_results(vec![result]).expect("one result");
+    let request = LlmRequest::new("m", vec![message], 16);
+    let err = preflight_check(
+        provider.as_ref(),
+        &request,
+        false,
+        &CancellationToken::new(),
+    )
+    .expect_err("a text block is not media");
+    assert!(
+        matches!(err, LlmProviderError::Configuration { .. }),
+        "expected configuration, got {err:?}"
+    );
 }

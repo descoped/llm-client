@@ -1,6 +1,6 @@
 use crate::adapters::{
     TextBlocks, encode_query_value, extract_single_system_text, non_empty, put, rate_limit_reason,
-    token_count, wire_location,
+    text_and_media, token_count, wire_location,
 };
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::egress::{
@@ -329,6 +329,28 @@ impl LlmProvider for AnthropicProvider {
     }
 }
 
+/// An image or a document as one block; `None` for any other block.
+fn media_block(block: &ContentBlock) -> Option<Value> {
+    Some(match block {
+        ContentBlock::Image { source } => {
+            json!({ "type": "image", "source": media_source(source) })
+        }
+        ContentBlock::Document { source, filename } => {
+            let mut document = json!({ "type": "document", "source": media_source(source) });
+            if let Some(name) = filename {
+                document["title"] = json!(name);
+            }
+            document
+        }
+        ContentBlock::Text { .. }
+        | ContentBlock::ToolUse { .. }
+        | ContentBlock::ToolResult { .. }
+        | ContentBlock::Thinking { .. }
+        | ContentBlock::RedactedThinking { .. }
+        | ContentBlock::ProviderTool { .. } => return None,
+    })
+}
+
 fn media_source(source: &MediaSource) -> Value {
     match source {
         MediaSource::Base64 { media_type, data } => {
@@ -447,16 +469,8 @@ fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
                         blocks.push(Value::Object(data.clone()));
                     }
                 }
-                ContentBlock::Image { source } => {
-                    blocks.push(json!({ "type": "image", "source": media_source(source) }));
-                }
-                ContentBlock::Document { source, filename } => {
-                    let mut document =
-                        json!({ "type": "document", "source": media_source(source) });
-                    if let Some(name) = filename {
-                        document["title"] = json!(name);
-                    }
-                    blocks.push(document);
+                ContentBlock::Image { .. } | ContentBlock::Document { .. } => {
+                    blocks.extend(media_block(block));
                 }
                 ContentBlock::ToolUse {
                     id, name, input, ..
@@ -472,11 +486,16 @@ fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
                     tool_use_id,
                     output,
                     is_error,
+                    media,
                 } => {
                     blocks.push(json!({
                         "type": "tool_result",
                         "tool_use_id": tool_use_id,
-                        "content": output,
+                        "content": text_and_media(
+                            output.clone(),
+                            "text",
+                            media.iter().filter_map(media_block),
+                        ),
                         "is_error": is_error,
                     }));
                 }

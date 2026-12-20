@@ -355,6 +355,48 @@ func mediaURL(source MediaSource) (string, error) {
 	return "", NewInternalError(fmt.Sprintf("unreachable media source %T", source))
 }
 
+// mediaParts is the wire form of each block, made by part.
+func mediaParts(media []MediaBlock, part func(ContentBlock) (map[string]any, error)) ([]any, error) {
+	parts := make([]any, 0, len(media))
+	for _, block := range media {
+		p, err := part(block)
+		if err != nil {
+			return nil, err
+		}
+		parts = append(parts, p)
+	}
+	return parts, nil
+}
+
+// toolResultOutput is a tool result in an OpenAI dialect: the text, wrapped when it is an error, and
+// the media after it (spec §7, "Images and documents in a tool result").
+func toolResultOutput(b ToolResultBlock, textType string, part func(ContentBlock) (map[string]any, error)) (any, error) {
+	text := b.Output
+	if b.IsError {
+		wrapped, err := jsonInString(map[string]any{"error": b.Output})
+		if err != nil {
+			return nil, NewInternalError(fmt.Sprintf("serialize tool error: %v", err))
+		}
+		text = string(wrapped)
+	}
+	return textAndMedia(text, textType, b.Media, part)
+}
+
+// textAndMedia is text alone without media, otherwise a list: the text, if any, then the media.
+func textAndMedia(text, textType string, media []MediaBlock, part func(ContentBlock) (map[string]any, error)) (any, error) {
+	if len(media) == 0 {
+		return text, nil
+	}
+	parts, err := mediaParts(media, part)
+	if err != nil {
+		return nil, err
+	}
+	if text != "" {
+		parts = append([]any{map[string]any{"type": textType, "text": text}}, parts...)
+	}
+	return parts, nil
+}
+
 // extractSingleSystemText extracts at most one text-only RoleSystem message (spec §7).
 func extractSingleSystemText(messages []Message) (*string, error) {
 	var found *string

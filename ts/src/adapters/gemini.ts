@@ -34,6 +34,7 @@ import {
   type StreamingChunk,
   type TokenUsage,
   parseWireJson,
+  type MediaBlock,
   type MediaSource,
 } from "../types.js";
 import {
@@ -402,6 +403,11 @@ function mediaPart(source: MediaSource, urlType?: string): Record<string, unknow
   }
 }
 
+/** An image or a document as one part. */
+function blockMedia(block: MediaBlock): Record<string, unknown> {
+  return mediaPart(block.source, block.kind === "document" ? "application/pdf" : undefined);
+}
+
 function buildGeminiBody(request: LlmRequest): Record<string, unknown> {
   const systemText = extractSingleSystemText(request.messages);
 
@@ -438,10 +444,8 @@ function buildGeminiBody(request: LlmRequest): Record<string, unknown> {
           parts.push({ text: block.text });
           break;
         case "image":
-          parts.push(mediaPart(block.source));
-          break;
         case "document":
-          parts.push(mediaPart(block.source, "application/pdf"));
+          parts.push(blockMedia(block));
           break;
         case "thinking": {
           const p: Record<string, unknown> = { thought: true, text: block.text };
@@ -482,6 +486,9 @@ function buildGeminiBody(request: LlmRequest): Record<string, unknown> {
           fr["response"] = block.is_error
             ? { name, error: block.output }
             : { name, content: block.output };
+          if (block.media !== undefined && block.media.length > 0) {
+            fr["parts"] = block.media.map(blockMedia);
+          }
           parts.push({ functionResponse: fr });
           break;
         }

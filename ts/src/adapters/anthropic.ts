@@ -34,6 +34,7 @@ import {
   type StreamingChunk,
   type TokenUsage,
   parseWireJson,
+  type MediaBlock,
   type MediaSource,
 } from "../types.js";
 import {
@@ -55,6 +56,7 @@ import {
   sumTokenCounts,
   TextBlocks,
   wireLocation,
+  textAndMedia,
 } from "./shared.js";
 
 const utf8Encoder = new TextEncoder();
@@ -355,6 +357,15 @@ export class AnthropicProvider implements LlmProvider {
   }
 }
 
+/** An image or a document as one block. */
+function mediaBlock(block: MediaBlock): Record<string, unknown> {
+  return {
+    type: block.kind,
+    source: mediaSource(block.source),
+    ...(block.kind === "document" && block.filename !== undefined ? { title: block.filename } : {}),
+  };
+}
+
 function mediaSource(source: MediaSource): Record<string, unknown> {
   switch (source.kind) {
     case "base64":
@@ -458,14 +469,8 @@ function buildAnthropicBody(request: LlmRequest, stream: boolean): Record<string
           }
           break;
         case "image":
-          blocks.push({ type: "image", source: mediaSource(block.source) });
-          break;
         case "document":
-          blocks.push({
-            type: "document",
-            source: mediaSource(block.source),
-            ...(block.filename !== undefined ? { title: block.filename } : {}),
-          });
+          blocks.push(mediaBlock(block));
           break;
         case "tool_use":
           blocks.push({
@@ -479,7 +484,7 @@ function buildAnthropicBody(request: LlmRequest, stream: boolean): Record<string
           blocks.push({
             type: "tool_result",
             tool_use_id: block.tool_use_id,
-            content: block.output,
+            content: textAndMedia(block.output, "text", (block.media ?? []).map(mediaBlock)),
             is_error: block.is_error,
           });
           break;

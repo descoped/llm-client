@@ -1047,6 +1047,153 @@
             "path": "/v1/responses",
             "required_headers": {
               "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "x-api-key",
+              "api-key",
+              "x-goog-api-key"
+            ],
+            "body_contains": {
+              "model": "gpt-6-luna",
+              "max_output_tokens": 1024,
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Call the look tool once. Then name the single color that fills the picture it returns, in one word."
+                    }
+                  ]
+                }
+              ],
+              "tools": [
+                {
+                  "type": "function",
+                  "name": "look"
+                }
+              ]
+            },
+            "body_absent_keys": [
+              "reasoning"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "resp_edge_tool_media_1",
+              "model": "gpt-6-luna",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "function_call",
+                  "call_id": "call_look_1",
+                  "name": "look",
+                  "arguments": "{}",
+                  "status": "completed"
+                }
+              ],
+              "usage": {
+                "input_tokens": 43,
+                "output_tokens": 35
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "x-api-key",
+              "api-key",
+              "x-goog-api-key"
+            ],
+            "body_contains": {
+              "model": "gpt-6-luna",
+              "max_output_tokens": 1024,
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Call the look tool once. Then name the single color that fills the picture it returns, in one word."
+                    }
+                  ]
+                },
+                {
+                  "type": "function_call",
+                  "call_id": "call_look_1",
+                  "name": "look",
+                  "arguments": "{}"
+                },
+                {
+                  "type": "function_call_output",
+                  "call_id": "call_look_1",
+                  "output": [
+                    {
+                      "type": "input_image",
+                      "image_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeUlEQVR4nO3PQQkAMAzAwIqof2UTMxF7HINABFzm7H7dcEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFj12qxUDxeFqrFAAAAABJRU5ErkJggg=="
+                    }
+                  ]
+                }
+              ],
+              "tools": [
+                {
+                  "type": "function",
+                  "name": "look"
+                }
+              ]
+            },
+            "body_absent_keys": [
+              "reasoning"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "resp_edge_tool_media_2",
+              "model": "gpt-6-luna",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "Red"
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 43,
+                "output_tokens": 35
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
               "content-type": "application/json",
               "accept": "text/event-stream"
             },
@@ -2516,6 +2663,177 @@
                 { "content": { "role": "model", "parts": [{ "text": "Red, PELICAN" }] }, "finishReason": "STOP" }
               ],
               "usageMetadata": { "promptTokenCount": 43, "candidatesTokenCount": 30 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+            "required_headers": {
+              "x-goog-api-key": "AIza-smoke-gemini",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "x-api-key",
+              "api-key"
+            ],
+            "body_contains": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Call the look tool once. Then name the single color that fills the picture it returns, in one word."
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "maxOutputTokens": 1024
+              },
+              "tools": [
+                {
+                  "functionDeclarations": [
+                    {
+                      "name": "look"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "modelVersion": "gemini-3.5-flash-lite",
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "functionCall": {
+                          "id": "call_look_1",
+                          "name": "look",
+                          "args": {}
+                        },
+                        "thoughtSignature": "CiQBbG9vaw=="
+                      }
+                    ]
+                  },
+                  "finishReason": "STOP"
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 43,
+                "candidatesTokenCount": 30
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+            "required_headers": {
+              "x-goog-api-key": "AIza-smoke-gemini",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "x-api-key",
+              "api-key"
+            ],
+            "body_contains": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Call the look tool once. Then name the single color that fills the picture it returns, in one word."
+                    }
+                  ]
+                },
+                {
+                  "role": "model",
+                  "parts": [
+                    {
+                      "functionCall": {
+                        "id": "call_look_1",
+                        "name": "look",
+                        "args": {}
+                      },
+                      "thoughtSignature": "CiQBbG9vaw=="
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "functionResponse": {
+                        "id": "call_look_1",
+                        "name": "look",
+                        "response": {
+                          "name": "look",
+                          "content": ""
+                        },
+                        "parts": [
+                          {
+                            "inlineData": {
+                              "mimeType": "image/png",
+                              "data": "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeUlEQVR4nO3PQQkAMAzAwIqof2UTMxF7HINABFzm7H7dcEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFj12qxUDxeFqrFAAAAABJRU5ErkJggg=="
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "maxOutputTokens": 1024
+              },
+              "tools": [
+                {
+                  "functionDeclarations": [
+                    {
+                      "name": "look"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "modelVersion": "gemini-3.5-flash-lite",
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "text": "Red"
+                      }
+                    ]
+                  },
+                  "finishReason": "STOP"
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 43,
+                "candidatesTokenCount": 30
+              }
             }
           }
         },
@@ -4111,6 +4429,165 @@
               "content": [{ "type": "text", "text": "Red, PELICAN" }],
               "stop_reason": "end_turn",
               "usage": { "input_tokens": 12, "output_tokens": 2 }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "anthropic-beta",
+              "x-goog-api-key"
+            ],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Call the look tool once. Then name the single color that fills the picture it returns, in one word."
+                    }
+                  ]
+                }
+              ],
+              "tools": [
+                {
+                  "name": "look"
+                }
+              ]
+            },
+            "body_absent_keys": [
+              "thinking",
+              "stream"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_edge_tool_media_1",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-6",
+              "content": [
+                {
+                  "type": "tool_use",
+                  "id": "toolu_look_1",
+                  "name": "look",
+                  "input": {}
+                }
+              ],
+              "stop_reason": "tool_use",
+              "usage": {
+                "input_tokens": 12,
+                "output_tokens": 2
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-smoke",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "anthropic-beta",
+              "x-goog-api-key"
+            ],
+            "body_contains": {
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Call the look tool once. Then name the single color that fills the picture it returns, in one word."
+                    }
+                  ]
+                },
+                {
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "tool_use",
+                      "id": "toolu_look_1",
+                      "name": "look",
+                      "input": {}
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "tool_result",
+                      "tool_use_id": "toolu_look_1",
+                      "content": [
+                        {
+                          "type": "image",
+                          "source": {
+                            "type": "base64",
+                            "media_type": "image/png",
+                            "data": "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeUlEQVR4nO3PQQkAMAzAwIqof2UTMxF7HINABFzm7H7dcEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFj12qxUDxeFqrFAAAAABJRU5ErkJggg=="
+                          }
+                        }
+                      ],
+                      "is_error": false
+                    }
+                  ]
+                }
+              ],
+              "tools": [
+                {
+                  "name": "look"
+                }
+              ]
+            },
+            "body_absent_keys": [
+              "thinking",
+              "stream"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_edge_tool_media_2",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-6",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Red"
+                }
+              ],
+              "stop_reason": "end_turn",
+              "usage": {
+                "input_tokens": 12,
+                "output_tokens": 2
+              }
             }
           }
         },

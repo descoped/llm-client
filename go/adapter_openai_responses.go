@@ -312,6 +312,34 @@ func parseResponsesAnnotation(annotation map[string]any) (Citation, bool) {
 	return urlCitation(annotation)
 }
 
+// responsesMediaPart is an image or a document as one content part.
+func responsesMediaPart(block ContentBlock) (map[string]any, error) {
+	switch b := block.(type) {
+	case ImageBlock:
+		url, err := mediaURL(b.Source)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"type": "input_image", "image_url": url}, nil
+	case DocumentBlock:
+		url, err := mediaURL(b.Source)
+		if err != nil {
+			return nil, err
+		}
+		// The API refuses a filename next to file_url, and file data without one.
+		if _, byURL := b.Source.(URLSource); byURL {
+			return map[string]any{"type": "input_file", "file_url": url}, nil
+		}
+		filename := defaultDocumentName
+		if b.Filename != nil {
+			filename = *b.Filename
+		}
+		return map[string]any{"type": "input_file", "filename": filename, "file_data": url}, nil
+	case TextBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock, ProviderToolBlock:
+	}
+	return nil, NewInternalError(fmt.Sprintf("unreachable media block %T", block))
+}
+
 func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
 	instructions, err := extractSingleSystemText(req.Messages)
 	if err != nil {
@@ -347,37 +375,12 @@ func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
 					"type": textPartType,
 					"text": b.Text,
 				})
-			case ImageBlock:
-				url, err := mediaURL(b.Source)
+			case ImageBlock, DocumentBlock:
+				part, err := responsesMediaPart(block)
 				if err != nil {
 					return nil, err
 				}
-				pendingParts = append(pendingParts, map[string]any{
-					"type":      "input_image",
-					"image_url": url,
-				})
-			case DocumentBlock:
-				url, err := mediaURL(b.Source)
-				if err != nil {
-					return nil, err
-				}
-				// The API refuses a filename next to file_url, and file data without one.
-				if _, byURL := b.Source.(URLSource); byURL {
-					pendingParts = append(pendingParts, map[string]any{
-						"type":     "input_file",
-						"file_url": url,
-					})
-					continue
-				}
-				filename := defaultDocumentName
-				if b.Filename != nil {
-					filename = *b.Filename
-				}
-				pendingParts = append(pendingParts, map[string]any{
-					"type":      "input_file",
-					"filename":  filename,
-					"file_data": url,
-				})
+				pendingParts = append(pendingParts, part)
 			case ToolUseBlock:
 				flushParts()
 				inp := b.Input
@@ -396,13 +399,9 @@ func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
 				})
 			case ToolResultBlock:
 				flushParts()
-				wireOut := b.Output
-				if b.IsError {
-					wrapped, err := jsonInString(map[string]any{"error": b.Output})
-					if err != nil {
-						return nil, NewInternalError(fmt.Sprintf("serialize tool error: %v", err))
-					}
-					wireOut = string(wrapped)
+				wireOut, err := toolResultOutput(b, "input_text", responsesMediaPart)
+				if err != nil {
+					return nil, err
 				}
 				inputItems = append(inputItems, map[string]any{
 					"type":    "function_call_output",

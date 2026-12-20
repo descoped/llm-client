@@ -13,6 +13,8 @@ import {
   type StreamingChunk,
   type UserLocation,
   writtenAsInteger,
+  type ContentBlock,
+  type MediaBlock,
   type MediaSource,
 } from "../types.js";
 
@@ -214,6 +216,27 @@ export function mediaUrl(source: MediaSource): string {
     default:
       return assertNever(source, "unhandled MediaSource");
   }
+}
+
+/**
+ * The output of a tool result in an OpenAI dialect: the text, wrapped when it is an error, and the
+ * media after it (spec §7, "Images and documents in a tool result").
+ */
+export function toolResultOutput(
+  block: Extract<ContentBlock, { kind: "tool_result" }>,
+  textType: string,
+  mediaPart: (block: MediaBlock) => unknown,
+): unknown {
+  const text = block.is_error ? jsonInString({ error: block.output }) : block.output;
+  return textAndMedia(text, textType, (block.media ?? []).map(mediaPart));
+}
+
+/** `text` alone without media, otherwise a list: the text, when there is any, then the media. */
+export function textAndMedia(text: string, textType: string, media: readonly unknown[]): unknown {
+  if (media.length === 0) {
+    return text;
+  }
+  return [...(text.length > 0 ? [{ type: textType, text }] : []), ...media];
 }
 
 /** The options that are set, under the provider's names for them. */

@@ -24,7 +24,8 @@
         "vectors/cassette/err-unknown-finish-reason",
         "vectors/cassette/err-negative-usage",
         "vectors/cassette/err-unknown-capability",
-        "vectors/cassette/jcs-provider-tools-request"
+        "vectors/cassette/jcs-provider-tools-request",
+        "vectors/cassette/jcs-tool-result-media-request"
       ]
     },
     {
@@ -188,6 +189,9 @@
         "vectors/request/err-unknown-key-on-tool-choice-tool",
         "vectors/request/ok-document-source-base64",
         "vectors/request/err-unknown-key-on-source-url",
+        "vectors/request/ok-tool-result-media",
+        "vectors/request/err-text-in-tool-result-media",
+        "vectors/request/ok-null-optional-fields",
         "vectors/request/ok-provider-tools-and-replayed-search",
         "vectors/request/err-unknown-key-on-provider-tool",
         "vectors/request/ok-tool-strict-null",
@@ -480,6 +484,7 @@
         "wire/anthropic/refusal-null-category",
         "wire/anthropic/err-stream-cut-off-after-its-last-event",
         "wire/anthropic/image-and-document-input",
+        "wire/anthropic/tool-result-with-media",
         "wire/anthropic/web-search-unary",
         "wire/anthropic/web-search-stream",
         "wire/anthropic/web-search-replayed",
@@ -551,6 +556,7 @@
         "wire/gemini/finish-reason-other",
         "wire/gemini/err-stream-cut-off-after-its-last-event",
         "wire/gemini/image-and-document-input",
+        "wire/gemini/tool-result-with-media",
         "wire/gemini/web-search-unary",
         "wire/gemini/web-search-stream-grounding-in-parts",
         "wire/gemini/web-fetch-unary",
@@ -723,6 +729,7 @@
         "wire/openai-responses/aimd-admits-when-the-pause-ends",
         "wire/openai-responses/err-stream-cut-off-after-its-last-event",
         "wire/openai-responses/image-and-document-input",
+        "wire/openai-responses/tool-result-with-media",
         "wire/openai-responses/web-search-unary",
         "wire/openai-responses/web-search-stream",
         "wire/openai-responses/web-search-replayed"
@@ -768,6 +775,7 @@
         "wire/openrouter/null-tool-arguments-stream",
         "wire/openrouter/err-stream-cut-off-after-its-last-event",
         "wire/openrouter/image-and-document-input",
+        "wire/openrouter/tool-result-with-media",
         "wire/openrouter/web-search-and-fetch-unary",
         "wire/openrouter/web-search-stream"
       ]
@@ -807,6 +815,10 @@
         "wire/preflight/err-image-media-type-not-an-image",
         "wire/preflight/err-compat-document-by-url",
         "wire/preflight/err-gcp-adc-image-by-url",
+        "wire/preflight/err-tool-result-media-not-a-pdf",
+        "wire/preflight/err-compat-tool-result-image",
+        "wire/preflight/err-openrouter-tool-result-document",
+        "wire/preflight/err-anthropic-error-result-image",
         "wire/preflight/err-duplicate-provider-tools",
         "wire/preflight/err-capability-unsupported-web-search",
         "wire/preflight/err-capability-unsupported-web-fetch",

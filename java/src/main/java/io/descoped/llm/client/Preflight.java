@@ -258,12 +258,38 @@ public final class Preflight {
                     }
                 }
             }
+            case ContentBlock.ToolResult(_, _, var isError, var media) -> {
+                for (ContentBlock.Media item : media) {
+                    checkResultMedia(provider.kind(), item, isError);
+                    checkMedia(provider, role, item);
+                }
+            }
             case ContentBlock.Text _,
                     ContentBlock.ToolUse _,
-                    ContentBlock.ToolResult _,
                     ContentBlock.Thinking _,
                     ContentBlock.RedactedThinking _,
                     ContentBlock.ProviderTool _ -> {}
+        }
+    }
+
+    /** Refuses media a tool result cannot carry to a provider of this kind (§2.5, step 9). */
+    private static void checkResultMedia(
+            ProviderKind kind, ContentBlock.Media media, boolean isError) {
+        String refused =
+                switch (kind) {
+                    case OPENAI_COMPATIBLE ->
+                            "Chat Completions takes only text in a tool result; send the file in a user message";
+                    case OPENROUTER ->
+                            switch (media) {
+                                case ContentBlock.Image _ -> null;
+                                case ContentBlock.Document _ ->
+                                        "not every provider behind OpenRouter reads a document in a tool result; send it in a user message";
+                            };
+                    case ANTHROPIC -> isError ? "Anthropic takes only text in an error result" : null;
+                    case OPENAI, GEMINI -> null;
+                };
+        if (refused != null) {
+            throw new LlmProviderError.Configuration(refused).toException();
         }
     }
 

@@ -293,30 +293,7 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                             .put("type", textPartType)
                                             .put("text", text)
                                             .build());
-                    case ContentBlock.Image(var source) ->
-                            pendingParts.add(
-                                    JsonValue.objectBuilder()
-                                            .put("type", "input_image")
-                                            .put("image_url", AdapterSupport.mediaUrl(source))
-                                            .build());
-                    // The API refuses a filename next to file_url, and file data without one.
-                    case ContentBlock.Document(MediaSource.Url(var url), _) ->
-                            pendingParts.add(
-                                    JsonValue.objectBuilder()
-                                            .put("type", "input_file")
-                                            .put("file_url", url)
-                                            .build());
-                    case ContentBlock.Document(MediaSource.Base64 source, var filename) ->
-                            pendingParts.add(
-                                    JsonValue.objectBuilder()
-                                            .put("type", "input_file")
-                                            .put(
-                                                    "filename",
-                                                    filename != null
-                                                            ? filename
-                                                            : AdapterSupport.DEFAULT_DOCUMENT_NAME)
-                                            .put("file_data", AdapterSupport.mediaUrl(source))
-                                            .build());
+                    case ContentBlock.Media media -> pendingParts.add(mediaPart(media));
                     case ContentBlock.ToolUse(var id, var name, var input, _) -> {
                         flushParts(roleStr, pendingParts, inputItems);
                         String args = AdapterSupport.jsonInString(input);
@@ -328,15 +305,16 @@ public final class OpenAiResponsesProvider implements LlmProvider {
                                         .put("arguments", args)
                                         .build());
                     }
-                    case ContentBlock.ToolResult(var toolUseId, var output, var isError) -> {
+                    case ContentBlock.ToolResult(var toolUseId, var output, var isError, var media) -> {
                         flushParts(roleStr, pendingParts, inputItems);
-                        String wireOut =
-                                isError
-                                        ? AdapterSupport.jsonInString(
-                                                JsonValue.objectBuilder()
-                                                        .put("error", output)
-                                                        .build())
-                                        : output;
+                        JsonValue wireOut =
+                                AdapterSupport.toolResultOutput(
+                                        output,
+                                        isError,
+                                        "input_text",
+                                        media.stream()
+                                                .map(OpenAiResponsesProvider::mediaPart)
+                                                .toList());
                         inputItems.add(
                                 JsonValue.objectBuilder()
                                         .put("type", "function_call_output")
@@ -460,6 +438,33 @@ public final class OpenAiResponsesProvider implements LlmProvider {
         }
 
         return body.build();
+    }
+
+    /** An image or a document as one content part. */
+    private static JsonValue mediaPart(ContentBlock.Media media) {
+        return switch (media) {
+            case ContentBlock.Image(var source) ->
+                    JsonValue.objectBuilder()
+                            .put("type", "input_image")
+                            .put("image_url", AdapterSupport.mediaUrl(source))
+                            .build();
+            // The API refuses a filename next to file_url, and file data without one.
+            case ContentBlock.Document(MediaSource.Url(var url), _) ->
+                    JsonValue.objectBuilder()
+                            .put("type", "input_file")
+                            .put("file_url", url)
+                            .build();
+            case ContentBlock.Document(MediaSource.Base64 source, var filename) ->
+                    JsonValue.objectBuilder()
+                            .put("type", "input_file")
+                            .put(
+                                    "filename",
+                                    filename != null
+                                            ? filename
+                                            : AdapterSupport.DEFAULT_DOCUMENT_NAME)
+                            .put("file_data", AdapterSupport.mediaUrl(source))
+                            .build();
+        };
     }
 
     private static void flushParts(

@@ -404,6 +404,14 @@ public final class GeminiProvider implements LlmProvider {
         return id;
     }
 
+    /** An image or a document as one part. */
+    private static JsonValue blockMedia(ContentBlock.Media media) {
+        return switch (media) {
+            case ContentBlock.Image(var source) -> mediaPart(source, null);
+            case ContentBlock.Document(var source, _) -> mediaPart(source, "application/pdf");
+        };
+    }
+
     /** A source as one part. {@code urlType} is the media type sent with a URL, when known. */
     private static JsonValue.JsonObject mediaPart(MediaSource source, @Nullable String urlType) {
         return switch (source) {
@@ -456,9 +464,7 @@ public final class GeminiProvider implements LlmProvider {
                 switch (block) {
                     case ContentBlock.Text(var text, _) ->
                             parts.add(JsonValue.objectBuilder().put("text", text).build());
-                    case ContentBlock.Image(var source) -> parts.add(mediaPart(source, null));
-                    case ContentBlock.Document(var source, _) ->
-                            parts.add(mediaPart(source, "application/pdf"));
+                    case ContentBlock.Media media -> parts.add(blockMedia(media));
                     case ContentBlock.Thinking(var text, var signature, _) -> {
                         JsonValue.JsonObject.Builder p =
                                 JsonValue.objectBuilder()
@@ -483,7 +489,7 @@ public final class GeminiProvider implements LlmProvider {
                         }
                         parts.add(p.build());
                     }
-                    case ContentBlock.ToolResult(var toolUseId, var output, var isError) -> {
+                    case ContentBlock.ToolResult(var toolUseId, var output, var isError, var media) -> {
                         String name = idToName.get(toolUseId);
                         if (name == null) {
                             throw new LlmProviderError.Internal(
@@ -509,6 +515,14 @@ public final class GeminiProvider implements LlmProvider {
                                                 .put("content", output)
                                                 .build();
                         fr.put("response", respObj);
+                        if (!media.isEmpty()) {
+                            fr.put(
+                                    "parts",
+                                    JsonValue.array(
+                                            media.stream()
+                                                    .map(GeminiProvider::blockMedia)
+                                                    .toList()));
+                        }
                         parts.add(
                                 JsonValue.objectBuilder()
                                         .put("functionResponse", fr.build())

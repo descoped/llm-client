@@ -163,6 +163,7 @@ EDGE_CHECKS = (
     "stream_tool",
     "tool_loop",
     "media_input",
+    "tool_media",
     "web_search",
     "web_fetch",
     "thinking_replay",
@@ -194,12 +195,12 @@ def paid_calls(vendor: str) -> int:
     gemini add prompt_cache (two), unicode, reasoning (five levels; gemini's none is refused before
     the network), max_tokens, sampling (three; openai's top_k is refused before the network),
     structured_reasoning, tool_choice_required, tool_choice_named, parallel_tools (two),
-    stream_tool, tool_loop (up to six), media_input, web_search (two), web_fetch (not openai),
-    thinking_replay (two), cancel_stream. A vendor bills each web search on top.
+    stream_tool, tool_loop (up to six), media_input, tool_media (two), web_search (two),
+    web_fetch (not openai), thinking_replay (two), cancel_stream. A vendor bills each web search on top.
     """
     if vendor not in EDGE_VENDORS:
         return 5
-    return 36 - 2 * (vendor in NO_PROMPT_CACHE) - (vendor in NO_WEB_FETCH)
+    return 38 - 2 * (vendor in NO_PROMPT_CACHE) - (vendor in NO_WEB_FETCH)
 
 
 class SecretFileError(Exception):

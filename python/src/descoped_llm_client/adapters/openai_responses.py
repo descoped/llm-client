@@ -20,6 +20,7 @@ from descoped_llm_client.adapters._common import (
     parse_openai_error,
     parse_openai_models_list,
     set_options,
+    tool_result_output,
     url_citation,
     wire_domains,
     wire_location,
@@ -296,6 +297,24 @@ def _parse_annotation(annotation: dict[str, Any]) -> Citation | None:
     return url_citation(annotation) if annotation.get("type") == "url_citation" else None
 
 
+def _media_part(block: ImageBlock | DocumentBlock) -> dict[str, Any]:
+    """An image or a document as one content part."""
+    match block:
+        case ImageBlock(source=source):
+            return {"type": "input_image", "image_url": media_url(source)}
+        # The API refuses a filename next to `file_url`, and file data without one.
+        case DocumentBlock(source=UrlSource(url=url)):
+            return {"type": "input_file", "file_url": url}
+        case DocumentBlock(source=source, filename=filename):
+            return {
+                "type": "input_file",
+                "filename": DEFAULT_DOCUMENT_NAME if filename is None else filename,
+                "file_data": media_url(source),
+            }
+        case _:
+            assert_never(block)
+
+
 def _build_responses_body(request: LlmRequest, *, stream: bool) -> dict[str, Any]:
     instructions = extract_single_system_text(request.messages)
     input_items: list[dict[str, Any]] = []
@@ -329,19 +348,8 @@ def _build_responses_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
             match block:
                 case TextBlock(text=text):
                     pending_parts.append({"type": text_part_type, "text": text})
-                case ImageBlock(source=source):
-                    pending_parts.append({"type": "input_image", "image_url": media_url(source)})
-                # The API refuses a filename next to `file_url`, and file data without one.
-                case DocumentBlock(source=UrlSource(url=url)):
-                    pending_parts.append({"type": "input_file", "file_url": url})
-                case DocumentBlock(source=source, filename=filename):
-                    pending_parts.append(
-                        {
-                            "type": "input_file",
-                            "filename": DEFAULT_DOCUMENT_NAME if filename is None else filename,
-                            "file_data": media_url(source),
-                        }
-                    )
+                case ImageBlock() | DocumentBlock():
+                    pending_parts.append(_media_part(block))
                 case ToolUseBlock(id=id_, name=name, input=inp):
                     _flush_parts()
                     input_items.append(
@@ -352,9 +360,16 @@ def _build_responses_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
                             "arguments": json_in_string(inp),
                         }
                     )
-                case ToolResultBlock(tool_use_id=tid, output=output, is_error=is_error):
+                case ToolResultBlock(
+                    tool_use_id=tid, output=output, is_error=is_error, media=media
+                ):
                     _flush_parts()
-                    wire_out = json_in_string({"error": output}) if is_error else output
+                    wire_out = tool_result_output(
+                        output,
+                        is_error=is_error,
+                        text_type="input_text",
+                        media=[_media_part(item) for item in media],
+                    )
                     input_items.append(
                         {
                             "type": "function_call_output",
