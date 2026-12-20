@@ -1,3 +1,4 @@
+use crate::credential::ProviderCredential;
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
 use serde::de::Error as _;
@@ -395,6 +396,8 @@ pub enum ProviderTool {
     CodeExecution(CodeExecution),
     /// The model searches files the caller has given the provider.
     FileSearch(FileSearch),
+    /// The provider connects to remote MCP servers and calls their tools itself.
+    Mcp(Mcp),
 }
 
 impl ProviderTool {
@@ -422,6 +425,11 @@ impl ProviderTool {
         })
     }
 
+    /// The MCP servers in `servers`.
+    pub fn mcp(servers: Vec<McpServer>) -> Self {
+        Self::Mcp(Mcp { servers })
+    }
+
     /// The capability a provider must advertise to take this tool.
     pub fn capability(&self) -> ProviderCapability {
         match self {
@@ -429,6 +437,7 @@ impl ProviderTool {
             Self::WebFetch(_) => ProviderCapability::WebFetch,
             Self::CodeExecution(_) => ProviderCapability::CodeExecution,
             Self::FileSearch(_) => ProviderCapability::FileSearch,
+            Self::Mcp(_) => ProviderCapability::Mcp,
         }
     }
 }
@@ -484,6 +493,56 @@ pub struct FileSearch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filter: Option<FileFilter>,
 }
+
+/// The servers of [`ProviderTool::Mcp`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mcp {
+    pub servers: Vec<McpServer>,
+}
+
+/// One remote MCP server the provider reaches over HTTPS (`spec/v0.1.md` §2.4).
+///
+/// `authorization` is a secret: it prints as `<redacted:oauth_bearer>` and is never part of the
+/// JSON form, so the `request_digest` and a cassette do not hold it, and decoding refuses the key.
+/// Two servers that differ only in their token compare equal, as their digests do.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct McpServer {
+    /// The caller's name for the server, unique in the request.
+    pub name: String,
+    /// The server's absolute `https://` URL.
+    pub url: String,
+    /// The OAuth access token the server takes, of kind `oauth_bearer`.
+    #[serde(skip)]
+    pub authorization: Option<ProviderCredential>,
+    /// The only tools of the server the model may call; all when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed_tools: Option<Vec<String>>,
+}
+
+impl McpServer {
+    /// A server without a token, whose tools the model may all call.
+    pub fn new(name: impl Into<String>, url: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            url: url.into(),
+            authorization: None,
+            allowed_tools: None,
+        }
+    }
+}
+
+impl PartialEq for McpServer {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.url == other.url
+            && self.allowed_tools == other.allowed_tools
+            && self.authorization.is_some() == other.authorization.is_some()
+    }
+}
+
+impl Eq for McpServer {}
 
 /// Limits the files of a [`FileSearch`], in the provider's own form.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1591,6 +1650,7 @@ pub enum ProviderCapability {
     WebFetch,
     CodeExecution,
     FileSearch,
+    Mcp,
     ComputerUse,
 }
 

@@ -691,8 +691,8 @@ func openRouterTool(tool ProviderTool) (map[string]any, error) {
 	case WebSearchTool:
 		blockedName = "excluded_domains"
 	case WebFetchTool:
-	case CodeExecutionTool, FileSearchTool:
-		// Refused pre-flight (spec §2.5 step 5): OpenRouter has neither here.
+	case CodeExecutionTool, FileSearchTool, MCPTool:
+		// Refused pre-flight (spec §2.5 step 5): OpenRouter has none of these here.
 		return nil, NewCapabilityUnsupportedError(providerToolCapability(tool))
 	}
 	parameters := map[string]any{}

@@ -17,6 +17,7 @@ from descoped_llm_client.adapters._common import (
     is_openai_quota_code,
     json_body,
     json_in_string,
+    mcp_token,
     media_url,
     non_empty_str,
     parse_openai_error,
@@ -91,6 +92,8 @@ from descoped_llm_client.types import (
     ImageBlock,
     LlmRequest,
     LlmResponse,
+    Mcp,
+    McpServer,
     MessageDeltaChunk,
     ModelIdChunk,
     ModelInfo,
@@ -139,6 +142,7 @@ _DEFAULT_CAPABILITIES: frozenset[ProviderCapability] = frozenset(
         ProviderCapability.PROMPT_CACHING,
         ProviderCapability.WEB_SEARCH,
         ProviderCapability.CODE_EXECUTION,
+        ProviderCapability.MCP,
         ProviderCapability.COMPUTER_USE,
         ProviderCapability.FILE_SEARCH,
     }
@@ -369,35 +373,56 @@ class OpenAiResponsesProvider(LlmProvider):
             await self._egress.aclose()
 
 
-def _wire_provider_tool(tool: ProviderTool) -> dict[str, Any]:
+def _wire_provider_tool(tool: ProviderTool) -> list[dict[str, Any]]:
+    """The entries of ``tools`` for one provider tool: one per MCP server, one for any other."""
     match tool:
         case WebSearch():
             filters = set_options(
                 allowed_domains=wire_domains(tool.allowed_domains),
                 blocked_domains=wire_domains(tool.blocked_domains),
             )
-            return set_options(
-                type="web_search",
-                filters=filters or None,
-                user_location=wire_location(tool.user_location),
-            )
+            return [
+                set_options(
+                    type="web_search",
+                    filters=filters or None,
+                    user_location=wire_location(tool.user_location),
+                )
+            ]
         case WebFetch():
             # Refused pre-flight (spec §2.5 step 5): OpenAI has no such tool.
             raise LlmProviderError.capability_unsupported(ProviderCapability.WEB_FETCH)
         case CodeExecution(container=container):
-            return {
-                "type": "code_interpreter",
-                "container": {"type": "auto"} if container is None else container,
-            }
+            return [
+                {
+                    "type": "code_interpreter",
+                    "container": {"type": "auto"} if container is None else container,
+                }
+            ]
         case FileSearch():
-            return set_options(
-                type="file_search",
-                vector_store_ids=list(tool.stores),
-                max_num_results=tool.max_results,
-                filters=tool.filter,
-            )
+            return [
+                set_options(
+                    type="file_search",
+                    vector_store_ids=list(tool.stores),
+                    max_num_results=tool.max_results,
+                    filters=tool.filter,
+                )
+            ]
+        case Mcp(servers=servers):
+            return [_mcp_tool(server) for server in servers]
         case _:
             assert_never(tool)
+
+
+def _mcp_tool(server: McpServer) -> dict[str, Any]:
+    """One MCP server; naming it in the request is the caller's consent (spec §7)."""
+    return set_options(
+        type="mcp",
+        server_label=server.name,
+        server_url=server.url,
+        authorization=None if server.authorization is None else mcp_token(server.authorization),
+        allowed_tools=None if server.allowed_tools is None else list(server.allowed_tools),
+        require_approval="never",
+    )
 
 
 def _include_of(tool: ProviderTool) -> tuple[str, ...]:
@@ -407,7 +432,7 @@ def _include_of(tool: ProviderTool) -> tuple[str, ...]:
             return ("code_interpreter_call.outputs",)
         case FileSearch():
             return ("file_search_call.results",)
-        case WebSearch() | WebFetch():
+        case WebSearch() | WebFetch() | Mcp():
             return ()
         case _:
             assert_never(tool)
@@ -433,7 +458,13 @@ def _parse_annotation(annotation: dict[str, Any]) -> Citation | None:
 
 
 # Output items of the tools OpenAI runs itself, kept whole.
-_PROVIDER_TOOL_ITEMS = ("web_search_call", "code_interpreter_call", "file_search_call")
+_PROVIDER_TOOL_ITEMS = (
+    "web_search_call",
+    "code_interpreter_call",
+    "file_search_call",
+    "mcp_list_tools",
+    "mcp_call",
+)
 
 
 def _media_part(block: ImageBlock | DocumentBlock) -> dict[str, Any]:
@@ -606,7 +637,7 @@ def _build_responses_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
                 }
                 for t in request.tools
             ),
-            *(_wire_provider_tool(t) for t in request.provider_tools),
+            *(entry for t in request.provider_tools for entry in _wire_provider_tool(t)),
             *([{"type": "computer"}] if request.computer_use is not None else []),
         ]
     for provider_tool in request.provider_tools:

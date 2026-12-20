@@ -48,6 +48,23 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Added
 
+- **All five languages:** MCP servers as a provider tool. `ProviderTool` has a fifth kind, `mcp`, with a list of
+  `McpServer` (`name`, an `https://` `url`, an optional `authorization` and an optional `allowed_tools`). The provider
+  connects to each server, lists its tools and calls them itself, in the same call; `anthropic`, `openai` and `gemini`
+  advertise the new capability `mcp`.
+  - `authorization` is the server's OAuth access token as a `ProviderCredential` of kind `oauth_bearer`, so it prints
+    redacted. It is never part of the request's JSON form, so the `request_digest` and a cassette never hold it, and
+    two requests that differ only in the token have one digest. A request with a token is built in code.
+  - OpenAI is sent `require_approval: "never"`: naming the server is the caller's consent, and `allowed_tools` narrows
+    it. Anthropic is sent its MCP beta header, `mcp-client-2026-11-21`. Gemini is asked for its server-side calls, so
+    each provider reports the calls as `provider_tool` blocks.
+  - A second turn sends the blocks back to the provider they came from, except Gemini's MCP calls, which Gemini
+    refuses back.
+  - Refused before the network with `configuration`: no servers, a blank or repeated name, a URL that is not `https://`
+    with a host, an empty or repeated tool in `allowed_tools`, `allowed_tools` on Gemini, a credential that is not
+    `oauth_bearer` or is closed, and Gemini through Vertex AI, which has no MCP servers.
+  - The live smoke tests have a new check, `mcp`, against a public MCP server.
+
 - **All five languages:** text to speech. `openai_compatible`, `openrouter` and `gemini` with an API key give out a
   `SpeechGenerator` (`speech_generator()`), which reads a text aloud with the provider's own credential, limiter, retry
   policy, timeouts and observer. `openai` gives none: every model of OpenAI's speech endpoint is deprecated, and the one

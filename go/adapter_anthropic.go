@@ -18,6 +18,9 @@ const (
 	AnthropicDefaultBaseURL = "https://api.anthropic.com"
 	AnthropicVersion        = "2023-06-01"
 	AnthropicOAuthBeta      = "oauth-2025-04-20"
+	// AnthropicMCPBeta is the beta of Anthropic's MCP connector, sent when a request has MCP servers
+	// (spec §7).
+	AnthropicMCPBeta = "mcp-client-2026-11-21"
 )
 
 // AnthropicProvider implements the Anthropic Messages API (/v1/messages).
@@ -84,6 +87,7 @@ func NewAnthropicProvider(
 			CapabilityWebSearch,
 			CapabilityWebFetch,
 			CapabilityCodeExecution,
+			CapabilityMCP,
 			CapabilityComputerUse,
 		)
 	}
@@ -177,7 +181,7 @@ func (p *AnthropicProvider) checkOpen(ctx context.Context) error {
 	return nil
 }
 
-func (p *AnthropicProvider) applyAuthAndVersionHeaders(req *http.Request) error {
+func (p *AnthropicProvider) applyAuthAndVersionHeaders(req *http.Request, mcp bool) error {
 	p.mu.RLock()
 	if p.closed || p.authHeaderVal == nil {
 		p.mu.RUnlock()
@@ -188,14 +192,21 @@ func (p *AnthropicProvider) applyAuthAndVersionHeaders(req *http.Request) error 
 
 	req.Header.Set("anthropic-version", AnthropicVersion)
 	req.Header.Set(p.authHeaderName, val)
+	var betas []string
 	if p.sendOAuthBeta {
-		req.Header.Set("anthropic-beta", AnthropicOAuthBeta)
+		betas = append(betas, AnthropicOAuthBeta)
+	}
+	if mcp {
+		betas = append(betas, AnthropicMCPBeta)
+	}
+	if len(betas) > 0 {
+		req.Header.Set("anthropic-beta", strings.Join(betas, ","))
 	}
 	return nil
 }
 
-func (p *AnthropicProvider) applyHeaders(req *http.Request, stream bool) error {
-	if err := p.applyAuthAndVersionHeaders(req); err != nil {
+func (p *AnthropicProvider) applyHeaders(req *http.Request, stream, mcp bool) error {
+	if err := p.applyAuthAndVersionHeaders(req, mcp); err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
@@ -224,6 +235,7 @@ func (p *AnthropicProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmR
 		return nil, NewInternalError(fmt.Sprintf("marshal Anthropic request: %v", err))
 	}
 	endpoint := p.endpointURL()
+	mcp := hasMCP(req)
 
 	return unaryCall(p.egress, ctx, dispatchCall(req.Model),
 		func(reqCtx context.Context) (*http.Request, error) {
@@ -231,7 +243,7 @@ func (p *AnthropicProvider) Dispatch(ctx context.Context, req LlmRequest) (*LlmR
 			if err != nil {
 				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
 			}
-			if err := p.applyHeaders(httpReq, false); err != nil {
+			if err := p.applyHeaders(httpReq, false, mcp); err != nil {
 				return nil, err
 			}
 			return httpReq, nil
@@ -267,6 +279,7 @@ func (p *AnthropicProvider) DispatchStream(ctx context.Context, req LlmRequest) 
 		return nil, NewInternalError(fmt.Sprintf("marshal Anthropic stream request: %v", err))
 	}
 	endpoint := p.endpointURL()
+	mcp := hasMCP(req)
 
 	head, err := p.egress.stream(ctx, dispatchStreamCall(req.Model),
 		func(reqCtx context.Context) (*http.Request, error) {
@@ -274,7 +287,7 @@ func (p *AnthropicProvider) DispatchStream(ctx context.Context, req LlmRequest) 
 			if err != nil {
 				return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
 			}
-			if err := p.applyHeaders(httpReq, true); err != nil {
+			if err := p.applyHeaders(httpReq, true, mcp); err != nil {
 				return nil, err
 			}
 			return httpReq, nil
@@ -315,7 +328,7 @@ func (p *AnthropicProvider) ListModels(ctx context.Context) ([]ModelInfo, error)
 				if err != nil {
 					return nil, NewConfigurationError(fmt.Sprintf("build HTTP request: %v", err))
 				}
-				if err := p.applyAuthAndVersionHeaders(httpReq); err != nil {
+				if err := p.applyAuthAndVersionHeaders(httpReq, false); err != nil {
 					return nil, err
 				}
 				return httpReq, nil
@@ -459,21 +472,68 @@ func anthropicCitations(citations []Citation) []any {
 	return wire
 }
 
-func anthropicProviderTool(tool ProviderTool) (map[string]any, error) {
+// anthropicProviderTool is the entries of tools for one provider tool; a container and MCP servers go
+// to the top of body.
+func anthropicProviderTool(tool ProviderTool, body map[string]any) ([]any, error) {
 	wire := map[string]any{}
-	switch tool.(type) {
+	switch t := tool.(type) {
 	case WebSearchTool:
 		wire["type"], wire["name"] = "web_search_20250305", "web_search"
 	case WebFetchTool:
 		wire["type"], wire["name"] = "web_fetch_20250910", "web_fetch"
 	case CodeExecutionTool:
 		wire["type"], wire["name"] = "code_execution_20250825", "code_execution"
+		if t.Container != nil {
+			body["container"] = *t.Container
+		}
 	case FileSearchTool:
 		// Refused pre-flight (spec §2.5 step 5): Anthropic has no such tool.
 		return nil, NewCapabilityUnsupportedError(CapabilityFileSearch)
+	case MCPTool:
+		return anthropicMCPToolsets(t, body)
 	}
 	setToolOptions(wire, tool, "blocked_domains")
-	return wire, nil
+	return []any{wire}, nil
+}
+
+// anthropicMCPToolsets is one mcp_toolset per server, with the servers in the top-level mcp_servers.
+func anthropicMCPToolsets(tool MCPTool, body map[string]any) ([]any, error) {
+	servers := make([]any, 0, len(tool.Servers))
+	toolsets := make([]any, 0, len(tool.Servers))
+	for _, server := range tool.Servers {
+		wire := map[string]any{"type": "url", "url": server.URL, "name": server.Name}
+		if server.Authorization != nil {
+			token, err := mcpToken(server.Authorization)
+			if err != nil {
+				return nil, err
+			}
+			wire["authorization_token"] = token
+		}
+		servers = append(servers, wire)
+		toolset := map[string]any{"type": "mcp_toolset", "mcp_server_name": server.Name}
+		if server.AllowedTools != nil {
+			toolset["default_config"] = map[string]any{"enabled": false}
+			configs := make(map[string]any, len(server.AllowedTools))
+			for _, name := range server.AllowedTools {
+				configs[name] = map[string]any{"enabled": true}
+			}
+			toolset["configs"] = configs
+		}
+		toolsets = append(toolsets, toolset)
+	}
+	body["mcp_servers"] = servers
+	return toolsets, nil
+}
+
+// hasMCP reports whether the request has MCP servers, which take a beta header on Anthropic and
+// includeServerSideToolInvocations on Gemini.
+func hasMCP(req LlmRequest) bool {
+	for _, tool := range req.ProviderTools {
+		if _, ok := tool.(MCPTool); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // toolsetOf is the toolset a tool_use block belongs to, nil when Anthropic names none.
@@ -641,14 +701,11 @@ func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
 			tools = append(tools, tool)
 		}
 		for _, t := range req.ProviderTools {
-			wire, err := anthropicProviderTool(t)
+			wire, err := anthropicProviderTool(t, body)
 			if err != nil {
 				return nil, err
 			}
-			tools = append(tools, wire)
-			if code, ok := t.(CodeExecutionTool); ok && code.Container != nil {
-				body["container"] = *code.Container
-			}
+			tools = append(tools, wire...)
 		}
 		if req.ComputerUse != nil {
 			wire, err := anthropicComputerUse(*req.ComputerUse)
@@ -760,7 +817,8 @@ func parseAnthropicCitation(location map[string]any) (Citation, bool) {
 func isAnthropicProviderTool(blockType string) bool {
 	switch blockType {
 	case "server_tool_use", "web_search_tool_result", "web_fetch_tool_result",
-		"bash_code_execution_tool_result", "text_editor_code_execution_tool_result":
+		"bash_code_execution_tool_result", "text_editor_code_execution_tool_result",
+		"mcp_tool_listing", "mcp_tool_use", "mcp_tool_result":
 		return true
 	}
 	return false
@@ -868,7 +926,7 @@ func parseAnthropicBody(val map[string]any, fallbackModel string) (*LlmResponse,
 	if _, cut := finishReason.(FinishReasonMaxTokens); cut && len(content) > 0 {
 		last := content[len(content)-1]
 		_, ownCall := last.(ToolUseBlock)
-		if tool, ok := last.(ProviderToolBlock); ownCall || ok && tool.Data["type"] == "server_tool_use" {
+		if tool, ok := last.(ProviderToolBlock); ownCall || ok && (tool.Data["type"] == "server_tool_use" || tool.Data["type"] == "mcp_tool_use") {
 			content = content[:len(content)-1]
 		}
 	}
@@ -927,7 +985,7 @@ func (t *anthropicStreamTranslator) closeProviderTool(chunks []StreamingChunk) (
 	if t.providerToolInput.Len() > 0 {
 		input, err := decodeJSONMap([]byte(t.providerToolInput.String()))
 		if err != nil {
-			return nil, NewParseError("Anthropic server_tool_use.input must be a JSON object")
+			return nil, NewParseError("the input of an Anthropic server tool call must be a JSON object")
 		}
 		data["input"] = input
 	}

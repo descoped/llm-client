@@ -762,8 +762,8 @@ fn openrouter_tool(tool: &ProviderTool) -> Result<Value, LlmProviderError> {
             put(&mut parameters, "max_content_tokens", limit);
             "openrouter:web_fetch"
         }
-        // Refused pre-flight (spec §2.5 step 5): OpenRouter has neither here.
-        ProviderTool::CodeExecution(_) | ProviderTool::FileSearch(_) => {
+        // Refused pre-flight (spec §2.5 step 5): OpenRouter has none of these here.
+        ProviderTool::CodeExecution(_) | ProviderTool::FileSearch(_) | ProviderTool::Mcp(_) => {
             return Err(LlmProviderError::CapabilityUnsupported {
                 capability: tool.capability(),
             });

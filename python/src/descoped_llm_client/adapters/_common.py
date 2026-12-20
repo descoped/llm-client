@@ -6,6 +6,12 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any, assert_never
 from urllib.parse import quote
 
+from descoped_llm_client.credential import (
+    ApiKeyCredential,
+    GcpAdcCredential,
+    OauthBearerCredential,
+    ProviderCredential,
+)
 from descoped_llm_client.egress import ErrorResponse, ceil_seconds, gemini_quota
 from descoped_llm_client.error import LlmProviderError, RateLimitReason
 from descoped_llm_client.types import (
@@ -17,6 +23,8 @@ from descoped_llm_client.types import (
     FinishReasonFiltered,
     FinishReasonMaxTokens,
     ImageBlock,
+    LlmRequest,
+    Mcp,
     MediaSource,
     Message,
     MessageDeltaChunk,
@@ -389,6 +397,25 @@ def _openrouter_modalities(names: Any) -> tuple[str, ...] | None:
 def set_options(**options: Any) -> dict[str, Any]:
     """The options that are set, under the provider's names for them."""
     return {name: value for name, value in options.items() if value is not None}
+
+
+def mcp_token(credential: ProviderCredential) -> str:
+    """The token of an MCP server's ``authorization``, which pre-flight has checked is an open
+    ``oauth_bearer`` credential."""
+    match credential:
+        case OauthBearerCredential():
+            return credential._expose_token()
+        case ApiKeyCredential() | GcpAdcCredential():
+            raise LlmProviderError.configuration(
+                "an MCP server's authorization must be an oauth_bearer credential"
+            )
+        case _:
+            assert_never(credential)
+
+
+def has_mcp(request: LlmRequest) -> bool:
+    """Whether the request has MCP servers."""
+    return any(isinstance(tool, Mcp) for tool in request.provider_tools)
 
 
 def wire_domains(domains: Sequence[str] | None) -> list[str] | None:

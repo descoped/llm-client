@@ -51,6 +51,7 @@ import {
   extractSingleSystemText,
   jsonBody,
   nonNegIntField,
+  mcpToken,
   providerToolBlock,
   publishedFacts,
   rateLimitReason,
@@ -67,6 +68,8 @@ const utf8Encoder = new TextEncoder();
 export const ANTHROPIC_DEFAULT_BASE_URL = "https://api.anthropic.com";
 export const ANTHROPIC_VERSION = "2023-06-01";
 export const ANTHROPIC_OAUTH_BETA = "oauth-2025-04-20";
+/** The beta of Anthropic's MCP connector, sent when a request has MCP servers (spec §7). */
+export const ANTHROPIC_MCP_BETA = "mcp-client-2026-11-21";
 
 const DEFAULT_ANTHROPIC_CAPABILITIES: readonly ProviderCapability[] = [
   "basic_completion",
@@ -78,6 +81,7 @@ const DEFAULT_ANTHROPIC_CAPABILITIES: readonly ProviderCapability[] = [
   "web_search",
   "web_fetch",
   "code_execution",
+  "mcp",
   "computer_use",
 ];
 
@@ -166,7 +170,7 @@ export class AnthropicProvider implements LlmProvider {
       () => ({
         url,
         method: "POST",
-        headers: this.#buildHeaders(false),
+        headers: this.#buildHeaders(false, hasMcp(request)),
         body,
       }),
       (resp) => classifyAnthropicError(resp, request.model),
@@ -202,7 +206,7 @@ export class AnthropicProvider implements LlmProvider {
       () => ({
         url,
         method: "POST",
-        headers: this.#buildHeaders(true),
+        headers: this.#buildHeaders(true, hasMcp(request)),
         body,
       }),
       (resp) => classifyAnthropicError(resp, request.model),
@@ -234,7 +238,7 @@ export class AnthropicProvider implements LlmProvider {
         () => ({
           url,
           method: "GET",
-          headers: this.#buildAuthAndVersionHeaders(),
+          headers: this.#buildAuthAndVersionHeaders(false),
         }),
         (resp) => classifyAnthropicError(resp, ""),
         (raw): unknown => {
@@ -328,13 +332,14 @@ export class AnthropicProvider implements LlmProvider {
     return `${base}/v1/models?limit=1000`;
   }
 
-  #buildAuthAndVersionHeaders(): Record<string, string> {
+  #buildAuthAndVersionHeaders(mcp: boolean): Record<string, string> {
     if (this.#closed) {
       throw LlmClientError.configuration("provider has been closed");
     }
     const headers: Record<string, string> = {
       "anthropic-version": ANTHROPIC_VERSION,
     };
+    const betas: string[] = [];
     const exposed = exposeCredential(this.#credential);
     switch (exposed.kind) {
       case "api_key":
@@ -342,18 +347,24 @@ export class AnthropicProvider implements LlmProvider {
         break;
       case "oauth_bearer":
         headers["authorization"] = `Bearer ${exposed.token}`;
-        headers["anthropic-beta"] = ANTHROPIC_OAUTH_BETA;
+        betas.push(ANTHROPIC_OAUTH_BETA);
         break;
       case "gcp_adc":
         throw LlmClientError.configuration("anthropic provider rejects gcp_adc credential");
       default:
         assertNever(exposed, "unhandled ExposedCredential");
     }
+    if (mcp) {
+      betas.push(ANTHROPIC_MCP_BETA);
+    }
+    if (betas.length > 0) {
+      headers["anthropic-beta"] = betas.join(",");
+    }
     return headers;
   }
 
-  #buildHeaders(stream: boolean): Record<string, string> {
-    const headers = this.#buildAuthAndVersionHeaders();
+  #buildHeaders(stream: boolean, mcp: boolean): Record<string, string> {
+    const headers = this.#buildAuthAndVersionHeaders(mcp);
     headers["content-type"] = "application/json";
     if (stream) {
       headers["accept"] = "text/event-stream";
@@ -413,7 +424,57 @@ function wireCitations(citations: readonly Citation[]): unknown[] {
     }));
 }
 
-function wireProviderTool(tool: ProviderTool): Record<string, unknown> {
+/** Whether the request has MCP servers, which take a beta header. */
+function hasMcp(request: LlmRequest): boolean {
+  return (request.provider_tools ?? []).some((tool) => tool.kind === "mcp");
+}
+
+/** One `mcp_toolset` per server; the servers themselves go to the top-level `mcp_servers`. */
+function mcpToolsets(tool: Extract<ProviderTool, { kind: "mcp" }>): Record<string, unknown>[] {
+  return tool.servers.map((server) => {
+    const allowed = server.allowed_tools;
+    return {
+      type: "mcp_toolset",
+      mcp_server_name: server.name,
+      ...(allowed !== undefined
+        ? {
+            default_config: { enabled: false },
+            configs: Object.fromEntries(allowed.map((name) => [name, { enabled: true }])),
+          }
+        : {}),
+    };
+  });
+}
+
+/** The servers of `mcp_servers`, each with its token when it has one. */
+function mcpServers(tool: Extract<ProviderTool, { kind: "mcp" }>): Record<string, unknown>[] {
+  return tool.servers.map((server) =>
+    setOptions({
+      type: "url",
+      url: server.url,
+      name: server.name,
+      authorization_token:
+        server.authorization !== undefined ? mcpToken(server.authorization) : undefined,
+    }),
+  );
+}
+
+/** The entries of `tools` for one provider tool: one per MCP server, one for any other. */
+function wireProviderTool(tool: ProviderTool): Record<string, unknown>[] {
+  switch (tool.kind) {
+    case "mcp":
+      return mcpToolsets(tool);
+    case "web_search":
+    case "web_fetch":
+    case "code_execution":
+    case "file_search":
+      return [wireSingleTool(tool)];
+    default:
+      return assertNever(tool, "unhandled ProviderTool");
+  }
+}
+
+function wireSingleTool(tool: Exclude<ProviderTool, { kind: "mcp" }>): Record<string, unknown> {
   switch (tool.kind) {
     case "web_search":
       return setOptions({
@@ -583,7 +644,7 @@ function buildAnthropicBody(request: LlmRequest, stream: boolean): Record<string
       input_schema: t.input_schema,
       ...(t.strict !== undefined ? { strict: t.strict } : {}),
     })),
-    ...(request.provider_tools ?? []).map(wireProviderTool),
+    ...(request.provider_tools ?? []).flatMap(wireProviderTool),
     ...(request.computer_use !== undefined ? [wireComputerUse(request.computer_use)] : []),
   ];
   if (tools.length > 0) {
@@ -592,6 +653,9 @@ function buildAnthropicBody(request: LlmRequest, stream: boolean): Record<string
   for (const tool of request.provider_tools ?? []) {
     if (tool.kind === "code_execution" && tool.container !== undefined) {
       body["container"] = tool.container;
+    }
+    if (tool.kind === "mcp") {
+      body["mcp_servers"] = mcpServers(tool);
     }
   }
   if (request.tool_choice !== undefined) {
@@ -731,7 +795,13 @@ const PROVIDER_TOOL_BLOCKS: ReadonlySet<string | undefined> = new Set([
   "web_fetch_tool_result",
   "bash_code_execution_tool_result",
   "text_editor_code_execution_tool_result",
+  "mcp_tool_listing",
+  "mcp_tool_use",
+  "mcp_tool_result",
 ]);
+
+/** The blocks of a call of Anthropic's tools, whose `input` comes in `input_json_delta` fragments. */
+const SERVER_CALL_BLOCKS: ReadonlySet<unknown> = new Set(["server_tool_use", "mcp_tool_use"]);
 
 function mapAnthropicStopReason(
   stopReason: string | undefined,
@@ -848,7 +918,7 @@ function parseAnthropicBody(val: unknown, fallbackModel: string): LlmResponse {
   if (
     finishReason.kind === "max_tokens" &&
     (last?.kind === "tool_use" ||
-      (last?.kind === "provider_tool" && last.data["type"] === "server_tool_use"))
+      (last?.kind === "provider_tool" && SERVER_CALL_BLOCKS.has(last.data["type"])))
   ) {
     content.pop();
   }
@@ -874,7 +944,9 @@ function serverToolInput(json: string): JsonObject {
     input = undefined;
   }
   if (!isPlainObject(input)) {
-    throw LlmClientError.parse("Anthropic server_tool_use.input must be a JSON object");
+    throw LlmClientError.parse(
+      "the input of an Anthropic server tool call must be a JSON object",
+    );
   }
   return input as JsonObject;
 }

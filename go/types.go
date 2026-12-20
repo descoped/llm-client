@@ -240,7 +240,7 @@ func (e *ReasoningEffort) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// ProviderCapability is the closed capability vocabulary (11 variants).
+// ProviderCapability is the closed capability vocabulary (12 variants).
 type ProviderCapability string
 
 const (
@@ -254,6 +254,7 @@ const (
 	CapabilityWebFetch           ProviderCapability = "web_fetch"
 	CapabilityCodeExecution      ProviderCapability = "code_execution"
 	CapabilityFileSearch         ProviderCapability = "file_search"
+	CapabilityMCP                ProviderCapability = "mcp"
 	CapabilityComputerUse        ProviderCapability = "computer_use"
 )
 
@@ -269,6 +270,7 @@ func AllProviderCapabilities() []ProviderCapability {
 		CapabilityWebFetch,
 		CapabilityCodeExecution,
 		CapabilityFileSearch,
+		CapabilityMCP,
 		CapabilityComputerUse,
 	}
 }
@@ -285,6 +287,7 @@ func (c ProviderCapability) IsValid() bool {
 		CapabilityWebFetch,
 		CapabilityCodeExecution,
 		CapabilityFileSearch,
+		CapabilityMCP,
 		CapabilityComputerUse:
 		return true
 	}

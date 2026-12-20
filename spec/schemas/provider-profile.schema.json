@@ -82,6 +82,7 @@
         "web_fetch",
         "code_execution",
         "file_search",
+        "mcp",
         "computer_use"
       ]
     },

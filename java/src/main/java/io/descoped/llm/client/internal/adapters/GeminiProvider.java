@@ -19,6 +19,7 @@ import io.descoped.llm.client.ImageResponse;
 import io.descoped.llm.client.LlmProvider;
 import io.descoped.llm.client.LlmRequest;
 import io.descoped.llm.client.LlmResponse;
+import io.descoped.llm.client.McpServer;
 import io.descoped.llm.client.MediaSource;
 import io.descoped.llm.client.Message;
 import io.descoped.llm.client.ModelInfo;
@@ -61,6 +62,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -85,6 +87,7 @@ public final class GeminiProvider implements LlmProvider {
                             ProviderCapability.WEB_SEARCH,
                             ProviderCapability.WEB_FETCH,
                             ProviderCapability.CODE_EXECUTION,
+                            ProviderCapability.MCP,
                             ProviderCapability.COMPUTER_USE,
                             ProviderCapability.FILE_SEARCH));
 
@@ -726,8 +729,11 @@ public final class GeminiProvider implements LlmProvider {
                     }
                     case ContentBlock.RedactedThinking _ -> {}
                     case ContentBlock.ProviderTool(var provider, var data) -> {
-                        // The metadata of an answer is not a part, so it is not sent (spec §7).
-                        if (provider == ProviderKind.GEMINI && isProviderToolPart(data)) {
+                        // The metadata of an answer is not a part, and Gemini refuses an MCP call
+                        // back (spec §7), so neither is sent.
+                        if (provider == ProviderKind.GEMINI
+                                && isProviderToolPart(data)
+                                && !isUntypedToolPart(data)) {
                             parts.add(data);
                         }
                     }
@@ -843,8 +849,12 @@ public final class GeminiProvider implements LlmProvider {
                             .put("computerUse", wireComputerUse(request.computerUse()))
                             .build());
         }
-        if (!request.providerTools().isEmpty() && tools.size() > request.providerTools().size()) {
-            // Without it Gemini answers 400 to its own tools beside those the caller runs.
+        boolean hasMcp =
+                request.providerTools().stream().anyMatch(ProviderTool.Mcp.class::isInstance);
+        if (!request.providerTools().isEmpty() && tools.size() > request.providerTools().size()
+                || hasMcp) {
+            // Without it Gemini answers 400 to its own tools beside those the caller runs, and
+            // answers an MCP server's calls with text alone, without a record of them.
             toolConfig.put("includeServerSideToolInvocations", true);
         }
         if (!tools.isEmpty()) {
@@ -930,24 +940,61 @@ public final class GeminiProvider implements LlmProvider {
     }
 
     private static JsonValue.JsonObject wireProviderTool(ProviderTool tool) {
-        JsonValue.JsonObject.Builder options = JsonValue.objectBuilder();
-        String name =
-                switch (tool) {
-                    case ProviderTool.WebSearch _ -> "googleSearch";
-                    case ProviderTool.WebFetch _ -> "urlContext";
-                    case ProviderTool.CodeExecution _ -> "codeExecution";
-                    case ProviderTool.FileSearch(var stores, var maxResults, var filter) -> {
-                        options.put("fileSearchStoreNames", JsonValue.fromJava(stores));
-                        if (maxResults != null) {
-                            options.put("topK", maxResults.longValue());
-                        }
-                        if (filter != null) {
-                            options.put("metadataFilter", filter);
-                        }
-                        yield "fileSearch";
-                    }
-                };
+        return switch (tool) {
+            case ProviderTool.WebSearch _ -> toolEntry("googleSearch", JsonValue.objectBuilder());
+            case ProviderTool.WebFetch _ -> toolEntry("urlContext", JsonValue.objectBuilder());
+            case ProviderTool.CodeExecution _ ->
+                    toolEntry("codeExecution", JsonValue.objectBuilder());
+            case ProviderTool.FileSearch(var stores, var maxResults, var filter) -> {
+                JsonValue.JsonObject.Builder options =
+                        JsonValue.objectBuilder()
+                                .put("fileSearchStoreNames", JsonValue.fromJava(stores));
+                if (maxResults != null) {
+                    options.put("topK", maxResults.longValue());
+                }
+                if (filter != null) {
+                    options.put("metadataFilter", filter);
+                }
+                yield toolEntry("fileSearch", options);
+            }
+            case ProviderTool.Mcp(var servers) -> mcpServers(servers);
+        };
+    }
+
+    private static JsonValue.JsonObject toolEntry(
+            String name, JsonValue.JsonObject.Builder options) {
         return JsonValue.objectBuilder().put(name, options.build()).build();
+    }
+
+    /** One {@code tools} entry with every MCP server, the token as a bearer header (spec §7). */
+    private static JsonValue.JsonObject mcpServers(List<McpServer> servers) {
+        List<JsonValue> wire = new ArrayList<>(servers.size());
+        for (McpServer server : servers) {
+            JsonValue.JsonObject.Builder transport =
+                    JsonValue.objectBuilder().put("url", server.url());
+            String token = McpTokens.token(server);
+            if (token != null) {
+                transport.put(
+                        "headers",
+                        JsonValue.objectBuilder().put("Authorization", "Bearer " + token).build());
+            }
+            wire.add(
+                    JsonValue.objectBuilder()
+                            .put("name", server.name())
+                            .put("streamableHttpTransport", transport.build())
+                            .build());
+        }
+        return JsonValue.objectBuilder().put("mcpServers", JsonValue.array(wire)).build();
+    }
+
+    /** A {@code toolCall} or {@code toolResponse} part without a {@code toolType}: an MCP call. */
+    private static boolean isUntypedToolPart(JsonValue.JsonObject part) {
+        return Stream.of("toolCall", "toolResponse")
+                .anyMatch(
+                        name ->
+                                part.getObject(name)
+                                        .filter(call -> !call.containsKey("toolType"))
+                                        .isPresent());
     }
 
     private static final List<String> PROVIDER_TOOL_PARTS =

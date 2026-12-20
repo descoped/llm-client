@@ -89,6 +89,33 @@
             }
           ]
         },
+        "mcp_authorization": {
+          "description": "The authorization of the request's MCP servers by name, each an `api_key` or `oauth_bearer` credential in the form of `credential`; the runner sets it in code, as the JSON form of a request cannot hold it.",
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "key"],
+                "properties": {
+                  "kind": { "const": "api_key" },
+                  "key": { "type": "string" }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "token"],
+                "properties": {
+                  "kind": { "const": "oauth_bearer" },
+                  "token": { "type": "string" }
+                }
+              }
+            ]
+          }
+        },
         "faulty_observer": {
           "type": "boolean",
           "description": "Install an observer that throws from every callback; the expected outcome is unchanged (spec §6.5)."

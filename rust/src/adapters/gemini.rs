@@ -17,7 +17,7 @@ use crate::provider::{
 use crate::sse::SseEvent;
 use crate::types::{
     Citation, ComputerEnvironment, ContentBlock, EmbeddingRequest, EmbeddingResponse, FinishReason,
-    ImageRequest, ImageResponse, ImageUsage, LlmRequest, LlmResponse, MediaSource, ModelInfo,
+    ImageRequest, ImageResponse, ImageUsage, LlmRequest, LlmResponse, Mcp, MediaSource, ModelInfo,
     ProviderCapability, ProviderTool, ReasoningEffort, ResponseFormat, Role, SafetyCategory,
     SpeechRequest, SpeechResponse, SpeechUsage, StreamingChunk, TokenUsage, ToolChoice,
     TranscriptionRequest, TranscriptionResponse, TranscriptionUsage,
@@ -71,6 +71,7 @@ impl GeminiProvider {
                 ProviderCapability::WebSearch,
                 ProviderCapability::WebFetch,
                 ProviderCapability::CodeExecution,
+                ProviderCapability::Mcp,
                 ProviderCapability::ComputerUse,
                 ProviderCapability::FileSearch,
             ])
@@ -668,8 +669,12 @@ fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
                 }
                 ContentBlock::RedactedThinking { .. } => {}
                 ContentBlock::ProviderTool { provider, data } => {
-                    // The metadata of an answer is not a part, so it is not sent (spec §7).
-                    if *provider == ProviderKind::Gemini && is_provider_tool_part(data) {
+                    // The metadata of an answer is not a part, and Gemini refuses an MCP call back
+                    // (spec §7), so neither is sent.
+                    if *provider == ProviderKind::Gemini
+                        && is_provider_tool_part(data)
+                        && !is_untyped_tool_part(data)
+                    {
                         parts.push(Value::Object(data.clone()));
                     }
                 }
@@ -754,6 +759,7 @@ fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
                 put(&mut wire, "metadataFilter", search.filter.as_ref());
                 json!({ "fileSearch": wire })
             }
+            ProviderTool::Mcp(mcp) => mcp_servers(mcp)?,
         });
     }
     if let Some(computer_use) = &request.computer_use {
@@ -781,10 +787,16 @@ fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
         };
         tool_config.insert("functionCallingConfig".into(), cfg);
     }
+    let has_mcp = request
+        .provider_tools
+        .iter()
+        .any(|tool| matches!(tool, ProviderTool::Mcp(_)));
     if (!request.tools.is_empty() || request.computer_use.is_some())
         && !request.provider_tools.is_empty()
+        || has_mcp
     {
-        // Without it Gemini answers 400 to its own tools beside those the caller runs.
+        // Without it Gemini answers 400 to its own tools beside those the caller runs, and
+        // answers an MCP server's calls with text alone, without a record of them.
         tool_config.insert("includeServerSideToolInvocations".into(), json!(true));
     }
     if !tool_config.is_empty() {
@@ -792,6 +804,24 @@ fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
     }
 
     with_options(Value::Object(body), &request.provider_options)
+}
+
+/// One `tools` entry with every MCP server, the token as a bearer header (spec §7).
+fn mcp_servers(mcp: &Mcp) -> Result<Value, LlmProviderError> {
+    let servers = mcp
+        .servers
+        .iter()
+        .map(|server| {
+            let mut transport = Map::new();
+            transport.insert("url".into(), json!(server.url));
+            if let Some(credential) = &server.authorization {
+                let bearer = format!("Bearer {}", super::mcp_token(credential)?);
+                transport.insert("headers".into(), json!({ "Authorization": bearer }));
+            }
+            Ok(json!({ "name": server.name, "streamableHttpTransport": transport }))
+        })
+        .collect::<Result<Vec<_>, LlmProviderError>>()?;
+    Ok(json!({ "mcpServers": servers }))
 }
 
 /// The first candidate of a complete answer, or the error that says why there is none. `what` names the answer.
@@ -913,6 +943,14 @@ fn parse_gemini_usage(usage_val: Option<&Value>) -> TokenUsage {
         cached_tokens,
         web_search_requests: None,
     }
+}
+
+/// A `toolCall` or `toolResponse` part without a `toolType`: a call of an MCP server's tool.
+fn is_untyped_tool_part(part: &Map<String, Value>) -> bool {
+    ["toolCall", "toolResponse"].into_iter().any(|name| {
+        part.get(name)
+            .is_some_and(|call| call.get("toolType").is_none())
+    })
 }
 
 /// A part in which Gemini reports a call of its own tools, the answer to one, or a file one made.

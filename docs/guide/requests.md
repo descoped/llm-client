@@ -24,7 +24,7 @@ constructors in each language.
 | `sampling` | No | Empty `Sampling` | Optional `temperature`, `top_p`, and `top_k` controls |
 | `reasoning` | No | Absent | Optional `ReasoningEffort` level; see [Reasoning](reasoning.md) |
 | `prompt_caching` | No | `false` | Ask the provider to cache the prompt: `anthropic` sends its top-level `cache_control` marker, `openai` and `gemini` cache a long enough prefix on their own, and `openai_compatible` and `openrouter` refuse it |
-| `provider_tools` | No | Empty | `ProviderTool` items the provider runs itself (`web_search`, `web_fetch`, `code_execution`, `file_search`); see [Provider tools](provider-tools.md) |
+| `provider_tools` | No | Empty | `ProviderTool` items the provider runs itself (`web_search`, `web_fetch`, `code_execution`, `file_search`, `mcp`); see [Provider tools](provider-tools.md) |
 | `computer_use` | No | Absent | `ComputerUse`: gives the model the provider's own actions on a screen; see [Computer use](computer-use.md) |
 | `provider_options` | No | Empty | Settings of the provider that the request has no field for; see [Provider options](#provider-options) |
 

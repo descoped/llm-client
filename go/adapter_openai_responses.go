@@ -62,6 +62,7 @@ func NewOpenAIResponsesProvider(
 			CapabilityPromptCaching,
 			CapabilityWebSearch,
 			CapabilityCodeExecution,
+			CapabilityMCP,
 			CapabilityComputerUse,
 			CapabilityFileSearch,
 		)
@@ -411,10 +412,36 @@ func parseResponsesAnnotation(annotation map[string]any) (Citation, bool) {
 // is kept whole.
 func isResponsesProviderTool(itemType string) bool {
 	switch itemType {
-	case "web_search_call", "code_interpreter_call", "file_search_call":
+	case "web_search_call", "code_interpreter_call", "file_search_call", "mcp_list_tools", "mcp_call":
 		return true
 	}
 	return false
+}
+
+// responsesMCPServers is one tools entry per MCP server. Naming the server is the caller's consent,
+// so OpenAI asks no approval (spec §7).
+func responsesMCPServers(tool MCPTool) ([]any, error) {
+	entries := make([]any, 0, len(tool.Servers))
+	for _, server := range tool.Servers {
+		wire := map[string]any{
+			"type":             "mcp",
+			"server_label":     server.Name,
+			"server_url":       server.URL,
+			"require_approval": "never",
+		}
+		if server.Authorization != nil {
+			token, err := mcpToken(server.Authorization)
+			if err != nil {
+				return nil, err
+			}
+			wire["authorization"] = token
+		}
+		if server.AllowedTools != nil {
+			wire["allowed_tools"] = server.AllowedTools
+		}
+		entries = append(entries, wire)
+	}
+	return entries, nil
 }
 
 func responsesFileSearch(tool FileSearchTool) map[string]any {
@@ -643,6 +670,12 @@ func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
 			case FileSearchTool:
 				tools = append(tools, responsesFileSearch(tool))
 				include = append(include, "file_search_call.results")
+			case MCPTool:
+				servers, err := responsesMCPServers(tool)
+				if err != nil {
+					return nil, err
+				}
+				tools = append(tools, servers...)
 			}
 		}
 		if req.ComputerUse != nil {
@@ -813,7 +846,7 @@ func parseResponsesBody(val map[string]any, fallbackModel string) (*LlmResponse,
 					Input:   input,
 					Toolset: call.Toolset,
 				})
-			case "web_search_call", "code_interpreter_call", "file_search_call":
+			case "web_search_call", "code_interpreter_call", "file_search_call", "mcp_list_tools", "mcp_call":
 				content = append(content, ProviderToolBlock{Provider: ProviderKindOpenAI, Data: item})
 			case "refusal":
 				sawRefusal = true

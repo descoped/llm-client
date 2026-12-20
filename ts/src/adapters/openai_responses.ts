@@ -61,6 +61,7 @@ import {
   citation,
   citationsIn,
   providerToolBlock,
+  mcpToken,
   setOptions,
   TextBlocks,
   urlCitation,
@@ -83,6 +84,7 @@ const DEFAULT_OPENAI_CAPABILITIES: readonly ProviderCapability[] = [
   "prompt_caching",
   "web_search",
   "code_execution",
+  "mcp",
   "computer_use",
   "file_search",
 ];
@@ -312,7 +314,33 @@ export class OpenAiResponsesProvider implements LlmProvider {
   }
 }
 
-function wireProviderTool(tool: ProviderTool): Record<string, unknown> {
+/** The entries of `tools` for one provider tool: one per MCP server, one for any other. */
+function wireProviderTool(tool: ProviderTool): Record<string, unknown>[] {
+  switch (tool.kind) {
+    case "mcp":
+      return tool.servers.map((server) =>
+        setOptions({
+          type: "mcp",
+          server_label: server.name,
+          server_url: server.url,
+          authorization:
+            server.authorization !== undefined ? mcpToken(server.authorization) : undefined,
+          allowed_tools: server.allowed_tools,
+          // Naming the server is the caller's consent (spec §7).
+          require_approval: "never",
+        }),
+      );
+    case "web_search":
+    case "web_fetch":
+    case "code_execution":
+    case "file_search":
+      return [wireSingleTool(tool)];
+    default:
+      return assertNever(tool, "unhandled ProviderTool");
+  }
+}
+
+function wireSingleTool(tool: Exclude<ProviderTool, { kind: "mcp" }>): Record<string, unknown> {
   switch (tool.kind) {
     case "web_search": {
       const filters = setOptions({
@@ -375,6 +403,8 @@ const PROVIDER_TOOL_ITEMS: ReadonlySet<unknown> = new Set([
   "web_search_call",
   "code_interpreter_call",
   "file_search_call",
+  "mcp_list_tools",
+  "mcp_call",
 ]);
 
 /** What OpenAI adds to its answer only when asked: what the tool found. */
@@ -386,6 +416,7 @@ function includeOf(tool: ProviderTool): string[] {
       return ["file_search_call.results"];
     case "web_search":
     case "web_fetch":
+    case "mcp":
       return [];
     default:
       return assertNever(tool, "unhandled ProviderTool");
@@ -529,7 +560,7 @@ function buildResponsesBody(request: LlmRequest, stream: boolean): Record<string
         parameters: t.input_schema,
         strict: t.strict ?? isStrictConformant(t.input_schema),
       })),
-      ...providerTools.map(wireProviderTool),
+      ...providerTools.flatMap(wireProviderTool),
       ...(request.computer_use !== undefined ? [{ type: "computer" }] : []),
     ];
   }

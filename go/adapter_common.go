@@ -471,6 +471,17 @@ func citationsIn(obj map[string]any, key string, read func(map[string]any) (Cita
 	return found
 }
 
+// mcpToken is the token of an MCP server's authorization, which pre-flight has checked is an open
+// oauth_bearer credential.
+func mcpToken(credential *ProviderCredential) (string, error) {
+	token, ok := credential.exposeOAuthBearer()
+	if !ok {
+		return "", NewConfigurationError("an MCP server's authorization must be an oauth_bearer credential that is not closed")
+	}
+	defer clear(token)
+	return string(token), nil
+}
+
 // setToolOptions adds the options of a web tool that are set to wire, as Anthropic and OpenRouter name
 // them, with the blocked domains under blockedName.
 func setToolOptions(wire map[string]any, tool ProviderTool, blockedName string) {
@@ -485,7 +496,7 @@ func setToolOptions(wire map[string]any, tool ProviderTool, blockedName string) 
 		if t.MaxContentTokens != nil {
 			wire["max_content_tokens"] = *t.MaxContentTokens
 		}
-	case CodeExecutionTool, FileSearchTool:
+	case CodeExecutionTool, FileSearchTool, MCPTool:
 	}
 	if maxUses != nil {
 		wire["max_uses"] = *maxUses

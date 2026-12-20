@@ -8,16 +8,22 @@ import io.descoped.llm.client.schema.SchemaValidator;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
 /**
  * Normative pre-flight guards executed before any outbound HTTP call ({@code spec/v0.1.md} §2.5).
  */
 public final class Preflight {
+    /** Unicode {@code White_Space} or a control character, which no MCP server URL holds. */
+    private static final Pattern SPACE_OR_CONTROL =
+            Pattern.compile("[\\p{IsWhite_Space}\\p{Cc}]");
+
     private Preflight() {}
 
     /**
@@ -148,7 +154,7 @@ public final class Preflight {
             }
         }
         for (ProviderTool tool : request.providerTools()) {
-            checkProviderTool(provider.kind(), request, tool);
+            checkProviderTool(provider, request, tool);
         }
         if (provider.kind() == ProviderKind.GEMINI
                 && request.tools().stream().anyMatch(t -> Boolean.TRUE.equals(t.strict()))) {
@@ -274,12 +280,18 @@ public final class Preflight {
                         case OPENAI, GEMINI -> true;
                         case ANTHROPIC, OPENROUTER, OPENAI_COMPATIBLE -> false;
                     };
+            case ProviderTool.Mcp _ ->
+                    switch (kind) {
+                        case OPENAI, GEMINI, ANTHROPIC -> true;
+                        case OPENROUTER, OPENAI_COMPATIBLE -> false;
+                    };
         };
     }
 
     /** Refuses a provider tool whose options this provider cannot be sent (spec §2.5, step 10). */
     private static void checkProviderTool(
-            ProviderKind kind, LlmRequest request, ProviderTool tool) {
+            LlmProvider provider, LlmRequest request, ProviderTool tool) {
+        ProviderKind kind = provider.kind();
         if (kind == ProviderKind.GEMINI && request.toolChoice() instanceof ToolChoice.None) {
             throw new LlmProviderError.Configuration(
                             "Gemini uses a provider tool even when tool_choice is none; leave the tool out")
@@ -316,7 +328,96 @@ public final class Preflight {
                             .toException();
                 }
             }
+            case ProviderTool.Mcp(var servers) -> checkMcp(provider, servers);
         }
+    }
+
+    private static void checkMcp(LlmProvider provider, List<McpServer> servers) {
+        if (servers.isEmpty()) {
+            throw new LlmProviderError.Configuration("mcp needs at least one server")
+                    .toException();
+        }
+        if (provider.kind() == ProviderKind.GEMINI
+                && provider.authMode() == ProviderAuthMode.GCP_ADC) {
+            throw new LlmProviderError.Configuration(
+                            "Vertex AI has no MCP servers in generateContent")
+                    .toException();
+        }
+        Set<String> names = new HashSet<>();
+        for (McpServer server : servers) {
+            if (AdapterSupport.isBlank(server.name())) {
+                throw new LlmProviderError.Configuration("an MCP server's name must not be empty")
+                        .toException();
+            }
+            if (!names.add(server.name())) {
+                throw new LlmProviderError.Configuration(
+                                "two MCP servers are named '" + server.name() + "'")
+                        .toException();
+            }
+            if (!isHttpsUrl(server.url())) {
+                throw new LlmProviderError.Configuration(
+                                "MCP server '"
+                                        + server.name()
+                                        + "' needs an https:// URL with a host")
+                        .toException();
+            }
+            List<String> tools = server.allowedTools();
+            if (tools != null) {
+                Set<String> seen = new HashSet<>();
+                if (tools.isEmpty() || tools.stream().anyMatch(t -> t.isEmpty() || !seen.add(t))) {
+                    throw new LlmProviderError.Configuration(
+                                    "allowed_tools of MCP server '"
+                                            + server.name()
+                                            + "' must name each tool once, and at least one")
+                            .toException();
+                }
+                if (provider.kind() == ProviderKind.GEMINI) {
+                    throw new LlmProviderError.Configuration(
+                                    "Gemini has no field for an MCP server's allowed tools")
+                            .toException();
+                }
+            }
+            ProviderCredential authorization = server.authorization();
+            if (authorization != null
+                    && (authorization.authMode() != ProviderAuthMode.OAUTH_BEARER
+                            || authorization.isClosed())) {
+                throw new LlmProviderError.Configuration(
+                                "the authorization of MCP server '"
+                                        + server.name()
+                                        + "' must be an open oauth_bearer credential")
+                        .toException();
+            }
+        }
+    }
+
+    /**
+     * {@code https://} (the scheme in any case) and a non-empty authority, which ends at the first
+     * {@code /}, {@code ?} or {@code #}, with no whitespace or control character anywhere (spec
+     * §2.5, step 10).
+     */
+    private static boolean isHttpsUrl(String url) {
+        if (SPACE_OR_CONTROL.matcher(url).find()) {
+            return false;
+        }
+        int sep = url.indexOf("://");
+        if (sep < 0) {
+            return false;
+        }
+        String scheme = url.substring(0, sep);
+        if (!scheme.chars().allMatch(c -> c < 0x80)
+                || !scheme.toLowerCase(Locale.ROOT).equals("https")) {
+            return false;
+        }
+        String rest = url.substring(sep + 3);
+        int end = rest.length();
+        for (int i = 0; i < rest.length(); i++) {
+            char c = rest.charAt(i);
+            if (c == '/' || c == '?' || c == '#') {
+                end = i;
+                break;
+            }
+        }
+        return end > 0;
     }
 
     private static void checkWebTool(

@@ -1,3 +1,4 @@
+import { exposeCredential, type ProviderCredential } from "../credential.js";
 import { parseUnsignedMs } from "../egress.js";
 import { LlmClientError, type RateLimitReason } from "../error.js";
 import { assertNever } from "../exhaustive.js";
@@ -248,6 +249,20 @@ export function textAndMedia(text: string, textType: string, media: readonly unk
 /** The options that are set, under the provider's names for them. */
 export function setOptions(options: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined));
+}
+
+/**
+ * The token of an MCP server's `authorization`, which pre-flight has checked is an open
+ * `oauth_bearer` credential (spec §2.5, step 10).
+ */
+export function mcpToken(credential: ProviderCredential): string {
+  const exposed = exposeCredential(credential);
+  if (exposed.kind !== "oauth_bearer") {
+    throw LlmClientError.configuration(
+      "an MCP server's authorization must be an oauth_bearer credential",
+    );
+  }
+  return exposed.token;
 }
 
 /** A location as Anthropic, OpenAI and OpenRouter take it. */

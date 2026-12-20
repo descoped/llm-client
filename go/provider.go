@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -395,7 +396,7 @@ func PreflightCheck(ctx context.Context, provider LlmProvider, req LlmRequest, s
 		}
 	}
 	for _, tool := range req.ProviderTools {
-		if err := checkProviderTool(provider.Kind(), req, tool); err != nil {
+		if err := checkProviderTool(provider, req, tool); err != nil {
 			return err
 		}
 	}
@@ -432,6 +433,8 @@ func providerToolCapability(tool ProviderTool) ProviderCapability {
 		return CapabilityCodeExecution
 	case FileSearchTool:
 		return CapabilityFileSearch
+	case MCPTool:
+		return CapabilityMCP
 	}
 	return ""
 }
@@ -468,13 +471,21 @@ func hasWireForm(kind ProviderKind, tool ProviderTool) bool {
 		case ProviderKindAnthropic, ProviderKindOpenRouter, ProviderKindOpenAICompatible:
 			return false
 		}
+	case MCPTool:
+		switch kind {
+		case ProviderKindOpenAI, ProviderKindGemini, ProviderKindAnthropic:
+			return true
+		case ProviderKindOpenRouter, ProviderKindOpenAICompatible:
+			return false
+		}
 	}
 	return false
 }
 
 // checkProviderTool refuses a provider tool whose options this provider cannot be sent (spec §2.5,
 // step 10).
-func checkProviderTool(kind ProviderKind, req LlmRequest, tool ProviderTool) error {
+func checkProviderTool(provider LlmProvider, req LlmRequest, tool ProviderTool) error {
+	kind := provider.Kind()
 	if _, none := req.ToolChoice.(ToolChoiceNone); none && kind == ProviderKindGemini {
 		return NewConfigurationError("Gemini uses a provider tool even when tool_choice is none; leave the tool out")
 	}
@@ -495,8 +506,85 @@ func checkProviderTool(kind ProviderKind, req LlmRequest, tool ProviderTool) err
 		}
 	case FileSearchTool:
 		return checkFileSearch(kind, t)
+	case MCPTool:
+		return checkMCP(provider, t)
 	}
 	return nil
+}
+
+func checkMCP(provider LlmProvider, tool MCPTool) error {
+	if len(tool.Servers) == 0 {
+		return NewConfigurationError("mcp needs at least one server")
+	}
+	if provider.Kind() == ProviderKindGemini && provider.AuthMode() == AuthModeGCPADC {
+		return NewConfigurationError("Vertex AI has no MCP servers in generateContent")
+	}
+	names := make(map[string]struct{}, len(tool.Servers))
+	for _, server := range tool.Servers {
+		if strings.TrimSpace(server.Name) == "" {
+			return NewConfigurationError("an MCP server's name must not be empty")
+		}
+		if _, dup := names[server.Name]; dup {
+			return NewConfigurationError(fmt.Sprintf("two MCP servers are named %q", server.Name))
+		}
+		names[server.Name] = struct{}{}
+		if !isHTTPSURL(server.URL) {
+			return NewConfigurationError(fmt.Sprintf("MCP server %q needs an https:// URL with a host", server.Name))
+		}
+		if server.AllowedTools != nil {
+			if !namesEachOnce(server.AllowedTools) {
+				return NewConfigurationError(fmt.Sprintf(
+					"allowed_tools of MCP server %q must name each tool once, and at least one", server.Name))
+			}
+			if provider.Kind() == ProviderKindGemini {
+				return NewConfigurationError("Gemini has no field for an MCP server's allowed tools")
+			}
+		}
+		if auth := server.Authorization; auth != nil && (auth.AuthMode() != AuthModeOAuthBearer || auth.isClosed()) {
+			return NewConfigurationError(fmt.Sprintf(
+				"the authorization of MCP server %q must be an oauth_bearer credential that is not closed", server.Name))
+		}
+	}
+	return nil
+}
+
+// namesEachOnce reports whether names holds at least one name, none empty and none twice.
+func namesEachOnce(names []string) bool {
+	seen := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		if _, dup := seen[name]; dup || name == "" {
+			return false
+		}
+		seen[name] = struct{}{}
+	}
+	return len(names) > 0
+}
+
+// isHTTPSURL reports whether url is https:// (the scheme in any ASCII case) and a non-empty
+// authority, which ends at the first /, ? or #, with no whitespace or control character anywhere
+// (spec §2.5, step 10).
+func isHTTPSURL(url string) bool {
+	if strings.IndexFunc(url, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return false
+	}
+	scheme, rest, found := strings.Cut(url, "://")
+	if !found || len(scheme) != len("https") {
+		return false
+	}
+	for i := range len(scheme) {
+		b := scheme[i]
+		if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		if b != "https"[i] {
+			return false
+		}
+	}
+	authority := rest
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		authority = rest[:end]
+	}
+	return authority != ""
 }
 
 func checkFileSearch(kind ProviderKind, tool FileSearchTool) error {

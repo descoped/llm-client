@@ -7,12 +7,14 @@ import inspect
 import math
 import re
 import threading
+import unicodedata
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Self, assert_never
 
 from descoped_llm_client.aggregator import StreamAggregator
+from descoped_llm_client.credential import OauthBearerCredential
 from descoped_llm_client.error import AggregatorError, LlmProviderError
 from descoped_llm_client.limiter import Limiter
 from descoped_llm_client.observer import LlmObserver
@@ -33,6 +35,7 @@ from descoped_llm_client.types import (
     ImageResponse,
     LlmRequest,
     LlmResponse,
+    Mcp,
     Message,
     ModelInfo,
     ProviderAuthMode,
@@ -428,7 +431,7 @@ def preflight_check(
         for block in message.content:
             _check_media(provider, message.role, block)
     for provider_tool in request.provider_tools:
-        _check_provider_tool(kind, request, provider_tool)
+        _check_provider_tool(provider, request, provider_tool)
     if kind is ProviderKind.GEMINI and any(tool.strict for tool in request.tools):
         raise LlmProviderError.configuration(
             "gemini has no strict tools: leave ToolDefinition.strict unset"
@@ -567,12 +570,21 @@ def _has_wire_form(kind: ProviderKind, tool: ProviderTool) -> bool:
                     return False
                 case _:
                     assert_never(kind)
+        case Mcp():
+            match kind:
+                case ProviderKind.OPENAI | ProviderKind.GEMINI | ProviderKind.ANTHROPIC:
+                    return True
+                case ProviderKind.OPENROUTER | ProviderKind.OPENAI_COMPATIBLE:
+                    return False
+                case _:
+                    assert_never(kind)
         case _:
             assert_never(tool)
 
 
-def _check_provider_tool(kind: ProviderKind, request: LlmRequest, tool: ProviderTool) -> None:
+def _check_provider_tool(provider: LlmProvider, request: LlmRequest, tool: ProviderTool) -> None:
     """Refuse a provider tool whose options this provider cannot be sent (§2.5, step 10)."""
+    kind = provider.kind()
     if kind is ProviderKind.GEMINI and isinstance(request.tool_choice, ToolChoiceNone):
         raise LlmProviderError.configuration(
             "Gemini uses a provider tool even when tool_choice is none; leave the tool out"
@@ -594,8 +606,63 @@ def _check_provider_tool(kind: ProviderKind, request: LlmRequest, tool: Provider
                 raise LlmProviderError.configuration("OpenAI's file_search.filter is a JSON object")
             if kind is ProviderKind.GEMINI and isinstance(file_filter, dict):
                 raise LlmProviderError.configuration("Gemini's file_search.filter is a string")
+        case Mcp():
+            _check_mcp(provider, tool)
         case _:
             assert_never(tool)
+
+
+def _check_mcp(provider: LlmProvider, mcp: Mcp) -> None:
+    """Refuse MCP servers this provider cannot be sent (§2.5, step 10)."""
+    if not mcp.servers:
+        raise LlmProviderError.configuration("mcp needs at least one server")
+    kind = provider.kind()
+    if kind is ProviderKind.GEMINI and provider.auth_mode() is ProviderAuthMode.GCP_ADC:
+        raise LlmProviderError.configuration("Vertex AI has no MCP servers in generateContent")
+    names: set[str] = set()
+    for server in mcp.servers:
+        if _is_blank(server.name):
+            raise LlmProviderError.configuration("an MCP server's name must not be empty")
+        if server.name in names:
+            raise LlmProviderError.configuration(f"two MCP servers are named '{server.name}'")
+        names.add(server.name)
+        if not _is_https_url(server.url):
+            raise LlmProviderError.configuration(
+                f"MCP server '{server.name}' needs an https:// URL with a host"
+            )
+        tools = server.allowed_tools
+        if tools is not None:
+            if not tools or "" in tools or len(set(tools)) != len(tools):
+                raise LlmProviderError.configuration(
+                    f"allowed_tools of MCP server '{server.name}' must name each tool once, "
+                    "and at least one"
+                )
+            if kind is ProviderKind.GEMINI:
+                raise LlmProviderError.configuration(
+                    "Gemini has no field for an MCP server's allowed tools"
+                )
+        credential = server.authorization
+        if credential is not None:
+            if not isinstance(credential, OauthBearerCredential):
+                raise LlmProviderError.configuration(
+                    f"the authorization of MCP server '{server.name}' must be an oauth_bearer "
+                    "credential"
+                )
+            if credential.is_closed:
+                raise LlmProviderError.configuration(
+                    f"the authorization of MCP server '{server.name}' has been closed"
+                )
+
+
+def _is_https_url(url: str) -> bool:
+    """``https://`` (the scheme in any ASCII case) and a non-empty authority, which ends at the
+    first ``/``, ``?`` or ``#``, with no whitespace or control character anywhere (§2.5, step
+    10)."""
+    if any(ch in WHITE_SPACE or unicodedata.category(ch) == "Cc" for ch in url):
+        return False
+    scheme, separator, rest = url.partition("://")
+    authority = re.split(r"[/?#]", rest, maxsplit=1)[0]
+    return bool(separator) and scheme.isascii() and scheme.lower() == "https" and bool(authority)
 
 
 def _check_web_tool(kind: ProviderKind, request: LlmRequest, tool: WebSearch | WebFetch) -> None:

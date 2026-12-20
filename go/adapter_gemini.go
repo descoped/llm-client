@@ -89,6 +89,7 @@ func NewGeminiProvider(
 			CapabilityWebSearch,
 			CapabilityWebFetch,
 			CapabilityCodeExecution,
+			CapabilityMCP,
 			CapabilityComputerUse,
 			CapabilityFileSearch,
 		)
@@ -629,8 +630,9 @@ func buildGeminiBody(req LlmRequest) (map[string]any, error) {
 				}
 				parts = append(parts, map[string]any{"functionResponse": fr})
 			case ProviderToolBlock:
-				// The metadata of an answer is not a part, so it is not sent (spec §7).
-				if b.Provider == ProviderKindGemini && isGeminiProviderToolPart(b.Data) {
+				// The metadata of an answer is not a part, and Gemini refuses an MCP call back (spec §7),
+				// so neither is sent.
+				if b.Provider == ProviderKindGemini && isGeminiProviderToolPart(b.Data) && !isUntypedGeminiToolPart(b.Data) {
 					parts = append(parts, b.Data)
 				}
 			case RedactedThinkingBlock:
@@ -716,13 +718,20 @@ func buildGeminiBody(req LlmRequest) (map[string]any, error) {
 				search["metadataFilter"] = tool.Filter
 			}
 			tools = append(tools, map[string]any{"fileSearch": search})
+		case MCPTool:
+			servers, err := geminiMCPServers(tool)
+			if err != nil {
+				return nil, err
+			}
+			tools = append(tools, servers)
 		}
 	}
 	if req.ComputerUse != nil {
 		tools = append(tools, map[string]any{"computerUse": geminiComputerUse(*req.ComputerUse)})
 	}
-	if len(req.ProviderTools) > 0 && len(tools) > len(req.ProviderTools) {
-		// Without it Gemini answers 400 to its own tools beside those the caller runs.
+	if len(req.ProviderTools) > 0 && len(tools) > len(req.ProviderTools) || hasMCP(req) {
+		// Without it Gemini answers 400 to its own tools beside those the caller runs, and answers an
+		// MCP server's calls with text alone, without a record of them.
 		toolConfig["includeServerSideToolInvocations"] = true
 	}
 	if len(tools) > 0 {
@@ -786,6 +795,37 @@ func parseGeminiUsage(usageVal map[string]any) TokenUsage {
 		OutputTokens: sumTokenCounts(cand, thoughts),
 		CachedTokens: cachedTokens,
 	}
+}
+
+// geminiMCPServers is one tools entry with every MCP server, the token as a bearer header (spec §7).
+func geminiMCPServers(tool MCPTool) (map[string]any, error) {
+	servers := make([]any, 0, len(tool.Servers))
+	for _, server := range tool.Servers {
+		transport := map[string]any{"url": server.URL}
+		if server.Authorization != nil {
+			token, err := mcpToken(server.Authorization)
+			if err != nil {
+				return nil, err
+			}
+			transport["headers"] = map[string]any{"Authorization": "Bearer " + token}
+		}
+		servers = append(servers, map[string]any{"name": server.Name, "streamableHttpTransport": transport})
+	}
+	return map[string]any{"mcpServers": servers}, nil
+}
+
+// isUntypedGeminiToolPart reports whether part is a toolCall or toolResponse without a toolType: a
+// call of an MCP server's tool.
+func isUntypedGeminiToolPart(part map[string]any) bool {
+	for _, name := range []string{"toolCall", "toolResponse"} {
+		if call, ok := part[name]; ok {
+			typed, isObject := call.(map[string]any)
+			if _, hasType := typed["toolType"]; !isObject || !hasType {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // isGeminiProviderToolPart reports whether Gemini tells in part of a call of its own tools, of the

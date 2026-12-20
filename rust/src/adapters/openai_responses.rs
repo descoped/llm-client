@@ -70,6 +70,7 @@ impl OpenAiResponsesProvider {
                 ProviderCapability::PromptCaching,
                 ProviderCapability::WebSearch,
                 ProviderCapability::CodeExecution,
+                ProviderCapability::Mcp,
                 ProviderCapability::ComputerUse,
                 ProviderCapability::FileSearch,
             ])
@@ -363,11 +364,12 @@ fn classify_openai_error(resp: &ErrorResponse<'_>, model: &str) -> LlmProviderEr
     }
 }
 
+/// The entries of `tools` for one provider tool: one per MCP server, one for any other.
 fn provider_tool(
     tool: &ProviderTool,
     body: &mut Map<String, Value>,
-) -> Result<Value, LlmProviderError> {
-    match tool {
+) -> Result<Vec<Value>, LlmProviderError> {
+    let wire = match tool {
         ProviderTool::WebSearch(search) => {
             let mut wire = Map::new();
             wire.insert("type".into(), json!("web_search"));
@@ -389,18 +391,20 @@ fn provider_tool(
             put(&mut wire, "user_location", location.as_ref());
             // OpenAI limits the calls of all its tools together; pre-flight keeps search the only one.
             put(body, "max_tool_calls", search.max_uses.as_ref());
-            Ok(Value::Object(wire))
+            Value::Object(wire)
         }
         // Refused pre-flight (spec §2.5 step 5): OpenAI has no such tool.
-        ProviderTool::WebFetch(_) => Err(LlmProviderError::CapabilityUnsupported {
-            capability: ProviderCapability::WebFetch,
-        }),
+        ProviderTool::WebFetch(_) => {
+            return Err(LlmProviderError::CapabilityUnsupported {
+                capability: ProviderCapability::WebFetch,
+            });
+        }
         ProviderTool::CodeExecution(code) => {
             let container = code
                 .container
                 .as_ref()
                 .map_or_else(|| json!({ "type": "auto" }), |id| json!(id));
-            Ok(json!({ "type": "code_interpreter", "container": container }))
+            json!({ "type": "code_interpreter", "container": container })
         }
         ProviderTool::FileSearch(search) => {
             let mut wire = Map::new();
@@ -408,9 +412,29 @@ fn provider_tool(
             wire.insert("vector_store_ids".into(), json!(search.stores));
             put(&mut wire, "max_num_results", search.max_results.as_ref());
             put(&mut wire, "filters", search.filter.as_ref());
-            Ok(Value::Object(wire))
+            Value::Object(wire)
         }
-    }
+        ProviderTool::Mcp(mcp) => {
+            return mcp
+                .servers
+                .iter()
+                .map(|server| {
+                    let mut wire = Map::new();
+                    wire.insert("type".into(), json!("mcp"));
+                    wire.insert("server_label".into(), json!(server.name));
+                    wire.insert("server_url".into(), json!(server.url));
+                    if let Some(credential) = &server.authorization {
+                        wire.insert("authorization".into(), json!(super::mcp_token(credential)?));
+                    }
+                    put(&mut wire, "allowed_tools", server.allowed_tools.as_ref());
+                    // Naming the server is the caller's consent (spec §7).
+                    wire.insert("require_approval".into(), json!("never"));
+                    Ok(Value::Object(wire))
+                })
+                .collect();
+        }
+    };
+    Ok(vec![wire])
 }
 
 /// What OpenAI adds to its answer only when asked: what the tool found.
@@ -418,7 +442,7 @@ fn include_of(tool: &ProviderTool) -> Option<&'static str> {
     match tool {
         ProviderTool::CodeExecution(_) => Some("code_interpreter_call.outputs"),
         ProviderTool::FileSearch(_) => Some("file_search_call.results"),
-        ProviderTool::WebSearch(_) | ProviderTool::WebFetch(_) => None,
+        ProviderTool::WebSearch(_) | ProviderTool::WebFetch(_) | ProviderTool::Mcp(_) => None,
     }
 }
 
@@ -603,7 +627,7 @@ fn build_responses_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
             })
             .collect();
         for tool in &request.provider_tools {
-            tools.push(provider_tool(tool, &mut body)?);
+            tools.extend(provider_tool(tool, &mut body)?);
         }
         if request.computer_use.is_some() {
             tools.push(json!({ "type": "computer" }));
@@ -712,7 +736,11 @@ fn file_citation(annotation: &Value) -> Option<Citation> {
 fn is_provider_tool_item(kind: &str) -> bool {
     matches!(
         kind,
-        "web_search_call" | "code_interpreter_call" | "file_search_call"
+        "web_search_call"
+            | "code_interpreter_call"
+            | "file_search_call"
+            | "mcp_list_tools"
+            | "mcp_call"
     )
 }
 

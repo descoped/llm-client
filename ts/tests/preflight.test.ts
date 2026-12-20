@@ -63,3 +63,48 @@ it("refuses a text block in the media of a tool result as configuration", () => 
   }
   expect((caught as LlmClientError).kind).toBe("configuration");
 });
+
+// An MCP server's URL is checked as spec §2.5 step 10 says: `https://` in any ASCII case, a
+// non-empty authority up to the first `/`, `?` or `#`, and no whitespace or control character.
+describe("pre-flight MCP server URL", () => {
+  const provider = anthropic("sk-ant-preflight-test");
+  const check = (url: string): void =>
+    preflightCheck(
+      provider,
+      createRequest({
+        model: "m",
+        messages: [userMessage("hi")],
+        max_tokens: 16,
+        provider_tools: [{ kind: "mcp", servers: [{ name: "docs", url }] }],
+      }),
+      false,
+    );
+
+  it.each(["https://mcp.example.com/mcp", "HTTPS://mcp.example.com", "hTtPs://h?x#y"])(
+    "takes %s",
+    (url) => {
+      expect(() => check(url)).not.toThrow();
+    },
+  );
+
+  it.each([
+    "http://mcp.example.com/mcp",
+    "https:///mcp",
+    "https://?q",
+    "https://#f",
+    "https:/mcp.example.com",
+    "mcp.example.com/mcp",
+    "https://mcp.example.com/a b",
+    "https://mcp.example.com/\u00a0",
+    "https://mcp.example.com/\u0007",
+    "http\u017f://mcp.example.com",
+  ])("refuses %j as configuration", (url) => {
+    let caught: unknown;
+    try {
+      check(url);
+    } catch (err) {
+      caught = err;
+    }
+    expect((caught as LlmClientError).kind).toBe("configuration");
+  });
+});
