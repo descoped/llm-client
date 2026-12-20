@@ -1,7 +1,7 @@
 use crate::adapters::{
-    DEFAULT_DOCUMENT_NAME, encode_path_segment, encode_query_value, is_openai_quota_code,
-    media_url, parse_openai_error, parse_openai_models_list, put, tool_result_output, url_citation,
-    wire_location,
+    DEFAULT_DOCUMENT_NAME, embeddings, encode_path_segment, encode_query_value,
+    is_openai_quota_code, media_url, parse_openai_error, parse_openai_models_list, put,
+    tool_result_output, url_citation, wire_location,
 };
 use crate::cassette::jcs_canonicalize;
 use crate::credential::{ProviderAuthMode, ProviderCredential};
@@ -14,9 +14,9 @@ use crate::provider::{ChunkStream, ClientOptions, LlmProvider, preflight_check};
 use crate::schema::is_strict_conformant;
 use crate::sse::SseEvent;
 use crate::types::{
-    Citation, ContentBlock, FinishReason, LlmRequest, LlmResponse, ModelInfo, ProviderCapability,
-    ProviderTool, ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice,
-    UpstreamRoute,
+    Citation, ContentBlock, EmbeddingRequest, EmbeddingResponse, FinishReason, LlmRequest,
+    LlmResponse, ModelInfo, ProviderCapability, ProviderTool, ResponseFormat, Role, SafetyCategory,
+    StreamingChunk, TokenUsage, ToolChoice, UpstreamRoute,
 };
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
@@ -72,6 +72,7 @@ impl OpenAiChatProvider {
                 ProviderCapability::ToolUse,
                 ProviderCapability::StructuredOutputs,
                 ProviderCapability::MultiTurnReasoning,
+                ProviderCapability::Embeddings,
             ])
         });
         let egress = HttpEgress::new(options, &profile)?;
@@ -107,6 +108,7 @@ impl OpenAiChatProvider {
                 ProviderCapability::MultiTurnReasoning,
                 ProviderCapability::WebSearch,
                 ProviderCapability::WebFetch,
+                ProviderCapability::Embeddings,
             ])
         });
         let egress = HttpEgress::new(options, &profile)?;
@@ -142,7 +144,8 @@ impl OpenAiChatProvider {
         }
     }
 
-    fn endpoint_url(&self) -> Result<String, LlmProviderError> {
+    /// The URL of `operation`: `chat/completions` or `embeddings`.
+    fn endpoint_url(&self, operation: &str) -> Result<String, LlmProviderError> {
         match self.dialect {
             ChatDialect::Azure => {
                 let base = self
@@ -161,21 +164,21 @@ impl OpenAiChatProvider {
                 let encoded_version: String =
                     form_urlencoded::byte_serialize(api_version.as_bytes()).collect();
                 Ok(format!(
-                    "{base}/openai/deployments/{encoded_deployment}/chat/completions?api-version={encoded_version}"
+                    "{base}/openai/deployments/{encoded_deployment}/{operation}?api-version={encoded_version}"
                 ))
             }
             ChatDialect::GenericCompat => {
                 let base = self.profile.base_url().ok_or_else(|| {
                     LlmProviderError::configuration("missing openai_compatible base_url")
                 })?;
-                Ok(format!("{base}/v1/chat/completions"))
+                Ok(format!("{base}/v1/{operation}"))
             }
             ChatDialect::OpenRouter => {
                 let base = self
                     .profile
                     .base_url()
                     .unwrap_or(OPENROUTER_DEFAULT_BASE_URL);
-                Ok(format!("{base}/chat/completions"))
+                Ok(format!("{base}/{operation}"))
             }
         }
     }
@@ -301,7 +304,7 @@ impl LlmProvider for OpenAiChatProvider {
             &self.profile,
             self.egress.options(),
         )?;
-        let url = self.endpoint_url()?;
+        let url = self.endpoint_url("chat/completions")?;
 
         let model = request.model.as_str();
         let is_openrouter = self.dialect == ChatDialect::OpenRouter;
@@ -352,7 +355,7 @@ impl LlmProvider for OpenAiChatProvider {
             &self.profile,
             self.egress.options(),
         )?;
-        let url = self.endpoint_url()?;
+        let url = self.endpoint_url("chat/completions")?;
 
         let head = self
             .egress
@@ -397,6 +400,39 @@ impl LlmProvider for OpenAiChatProvider {
                     parse_openai_models_list(raw_body, self.dialect == ChatDialect::OpenRouter)
                 },
                 |_| None,
+            )
+            .await
+    }
+
+    async fn embed(
+        &self,
+        request: EmbeddingRequest,
+        cancel: &CancellationToken,
+    ) -> Result<EmbeddingResponse, LlmProviderError> {
+        embeddings::preflight_embed(self, &request, false, cancel)?;
+        let is_openrouter = self.dialect == ChatDialect::OpenRouter;
+        let body = match self.dialect {
+            ChatDialect::OpenRouter => embeddings::openai_body(
+                &request,
+                "base64",
+                self.egress
+                    .options()
+                    .openrouter_provider_preferences
+                    .as_ref(),
+            ),
+            ChatDialect::GenericCompat | ChatDialect::Azure => {
+                embeddings::openai_body(&request, "float", None)
+            }
+        };
+        let url = self.endpoint_url("embeddings")?;
+        self.egress
+            .unary(
+                cancel,
+                &CallSpec::embed(&request.model),
+                |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
+                |resp| self.classify_error(resp, &request.model),
+                |raw_body| embeddings::parse_openai(raw_body, &request, is_openrouter),
+                |response| response.usage.map(Into::into),
             )
             .await
     }
@@ -896,7 +932,7 @@ fn parse_chat_usage(usage_val: Option<&Value>) -> TokenUsage {
     }
 }
 
-fn parse_openrouter_route(val: &Value) -> Option<UpstreamRoute> {
+pub(super) fn parse_openrouter_route(val: &Value) -> Option<UpstreamRoute> {
     let settled_cost_usd = val.get("usage").and_then(|u| u.get("cost")).and_then(|c| {
         if let Some(s) = c.as_str() {
             Some(s.to_string())
@@ -1085,7 +1121,7 @@ fn parse_chat_body(
 /// Classifies a body that carries a top-level `error` instead of a completion: a mid-stream error chunk, or a
 /// unary `2xx` body (OpenRouter sends one when the upstream provider fails after the headers went out). Both forms
 /// of one failure get one kind (spec §7, Chat Completions).
-fn classify_chat_error_body(
+pub(super) fn classify_chat_error_body(
     val: &Value,
     raw: &[u8],
     model: &str,

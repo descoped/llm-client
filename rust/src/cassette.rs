@@ -2,7 +2,9 @@ use crate::credential::ProviderAuthMode;
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
 use crate::provider::{ChunkStream, LlmProvider};
-use crate::types::{LlmRequest, LlmResponse, ModelInfo, ProviderCapability};
+use crate::types::{
+    EmbeddingRequest, EmbeddingResponse, LlmRequest, LlmResponse, ModelInfo, ProviderCapability,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -234,6 +236,14 @@ impl LlmProvider for RecordingProvider {
     ) -> Result<Vec<ModelInfo>, LlmProviderError> {
         self.inner.list_models(cancel).await
     }
+
+    async fn embed(
+        &self,
+        request: EmbeddingRequest,
+        cancel: &CancellationToken,
+    ) -> Result<EmbeddingResponse, LlmProviderError> {
+        self.inner.embed(request, cancel).await
+    }
 }
 
 pub struct ReplayProvider {
@@ -321,5 +331,19 @@ impl LlmProvider for ReplayProvider {
         Err(LlmProviderError::configuration(
             "ReplayProvider does not support list_models",
         ))
+    }
+
+    /// Cassettes hold no embeddings.
+    async fn embed(
+        &self,
+        _request: EmbeddingRequest,
+        cancel: &CancellationToken,
+    ) -> Result<EmbeddingResponse, LlmProviderError> {
+        if cancel.is_cancelled() {
+            return Err(LlmProviderError::Cancelled);
+        }
+        Err(LlmProviderError::CapabilityUnsupported {
+            capability: ProviderCapability::Embeddings,
+        })
     }
 }

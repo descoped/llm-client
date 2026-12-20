@@ -1,7 +1,7 @@
 use crate::adapters::{
-    DEFAULT_DOCUMENT_NAME, TextBlocks, citation_span, extract_single_system_text,
-    is_openai_quota_code, media_url, non_empty, parse_openai_error, parse_openai_models_list, put,
-    tool_result_output, url_citation, wire_location,
+    DEFAULT_DOCUMENT_NAME, TextBlocks, citation_span, embeddings, extract_single_system_text,
+    is_openai_quota_code, is_too_long_for, media_url, non_empty, parse_openai_error,
+    parse_openai_models_list, put, tool_result_output, url_citation, wire_location,
 };
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::egress::{
@@ -15,9 +15,9 @@ use crate::provider::{
 use crate::schema::is_strict_conformant;
 use crate::sse::SseEvent;
 use crate::types::{
-    Citation, ContentBlock, FinishReason, LlmRequest, LlmResponse, MediaSource, ModelInfo,
-    ProviderCapability, ProviderTool, ResponseFormat, Role, SafetyCategory, StreamingChunk,
-    TokenUsage, ToolChoice,
+    Citation, ContentBlock, EmbeddingRequest, EmbeddingResponse, FinishReason, LlmRequest,
+    LlmResponse, MediaSource, ModelInfo, ProviderCapability, ProviderTool, ResponseFormat, Role,
+    SafetyCategory, StreamingChunk, TokenUsage, ToolChoice,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -61,6 +61,7 @@ impl OpenAiResponsesProvider {
                 ProviderCapability::CodeExecution,
                 ProviderCapability::ComputerUse,
                 ProviderCapability::FileSearch,
+                ProviderCapability::Embeddings,
             ])
         });
         let egress = HttpEgress::new(options, &profile)?;
@@ -87,6 +88,11 @@ impl OpenAiResponsesProvider {
     fn endpoint_url(&self) -> String {
         let base = self.profile.base_url().unwrap_or(OPENAI_DEFAULT_BASE_URL);
         format!("{base}/v1/responses")
+    }
+
+    fn embeddings_url(&self) -> String {
+        let base = self.profile.base_url().unwrap_or(OPENAI_DEFAULT_BASE_URL);
+        format!("{base}/v1/embeddings")
     }
 
     fn models_url(&self) -> String {
@@ -215,6 +221,26 @@ impl LlmProvider for OpenAiResponsesProvider {
                 |resp| classify_openai_error(resp, ""),
                 |raw_body| parse_openai_models_list(raw_body, false),
                 |_| None,
+            )
+            .await
+    }
+
+    async fn embed(
+        &self,
+        request: EmbeddingRequest,
+        cancel: &CancellationToken,
+    ) -> Result<EmbeddingResponse, LlmProviderError> {
+        embeddings::preflight_embed(self, &request, false, cancel)?;
+        let body = embeddings::openai_body(&request, "base64", None);
+        let url = self.embeddings_url();
+        self.egress
+            .unary(
+                cancel,
+                &CallSpec::embed(&request.model),
+                |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
+                |resp| classify_openai_error(resp, &request.model),
+                |raw_body| embeddings::parse_openai(raw_body, &request, false),
+                |response| response.usage.map(Into::into),
             )
             .await
     }
@@ -833,6 +859,7 @@ fn classify_error_object(error: &Value, model: &str) -> LlmProviderError {
                 || lower.contains("maximum context length")
                 || lower.contains("context window")
                 || lower.contains("n_ctx")))
+        || is_too_long_for(code, ty, &lower)
     {
         return LlmProviderError::ContextExceeded {
             model: model.to_string(),

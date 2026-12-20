@@ -82,7 +82,8 @@
         "web_fetch",
         "code_execution",
         "file_search",
-        "computer_use"
+        "computer_use",
+        "embeddings"
       ]
     },
     "ModelSpec": {

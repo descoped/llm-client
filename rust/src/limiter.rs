@@ -259,7 +259,9 @@ impl AimdCore {
     fn key_of(&self, info: &CallInfo) -> KeyId {
         let model = match self.params.key {
             AimdKey::ProviderModel => match info.operation {
-                Operation::Dispatch | Operation::DispatchStream => info.model.clone(),
+                Operation::Dispatch | Operation::DispatchStream | Operation::Embed => {
+                    info.model.clone()
+                }
                 Operation::ListModels => None,
             },
             AimdKey::Provider => None,

@@ -776,6 +776,79 @@ pub struct UpstreamRoute {
     pub provider_receipt: Option<String>,
 }
 
+/// Texts to turn into vectors with `LlmProvider::embed` (`spec/v0.1.md` §7.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EmbeddingRequest {
+    pub model: String,
+    /// The texts, one vector each. Nothing is split: the provider limits how many one call takes.
+    pub inputs: Vec<String>,
+    /// Length of the vectors, for a model that can shorten them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dimensions: Option<u32>,
+    /// What the texts are for, in the provider's own words (Gemini `RETRIEVAL_QUERY`, Cohere through
+    /// OpenRouter `search_query`). Refused by providers without a field for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_type: Option<String>,
+}
+
+impl EmbeddingRequest {
+    pub fn new(
+        model: impl Into<String>,
+        inputs: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        Self {
+            model: model.into(),
+            inputs: inputs.into_iter().map(Into::into).collect(),
+            dimensions: None,
+            input_type: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_dimensions(mut self, dimensions: u32) -> Self {
+        self.dimensions = Some(dimensions);
+        self
+    }
+
+    #[must_use]
+    pub fn with_input_type(mut self, input_type: impl Into<String>) -> Self {
+        self.input_type = Some(input_type.into());
+        self
+    }
+}
+
+/// What the provider counted for one `embed` call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EmbeddingUsage {
+    pub input_tokens: u64,
+}
+
+impl From<EmbeddingUsage> for TokenUsage {
+    fn from(usage: EmbeddingUsage) -> Self {
+        Self {
+            input_tokens: usage.input_tokens,
+            ..Self::default()
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EmbeddingResponse {
+    /// One vector per text: `embeddings[i]` belongs to `inputs[i]`.
+    pub embeddings: Vec<Vec<f32>>,
+    /// The model the provider names in its answer; `None` when it names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// `None` when the provider reports no count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<EmbeddingUsage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream_route: Option<UpstreamRoute>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LlmResponse {
@@ -908,6 +981,7 @@ pub enum ProviderCapability {
     CodeExecution,
     FileSearch,
     ComputerUse,
+    Embeddings,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

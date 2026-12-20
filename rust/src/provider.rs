@@ -7,9 +7,10 @@ use crate::profile::ProviderKind;
 use crate::retry::{RateLimitRetry, RetryPolicy};
 use crate::schema::validate_dialect;
 use crate::types::{
-    CodeExecution, ComputerEnvironment, ContentBlock, FileFilter, FileSearch, LlmRequest,
-    LlmResponse, MediaSource, Message, ModelInfo, ProviderCapability, ProviderTool,
-    ReasoningEffort, ResponseFormat, Role, StreamingChunk, ToolChoice, UserLocation,
+    CodeExecution, ComputerEnvironment, ContentBlock, EmbeddingRequest, EmbeddingResponse,
+    FileFilter, FileSearch, LlmRequest, LlmResponse, MediaSource, Message, ModelInfo,
+    ProviderCapability, ProviderTool, ReasoningEffort, ResponseFormat, Role, StreamingChunk,
+    ToolChoice, UserLocation,
 };
 use futures_core::Stream;
 use serde_json::Value;
@@ -128,6 +129,18 @@ pub trait LlmProvider: Send + Sync {
         &self,
         cancel: &CancellationToken,
     ) -> Result<Vec<ModelInfo>, LlmProviderError>;
+
+    /// Turns texts into vectors (`spec/v0.1.md` §7.2). An implementation without it refuses.
+    async fn embed(
+        &self,
+        request: EmbeddingRequest,
+        cancel: &CancellationToken,
+    ) -> Result<EmbeddingResponse, LlmProviderError> {
+        let _ = (request, cancel);
+        Err(LlmProviderError::CapabilityUnsupported {
+            capability: ProviderCapability::Embeddings,
+        })
+    }
 }
 
 /// Normative pre-flight guards executed before any outbound HTTP call (`spec/v0.1.md` §2.5).

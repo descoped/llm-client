@@ -1430,6 +1430,47 @@
       },
       "expected_canonical_json": "{\"computer_use\":{\"environment\":\"desktop\",\"excluded_actions\":[\"zoom\"]},\"max_tokens\":64,\"messages\":[{\"content\":[{\"kind\":\"text\",\"text\":\"Click the green button.\"}],\"role\":\"user\"},{\"content\":[{\"id\":\"toolu_04\",\"input\":{},\"kind\":\"tool_use\",\"name\":\"list_tabs\",\"toolset\":\"browser\"}],\"role\":\"assistant\"},{\"content\":[{\"data\":{\"tabs\":[{\"active\":true,\"tab_id\":\"t1\",\"title\":\"Blue Lantern\",\"url\":\"http://localhost/\"}],\"type\":\"browser_state\"},\"is_error\":false,\"kind\":\"tool_result\",\"output\":\"\",\"tool_use_id\":\"toolu_04\"}],\"role\":\"user\"}],\"model\":\"claude-haiku-5-5\",\"response_format\":{\"kind\":\"auto\"},\"sampling\":{},\"tools\":[]}",
       "expected_sha256_hex": "8675eec3c7aeddb0d9e4223919eb28878a55787f99d971ac901227d598db0d49"
+    },
+    {
+      "id": "vectors/cassette/replay-embed-unsupported",
+      "description": "A cassette has no embeddings: embed fails closed with capability_unsupported, after the cancellation check, even when the cassette lists embeddings",
+      "provider_kind": "openai",
+      "cassette": {
+        "scenario": "tck-replay",
+        "capabilities": [
+          "basic_completion",
+          "embeddings"
+        ],
+        "entries": []
+      },
+      "steps": [
+        {
+          "op": "embed",
+          "request": {
+            "model": "text-embedding-3-small",
+            "inputs": [
+              "Hello"
+            ]
+          },
+          "cancelled": true,
+          "expected_error": {
+            "kind": "cancelled"
+          }
+        },
+        {
+          "op": "embed",
+          "request": {
+            "model": "text-embedding-3-small",
+            "inputs": [
+              "Hello"
+            ]
+          },
+          "expected_error": {
+            "kind": "capability_unsupported",
+            "capability": "embeddings"
+          }
+        }
+      ]
     }
   ]
 }

@@ -22,9 +22,9 @@ use descoped_llm_client::schema::{
 };
 use descoped_llm_client::sse::{SseEvent, SseParseError, SseParser};
 use descoped_llm_client::types::{
-    ContentBlock, FinishReason, LlmRequest, LlmResponse, Message, ModelInfo, ModelSpec,
-    ProviderCapability, ReasoningEffort, ResponseFormat, SafetyCategory, StreamingChunk,
-    ToolChoice,
+    ContentBlock, EmbeddingRequest, EmbeddingResponse, FinishReason, LlmRequest, LlmResponse,
+    Message, ModelInfo, ModelSpec, ProviderCapability, ReasoningEffort, ResponseFormat,
+    SafetyCategory, StreamingChunk, ToolChoice,
 };
 use descoped_llm_client::{
     Admission, AimdCore, AimdKey, AimdLimiter, AimdParams, AttemptEndEvent, AttemptOutcome,
@@ -828,6 +828,7 @@ fn operation_from(v: &Value) -> Operation {
         "dispatch" => Operation::Dispatch,
         "dispatch_stream" => Operation::DispatchStream,
         "list_models" => Operation::ListModels,
+        "embed" => Operation::Embed,
         other => panic!("unknown operation {other}"),
     }
 }
@@ -1112,7 +1113,14 @@ fn run_request_decoding_vectors(root: &Path, passed: &mut Vec<String>, failed: &
     let doc = load_json(&root.join("tck/vectors/request-decoding.json"));
     for case in doc["cases"].as_array().unwrap() {
         let id = case["id"].as_str().unwrap().to_string();
-        let res = serde_json::from_value::<LlmRequest>(case["request"].clone());
+        let request = case["request"].clone();
+        let res = match case.get("type").and_then(Value::as_str) {
+            None => serde_json::from_value::<LlmRequest>(request).map(|_| ()),
+            Some("embedding_request") => {
+                serde_json::from_value::<EmbeddingRequest>(request).map(|_| ())
+            }
+            Some(other) => panic!("{id}: unknown type {other}"),
+        };
         if res.is_ok() == case["expected"]["ok"].as_bool().unwrap() {
             passed.push(id);
         } else {
@@ -1181,6 +1189,10 @@ async fn run_cassette_replay_case(case: &Value) -> Result<(), String> {
                     .await
                     .map(|_| None),
                 "list_models" => replayer.list_models(&cancel).await.map(|_| None),
+                "embed" => {
+                    let request = serde_json::from_value(step["request"].clone()).unwrap();
+                    replayer.embed(request, &cancel).await.map(|_| None)
+                }
                 other => return Err(format!("step {i}: unknown op {other}")),
             };
         match (
@@ -1604,6 +1616,53 @@ async fn execute_wire_scenario(
 
     let mode = sc["mode"].as_str().unwrap();
     let exp = &sc["expected"];
+
+    if mode == "embed" {
+        let request: EmbeddingRequest = serde_json::from_value(sc["request"].clone())
+            .map_err(|e| format!("parse EmbeddingRequest: {e}"))?;
+        let outcome = provider.embed(request, &cancel).await;
+        match exp["outcome"].as_str().unwrap() {
+            "ok" => {
+                let response = outcome.map_err(|e| format!("expected ok, got error: {e:?}"))?;
+                let got = serde_json::to_value(&response).unwrap();
+                let want =
+                    serde_json::from_value::<EmbeddingResponse>(exp["embedding_response"].clone())
+                        .map_err(|e| format!("parse expected EmbeddingResponse: {e}"))?;
+                if response != want {
+                    return Err(format!(
+                        "embedding response mismatch\ngot: {got}\nexp: {}",
+                        exp["embedding_response"]
+                    ));
+                }
+            }
+            "error" => {
+                let err = outcome
+                    .err()
+                    .ok_or_else(|| "expected error, got ok embeddings".to_string())?;
+                verify_expected_error(&err, &exp["error"])?;
+            }
+            other => return Err(format!("unknown expected outcome {other}")),
+        }
+        check_observer(&recorder, &sc["expected"], secret.as_deref())?;
+        check_retry_parts(
+            &sc["expected"],
+            scripted_policy.as_deref(),
+            limiter_events.as_deref(),
+        )?;
+
+        let verify: Value = http
+            .post(format!("{server_url}/__tck/session/{sid}/verify"))
+            .send()
+            .await
+            .map_err(|e| format!("verify HTTP error: {e}"))?
+            .json()
+            .await
+            .map_err(|e| format!("verify JSON error: {e}"))?;
+        if verify["ok"].as_bool() != Some(true) {
+            return Err(format!("tck/server wire verification failed: {verify}"));
+        }
+        return Ok(());
+    }
 
     if mode == "list_models" {
         let list_outcome = provider.list_models(&cancel).await;

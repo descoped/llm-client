@@ -693,6 +693,13 @@
         "sampling": {}
       },
       "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/request/err-embedding-unknown-key",
+      "description": "The JSON form of an EmbeddingRequest with an unknown key is refused",
+      "type": "embedding_request",
+      "request": { "model": "any-model", "inputs": ["Hello"], "input": "Hello" },
+      "expected": { "ok": false }
     }
   ]
 }

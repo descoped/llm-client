@@ -1,6 +1,6 @@
 use crate::adapters::{
-    encode_path_segment, encode_query_value, extract_single_system_text, non_empty, put,
-    token_count,
+    embeddings, encode_path_segment, encode_query_value, extract_single_system_text, non_empty,
+    put, token_count,
 };
 use crate::aggregator::push_to_last_text;
 use crate::credential::{ProviderAuthMode, ProviderCredential};
@@ -14,9 +14,9 @@ use crate::provider::{
 };
 use crate::sse::SseEvent;
 use crate::types::{
-    Citation, ComputerEnvironment, ContentBlock, FinishReason, LlmRequest, LlmResponse,
-    MediaSource, ModelInfo, ProviderCapability, ProviderTool, ReasoningEffort, ResponseFormat,
-    Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice,
+    Citation, ComputerEnvironment, ContentBlock, EmbeddingRequest, EmbeddingResponse, FinishReason,
+    LlmRequest, LlmResponse, MediaSource, ModelInfo, ProviderCapability, ProviderTool,
+    ReasoningEffort, ResponseFormat, Role, SafetyCategory, StreamingChunk, TokenUsage, ToolChoice,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -62,6 +62,7 @@ impl GeminiProvider {
                 ProviderCapability::CodeExecution,
                 ProviderCapability::ComputerUse,
                 ProviderCapability::FileSearch,
+                ProviderCapability::Embeddings,
             ])
         });
         let egress = HttpEgress::new(options, &profile)?;
@@ -121,6 +122,12 @@ impl GeminiProvider {
         }
     }
 
+    fn embeddings_url(&self, model: &str) -> String {
+        let base = self.profile.base_url().unwrap_or(GEMINI_DEFAULT_BASE_URL);
+        let encoded_model = encode_path_segment(model);
+        format!("{base}/v1beta/models/{encoded_model}:batchEmbedContents")
+    }
+
     fn models_url(&self, page_token: Option<&str>) -> String {
         let base = self.profile.base_url().unwrap_or(GEMINI_DEFAULT_BASE_URL);
         match page_token {
@@ -157,6 +164,27 @@ impl GeminiProvider {
 
 #[async_trait::async_trait]
 impl LlmProvider for GeminiProvider {
+    async fn embed(
+        &self,
+        request: EmbeddingRequest,
+        cancel: &CancellationToken,
+    ) -> Result<EmbeddingResponse, LlmProviderError> {
+        let agent_platform = self.credential.expose_gcp_adc().is_some();
+        embeddings::preflight_embed(self, &request, agent_platform, cancel)?;
+        let body = embeddings::gemini_body(&request);
+        let url = self.embeddings_url(&request.model);
+        self.egress
+            .unary(
+                cancel,
+                &CallSpec::embed(&request.model),
+                |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
+                |resp| classify_gemini_error(resp, &request.model),
+                |raw_body| embeddings::parse_gemini(raw_body, &request),
+                |response| response.usage.map(Into::into),
+            )
+            .await
+    }
+
     fn name(&self) -> &str {
         self.profile.id()
     }
@@ -1105,7 +1133,6 @@ fn classify_gemini_error(resp: &ErrorResponse<'_>, model: &str) -> LlmProviderEr
         let lower = msg.to_ascii_lowercase();
         if resp.status == 400
             && err_status == "INVALID_ARGUMENT"
-            && lower.contains("input token count")
             && lower.contains("exceeds the maximum number of tokens")
         {
             return LlmProviderError::ContextExceeded {

@@ -36,7 +36,7 @@
           "pattern": "^[a-z0-9][a-z0-9._/-]*$"
         },
         "description": { "type": "string", "minLength": 1 },
-        "mode": { "enum": ["unary", "stream", "list_models"] },
+        "mode": { "enum": ["unary", "stream", "list_models", "embed"] },
         "profile": {
           "type": "object",
           "additionalProperties": false,
@@ -140,6 +140,7 @@
           "properties": {
             "outcome": { "enum": ["ok", "error", "abandoned"] },
             "response": { "type": "object" },
+            "embedding_response": { "$ref": "#/$defs/EmbeddingResponse" },
             "models": {
               "type": "array",
               "items": {
@@ -231,7 +232,7 @@
                 "additionalProperties": false,
                 "required": ["operation", "provider", "provider_kind"],
                 "properties": {
-                  "operation": { "enum": ["dispatch", "dispatch_stream", "list_models"] },
+                  "operation": { "enum": ["dispatch", "dispatch_stream", "list_models", "embed"] },
                   "provider": { "type": "string" },
                   "provider_kind": { "type": "string" },
                   "model": { "type": "string" }
@@ -259,7 +260,7 @@
                     "type": "object",
                     "additionalProperties": false,
                     "properties": {
-                      "operation": { "enum": ["dispatch", "dispatch_stream", "list_models"] },
+                      "operation": { "enum": ["dispatch", "dispatch_stream", "list_models", "embed"] },
                       "provider": { "type": "string" },
                       "provider_kind": { "$ref": "provider-profile.schema.json#/$defs/ProviderKind" },
                       "model": { "type": "string" },
@@ -283,7 +284,7 @@
                   "type": "object",
                   "additionalProperties": false,
                   "properties": {
-                    "operation": { "enum": ["dispatch", "dispatch_stream", "list_models"] },
+                    "operation": { "enum": ["dispatch", "dispatch_stream", "list_models", "embed"] },
                     "provider": { "type": "string" },
                     "provider_kind": { "type": "string" },
                     "model": { "type": "string" },
@@ -300,6 +301,26 @@
             }
           }
         }
+      }
+    },
+    "EmbeddingResponse": {
+      "type": "object",
+      "description": "Spec §7.2 and §8.2: the whole EmbeddingResponse, compared exactly.",
+      "additionalProperties": false,
+      "required": ["embeddings"],
+      "properties": {
+        "embeddings": {
+          "type": "array",
+          "items": { "type": "array", "items": { "type": "number" } }
+        },
+        "model": { "type": "string" },
+        "usage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["input_tokens"],
+          "properties": { "input_tokens": { "type": "integer", "minimum": 0 } }
+        },
+        "upstream_route": { "$ref": "streaming-chunk.schema.json#/$defs/UpstreamRoute" }
       }
     },
     "HttpExchange": {
@@ -589,7 +610,8 @@
           "enum": [
             "dispatch",
             "dispatch_stream",
-            "list_models"
+            "list_models",
+            "embed"
           ]
         },
         "provider": {
@@ -659,7 +681,8 @@
               "enum": [
                 "dispatch",
                 "dispatch_stream",
-                "list_models"
+                "list_models",
+                "embed"
               ]
             },
             "provider": {

@@ -8,7 +8,8 @@ use crate::profile::ProviderKind;
 use crate::provider::{ChunkStream, LlmProvider};
 use crate::retry::RetrySource;
 use crate::types::{
-    LlmRequest, LlmResponse, ModelInfo, ProviderCapability, StreamingChunk, TokenUsage,
+    EmbeddingRequest, EmbeddingResponse, LlmRequest, LlmResponse, ModelInfo, ProviderCapability,
+    StreamingChunk, TokenUsage,
 };
 use futures_core::Stream;
 use reqwest::header::HeaderMap;
@@ -37,6 +38,7 @@ pub enum Operation {
     Dispatch,
     DispatchStream,
     ListModels,
+    Embed,
 }
 
 /// The wait the retry policy decided on after an attempt (§6.2).
@@ -94,7 +96,8 @@ pub struct CallEndEvent {
     /// Streaming only: start of the call to the first output chunk.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ttft_ms: Option<u64>,
-    /// `dispatch` and `dispatch_stream` with outcome `ok`: the `usage` of the response the call produced.
+    /// With outcome `ok`: the `usage` of the response the call produced; for `embed`, its input tokens.
+    /// Absent for `list_models`, and for `embed` when the provider reports no count.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<TokenUsage>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -328,6 +331,19 @@ impl LlmProvider for ObservedProvider {
             .scope(Arc::clone(&call.state), self.inner.list_models(cancel))
             .await;
         call.finish_result(&result, |_| None);
+        result
+    }
+
+    async fn embed(
+        &self,
+        request: EmbeddingRequest,
+        cancel: &CancellationToken,
+    ) -> Result<EmbeddingResponse, LlmProviderError> {
+        let mut call = self.begin(Operation::Embed, Some(request.model.clone()));
+        let result = CALL
+            .scope(Arc::clone(&call.state), self.inner.embed(request, cancel))
+            .await;
+        call.finish_result(&result, |response| response.usage.map(Into::into));
         result
     }
 }
