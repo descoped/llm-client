@@ -2,6 +2,7 @@ package io.descoped.llm.client.cassette;
 
 import io.descoped.llm.client.CancellationToken;
 import io.descoped.llm.client.Embedder;
+import io.descoped.llm.client.ImageGenerator;
 import io.descoped.llm.client.LlmProvider;
 import io.descoped.llm.client.LlmRequest;
 import io.descoped.llm.client.LlmResponse;
@@ -99,6 +100,12 @@ public final class RecordingProvider implements LlmProvider {
     @Override
     public Optional<Transcriber> transcriber() {
         return inner.transcriber();
+    }
+
+    /** {@inheritDoc} It is the inner provider's: its calls are not recorded. */
+    @Override
+    public Optional<ImageGenerator> imageGenerator() {
+        return inner.imageGenerator();
     }
 
     @Override

@@ -200,16 +200,6 @@ final class Transcriptions {
         return JsonValue.array(texts.stream().<JsonValue>map(JsonValue::of).toList());
     }
 
-    static JsonValue.JsonObject readAnswer(byte[] body) {
-        try {
-            return JsonCodec.parse(body)
-                    .asObject()
-                    .orElseThrow(() -> malformed("the transcription answer is not a JSON object"));
-        } catch (IllegalArgumentException ex) {
-            throw malformed("invalid transcription JSON: " + ex.getMessage());
-        }
-    }
-
     /** The transcript in an answer of OpenAI's dialect; the caller has handled an error object. */
     static TranscriptionResponse readOpenAi(
             JsonValue.JsonObject answer, @Nullable UpstreamRoute route) {
@@ -217,14 +207,14 @@ final class Transcriptions {
                 answer.getString("text")
                         .orElseThrow(() -> malformed("the transcription answer has no text"));
         List<String> languages =
-                entries(answer, "languages").stream()
+                AdapterSupport.entries(answer, "languages").stream()
                         .flatMap(entry -> AdapterSupport.nonEmpty(entry, "code").stream())
                         .toList();
         if (languages.isEmpty()) {
             languages = AdapterSupport.nonEmpty(answer, "language").stream().toList();
         }
         List<TranscriptSegment> segments =
-                entries(answer, "segments").stream()
+                AdapterSupport.entries(answer, "segments").stream()
                         .map(
                                 entry ->
                                         new TranscriptSegment(
@@ -240,7 +230,7 @@ final class Transcriptions {
                                                 null))
                         .toList();
         List<TranscriptWord> words =
-                entries(answer, "words").stream()
+                AdapterSupport.entries(answer, "words").stream()
                         .map(
                                 entry ->
                                         word(
@@ -276,35 +266,15 @@ final class Transcriptions {
      */
     static TranscriptionResponse readGemini(
             byte[] body, Function<@Nullable String, FinishReason> finishReason) {
-        JsonValue.JsonObject answer = readAnswer(body);
-        List<JsonValue.JsonObject> candidates = entries(answer, "candidates");
-        Optional<JsonValue.JsonObject> candidate = candidates.stream().findFirst();
-        String reason =
-                candidate.isPresent()
-                        ? AdapterSupport.nonEmpty(candidate.get(), "finishReason").orElse(null)
-                        : answer.getObject("promptFeedback")
-                                .flatMap(feedback -> AdapterSupport.nonEmpty(feedback, "blockReason"))
-                                .orElseThrow(
-                                        () ->
-                                                malformed(
-                                                        "the transcription answer has no"
-                                                                + " candidate"));
-        switch (finishReason.apply(reason)) {
-            case FinishReason.Filtered(var category) ->
-                    throw new LlmProviderError.Filtered(category).toException();
-            case FinishReason.MaxTokens _ ->
-                    throw malformed("the transcript is cut off at the model's output limit");
-            case FinishReason.EndTurn _,
-                    FinishReason.StopSequence _,
-                    FinishReason.ToolUse _,
-                    FinishReason.Paused _ -> {}
-        }
+        JsonValue.JsonObject answer = AdapterSupport.readAnswer(body, "transcription");
+        JsonValue.JsonObject candidate =
+                AdapterSupport.finishedGeminiCandidate(answer, "transcription", finishReason);
         List<TranscriptSegment> segments = new ArrayList<>();
         List<TranscriptWord> words = new ArrayList<>();
         List<JsonValue.JsonObject> parts =
                 candidate
-                        .flatMap(found -> found.getObject("content"))
-                        .map(content -> entries(content, "parts"))
+                        .getObject("content")
+                        .map(content -> AdapterSupport.entries(content, "parts"))
                         .orElse(List.of());
         for (JsonValue.JsonObject part : parts) {
             Optional<JsonValue.JsonObject> transcription = part.getObject("audioTranscription");
@@ -325,7 +295,7 @@ final class Transcriptions {
                             null,
                             speaker,
                             AdapterSupport.nonEmpty(heard, "languageCode").orElse(null)));
-            for (JsonValue.JsonObject entry : entries(heard, "words")) {
+            for (JsonValue.JsonObject entry : AdapterSupport.entries(heard, "words")) {
                 words.add(
                         word(entry, offset(entry, "startOffset"), offset(entry, "endOffset"), speaker));
             }
@@ -335,9 +305,6 @@ final class Transcriptions {
                         .map(TranscriptSegment::language)
                         .filter(Objects::nonNull)
                         .collect(Collectors.toCollection(LinkedHashSet::new));
-        JsonValue.JsonObject counts =
-                answer.getObject("usageMetadata")
-                        .orElseGet(() -> JsonValue.objectBuilder().build());
         return new TranscriptionResponse(
                 segments.stream()
                         .map(TranscriptSegment::text)
@@ -349,8 +316,8 @@ final class Transcriptions {
                 AdapterSupport.nonEmpty(answer, "modelVersion").orElse(null),
                 usage(
                         null,
-                        sumOf(counts, "promptTokenCount", "toolUsePromptTokenCount"),
-                        sumOf(counts, "candidatesTokenCount", "thoughtsTokenCount")),
+                        AdapterSupport.geminiInputTokens(answer),
+                        AdapterSupport.geminiOutputTokens(answer)),
                 null);
     }
 
@@ -370,14 +337,6 @@ final class Transcriptions {
             throw malformed("the transcript names no speaker, which was asked for");
         }
         return response;
-    }
-
-    /** The objects of a list; another entry is an empty object, so what it lacks is refused. */
-    private static List<JsonValue.JsonObject> entries(JsonValue.JsonObject object, String key) {
-        return object.getArray(key).stream()
-                .flatMap(array -> array.elements().stream())
-                .map(entry -> entry.asObject().orElseGet(() -> JsonValue.objectBuilder().build()))
-                .toList();
     }
 
     /** Seconds as a JSON number; {@code null} when there is none. */
@@ -423,15 +382,6 @@ final class Transcriptions {
                 .or(() -> AdapterSupport.nonEmpty(entry, "speaker"))
                 .or(() -> AdapterSupport.tokenCount(entry, "speaker").map(String::valueOf))
                 .orElse(null);
-    }
-
-    /** The sum of two counts, or {@code null} when there is neither. */
-    private static @Nullable Long sumOf(JsonValue.JsonObject counts, String one, String other) {
-        Optional<Long> first = AdapterSupport.tokenCount(counts, one);
-        Optional<Long> second = AdapterSupport.tokenCount(counts, other);
-        return first.isEmpty() && second.isEmpty()
-                ? null
-                : AdapterSupport.sumTokenCounts(first.orElse(0L), second.orElse(0L));
     }
 
     private static @Nullable TranscriptionUsage usage(

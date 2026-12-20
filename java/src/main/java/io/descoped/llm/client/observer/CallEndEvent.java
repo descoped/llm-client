@@ -22,8 +22,8 @@ import org.jspecify.annotations.Nullable;
  * @param ttftMs streaming only: milliseconds from the start of the call to the first output chunk,
  *     or {@code null} when none arrived
  * @param usage with outcome {@link CallOutcome#OK}: the usage of the response the call produced,
- *     for {@code embed} its input tokens; {@code null} for {@code list_models}, and for {@code embed}
- *     and {@code transcribe} when the provider reports no tokens
+ *     for {@code embed} its input tokens; {@code null} for {@code list_models}, and for the
+ *     other calls that are no chat when the provider reports no tokens
  * @param audioSeconds {@code transcribe} only: the length of the recording, or {@code null} when the
  *     provider does not report it
  * @param errorKind the closed {@code LlmProviderError} kind when {@code outcome} is

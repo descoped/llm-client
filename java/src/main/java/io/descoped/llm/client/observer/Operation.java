@@ -11,7 +11,9 @@ public enum Operation {
     /** {@code embed}. */
     EMBED("embed"),
     /** {@code transcribe}. */
-    TRANSCRIBE("transcribe");
+    TRANSCRIBE("transcribe"),
+    /** {@code generate_image}. */
+    GENERATE_IMAGE("generate_image");
 
     private final String wireValue;
 

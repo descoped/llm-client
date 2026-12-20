@@ -89,6 +89,19 @@ class WellFormedTextTest {
     }
 
     @Test
+    void loneSurrogateInThePromptOfAnImageIsConfiguration() throws Exception {
+        try (LlmProvider provider = LlmProviders.openaiCompatible(CLOSED)) {
+            assertInstanceOf(
+                    LlmProviderError.Configuration.class,
+                    errorOf(
+                            () ->
+                                    provider.imageGenerator()
+                                            .orElseThrow()
+                                            .generateImage(new ImageRequest("m", LONE))));
+        }
+    }
+
+    @Test
     void loneSurrogateInAPathSegmentOrQueryValueIsConfiguration() throws Exception {
         try (LlmProvider provider = LlmProviders.gemini("key", CLOSED, null)) {
             LlmRequest req = request("g-" + LONE, Message.user("hi"));

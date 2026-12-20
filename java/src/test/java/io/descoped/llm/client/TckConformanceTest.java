@@ -70,6 +70,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
@@ -1207,6 +1208,7 @@ final class TckConformanceTest {
                     case "llm_request" -> LlmRequest.fromJson(c.get("request"));
                     case "embedding_request" -> EmbeddingRequest.fromJson(c.get("request"));
                     case "transcription_request" -> TranscriptionRequest.fromJson(c.get("request"));
+                    case "image_request" -> ImageRequest.fromJson(c.get("request"));
                     case String other ->
                             throw new IllegalStateException(id + ": unknown type " + other);
                 }
@@ -1894,6 +1896,60 @@ final class TckConformanceTest {
             return;
         }
 
+        if ("generate_image".equals(mode)) {
+            ImageResponse drawn = null;
+            LlmProviderError imageErr = null;
+            try (ProviderCredential _ = credential;
+                    LlmProvider provider =
+                            LlmProviders.create(profile, credential, optsBuilder.build())) {
+                // Taken before the provider is closed: closing must end it too.
+                Optional<ImageGenerator> generator = provider.imageGenerator();
+                if (generator.isEmpty() != "absent".equals(outcome)) {
+                    throw new AssertionError("image generator: " + generator);
+                }
+                if (generator.isEmpty()) {
+                    return;
+                }
+                closeAfter(provider, closeAfterMs);
+                drawn =
+                        generator.get()
+                                .generateImage(ImageRequest.fromJson(sc.get("request")), cancel);
+            } catch (LlmProviderException ex) {
+                imageErr = ex.error();
+            } finally {
+                if (cancelThread != null) {
+                    cancelThread.interrupt();
+                }
+            }
+
+            switch (outcome) {
+                case "ok" -> {
+                    if (imageErr != null) {
+                        throw new AssertionError("expected ok, got error: " + imageErr);
+                    }
+                    JsonValue got = imagesJson(drawn);
+                    if (!got.equals(exp.get("image_response"))) {
+                        throw new AssertionError(
+                                "image response\ngot: "
+                                        + got
+                                        + "\nexp: "
+                                        + exp.get("image_response"));
+                    }
+                }
+                case "error" -> {
+                    if (imageErr == null) {
+                        throw new AssertionError("expected error, got " + imagesJson(drawn));
+                    }
+                    verifyExpectedError(imageErr, exp.getObject("error").orElseThrow());
+                }
+                default -> throw new IllegalStateException("Unknown expected outcome: " + outcome);
+            }
+            verifyObserver(recorder, expObserver, secret);
+            verifyRetryParts(exp, scripted, recording);
+            verifyServerSession(controlHttp, serverUrl, sid);
+            return;
+        }
+
         LlmRequest request = LlmRequest.fromJson(sc.get("request"));
         List<StreamingChunk> received = new ArrayList<>();
         LlmResponse actualResp = null;
@@ -2284,6 +2340,36 @@ final class TckConformanceTest {
         return JsonValue.fromJava(json);
     }
 
+    /** The answer as the cases write it. */
+    private static JsonValue imagesJson(ImageResponse response) {
+        ImageUsage usage = response.usage();
+        return JsonValue.fromJava(
+                present(
+                        "images",
+                        response.images().stream()
+                                .map(
+                                        image ->
+                                                present(
+                                                        "media_type",
+                                                        image.mediaType(),
+                                                        "data",
+                                                        Base64.getEncoder()
+                                                                .encodeToString(image.data())))
+                                .toList(),
+                        "model",
+                        response.model(),
+                        "usage",
+                        usage == null
+                                ? null
+                                : present(
+                                        "input_tokens", usage.inputTokens(),
+                                        "output_tokens", usage.outputTokens()),
+                        "upstream_route",
+                        response.upstreamRoute() == null
+                                ? null
+                                : response.upstreamRoute().toJson()));
+    }
+
     /** The pairs of name and value whose value is not null. */
     private static Map<String, Object> present(Object... pairs) {
         Map<String, Object> map = new LinkedHashMap<>();
@@ -2375,6 +2461,12 @@ final class TckConformanceTest {
                     throw new AssertionError("model mismatch: got " + model + ", exp " + m.get());
                 }
             }
+            case LlmProviderError.Filtered(var reason) -> {
+                if (!reason.toJson().equals(expErr.get("reason"))) {
+                    throw new AssertionError(
+                            "reason mismatch: got " + reason + ", exp " + expErr.get("reason"));
+                }
+            }
             case LlmProviderError.Transient(var status, var detail) -> {
                 Optional<Long> s = expErr.getLong("status");
                 if (s.isPresent() && status != s.get().intValue()) {
@@ -2416,7 +2508,6 @@ final class TckConformanceTest {
             }
             case LlmProviderError.Cancelled _,
                     LlmProviderError.Configuration _,
-                    LlmProviderError.Filtered _,
                     LlmProviderError.Parse _,
                     LlmProviderError.Http _,
                     LlmProviderError.Internal _ -> {}

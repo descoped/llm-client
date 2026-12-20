@@ -528,10 +528,12 @@ final class SecurityAndRegressionTest {
             LlmCassette cassette;
             Embedder embedder;
             Transcriber transcriber;
+            ImageGenerator imageGenerator;
             try (RecordingProvider recorder =
                     new RecordingProvider(LlmProviders.create(profile, null))) {
                 embedder = recorder.embedder().orElseThrow();
                 transcriber = recorder.transcriber().orElseThrow();
+                imageGenerator = recorder.imageGenerator().orElseThrow();
                 liveResp = recorder.dispatch(req, cancel);
                 cassette = recorder.toCassette("local-echo");
             }
@@ -547,6 +549,11 @@ final class SecurityAndRegressionTest {
                     assertThrows(
                             LlmProviderException.class, () -> transcriber.transcribe(recording));
             assertEquals("configuration", closedToo.error().kind());
+            ImageRequest image = new ImageRequest("m", "a circle");
+            LlmProviderException closedAsWell =
+                    assertThrows(
+                            LlmProviderException.class, () -> imageGenerator.generateImage(image));
+            assertEquals("configuration", closedAsWell.error().kind());
 
             // Round-trip cassette through JSON.
             LlmCassette reparsed = LlmCassette.fromJson(JsonCodec.parse(JsonCodec.stringify(cassette.toJson())));

@@ -12,17 +12,12 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
 /**
  * Normative pre-flight guards executed before any outbound HTTP call ({@code spec/v0.1.md} §2.5).
  */
 public final class Preflight {
-    /** An image media type: {@code image/} and a subtype in RFC 6838's characters. */
-    private static final Pattern IMAGE_MEDIA_TYPE =
-            Pattern.compile("image/[A-Za-z0-9!#$&^_.+-]+");
-
     private Preflight() {}
 
     /**
@@ -370,7 +365,7 @@ public final class Preflight {
                 requireUser(role);
                 switch (source) {
                     case MediaSource.Base64(var mediaType, _) -> {
-                        if (!IMAGE_MEDIA_TYPE.matcher(mediaType).matches()) {
+                        if (!AdapterSupport.isImageType(mediaType)) {
                             throw new LlmProviderError.Configuration(
                                             "an image must have an image media type, such as image/png")
                                     .toException();

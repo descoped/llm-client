@@ -9,6 +9,9 @@ import io.descoped.llm.client.Embedder;
 import io.descoped.llm.client.EmbeddingRequest;
 import io.descoped.llm.client.EmbeddingResponse;
 import io.descoped.llm.client.FinishReason;
+import io.descoped.llm.client.ImageGenerator;
+import io.descoped.llm.client.ImageRequest;
+import io.descoped.llm.client.ImageResponse;
 import io.descoped.llm.client.LlmProvider;
 import io.descoped.llm.client.LlmRequest;
 import io.descoped.llm.client.LlmResponse;
@@ -397,6 +400,14 @@ public final class GeminiProvider implements LlmProvider {
                 : Optional.empty();
     }
 
+    /** {@inheritDoc} Empty when the credential is {@code gcp_adc}. */
+    @Override
+    public Optional<ImageGenerator> imageGenerator() {
+        return vertexTarget == null
+                ? Optional.of(new HttpImageGenerator(new Calls()))
+                : Optional.empty();
+    }
+
     @Override
     public void close() {
         if (closed.compareAndSet(false, true)) {
@@ -408,8 +419,11 @@ public final class GeminiProvider implements LlmProvider {
         }
     }
 
-    /** The provider as its embedder and its transcriber see it. */
-    private final class Calls implements HttpEmbedder.Connection, HttpTranscriber.Connection {
+    /** The provider as its embedder, its transcriber and its image generator see it. */
+    private final class Calls
+            implements HttpEmbedder.Connection,
+                    HttpTranscriber.Connection,
+                    HttpImageGenerator.Connection {
         @Override
         public ProviderKind kind() {
             return profile.kind();
@@ -479,6 +493,27 @@ public final class GeminiProvider implements LlmProvider {
         @Override
         public TranscriptionResponse readTranscript(byte[] body, String model) {
             return Transcriptions.readGemini(body, GeminiProvider::mapFinishReason);
+        }
+
+        @Override
+        public URI imageUri(ImageRequest request) {
+            return endpointUri(request.model(), false);
+        }
+
+        @Override
+        public byte[] imageBody(ImageRequest request) {
+            return Images.geminiBody(request);
+        }
+
+        @Override
+        public LlmProviderError classifyImageError(
+                HttpEgress.ErrorResponse resp, String model) {
+            return classifyError(resp, model);
+        }
+
+        @Override
+        public ImageResponse readImages(byte[] body, String model) {
+            return Images.readGemini(body, GeminiProvider::mapFinishReason);
         }
     }
 

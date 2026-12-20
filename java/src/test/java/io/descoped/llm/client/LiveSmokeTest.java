@@ -31,6 +31,8 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -100,6 +102,8 @@ final class LiveSmokeTest {
      *     embeddings (Anthropic)
      * @param transcriptionModel the model of the {@code transcription} check; null where the provider
      *     has no speech to text (Anthropic)
+     * @param imageModel the model of the {@code image} check; null where the provider makes no images
+     *     (Anthropic)
      */
     private record EdgeVendor(
             ProviderKind kind,
@@ -119,7 +123,8 @@ final class LiveSmokeTest {
             boolean cacheGuaranteed,
             boolean reasoningOptional,
             @Nullable String embeddingModel,
-            @Nullable String transcriptionModel) {}
+            @Nullable String transcriptionModel,
+            @Nullable String imageModel) {}
 
     /** What a vendor returns with its reasoning that it checks again when the reply is replayed. */
     private enum ThinkingProof {
@@ -153,6 +158,7 @@ final class LiveSmokeTest {
                     true,
                     false,
                     null,
+                    null,
                     null);
 
     private static final EdgeVendor OPENAI_EDGES =
@@ -174,7 +180,8 @@ final class LiveSmokeTest {
                     false,
                     true,
                     "text-embedding-3-small",
-                    "gpt-transcribe");
+                    "gpt-transcribe",
+                    "gpt-image-2.5-flare");
 
     private static final EdgeVendor GEMINI_EDGES =
             new EdgeVendor(
@@ -196,7 +203,8 @@ final class LiveSmokeTest {
                     false,
                     false,
                     "gemini-embedding-2",
-                    "gemini-transcribe-1");
+                    "gemini-transcribe-1",
+                    "gemini-3.1-flash-lite-image");
 
     private static final EdgeVendor OPENROUTER_EDGES =
             new EdgeVendor(
@@ -218,7 +226,8 @@ final class LiveSmokeTest {
                     false,
                     true,
                     "openai/text-embedding-3-small",
-                    "elevenlabs/scribe-v2");
+                    "elevenlabs/scribe-v2",
+                    "openai/gpt-image-2.5-flare");
 
     /** The edge checks the loopback self-test runs for a provider kind, if it has them. */
     private static Optional<EdgeVendor> edgeVendor(ProviderKind kind) {
@@ -1389,7 +1398,8 @@ final class LiveSmokeTest {
      * Runs the edge checks of {@code vendor} in order: {@code unicode}, {@code reasoning}, {@code
      * max_tokens}, {@code sampling}, {@code structured_reasoning}, {@code tool_choice_required},
      * {@code parallel_tools}, {@code stream_tool}, {@code thinking_replay}, {@code cancel_stream},
-     * {@code embeddings}, {@code transcription}, {@code error_unknown_model} and {@code error_bad_key}.
+     * {@code embeddings}, {@code transcription}, {@code image}, {@code error_unknown_model} and
+     * {@code error_bad_key}.
      */
     private static void runEdges(
             EdgeVendor vendor,
@@ -1855,6 +1865,11 @@ final class LiveSmokeTest {
             transcription(recorded, vendor.transcriptionModel(), targetName, model);
         }
 
+        // image: one image from a text, and that image changed.
+        if (vendor.imageModel() != null) {
+            image(recorded, vendor.imageModel(), targetName, model);
+        }
+
         // error_unknown_model and error_bad_key: vendor refusals surface as status errors.
         LlmRequest unknownModelReq =
                 LlmRequest.builder(vendor.unknownModel(), List.of(Message.user(PONG_PROMPT)), 16)
@@ -1980,6 +1995,53 @@ final class LiveSmokeTest {
                         Objects.requireNonNullElse(usage.inputTokens(), 0L),
                         Objects.requireNonNullElse(usage.outputTokens(), 0L),
                         0));
+    }
+
+    private static void image(
+            LlmProvider provider, String imageModel, String targetName, String model) {
+        ImageGenerator generator =
+                provider.imageGenerator()
+                        .orElseThrow(
+                                () ->
+                                        edgeFailure(
+                                                targetName,
+                                                "image",
+                                                "the provider gives out no image generator"));
+        List<MediaSource> made = List.of();
+        List<TokenUsage> usages = new ArrayList<>();
+        for (String field : List.of("image_prompt", "image_edit_prompt")) {
+            ImageRequest.Builder request =
+                    ImageRequest.builder(imageModel, smokeMedia().getString(field).orElseThrow())
+                            .images(made)
+                            .outputFormat(ImageFormat.JPEG);
+            if (provider.kind() != ProviderKind.GEMINI) {
+                request.quality("low");
+            }
+            ImageResponse resp;
+            try {
+                resp = generator.generateImage(request.build());
+            } catch (LlmProviderException e) {
+                throw edgeFailure(targetName, "image", field + " failed: " + e.getMessage(), e);
+            }
+            GeneratedImage image = resp.images().getFirst();
+            assertTrue(
+                    "image/jpeg".equals(image.mediaType())
+                            && HexFormat.of().formatHex(image.data()).startsWith("ffd8ff"),
+                    () -> targetName + "/image: " + field + ": not a JPEG: " + image);
+            made =
+                    List.of(
+                            MediaSource.base64(
+                                    image.mediaType(),
+                                    Base64.getEncoder().encodeToString(image.data())));
+            ImageUsage usage = resp.usage();
+            assertNotNull(usage, targetName + "/image: no usage");
+            usages.add(
+                    new TokenUsage(
+                            Objects.requireNonNullElse(usage.inputTokens(), 0L),
+                            Objects.requireNonNullElse(usage.outputTokens(), 0L),
+                            0));
+        }
+        reportOk(targetName, model, "image", usages.toArray(TokenUsage[]::new));
     }
 
     private static double cosine(float[] a, float[] b) {

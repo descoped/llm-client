@@ -146,6 +146,15 @@ public interface LlmProvider extends AutoCloseable {
         return Optional.empty();
     }
 
+    /**
+     * Returns the provider's image models ({@code spec/v0.1.md} §7.4).
+     *
+     * @return the image generator, or empty when the provider has none
+     */
+    default Optional<ImageGenerator> imageGenerator() {
+        return Optional.empty();
+    }
+
     /** Releases underlying transport resources if any. */
     @Override
     default void close() {}

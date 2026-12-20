@@ -8,6 +8,9 @@ import io.descoped.llm.client.Embedder;
 import io.descoped.llm.client.EmbeddingRequest;
 import io.descoped.llm.client.EmbeddingResponse;
 import io.descoped.llm.client.FinishReason;
+import io.descoped.llm.client.ImageGenerator;
+import io.descoped.llm.client.ImageRequest;
+import io.descoped.llm.client.ImageResponse;
 import io.descoped.llm.client.LlmProvider;
 import io.descoped.llm.client.LlmRequest;
 import io.descoped.llm.client.LlmResponse;
@@ -406,6 +409,11 @@ public final class OpenAiChatProvider implements LlmProvider {
     }
 
     @Override
+    public Optional<ImageGenerator> imageGenerator() {
+        return Optional.of(new HttpImageGenerator(new Calls()));
+    }
+
+    @Override
     public void close() {
         if (closed.compareAndSet(false, true)) {
             try {
@@ -416,8 +424,11 @@ public final class OpenAiChatProvider implements LlmProvider {
         }
     }
 
-    /** The provider as its embedder and its transcriber see it. */
-    private final class Calls implements HttpEmbedder.Connection, HttpTranscriber.Connection {
+    /** The provider as its embedder, its transcriber and its image generator see it. */
+    private final class Calls
+            implements HttpEmbedder.Connection,
+                    HttpTranscriber.Connection,
+                    HttpImageGenerator.Connection {
         @Override
         public ProviderKind kind() {
             return profile.kind();
@@ -496,6 +507,34 @@ public final class OpenAiChatProvider implements LlmProvider {
         @Override
         public TranscriptionResponse readTranscript(byte[] body, String model) {
             return parseTranscript(body, model, dialect == ChatDialect.OPENROUTER);
+        }
+
+        @Override
+        public URI imageUri(ImageRequest request) {
+            return endpointUri(
+                    dialect == ChatDialect.OPENROUTER ? "images" : "images/generations");
+        }
+
+        @Override
+        public byte[] imageBody(ImageRequest request) {
+            return switch (dialect) {
+                case OPENROUTER ->
+                        Images.openRouterBody(
+                                request, egress.options().openrouterProviderPreferences());
+                case AZURE -> Images.compatBody(request, false);
+                case GENERIC_COMPAT -> Images.compatBody(request, true);
+            };
+        }
+
+        @Override
+        public LlmProviderError classifyImageError(
+                HttpEgress.ErrorResponse resp, String model) {
+            return Images.refusedPrompt(resp.body()).orElseGet(() -> classifyError(resp, model));
+        }
+
+        @Override
+        public ImageResponse readImages(byte[] body, String model) {
+            return parseImages(body, model, dialect == ChatDialect.OPENROUTER);
         }
     }
 
@@ -955,12 +994,24 @@ public final class OpenAiChatProvider implements LlmProvider {
 
     /** Reads a {@code transcribe} answer of OpenAI's dialect ({@code spec/v0.1.md} §7.3). */
     static TranscriptionResponse parseTranscript(byte[] body, String model, boolean isOpenRouter) {
-        JsonValue.JsonObject answer = Transcriptions.readAnswer(body);
+        JsonValue.JsonObject answer = AdapterSupport.readAnswer(body, "transcription");
         Optional<JsonValue.JsonObject> error = answer.getObject("error");
         if (error.isPresent()) {
             throw classifyErrorObject(error.get(), body, model, isOpenRouter).toException();
         }
         return Transcriptions.readOpenAi(answer, isOpenRouter ? parseOpenRouterRoute(answer) : null);
+    }
+
+    /** Reads a {@code generate_image} answer of OpenAI's dialect ({@code spec/v0.1.md} §7.4). */
+    static ImageResponse parseImages(byte[] body, String model, boolean isOpenRouter) {
+        JsonValue.JsonObject answer = AdapterSupport.readAnswer(body, "image");
+        Optional<JsonValue.JsonObject> error = answer.getObject("error");
+        if (error.isPresent()) {
+            throw Images.refusedPrompt(error.get())
+                    .orElseGet(() -> classifyErrorObject(error.get(), body, model, isOpenRouter))
+                    .toException();
+        }
+        return Images.readOpenAi(answer, isOpenRouter ? parseOpenRouterRoute(answer) : null);
     }
 
     /** Reads an {@code embed} answer of OpenAI's dialect ({@code spec/v0.1.md} §7.2). */
