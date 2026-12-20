@@ -1608,6 +1608,77 @@ export function parseImageRequest(value: unknown): ImageRequest {
   };
 }
 
+/** The audio format of a speech request; `pcm` is 16-bit samples without a header. */
+export type SpeechFormat = "wav" | "pcm" | "mp3";
+
+/** A text to read aloud with `SpeechGenerator.generateSpeech` (`spec/v0.1.md` §7.5). */
+export interface SpeechRequest {
+  readonly model: string;
+  /** The text to read. */
+  readonly input: string;
+  /** Required: the providers' defaults differ. */
+  readonly format: SpeechFormat;
+  /** The provider's name for a voice. */
+  readonly voice?: string;
+  /** How to speak: tone, pace, accent. */
+  readonly instructions?: string;
+  /** How fast, `1` being the model's own pace. */
+  readonly speed?: number;
+  /** Settings of the provider that the request has no field for, by its own names (`spec/v0.1.md` §7). */
+  readonly provider_options?: JsonObject;
+}
+
+/** What the provider counted for one `generateSpeech` call. */
+export interface SpeechUsage {
+  readonly input_tokens?: number;
+  readonly output_tokens?: number;
+}
+
+export interface SpeechResponse {
+  /** Never empty. */
+  readonly audio: Uint8Array;
+  /** As the provider states it, with its parameters, such as `audio/pcm;rate=24000`. */
+  readonly media_type: string;
+  /** The model the provider names in its answer; absent when it names none. */
+  readonly model?: string;
+  /** Absent when the provider reports no count. */
+  readonly usage?: SpeechUsage;
+}
+
+const SPEECH_REQUEST_KEYS = new Set([
+  "model",
+  "input",
+  "format",
+  "voice",
+  "instructions",
+  "speed",
+  "provider_options",
+]);
+const SPEECH_FORMATS = ["wav", "pcm", "mp3"] as const satisfies readonly SpeechFormat[];
+
+export function parseSpeechRequest(value: unknown): SpeechRequest {
+  const label = "SpeechRequest";
+  const obj = assertObject(value, label);
+  rejectUnknownKeys(obj, SPEECH_REQUEST_KEYS, label);
+  const found = requireString(obj, "format", label);
+  const format = SPEECH_FORMATS.find((name) => name === found);
+  if (format === undefined) {
+    throw LlmClientError.configuration(`${label}.format must be one of ${SPEECH_FORMATS.join(", ")}`);
+  }
+  const voice = optionalString(obj, "voice", label);
+  const instructions = optionalString(obj, "instructions", label);
+  const speed = optionalFiniteNumber(obj, "speed", label);
+  return {
+    model: requireString(obj, "model", label),
+    input: requireString(obj, "input", label),
+    format,
+    ...(voice !== undefined ? { voice } : {}),
+    ...(instructions !== undefined ? { instructions } : {}),
+    ...(speed !== undefined ? { speed } : {}),
+    ...providerOptions(obj, label),
+  };
+}
+
 const EMBEDDING_REQUEST_KEYS = new Set([
   "model",
   "inputs",

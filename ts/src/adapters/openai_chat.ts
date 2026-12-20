@@ -17,6 +17,7 @@ import {
   type ClientOptions,
   type Embedder,
   type ImageGenerator,
+  type SpeechGenerator,
   type Transcriber,
   type LlmProvider,
   type ResolvedClientOptions,
@@ -89,6 +90,7 @@ import {
   refusedPrompt,
   refusedPromptIn,
 } from "./images.js";
+import { HttpSpeechGenerator, openAiSpeechBody, readAudio } from "./speech.js";
 import type { CallBody } from "./call_body.js";
 import {
   HttpTranscriber,
@@ -126,6 +128,7 @@ export class OpenAiChatProvider implements LlmProvider {
   readonly embedder: Embedder;
   readonly transcriber: Transcriber;
   readonly imageGenerator: ImageGenerator;
+  readonly speechGenerator: SpeechGenerator;
   #closed = false;
 
   private constructor(
@@ -175,6 +178,20 @@ export class OpenAiChatProvider implements LlmProvider {
       body: (request) => this.#imageBody(request),
       classifyError: (resp, model) => refusedPromptIn(resp.body) ?? this.#classifyError(resp, model),
       read: (raw, { model }) => parseOpenAiImages(raw, model, dialect === "openrouter"),
+    });
+    this.speechGenerator = new HttpSpeechGenerator({
+      kind: profile.kind,
+      egress: this.#egress,
+      isClosed: () => this.#closed,
+      url: () => this.#endpointUrl("audio/speech"),
+      headers: () => this.#buildAuthAndVendorHeaders(),
+      body: (request) =>
+        openAiSpeechBody(
+          request,
+          dialect === "openrouter" ? this.#egress.options.openrouterProviderPreferences : undefined,
+        ),
+      classifyError: (resp, model) => this.#classifyError(resp, model),
+      read: (raw, contentType, { format }) => readAudio(raw, contentType, format),
     });
   }
 
@@ -430,7 +447,8 @@ export class OpenAiChatProvider implements LlmProvider {
       | "audio/transcriptions"
       | "images"
       | "images/generations"
-      | "images/edits",
+      | "images/edits"
+      | "audio/speech",
   ): string {
     switch (this.#dialect) {
       case "azure": {

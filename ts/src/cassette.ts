@@ -3,7 +3,14 @@ import type { ProviderAuthMode } from "./credential.js";
 import { LlmClientError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
 import type { ProviderKind } from "./profile.js";
-import type { ChunkStream, Embedder, ImageGenerator, LlmProvider, Transcriber } from "./provider.js";
+import type {
+  ChunkStream,
+  Embedder,
+  ImageGenerator,
+  LlmProvider,
+  SpeechGenerator,
+  Transcriber,
+} from "./provider.js";
 import {
   type Citation,
   type ComputerUse,
@@ -305,6 +312,8 @@ export class RecordingProvider implements LlmProvider {
   readonly transcriber?: Transcriber;
   /** The inner provider's; its calls are not recorded. */
   readonly imageGenerator?: ImageGenerator;
+  /** The inner provider's; its calls are not recorded. */
+  readonly speechGenerator?: SpeechGenerator;
 
   constructor(inner: LlmProvider) {
     this.#inner = inner;
@@ -316,6 +325,9 @@ export class RecordingProvider implements LlmProvider {
     }
     if (inner.imageGenerator !== undefined) {
       this.imageGenerator = inner.imageGenerator;
+    }
+    if (inner.speechGenerator !== undefined) {
+      this.speechGenerator = inner.speechGenerator;
     }
   }
 
