@@ -257,6 +257,13 @@ def _parse_proto_duration_ms(text: str) -> int | None:
     return seconds * 1000 + -(-nanos // 1_000_000)
 
 
+def parse_proto_seconds(value: object) -> float | None:
+    """The seconds of a protobuf JSON duration, as written."""
+    if not isinstance(value, str) or _parse_proto_duration_ms(value) is None:
+        return None
+    return float(value[:-1])
+
+
 def body_delay_hint(kind: ProviderKind, body: bytes, now_epoch_s: float) -> int | None:
     """The delay hint a ``429``'s body gives when its headers give none, in whole milliseconds
     (spec/v0.1.md §6.2.4): a Gemini ``RetryInfo.retryDelay`` on a rate limit, rounded up, or the
@@ -345,12 +352,21 @@ class CallSpec:
     def embed(cls, model: str) -> CallSpec:
         return cls(Operation.EMBED, model, time.monotonic())
 
+    @classmethod
+    def transcribe(cls, model: str) -> CallSpec:
+        return cls(Operation.TRANSCRIBE, model, time.monotonic())
+
     @property
     def body_limit(self) -> int:
         """The most bytes a `2xx` body of this call may have (spec §6.1)."""
         operation = self.operation
         match operation:
-            case Operation.DISPATCH | Operation.DISPATCH_STREAM | Operation.LIST_MODELS:
+            case (
+                Operation.DISPATCH
+                | Operation.DISPATCH_STREAM
+                | Operation.LIST_MODELS
+                | Operation.TRANSCRIBE
+            ):
                 return MAX_RESPONSE_BODY_BYTES
             case Operation.EMBED:
                 return MAX_DATA_RESPONSE_BODY_BYTES

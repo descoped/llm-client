@@ -48,6 +48,8 @@ from descoped_llm_client.types import (
     ToolChoiceNone,
     ToolResultBlock,
     ToolUseBlock,
+    TranscriptionRequest,
+    TranscriptionResponse,
     UrlSource,
     UserLocation,
     WebFetch,
@@ -216,6 +218,10 @@ class LlmProvider(ABC):
         """The provider's embeddings (`spec/v0.1.md` §7.2); None when it has none."""
         return None
 
+    def transcriber(self) -> Transcriber | None:
+        """The provider's speech to text (`spec/v0.1.md` §7.3); None when it has none."""
+        return None
+
     async def aclose(self) -> None:  # noqa: B027
         """Release underlying HTTP resources."""
 
@@ -237,6 +243,20 @@ class Embedder(ABC):
         cancel: CancellationToken | None = None,
     ) -> EmbeddingResponse:
         """One vector per text, in the order of ``request.inputs``."""
+
+
+class Transcriber(ABC):
+    """Turns a recording into text, with the provider's credential, limiter, retry policy and
+    observer (`spec/v0.1.md` §7.3). `LlmProvider.transcriber` gives it out; closing the provider
+    ends it."""
+
+    @abstractmethod
+    async def transcribe(
+        self,
+        request: TranscriptionRequest | Mapping[str, Any],
+        cancel: CancellationToken | None = None,
+    ) -> TranscriptionResponse:
+        """The text of ``request.audio``."""
 
 
 def _is_blank(text: str) -> bool:

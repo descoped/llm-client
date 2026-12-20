@@ -41,6 +41,16 @@ from descoped_llm_client.adapters._embeddings import (
     read_answer,
     vectors_in_order,
 )
+from descoped_llm_client.adapters._transcription import (
+    Body,
+    HttpTranscriber,
+    Recording,
+    TranscriptionConnection,
+    openrouter_body,
+    read_openai_transcript,
+)
+from descoped_llm_client.adapters._transcription import openai_body as openai_transcription_body
+from descoped_llm_client.adapters._transcription import read_answer as read_transcription_answer
 from descoped_llm_client.cassette import jcs_canonicalize
 from descoped_llm_client.credential import (
     ApiKeyCredential,
@@ -57,6 +67,7 @@ from descoped_llm_client.provider import (
     ClientOptions,
     Embedder,
     LlmProvider,
+    Transcriber,
     coerce_request,
     preflight_check,
 )
@@ -110,8 +121,11 @@ from descoped_llm_client.types import (
     ToolUseDeltaChunk,
     ToolUseStartChunk,
     ToolUseStopChunk,
+    TranscriptionRequest,
+    TranscriptionResponse,
     UpstreamRoute,
     UpstreamRouteChunk,
+    UrlSource,
     WebFetch,
     WebSearch,
     _loads_strict_json,
@@ -257,6 +271,18 @@ class OpenAiChatProvider(LlmProvider):
             case _:
                 assert_never(self._dialect)
 
+    def _transcription_body(
+        self, request: TranscriptionRequest, audio: Recording | UrlSource
+    ) -> Body:
+        match self._dialect:
+            case _ChatDialect.OPENROUTER:
+                preferences = self._egress.options.openrouter_provider_preferences
+                return openrouter_body(request, audio, preferences)
+            case _ChatDialect.AZURE | _ChatDialect.GENERIC_COMPAT:
+                return openai_transcription_body(request, audio, "language")
+            case _:
+                assert_never(self._dialect)
+
     def _embedding_body(self, request: EmbeddingRequest) -> dict[str, Any]:
         match self._dialect:
             case _ChatDialect.OPENROUTER:
@@ -348,6 +374,22 @@ class OpenAiChatProvider(LlmProvider):
                 classify_error=self._classify_error,
                 read=lambda raw_body, request: parse_openai_embeddings(
                     raw_body, request, is_openrouter=self._dialect is _ChatDialect.OPENROUTER
+                ),
+            )
+        )
+
+    def transcriber(self) -> Transcriber:
+        return HttpTranscriber(
+            TranscriptionConnection(
+                kind=self.kind(),
+                egress=self._egress,
+                is_closed=lambda: self._closed,
+                url=lambda _model: self._endpoint_url("audio/transcriptions"),
+                headers=self._auth_and_vendor_headers,
+                body=self._transcription_body,
+                classify_error=self._classify_error,
+                read=lambda raw_body, model: parse_openai_transcript(
+                    raw_body, model, is_openrouter=self._dialect is _ChatDialect.OPENROUTER
                 ),
             )
         )
@@ -1077,6 +1119,20 @@ def _parse_chat_body(
         model_id=model_id,
         upstream_route=_parse_openrouter_route(val) if is_openrouter else None,
     )
+
+
+def parse_openai_transcript(
+    raw_body: bytes, model: str, *, is_openrouter: bool
+) -> TranscriptionResponse:
+    """Reads a `transcribe` answer of OpenAI's dialect (spec §7.3)."""
+    val = read_transcription_answer(raw_body)
+    error = val.get("error")
+    if isinstance(error, dict):
+        raw = raw_body.decode("utf-8", errors="replace")
+        raise _classify_chat_error_object(error, raw, model=model, is_openrouter=is_openrouter)
+    transcript = read_openai_transcript(val)
+    route = _parse_openrouter_route(val) if is_openrouter else None
+    return replace(transcript, upstream_route=route)
 
 
 def parse_openai_embeddings(
