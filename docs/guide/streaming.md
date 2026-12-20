@@ -122,7 +122,7 @@ Preflight checks the `streaming` capability before any network call and fails wi
 only.
 
 Streaming egress sends `Accept-Encoding: identity` and refuses any `2xx` streaming response carrying a non-`identity`
-`Content-Encoding` header as `parse`. `SseParser` caps each line at `MAX_SSE_LINE_BYTES` (1 MiB, excluding the line
+`Content-Encoding` header as `parse`. `SseParser` caps each line at `MAX_SSE_LINE_BYTES` (32 MiB, excluding the line
 ending) and raises `parse` on longer lines, also while a line is still being read. It caps one event's data (its `data:`
 lines joined with `\n`) at `MAX_SSE_EVENT_BYTES` (32 MiB, the unary body cap) and raises `parse` at the `data:` line
 that passes it, so a server that never sends a blank line cannot grow one event without limit.

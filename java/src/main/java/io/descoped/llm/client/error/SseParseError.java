@@ -4,7 +4,7 @@ package io.descoped.llm.client.error;
  * Closed error enum for the bounded SSE parser ({@code spec/v0.1.md} §3).
  */
 public enum SseParseError {
-    /** A single SSE line exceeded {@code MAX_SSE_LINE_BYTES} (1,048,576 bytes). */
+    /** A single SSE line exceeded {@code MAX_SSE_LINE_BYTES} (33,554,432 bytes). */
     LINE_TOO_LONG,
     /**
      * One event's data exceeded {@code MAX_SSE_EVENT_BYTES} (33,554,432 bytes) before a blank line
@@ -21,7 +21,7 @@ public enum SseParseError {
         return switch (this) {
             case LINE_TOO_LONG ->
                     new LlmProviderError.Parse(
-                            "SSE line exceeded maximum length of 1,048,576 bytes");
+                            "SSE line exceeded maximum length of 33,554,432 bytes");
             case EVENT_TOO_LARGE ->
                     new LlmProviderError.Parse(
                             "SSE event data exceeded maximum size of 33,554,432 bytes");

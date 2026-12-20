@@ -5,15 +5,16 @@ import (
 	"strings"
 )
 
-// MaxSSELineBytes caps a single SSE line length in UTF-8 bytes excluding the line terminator (1 MiB).
-const MaxSSELineBytes = 1_048_576
+// MaxSSELineBytes caps one line in UTF-8 bytes, its terminator excluded (32 MiB); it is as large as
+// an event, because vendors send a whole event as one data: line (spec §3).
+const MaxSSELineBytes = 33_554_432
 
 // MaxSSEEventBytes caps one event's data (its data: values joined with \n) in UTF-8 bytes; it
 // equals the unary body cap so a stream accepts every response that Dispatch accepts (spec §3).
 const MaxSSEEventBytes = 33_554_432
 
 // ErrSSELineTooLong is returned when an SSE line exceeds MaxSSELineBytes.
-var ErrSSELineTooLong = errors.New("SSE line exceeded maximum length of 1,048,576 bytes")
+var ErrSSELineTooLong = errors.New("SSE line exceeded maximum length of 33,554,432 bytes")
 
 // ErrSSEEventTooLarge is returned when one event's data exceeds MaxSSEEventBytes.
 var ErrSSEEventTooLarge = errors.New("SSE event data exceeded maximum size of 33,554,432 bytes")

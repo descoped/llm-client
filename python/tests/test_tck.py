@@ -1869,7 +1869,7 @@ def test_review_regressions_fail_closed() -> None:
     with pytest.raises(LlmProviderError):
         oauth._expose_token()
 
-    # 3. Exact 1 MiB SSE line ending with CRLF succeeds; 1 MiB + 1 byte fails.
+    # 3. An SSE line of exactly the cap ending with CRLF succeeds; one byte more fails.
     parser = SseParser()
     exact_line = b"data: " + (b"a" * (MAX_SSE_LINE_BYTES - 6)) + b"\r\n\r\n"
     events = parser.push_bytes(exact_line)

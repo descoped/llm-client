@@ -2030,7 +2030,7 @@ func TestReviewRegressionsFailClosed(t *testing.T) {
 	}
 	defer validADC.Close()
 
-	// 3. Exact 1 MiB SSE line ending with CRLF must succeed; 1 MiB + 1 byte must fail.
+	// 3. An SSE line of exactly the cap ending with CRLF must succeed; one byte more must fail.
 	parser := NewSSEParser()
 	exactLine := make([]byte, MaxSSELineBytes+4)
 	copy(exactLine, "data: ")
@@ -2040,10 +2040,10 @@ func TestReviewRegressionsFailClosed(t *testing.T) {
 	copy(exactLine[MaxSSELineBytes:], "\r\n\r\n")
 	events, err := parser.PushBytes(exactLine)
 	if err != nil {
-		t.Fatalf("exact 1 MiB CRLF line must succeed, got: %v", err)
+		t.Fatalf("a CRLF line of exactly the cap must succeed, got: %v", err)
 	}
 	if len(events) != 1 || len(events[0].Data) != MaxSSELineBytes-6 {
-		t.Fatalf("unexpected exact 1 MiB SSE output: len=%d dataLen=%d", len(events), len(events[0].Data))
+		t.Fatalf("unexpected SSE output at the line cap: len=%d dataLen=%d", len(events), len(events[0].Data))
 	}
 
 	parser2 := NewSSEParser()

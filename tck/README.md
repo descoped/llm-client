@@ -13,7 +13,7 @@
    - `catalog-reconciliation.json` — a platform's listed models compared with the caller's catalog
    - `request-decoding.json` — the strict JSON form of `LlmRequest`, unknown keys refused
    - `safe-headers.json` — the response headers an event may carry, and how their values are cleaned
-   - `sse-parser.json` — LF/CRLF framing, split chunks, multi-line `data:`, `:comment` keep-alives, EOF flush, `>1 MiB` line refusal (also unterminated), 32 MiB event cap
+   - `sse-parser.json` — LF/CRLF framing, split chunks, multi-line `data:`, `:comment` keep-alives, EOF flush, `>32 MiB` line refusal (also unterminated), 32 MiB event cap
    - `stream-aggregator.json` — full `StreamAggregator` state machine and all 7 `AggregatorError` variants
    - `schema-dialect.json` — `validate_dialect`, OpenAI `is_strict_conformant`, `coerce_via_tool_use` / `extract_coerced_response`
    - `retry-policy.json` — delay hints (`retry-after-ms`, `Retry-After` delta-seconds and HTTP-date), the `429` reason per provider kind, and the shipped policies' decisions with equal-jitter backoff

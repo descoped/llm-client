@@ -2511,14 +2511,14 @@ fn review_regressions_fail_closed() {
     assert!(ProviderCredential::gcp_adc("../evil", "us-central1", Some("tok".into())).is_err());
     assert!(ProviderCredential::gcp_adc("my-proj-1", "us-central1", Some("tok".into())).is_ok());
 
-    // 3. Exact 1 MiB SSE line ending with CRLF must succeed; 1 MiB + 1 byte must fail.
+    // 3. An SSE line of exactly the cap ending with CRLF must succeed; one byte more must fail.
     let mut parser = SseParser::new();
     let mut exact_line = b"data: ".to_vec();
     exact_line.resize(descoped_llm_client::MAX_SSE_LINE_BYTES, b'a');
     exact_line.extend_from_slice(b"\r\n\r\n");
     let events = parser
         .push_bytes(&exact_line)
-        .expect("exact 1 MiB CRLF line must succeed");
+        .expect("a CRLF line of exactly the cap must succeed");
     assert_eq!(events.len(), 1);
     assert_eq!(
         events[0].data.len(),

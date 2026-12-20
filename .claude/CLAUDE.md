@@ -81,7 +81,7 @@ disagrees with a TCK case, fix the language, not the fixture, unless `spec/v0.1.
   (`MAX_MODEL_LIST_PAGES = 20`; a repeated or missing cursor, or exceeding the cap, fails as `parse`), fills
   `ModelInfo` only with what the provider publishes (absent = not published, never guessed), and fails closed with
   `configuration` for Gemini Vertex (`gcp_adc`) and for `ReplayProvider`; it never returns a silent empty list.
-- **Streaming & SSE:** bounded WHATWG-subset SSE parser (`MAX_SSE_LINE_BYTES = 1 MiB`) + one normative `StreamAggregator`
+- **Streaming & SSE:** bounded WHATWG-subset SSE parser (`MAX_SSE_LINE_BYTES = 32 MiB`) + one normative `StreamAggregator`
   producing the exact same `LlmResponse` (including `FinishReason`) as `dispatch()`. Every `AggregatorError` maps to
   `LlmProviderError.parse`.
 - **Egress & errors:** configurable timeouts (`connect = 30 s`, `unary_deadline = 600 s`, `awaiting_response = 600 s`,

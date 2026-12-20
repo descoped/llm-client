@@ -2573,7 +2573,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
     });
     expect(() => createProvider(gemProfile, validAdc)).toThrow(/closed/);
 
-    // 3. Exact 1 MiB SSE line ending with CRLF succeeds; 1 MiB + 1 byte fails.
+    // 3. An SSE line of exactly the cap ending with CRLF succeeds; one byte more fails.
     const encoder = new TextEncoder();
     const parser1 = new SseParser();
     const exactLine = new Uint8Array(MAX_SSE_LINE_BYTES + 4);
