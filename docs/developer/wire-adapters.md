@@ -26,6 +26,7 @@ Each adapter owns protocol-specific wire translation while sharing pre-flight ch
 | Error mapping | Maps vendor HTTP error bodies and mid-stream SSE errors before falling back to generic status handling (`429` to `RateLimited` with its reason, `5xx` to `Transient`, others to `Status`), and reads each non-`2xx` response's delay hint. |
 | Embeddings | Gives out an `Embedder` where the vendor has embeddings: the request body, reading the vectors (a list of numbers or base64), and which `400` means that a text is too long. `AnthropicProvider` and Gemini with `gcp_adc` have none. |
 | Transcription | Gives out a `Transcriber` at the same providers: the request body (multipart in OpenAI's dialect, JSON elsewhere), the fields the provider has none for, and reading text, times, speakers and usage. |
+| Images | Gives out an `ImageGenerator` at the same providers: the JSON body, the fields the provider has none for, reading the images, their types and usage, and telling a refused prompt apart. |
 | Model listing | Implements `list_models` and fills each `ModelInfo` entry from the facts the vendor publishes, and from nothing else. |
 
 Error translation covers four vendor-specific failure classes across unary and streaming paths.
@@ -100,8 +101,8 @@ Every closed union on `ProviderKind` uses exhaustive matching with no wildcard f
    `strict` and computer use, and those that read a `429`: the rate limit reason and the delay hint in the body.
 5. **Adapter, factory dispatch, and direct factory in all five implementations**: implement the concrete adapter
    (credential checks, auth headers, request/response/stream/error translation, `list_models`, capabilities,
-   `min_output_tokens`, and `embedder` and `transcriber`, or none). Wire it into `create_provider` (Java
-   `LlmProviders.create`), add a direct factory helper, and export public symbols.
+   `min_output_tokens`, and `embedder`, `transcriber` and `image_generator`, or none). Wire it into
+   `create_provider` (Java `LlmProviders.create`), add a direct factory helper, and export public symbols.
 6. **Test and smoke harnesses in all five implementations**: update explicit kind switches in TCK runners, such as Go
    `tck_test.go`. Add the new target to the loopback selftest and live smoke harnesses (`live_smoke` /
    `LiveSmokeTest`).

@@ -1,7 +1,7 @@
 ---
 title: Observer
 description: Attach ClientOptions.observer to inspect every HTTP attempt and finished call without built-in logging.
-order: 21
+order: 22
 section: Testing and observability
 ---
 
@@ -16,9 +16,10 @@ or any direct vendor factory. Passing `ClientOptions.observer` straight to a con
 with `LlmProviderError.configuration` instead of ignoring the hook. A provider created without an observer is not
 wrapped and adds no overhead.
 
-Observation covers `dispatch`, `dispatch_stream`, `embed`, `transcribe` and `list_models`. `ReplayProvider` makes no
-network requests and does not invoke an observer. See [Names across languages](names.md) for method and field names in
-Rust, TypeScript, Java, and Go, and [Glossary](../glossary.md#observer) for the term definition.
+Observation covers `dispatch`, `dispatch_stream`, `embed`, `transcribe`, `generate_image` and `list_models`.
+`ReplayProvider` makes no network requests and does not invoke an observer. See [Names across languages](names.md) for
+method and field names in Rust, TypeScript, Java, and Go, and [Glossary](../glossary.md#observer) for the term
+definition.
 
 ## Event order
 
@@ -50,7 +51,7 @@ headers arrive, and each `list_models` page request counts as its own attempt.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `call_id` | integer | Per-provider call counter starting at `1`; links attempts to `CallEndEvent` |
-| `operation` | `Operation` | `dispatch`, `dispatch_stream`, `embed`, `transcribe`, or `list_models` |
+| `operation` | `Operation` | `dispatch`, `dispatch_stream`, `embed`, `transcribe`, `generate_image`, or `list_models` |
 | `provider` | string | Profile `id` |
 | `provider_kind` | `ProviderKind` | Wire protocol |
 | `model` | string or absent | Requested model ID; omitted for `list_models` |
@@ -77,14 +78,14 @@ without seeing the response.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `call_id` | integer | Matches `call_id` on every `AttemptEndEvent` for the call |
-| `operation` | `Operation` | `dispatch`, `dispatch_stream`, `embed`, `transcribe`, or `list_models` |
+| `operation` | `Operation` | `dispatch`, `dispatch_stream`, `embed`, `transcribe`, `generate_image`, or `list_models` |
 | `provider` | string | Profile `id` |
 | `provider_kind` | `ProviderKind` | Wire protocol (`openai`, `openai_compatible`, `gemini`, `anthropic`, or `openrouter`) |
 | `model` | string or absent | Requested model ID; omitted for `list_models` |
 | `outcome` | `CallOutcome` | `ok`, `error`, or `abandoned` (stream closed or dropped before finishing) |
 | `duration_ms` | integer | Milliseconds across the full call, including retry waits and streaming body time |
 | `attempts` | integer | HTTP attempts made; `0` when refused before any network call |
-| `usage` | `TokenUsage` or absent | `input_tokens`, `output_tokens`, `cached_tokens`, and `web_search_requests` when the provider reports it, with outcome `ok`; absent on errors, abandoned streams, and `list_models`. On `embed` it has the input tokens and no output tokens, and is absent when the provider reports no count; on `transcribe` it is there when the provider counts tokens |
+| `usage` | `TokenUsage` or absent | `input_tokens`, `output_tokens`, `cached_tokens`, and `web_search_requests` when the provider reports it, with outcome `ok`; absent on errors, abandoned streams, and `list_models`. On `embed` it has the input tokens and no output tokens, and is absent when the provider reports no count; on `transcribe` and `generate_image` it is there when the provider counts tokens |
 | `audio_seconds` | `float` or absent | The length of the recording, on `transcribe` with outcome `ok`, when the provider counts seconds |
 | `ttft_ms` | integer or absent | Streaming only; milliseconds to first `text_delta`, `thinking_delta`, `tool_use_start`, `redacted_thinking`, or `provider_tool` |
 | `error_kind` | string or absent | Closed `LlmProviderError` kind when `outcome` is `error` |

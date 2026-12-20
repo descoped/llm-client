@@ -1,7 +1,7 @@
 ---
 title: Go
 description: Go 1.26 idioms and runnable examples for providers, requests, streaming, errors, cancellation and observers.
-order: 27
+order: 28
 section: Languages
 ---
 
@@ -202,8 +202,8 @@ fmt.Printf("vectors: %d of %d numbers\n", len(reply.Embeddings), len(reply.Embed
 vectors: 3 of 1536 numbers
 ```
 
-`Embedder` is a method of the `LlmProvider` interface, and so is `Transcriber` below. A provider you write yourself that
-has neither embeds the struct `llmclient.ChatOnly`, which has both methods:
+`Embedder` is a method of the `LlmProvider` interface, and so are `Transcriber` and `ImageGenerator` below. A provider
+you write yourself that has none of them embeds the struct `llmclient.ChatOnly`, which has all three methods:
 
 ```go
 type myProvider struct {
@@ -249,6 +249,42 @@ fmt.Println(reply.Text)
 
 ```text
 The quick brown fox jumps.
+```
+
+## Images
+
+See [Images](images.md) for the request, what each provider takes, changing an image, and refusals.
+
+`ImageGenerator()` returns an `ImageGenerator` and whether the provider has one.
+
+```go
+provider, err := llmclient.OpenAI(os.Getenv("OPENAI_API_KEY"))
+if err != nil {
+    return err
+}
+defer provider.Close()
+
+generator, ok := provider.ImageGenerator()
+if !ok {
+    return errors.New("this provider makes no images")
+}
+reply, err := generator.GenerateImage(ctx, llmclient.ImageRequest{
+    Model:        "gpt-image-2.5-flare",
+    Prompt:       "A red bicycle against a white wall",
+    Quality:      new("low"),
+    OutputFormat: new(llmclient.ImageFormatJPEG),
+})
+if err != nil {
+    return err
+}
+if err := os.WriteFile("bicycle.jpg", reply.Images[0].Data, 0o644); err != nil {
+    return err
+}
+fmt.Println(reply.Images[0].MediaType)
+```
+
+```text
+image/jpeg
 ```
 
 ## Streaming

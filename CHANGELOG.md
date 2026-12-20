@@ -48,6 +48,16 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Added
 
+- **All five languages:** images. A provider gives out an `ImageGenerator` (`image_generator()`), which makes images from
+  a text, or from a text and other images, with the provider's own credential, limiter, retry policy, timeouts and
+  observer. The same providers have one as have an `Embedder`.
+  - A request can set the size in pixels, or the shape and the size class, the quality, the background, the file format
+    and the number of images. What a provider has no field for is refused as `configuration`, before the network.
+  - The answer holds the bytes of each image and its media type. An answer without an image fails as `parse`, and a
+    prompt the provider refuses as `filtered`.
+  - Images are sent to change on `openai`, `openrouter` and `gemini`.
+  - The observer reports the call with the operation `generate_image`, and the OpenTelemetry packages count its tokens.
+  - In Go, a provider of your own needs the method `ImageGenerator`, which the struct `ChatOnly` has.
 - **All five languages:** speech to text. A provider gives out a `Transcriber` (`transcriber()`), which turns a recording
   into text with the provider's own credential, limiter, retry policy, timeouts and observer. The same providers have
   one as have an `Embedder`.

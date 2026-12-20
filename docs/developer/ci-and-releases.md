@@ -159,6 +159,7 @@ map (`openrouter` has no `prompt_cache`):
 | `cancel_stream` | Cancelling after the first text delta ends the stream as `cancelled`. |
 | `embeddings` | Two texts with the same meaning get vectors that lie closer than a third's, with a token count, and a text that is too long fails as `context_exceeded` (`anthropic` has no embeddings). |
 | `transcription` | A short recording (`tck/smoke-media.json`) comes back as text, with word times and a speaker where the provider has them (not `openai`; `anthropic` has no speech to text). |
+| `image` | A text gives a JPEG image, and that image sent back with another text gives a changed one (`anthropic` makes no images). |
 | `error_unknown_model`, `error_bad_key` | The vendor's refusals surface as `status` `404` (`400` on `openrouter`) and `401` (`400` for a key on `gemini`). |
 
 A model may refuse a request feature with a `400` (Opus 5.5 and Fable 5.2 refuse `reasoning: none`; those two and Sonnet
@@ -172,7 +173,7 @@ decides for itself whether to reason: a `thinking_replay` turn 1 that comes back
 `web_search` answer without a source as `not_cited`. The summary lists the refused checks and values and what a model
 left out.
 
-Each target makes at most five paid calls per language (44 for `gemini`, 43 for `openai`, 42 for `anthropic`, 38 for
+Each target makes at most five paid calls per language (46 for `gemini`, 45 for `openai`, 42 for `anthropic`, 40 for
 `openrouter`). Refusals and the error checks are not billed, and the vendors bill searches on top of tokens. A target
 stops at its first failed check. A target that fails in one language is skipped in the languages after it, so a wrong
 key or a retired model costs one call (`--keep-going` runs it

@@ -3,7 +3,7 @@ title: Rust
 description: >-
   Rust 2024 idioms and runnable examples for building providers, calling models, streaming, errors, cancellation and
   observers.
-order: 23
+order: 24
 section: Languages
 ---
 
@@ -241,6 +241,32 @@ async fn transcribe_example(api_key: String) -> Result<(), Box<dyn std::error::E
 
 ```text
 The quick brown fox jumps.
+```
+
+## Images
+
+See [Images](images.md) for the request, what each provider takes, changing an image, and refusals.
+
+`image_generator()` returns `Option<Arc<dyn ImageGenerator>>`.
+
+```rust
+use descoped_llm_client::{CancellationToken, ImageFormat, ImageRequest, openai};
+
+async fn image_example(api_key: String) -> Result<(), Box<dyn std::error::Error>> {
+    let provider = openai(api_key)?;
+    let generator = provider.image_generator().ok_or("this provider makes no images")?;
+    let request = ImageRequest::new("gpt-image-2.5-flare", "A red bicycle against a white wall")
+        .with_quality("low")
+        .with_output_format(ImageFormat::Jpeg);
+    let reply = generator.generate_image(request, &CancellationToken::new()).await?;
+    std::fs::write("bicycle.jpg", &reply.images[0].data)?;
+    println!("{}", reply.images[0].media_type);
+    Ok(())
+}
+```
+
+```text
+image/jpeg
 ```
 
 ## Streaming

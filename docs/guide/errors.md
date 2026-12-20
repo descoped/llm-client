@@ -2,7 +2,7 @@
 title: Errors
 description: >-
   The closed LlmProviderError vocabulary, related validation error sets, retriability and error hygiene rules.
-order: 15
+order: 16
 section: Reliability and security
 ---
 
@@ -28,7 +28,7 @@ All six languages expose the same twelve `LlmProviderError` kinds and fields. `u
 | `transient` | `status`, `detail` | Vendor transient | Yes | Vendor returned `5xx`, mid-stream overload or server error, or OpenRouter `408` |
 | `upstream_timeout` | `phase` (`UpstreamTimeoutPhase`) | Network/vendor transient | Yes | Exceeded `request_deadline`, `awaiting_response`, or `stream_idle` |
 | `status` | `status`, `message` | Caller or vendor | No | Other non-2xx HTTP status (such as `400`, `401`, `403`, `404`, or refused `3xx` redirect) |
-| `parse` | `detail` | Wire/parse failure | No | Malformed JSON, SSE `line_too_long` or `event_too_large`, aggregator error, oversized body, incomplete [embeddings](embeddings.md#request-and-response), a [transcript](transcription.md#you-get-what-you-asked-for) without what was asked for, or strict `parse_json` failure |
+| `parse` | `detail` | Wire/parse failure | No | Malformed JSON, SSE `line_too_long` or `event_too_large`, aggregator error, oversized body, incomplete [embeddings](embeddings.md#request-and-response), a [transcript](transcription.md#you-get-what-you-asked-for) without what was asked for, an [image](images.md#refusals-and-answers-without-an-image) answer without an image, or strict `parse_json` failure |
 | `http` | `detail` | Network transport | Caller decides | Transport failure such as DNS failure, TLS error, or connection reset |
 | `internal` | `detail` | Caller/invariant | No | Invariant violation such as unknown `tool_use_id`, multiple `system` messages, or cassette miss |
 

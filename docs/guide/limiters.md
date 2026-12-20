@@ -2,7 +2,7 @@
 title: Limiters
 description: >-
   Admit each attempt through a limiter: the Limiter contract, the shipped AimdLimiter and AimdCore, and your own.
-order: 17
+order: 18
 section: Reliability and security
 ---
 

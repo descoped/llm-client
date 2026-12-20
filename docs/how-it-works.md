@@ -24,8 +24,9 @@ returns typed chunks. Four parts handle the call, in this order.
 - **Typed response.** Text, thinking, tool uses, token usage and the finish reason. A stream's chunks fold into the
   same `LlmResponse` that `dispatch` returns.
 
-[Embeddings](guide/embeddings.md) and [transcription](guide/transcription.md) take the same way: the provider gives out
-an `Embedder` and a `Transcriber`, whose calls go through the same adapter and egress and return vectors or text.
+[Embeddings](guide/embeddings.md), [transcription](guide/transcription.md) and [images](guide/images.md) take the same
+way: the provider gives out an `Embedder`, a `Transcriber` and an `ImageGenerator`, whose calls go through the same
+adapter and egress and return vectors, text or images.
 
 Two things sit around the call. `RecordingProvider` wraps any provider to record its exchanges in a cassette, and
 `ReplayProvider` replays a cassette offline. An observer you pass in the client options receives an event for every HTTP
