@@ -45,6 +45,7 @@ Issues = "https://github.com/descoped/llm-client/issues"
 dev = [
     "pytest>=8.3.0",
     "pytest-asyncio>=1.0.0",
+    "pytest-cov>=7.1.0",
     "ruff>=0.15.0",
     "ty>=1.0.0",
 ]

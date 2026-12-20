@@ -21,9 +21,14 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+.coverage
+coverage.xml
 
 # Java (java/) and Rust (rust/, tck/server/)
 target/
+
+# Go coverage (go/, otel/go/)
+coverage.out
 
 # TCK parity run outputs
 tck-report-*.json
