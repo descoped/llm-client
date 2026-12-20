@@ -172,12 +172,12 @@ public final class HttpTranscriber implements Transcriber {
     private static byte[] decode(String data) {
         byte[] bytes;
         try {
-            // The decoder takes a text without its padding; the length shows that it is missing.
-            bytes = data.length() % 4 == 0 ? Base64.getDecoder().decode(data) : new byte[0];
+            bytes = Base64.getDecoder().decode(data);
         } catch (IllegalArgumentException _) {
             bytes = new byte[0];
         }
-        if (bytes.length == 0) {
+        // The decoder takes a text without its padding or with bits left over, which no encoder writes.
+        if (bytes.length == 0 || !Base64.getEncoder().encodeToString(bytes).equals(data)) {
             throw refused("the data of a recording must be base64 and not empty");
         }
         return bytes;

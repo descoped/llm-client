@@ -3214,6 +3214,34 @@
       }
     },
     {
+      "id": "wire/transcription/err-media-type-parameter",
+      "description": "A media type has no parameters, such as the codecs a browser adds",
+      "mode": "transcribe",
+      "profile": {
+        "id": "gemini-stt",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-transcribe-1",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/webm;codecs=opus",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
       "id": "wire/transcription/err-media-type-without-format",
       "description": "OpenAI goes by the ending of the file name, so a type without one is refused",
       "mode": "transcribe",
@@ -3259,6 +3287,34 @@
           "kind": "base64",
           "media_type": "audio/mpeg",
           "data": "not base64"
+        }
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/transcription/err-data-unused-bits",
+      "description": "No base64 encoder sets the unused bits before the padding (RFC 4648 §3.5)",
+      "mode": "transcribe",
+      "profile": {
+        "id": "openai-stt",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-transcribe",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRh=="
         }
       },
       "exchanges": [],

@@ -195,7 +195,8 @@ def _decode(data: str) -> bytes:
         decoded = base64.b64decode(data, validate=True)
     except ValueError:
         decoded = b""
-    if not decoded:
+    # The decoder takes a text with bits left over, which no encoder writes.
+    if not decoded or base64.b64encode(decoded).decode() != data:
         raise LlmProviderError.configuration("the data of a recording must be base64 and not empty")
     return decoded
 

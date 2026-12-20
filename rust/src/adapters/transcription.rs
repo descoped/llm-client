@@ -157,8 +157,8 @@ pub(crate) fn openai_body(
         fields.push(("timestamp_granularities[]", "word"));
     }
 
-    // Two version 7 UUIDs: 148 random bits.
-    let boundary = format!("{}{}", Uuid::now_v7().simple(), Uuid::now_v7().simple());
+    // A version 4 UUID has 122 random bits, and the spec asks for 128.
+    let boundary = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     let mut body = Vec::with_capacity(bytes.len() + 1024);
     for (name, value) in fields {
         body.extend_from_slice(
