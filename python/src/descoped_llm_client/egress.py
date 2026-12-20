@@ -728,10 +728,13 @@ class HttpEgress:
                         raise LlmProviderError.parse(f"response body exceeds {limit} bytes")
                     buf.extend(chunk)
                 return bytes(buf)
-        except (TimeoutError, httpx.TimeoutException) as exc:
-            raise LlmProviderError.upstream_timeout(UpstreamTimeoutPhase.REQUEST_DEADLINE) from exc
+        except (TimeoutError, httpx.TimeoutException):
+            error = LlmProviderError.upstream_timeout(UpstreamTimeoutPhase.REQUEST_DEADLINE)
         except httpx.HTTPError as exc:
-            raise LlmProviderError.http(_transport_error_text(exc)) from exc
+            error = LlmProviderError.http(_transport_error_text(exc))
+        # Raised outside the handler, so the httpx error, which holds the request with its
+        # Authorization header and body, is neither its cause nor its context.
+        raise error
 
     async def stream(
         self,
@@ -1038,10 +1041,11 @@ class HttpEgress:
         try:
             async with asyncio.timeout(step_timeout):
                 return await self._client.send(req, stream=True)
-        except (TimeoutError, httpx.TimeoutException) as exc:
-            raise LlmProviderError.upstream_timeout(timeout_phase) from exc
+        except (TimeoutError, httpx.TimeoutException):
+            error = LlmProviderError.upstream_timeout(timeout_phase)
         except httpx.HTTPError as exc:
-            raise LlmProviderError.http(_transport_error_text(exc)) from exc
+            error = LlmProviderError.http(_transport_error_text(exc))
+        raise error  # outside the handler, so nothing holding the request is chained
 
     async def _read_error_body(
         self,
@@ -1058,10 +1062,11 @@ class HttpEgress:
                     if len(buf) >= MAX_ERROR_BODY_BYTES:
                         break
             return bytes(buf)
-        except (TimeoutError, httpx.TimeoutException) as exc:
-            raise LlmProviderError.upstream_timeout(phase) from exc
+        except (TimeoutError, httpx.TimeoutException):
+            error = LlmProviderError.upstream_timeout(phase)
         except httpx.HTTPError as exc:
-            raise LlmProviderError.http(_transport_error_text(exc)) from exc
+            error = LlmProviderError.http(_transport_error_text(exc))
+        raise error  # outside the handler, so nothing holding the request is chained
 
     def iter_sse_stream(
         self,
@@ -1162,7 +1167,8 @@ class HttpEgress:
                 return await anext(byte_iter)
         except StopAsyncIteration:
             return None
-        except (TimeoutError, httpx.TimeoutException) as exc:
-            raise LlmProviderError.upstream_timeout(UpstreamTimeoutPhase.STREAM_IDLE) from exc
+        except (TimeoutError, httpx.TimeoutException):
+            error = LlmProviderError.upstream_timeout(UpstreamTimeoutPhase.STREAM_IDLE)
         except httpx.HTTPError as exc:
-            raise LlmProviderError.http(_transport_error_text(exc)) from exc
+            error = LlmProviderError.http(_transport_error_text(exc))
+        raise error  # outside the handler, so nothing holding the request is chained

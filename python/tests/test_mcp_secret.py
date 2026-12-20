@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from types import TracebackType
 
 import pytest
 
@@ -117,3 +118,118 @@ async def test_a_closed_authorization_is_refused_before_any_call(
                     await provider.dispatch(request)
         assert exc.value.kind == "configuration"
         assert connections == []
+
+
+Answer = Callable[[int], Awaitable[tuple[int, dict[str, str]]]]
+
+
+@asynccontextmanager
+async def _answering_server(answer: Answer) -> AsyncGenerator[tuple[str, list[bytes]]]:
+    """A loopback HTTP/1.1 server that keeps each request's bytes and answers request n with the
+    status and headers ``answer(n)`` gives, and an error body."""
+    requests: list[bytes] = []
+    body = b'{"error":{"type":"invalid_request_error","code":400,"message":"no"}}'
+
+    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            while True:
+                head = await reader.readuntil(b"\r\n\r\n")
+                length = 0
+                for line in head.split(b"\r\n"):
+                    name, _, value = line.partition(b":")
+                    if name.strip().lower() == b"content-length":
+                        length = int(value)
+                requests.append(head + await reader.readexactly(length))
+                status, headers = await answer(len(requests) - 1)
+                lines = [f"HTTP/1.1 {status} X", "content-type: application/json"]
+                lines += [f"content-length: {len(body)}"]
+                lines += [f"{k}: {v}" for k, v in headers.items()]
+                writer.write(("\r\n".join(lines) + "\r\n\r\n").encode() + body)
+                await writer.drain()
+        except (asyncio.IncompleteReadError, ConnectionError):
+            pass
+        finally:
+            writer.close()
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    try:
+        yield f"http://127.0.0.1:{port}", requests
+    finally:
+        server.close()
+        await server.wait_closed()
+
+
+def _frame_locals_holding(error: BaseException, secret: str) -> list[tuple[str, str]]:
+    """Every (function, local) of a frame on the error's traceback, or on the traceback of an
+    error in its chain, whose repr holds ``secret``. This file's own frames are left out."""
+    found: list[tuple[str, str]] = []
+    seen: set[int] = set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        tb: TracebackType | None = current.__traceback__
+        while tb is not None:
+            frame = tb.tb_frame
+            if frame.f_code.co_filename != __file__:
+                for name, value in frame.f_locals.items():
+                    if secret in repr(value):
+                        found.append((frame.f_code.co_name, name))
+            tb = tb.tb_next
+        current = current.__cause__ or current.__context__
+    return found
+
+
+async def _bad_request(_n: int) -> tuple[int, dict[str, str]]:
+    return 400, {}
+
+
+@pytest.mark.parametrize("make", _FACTORIES, ids=["anthropic", "openai", "gemini"])
+@pytest.mark.parametrize("streaming", [False, True], ids=["unary", "stream"])
+async def test_no_frame_on_an_error_holds_the_token(
+    make: Callable[[str], LlmProvider], streaming: bool
+) -> None:
+    async with (
+        _answering_server(_bad_request) as (base_url, requests),
+        make(base_url) as provider,
+    ):
+        with pytest.raises(LlmProviderError) as exc:
+            if streaming:
+                await provider.dispatch_stream(_request(OauthBearerCredential(TOKEN)))
+            else:
+                await provider.dispatch(_request(OauthBearerCredential(TOKEN)))
+    assert exc.value.kind == "status"
+    # The token still goes on the wire, in the body.
+    assert len(requests) == 1
+    assert TOKEN.encode() in requests[0].partition(b"\r\n\r\n")[2]
+    assert _frame_locals_holding(exc.value, TOKEN) == []
+
+
+@pytest.mark.parametrize("make", _FACTORIES, ids=["anthropic", "openai", "gemini"])
+@pytest.mark.parametrize("streaming", [False, True], ids=["unary", "stream"])
+async def test_an_authorization_closed_after_pre_flight_fails_as_configuration(
+    make: Callable[[str], LlmProvider], streaming: bool
+) -> None:
+    """The provider reads the token when it writes the request (spec section 2.4): closed between
+    a first attempt and its retry, the retry is not sent and the call ends as configuration."""
+    credential = OauthBearerCredential(TOKEN)
+
+    async def close_then_rate_limit(_n: int) -> tuple[int, dict[str, str]]:
+        credential.close()
+        return 429, {"retry-after-ms": "1"}
+
+    async with (
+        _answering_server(close_then_rate_limit) as (base_url, requests),
+        make(base_url) as provider,
+    ):
+        with pytest.raises(LlmProviderError) as exc:
+            if streaming:
+                await provider.dispatch_stream(_request(credential))
+            else:
+                await provider.dispatch(_request(credential))
+    assert exc.value.kind == "configuration"
+    assert exc.value.__cause__ is None
+    assert exc.value.__context__ is None
+    assert getattr(exc.value, "__notes__", None) is None
+    assert len(requests) == 1
+    assert TOKEN not in f"{exc.value} {exc.value!r}"

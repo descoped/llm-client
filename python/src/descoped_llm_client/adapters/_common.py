@@ -75,18 +75,60 @@ def json_in_string(value: Any) -> str:
     raise LlmProviderError.configuration(f"request is not encodable: {error}")
 
 
-def json_body(body: Mapping[str, Any]) -> bytes:
-    """Encode a request body as UTF-8 JSON (as httpx's ``json=`` does).
+class McpToken:
+    """Where an MCP server's token goes in a request body: it holds the credential, not the token.
 
-    A lone surrogate, NaN, a circular or a non-JSON value is ``configuration``; nothing is sent.
+    It prints redacted, so the body, a local of ``dispatch`` while the call is awaited, shows no
+    token on an error's traceback. ``json_body`` writes ``prefix`` and the token when it encodes
+    the body for an attempt; a credential closed by then fails as ``configuration``.
+    """
+
+    __slots__ = ("_credential", "_prefix")
+
+    def __init__(self, credential: OauthBearerCredential, prefix: str = "") -> None:
+        self._credential = credential
+        self._prefix = prefix
+
+    def _expose(self) -> str:
+        return self._prefix + self._credential._expose_token()
+
+    def __repr__(self) -> str:
+        return self._credential.redacted_string()
+
+    __str__ = __repr__
+
+    def __format__(self, format_spec: str) -> str:
+        return repr(self)
+
+
+def _encode_secret(value: object) -> str:
+    """``json.dumps``' hook for a value that is not JSON: an MCP token, else ``TypeError``."""
+    if isinstance(value, McpToken):
+        return value._expose()
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+
+
+def json_body(body: Mapping[str, Any]) -> bytes:
+    """Encode a request body as UTF-8 JSON (as httpx's ``json=`` does), with the token of each
+    ``McpToken`` in its place.
+
+    A lone surrogate, NaN, a circular or a non-JSON value is ``configuration``, and so is an MCP
+    token whose credential is closed; nothing is sent.
     """
     try:
-        return json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode(
-            "utf-8"
-        )
+        return json.dumps(
+            body,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            allow_nan=False,
+            default=_encode_secret,
+        ).encode("utf-8")
     except (ValueError, TypeError) as exc:
-        error = type(exc).__name__
-    raise LlmProviderError.configuration(f"request is not encodable: {error}")
+        error = LlmProviderError.configuration(f"request is not encodable: {type(exc).__name__}")
+    except LlmProviderError as exc:
+        # A closed credential, made afresh without the notes ``json`` adds on the way out.
+        error = LlmProviderError(exc.detail)
+    raise error
 
 
 def extract_single_system_text(messages: Sequence[Message]) -> str | None:
@@ -399,12 +441,12 @@ def set_options(**options: Any) -> dict[str, Any]:
     return {name: value for name, value in options.items() if value is not None}
 
 
-def mcp_token(credential: ProviderCredential) -> str:
-    """The token of an MCP server's ``authorization``, which pre-flight has checked is an open
-    ``oauth_bearer`` credential."""
+def mcp_token(credential: ProviderCredential, prefix: str = "") -> McpToken:
+    """The place of an MCP server's token in a body, ``prefix`` before it; pre-flight has
+    checked the ``authorization`` is an open ``oauth_bearer`` credential."""
     match credential:
         case OauthBearerCredential():
-            return credential._expose_token()
+            return McpToken(credential, prefix)
         case ApiKeyCredential() | GcpAdcCredential():
             raise LlmProviderError.configuration(
                 "an MCP server's authorization must be an oauth_bearer credential"
