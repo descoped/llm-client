@@ -63,6 +63,14 @@ def test_json_form_leaves_the_token_out() -> None:
     assert "authorization" not in shown, shown
 
 
+def test_equality_sees_whether_a_token_is_there_never_which() -> None:
+    one = _server(OauthBearerCredential(TOKEN))
+    other = _server(OauthBearerCredential("another-token"))
+    assert one == other
+    assert hash(one) == hash(other)
+    assert one != _server(None)
+
+
 def test_digest_is_the_same_with_and_without_a_token() -> None:
     assert request_digest(_request(OauthBearerCredential(TOKEN))) == request_digest(_request(None))
 

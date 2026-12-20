@@ -1028,7 +1028,8 @@ class McpServer:
     :class:`OauthBearerCredential` that stays the caller's: it shows as
     ``<redacted:oauth_bearer>``, is never part of the JSON form (so the ``request_digest`` and a
     cassette never hold it), and decoding refuses the key. ``allowed_tools`` are the only tools of
-    the server the model may call; all when ``None``.
+    the server the model may call; all when ``None``. Two servers that differ only in which token
+    they hold are equal: equality sees whether a token is there, never the token.
     """
 
     name: str
@@ -1038,6 +1039,18 @@ class McpServer:
 
     def __post_init__(self) -> None:
         _refuse_bare_string(self.allowed_tools, "allowed_tools")
+
+    def _key(self) -> tuple[str, str, bool, tuple[str, ...] | None]:
+        tools = None if self.allowed_tools is None else tuple(self.allowed_tools)
+        return (self.name, self.url, self.authorization is not None, tools)
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, McpServer):
+            return NotImplemented
+        return self._key() == other._key()
+
+    def __hash__(self) -> int:
+        return hash(self._key())
 
     def to_dict(self) -> dict[str, Any]:
         """The JSON form, which never holds ``authorization``."""

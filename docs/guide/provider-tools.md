@@ -215,6 +215,7 @@ The Responses API is OpenAI's most advanced interface for generating model respo
 A server that needs a token gets it as `authorization`, a `ProviderCredential` of kind `oauth_bearer` that you obtained
 from the server's OAuth flow. llm-client sends it to the provider and nowhere else: it is never part of the request's
 JSON form, so a [cassette](cassettes.md) and the request digest do not hold it. The credential stays yours to close.
+The request body sent to the provider holds a copy of the token, which closing the credential does not wipe.
 
 On `openai` the calls run without asking for approval, because naming the server is the consent; `allowed_tools`
 narrows it. `gemini` takes no `allowed_tools`, and through Vertex AI it has no MCP servers.

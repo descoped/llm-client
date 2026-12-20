@@ -991,6 +991,8 @@
         "wire/preflight/err-mcp-server-name-twice",
         "wire/preflight/err-mcp-http-url",
         "wire/preflight/err-mcp-url-without-host",
+        "wire/preflight/err-mcp-url-empty-host-before-query",
+        "wire/preflight/err-mcp-url-with-space",
         "wire/preflight/err-mcp-empty-allowed-tools",
         "wire/preflight/err-mcp-allowed-tool-empty-name",
         "wire/preflight/err-mcp-allowed-tool-twice",
