@@ -74,7 +74,7 @@ runtime dependencies and passes the same shared conformance suite.
 
 | Language | Toolchain | Runtime dependencies | Call style | Secret cleanup |
 |---|---|---|---|---|
-| [Rust](/docs/guide/rust/) | Rust 2024 | `reqwest` (rustls), `tokio`, `zeroize` | `async` | Wiped on drop |
+| [Rust](/docs/guide/rust/) | Rust 2024 | `reqwest` (rustls), `tokio`, `serde`, `zeroize` and small utility crates | `async` | Wiped on drop |
 | [TypeScript](/docs/guide/typescript/) | Node 24+ | None (`node:http`, `node:https`) | `Promise` | `close()` / `using` |
 | [Python](/docs/guide/python/) | Python 3.11+ | `httpx` | `async`/`await` | `aclose()` / `async with` |
 | [Java & Kotlin](/docs/guide/java/) | Java 25+ / Kotlin JVM 25+ | `jackson-databind`; optional `safe-buffers` & `jspecify` | Blocking | `close()` / try-with-resources / `.use` |
@@ -82,7 +82,7 @@ runtime dependencies and passes the same shared conformance suite.
 
 ## What comes back is typed
 
-`LlmResponse` returns ordered content blocks (`text`, `thinking`, `redacted_thinking`, `tool_use`), a closed
+`LlmResponse` returns ordered content blocks (`text`, `thinking`, `redacted_thinking`, `tool_use`, `provider_tool`), a closed
 [finish reason](/docs/glossary/#finish-reason), and token usage. On OpenAI dialects, `output_tokens` already includes
 reasoning tokens and is never added twice.
 
@@ -148,7 +148,7 @@ async with openai_compatible(
         lambda c: print(c.text, end="", flush=True)
         if isinstance(c, TextDeltaChunk) else None,
     )
-print(reply.text, reply.finish_reason.kind)
+print("\n" + reply.text, reply.finish_reason.kind)
 ```
 
 <!-- label: Observed against the loopback test server -->
@@ -235,10 +235,10 @@ traces, and logs on top.
 
 ```ts
 import {
-  createRequest, openai, userMessage,
+  createRequest, openai, userMessage, type LlmObserver,
 } from "@descoped/llm-client";
 
-const observer = {
+const observer: LlmObserver = {
   onAttemptEnd(e) {
     console.log("attempt", e.attempt, e.http_status,
       e.retry?.source ?? "ok");
@@ -249,7 +249,8 @@ const observer = {
 };
 
 using provider = openai(process.env.OPENAI_API_KEY!, {
-  base_url: process.env.OPENAI_BASE_URL,
+  base_url: process.env.OPENAI_BASE_URL
+    ?? "https://api.openai.com",
   observer,
 });
 
@@ -281,8 +282,8 @@ only; `ReplayProvider` refuses `dispatch_stream` with `capability_unsupported` a
 ```python
 import asyncio, json, os
 from descoped_llm_client import (
-    LlmCassette, LlmRequest, Message, RecordingProvider,
-    ReplayProvider, openai_compatible,
+    LlmCassette, LlmRequest, Message, ProviderKind,
+    RecordingProvider, ReplayProvider, openai_compatible,
 )
 
 async def main() -> None:
@@ -297,7 +298,8 @@ async def main() -> None:
     saved = json.dumps(rec.into_cassette("greeting").to_dict())
 
     cassette = LlmCassette.from_dict(json.loads(saved))
-    async with ReplayProvider.from_cassette("replay", cassette) as r:
+    kind = ProviderKind.OPENAI_COMPATIBLE
+    async with ReplayProvider.from_cassette(kind, cassette) as r:
         replayed = await r.dispatch(req)
     print("equal:", recorded.text == replayed.text, repr(replayed.text))
 

@@ -55,7 +55,8 @@ assistants that work with them.
 
 ### Languages
 
-- [Names across languages](guide/names.md): every type, factory, method, option, and error across all six languages.
+- [Names across languages](guide/names.md): the main types, factories, methods, options, and errors across all six
+  languages.
 - [Rust](guide/rust.md): Rust 2024 idioms and runnable examples.
 - [TypeScript](guide/typescript.md): TypeScript and Node 24 idioms and runnable examples.
 - [Python](guide/python.md): Python 3.11 idioms and runnable examples.

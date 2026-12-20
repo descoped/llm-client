@@ -21,7 +21,7 @@ All six languages expose the same twelve `LlmProviderError` kinds and fields. `u
 | --- | --- | --- | --- | --- |
 | `cancelled` | *(none)* | Cancellation | No | Caller cancelled via the native cancel mechanism; see [Cancellation](cancellation.md) |
 | `configuration` | `message` | Caller bug | No | Invalid credential, incompatible auth, closed provider, or failed [preflight](../glossary.md#preflight) |
-| `capability_unsupported` | `capability` | Caller bug | No | Request requires `tool_use`, `structured_outputs`, `streaming`, or `prompt_caching` not advertised |
+| `capability_unsupported` | `capability` | Caller bug | No | Request requires `tool_use`, `structured_outputs`, `streaming`, `prompt_caching`, `web_search` or `web_fetch`, and the provider does not advertise it or cannot send it |
 | `context_exceeded` | `model`, optional `limit_tokens`, optional `requested_tokens` | Deterministic refusal | No | Input exceeds the model context window |
 | `filtered` | `reason` (`SafetyCategory`) | Deterministic refusal | No | Vendor refused the request on safety or policy grounds |
 | `rate_limited` | `reason` (`RateLimitReason`), optional `retry_after_seconds` | Vendor transient | `rate` and `limiter` after waiting; `quota` no | HTTP `429` the retry policy did not retry, a rate limit inside a stream, or a limiter refusal |
@@ -70,8 +70,8 @@ when invoked inside a provider call.
 ## Error hygiene
 
 Error values never contain secret bytes from credentials or rejected headers; see [Secrets](secrets.md). Validation
-errors never echo raw caller input such as malformed `base_url` values (which may contain `user:password@`), invalid
-profile identifiers, or rejected keys.
+errors never echo a credential, a malformed `base_url` or one with `user:password@`, or an invalid profile identifier.
+`insecure_base_url` names the refused URL, and `unknown_field` the unknown field.
 
 `http` transport errors strip the request URL so endpoint paths and `list_models` page tokens do not enter logs. In
 Python, `httpx.LocalProtocolError` maps to a fixed message so rejected header values cannot escape from the HTTP parser.
@@ -85,8 +85,8 @@ parsing message strings.
 [Rust](rust.md) uses `enum` `match`, [TypeScript](typescript.md) pairs discriminated unions with `assertNever`,
 [Python](python.md) pairs `TypeAlias` unions with `typing.assert_never`, [Java and Kotlin](java.md) use
 `sealed interface` switches and exhaustive `when` over `record` variants, and [Go](go.md) exposes closed
-`LlmProviderErrorKind` constants with `AllLlmProviderErrorKinds()`. See [Names across languages](names.md) for every
-error data and exception class name.
+`LlmProviderErrorKind` constants with `AllLlmProviderErrorKinds()`. See [Names across languages](names.md) for the
+error and exception class names.
 
 ## Example
 

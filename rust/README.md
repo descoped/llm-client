@@ -19,6 +19,7 @@ Owns one clean boundary: **profile & credentials → wire request → typed `Llm
 ```toml
 [dependencies]
 descoped-llm-client = "0.1"
+serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 ```
 
@@ -268,7 +269,7 @@ async fn cassette_example(
 
 `cargo test` (outside CI, where it is skipped) runs `smoke_harness_loopback_selftest` against the shared loopback server (`tck/smoke-selftest`) across all six vendor wire shapes (`openai`, `gemini`, `anthropic`, `openrouter`, `azure`, `compat`).
 
-To exercise real vendor endpoints with the same harness (`unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`, `prompt_cache` for Anthropic, OpenAI and Gemini, `list_models`, then the Anthropic, OpenAI and Gemini edge checks), export one or more target credentials and run the ignored test:
+To exercise real vendor endpoints with the same harness (`unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`, `prompt_cache` for Anthropic, OpenAI and Gemini, `list_models`, then the Anthropic, OpenAI, Gemini and OpenRouter edge checks), export one or more target credentials and run the ignored test:
 
 ```sh
 just smoke-rust

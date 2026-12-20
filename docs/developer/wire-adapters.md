@@ -34,11 +34,13 @@ Error translation covers four vendor-specific failure classes across unary and s
   moderation responses containing a non-null `metadata.reasons` map to `LlmProviderError::Filtered`, as do those whose
   `metadata.error_type` is `content_policy_violation` or `refusal`; a `null` field counts as absent.
 - Rate limits (`429`) read the reason from the error body (`quota` for a spent credit, spend or billing limit, else
-  `rate`), and every non-`2xx` response reads its delay hint from `retry-after-ms` or `Retry-After`. OpenRouter also
+  `rate`), and every non-`2xx` response reads its delay hint from `retry-after-ms` or `Retry-After`; a Gemini
+  or OpenRouter `429` without either may give it in the body. OpenRouter also
   maps `402` to `Configuration`, `408` to `Transient`, and `metadata.error_type` `context_length_exceeded` to
   `ContextExceeded`.
-- Mid-stream SSE errors return typed stream errors (`ContextExceeded`, `RateLimited`, `Transient`, or `Status`). This
-  covers `error` events on Responses and Anthropic plus inline `error` payloads on Chat Completions.
+- Mid-stream SSE errors return typed stream errors (`ContextExceeded`, `RateLimited`, `Transient`, or `Status`; on
+  OpenRouter also `Configuration` and `Filtered`). This covers `error` events on Responses and Anthropic,
+  `response.failed` on Responses, and an `error` object in a chunk on Chat Completions and Gemini.
 
 `list_models` reads a single `{ data }` page for OpenAI, OpenAI-compatible, Azure, and OpenRouter. For OpenRouter, it
 also reads the facts published about each model.
@@ -89,8 +91,9 @@ Every closed union on `ProviderKind` uses exhaustive matching with no wildcard f
    its wire and JSON parser (`isProviderKind`, `fromWireValue`, `IsValid`). Add its `catalog_provider` branch used by
    `resolve_model_route` and `reconcile_catalog`.
 4. **Profile validation and pre-flight matches in all five implementations**: update `ProviderProfile` rules for base
-   URL requirements, kind-specific fields, and authless eligibility. Update the exhaustive `ProviderKind` match in
-   `preflight_check` (Java `Preflight.check`) that gates `sampling.top_k`.
+   URL requirements, kind-specific fields, and authless eligibility. Update the exhaustive `ProviderKind` matches of
+   `preflight_check` (Java `Preflight.check`), which gate `sampling.top_k`, reasoning `none`, media, provider tools and
+   `strict`, and those that read a `429`: the rate limit reason and the delay hint in the body.
 5. **Adapter, factory dispatch, and direct factory in all five implementations**: implement the concrete adapter
    (credential checks, auth headers, request/response/stream/error translation, `list_models`, capabilities, and
    `min_output_tokens`). Wire it into `create_provider` (Java `LlmProviders.create`), add a direct factory helper, and

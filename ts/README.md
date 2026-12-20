@@ -300,7 +300,7 @@ const models = await provider.listModels();
 console.log(route.canonical_model, models.map((m) => m.id));
 ```
 
-To keep the catalog in step with a platform, compare the output of `list_models()` with it: `reconcileCatalog(kind, catalog, listed)` is pure and returns `{ uncataloged, unlisted }`, the listed models your catalog lacks and the cataloged models the platform did not list.
+To keep the catalog in step with a platform, compare the output of `listModels()` with it: `reconcileCatalog(kind, catalog, listed)` is pure and returns `{ uncataloged, unlisted }`, the listed models your catalog lacks and the cataloged models the platform did not list.
 
 ## Live Smoke Test
 

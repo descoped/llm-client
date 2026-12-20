@@ -119,7 +119,8 @@ the provider's own JSON object, unchanged. Its shape is the provider's: a search
 `web_search_call` item on `openai`, and tool parts and grounding metadata on `gemini`. `openrouter` reports none.
 
 To continue the conversation, append `response.to_assistant_message()`. The blocks and Anthropic's citations go back to
-the provider they came from. Another provider gets the text alone, so a conversation can change provider.
+the provider they came from, except Gemini's grounding metadata, which has no place in a request. Another provider gets
+the text alone, so a conversation can change provider.
 
 `usage.web_search_requests` is the number of searches when the provider reports one (`anthropic` and `openrouter`),
 otherwise absent. The text the provider reads from the web counts as `input_tokens`.

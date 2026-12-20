@@ -23,7 +23,7 @@ pip install descoped-llm-client
 ```
 
 `httpx` is the sole runtime dependency. Because the transport keeps `httpx`'s default `trust_env=True`, `https://` calls
-honour `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, and `SSL_CERT_DIR`. A plain `http://`
+honour `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, and `SSL_CERT_DIR`. A plain `http://`
 call, which only a loopback `base_url` allows, always goes direct and never through a proxy.
 
 ## Building a provider and closing
@@ -31,8 +31,9 @@ call, which only a loopback `base_url` allows, always goes direct and never thro
 See [Providers](providers.md), [Credentials](credentials.md), [Secrets](secrets.md), and
 [Retries and timeouts](retries-and-timeouts.md) for wire protocols, credential rules, redaction, and timeout defaults.
 
-Direct factories (`openai`, `gemini`, `gemini_vertex`, `anthropic`, `openrouter`, `openai_compatible`, and
-`azure_openai`) take `base_url` and `options` as keyword arguments. Close every provider with `async with` or
+Direct factories (`openai`, `gemini`, `gemini_vertex`, `anthropic`, and `openrouter`) take `base_url` and `options` as
+keyword arguments. `openai_compatible` takes `base_url` first and `azure_openai` takes `endpoint` first; both take
+`options` as a keyword argument. Close every provider with `async with` or
 `await provider.aclose()`. Closing releases the `httpx.AsyncClient` pool, wipes the provider's owned secret
 `bytearray`, and causes later calls to raise `LlmProviderError` (`kind == "configuration"`).
 
@@ -536,5 +537,5 @@ replayed: Pong
 
 ## Next
 
-- [Names across languages](names.md) lists every type, factory, option, and error name across all six languages.
-- [Getting started](getting-started.md) covers sibling-clone setup for every language and a first loopback call.
+- [Names across languages](names.md) lists the main type, factory, option, and error names across all six languages.
+- [Getting started](getting-started.md) covers installing the package in every language and running a first call.

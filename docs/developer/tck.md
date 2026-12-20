@@ -26,7 +26,7 @@ Files under `tck/vectors/` hold deterministic test cases that each language exec
 | `message-helpers.json` | `tool_result`, `tool_error`, and `tool_results` user-message builders, including refusal of empty tool-result lists. |
 | `model-routing.json` | `resolve_model_route` canonical and alias matching, explicit `serves` precedence, fail-closed ambiguity errors, and the `refuse_ambiguous_routes` start-up check (a case names it in `operation`). |
 | `profile-validation.json` | `ProviderProfile` normalization, loopback `http://` rules, Azure field pairing, and `ProfileError` rejections. |
-| `request-decoding.json` | The strict JSON form of `LlmRequest`: unknown keys on `tool_choice` and `response_format` variants, unit variants included, are refused. |
+| `request-decoding.json` | The strict JSON form of `LlmRequest`: unknown keys on `tool_choice`, `response_format`, media source and provider tool variants, unit variants included, and a `strict` that is not a boolean are refused. |
 | `response-helpers.json` | `text`, `thinking`, `tool_uses`, verbatim `to_assistant_message` signature preservation, and strict `parse_json`. |
 | `limiter-aimd.json` | `AimdParams` validation and `AimdCore` sequences on a fixed clock: admission, queueing, growth on good answers, one cut per overload epoch, hinted pauses, queue-wait refusals, withdrawal, and key order. |
 | `retry-policy.json` | Shipped policy construction and `decide` (budgets, equal-jitter backoff with a fixed `random`, hint caps, `max_elapsed`), `retry-after-ms` and `Retry-After` delay hints, and the `429` reason per provider kind. |
@@ -47,7 +47,7 @@ Files under `tck/wire/` script real HTTP and SSE exchanges against a standalone 
 | `openai-chat.json` | Chat Completions over loopback and Azure deployment URLs, streaming usage, tool-name deduplication, refusal parity, body size caps, and Azure's `retry-after-ms`. |
 | `openai-responses.json` | Responses API unary and SSE calls, `429` retry and exhaustion, the shipped and scripted retry policies, quota `429`s, recording and AIMD limiters, timeouts, keep-alives, cancellation, broken connections, `302` refusal, observer events, and stream abandonment. |
 | `openrouter.json` | Attribution headers, provider preferences, `upstream_route` cost and receipt projection, `402` configuration errors, and `502` transient errors. |
-| `preflight.json` | Zero-network (`exchanges: []`) preflight refusals for cancellation, empty models, `min_output_tokens`, blank and duplicate tool names, schema dialect, `top_k` on each OpenAI-family kind, and capabilities, and the order of the checks. |
+| `preflight.json` | Zero-network (`exchanges: []`) preflight refusals for cancellation, empty models, `min_output_tokens`, blank and duplicate tool names, schema dialect, `top_k` on each OpenAI-family kind, reasoning `none` and `strict` tools on Gemini, images and documents, provider tools, a closed provider and capabilities, and the order of the checks. |
 
 Each language runner starts `llm-client-tck-server --wire-dir tck/wire --port 0`, reads `TCK_SERVER_URL` from stdout,
 and runs every scenario through an isolated HTTP session.
@@ -87,8 +87,9 @@ finishes, it writes `tck-report-<lang>.json` at the repository root in the `TckR
 `spec/schemas/tck-manifest.schema.json`.
 
 `tck/verify_parity.py` validates `spec/schemas/*.schema.json`, checks that every file under `tck/vectors/` and
-`tck/wire/` is registered with matching IDs, and recomputes all JCS cassette digests. Passing `--require-jsonschema`
-also validates `tck/manifest.json` and every `tck/wire/*.json` file against the Draft 2020-12 schemas. When invoked
+`tck/wire/` is registered with matching IDs, and recomputes all JCS cassette digests. When the
+`jsonschema` package is installed it also validates `tck/manifest.json` and every `tck/wire/*.json` file against the
+Draft 2020-12 schemas; with `--require-jsonschema` a missing package is an error. When invoked
 with `--reports`, any failed, missing, or unknown case ID exits non-zero.
 
 A few cases cannot be written in every language: Rust has no `close`, for example, and its header type refuses a line

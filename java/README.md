@@ -58,7 +58,7 @@ Opting into `SecretStorage.SAFE_BUFFERS` without `io.descoped.safe:safe-buffers`
 
 ## Quickstart
 
-The snippets below are shortened from the scenarios that [ReadmeQuickstartTest.java](src/test/java/io/descoped/llm/client/ReadmeQuickstartTest.java) compiles and runs. API keys passed as a Java `String` are your copy and the library cannot wipe them; the `char[]` overloads let you clear the key yourself after creating the provider.
+The snippets below are shortened from the scenarios that [ReadmeQuickstartTest.java](src/test/java/io/descoped/llm/client/ReadmeQuickstartTest.java) compiles and runs. API keys passed as a Java `String` are your copy and the library cannot wipe them; the `char[]` overloads wipe your array before they return, so pass a fresh array for each provider.
 
 ### 1. Unary Completion (Direct Vendor Factories)
 
@@ -203,7 +203,7 @@ try (LlmProvider provider = LlmProviders.gemini(System.getenv("GEMINI_API_KEY"))
 
 ### Observing calls (`ClientOptions.observer`)
 
-Implement `io.descoped.llm.client.observer.LlmObserver` (both methods default to no-ops) and pass it with `ClientOptions.builder().observer(...)`. `onAttemptEnd` fires after every HTTP attempt (status, safe headers, duration, the wait the retry policy chose, and with a limiter the time the attempt queued); `onCallEnd` fires once per `dispatch`, `dispatchStream` and `listModels` call (outcome, attempts, time to first output chunk, error kind). A `Throwable` thrown by a callback is contained and never changes the call.
+Implement `io.descoped.llm.client.observer.LlmObserver` (both methods default to no-ops) and pass it with `ClientOptions.builder().observer(...)`. `onAttemptEnd` fires after every HTTP attempt (status, safe headers, duration, the wait the retry policy chose, and with a limiter the time the attempt queued); `onCallEnd` fires once per `dispatch`, `dispatchStream` and `listModels` call (outcome, attempts, time to first output chunk, error kind). A `Throwable` thrown by a callback, other than a `VirtualMachineError`, is contained and never changes the call.
 
 ### Retry policy and limiter (`ClientOptions.retryPolicy`, `ClientOptions.limiter`)
 
@@ -312,7 +312,7 @@ try (provider) {
 }
 ```
 
-To keep the catalog in step with a platform, compare the output of `list_models()` with it: `ModelRouter.reconcileCatalog(kind, catalog, listed)` is pure and returns `CatalogReconciliation(uncataloged, unlisted)`, the listed models your catalog lacks and the cataloged models the platform did not list.
+To keep the catalog in step with a platform, compare the output of `listModels()` with it: `ModelRouter.reconcileCatalog(kind, catalog, listed)` is pure and returns `CatalogReconciliation(uncataloged, unlisted)`, the listed models your catalog lacks and the cataloged models the platform did not list.
 
 ## Kotlin Compatibility
 
@@ -321,7 +321,7 @@ The Java artifact works directly from Kotlin (Kotlin 2.3+ targeting JVM 25 with 
 - **JSpecify nullability:** Every exported package is annotated `@NullMarked` with `@Nullable` on nullable parameters, return types, and record components (`org.jspecify:jspecify` is `<optional>true</optional>` and `requires static org.jspecify;`). Kotlin reads these annotations straight from the class files, so non-null methods such as `reply.text()` surface as `String` and nullable accessors such as `reply.upstreamRoute()` or `err.retryAfterSeconds()` surface as `UpstreamRoute?` / `Long?`.
 - **Exhaustive `when`:** Java sealed interfaces (`LlmProviderError`, `StreamingChunk`, `ContentBlock`, `MediaSource`, `FinishReason`, `ToolChoice`, `ResponseFormat`, `JsonValue`) map to exhaustive Kotlin `when` expressions without an `else` branch.
 - **`AutoCloseable.use`:** `LlmProvider`, `ProviderCredential`, and `ChunkStream` implement `AutoCloseable` and work directly with Kotlin's `.use { ... }`.
-- **Non-null collection defaults and keyless loopback:** Record collection components (`LlmRequest.tools()`, `ModelSpec.aliases()`, etc.) are non-null, so pass `emptyList()` or use the builders instead of `null`. For keyless loopback endpoints, call the 1-arg `LlmProviders.openaiCompatible("http://127.0.0.1:11434")` overload instead of passing `null`.
+- **Non-null collection defaults and keyless loopback:** The collections of `LlmRequest` and `ModelSpec` (such as `tools()` and `aliases()`) are non-null, so pass `emptyList()` or use the builder instead of `null`. A collection marked `@Nullable`, such as `ModelInfo.inputModalities()`, is `null` when it is not set or not published. For keyless loopback endpoints, call the 1-arg `LlmProviders.openaiCompatible("http://127.0.0.1:11434")` overload instead of passing `null`.
 
 ```kotlin
 import io.descoped.llm.client.ClientOptions
@@ -395,7 +395,7 @@ python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --report
 
 `LiveSmokeTest` includes a loopback self-test (`smokeHarnessLoopbackSelfTest`, skipped in CI) against `tck/smoke-selftest` covering all six provider dialects, plus an opt-in live vendor smoke test (`liveVendorSmoke`) gated by `LLM_CLIENT_LIVE_SMOKE=1`.
 
-For each configured vendor target, the harness runs `unary_text`, `stream_text`, `tool_roundtrip` (two turns), and `structured_output`:
+For each configured vendor target, the harness runs `unary_text`, `stream_text`, `tool_roundtrip` (two turns), `structured_output` and `list_models`. `openai`, `gemini`, `anthropic` and `openrouter` then run the edge checks, one for each request feature their adapters map, among them images and web search:
 
 ```bash
 LLM_CLIENT_LIVE_SMOKE=1 OPENAI_API_KEY=... \

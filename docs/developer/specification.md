@@ -36,10 +36,10 @@ Each schema declares an `https://` `$id` so cross-schema `$ref` links resolve lo
 | File | Validates and defines |
 |---|---|
 | [`error.schema.json`](../../spec/schemas/error.schema.json) | Validates `LlmProviderError` objects and defines `ProfileErrorKind`, `ModelRouteErrorKind`, `AggregatorErrorKind`, `UpstreamTimeoutPhase`, and `ProviderCapability`. |
-| [`provider-profile.schema.json`](../../spec/schemas/provider-profile.schema.json) | Validates `ProviderProfile` objects and defines `ProviderKind`, `ProviderAuthMode`, `ReasoningEffort`, `ProviderCapability`, and `ModelSpec`. |
-| [`streaming-chunk.schema.json`](../../spec/schemas/streaming-chunk.schema.json) | Validates `StreamingChunk` objects and defines `FinishReason`, `SafetyCategory`, `TokenUsage`, and `UpstreamRoute`. |
+| [`provider-profile.schema.json`](../../spec/schemas/provider-profile.schema.json) | Validates `ProviderProfile` objects and defines `ProviderKind`, `ProviderAuthMode`, `ReasoningEffort`, `ReasoningField`, `ProviderCapability`, and `ModelSpec`. |
+| [`streaming-chunk.schema.json`](../../spec/schemas/streaming-chunk.schema.json) | Validates `StreamingChunk` objects and defines `Citation`, `FinishReason`, `SafetyCategory`, `TokenUsage`, and `UpstreamRoute`. |
 | [`tck-manifest.schema.json`](../../spec/schemas/tck-manifest.schema.json) | Validates `tck/manifest.json` suite entries and defines the `TckReport` shape emitted by each language runner. |
-| [`tck-wire-scenario.schema.json`](../../spec/schemas/tck-wire-scenario.schema.json) | Validates every `tck/wire/*.json` suite, referencing `provider-profile.schema.json` for provider kinds and capabilities. |
+| [`tck-wire-scenario.schema.json`](../../spec/schemas/tck-wire-scenario.schema.json) | Validates every `tck/wire/*.json` suite, referencing `provider-profile.schema.json` for provider kinds and capabilities and `streaming-chunk.schema.json` for expected chunks and usage. |
 
 `just check` runs `just tck-validate`, which invokes `tck/verify_parity.py`. The verifier checks that every schema in
 `spec/schemas/` is valid JSON declaring Draft 2020-12 and an `https://` `$id`.

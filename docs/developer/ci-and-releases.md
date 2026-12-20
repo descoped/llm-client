@@ -41,10 +41,11 @@ types, and unit plus conformance tests, and verifies its `tck-report-<lang>.json
 | Go | `go/go.mod` floor (`1.26`) and `stable` (latest) | `gofmt -l go`, `go vet ./...`, `go test -race -count=1 ./...` |
 
 Every language suite includes a loopback smoke self-test that starts `tck/server` with
-`tck/smoke-selftest/smoke-scenarios.json`. The self-test runs the same smoke checks against all six target
-shapes (`smoke/openai`, `smoke/gemini`, `smoke/anthropic`, `smoke/openrouter`, `smoke/azure`, and `smoke/compat`) and
-verifies captured wire traffic. Like the live smoke tests, it runs only on a developer machine (`just check`): every
-language skips it when `CI` is set.
+`tck/smoke-selftest/smoke-scenarios.json`. The self-test runs the same smoke checks against all six target shapes
+(`smoke/openai`, `smoke/gemini`, `smoke/anthropic`, `smoke/openrouter`, `smoke/azure`, and `smoke/compat`) and verifies
+captured wire traffic. `smoke/openrouter`, `smoke/azure` and `smoke/compat` hold only the shared checks, not the edge
+checks. Like the live smoke tests, it runs only on a developer machine (`just check`): every language skips it when `CI`
+is set.
 
 On pushes or manual runs on `main` where `java` is enabled, the `snapshot` job runs once all enabled checks succeed. It
 checks for a `-SNAPSHOT` version in `java/pom.xml`, obtains a 15-minute OIDC CodeArtifact token, and deploys to
@@ -124,8 +125,8 @@ Each configured target runs these checks in order.
 5. `prompt_cache`, for `anthropic` (whose wire `prompt_caching` changes), `openai` and `gemini` (which cache a long
    prompt on their own): the same request with a prompt of about 1,800 to 3,400 tokens, depending on the vendor's
    tokenizer, sent twice with `prompt_caching`, verifying that the second reply reports `cached_tokens <= input_tokens`,
-   and on `anthropic` that `cached_tokens > 0`. The prompt is above the minimum cacheable length of every current
-   Claude and OpenAI model; Gemini's minimum differs per model. OpenAI and Gemini cache as best effort, and some of their
+   and on `anthropic` that `cached_tokens > 0`. The prompt is above the minimum cacheable length of every current Claude
+   and OpenAI model; Gemini's minimum differs per model. OpenAI and Gemini cache as best effort, and some of their
    models read nothing back on a second call made right after the first (or a Gemini prompt is below that model's
    minimum), so on `openai` and `gemini` such a reply is reported as `not_cached` instead of failing.
 6. `list_models`: live model listing verifying non-empty ids and, on `anthropic`, `gemini` and `openrouter`, at least

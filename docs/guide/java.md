@@ -10,8 +10,8 @@ section: Languages
 # Java and Kotlin
 
 The Java implementation targets Java 25 as the named JPMS module `io.descoped.llm.client`. Core types live in
-`io.descoped.llm.client`, with subpackages for JSON, errors, streaming, routing, schema, cassettes, egress, and observer
-hooks.
+`io.descoped.llm.client`, with subpackages for JSON, errors, streaming, routing, schema, cassettes, egress, limiters,
+and observer hooks.
 
 ## Installation and module setup
 
@@ -129,8 +129,8 @@ See [Requests](requests.md), [Responses](responses.md), and [Structured output](
 fields, response projections, and strict JSON rules.
 
 Build immutable `LlmRequest` records with `LlmRequest.builder(model, messages, maxTokens)`. Every `LlmProvider`
-operation provides a 1-arg overload using `CancellationToken.none()` and a 2-arg overload taking an explicit
-`CancellationToken`. `LlmResponse` exposes `text()`, `thinking()`, `toolUses()`, `parseJson()`, and
+operation has an overload without a token, which uses `CancellationToken.none()`, and one that takes a
+`CancellationToken` as its last argument. `LlmResponse` exposes `text()`, `thinking()`, `toolUses()`, `parseJson()`, and
 `toAssistantMessage()`.
 
 ```java
@@ -259,8 +259,8 @@ try {
 
 See [Cancellation](cancellation.md) for cancellation semantics across connect, stream, and retry sleep phases.
 
-Create a cooperative handle with `CancellationToken.create()` and pass it to the 2-arg `dispatch`, `dispatchStream`, or
-`listModels` overload. The 1-arg overloads pass `CancellationToken.none()`.
+Create a cooperative handle with `CancellationToken.create()` and pass it as the last argument of `dispatch`,
+`dispatchStream`, or `listModels`. The overloads without a token pass `CancellationToken.none()`.
 
 `CancellationToken.isCancelled()` also checks `Thread.currentThread().isInterrupted()`. Interrupting a thread inside
 HTTP I/O, stream reads, or retry sleep restores the interrupt flag and throws `LlmProviderException` carrying
@@ -340,7 +340,7 @@ Output recorded against the local loopback test server (`tck/server`).
 
 ```text
 attempt={"call_id":1,"operation":"dispatch","attempt":1,"http_status":200,"duration_ms":1,"safe_headers":{}}
-call={"call_id":1,"operation":"dispatch","provider":"openai","provider_kind":"openai","model":"gpt-6-luna","outcome":"ok","duration_ms":2,"attempts":1}
+call={"call_id":1,"operation":"dispatch","provider":"openai","provider_kind":"openai","model":"gpt-6-luna","outcome":"ok","duration_ms":2,"attempts":1,"usage":{"input_tokens":3,"output_tokens":2,"cached_tokens":0}}
 replayed=PONG
 ```
 
@@ -357,9 +357,10 @@ Kotlin callers targeting JVM 25 (Kotlin 2.3+ with `jvmToolchain(25)` or `-jvm-ta
   `FinishReason`, `ToolChoice`, `ResponseFormat`, `JsonValue`) work in exhaustive Kotlin `when` expressions with no
   `else` branch.
 - **Idiomatic cleanup and keyless loopback:** `LlmProvider`, `ProviderCredential`, and `ChunkStream` implement
-  `AutoCloseable` and work with `.use { ... }`. Record collection components are non-null, so pass `emptyList()` or use
-  the builders instead of `null`; use the 1-arg `LlmProviders.openaiCompatible(baseUrl)` overload for keyless loopback
-  endpoints.
+  `AutoCloseable` and work with `.use { ... }`. The collections of `LlmRequest` and `ModelSpec` are non-null, so pass
+  `emptyList()` or use the builder instead of `null`. A collection marked `@Nullable`, such as
+  `ModelInfo.inputModalities()`, is `null` when it is not set or not published. Use the 1-arg
+  `LlmProviders.openaiCompatible(baseUrl)` overload for keyless loopback endpoints.
 
 ```kotlin
 import io.descoped.llm.client.ClientOptions
@@ -425,6 +426,6 @@ assembled=Alive route=direct
 
 ## Next
 
-- [Names across languages](names.md) maps every Java type, package, and method across all five implementations.
+- [Names across languages](names.md) maps the main Java types, packages, and methods across all five implementations.
 - [Getting started](getting-started.md) lists installation commands for every language.
 - [Secrets](secrets.md#java-optional-off-heap-storage) covers opt-in `SecretStorage.SAFE_BUFFERS` setup on JDK 25+.

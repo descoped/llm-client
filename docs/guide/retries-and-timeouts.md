@@ -36,7 +36,8 @@ spelling is in [Names across languages](names.md#retry-policy-and-limiter).
 
 Two runtimes bound a very long timeout. Java refuses a `Duration` above `Duration.ofNanos(Long.MAX_VALUE)` (about 292
 years) with `configuration`, because the egress counts time in `long` nanoseconds. TypeScript arms a timer longer than
-`2^31 - 1` ms (about 24.8 days) at that length, because Node.js would otherwise fire it after 1 ms.
+`2^31 - 1` ms (about 24.8 days) at that length, because Node.js would otherwise fire it after 1 ms. In Go a zero
+timeout selects the default, and only a negative one is refused.
 
 ## The attempt loop
 
@@ -80,9 +81,9 @@ flowchart TD
 ## Retry policies
 
 A policy has one required method, `decide`, which receives a `RetryContext` and returns `stop` or `retry` with a delay
-and its source. The context holds the operation, the profile id, the provider kind, the model (absent for `list_models`), the
-1-based number of the attempt that failed, the milliseconds elapsed since the call started, the attempt's error, and
-its delay hint in milliseconds, uncapped. When the policy stops, the call returns that error.
+and its source. The context holds the operation, the profile id, the provider kind, the model (absent for
+`list_models`), the 1-based number of the attempt that failed, the milliseconds elapsed since the call started, the
+attempt's error, and its delay hint in milliseconds, uncapped. When the policy stops, the call returns that error.
 
 | Policy | Retries | Parameters (defaults) |
 | --- | --- | --- |
@@ -156,11 +157,12 @@ The adapter reads both from the attempt's response.
 
 ## Limiters
 
-A limiter admits each attempt before it is sent and is told how it ended, so it can hold attempts back while a vendor
-is busy. None is set by default. The policy decides whether an attempt is tried again; the limiter decides when an
-attempt may go. The shipped `AimdLimiter` lowers its limit only on a `429` rate limit: a `5xx` or overload answer
-reports the vendor's shared capacity, which your concurrency does not change, and retrying those is the policy's job. When your own limiter alone decides when to try again, pair it with `NoRetry`. The shipped
-`AimdLimiter`, the `AimdCore` rules behind it, and how to write your own are in [Limiters](limiters.md).
+A limiter admits each attempt before it is sent and is told how it ended, so it can hold attempts back while a vendor is
+busy. None is set by default. The policy decides whether an attempt is tried again; the limiter decides when an attempt
+may go. The shipped `AimdLimiter` lowers its limit only on a `429` rate limit: a `5xx` or overload answer reports the
+vendor's shared capacity, which your concurrency does not change, and retrying those is the policy's job. When your own
+limiter alone decides when to try again, pair it with `NoRetry`. The shipped `AimdLimiter`, the `AimdCore` rules behind
+it, and how to write your own are in [Limiters](limiters.md).
 
 ## Redirects and body limits
 
